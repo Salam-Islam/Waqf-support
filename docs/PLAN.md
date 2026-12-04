@@ -259,7 +259,12 @@ Tests : AC-MAIL-IN-3, `ac_p1_t4_*`, corpus (catégorie attendue = 100 %, `expect
 destinataires en échec, Message-ID d'origine) ; une adresse ne sera marquée en échec que si le DSN cite un Message-ID que nous avons envoyé.
 Tests : `ac_p1_t4_display_name_*`, `ac_p1_t4_dsn_*`, `prop_suspicion_reasons_unique_and_bounded`.
 
-**[ ] P1-T5 — Threading et adresse de réponse signée**
+**[ ] P1-T5 — Threading et adresse de réponse signée** (plan validé le 4 déc. : D1 à D8, D6 durci, voir EMAIL §3)
+**[x] P1-T5a** : `domain::reply_token` (MAC par le port `ReplySigner`, deux clés pendant une rotation) et `domain::threading::resolve_thread`, purs ;
+un Message-ID sans jeton n'attache que l'email du contact du fil. Tests : `ac_p1_t5_*` du domaine, `prop_reply_token_roundtrip`,
+`prop_thread_resolution_deterministic`, preuves K6 et K7.
+**[ ] P1-T5b** : migration 0015 (`email_meta`, statuts du registre), `store::ingest` (index de fils, décompte, `commit_inbound` en une transaction).
+**[ ] P1-T5c** : worker des emails stockés (parse, classify, resolve, commit), signeur HMAC et clé `reply_key`, corpus des fils.
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.

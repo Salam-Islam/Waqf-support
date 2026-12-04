@@ -8,7 +8,11 @@ use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, TagId};
 use crate::limits;
 use crate::reference::expected;
+use crate::reply_token::{CONV_CHARS, base32_into, decode_base32, same};
 use crate::role::Role;
+use crate::threading::{
+    ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadVia, TokenCheck, resolve,
+};
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -155,4 +159,87 @@ fn kani_version_monotonic_note_assign() {
 fn kani_version_monotonic_tag() {
     let tags = core::array::from_fn(|_| if kani::any() { Some(assumed(TagId::from_uuid(any_uuid()))) } else { None });
     check_step(any_conversation(tags), Command::Tag { cap: any_handler(), tag: assumed(TagId::from_uuid(any_uuid())) });
+}
+
+/// K6, aller-retour : l'écriture base 32 d'une conversation se relit à l'identique, et un MAC est égal à lui-même.
+/// La mise en forme `r.<conv>.<mac>` autour, et le MAC réel, sont testés par propriétés (`prop_reply_token_roundtrip`).
+#[kani::proof]
+#[kani::unwind(28)]
+fn kani_reply_token() {
+    let value = any_uuid().as_u128();
+    let mut text = [0_u8; CONV_CHARS];
+    base32_into(value, &mut text);
+    assert!(decode_base32(&text) == Some(value));
+    let mac: [u8; 10] = kani::any();
+    assert!(same(&mac, &mac));
+}
+
+/// K6, refus : `parse_reply_tag` refuse toute autre longueur à la première garde, puis n'accepte que l'écriture
+/// canonique d'une conversation (le décodage base 32 est l'inverse exact de l'encodage, sur 26 octets quelconques) et
+/// un MAC égal octet pour octet (comparaison en temps constant exacte).
+#[kani::proof]
+#[kani::unwind(28)]
+fn kani_reply_token_rejects_others() {
+    let bytes: [u8; CONV_CHARS] = kani::any();
+    if let Some(value) = decode_base32(&bytes) {
+        let mut again = [0_u8; CONV_CHARS];
+        base32_into(value, &mut again);
+        assert!(again == bytes);
+    }
+    let (a, b): ([u8; 10], [u8; 10]) = (kani::any(), kani::any());
+    assert!(same(&a, &b) == (a == b));
+}
+
+fn any_known(id: ConversationId) -> KnownConversation {
+    let state = match kani::any::<u8>() % 3 {
+        0 => ConversationState::Active,
+        1 => ConversationState::Closed,
+        _ => ConversationState::Spam,
+    };
+    let sender = if kani::any() { SenderCheck::Contact } else { SenderCheck::Mismatch };
+    KnownConversation { id, state, sender }
+}
+
+/// K7 : jeton signé valide et connu > en-têtes (fil dont l'expéditeur est le contact, sinon nouvelle liée) > sujet
+/// (contact seulement) > nouveau, pour toutes les combinaisons de présence et de validité ; jamais d'attache d'un autre
+/// expéditeur sans le jeton.
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_thread_priority() {
+    let (a, b) = (assumed(ConversationId::from_uuid(any_uuid())), assumed(ConversationId::from_uuid(any_uuid())));
+    let unknown = assumed(ConversationId::from_uuid(any_uuid()));
+    kani::assume(a != b && a != unknown && b != unknown);
+    let known = [any_known(a), any_known(b)];
+    let pick = || match kani::any::<u8>() % 3 {
+        0 => a,
+        1 => b,
+        _ => unknown,
+    };
+    let token = match kani::any::<u8>() % 3 {
+        0 => TokenCheck::Absent,
+        1 => TokenCheck::Invalid,
+        _ => TokenCheck::Valid(pick()),
+    };
+    let all = [pick(), pick()];
+    let headers = all.get(..usize::from(kani::any::<u8>() % 3)).unwrap_or(&[]);
+    let subject = if kani::any() { Some(pick()) } else { None };
+    let find = |id: ConversationId| known.iter().find(|k| k.id == id).copied();
+    let target = |d: ThreadDecision| match d {
+        ThreadDecision::Attach { conversation, .. } => Some(conversation),
+        ThreadDecision::NewLinked { previous, .. } => Some(previous),
+        ThreadDecision::New => None,
+    };
+    let decision = resolve(token, headers, subject, &known);
+    let first_own = headers.iter().filter_map(|id| find(*id)).find(|k| k.sender == SenderCheck::Contact);
+    let first_any = headers.iter().find_map(|id| find(*id));
+    let by_subject = subject.and_then(find).filter(|k| k.sender == SenderCheck::Contact);
+    let expected = match token {
+        TokenCheck::Valid(id) if find(id).is_some() => Some(id),
+        _ => first_own.or(first_any).or(by_subject).map(|k| k.id),
+    };
+    assert!(target(decision) == expected);
+    if let ThreadDecision::Attach { conversation, via, sender } = decision {
+        assert!(via == ThreadVia::Token || sender == SenderCheck::Contact);
+        assert!(find(conversation).is_some_and(|k| k.state != ConversationState::Closed));
+    }
 }

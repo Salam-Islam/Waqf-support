@@ -1,0 +1,189 @@
+//! P1-T5a : adresse de réponse signée et rattachement d'un email à une conversation (EMAIL §3, plan de P1-T5, D6 durci).
+
+use domain::ConversationId;
+use domain::reply_token::{ReplySigner, format_reply_tag, reply_conversation};
+use domain::threading::{
+    ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, ThreadVia, TokenCheck,
+    resolve_thread,
+};
+use proptest::prelude::*;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Signeur de test déterministe (le vrai HMAC-SHA256 vit hors du domaine) : la clé change tout le MAC.
+struct TestSigner(u8);
+
+impl ReplySigner for TestSigner {
+    fn mac(&self, message: &[u8]) -> [u8; 32] {
+        let mut out = [self.0; 32];
+        let (mut acc, mut step) = (self.0, 0_u8);
+        for (slot, byte) in out.iter_mut().zip(message.iter().cycle()) {
+            step = step.wrapping_add(31);
+            acc = acc.rotate_left(3) ^ byte ^ step;
+            *slot = acc;
+        }
+        out
+    }
+}
+
+fn conv(n: u128) -> Result<ConversationId, Box<dyn std::error::Error>> {
+    Ok(ConversationId::from_uuid(Uuid::from_u128(n))?)
+}
+
+fn known(id: ConversationId, state: ConversationState, sender: SenderCheck) -> KnownConversation {
+    KnownConversation { id, state, sender }
+}
+
+fn input(token: TokenCheck, headers: Vec<ConversationId>, subject: Option<ConversationId>) -> ThreadInput {
+    ThreadInput { token, header_matches: headers, subject_match: subject }
+}
+
+#[test]
+fn ac_p1_t5_forged_mac_falls_through() -> TestResult {
+    let key = TestSigner(7);
+    let c = conv(0x0191_2345_6789_abcd_ef01_2345_6789_abcd)?;
+    let tag = format_reply_tag(&c, &key);
+    assert_eq!(tag.len(), 39);
+    let address = format!("support+{tag}@reply.example.org");
+    assert_eq!(reply_conversation(&address, "reply.example.org", &[&key]), Some(c));
+    assert_eq!(reply_conversation(&address.to_uppercase(), "REPLY.example.org", &[&key]), Some(c), "casse ignorée");
+    // Autre clé, MAC modifié, autre domaine, autre conversation sous le même MAC : jamais reconnu.
+    assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(8)]), None);
+    let forged = format!("{}{}", &address[..address.len() - 19], "aaaaaaaaaa@reply.example.org");
+    assert_eq!(reply_conversation(&forged, "reply.example.org", &[&key]), None);
+    assert_eq!(reply_conversation(&address, "example.org", &[&key]), None);
+    let other = format_reply_tag(&conv(2)?, &key);
+    let swapped = format!("support+r.{}.{}@reply.example.org", &other[2..28], &tag[29..]);
+    assert_eq!(reply_conversation(&swapped, "reply.example.org", &[&key]), None);
+    // Rotation : l'ancienne clé est encore acceptée en lecture.
+    assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(9), &key]), Some(c));
+    // Un MAC invalide ne décide rien : l'étape suivante (en-têtes) s'applique.
+    let a = conv(10)?;
+    let index = [known(a, ConversationState::Active, SenderCheck::Contact)];
+    let decision = resolve_thread(&input(TokenCheck::Invalid, vec![a], None), &index);
+    assert_eq!(
+        decision,
+        ThreadDecision::Attach { conversation: a, via: ThreadVia::Headers, sender: SenderCheck::Contact }
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t5_reply_to_closed_creates_new() -> TestResult {
+    let closed = conv(1)?;
+    let index = [known(closed, ConversationState::Closed, SenderCheck::Contact)];
+    for token in [TokenCheck::Valid(closed), TokenCheck::Absent] {
+        let headers = if token == TokenCheck::Absent { vec![closed] } else { vec![] };
+        let decision = resolve_thread(&input(token, headers, None), &index);
+        assert!(matches!(decision, ThreadDecision::NewLinked { previous, .. } if previous == closed), "{decision:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t5_subject_token_needs_contact_email() -> TestResult {
+    let c = conv(1)?;
+    let ours = [known(c, ConversationState::Active, SenderCheck::Contact)];
+    let theirs = [known(c, ConversationState::Active, SenderCheck::Mismatch)];
+    let by_subject = input(TokenCheck::Absent, vec![], Some(c));
+    assert_eq!(
+        resolve_thread(&by_subject, &ours),
+        ThreadDecision::Attach { conversation: c, via: ThreadVia::Subject, sender: SenderCheck::Contact }
+    );
+    assert_eq!(resolve_thread(&by_subject, &theirs), ThreadDecision::New);
+    Ok(())
+}
+
+/// Seul le jeton signé attache un autre expéditeur (un collègue en copie), toujours marqué non concordant.
+#[test]
+fn ac_p1_t5_sender_mismatch_marked() -> TestResult {
+    let c = conv(1)?;
+    let index = [known(c, ConversationState::Active, SenderCheck::Mismatch)];
+    let decision = resolve_thread(&input(TokenCheck::Valid(c), vec![], None), &index);
+    assert_eq!(
+        decision,
+        ThreadDecision::Attach { conversation: c, via: ThreadVia::Token, sender: SenderCheck::Mismatch }
+    );
+    Ok(())
+}
+
+/// D6 durci : un Message-ID se devine ou se recopie ; sans jeton, il n'attache jamais l'email d'un autre expéditeur.
+#[test]
+fn ac_p1_t5_message_id_from_other_sender_never_attaches() -> TestResult {
+    let victim = conv(1)?;
+    let attacker_own = conv(2)?;
+    let index = [
+        known(victim, ConversationState::Active, SenderCheck::Mismatch),
+        known(attacker_own, ConversationState::Active, SenderCheck::Contact),
+    ];
+    let decision = resolve_thread(&input(TokenCheck::Absent, vec![victim], None), &index);
+    assert_eq!(decision, ThreadDecision::NewLinked { previous: victim, sender: SenderCheck::Mismatch });
+    // Le Message-ID d'un fil de l'expéditeur, même cité après, l'emporte : c'est son propre fil.
+    let decision = resolve_thread(&input(TokenCheck::Absent, vec![victim, attacker_own], None), &index);
+    assert_eq!(
+        decision,
+        ThreadDecision::Attach { conversation: attacker_own, via: ThreadVia::Headers, sender: SenderCheck::Contact }
+    );
+    // Ni un fil en spam ni un numéro de sujet ne contournent la règle.
+    let decision = resolve_thread(&input(TokenCheck::Absent, vec![victim], Some(victim)), &index);
+    assert!(
+        matches!(decision, ThreadDecision::NewLinked { previous, sender: SenderCheck::Mismatch } if previous == victim)
+    );
+    Ok(())
+}
+
+fn any_state() -> impl Strategy<Value = ConversationState> {
+    prop::sample::select(vec![ConversationState::Active, ConversationState::Closed, ConversationState::Spam])
+}
+
+fn any_sender() -> impl Strategy<Value = SenderCheck> {
+    prop::sample::select(vec![SenderCheck::Contact, SenderCheck::Mismatch])
+}
+
+proptest! {
+    #[test]
+    fn prop_reply_token_roundtrip(n in 1..=u128::MAX, key in any::<u8>(), other in any::<u8>(), junk in "[a-z2-7.+]{0,64}") {
+        let c = ConversationId::from_uuid(Uuid::from_u128(n)).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let address = format!("support+{}@reply.example.org", format_reply_tag(&c, &TestSigner(key)));
+        prop_assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(key)]), Some(c));
+        if other != key {
+            prop_assert_eq!(reply_conversation(&address, "reply.example.org", &[&TestSigner(other)]), None);
+        }
+        let _ = reply_conversation(&format!("support+{junk}@reply.example.org"), "reply.example.org", &[&TestSigner(key)]);
+    }
+
+    /// Même entrée, même décision ; et l'ordre de priorité : jeton valide connu > en-têtes > sujet > nouveau.
+    #[test]
+    fn prop_thread_resolution_deterministic(
+        states in prop::collection::vec((any_state(), any_sender()), 3),
+        token in 0..5_u8, headers in prop::collection::vec(1..=4_u128, 0..4), subject in prop::option::of(1..=4_u128),
+    ) {
+        let id = |n: u128| ConversationId::from_uuid(Uuid::from_u128(n)).map_err(|e| TestCaseError::fail(e.to_string()));
+        let index: Vec<KnownConversation> = states.iter().enumerate()
+            .map(|(i, (state, sender))| Ok(KnownConversation { id: id(i as u128 + 1)?, state: *state, sender: *sender }))
+            .collect::<Result<_, TestCaseError>>()?;
+        let token = match token { 0 => TokenCheck::Absent, 1 => TokenCheck::Invalid, n => TokenCheck::Valid(id(u128::from(n) - 1)?) };
+        let thread = ThreadInput {
+            token,
+            header_matches: headers.iter().map(|n| id(*n)).collect::<Result<_, _>>()?,
+            subject_match: subject.map(id).transpose()?,
+        };
+        let decision = resolve_thread(&thread, &index);
+        prop_assert_eq!(&decision, &resolve_thread(&thread, &index));
+        if let TokenCheck::Valid(c) = token
+            && index.iter().any(|k| k.id == c)
+        {
+            let target = match &decision {
+                ThreadDecision::Attach { conversation, via, .. } => { prop_assert_eq!(*via, ThreadVia::Token); *conversation }
+                ThreadDecision::NewLinked { previous, .. } => *previous,
+                ThreadDecision::New => return Err(TestCaseError::fail("jeton valide ignoré")),
+            };
+            prop_assert_eq!(target, c);
+        }
+        // Jamais d'attache à un fil dont l'expéditeur n'est pas le contact, sauf par le jeton signé.
+        if let ThreadDecision::Attach { via, sender, .. } = decision {
+            prop_assert!(via == ThreadVia::Token || sender == SenderCheck::Contact);
+        }
+    }
+}

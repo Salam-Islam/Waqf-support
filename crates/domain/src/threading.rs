@@ -1,0 +1,110 @@
+//! Rattachement d'un email à une conversation (EMAIL §3, P1-T5a), pur. La couche base fournit ce qu'elle a trouvé
+//! (`KnownConversation`) ; cette fonction applique l'ordre de priorité et les règles de sécurité :
+//! 1. jeton de réponse signé valide : rattache, même un autre expéditeur (un collègue en copie), alors non concordant ;
+//! 2. `In-Reply-To` puis `References` : rattache seulement si l'expéditeur est le contact du fil (D6 durci). Sinon,
+//!    nouvelle conversation liée, non concordante : un Message-ID se devine ou se recopie ;
+//! 3. `[MQ-n]` du sujet : seulement si l'expéditeur est le contact ;
+//! 4. sinon, nouvelle conversation. Un fil `Closed` donne toujours une nouvelle conversation liée.
+
+use crate::ids::ConversationId;
+
+/// Résultat de la vérification du jeton de réponse (`reply_token::reply_conversation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenCheck {
+    Absent,
+    Invalid,
+    Valid(ConversationId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversationState {
+    /// Ouverte, en attente, en pause ou résolue : un message y entre.
+    Active,
+    Closed,
+    /// Le message y entre sans bruit (EMAIL §3).
+    Spam,
+}
+
+/// L'adresse de l'expéditeur est-elle l'un des emails du contact de cette conversation ?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SenderCheck {
+    Contact,
+    Mismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownConversation {
+    pub id: ConversationId,
+    pub state: ConversationState,
+    pub sender: SenderCheck,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadInput {
+    pub token: TokenCheck,
+    /// Conversations des Message-ID connus, `In-Reply-To` d'abord, puis `References` du plus récent au plus ancien.
+    pub header_matches: Vec<ConversationId>,
+    /// Conversation du numéro `[MQ-n]` du sujet.
+    pub subject_match: Option<ConversationId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadVia {
+    Token,
+    Headers,
+    Subject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadDecision {
+    Attach {
+        conversation: ConversationId,
+        via: ThreadVia,
+        sender: SenderCheck,
+    },
+    /// Nouvelle conversation liée à `previous` : fil `Closed`, ou Message-ID d'un fil dont l'expéditeur n'est pas le contact.
+    NewLinked {
+        previous: ConversationId,
+        sender: SenderCheck,
+    },
+    New,
+}
+
+pub fn resolve_thread(input: &ThreadInput, known: &[KnownConversation]) -> ThreadDecision {
+    resolve(input.token, &input.header_matches, input.subject_match, known)
+}
+
+/// Forme sur des tranches, pour les preuves Kani (K7).
+pub(crate) fn resolve(
+    token: TokenCheck,
+    headers: &[ConversationId],
+    subject: Option<ConversationId>,
+    known: &[KnownConversation],
+) -> ThreadDecision {
+    let find = |id: ConversationId| known.iter().find(|k| k.id == id).copied();
+    if let TokenCheck::Valid(id) = token
+        && let Some(found) = find(id)
+    {
+        return attach(found, ThreadVia::Token);
+    }
+    let matches = || headers.iter().filter_map(|id| find(*id));
+    if let Some(own) = matches().find(|k| k.sender == SenderCheck::Contact) {
+        return attach(own, ThreadVia::Headers);
+    }
+    if let Some(other) = matches().next() {
+        return ThreadDecision::NewLinked { previous: other.id, sender: SenderCheck::Mismatch };
+    }
+    match subject.and_then(find) {
+        Some(found) if found.sender == SenderCheck::Contact => attach(found, ThreadVia::Subject),
+        _ => ThreadDecision::New,
+    }
+}
+
+fn attach(found: KnownConversation, via: ThreadVia) -> ThreadDecision {
+    match found.state {
+        ConversationState::Closed => ThreadDecision::NewLinked { previous: found.id, sender: found.sender },
+        ConversationState::Active | ConversationState::Spam => {
+            ThreadDecision::Attach { conversation: found.id, via, sender: found.sender }
+        }
+    }
+}
