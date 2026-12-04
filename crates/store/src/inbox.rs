@@ -2,6 +2,7 @@
 //! dernière activité ; pagination par clé `(priorité, updated_at, id)` après une conversation donnée par son numéro.
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::ReadScope;
 use domain::inbox::InboxView;
 use domain::{AgentId, ConversationNumber, limits};
@@ -84,4 +85,101 @@ pub async fn list(
     rows.truncate(usize::from(limits::INBOX_PAGE_MAX));
     let next = if full { rows.last().map(|r| r.number) } else { None };
     Ok(InboxPage { rows, next })
+}
+
+/// Une conversation et ses derniers messages (P1-T8b), textes tels qu'en base.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ConversationHead {
+    pub id: String,
+    pub subject: String,
+    pub status: String,
+    pub sensitive: bool,
+    pub contact_name: Option<String>,
+    pub contact_email: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MessageRow {
+    /// UTC, `AAAA-MM-JJ HH:MI`.
+    pub at: String,
+    pub kind: String,
+    pub body: String,
+    pub author_name: Option<String>,
+    /// Adresse réelle de l'expéditeur d'un email reçu (`email_meta.from_address`).
+    pub from_address: Option<String>,
+    pub sender_mismatch: bool,
+    pub suspicion: Vec<String>,
+    pub from_junk: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationPage {
+    pub head: ConversationHead,
+    /// Du plus ancien au plus récent, au plus `CONVERSATION_PAGE_MAX_MESSAGES`.
+    pub messages: Vec<MessageRow>,
+    /// Messages plus anciens non affichés.
+    pub older: i64,
+}
+
+/// `None` : numéro inconnu, ou conversation hors de la portée de lecture (un `viewer` et une conversation sensible).
+pub async fn conversation(
+    conn: &mut PgConnection,
+    number: ConversationNumber,
+    scope: ReadScope,
+) -> Result<Option<ConversationPage>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let head: Option<ConversationHead> = sqlx::query_as(
+        "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
+                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email
+         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+         WHERE c.number = $1 AND ($2 OR NOT c.sensitive)",
+    )
+    .bind(number)
+    .bind(scope == ReadScope::All)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(head) = head else { return Ok(None) };
+    let mut messages: Vec<MessageRow> = sqlx::query_as(
+        "SELECT to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
+                m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
+                e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
+                coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk
+         FROM messages m
+         LEFT JOIN agents a ON a.id = m.author_agent_id
+         LEFT JOIN contacts ct ON ct.id = m.author_contact_id
+         LEFT JOIN email_meta e ON e.message_id_pk = m.id
+         WHERE m.conversation_id = $1::uuid
+         ORDER BY m.created_at DESC, m.id DESC LIMIT $2",
+    )
+    .bind(&head.id)
+    .bind(i64::from(limits::CONVERSATION_PAGE_MAX_MESSAGES))
+    .fetch_all(&mut *conn)
+    .await?;
+    messages.reverse();
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM messages WHERE conversation_id = $1::uuid")
+        .bind(&head.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let older = total - i64::try_from(messages.len()).map_err(|_| RepoError::Corrupt)?;
+    Ok(Some(ConversationPage { head, messages, older }))
+}
+
+/// Trace la lecture d'une conversation sensible par `agent` (décision D3 de P1-T8) : appelée avant l'affichage, et
+/// une erreur empêche l'affichage. Ni contenu ni sujet : l'agent et la conversation seulement.
+pub async fn audit_sensitive_view(
+    conn: &mut PgConnection,
+    agent: AgentId,
+    conversation: &str,
+) -> Result<(), RepoError> {
+    let id = domain::ConversationId::parse(conversation).map_err(|_| RepoError::Corrupt)?;
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(agent),
+        action: AuditCode::from_static("conversation.sensitive_viewed").map_err(|_| RepoError::Corrupt)?,
+        target: Some(AuditTarget::new("conversation", id.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+        ip_hash: None,
+        details: AuditDetails::default(),
+    };
+    crate::audit::append(conn, &entry).await?;
+    Ok(())
 }

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<nav><a href="/inbox">{{ tr.msg("inbox-back") }}</a></nav>
+<main>
+<h1>{{ number }} · <bdi>{{ subject }}</bdi></h1>
+<p><bdi>{{ contact }}</bdi> &lt;<bdi>{{ email }}</bdi>&gt; · {{ tr.msg(status) }}{% if sensitive %} · <strong>{{ tr.msg("mark-sensitive") }}</strong>{% endif %}</p>
+{%- if older > 0 %}
+<p>{{ tr.msg("conversation-older") }} {{ older }}</p>
+{%- endif %}
+{%- for m in messages %}
+<article>
+<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi>{{ m.from_address }}</bdi>&gt;{% endif %} · <time>{{ m.at }}</time> UTC</header>
+{%- for w in m.warnings %}
+<p role="note"><strong>{{ tr.msg(w) }}</strong>{% if *w == "warn-sender-mismatch" %} <bdi>{{ m.from_address }}</bdi>{% endif %}</p>
+{%- endfor %}
+{%- if m.body.is_empty() %}
+<p>{{ tr.msg("conversation-no-text") }}</p>
+{%- else %}
+<pre dir="auto">{{ m.body }}</pre>
+{%- endif %}
+</article>
+{%- endfor %}
+</main>
+{% endblock %}
