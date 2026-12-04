@@ -23,7 +23,7 @@ fn ac_p1_t6_new_text_cuts_known_separators() -> R<()> {
         .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".in.txt").map(str::to_owned))
         .collect();
     names.sort();
-    assert!(names.len() >= 18, "corpus complet");
+    assert!(names.len() >= 21, "corpus complet");
     for name in names {
         let body = std::fs::read_to_string(dir.join(format!("{name}.in.txt")))?;
         let expected = std::fs::read_to_string(dir.join(format!("{name}.out.txt")))?;

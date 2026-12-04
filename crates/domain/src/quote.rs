@@ -55,7 +55,9 @@ pub fn new_text(body: &str) -> NewText {
             end = drop_trailing_quote(&lines, end - 1);
         }
     }
-    if let Some(dash) = lines.get(..end).and_then(|kept| kept.iter().rposition(|(_, l)| matches!(*l, "-- " | "--"))) {
+    // Une ligne `-- ` ne coupe qu'une signature courte : suivie d'un long texte, c'est un séparateur du message.
+    let dash = lines.get(..end).and_then(|kept| kept.iter().rposition(|(_, l)| matches!(*l, "-- " | "--")));
+    if let Some(dash) = dash.filter(|&dash| end.saturating_sub(dash + 1) <= limits::SIGNATURE_MAX_LINES) {
         end = drop_trailing_quote(&lines, dash);
     }
     let cut = lines.get(end).map_or(body.len(), |(start, _)| *start);

@@ -127,7 +127,10 @@ Heuristiques combinées, testées sur le corpus :
 - `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
 - Affichage dans `<iframe sandbox srcdoc=…>` **sans** `allow-scripts` ni `allow-same-origin`, CSP de l'iframe : `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
 - Images distantes bloquées par défaut ; bouton « Afficher les images » qui passe par un proxy interne (pas de fuite d'IP de l'agent, pas de pixel de suivi).
-- Liens réécrits avec `rel="noopener noreferrer nofollow"` et affichage du domaine réel au survol.
+- Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
+  (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.
+- Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
+  20 000 balises, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 

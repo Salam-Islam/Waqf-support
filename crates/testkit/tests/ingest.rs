@@ -86,7 +86,7 @@ async fn stored(pool: &PgPool, folder: &str, count: u8) -> TestResult<Vec<Pendin
         .await?;
     }
     let mut conn = pool.acquire().await?;
-    let all = pending(&mut conn, 100).await?;
+    let all = pending(&mut conn, &[domain::ids::MailboxId::parse(&mailbox)?], 100).await?;
     Ok(all.into_iter().filter(|p| (p.folder == domain::mailbox::MailFolder::Junk) == (folder == "junk")).collect())
 }
 
@@ -102,7 +102,7 @@ async fn ingest(
     thread: ThreadDecision,
 ) -> Result<Ingested, RepoError> {
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
-    commit_inbound(app, Received { pending: p, email, category, thread, now }, caps()).await
+    commit_inbound(app, Received { pending: p, email, category, thread, now, html_clean: None }, caps()).await
 }
 
 fn opened(result: Ingested) -> TestResult<ConversationId> {
@@ -147,7 +147,9 @@ async fn ac_p1_t5_commit_is_atomic(pool: PgPool) -> TestResult {
     assert_eq!(status(&pool, conversation).await?, "open");
     assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'ConversationOpened'").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM inbound_outcomes WHERE outcome = 'ingested'").await?, 1);
-    assert!(pending(&mut *pool.acquire().await?, 10).await?.is_empty());
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id::text FROM mailboxes").fetch_all(&pool).await?;
+    let ids = ids.iter().map(|id| domain::ids::MailboxId::parse(id)).collect::<Result<Vec<_>, _>>()?;
+    assert!(pending(&mut *pool.acquire().await?, &ids, 10).await?.is_empty());
     Ok(())
 }
 

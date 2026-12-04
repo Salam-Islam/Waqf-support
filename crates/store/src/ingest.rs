@@ -11,6 +11,7 @@ use domain::mailbox::MailFolder;
 use domain::parsed::ParseRefusal;
 use domain::parsed::{ParsedEmail, SuspicionReason};
 use domain::ports::RawSha256;
+use domain::quote::NewText;
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, claimed_sender,
 };
@@ -66,14 +67,18 @@ pub async fn record(pool: &PgPool, pending: &Pending, outcome: NotIngested) -> R
     Ok(())
 }
 
-/// Les plus anciens emails stockés sans issue, au plus `limit`.
-pub async fn pending(conn: &mut PgConnection, limit: u16) -> Result<Vec<Pending>, RepoError> {
+/// Les plus anciens emails stockés sans issue des boîtes `mailboxes` (les actives), au plus `limit` : une boîte
+/// désactivée qui garde des emails en attente ne bloque jamais les autres.
+pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u16) -> Result<Vec<Pending>, RepoError> {
+    let mailboxes: Vec<String> = mailboxes.iter().map(ToString::to_string).collect();
     let rows = sqlx::query(
         "SELECT i.id::text AS id, i.mailbox_id::text AS mailbox, i.folder, i.raw_sha256 FROM inbound_emails i
-         WHERE i.status = 'stored' AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
+         WHERE i.status = 'stored' AND i.mailbox_id = ANY($2::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
          ORDER BY i.received_at, i.id LIMIT $1",
     )
     .bind(i64::from(limit))
+    .bind(&mailboxes)
     .fetch_all(conn)
     .await?;
     let pending = |row: &sqlx::postgres::PgRow| -> Result<Pending, RepoError> {
@@ -173,6 +178,8 @@ pub struct Received<'a> {
     pub category: Category,
     pub thread: ThreadDecision,
     pub now: Timestamp,
+    /// HTML de l'email nettoyé par `mail::html::sanitize` (P1-T6b), jamais le brut ; nettoyé de nouveau à l'affichage.
+    pub html_clean: Option<&'a str>,
 }
 
 /// Capacités du job de réception : une pour ouvrir la conversation, une pour son statut (spam système ou réouverture).
@@ -247,16 +254,24 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     };
     let id = conversation.to_string();
     sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
+    // Texte nouveau (P1-T6a) : gardé seulement s'il diffère du corps complet.
+    let body = r.email.text.as_deref().unwrap_or_default();
     let message: String = sqlx::query_scalar(
-        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, raw_blob_sha256, created_at)
-         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond')
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, raw_blob_sha256, created_at,
+                               body_new_text, body_html_clean)
+         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond', $6, $7)
          RETURNING id::text",
     )
     .bind(&id)
     .bind(&contact)
-    .bind(r.email.text.as_deref().unwrap_or_default())
+    .bind(body)
     .bind(&r.pending.raw.as_bytes()[..])
     .bind(r.now.as_unix_micros())
+    .bind(match domain::quote::new_text(body) {
+        NewText::Trimmed(text) => Some(text),
+        NewText::Whole => None,
+    })
+    .bind(r.html_clean)
     .fetch_one(&mut *tx)
     .await?;
     let from = r.email.from.address.as_ref().map(EmailAddress::as_str);
