@@ -7,7 +7,7 @@ use domain::audit::AuditActor;
 use domain::authz::ReadScope;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
-use domain::{ConversationId, ConversationNumber, MessageId, Timestamp};
+use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -51,17 +51,18 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     let expected = reply.decided.expected_version().ok_or(RepoError::Unsupported)?;
     let id = reply.decided.conversation().to_string();
     let mut tx = pool.begin().await?;
-    let found: Option<(Option<String>, bool)> = sqlx::query_as(
-        "SELECT m.reply_domain, EXISTS (SELECT 1 FROM contact_emails e WHERE e.contact_id = c.contact_id
-                                        AND e.status <> 'bouncing')
-         FROM conversations c LEFT JOIN mailboxes m ON m.id = c.mailbox_id WHERE c.id = $1::uuid FOR UPDATE OF c",
+    let found: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT m.reply_domain FROM conversations c LEFT JOIN mailboxes m ON m.id = c.mailbox_id
+         WHERE c.id = $1::uuid FOR UPDATE OF c",
     )
     .bind(&id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (domain, has_email) = found.ok_or(RepoError::NotFound)?;
+    let (domain,) = found.ok_or(RepoError::NotFound)?;
     let domain = domain.ok_or(RepoError::NoMailbox)?;
-    if !has_email {
+    // Le destinataire est celui que la page affiche ; une adresse que l'envoi refuserait ne met rien en file.
+    let recipient = crate::recipient::primary(&mut tx, &id).await?;
+    if recipient.is_none_or(|r| EmailAddress::parse(&r.email).is_err()) {
         return Err(RepoError::NoRecipient);
     }
     // `Message-ID` fixé avant la mise en file (EMAIL §4.1) : un renvoi après un résultat inconnu garde le même.

@@ -46,7 +46,7 @@ pub async fn list(
     let mut rows: Vec<InboxRow> = sqlx::query_as(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $4 AND ($2 OR NOT sensitive))
          SELECT c.number, c.subject, ct.display_name AS contact_name,
-                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
                  ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated, c.sensitive,
@@ -141,10 +141,7 @@ pub async fn conversation(
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
-                (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
-                coalesce((SELECT ce.status = 'verified' FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                          ORDER BY ce.created_at, ce.email LIMIT 1), false) AS contact_email_verified, c.version
+                NULL::text AS contact_email, false AS contact_email_verified, c.version
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
          WHERE c.number = $1 AND ($2 OR NOT c.sensitive)",
     )
@@ -152,7 +149,11 @@ pub async fn conversation(
     .bind(scope == ReadScope::All)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(head) = head else { return Ok(None) };
+    let Some(mut head) = head else { return Ok(None) };
+    // Même lecture que l'envoi (`recipient::primary`) : l'agent voit l'adresse à laquelle sa réponse partira.
+    if let Some(recipient) = crate::recipient::primary(&mut *conn, &head.id).await? {
+        (head.contact_email, head.contact_email_verified) = (Some(recipient.email), recipient.verified);
+    }
     let mut messages: Vec<MessageRow> = sqlx::query_as(
         "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,

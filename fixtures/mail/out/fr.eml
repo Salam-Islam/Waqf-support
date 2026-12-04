@@ -1,0 +1,45 @@
+Date: Wed, 02 Dec 2026 10:00:00 +0000
+From: =?utf-8?b?QcOvY2hhIOKAlCBXYXFmIFN1cHBvcnQ=?= <support@example.org>
+Reply-To: support+r.abscupaaaaoaaiaaaaaaaaaagb.gunzdo45sj@reply.example.org
+To: nadia@example.net
+Subject: Re: =?utf-8?b?w4ljcmFu?= noir [WS-1234]
+Message-ID: <0190a8f0-0000-7000-8000-0000000000e1@reply.example.org>
+X-Waqf-Loop: 6c87483e11b9e133
+In-Reply-To: <client-1@example.net>
+References: <client-1@example.net>
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="waqf-0190a8f00000700080000000000000e1"
+
+--waqf-0190a8f00000700080000000000000e1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour Nadia,
+votre =C3=A9cran est corrig=C3=A9.
+
+Cordialement,
+A=C3=AFcha
+Waqf Support
+
+Votre message :
+> Bonjour,
+> l'=C3=A9cran reste noir.
+--waqf-0190a8f00000700080000000000000e1
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html lang=3D"fr" dir=3D"ltr"><head><meta charset=3D"utf-8"></head><body di=
+r=3D"ltr">
+<p>Bonjour Nadia,<br>
+votre =C3=A9cran est corrig=C3=A9.</p>
+<p>Cordialement,<br>
+A=C3=AFcha<br>
+Waqf Support</p>
+<p>Votre message :</p>
+<blockquote>Bonjour,<br>
+l&#39;=C3=A9cran reste noir.</blockquote>
+</body></html>
+
+--waqf-0190a8f00000700080000000000000e1--
