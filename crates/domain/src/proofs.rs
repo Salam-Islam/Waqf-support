@@ -122,12 +122,13 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
 
-/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent ou système).
+/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent ou système), message reçu.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 6 {
+    let command = match kani::any::<u8>() % 7 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
+        5 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },
         3 => Command::Unsnooze { cap: any_handler() },

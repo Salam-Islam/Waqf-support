@@ -54,7 +54,8 @@ pub enum State {
 
 /// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0). L'ouverture et `MarkSpamBySystem` (email
 /// relevé dans les indésirables, F-MAIL-IN-1, refusé sur une demande sensible) viennent du job de réception (`CanIngest`).
-/// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent.
+/// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
+/// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Open { cap: CanIngest, id: ConversationId, sensitivity: Sensitivity },
@@ -67,6 +68,7 @@ pub enum Command {
     Unsnooze { cap: CanAssign },
     MarkSpam { cap: CanAssign },
     MarkSpamBySystem { cap: CanIngest },
+    ReceiveMessage { cap: CanIngest },
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
@@ -108,7 +110,7 @@ impl Decided {
 /// Auteur d'une commande : l'agent de sa capacité ; le système pour la réception (`CanIngest`).
 fn command_actor(command: &Command) -> Actor {
     match command {
-        Command::Open { .. } | Command::MarkSpamBySystem { .. } => Actor::System,
+        Command::Open { .. } | Command::MarkSpamBySystem { .. } | Command::ReceiveMessage { .. } => Actor::System,
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
         | Command::Tag { cap, .. }
@@ -153,11 +155,12 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return Err(DomainError::SensitiveNeverSpamBySystem);
         }
         Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },
+        Command::ReceiveMessage { .. } => Trigger::MessageReceived,
     };
     match transition(&conversation.status, &trigger, conversation.sensitivity, now)? {
         Outcome::Status(to) if to == conversation.status => Err(DomainError::NoChange),
         Outcome::Status(to) => Ok(vec![Event::StatusChanged { to }]),
-        // Aucune commande de P0-T3 ne correspond à un message reçu : cas impossible, refusé plutôt que paniquer.
+        // Un message pour une conversation `Closed` en ouvre une nouvelle liée (`threading`) : jamais rattaché ici.
         Outcome::NewLinkedConversation => Err(DomainError::InvalidTransition),
     }
 }

@@ -263,8 +263,12 @@ Tests : `ac_p1_t4_display_name_*`, `ac_p1_t4_dsn_*`, `prop_suspicion_reasons_uni
 **[x] P1-T5a** : `domain::reply_token` (MAC par le port `ReplySigner`, deux clés pendant une rotation) et `domain::threading::resolve_thread`, purs ;
 un Message-ID sans jeton n'attache que l'email du contact du fil. Tests : `ac_p1_t5_*` du domaine, `prop_reply_token_roundtrip`,
 `prop_thread_resolution_deterministic`, preuves K6 et K7.
-**[ ] P1-T5b** : migration 0015 (`email_meta`, statuts du registre), `store::ingest` (index de fils, décompte, `commit_inbound` en une transaction).
-**[ ] P1-T5c** : worker des emails stockés (parse, classify, resolve, commit), signeur HMAC et clé `reply_key`, corpus des fils.
+**[x] P1-T5b** : migration 0015 (`email_meta`, `inbound_outcomes` : l'issue s'ajoute au registre, qui reste immuable), `store::ingest`
+(emails en attente, `commit_inbound` en une transaction ; conversation ouverte ou changée seulement par `decide`, avec `Command::ReceiveMessage`).
+Tests (dans `testkit`, seul à pouvoir créer `CanIngest` pour un test) : `ac_p1_t5_commit_is_atomic`, `ac_p1_t5_same_key_twice_one_message`,
+`ac_p1_t5_duplicate_kept_not_dropped`, `ac_p1_t5_email_meta_checks`, `ac_p1_t5_effects_applied_by_decide`.
+**[ ] P1-T5c** : worker des emails stockés (parse, classify, resolve, commit), lectures `thread_index` et `recent_from_sender` (bornées),
+signeur HMAC et clé `reply_key`, corpus des fils.
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.

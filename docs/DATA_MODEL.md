@@ -150,7 +150,7 @@ CREATE TABLE inbound_emails (
   folder        text NOT NULL CHECK (folder IN ('inbox','junk')),
   uid_validity  bigint NOT NULL CHECK (uid_validity BETWEEN 1 AND 4294967295),
   uid           bigint NOT NULL CHECK (uid BETWEEN 1 AND 4294967295),
-  status        text NOT NULL CHECK (status IN ('stored','rejected')),     -- P1-T3 et suivantes ajoutent leurs statuts ; `purged` en P2
+  status        text NOT NULL CHECK (status IN ('stored','rejected')),     -- issue du traitement : inbound_outcomes (P1-T5b) ; `purged` en P2
   reject_reason text CHECK (reject_reason IN ('too_large','headers_too_large')),
   raw_sha256    bytea CHECK (octet_length(raw_sha256) = 32),               -- nom du blob ; absent pour un rejeté (jamais stocké)
   size_bytes    bigint NOT NULL CHECK (size_bytes >= 0),
@@ -163,6 +163,18 @@ CREATE TABLE inbound_emails (
 -- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
 -- Effacement RGPD et rétention de 90 jours (SECURITY §6) : le blob est supprimé, la ligne gardée (statut `purged`, P2) ; elle empêche
 -- qu'une relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé.
+
+-- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
+CREATE TABLE inbound_outcomes (
+  inbound_id     uuid PRIMARY KEY REFERENCES inbound_emails(id),   -- [DB] deux traitements du même email : une seule issue
+  outcome        text NOT NULL CHECK (outcome IN ('ingested','duplicate','refused','failed')),
+  refuse_reason  text CHECK (refuse_reason IN ('mime_too_deep','too_many_parts','unparsable')),
+  message_id     uuid REFERENCES messages(id),
+  decided_at     timestamptz NOT NULL DEFAULT now(),
+  CHECK ((outcome = 'refused') = (refuse_reason IS NOT NULL)),
+  CHECK ((outcome = 'ingested') = (message_id IS NOT NULL))
+);
+-- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at.
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -238,21 +250,25 @@ CREATE INDEX ON messages (conversation_id, created_at);
 
 CREATE TABLE email_meta (
   message_id_pk      uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-  rfc_message_id     text,                        -- valeur brute (vidée à l'effacement RGPD)
+  rfc_message_id     text CHECK (length(rfc_message_id) <= 998),  -- valeur brute (vidée à l'effacement RGPD)
   message_id_hash    bytea NOT NULL UNIQUE,       -- [DB] idempotence : SHA-256(Message-ID normalisé + From), ou du brut sans Message-ID (F-MAIL-IN-3)
   raw_sha256         bytea NOT NULL UNIQUE,
-  in_reply_to        text,
-  references_ids     text[] NOT NULL DEFAULT '{}',
-  from_address       citext NOT NULL,
-  to_addresses       citext[] NOT NULL DEFAULT '{}',
+  in_reply_to        text CHECK (length(in_reply_to) <= 998),
+  references_ids     text[] NOT NULL DEFAULT '{}' CHECK (cardinality(references_ids) <= 100),
+  from_address       citext NOT NULL CHECK (length(from_address) <= 998),  -- vide si l'expéditeur manque (EMAIL §2bis)
+  to_addresses       citext[] NOT NULL DEFAULT '{}' CHECK (cardinality(to_addresses) <= 100),
   auth_results       jsonb NOT NULL,              -- SPF/DKIM/DMARC/ARC
-  suspicion          text[] NOT NULL DEFAULT '{}',  -- raisons (P1-T4b) : dmarc_not_pass, ambiguous_from, display_name_impersonation
+  suspicion          text[] NOT NULL DEFAULT '{}'   -- raisons (P1-T4b), valeurs vérifiées par CHECK
+                     CHECK (suspicion <@ ARRAY['dmarc_not_pass','ambiguous_from','display_name_impersonation']),
   sender_mismatch    boolean NOT NULL DEFAULT false,
   category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','read_receipt','spam','loop')),  -- P1-T4
-  from_junk          boolean NOT NULL DEFAULT false  -- relevé dans le dossier des indésirables (affiché à l'agent)
+  from_junk          boolean NOT NULL DEFAULT false, -- relevé dans le dossier des indésirables (affiché à l'agent)
+  received_at        timestamptz NOT NULL DEFAULT now()  -- heure de traitement (horloge injectée), jamais la date annoncée
 );
 CREATE INDEX ON email_meta USING gin (references_ids);
 CREATE INDEX ON email_meta (rfc_message_id);
+CREATE INDEX ON email_meta (from_address, received_at);  -- décompte des boucles (P1-T4 D4)
+-- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE (effacement RGPD en P2). app_ro : category, sender_mismatch, from_junk, received_at.
 
 CREATE TYPE scan_status AS ENUM ('pending','clean','infected','rejected','error');
 CREATE TABLE attachments (

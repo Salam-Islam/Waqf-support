@@ -3,7 +3,7 @@
 //! 1. jeton de réponse signé valide : rattache, même un autre expéditeur (un collègue en copie), alors non concordant ;
 //! 2. `In-Reply-To` puis `References` : rattache seulement si l'expéditeur est le contact du fil (D6 durci). Sinon,
 //!    nouvelle conversation liée, non concordante : un Message-ID se devine ou se recopie ;
-//! 3. `[MQ-n]` du sujet : seulement si l'expéditeur est le contact ;
+//! 3. `[WS-n]` du sujet : seulement si l'expéditeur est le contact ;
 //! 4. sinon, nouvelle conversation. Un fil `Closed` donne toujours une nouvelle conversation liée.
 
 use crate::ids::ConversationId;
@@ -44,7 +44,7 @@ pub struct ThreadInput {
     pub token: TokenCheck,
     /// Conversations des Message-ID connus, `In-Reply-To` d'abord, puis `References` du plus récent au plus ancien.
     pub header_matches: Vec<ConversationId>,
-    /// Conversation du numéro `[MQ-n]` du sujet.
+    /// Conversation du numéro `[WS-n]` du sujet.
     pub subject_match: Option<ConversationId>,
 }
 
