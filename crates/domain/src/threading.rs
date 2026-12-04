@@ -6,7 +6,11 @@
 //! 3. `[WS-n]` du sujet : seulement si l'expéditeur est le contact ;
 //! 4. sinon, nouvelle conversation. Un fil `Closed` donne toujours une nouvelle conversation liée.
 
+use crate::EmailAddress;
+use crate::auth::{AuthResults, AuthVerdict};
+use crate::conversation_number::{ConversationNumber, ConversationPrefix};
 use crate::ids::ConversationId;
+use crate::parsed::ParsedEmail;
 
 /// Résultat de la vérification du jeton de réponse (`reply_token::reply_conversation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +72,22 @@ pub enum ThreadDecision {
         sender: SenderCheck,
     },
     New,
+}
+
+/// Numéro `[<préfixe>-n]` du sujet (EMAIL §3, étape 3) : le premier entre crochets qui est valide pour cette instance.
+pub fn subject_number(subject: &str, prefix: &ConversationPrefix) -> Option<ConversationNumber> {
+    let inside = subject.split('[').skip(1).filter_map(|part| part.split_once(']'));
+    inside.map(|(number, _)| number).find_map(|number| ConversationNumber::parse(number, prefix).ok())
+}
+
+/// L'adresse de l'expéditeur, sauf si le serveur de confiance voit DMARC échouer (`fail`, `permerror`) : un tel email
+/// n'est le contact de personne. Sans vérification (`Unknown`) ou avec `none`, l'adresse compte (relecture de P1-T5a).
+pub fn claimed_sender(email: &ParsedEmail) -> Option<&EmailAddress> {
+    let failed = |auth: &AuthResults| match auth {
+        AuthResults::Trusted(verified) => matches!(verified.dmarc, Some(AuthVerdict::Fail | AuthVerdict::PermError)),
+        AuthResults::Unknown => false,
+    };
+    if failed(&email.auth) { None } else { email.from.address.as_ref() }
 }
 
 pub fn resolve_thread(input: &ThreadInput, known: &[KnownConversation]) -> ThreadDecision {

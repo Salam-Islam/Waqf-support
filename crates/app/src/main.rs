@@ -241,6 +241,13 @@ async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause)
     jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), connect, pause).await;
 }
 
+/// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
+/// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus).
+async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: ConversationPrefix, mut pause: StopPause) {
+    let Some(blobs) = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok()) else { return };
+    jobs::processing::run(&pool, &blobs, &prefix, &web::SystemClock, &mut pause).await;
+}
+
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
 /// seul sur la sortie standard, jamais dans les journaux (sortie d'erreur) ; seule son empreinte est enregistrée.
 async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
@@ -362,7 +369,13 @@ async fn main() -> Result<()> {
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let ingestion = tokio::spawn(ingest(pool.clone(), config.blob_dir.clone(), StopPause(stopped)));
+    let ingestion = tokio::spawn(ingest(pool.clone(), config.blob_dir.clone(), StopPause(stopped.clone())));
+    let processing = tokio::spawn(process(
+        pool.clone(),
+        config.blob_dir.clone(),
+        settings.conversation_prefix.clone(),
+        StopPause(stopped),
+    ));
     let app = web::router(settings, pool, Arc::new(web::SystemClock))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -376,6 +389,9 @@ async fn main() -> Result<()> {
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
     if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, ingestion).await.is_err() {
         tracing::warn!("relève interrompue à l'arrêt");
+    }
+    if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, processing).await.is_err() {
+        tracing::warn!("traitement interrompu à l'arrêt");
     }
     tracing::info!("serveur arrêté proprement");
     Ok(())

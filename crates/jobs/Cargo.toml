@@ -4,8 +4,19 @@ version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+# Mêmes règles que le workspace (une table `[lints]` ne peut pas être étendue), plus une exception accordée par Bello
+# le 4 déc. 2026 : le job de traitement crée la capacité système `CanIngest` (P1-T5c). Gardes textuelles (testkit) :
+# `ac_p1_t1_ingest_capability_only_in_authz` n'admet que `crates/jobs/src/processing.rs`, et `Principal::new` reste
+# interdit ici (`ALLOWED_PRODUCTION_FILES`).
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+disallowed_methods = "allow"
 
 [dependencies]
 domain = { path = "../domain", version = "0.0.0" }

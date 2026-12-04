@@ -8,13 +8,15 @@ use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
 use domain::auth::AuthResults;
 use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category};
-use domain::parsed::{IdempotenceKey, ParsedEmail, Sender};
-use domain::threading::{SenderCheck, ThreadDecision, ThreadVia};
+use domain::parsed::{IdempotenceKey, KeyAuth, ParsedEmail, Sender};
+use domain::threading::{ConversationState, SenderCheck, ThreadDecision, ThreadVia, TokenCheck};
 use domain::{ConversationId, EmailAddress, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::RepoError;
-use store::ingest::{Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending};
+use store::ingest::{
+    Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending, recent_from_sender, thread_index,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -24,7 +26,7 @@ const FROM: &str = "fidele@example.net";
 fn email(message_id: &str, from: &str) -> ParsedEmail {
     ParsedEmail {
         message_id: Some(message_id.into()),
-        key: IdempotenceKey::MessageId { id: message_id.into(), from: from.into() },
+        key: IdempotenceKey::MessageId { id: message_id.into(), from: from.into(), auth: KeyAuth::Unverified },
         in_reply_to: vec![],
         references: vec![],
         from: Sender {
@@ -86,6 +88,10 @@ async fn stored(pool: &PgPool, folder: &str, count: u8) -> TestResult<Vec<Pendin
     let mut conn = pool.acquire().await?;
     let all = pending(&mut conn, 100).await?;
     Ok(all.into_iter().filter(|p| (p.folder == domain::mailbox::MailFolder::Junk) == (folder == "junk")).collect())
+}
+
+fn at(offset_s: i64) -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW + offset_s * 1_000_000)?)
 }
 
 async fn ingest(
@@ -265,5 +271,32 @@ async fn ac_p1_t5_effects_applied_by_decide(pool: PgPool) -> TestResult {
     assert_eq!(previous, Some(first.to_string()));
     assert_eq!(count(&pool, "SELECT count(*) FROM email_meta WHERE sender_mismatch").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE conversation_id = (SELECT id FROM conversations ORDER BY created_at, id LIMIT 1)").await?, 4);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_thread_index_reads_known(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 1).await?;
+    let p = inbound.first().ok_or("email stocké")?;
+    let first = opened(ingest(&app, p, &email("orig@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = app.acquire().await?;
+    let headers = vec!["unknown@example.net".to_owned(), "orig@example.net".to_owned()];
+    let contact = EmailAddress::parse(FROM)?;
+    let lookup = thread_index(&mut conn, TokenCheck::Absent, &headers, Some(number), Some(&contact)).await?;
+    assert_eq!(lookup.input.header_matches, vec![first]);
+    assert_eq!(lookup.input.subject_match, Some(first));
+    let known: Vec<_> = lookup.known.iter().map(|k| (k.id, k.state, k.sender)).collect();
+    assert!(known.iter().all(|k| *k == (first, ConversationState::Active, SenderCheck::Contact)), "{known:?}");
+    let stranger = EmailAddress::parse("autre@example.com")?;
+    let lookup = thread_index(&mut conn, TokenCheck::Valid(first), &[], None, Some(&stranger)).await?;
+    let known: Vec<_> = lookup.known.iter().map(|k| k.sender).collect();
+    assert_eq!(known, vec![SenderCheck::Mismatch]);
+    // Décompte des boucles : seuls les emails de l'heure précédente comptent, borné juste au-delà du seuil.
+    assert_eq!(recent_from_sender(&mut conn, "FIDELE@example.net", at(1)?).await?, 1);
+    assert_eq!(recent_from_sender(&mut conn, FROM, at(3601)?).await?, 0);
+    assert_eq!(recent_from_sender(&mut conn, FROM, at(-1)?).await?, 0);
     Ok(())
 }

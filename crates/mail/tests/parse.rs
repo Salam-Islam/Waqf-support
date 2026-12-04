@@ -5,7 +5,7 @@ use std::path::Path;
 
 use domain::auth::{AuthResults, AuthVerdict, AuthservId};
 use domain::limits;
-use domain::parsed::{IdempotenceKey, ParseOutcome, ParseRefusal, ParsedEmail};
+use domain::parsed::{IdempotenceKey, KeyAuth, ParseOutcome, ParseRefusal, ParsedEmail};
 use mail::parse::parse;
 use proptest::prelude::*;
 
@@ -94,11 +94,18 @@ fn ac_p1_t3_message_id_key_stable() -> TestResult {
     let email = |mid: &str, from: &str| format!("From: {from}\r\nMessage-ID: {mid}\r\n\r\nx\r\n").into_bytes();
     let key = |mid: &str, from: &str| -> Result<IdempotenceKey, Error> { Ok(parsed(&email(mid, from))?.key) };
     let base = key("<Ab.1@Example.ORG>", "Nadia@Example.net")?;
-    assert_eq!(base, IdempotenceKey::MessageId { id: "Ab.1@example.org".into(), from: "nadia@example.net".into() });
+    assert_eq!(
+        base,
+        IdempotenceKey::MessageId {
+            id: "Ab.1@example.org".into(),
+            from: "nadia@example.net".into(),
+            auth: KeyAuth::Unverified
+        }
+    );
     assert_eq!(key("  <Ab.1@example.org> ", "nadia@example.net")?, base);
     assert_ne!(key("<ab.1@example.org>", "nadia@example.net")?, base);
     assert_ne!(key("<Ab.1@example.org>", "intrus@example.net")?, base);
-    assert!(base.material(&[0; 32]).starts_with(b"mid\0Ab.1@example.org\0"));
+    assert_eq!(base.material(&[0; 32]), b"mid\0Ab.1@example.org\0nadia@example.net\0none");
     Ok(())
 }
 
@@ -199,4 +206,30 @@ proptest! {
             }
         }
     }
+}
+
+/// Règle D7 (P1-T5c) : même Message-ID et même `From`, mais une copie authentifiée (DMARC `pass` pour le domaine exact)
+/// et une qui ne l'est pas n'ont pas la même clé ; une fausse copie arrivée la première ne cache jamais la vraie.
+#[test]
+fn ac_p1_t5_spoofed_first_copy_never_hides_real() -> TestResult {
+    let trusted = AuthservId::parse("mx.example.org")?;
+    let email = |verdict: &str| {
+        format!(
+            "Authentication-Results: mx.example.org; dmarc={verdict} header.from=example.net\r\n\
+             From: nadia@example.net\r\nMessage-ID: <k@example.net>\r\n\r\nx\r\n"
+        )
+        .into_bytes()
+    };
+    let key = |verdict: &str| -> Result<IdempotenceKey, Error> {
+        match parse(&email(verdict), Some(&trusted), &[]) {
+            ParseOutcome::Parsed(parsed) => Ok(parsed.key),
+            ParseOutcome::Refused(reason) => Err(format!("refusé : {reason:?}").into()),
+        }
+    };
+    let real = key("pass")?;
+    assert!(matches!(real, IdempotenceKey::MessageId { auth: KeyAuth::DmarcAligned, .. }), "{real:?}");
+    assert_ne!(key("fail")?, real);
+    assert_eq!(key("fail")?, key("none")?);
+    assert!(real.material(&[0; 32]).ends_with(b"\0dmarc"));
+    Ok(())
 }

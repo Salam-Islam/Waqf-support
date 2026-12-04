@@ -1,0 +1,171 @@
+//! Traitement des emails stockés (P1-T5c, EMAIL §2 étapes 3 à 9), séparé de la relève (décision D1) : le registre sert
+//! de file durable. Pour chaque email sans issue : brut, analyse, classement, rattachement, puis `commit_inbound` en une
+//! transaction. Seul fichier du code livré qui crée `CanIngest` (garde textuelle et exception clippy de `jobs`).
+//! Les journaux ne citent que l'identifiant du registre, jamais l'email.
+
+use domain::EmailAddress;
+use domain::authz::CanIngest;
+use domain::classify::classify;
+use domain::conversation_number::ConversationPrefix;
+use domain::limits;
+use domain::parsed::ParseOutcome;
+use domain::ports::Clock;
+use domain::ports::{BlobError, BlobStore, RawSha256};
+use domain::threading::{TokenCheck, claimed_sender, resolve_thread, subject_number};
+use domain::timestamp::Timestamp;
+use store::conversation::RepoError;
+use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
+use store::mailboxes::{self, MailboxConfig};
+
+use crate::reception::Pause;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProcessError {
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    #[error("brut absent du stockage")]
+    BlobMissing,
+    #[error(transparent)]
+    Store(#[from] RepoError),
+}
+
+impl From<sqlx::Error> for ProcessError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(RepoError::from(error))
+    }
+}
+
+impl ProcessError {
+    /// Base ou disque injoignables : l'email reste en attente, sans compter d'essai.
+    fn transient(&self) -> bool {
+        matches!(self, Self::Blob(BlobError::Unavailable) | Self::Store(RepoError::Database { sqlstate: None }))
+    }
+}
+
+/// Bilan d'un lot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Processed {
+    pub ingested: usize,
+    pub duplicates: usize,
+    pub refused: usize,
+    pub failed: usize,
+}
+
+/// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2), le préfixe des numéros.
+struct Batch {
+    own: Vec<String>,
+    protected: Vec<String>,
+    prefix: ConversationPrefix,
+    now: Timestamp,
+}
+
+/// Traite au plus `PROCESS_BATCH_MAX` emails en attente des boîtes `mailboxes` (les autres attendent leur boîte).
+/// Un email qui échoue `PROCESS_MAX_ATTEMPTS` fois passe à `failed`, avec une alerte ; une panne de la base ou du disque
+/// arrête le lot sans rien marquer.
+pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    mailboxes: &[MailboxConfig],
+    prefix: &ConversationPrefix,
+    now: Timestamp,
+) -> Result<Processed, ProcessError> {
+    let pending = ingest::pending(&mut *pool.acquire().await?, limits::PROCESS_BATCH_MAX).await?;
+    let own: Vec<String> = mailboxes.iter().map(|m| m.login.to_ascii_lowercase()).collect();
+    let protected = own.iter().filter_map(|o| o.rsplit_once('@')).map(|(_, d)| d.to_owned()).collect();
+    let batch = Batch { own, protected, prefix: prefix.clone(), now };
+    let mut done = Processed::default();
+    for email in &pending {
+        let Some(mailbox) = mailboxes.iter().find(|m| m.id == email.mailbox) else { continue };
+        let mut attempt = 0;
+        let result = loop {
+            attempt += 1;
+            match process_one(pool, blobs, mailbox, &batch, email).await {
+                Err(error) if error.transient() => return Err(error),
+                Err(_) if attempt < limits::PROCESS_MAX_ATTEMPTS => {}
+                result => break result,
+            }
+        };
+        match result {
+            Ok(Some(Ingested::Message { .. })) => done.ingested += 1,
+            Ok(Some(Ingested::Duplicate)) => done.duplicates += 1,
+            Ok(Some(Ingested::AlreadyDone)) => {}
+            Ok(None) => done.refused += 1,
+            Err(error) => {
+                tracing::error!(%error, inbound = email.id(), "email stocké non traité : brut gardé");
+                ingest::record(pool, email, NotIngested::Failed).await?;
+                done.failed += 1;
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// `None` : email refusé par l'analyse, inscrit `refused`.
+async fn process_one<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    mailbox: &MailboxConfig,
+    batch: &Batch,
+    pending: &Pending,
+) -> Result<Option<Ingested>, ProcessError> {
+    let raw = get(blobs, pending.raw).await?.ok_or(ProcessError::BlobMissing)?;
+    let email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
+        ParseOutcome::Parsed(email) => email,
+        ParseOutcome::Refused(reason) => {
+            ingest::record(pool, pending, NotIngested::Refused(reason)).await?;
+            return Ok(None);
+        }
+    };
+    let mut conn = pool.acquire().await?;
+    let from = email.from.address.as_ref().map(EmailAddress::as_str).or(email.from.raw.as_deref()).unwrap_or_default();
+    let recent = ingest::recent_from_sender(&mut conn, from, batch.now).await?;
+    let category = classify(&email, pending.folder, &batch.own, recent);
+    // `In-Reply-To`, puis `References` du plus récent (le dernier) au plus ancien (EMAIL §3).
+    let headers: Vec<String> = email.in_reply_to.iter().chain(email.references.iter().rev()).cloned().collect();
+    let subject = subject_number(&email.subject, &batch.prefix);
+    // Jeton de réponse signé : avec le signeur HMAC et la clé `reply_key` (suite de P1-T5c).
+    let lookup = ingest::thread_index(&mut conn, TokenCheck::Absent, &headers, subject, claimed_sender(&email)).await?;
+    drop(conn);
+    let thread = resolve_thread(&lookup.input, &lookup.known);
+    let caps = ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() };
+    let received = Received { pending, email: &email, category, thread, now: batch.now };
+    Ok(Some(ingest::commit_inbound(pool, received, caps).await?))
+}
+
+/// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
+/// plein. Une panne (base, disque) est journalisée et le lot suivant attend la pause ; rien n'est perdu (registre).
+pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, prefix: &ConversationPrefix, clock: &C, pause: &mut P)
+where
+    B: BlobStore + Clone + Send + 'static,
+    C: Clock,
+    P: Pause,
+{
+    loop {
+        let full = match mailboxes::enabled(pool).await {
+            Ok(list) => match process_batch(pool, blobs, &list, prefix, clock.now()).await {
+                Ok(done) => {
+                    done.ingested + done.duplicates + done.refused + done.failed
+                        >= usize::from(limits::PROCESS_BATCH_MAX)
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai");
+                    false
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, "boîtes mail illisibles, traitement reporté");
+                false
+            }
+        };
+        let delay = if full { std::time::Duration::ZERO } else { limits::PROCESS_POLL_INTERVAL };
+        if !pause.pause(delay).await {
+            return;
+        }
+    }
+}
+
+/// Lit le brut hors de la boucle asynchrone (le stockage est bloquant).
+async fn get<B: BlobStore + Clone + Send + 'static>(blobs: &B, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+    let blobs = blobs.clone();
+    tokio::task::spawn_blocking(move || blobs.get(key)).await.unwrap_or(Err(BlobError::Unavailable))
+}

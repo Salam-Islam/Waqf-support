@@ -187,3 +187,57 @@ proptest! {
         }
     }
 }
+
+/// Le numéro du sujet n'est lu qu'entre crochets, avec le préfixe de l'instance ; le premier valide l'emporte.
+#[test]
+fn ac_p1_t5_subject_number_needs_brackets_and_prefix() -> Result<(), Box<dyn std::error::Error>> {
+    use domain::threading::subject_number;
+    use domain::{ConversationNumber, ConversationPrefix};
+    let ws = ConversationPrefix::parse("WS")?;
+    let n = |v| ConversationNumber::new(v);
+    assert_eq!(subject_number("Re: Horaires [WS-12]", &ws), Some(n(12)?));
+    assert_eq!(subject_number("[AB-3] [WS-0] [WS-7] [WS-8]", &ws), Some(n(7)?));
+    for subject in ["WS-12", "Re: [WS-12", "[ WS-12]", "[ws-12]", "[XWS-12]", "[WS-12 ]", "]WS-12[", ""] {
+        assert_eq!(subject_number(subject, &ws), None, "{subject:?}");
+    }
+    Ok(())
+}
+
+/// Relecture de P1-T5a : un `From` égal au contact mais refusé par DMARC (`fail`, `permerror`) n'est le contact de
+/// personne ; sans vérification ou avec `none`, l'adresse compte.
+#[test]
+fn ac_p1_t5_spoofed_contact_never_attaches() -> Result<(), Box<dyn std::error::Error>> {
+    use domain::EmailAddress;
+    use domain::auth::{AuthResults, AuthVerdict, Verified};
+    use domain::parsed::{IdempotenceKey, ParsedEmail, Sender};
+    use domain::threading::claimed_sender;
+    let address = EmailAddress::parse("fidele@example.net")?;
+    let email = |auth: AuthResults| ParsedEmail {
+        message_id: None,
+        key: IdempotenceKey::Raw,
+        in_reply_to: vec![],
+        references: vec![],
+        from: Sender { raw: Some(address.as_str().into()), display_name: None, address: Some(address.clone()) },
+        recipients: vec![],
+        subject: String::new(),
+        date: None,
+        classification_headers: vec![],
+        report: None,
+        text: None,
+        html: None,
+        attachments: vec![],
+        auth,
+        suspicion: vec![],
+        dsn: None,
+    };
+    let dmarc = |v| AuthResults::Trusted(Verified { dmarc: Some(v), ..Verified::default() });
+    for refused in [AuthVerdict::Fail, AuthVerdict::PermError] {
+        assert_eq!(claimed_sender(&email(dmarc(refused))), None, "{refused:?}");
+    }
+    for counted in
+        [AuthResults::Unknown, dmarc(AuthVerdict::None), dmarc(AuthVerdict::Pass), dmarc(AuthVerdict::TempError)]
+    {
+        assert_eq!(claimed_sender(&email(counted.clone())), Some(&address), "{counted:?}");
+    }
+    Ok(())
+}
