@@ -1,0 +1,221 @@
+//! P1-T5c : traitement des emails stockés (brut → analyse → classement → fil → `commit_inbound`), de bout en bout sur
+//! `MemorySource`, le vrai stockage des bruts et une base jetable. Emails synthétiques, domaines `example.*`.
+
+use std::path::{Path, PathBuf};
+
+use domain::ConversationPrefix;
+use domain::ids::MailboxId;
+use domain::mailbox::{MailFolder, UidValidity};
+use domain::timestamp::Timestamp;
+use jobs::processing::{Processed, process_batch};
+use jobs::reception::ingest_once;
+use mail::MemorySource;
+use sqlx::PgPool;
+use store::blobs::FsBlobStore;
+use store::mailboxes::MailboxConfig;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+/// Heure du système, comme `now()` en base : les messages comptés « dans l'heure » le sont vraiment.
+fn now() -> Result<Timestamp, Error> {
+    let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_micros();
+    Ok(Timestamp::from_unix_micros(i64::try_from(micros)?)?)
+}
+
+fn blob_dir(test: &str) -> Result<(PathBuf, FsBlobStore), Error> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("processing").join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let blobs = FsBlobStore::open(&dir)?;
+    Ok((dir, blobs))
+}
+
+/// Une boîte activée, son dossier des indésirables `Junk`, et sa configuration.
+async fn mailbox(pool: &PgPool) -> Result<(MailboxId, MailboxConfig), Error> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, junk_folder)
+         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support', 'Junk') RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    let id = MailboxId::parse(&id)?;
+    let config = MailboxConfig {
+        id,
+        secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+        junk_folder: Some("Junk".into()),
+        imap_host: "imap".into(),
+        imap_port: 993,
+        login: "support@example.org".into(),
+        authserv_id: None,
+    };
+    Ok((id, config))
+}
+
+struct Fixture {
+    pool: PgPool,
+    id: MailboxId,
+    config: MailboxConfig,
+    source: MemorySource,
+    blobs: FsBlobStore,
+    dir: PathBuf,
+}
+
+impl Fixture {
+    async fn new(pool: PgPool, test: &str) -> Result<Self, Error> {
+        let (id, config) = mailbox(&pool).await?;
+        let (dir, blobs) = blob_dir(test)?;
+        let source = MemorySource::new(UidValidity::new(7).ok_or("UIDVALIDITY nulle")?);
+        Ok(Self { pool, id, config, source, blobs, dir })
+    }
+
+    /// Dépose l'email, le relève (registre `stored`), puis traite le lot.
+    async fn receive(&mut self, folder: MailFolder, raw: String) -> Result<Processed, Error> {
+        self.source.deliver(folder, raw.into_bytes())?;
+        ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, folder).await?;
+        self.process().await
+    }
+
+    async fn process(&self) -> Result<Processed, Error> {
+        let prefix = ConversationPrefix::parse("WS")?;
+        Ok(process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, now()?).await?)
+    }
+
+    /// Statut de la conversation de chaque message, dans l'ordre d'arrivée.
+    async fn threads(&self) -> Result<Vec<(i64, String)>, Error> {
+        Ok(sqlx::query_as(
+            "SELECT c.number, c.status::text FROM messages m JOIN conversations c ON c.id = m.conversation_id
+             ORDER BY m.created_at, m.id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}
+
+fn email(from: &str, id: &str, extra: &str, body: &str) -> String {
+    format!(
+        "From: Nadia <{from}>\r\nTo: support@example.org\r\nSubject: Écran de la mosquée\r\nMessage-ID: <{id}>\r\n\
+         Date: Fri, 04 Dec 2026 10:00:00 +0000\r\n{extra}Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+}
+
+/// EMAIL §2 étape 3 : un email que l'analyse refuse (MIME trop profond) est inscrit `refused`, sans message.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "refused").await?;
+    let mut raw = "From: x@example.net\r\nMessage-ID: <deep@example.net>\r\n".to_owned();
+    for depth in 0..30 {
+        raw.push_str(&format!("Content-Type: multipart/mixed; boundary=\"b{depth}\"\r\n\r\n--b{depth}\r\n"));
+    }
+    raw.push_str("Content-Type: text/plain\r\n\r\nfond\r\n");
+    let done = f.receive(MailFolder::Inbox, raw).await?;
+    assert_eq!(done, Processed { refused: 1, ..Processed::default() });
+    let outcome: (String, Option<String>) =
+        sqlx::query_as("SELECT outcome, refuse_reason FROM inbound_outcomes").fetch_one(&f.pool).await?;
+    assert_eq!(outcome, ("refused".to_owned(), Some("mime_too_deep".to_owned())));
+    assert!(f.threads().await?.is_empty());
+    // Rien n'est retraité ensuite.
+    assert_eq!(f.process().await?, Processed::default());
+    Ok(())
+}
+
+/// F-MAIL-IN-5 : au-delà de `LOOP_MAX_PER_SENDER_PER_HOUR` emails du même expéditeur en une heure, les suivants sont
+/// une boucle, comptée sur les messages déjà reçus.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_loop_rate_counted(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "loop").await?;
+    let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
+    for n in 0..=max {
+        f.receive(MailFolder::Inbox, email("robot@example.net", &format!("{n}@example.net"), "", "encore")).await?;
+    }
+    let categories: Vec<String> = sqlx::query_scalar(
+        "SELECT e.category FROM email_meta e JOIN messages m ON m.id = e.message_id_pk ORDER BY m.created_at, m.id",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    let expected: Vec<&str> = (0..=max).map(|n| if n < max { "human" } else { "loop" }).collect();
+    assert_eq!(categories, expected);
+    Ok(())
+}
+
+/// P1-T4 : une réponse du contact retrouvée dans les indésirables entre dans sa conversation, marquée `from_junk`,
+/// sans la passer en spam (le spam système ne vaut que pour une nouvelle conversation).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_junk_reply_enters_conversation_without_spam(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "junk-reply").await?;
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "L'écran est éteint.")).await?;
+    let reply = email("nadia@example.net", "b@example.net", "In-Reply-To: <a@example.net>\r\n", "Toujours éteint.");
+    assert_eq!(f.receive(MailFolder::Junk, reply).await?.ingested, 1);
+    let threads = f.threads().await?;
+    assert_eq!(threads.len(), 2);
+    assert!(threads.iter().all(|t| *t == (1000, "open".to_owned())), "{threads:?}");
+    let junk: Vec<bool> = sqlx::query_scalar(
+        "SELECT e.from_junk FROM email_meta e JOIN messages m ON m.id = e.message_id_pk ORDER BY m.created_at, m.id",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    assert_eq!(junk, [false, true]);
+    // Un nouvel email venu des indésirables, lui, ouvre une conversation en spam.
+    f.receive(MailFolder::Junk, email("promo@example.com", "c@example.com", "", "Gagnez !")).await?;
+    assert_eq!(f.threads().await?.last(), Some(&(1001, "spam".to_owned())));
+    Ok(())
+}
+
+/// AC-MAIL-IN-3 de bout en bout : une auto-réponse (RFC 3834) du contact rejoint sa conversation en attente sans la
+/// rouvrir.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_autoreply_on_pending_end_to_end(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "autoreply").await?;
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Question")).await?;
+    sqlx::query("UPDATE conversations SET status = 'pending'").execute(&f.pool).await?;
+    let auto = email(
+        "nadia@example.net",
+        "auto@example.net",
+        "In-Reply-To: <a@example.net>\r\nAuto-Submitted: auto-replied\r\n",
+        "Je suis absente jusqu'au 10.",
+    );
+    assert_eq!(f.receive(MailFolder::Inbox, auto).await?.ingested, 1);
+    assert_eq!(f.threads().await?, [(1000, "pending".to_owned()), (1000, "pending".to_owned())]);
+    Ok(())
+}
+
+/// Un brut illisible (ici disparu du stockage) : `PROCESS_MAX_ATTEMPTS` essais, puis `failed` ; le lot continue.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_failed_after_attempts(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "failed").await?;
+    f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "perdu").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    std::fs::remove_dir_all(&f.dir)?;
+    std::fs::create_dir_all(&f.dir)?;
+    std::fs::set_permissions(&f.dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    assert_eq!(f.process().await?, Processed { failed: 1, ..Processed::default() });
+    let outcome: String = sqlx::query_scalar("SELECT outcome FROM inbound_outcomes").fetch_one(&f.pool).await?;
+    assert_eq!(outcome, "failed");
+    assert_eq!(f.process().await?, Processed::default(), "un échec n'est pas retraité");
+    Ok(())
+}
+
+/// Pause simulée : note les délais demandés et demande l'arrêt à la première pause.
+struct StopAtFirst(Vec<std::time::Duration>);
+
+impl jobs::reception::Pause for StopAtFirst {
+    fn pause(&mut self, delay: std::time::Duration) -> impl Future<Output = bool> + Send {
+        self.0.push(delay);
+        std::future::ready(false)
+    }
+}
+
+/// La boucle traite ce qui attend, puis s'arrête dès que l'arrêt est demandé, après la pause d'un lot non plein.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "run").await?;
+    f.source.deliver(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    let mut pause = StopAtFirst(Vec::new());
+    let clock = testkit::FakeClock::new(now()?);
+    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, &clock, &mut pause).await;
+    assert_eq!(pause.0, [domain::limits::PROCESS_POLL_INTERVAL]);
+    assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
+    Ok(())
+}

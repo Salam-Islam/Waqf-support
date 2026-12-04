@@ -93,11 +93,15 @@ pub fn parse_trusted(headers: &[&str], trusted: &AuthservId) -> AuthResults {
 /// serveur de confiance pour ce domaine exact est suspect (F-MAIL-IN-7, décision D5 de P1-T3) : aucun envoi automatique.
 pub fn suspicious(results: &AuthResults, from_domain: Option<&str>, protected: &[String]) -> bool {
     let Some(from) = from_domain.map(str::to_ascii_lowercase) else { return false };
-    let claimed = is_protected(&from, protected);
-    // Un `pass` évalué pour un autre domaine que celui du `From` affiché ne prouve rien.
-    let pass = matches!(results, AuthResults::Trusted(v)
-        if v.dmarc == Some(AuthVerdict::Pass) && v.dmarc_from.as_deref() == Some(from.as_str()));
-    claimed && !pass
+    is_protected(&from, protected) && !dmarc_aligned(results, Some(&from))
+}
+
+/// DMARC `pass` du serveur de confiance pour le domaine exact du `From` affiché : un `pass` évalué pour un autre
+/// domaine ne prouve rien.
+pub fn dmarc_aligned(results: &AuthResults, from_domain: Option<&str>) -> bool {
+    let Some(from) = from_domain.map(str::to_ascii_lowercase) else { return false };
+    matches!(results, AuthResults::Trusted(v)
+        if v.dmarc == Some(AuthVerdict::Pass) && v.dmarc_from.as_deref() == Some(from.as_str()))
 }
 
 /// Domaine protégé, sous-domaines compris (`from` en minuscules).

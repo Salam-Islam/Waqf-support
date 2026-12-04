@@ -25,6 +25,11 @@ pub const INGEST_MIN_POLL_INTERVAL: Duration = Duration::from_secs(5);
 pub const INGEST_MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// Lots relevés d'un dossier par cycle : une boîte très remplie est rattrapée sur plusieurs cycles.
 pub const INGEST_MAX_BATCHES_PER_CYCLE: usize = 50;
+/// Traitement des emails stockés (P1-T5c) : emails lus par lot, et essais avant l'issue `failed` (alerte, brut gardé).
+pub const PROCESS_BATCH_MAX: u16 = 50;
+pub const PROCESS_MAX_ATTEMPTS: u32 = 3;
+/// Pause entre deux lots du traitement quand le précédent n'était pas plein.
+pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
 /// comme par une panne (l'ordre COMMIT puis `\Seen` le tolère).
 pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);

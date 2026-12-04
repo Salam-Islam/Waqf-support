@@ -3,11 +3,11 @@
 //! aucun journal, aucune I/O. Ni le contenu ni les adresses ne sortent d'ici autrement que dans `ParsedEmail`.
 
 use domain::EmailAddress;
-use domain::auth::{AuthResults, AuthservId, impersonates, parse_trusted, suspicious};
+use domain::auth::{AuthResults, AuthservId, dmarc_aligned, impersonates, parse_trusted, suspicious};
 use domain::classify::ReportKind;
 use domain::limits;
 use domain::parsed::{
-    Attachment, DsnReport, IdempotenceKey, ParseOutcome, ParseRefusal, ParsedEmail, Sender, SuspicionReason,
+    Attachment, DsnReport, IdempotenceKey, KeyAuth, ParseOutcome, ParseRefusal, ParsedEmail, Sender, SuspicionReason,
 };
 use mail_parser::{AddressList, Message, MessageParser, PartFlags, TextList};
 
@@ -69,6 +69,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
     let key = message_id.as_ref().map_or(IdempotenceKey::Raw, |id| IdempotenceKey::MessageId {
         id: id.clone(),
         from: from.raw.as_deref().unwrap_or_default().to_ascii_lowercase(),
+        auth: if dmarc_aligned(&auth, from.domain().as_deref()) { KeyAuth::DmarcAligned } else { KeyAuth::Unverified },
     });
     let mut recipients = addresses(message.to());
     recipients.extend(addresses(message.cc()));

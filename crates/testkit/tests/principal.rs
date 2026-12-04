@@ -67,7 +67,8 @@ fn ac_p0_t4_principal_built_only_by_authn() -> TestResult {
     Ok(())
 }
 
-/// P0-T8b : seules `domain`, `testkit` et `authn` lèvent `disallowed-methods` (exception déclarée dans leur `Cargo.toml`).
+/// P0-T8b : seules `domain`, `testkit`, `authn` et `jobs` (pour `CanIngest`, P1-T5c, accord de Bello) lèvent
+/// `disallowed-methods` (exception déclarée dans leur `Cargo.toml`).
 #[test]
 fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
     let mut allowed = Vec::new();
@@ -79,7 +80,7 @@ fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
         }
     }
     allowed.sort();
-    assert_eq!(allowed, ["authn", "domain", "testkit"]);
+    assert_eq!(allowed, ["authn", "domain", "jobs", "testkit"]);
     Ok(())
 }
 
@@ -170,7 +171,30 @@ fn ac_p1_t1_ingest_capability_refused_by_clippy() -> TestResult {
     Ok(())
 }
 
-/// P1-T1 : garde textuelle, comme pour `Principal` : hors des tests, seul `authz` mentionne le constructeur.
+/// Seuls fichiers livrés qui peuvent créer `CanIngest` : sa définition, et le job de traitement (accord de Bello du
+/// 4 déc. 2026, ce seul fichier : aucun autre fichier de `jobs`).
+fn ingest_allowed(relative: &Path) -> bool {
+    relative == Path::new("crates/domain/src/authz.rs") || relative == Path::new("crates/jobs/src/processing.rs")
+}
+
+/// P1-T5c : l'exception de `jobs` ne vaut que pour `processing.rs`, pas pour le reste de la crate ni un fichier homonyme.
+#[test]
+fn ac_p1_t5_ingest_guard_refuses_other_jobs_files() {
+    assert!(ingest_allowed(Path::new("crates/jobs/src/processing.rs")));
+    for other in [
+        "crates/jobs/src/lib.rs",
+        "crates/jobs/src/reception.rs",
+        "crates/jobs/src/processing/mod.rs",
+        "crates/jobs/src/other/processing.rs",
+        "crates/web/src/processing.rs",
+        "crates/app/src/main.rs",
+    ] {
+        assert!(!ingest_allowed(Path::new(other)), "{other}");
+    }
+}
+
+/// P1-T1 : garde textuelle, comme pour `Principal` : hors des tests, seuls `authz` et le job de traitement (P1-T5c, un
+/// seul fichier) mentionnent le constructeur.
 #[test]
 fn ac_p1_t1_ingest_capability_only_in_authz() -> TestResult {
     let root = root();
@@ -180,7 +204,7 @@ fn ac_p1_t1_ingest_capability_only_in_authz() -> TestResult {
     let mut offenders = Vec::new();
     for file in &files {
         let relative = file.strip_prefix(&root)?;
-        let allowed = relative.ends_with("crates/domain/src/authz.rs");
+        let allowed = ingest_allowed(relative);
         if !is_test_code(relative) && !allowed && fs::read_to_string(file)?.contains(&needle) {
             offenders.push(relative.display().to_string());
         }

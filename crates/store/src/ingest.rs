@@ -2,16 +2,19 @@
 //! (purs, `domain`), puis `commit_inbound` écrit **en une transaction** : contact, conversation (ouverte ou changée
 //! seulement par `decide`), message, `email_meta` et l'issue dans `inbound_outcomes`. Une erreur annule tout. Rôle `app_rw`.
 
-use domain::auth::AuthResults;
+use domain::auth::{AuthResults, AuthVerdict};
 use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
 use domain::conversation::{DomainError, Sensitivity};
 use domain::decide::{Command, State, apply, decide};
 use domain::mailbox::MailFolder;
-use domain::parsed::{ParsedEmail, Sender, SuspicionReason};
+use domain::parsed::ParseRefusal;
+use domain::parsed::{ParsedEmail, SuspicionReason};
 use domain::ports::RawSha256;
-use domain::threading::{SenderCheck, ThreadDecision};
-use domain::{ConversationId, EmailAddress, MailboxId, Timestamp};
+use domain::threading::{
+    ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, claimed_sender,
+};
+use domain::{ConversationId, ConversationNumber, EmailAddress, MailboxId, Timestamp, limits};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
@@ -26,6 +29,41 @@ pub struct Pending {
     pub mailbox: MailboxId,
     pub folder: MailFolder,
     pub raw: RawSha256,
+}
+
+impl Pending {
+    /// Identifiant du registre : seule donnée d'un email permise dans une alerte.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// Issue d'un email qui n'entre dans aucune conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotIngested {
+    /// Brut gardé pour un humain, sans réponse automatique (P1-T3 D4).
+    Refused(ParseRefusal),
+    /// Échecs répétés : alerte, brut gardé.
+    Failed,
+}
+
+/// Inscrit l'issue ; un email qui en a déjà une la garde.
+pub async fn record(pool: &PgPool, pending: &Pending, outcome: NotIngested) -> Result<(), RepoError> {
+    let (outcome, reason) = match outcome {
+        NotIngested::Refused(ParseRefusal::MimeTooDeep) => ("refused", Some("mime_too_deep")),
+        NotIngested::Refused(ParseRefusal::TooManyParts) => ("refused", Some("too_many_parts")),
+        NotIngested::Refused(ParseRefusal::Unparsable) => ("refused", Some("unparsable")),
+        NotIngested::Failed => ("failed", None),
+    };
+    sqlx::query(
+        "INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(&pending.id)
+    .bind(outcome)
+    .bind(reason)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Les plus anciens emails stockés sans issue, au plus `limit`.
@@ -50,6 +88,81 @@ pub async fn pending(conn: &mut PgConnection, limit: u16) -> Result<Vec<Pending>
         Ok(Pending { id: row.try_get("id")?, mailbox, folder, raw })
     };
     rows.iter().map(pending).collect()
+}
+
+/// Ce que la base sait des fils candidats, pour `domain::threading::resolve_thread`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadLookup {
+    pub input: ThreadInput,
+    pub known: Vec<KnownConversation>,
+}
+
+/// `header_ids` : `In-Reply-To` puis `References` du plus récent au plus ancien (au plus 101 lus, EMAIL §3).
+pub async fn thread_index(
+    conn: &mut PgConnection,
+    token: TokenCheck,
+    header_ids: &[String],
+    subject: Option<ConversationNumber>,
+    sender: Option<&EmailAddress>,
+) -> Result<ThreadLookup, RepoError> {
+    let ids: Vec<&str> = header_ids.iter().take(limits::PARSED_MAX_REFERENCES + 1).map(String::as_str).collect();
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT m.conversation_id::text FROM unnest($1::text[]) WITH ORDINALITY AS h(mid, ord)
+         JOIN email_meta e ON e.rfc_message_id = h.mid JOIN messages m ON m.id = e.message_id_pk
+         ORDER BY h.ord, m.created_at, m.id LIMIT $2",
+    )
+    .bind(&ids)
+    .bind(i64::try_from(ids.len()).map_err(|_| RepoError::Corrupt)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let parse = |text: &str| ConversationId::parse(text).map_err(|_| RepoError::Corrupt);
+    let header_matches = rows.iter().map(|text| parse(text)).collect::<Result<Vec<_>, _>>()?;
+    let number = subject.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
+    let subject_match: Option<String> = sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1")
+        .bind(number)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let subject_match = subject_match.as_deref().map(parse).transpose()?;
+    let mut candidates: Vec<String> =
+        header_matches.iter().chain(subject_match.iter()).map(|c| c.to_string()).collect();
+    if let TokenCheck::Valid(id) = token {
+        candidates.push(id.to_string());
+    }
+    let rows = sqlx::query(
+        "SELECT c.id::text AS id, c.status::text AS status, EXISTS (SELECT 1 FROM contact_emails ce
+                WHERE ce.contact_id = c.contact_id AND ce.email = $2::citext) AS contact
+         FROM conversations c WHERE c.id = ANY($1::uuid[])",
+    )
+    .bind(&candidates)
+    .bind(sender.map(EmailAddress::as_str))
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut known = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let state = match row.try_get::<String, _>("status")?.as_str() {
+            "closed" => ConversationState::Closed,
+            "spam" => ConversationState::Spam,
+            _ => ConversationState::Active,
+        };
+        let sender = if row.try_get("contact")? { SenderCheck::Contact } else { SenderCheck::Mismatch };
+        known.push(KnownConversation { id: parse(&row.try_get::<String, _>("id")?)?, state, sender });
+    }
+    Ok(ThreadLookup { input: ThreadInput { token, header_matches, subject_match }, known })
+}
+
+/// Emails du même expéditeur reçus dans l'heure avant `now` (P1-T4 D4), compte borné juste au-delà du seuil de boucle.
+pub async fn recent_from_sender(conn: &mut PgConnection, from: &str, now: Timestamp) -> Result<u32, RepoError> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM email_meta WHERE from_address = $1::citext
+            AND received_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' - interval '1 hour'
+            AND received_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' LIMIT $3) AS recent",
+    )
+    .bind(from)
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limits::LOOP_MAX_PER_SENDER_PER_HOUR) + 1)
+    .fetch_one(conn)
+    .await?;
+    u32::try_from(count).map_err(|_| RepoError::Corrupt)
 }
 
 /// Un email analysé, classé et rattaché, prêt à écrire.
@@ -105,7 +218,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         tx.commit().await?;
         return Ok(Ingested::Duplicate);
     }
-    let contact = contact(&mut tx, &r.email.from).await?;
+    let contact = contact(&mut tx, claimed_sender(r.email), r.email.from.display_name.as_deref()).await?;
     let status = effects(r.category).status;
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
@@ -129,8 +242,8 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         ThreadDecision::NewLinked { previous, sender } => {
             (open(&mut tx, &r, &contact, Some(previous), caps).await?, sender == SenderCheck::Mismatch)
         }
-        // Un expéditeur illisible n'est le contact de personne (D4) : rien d'automatique ne lui répond.
-        ThreadDecision::New => (open(&mut tx, &r, &contact, None, caps).await?, r.email.from.address.is_none()),
+        // Un expéditeur illisible (D4) ou dont DMARC échoue n'est le contact de personne : rien d'automatique ne lui répond.
+        ThreadDecision::New => (open(&mut tx, &r, &contact, None, caps).await?, claimed_sender(r.email).is_none()),
     };
     let id = conversation.to_string();
     sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
@@ -184,10 +297,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
 }
 
 /// Le contact de l'adresse validée, créé avec un email non vérifié s'il est inconnu (D5) ; sans adresse lisible, un
-/// contact sans email, au nom affiché (D4). Aucune fusion automatique.
-async fn contact(tx: &mut PgConnection, from: &Sender) -> Result<String, RepoError> {
-    let name = from.display_name.as_deref();
-    let Some(address) = from.address.as_ref().map(EmailAddress::as_str) else {
+/// contact sans email, au nom affiché (D4), de même pour un expéditeur dont DMARC échoue. Aucune fusion automatique.
+async fn contact(tx: &mut PgConnection, from: Option<&EmailAddress>, name: Option<&str>) -> Result<String, RepoError> {
+    let Some(address) = from.map(EmailAddress::as_str) else {
         let insert = sqlx::query_scalar("INSERT INTO contacts (display_name) VALUES ($1) RETURNING id::text");
         return Ok(insert.bind(name).fetch_one(&mut *tx).await?);
     };
@@ -269,18 +381,32 @@ fn suspicion_name(reason: SuspicionReason) -> &'static str {
     }
 }
 
-/// Verdicts du serveur de confiance en minuscules (`SoftFail` donne `softfail`) ; `{}` si rien n'est vérifié.
+/// Verdicts du serveur de confiance (noms de RFC 8601) ; `{}` si rien n'est vérifié.
 fn auth_json(auth: &AuthResults) -> Value {
     let AuthResults::Trusted(verified) = auth else { return json!({}) };
     let mut map = Map::new();
     let verdicts = [("spf", verified.spf), ("dkim", verified.dkim), ("dmarc", verified.dmarc), ("arc", verified.arc)];
     for (method, verdict) in verdicts {
         if let Some(v) = verdict {
-            map.insert(method.into(), json!(format!("{v:?}").to_ascii_lowercase()));
+            map.insert(method.into(), json!(verdict_name(v)));
         }
     }
     if let Some(domain) = &verified.dmarc_from {
         map.insert("dmarc_from".into(), json!(domain));
     }
     Value::Object(map)
+}
+
+fn verdict_name(verdict: AuthVerdict) -> &'static str {
+    match verdict {
+        AuthVerdict::Pass => "pass",
+        AuthVerdict::Fail => "fail",
+        AuthVerdict::SoftFail => "softfail",
+        AuthVerdict::Neutral => "neutral",
+        AuthVerdict::None => "none",
+        AuthVerdict::TempError => "temperror",
+        AuthVerdict::PermError => "permerror",
+        AuthVerdict::Policy => "policy",
+        AuthVerdict::Unrecognized => "unrecognized",
+    }
 }

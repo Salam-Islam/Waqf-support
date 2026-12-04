@@ -267,8 +267,15 @@ un Message-ID sans jeton n'attache que l'email du contact du fil. Tests : `ac_p1
 (emails en attente, `commit_inbound` en une transaction ; conversation ouverte ou changée seulement par `decide`, avec `Command::ReceiveMessage`).
 Tests (dans `testkit`, seul à pouvoir créer `CanIngest` pour un test) : `ac_p1_t5_commit_is_atomic`, `ac_p1_t5_same_key_twice_one_message`,
 `ac_p1_t5_duplicate_kept_not_dropped`, `ac_p1_t5_email_meta_checks`, `ac_p1_t5_effects_applied_by_decide`.
-**[ ] P1-T5c** : worker des emails stockés (parse, classify, resolve, commit), lectures `thread_index` et `recent_from_sender` (bornées),
-signeur HMAC et clé `reply_key`, corpus des fils.
+**[x] P1-T5c1** : worker des emails stockés (`jobs::processing`, parse, classify, resolve, commit), lectures `thread_index` et
+`recent_from_sender` (bornées), lots de 50, 3 essais puis `failed`, panne de base ou de disque sans essai compté ; branché dans `app`.
+Exception accordée par Bello le 4 déc. : seul `crates/jobs/src/processing.rs` crée `CanIngest` (lints de `jobs`, garde textuelle
+`ac_p1_t5_ingest_guard_refuses_other_jobs_files`). Contact : un `From` égal au contact vaut `Mismatch` si DMARC donne fail ou permerror.
+Clé d'idempotence avec la classe d'authentification (D7). Tests : `ac_p1_t5_refused_email_recorded`, `ac_p1_t5_loop_rate_counted`,
+`ac_p1_t5_junk_reply_enters_conversation_without_spam`, `ac_p1_t5_autoreply_on_pending_end_to_end`, `ac_p1_t5_failed_after_attempts`,
+`ac_p1_t5_worker_runs_until_stop`.
+**[ ] P1-T5c2** : signeur HMAC et clé `reply_key` (jeton de réponse : `TokenCheck::Absent` jusque-là), corpus des fils
+(`ac_p1_t5_corpus_threads`).
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.

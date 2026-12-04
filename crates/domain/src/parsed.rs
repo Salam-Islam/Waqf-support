@@ -7,17 +7,28 @@ use crate::classify::ReportKind;
 
 /// Clé d'idempotence (F-MAIL-IN-3, décision D1) : Message-ID normalisé et expéditeur, ou, sans Message-ID, l'empreinte
 /// du brut. Ces octets sont hachés (SHA-256) pour `email_meta.message_id_hash` (P1-T5).
+/// La classe d'authentification fait partie de la clé (règle D7 de P1-T5c) : une copie usurpée, arrivée la première,
+/// ne fait jamais passer la vraie (DMARC `pass` pour le domaine exact du `From`) pour un doublon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdempotenceKey {
-    MessageId { id: String, from: String },
+    MessageId { id: String, from: String, auth: KeyAuth },
     Raw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAuth {
+    DmarcAligned,
+    Unverified,
 }
 
 impl IdempotenceKey {
     /// Octets à hacher ; `raw_sha256` sert quand le Message-ID manque.
     pub fn material(&self, raw_sha256: &[u8; 32]) -> Vec<u8> {
         match self {
-            Self::MessageId { id, from } => [b"mid\0".as_slice(), id.as_bytes(), b"\0", from.as_bytes()].concat(),
+            Self::MessageId { id, from, auth } => {
+                let auth: &[u8] = if *auth == KeyAuth::DmarcAligned { b"\0dmarc" } else { b"\0none" };
+                [b"mid\0".as_slice(), id.as_bytes(), b"\0", from.as_bytes(), auth].concat()
+            }
             Self::Raw => [b"raw\0".as_slice(), raw_sha256.as_slice()].concat(),
         }
     }
