@@ -16,6 +16,7 @@ pub mod locale;
 pub mod mailbox;
 pub mod parsed;
 pub mod ports;
+pub mod quote;
 pub mod reply_token;
 pub mod role;
 pub mod threading;

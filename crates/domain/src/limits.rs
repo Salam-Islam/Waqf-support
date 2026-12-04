@@ -186,3 +186,9 @@ pub const DSN_MAX_BYTES: usize = 64 * KIB;
 pub const INBOX_PAGE_MAX: u16 = 50;
 /// Page d'une conversation (P1-T8b) : derniers messages affichés.
 pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
+/// Texte nouveau (P1-T6a) : longueur au plus d'un en-tête de citation (« Le … a écrit : »), sur une ou deux lignes.
+pub const QUOTE_HEADER_MAX_CHARS: usize = 300;
+/// Bloc d'en-têtes d'Outlook : lignes lues après `De :` pour trouver `Envoyé :`.
+pub const QUOTE_OUTLOOK_LOOKAHEAD_LINES: usize = 4;
+/// Signature mobile (« Envoyé de mon iPhone ») : longueur au plus de la ligne.
+pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
