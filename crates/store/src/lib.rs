@@ -5,6 +5,7 @@ pub mod audit;
 pub mod blobs;
 pub mod conversation;
 pub mod inbound;
+pub mod inbox;
 pub mod ingest;
 pub mod invitations;
 pub mod mailboxes;

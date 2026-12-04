@@ -10,6 +10,7 @@ pub mod decide;
 pub mod display_name;
 pub mod email;
 pub mod ids;
+pub mod inbox;
 pub mod limits;
 pub mod locale;
 pub mod mailbox;

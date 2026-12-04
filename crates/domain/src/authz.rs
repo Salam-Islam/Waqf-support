@@ -185,6 +185,17 @@ fn allow(granted: bool) -> Result<(), Denied> {
     if granted { Ok(()) } else { Err(Denied::Role) }
 }
 
+/// Conversations qu'un agent peut lire (P1-T8a, D3) : un `viewer` ne voit jamais une conversation sensible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadScope {
+    All,
+    NonSensitive,
+}
+
+pub fn read_scope(p: &Principal) -> ReadScope {
+    if handles_conversations(p.role) { ReadScope::All } else { ReadScope::NonSensitive }
+}
+
 pub fn can_reply(p: &Principal) -> Result<CanReply, Denied> {
     allow(handles_conversations(p.role)).map(|()| CanReply { agent: p.agent, _p: Private })
 }

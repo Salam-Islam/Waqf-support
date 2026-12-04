@@ -182,3 +182,5 @@ pub const PARSED_MAX_NAME_CHARS: usize = 255;
 pub const LOOP_MAX_PER_SENDER_PER_HOUR: u32 = 20;
 /// Partie `message/delivery-status` ou `text/rfc822-headers` d'un DSN : octets lus au plus (P1-T4b).
 pub const DSN_MAX_BYTES: usize = 64 * KIB;
+/// Inbox (P1-T8a) : conversations par page.
+pub const INBOX_PAGE_MAX: u16 = 50;

@@ -282,7 +282,12 @@ Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Pla
 Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine, URL signée de 5 min sur le domaine `files.`.
 Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_down_fails_closed`, `ac_p1_t7_signed_url_expires`.
 
-**[ ] P1-T8a — Liste de l'inbox** · **[ ] P1-T8b — Page conversation** · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
+**[x] P1-T8a — Liste de l'inbox** · **[ ] P1-T8b — Page conversation** · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
+P1-T8a (plan validé le 4 déc. : D1 à D6) : `GET /inbox?view=…&after=WS-n`, en lecture seule. Vues de F-INBOX-1 sauf *En retard (SLA)* (P1-T12).
+Un `viewer` ne voit aucune conversation sensible (vue *Sensibles* : 404). Sujet, nom et adresse sont affichés sans contrôle bidirectionnel,
+chacun dans un `<bdi>`, et l'adresse est toujours à côté du nom affiché. La pagination par clé `(priorité, updated_at, id)` peut sauter ou répéter
+une conversation modifiée entre deux pages : c'est accepté, le temps réel (P1-T8c) rafraîchira la liste. AC-INBOX-2 (axe-core) attend l'accord
+sur la dépendance de test `@axe-core/playwright`. Tests : `ac_p1_t8a_*`.
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
