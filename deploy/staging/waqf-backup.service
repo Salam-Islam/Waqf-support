@@ -6,3 +6,7 @@ Type=oneshot
 User=deploy
 Environment=WAQF_BACKUPS=/srv/waqf/backups
 ExecStart=/srv/waqf/staging/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/waqf/backups
+PrivateTmp=true

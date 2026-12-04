@@ -193,13 +193,16 @@ Découpage (plan validé le 2 déc. 2026), en trois PR :
   compose de dev interdit sur un serveur.
 
 
-**[~] P0-T9c — Exploitation du staging** (T9c1 en cours : [~] journaux et sauvegarde, [ ] T9c2 : script d'installation du serveur aux noms de ce dépôt)
+**[~] P0-T9c — Exploitation du staging** (T9c1 : journaux et sauvegarde ; [~] T9c2 : scripts d'installation du serveur aux noms de ce dépôt)
 Suites de la première mise en service (4 déc. 2026, OPERATIONS §2) : le staging n'avait ni sauvegarde ni rotation des journaux.
 T9c1 : `x-logging` dans `compose.yaml` (5 fichiers de 10 Mio au plus par conteneur) ; `deploy/staging/backup.sh` (export `pg_dump` fait dans le conteneur PostgreSQL,
 vérifié par `pg_restore --list`, 0600 dans un dossier 0700, 14 sauvegardes gardées, aucun fichier partiel en cas d'échec) lancé chaque nuit par `waqf-backup.timer`.
 La copie hors serveur chiffrée (OPERATIONS §3) reste une décision du propriétaire : stockage payant.
 Tests : `ac_p0_t9c_staging_logs_rotated`, `ac_p0_t9c_backup_writes_checked_dump_private`, `ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing`,
 `ac_p0_t9c_backup_keeps_last_14`, `ac_p0_t9c_backup_timer_daily_as_deploy`.
+T9c2 (demandes de l'architecte incluses : unités systemd durcies, `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, et alerte si la dernière sauvegarde a plus de 36 h par `backup.sh --check` et `waqf-backup-check.timer`) : `deploy/staging/setup-server.sh` (SSH par clé, pare-feu 22/80/443, Docker, cosign, utilisateur `deploy`, groupe `waqf-secrets` au GID 10999, secrets, sauvegarde nocturne ;
+contournement du 403 IPv6 de Sigstore seulement s'il est constaté) et `first-deploy.sh` (signature vérifiée avant toute commande Docker, `staging.env`, `config.local.toml`, bootstrap, `deploy.sh`).
+Tests : `ac_p0_t9c_scripts_parse_and_use_waqf_names`, `ac_p0_t9c_setup_server_hardening`, `ac_p0_t9c_first_deploy_verifies_before_docker`, `ac_p0_t9c_first_deploy_refuses_tag_or_bad_domain`, `ac_p0_t9c_backup_check_alerts_after_36h`, `ac_p0_t9c_backup_units_sandboxed`.
 
 **[x] Relecture de sécurité de la phase P0** (3 déc. 2026, rapport dans `/mnt/project-files/p0-fin/`) : corrections en PR #53, PR #54, PR #55, PR #56 ; B4 et B5 (CI) attendent l'accord du propriétaire.
 ---

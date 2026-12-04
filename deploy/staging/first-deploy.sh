@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Premier déploiement du staging (P0-T9c2, OPERATIONS §2). Lancé par l'utilisateur `deploy`, depuis /srv/waqf/staging.
+# Usage : WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<64 hexa>   (digest de l'image signée, jamais une étiquette)
+# Vérifie la signature et l'attestation SBOM AVANT toute commande Docker, écrit `staging.env` (variables non secrètes) et
+# `config.local.toml` (config.toml avec `public_origin` du domaine), démarre PostgreSQL, joue le « bootstrap » (rôles), puis passe
+# la main à deploy.sh. Les livraisons suivantes : `set -a; . ./staging.env; set +a; ./deploy.sh sha256:<digest>`.
+set -euo pipefail
+
+readonly IMAGE=ghcr.io/salam-islam/waqf-support
+readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
+readonly ISSUER=https://token.actions.githubusercontent.com
+readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
+readonly DOMAIN_PATTERN='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+
+die() {
+	echo "first-deploy.sh : $*" >&2
+	exit 1
+}
+
+[[ $# -eq 1 && $1 =~ $DIGEST_PATTERN ]] || die "usage : WAQF_DOMAIN=<domaine> first-deploy.sh sha256:<64 hexa> (jamais une étiquette)"
+readonly DIGEST=$1
+readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé (WAQF_DOMAIN)}
+[[ $DOMAIN =~ $DOMAIN_PATTERN ]] || die "domaine invalide : $DOMAIN"
+readonly ROOT=${WAQF_ROOT:-/srv/waqf}
+readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+ref="$IMAGE@$DIGEST"
+cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
+	die "signature absente ou invalide : $ref"
+cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
+	die "attestation SBOM absente ou invalide : $ref"
+echo "signature et SBOM vérifiés"
+
+# `public_origin` prend le domaine ; le reste de la configuration ne change pas.
+sed "s#^public_origin = .*#public_origin = \"https://$DOMAIN\"#" "$DIR/config.toml" >"$DIR/config.local.toml"
+grep -q "^public_origin = \"https://$DOMAIN\"\$" "$DIR/config.local.toml" || die "public_origin introuvable dans config.toml"
+cat >"$DIR/staging.env" <<ENV
+WAQF_DOMAIN=$DOMAIN
+WAQF_SECRETS=$ROOT/secrets
+WAQF_STATE=$ROOT/state
+WAQF_CONFIG=$DIR/config.local.toml
+ENV
+set -a
+. "$DIR/staging.env"
+set +a
+
+export WAQF_APP_DIGEST=$DIGEST
+compose() { docker compose --project-directory "$DIR" --file "$DIR/compose.yaml" "$@"; }
+compose pull postgres caddy
+compose pull app
+compose up --detach --wait postgres
+compose run --rm bootstrap
+exec "$DIR/deploy.sh" "$DIGEST"
