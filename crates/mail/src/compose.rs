@@ -2,7 +2,7 @@
 //! le `Message-ID` sont fournis). Tout texte venu d'un tiers (sujet, nom, identifiants, citation) est nettoyé avant
 //! d'entrer dans un en-tête : aucun retour à la ligne, aucun contrôle bidirectionnel, jamais d'en-tête inventé.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
@@ -180,7 +180,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let mac = signer.mac(format!("loop:{message_id}").as_bytes());
     let loop_tag: String = mac.iter().take(8).map(|b| format!("{b:02x}")).collect();
     let micros = u64::try_from(reply.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
-    let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).unwrap_or(SystemTime::UNIX_EPOCH);
+    let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
 
     let signature = format!("{}\n{agent}\n{BRAND}", t.closing);
     let quote = reply.quoted.map(quote_of).filter(|q| !q.is_empty());
