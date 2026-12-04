@@ -313,3 +313,26 @@ test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
   expect(outside).toEqual([]);
   await context.close();
 });
+
+test("ac_p1_t9a_reply_queued_e2e", async () => {
+  // P1-T9a : réponse saisie dans le formulaire (htmx, jeton CSRF, corps urlencoded), mise en file, puis affichée
+  // « en file d'envoi » et échappée. Boîte désactivée (aucune relève IMAP). Données inventées, domaines example.*.
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Yacine') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'yacine@example.net', id FROM c)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Horaires du vendredi', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi'");
+  problems.length = 0;
+  await page.goto(`/c/WS-${number}`);
+  await page.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam,\n<b>c'est corrigé</b>.");
+  const posted = page.waitForResponse((r) => r.url().endsWith("/reply"));
+  await page.getByRole("button", { name: "Envoyer la réponse" }).click();
+  expect((await posted).status()).toBe(200);
+  await expect(page.getByText("en file d'envoi")).toBeVisible();
+  await expect(page.locator("pre", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
+  expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
+  expect(problems).toEqual([]);
+});

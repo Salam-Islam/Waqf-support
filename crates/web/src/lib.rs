@@ -21,6 +21,7 @@ pub mod rate_limit;
 mod reauth;
 pub mod recovery_code;
 mod renew_codes;
+mod reply;
 pub mod session;
 mod settings;
 
@@ -28,7 +29,7 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{MatchedPath, Request, State};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{from_fn_with_state, map_response};
@@ -142,6 +143,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
         .route("/c/{number}", get(conversation_page::page))
+        .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))

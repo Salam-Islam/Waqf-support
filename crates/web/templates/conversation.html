@@ -9,7 +9,7 @@
 {%- endif %}
 {%- for m in messages %}
 <article>
-<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi>{{ m.from_address }}</bdi>&gt;{% endif %} · <time>{{ m.at }}</time> UTC</header>
+<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi>{{ m.from_address }}</bdi>&gt;{% endif %} · <time>{{ m.at }}</time> UTC{% if m.queued %} · <strong>{{ tr.msg("reply-queued") }}</strong>{% endif %}</header>
 {%- for w in m.warnings %}
 <p role="note"><strong>{{ tr.msg(w) }}</strong>{% if *w == "warn-sender-mismatch" %} <bdi>{{ m.from_address }}</bdi>{% endif %}</p>
 {%- endfor %}
@@ -28,5 +28,18 @@
 {%- endif %}
 </article>
 {%- endfor %}
+{%- if let Some(version) = reply_version %}
+<form hx-post="/c/{{ number }}/reply" hx-target="#reply-status">
+<input type="hidden" name="version" value="{{ version }}">
+<p>{{ tr.msg("reply-to") }} <bdi>{{ email }}</bdi></p>
+{%- if !email_verified %}
+<p role="note"><strong>{{ tr.msg("reply-unverified") }}</strong></p>
+{%- endif %}
+<label for="reply-body">{{ tr.msg("reply-label") }}</label>
+<textarea id="reply-body" name="body" dir="auto" rows="8" required maxlength="20000"></textarea>
+<button>{{ tr.msg("reply-send") }}</button>
+<p id="reply-status" role="status"></p>
+</form>
+{%- endif %}
 </main>
 {% endblock %}

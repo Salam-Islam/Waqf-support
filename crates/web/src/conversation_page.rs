@@ -8,7 +8,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use domain::authz::read_scope;
+use domain::authz::{can_reply, read_scope};
 use domain::inbox::neutralize_bidi;
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow};
@@ -25,6 +25,7 @@ struct Message {
     body: String,
     new_text: Option<String>,
     has_html: bool,
+    queued: bool,
     warnings: Vec<&'static str>,
 }
 
@@ -47,6 +48,7 @@ impl Message {
             body: row.body,
             new_text: row.new_text,
             has_html: row.has_html,
+            queued: row.delivery == "queued",
             warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
         }
     }
@@ -65,6 +67,10 @@ struct ConversationPage<'a> {
     sensitive: bool,
     messages: Vec<Message>,
     older: i64,
+    /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
+    reply_version: Option<i64>,
+    /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
+    email_verified: bool,
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
@@ -103,11 +109,24 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let sensitive = head.sensitive;
+    let (sensitive, email_verified) = (head.sensitive, head.contact_email_verified);
+    let reply_version = can_reply(&principal).ok().map(|_| head.version);
     let messages = page.messages.into_iter().map(Message::of).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
-        let view =
-            ConversationPage { tr, csrf_token, number, subject, contact, email, status, sensitive, messages, older };
+        let view = ConversationPage {
+            tr,
+            csrf_token,
+            number,
+            subject,
+            contact,
+            email,
+            status,
+            sensitive,
+            messages,
+            older,
+            reply_version,
+            email_verified,
+        };
         render(&view)
     })
 }
