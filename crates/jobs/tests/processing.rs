@@ -333,3 +333,97 @@ async fn ac_p1_t5_token_ignored_without_plus_addressing(pool: PgPool) -> TestRes
     assert_eq!(numbers, [1000, 1001, 1002]);
     Ok(())
 }
+
+const OLD_KEY: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+
+/// `{{reply:A}}`, `{{reply-old:A}}`, `{{reply-forged:A}}` (adresse signée par la clé courante, précédente ou une
+/// autre) et `{{number:A}}` (`WS-n`) de la conversation `A` du scénario.
+async fn fill(f: &Fixture, raw: &str, labels: &[(String, String)]) -> Result<String, Error> {
+    let mut out = raw.to_owned();
+    for (label, id) in labels {
+        let conv = domain::ConversationId::parse(id)?;
+        for (kind, key) in [("reply", KEY), ("reply-old", OLD_KEY), ("reply-forged", OTHER_KEY)] {
+            let tag = domain::reply_token::format_reply_tag(&conv, &ReplyKey::from_hex(key.as_bytes(), "k")?);
+            out = out.replace(&format!("{{{{{kind}:{label}}}}}"), &format!("support+{tag}@example.org"));
+        }
+        let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&f.pool)
+            .await?;
+        out = out.replace(&format!("{{{{number:{label}}}}}"), &format!("WS-{number}"));
+    }
+    if out.contains("{{") {
+        return Err(format!("étiquette inconnue : {out}").into());
+    }
+    Ok(out)
+}
+
+fn label_id(labels: &[(String, String)], label: &str) -> Option<String> {
+    labels.iter().find(|(l, _)| l == label).map(|(_, id)| id.clone())
+}
+
+/// P1-T5c2b (EMAIL §3, PLAN P1-T5) : corpus des fils `fixtures/mail/threads/NN-*/`, rejoué par le vrai worker sur
+/// une base jetable, avec `plus_addressing` et une rotation de clés en cours. Chaque ligne d'`expected.txt` :
+/// `<fichier> <étiquette> [mismatch] [prev=<étiquette>]` (étiquette nouvelle : conversation nouvelle), ou
+/// `!close <étiquette>`. Juste à 100 %.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_corpus_threads(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "corpus-threads").await?;
+    f.config.plus_addressing = true;
+    let current = ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?;
+    f.keys = Some(ReplyKeys::new(current, Some(ReplyKey::from_hex(OLD_KEY.as_bytes(), "reply_key_previous")?)));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail/threads");
+    let mut scenarios: Vec<PathBuf> =
+        std::fs::read_dir(&root)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
+    scenarios.sort();
+    assert!(scenarios.len() >= 13, "corpus incomplet");
+    let mut wrong = Vec::new();
+    for dir in &scenarios {
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+        let mut labels: Vec<(String, String)> = Vec::new();
+        for line in std::fs::read_to_string(dir.join("expected.txt"))?.lines().filter(|l| !l.starts_with('#')) {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if let ["!close", label] = words.as_slice() {
+                let id = label_id(&labels, label).ok_or("étiquette inconnue")?;
+                sqlx::query("UPDATE conversations SET status = 'closed' WHERE id = $1::uuid")
+                    .bind(id)
+                    .execute(&f.pool)
+                    .await?;
+                continue;
+            }
+            let [file, label, flags @ ..] = words.as_slice() else {
+                return Err(format!("{name} : « {line} »").into());
+            };
+            let raw = fill(&f, &std::fs::read_to_string(dir.join(file))?, &labels).await?;
+            if f.receive(MailFolder::Inbox, raw).await?.ingested != 1 {
+                wrong.push(format!("{name}/{file} : pas ingéré"));
+                continue;
+            }
+            let (conv, mismatch, previous): (String, bool, Option<String>) = sqlx::query_as(
+                "SELECT m.conversation_id::text, e.sender_mismatch, c.previous_conversation_id::text
+                 FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
+                 ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+            )
+            .fetch_one(&f.pool)
+            .await?;
+            let expected_conv = match label_id(&labels, label) {
+                Some(id) => id,
+                None if labels.iter().any(|(_, id)| *id == conv) => String::new(),
+                None => {
+                    labels.push(((*label).to_owned(), conv.clone()));
+                    conv.clone()
+                }
+            };
+            let expected_previous =
+                flags.iter().find_map(|f| f.strip_prefix("prev=")).map(|l| label_id(&labels, l)).unwrap_or(None);
+            let got = (conv == expected_conv, mismatch, previous);
+            if got != (true, flags.contains(&"mismatch"), expected_previous.clone()) {
+                wrong.push(format!(
+                    "{name}/{file} : attendu {line}, obtenu {got:?} (précédente attendue {expected_previous:?})"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}

@@ -1,0 +1,4 @@
+# Deux adresses signées valides pour deux conversations : ignorées, nouvelle conversation.
+1.eml A
+2.eml B
+3.eml C

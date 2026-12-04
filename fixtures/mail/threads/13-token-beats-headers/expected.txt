@@ -1,0 +1,4 @@
+# Le jeton signé passe avant In-Reply-To d'une autre conversation.
+1.eml A
+2.eml B
+3.eml B

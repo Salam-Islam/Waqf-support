@@ -145,6 +145,9 @@ Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Ya
 UTF-8, Windows-1256, ISO-8859-6, ISO-8859-1 ; quoted-printable, base64 ; transferts, réponses à des transferts, CC multiples ;
 auto-réponses de 5 fournisseurs ; DSN de 3 fournisseurs ; boucles ; sujet sans jeton, jeton falsifié, MAC invalide ;
 pièce jointe EICAR (antivirus), zip chiffré, docm ; bombe MIME (profondeur), 26 Mio, en-têtes géants ; emails sans `Message-ID` ; email déposé dans les indésirables.
+Fils (P1-T5c2b) : `fixtures/mail/threads/NN-*/`, des emails dans l'ordre et `expected.txt` (une étiquette de conversation par email, `mismatch`,
+`prev=<étiquette>` pour une conversation liée, `!close` pour fermer). Les adresses signées et numéros s'écrivent `{{reply:A}}`, `{{reply-old:A}}`
+(clé précédente), `{{reply-forged:A}}` (autre clé) et `{{number:A}}`, remplacés au moment du test.
 
 **Anonymisation** (`tools/anonymize-eml`, sans IA) : règles déterministes (emails, téléphones, IP, IBAN, URLs à jetons, noms repérés dans les en-têtes `From`/`To`
 puis remplacés partout dans le corps), en préservant la structure MIME et les jeux de caractères. Un outil de détection de données personnelles sans LLM
