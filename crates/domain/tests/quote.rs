@@ -1,0 +1,68 @@
+//! P1-T6a : extraction du texte nouveau (EMAIL §5), sur le corpus synthétique `fixtures/mail/quotes/`.
+
+use std::error::Error;
+use std::path::Path;
+
+use domain::quote::{NewText, new_text};
+use proptest::prelude::*;
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+/// Texte affiché par défaut : la partie nouvelle si elle existe, sinon le corps complet.
+fn shown(body: &str) -> String {
+    match new_text(body) {
+        NewText::Trimmed(text) => text,
+        NewText::Whole => body.trim_end().to_owned(),
+    }
+}
+
+#[test]
+fn ac_p1_t6_new_text_cuts_known_separators() -> R<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail/quotes");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".in.txt").map(str::to_owned))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 18, "corpus complet");
+    for name in names {
+        let body = std::fs::read_to_string(dir.join(format!("{name}.in.txt")))?;
+        let expected = std::fs::read_to_string(dir.join(format!("{name}.out.txt")))?;
+        assert_eq!(shown(&body), expected.trim_end(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t6_new_text_never_empty() {
+    for body in
+        ["", " ", "x", "On Mon, Dec 4, 2026 at 10:12 AM X <x@example.org> wrote:\n> a", "-- \nNadia", "> a\n> b"]
+    {
+        assert_eq!(new_text(body), NewText::Whole, "{body:?}");
+    }
+}
+
+proptest! {
+    /// Le texte nouveau est toujours un début du corps (on ne retire qu'une fin), d'au moins 2 caractères visibles,
+    /// et différent du corps complet.
+    #[test]
+    fn prop_new_text_is_nonempty_prefix(lines in proptest::collection::vec(
+        prop_oneof![
+            "[a-zé ]{0,12}".prop_map(String::from),
+            Just("> cité".to_owned()),
+            Just("-- ".to_owned()),
+            Just("Sent from my phone".to_owned()),
+            Just("Le 4 déc. 2026, X <x@example.org> a écrit :".to_owned()),
+            Just("On Mon, Dec 4, 2026 X <x@example.org>".to_owned()),
+            Just("wrote:".to_owned()),
+            Just("-----Original Message-----".to_owned()),
+            Just("From: X".to_owned()),
+            Just("Sent: 4 Dec 2026".to_owned()),
+        ], 0..12)) {
+        let body = lines.join("\n");
+        if let NewText::Trimmed(text) = new_text(&body) {
+            prop_assert!(body.starts_with(&text));
+            prop_assert!(text.trim().chars().count() >= 2);
+            prop_assert_ne!(text.as_str(), body.trim_end());
+        }
+    }
+}

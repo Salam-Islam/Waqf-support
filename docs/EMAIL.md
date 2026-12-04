@@ -119,6 +119,9 @@ Heuristiques combinées, testées sur le corpus :
 - Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … ».
 - Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
 - Le corps complet reste toujours accessible (« Afficher tout »).
+- Garde-fous (P1-T6a, `domain::quote`) : on ne coupe qu'en début de ligne et on ne retire qu'une fin du corps. Un en-tête « Le … a écrit : »
+  doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la première contient l'adresse (coupure de Gmail).
+  Les blocs `>` intercalés avec des réponses sont gardés. Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
 
 ## 6. Rendu sécurisé du HTML reçu
 - `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
