@@ -102,6 +102,23 @@ accès, mots de passe et clés restent entre les mains du propriétaire (ARCHITE
    en IPv4 : dans l'audit, les deux lignes `agent.login` doivent porter des empreintes d'IP différentes, et aucune celle de la passerelle
    Docker. Sinon, pas d'`AAAA`.
 
+Journal de la première mise en service du staging (4 déc. 2026 ; VPS 2 d'OVHcloud à Strasbourg sous Debian 13, sous-domaine `staging.carnehalal.it`) :
+- DNS : `A` (TTL 5 min) et `CAA 0 issue "letsencrypt.org"` sur le sous-domaine seulement ; **pas d'`AAAA`** tant que la vérification IPv6 (étape 6) n'est pas faite ;
+  DNSSEC pas encore activé (il touche tout le domaine : décision du propriétaire).
+- OVHcloud livre le compte `debian` avec un mot de passe temporaire déjà expiré : première connexion en `ssh -t`, changement du mot de passe, puis clé seule
+  (le serveur ne l'accepte plus ensuite). `sudo` n'y demande pas de mot de passe.
+- Dans une commande `sudo`, le `*` est développé par le shell de l'utilisateur, pas par root : écrire `sudo sh -c '… /dossier/* …'`.
+- **cosign et IPv6** : depuis ce VPS, le CDN de la racine de confiance de Sigstore (`tuf-repo-cdn.sigstore.dev`) répond 403 en IPv6 et 200 en IPv4, donc
+  `cosign verify` échoue et le déploiement s'arrête (comportement voulu). Contournement en place : une ligne `<IPv4>  tuf-repo-cdn.sigstore.dev` dans `/etc/hosts`
+  (adresse donnée par `getent ahostsv4 tuf-repo-cdn.sigstore.dev`). L'adresse peut changer : si cosign échoue de nouveau avec un 403 sur ce nom, vérifier cette ligne
+  en premier. Ne jamais contourner en sautant la vérification.
+- Le digest à passer à `deploy.sh` est celui de l'index de l'image : `docker buildx imagetools inspect ghcr.io/salam-islam/waqf-support:<sha du commit> --format '{{.Manifest.Digest}}'`.
+  Les lignes `vnd.docker.reference.digest` de la sortie complète sont celles des attestations, pas de l'image.
+- Compte du premier admin : `bootstrap-admin` ne demande **aucun mot de passe** (connexion par passkey). Le lien d'invitation, valable 48 h, est affiché une seule fois ;
+  le propriétaire le lance et l'ouvre lui-même, et il ne le colle jamais dans un chat ni dans un fichier.
+- **À refaire** : ce premier déploiement a été fait avec une image de l'ancien dépôt (archivé), donc avec les anciens noms de dossiers, de base et de variables.
+  Il faut le rebasculer sur une image publiée par ce dépôt (noms `WAQF_*`, base `waqf`, groupe `waqf-secrets`) : nouveau volume de base, nouveaux secrets, puis le premier déploiement ci-dessus.
+
 Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, il faut donc la supprimer avant d'en créer une autre.
 1. `docker compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf` (mot de passe : secret `migrator_password`), puis
    `DELETE FROM agent_invitations WHERE created_by IS NULL AND used_at IS NULL;`
