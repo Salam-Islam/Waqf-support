@@ -5,6 +5,7 @@ use domain::authz::ReadScope;
 use domain::authz::can_reply;
 use domain::decide::{Command, Decided, State, decide};
 use domain::inbox::InboxView;
+use domain::ports::SendFailure;
 use domain::reply::ReplyBody;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
@@ -13,7 +14,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::{QueuedReply, new_message_id, queue_public_reply};
-use store::{inbox, recipient};
+use store::{inbox, recipient, send};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -251,5 +252,136 @@ async fn ac_p1_t9b_unparseable_recipient_refused_at_queue(pool: PgPool) -> TestR
     let (decided, _) = reply(&app, id).await?;
     assert!(matches!(queue(&app, &decided, "Salam").await, Err(RepoError::NoRecipient)));
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    Ok(())
+}
+
+// ---- P1-T9b2b : file d'envoi (bail, relances, issue d'un envoi) ----
+
+/// Instant des tests d'envoi : les lignes de l'outbox sont rendues disponibles depuis l'origine des temps.
+const T0: i64 = NOW;
+const SECOND: i64 = 1_000_000;
+
+/// Une réponse mise en file par l'application, disponible dès `T0` ; renvoie son message.
+async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> {
+    let id = fixture(pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(pool).await?;
+    Ok((id, message))
+}
+
+async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
+    Ok(send::claim(app, Timestamp::from_unix_micros(at)?).await?)
+}
+
+async fn outcome(pool: &PgPool) -> TestResult<(Option<String>, String, bool, bool)> {
+    Ok(sqlx::query_as(
+        "SELECT o.send_error, m.delivery::text, o.sent_at IS NOT NULL, o.dead_at IS NOT NULL
+         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Deux travailleurs en même temps : une seule réservation (`SKIP LOCKED` et bail).
+#[sqlx::test]
+async fn ac_p1_t9b_two_workers_never_claim_same_row(pool: PgPool) -> TestResult {
+    let (_, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let (a, b) = tokio::join!(claim_at(&app, T0), claim_at(&app, T0));
+    let claimed: Vec<_> = [a?, b?].into_iter().flatten().collect();
+    assert_eq!(claimed.len(), 1);
+    assert_eq!((claimed[0].message_id.as_str(), claimed[0].attempts), (message.to_string().as_str(), 1));
+    // Le bail tient : personne d'autre avant son expiration ; après, une deuxième tentative.
+    assert!(claim_at(&app, T0 + 60 * SECOND).await?.is_none());
+    let again = claim_at(&app, T0 + 301 * SECOND).await?.ok_or("bail expiré : à reprendre")?;
+    assert_eq!(again.attempts, 2);
+    Ok(())
+}
+
+/// Un message annulé (ou déjà parti) ne se réserve plus.
+#[sqlx::test]
+async fn ac_p1_t9b_claim_skips_message_no_longer_queued(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE kind = 'public_reply'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    assert!(claim_at(&app, T0).await?.is_none());
+    Ok(())
+}
+
+/// Envoyé : la ligne et le message sont marqués ensemble, plus de réservation, aucune erreur gardée.
+#[sqlx::test]
+async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?;
+    assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
+    assert!(claim_at(&app, T0 + 3_600 * SECOND).await?.is_none());
+    Ok(())
+}
+
+/// Refus définitif : plus de relance, le message est en échec, le code est catégorisé.
+#[sqlx::test]
+async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let failure = SendFailure::Permanent { code: Some(550) };
+    send::finish_failed(
+        &app,
+        &claimed,
+        &failure.error_code(),
+        failure.retry_after(claimed.attempts),
+        Timestamp::from_unix_micros(T0)?,
+    )
+    .await?;
+    assert_eq!(outcome(&pool).await?, (Some("smtp_permanent:550".to_owned()), "failed".to_owned(), false, true));
+    assert!(claim_at(&app, T0 + 86_400 * SECOND).await?.is_none());
+    Ok(())
+}
+
+/// Refus temporaire : relance après 1 min, puis 5, 15 et 60 min ; la cinquième tentative échouée met fin aux relances.
+#[sqlx::test]
+async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let failure = SendFailure::Transient { code: Some(451) };
+    let mut at = T0;
+    for (attempt, wait) in [(1, 60), (2, 300), (3, 900), (4, 3_600)] {
+        let claimed = claim_at(&app, at).await?.ok_or("à réserver")?;
+        assert_eq!(claimed.attempts, attempt);
+        let retry = failure.retry_after(claimed.attempts);
+        send::finish_failed(&app, &claimed, &failure.error_code(), retry, Timestamp::from_unix_micros(at)?).await?;
+        assert_eq!(outcome(&pool).await?, (Some("smtp_transient:451".to_owned()), "queued".to_owned(), false, false));
+        assert!(claim_at(&app, at + (wait - 1) * SECOND).await?.is_none(), "trop tôt après {wait} s");
+        at += wait * SECOND;
+    }
+    let last = claim_at(&app, at).await?.ok_or("cinquième tentative")?;
+    assert_eq!(last.attempts, 5);
+    send::finish_failed(
+        &app,
+        &last,
+        &failure.error_code(),
+        failure.retry_after(last.attempts),
+        Timestamp::from_unix_micros(at)?,
+    )
+    .await?;
+    assert_eq!(outcome(&pool).await?, (Some("smtp_transient:451".to_owned()), "failed".to_owned(), false, true));
+    assert!(claim_at(&app, at + 86_400 * SECOND).await?.is_none());
+    Ok(())
+}
+
+/// Un travailleur disparu pendant la dernière tentative : le bail expiré met fin à la ligne en `unknown_result`.
+#[sqlx::test]
+async fn ac_p1_t9b_exhausted_lease_ends_as_unknown_result(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    sqlx::query("UPDATE outbox SET attempts = 5, next_attempt_at = 'epoch'::timestamptz + interval '1 second'")
+        .execute(&pool)
+        .await?;
+    let app = app_pool(&pool).await?;
+    assert!(claim_at(&app, T0).await?.is_none());
+    assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
     Ok(())
 }

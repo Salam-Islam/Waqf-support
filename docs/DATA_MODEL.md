@@ -351,7 +351,7 @@ CREATE TABLE outbox (
   not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
-  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient)(:[245][0-9]{2})?$'),
+  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),
                    -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
   cancelled_at     timestamptz,

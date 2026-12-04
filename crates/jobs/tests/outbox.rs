@@ -1,0 +1,227 @@
+//! P1-T9b2b : travailleur d'envoi des réponses (outbox → composition → envoi). Faux expéditeur en mémoire, base jetable.
+//! Données inventées, domaines `example.*`.
+
+use std::sync::Mutex;
+
+use domain::ConversationPrefix;
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::reply_token::reply_conversation;
+use domain::timestamp::Timestamp;
+use jobs::outbox::{Outcome, run_once};
+use mail::reply::{ReplyKey, ReplyKeys};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+const CONVERSATION: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+const MESSAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
+const T0: i64 = 1_796_205_600_000_000;
+
+/// Faux serveur : répond selon la liste `script` (puis succès) et garde chaque message présenté.
+struct Fake {
+    script: Mutex<Vec<Result<(), SendFailure>>>,
+    sent: Mutex<Vec<OutgoingMail>>,
+}
+
+impl Fake {
+    fn new(script: Vec<Result<(), SendFailure>>) -> Self {
+        Self { script: Mutex::new(script), sent: Mutex::new(Vec::new()) }
+    }
+    fn calls(&self) -> Vec<OutgoingMail> {
+        self.sent.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+/// `run_once` prend l'expéditeur par valeur : une référence au faux, pour garder ses appels.
+struct Shared<'a>(&'a Fake);
+
+impl OutboundMail for Shared<'_> {
+    async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
+        self.0.send(mail).await
+    }
+}
+
+impl OutboundMail for Fake {
+    async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
+        if let Ok(mut sent) = self.sent.lock() {
+            sent.push(mail.clone());
+        }
+        let mut script = self.script.lock().map_err(|_| SendFailure::Network)?;
+        if script.is_empty() { Ok(()) } else { script.remove(0) }
+    }
+}
+
+/// Les connexions de l'application agissent en `app_rw`.
+async fn app_pool(pool: &PgPool) -> Result<PgPool, Error> {
+    let options = (*pool.connect_options()).clone();
+    Ok(PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with(options)
+        .await?)
+}
+
+/// Une conversation avec un message du client, une réponse en file et sa ligne d'outbox disponible depuis l'origine.
+/// `emails` : les adresses du contact, de la plus ancienne à la plus récente, avec leur statut.
+async fn fixture(pool: &PgPool, emails: &[(&str, &str)]) -> Result<(), Error> {
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'a@example.org', 'Aïcha', 'agent');
+         INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'support@example.org', 'reply.example.org', 'imap.example.org', 993,
+                   'smtp.example.org', 587, 'mailbox-support');
+         INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'Nadia');
+         INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000c1', '0190a8f0-0000-7000-8000-0000000000d1',
+                   '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'Écran noir', 'open', now());
+         INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, body_new_text)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+                   '0190a8f0-0000-7000-8000-0000000000d1', 'Bonjour,\nl''écran reste noir.', NULL);
+         INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, in_reply_to, references_ids,
+                                 from_address, auth_results, category)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000f1', 'client-1@example.net', decode(repeat('01', 32), 'hex'),
+                   decode(repeat('02', 32), 'hex'), 'client-0@example.net', ARRAY['client-0@example.net'],
+                   'nadia@example.net', '{}', 'human');
+         INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
+                   '0190a8f0-0000-7000-8000-00000000000a', 'Salam, c''est corrigé.', 'queued');
+         INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
+           VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1',
+                   '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\", \"conversation_id\": \"0190a8f0-0000-7000-8000-0000000000c1\"}',
+                   'epoch', 'epoch')",
+    )
+    .execute(pool)
+    .await?;
+    for (offset, (email, status)) in (1..).zip(emails) {
+        sqlx::query(
+            "INSERT INTO contact_emails (email, contact_id, status, created_at)
+             VALUES ($1, '0190a8f0-0000-7000-8000-0000000000d1', $2::email_status, 'epoch'::timestamptz + $3 * interval '1 second')",
+        )
+        .bind(email)
+        .bind(status)
+        .bind(offset)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+fn keys() -> Result<ReplyKeys, Error> {
+    Ok(ReplyKeys::new(ReplyKey::from_hex("33".repeat(32).as_bytes(), "reply-key")?, None))
+}
+
+async fn run(app: &PgPool, fake: &Fake, at: i64) -> Result<Outcome, Error> {
+    let keys = keys()?;
+    let prefix = ConversationPrefix::parse("WS")?;
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
+    Ok(run_once(app, keys.signer(), &prefix, open, Timestamp::from_unix_micros(at)?).await?)
+}
+
+async fn state(pool: &PgPool) -> Result<(Option<String>, String), Error> {
+    Ok(sqlx::query_as("SELECT o.send_error, m.delivery::text FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid")
+        .fetch_one(pool)
+        .await?)
+}
+
+/// La réponse part vers la première adresse qui ne rebondit pas, rattachée au fil du client, avec le `Message-ID`
+/// réservé à la mise en file, et le message passe en « envoyé ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("ancienne@example.net", "bouncing"), ("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Idle);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    assert_eq!((mail.from.as_str(), mail.to.as_str()), ("support@example.org", "nadia@example.net"));
+    let raw = String::from_utf8(mail.raw)?.replace("\r\n ", " ");
+    let header = |name: &str| {
+        raw.lines()
+            .find(|l| l.to_ascii_lowercase().starts_with(&format!("{name}:")))
+            .map(|l| l[name.len() + 1..].trim().to_owned())
+    };
+    assert_eq!(header("message-id").as_deref(), Some(format!("<{MESSAGE}@reply.example.org>").as_str()));
+    assert_eq!(header("in-reply-to").as_deref(), Some("<client-1@example.net>"));
+    assert_eq!(header("references").as_deref(), Some("<client-0@example.net> <client-1@example.net>"));
+    assert!(header("subject").is_some_and(|s| s.contains("[WS-")), "{raw}");
+    let reply_to = header("reply-to").ok_or("pas de Reply-To")?;
+    let conversation = reply_conversation(&reply_to, "reply.example.org", &[keys()?.signer()]);
+    assert_eq!(conversation.map(|c| c.to_string()).as_deref(), Some(CONVERSATION));
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
+/// 5xx : un seul essai, le message est en échec, le code est gardé sans adresse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_permanent_error_stops(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    assert_eq!(run(&app, &fake, T0 + 86_400_000_000).await?, Outcome::Idle);
+    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(state(&pool).await?, (Some("smtp_permanent:550".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// 4xx : relancé une minute plus tard avec le même `Message-ID` (un doublon éventuel reste un seul message pour le client).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_transient_error_retried_with_same_message_id(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(run(&app, &fake, T0 + 30_000_000).await?, Outcome::Idle);
+    assert_eq!(state(&pool).await?, (Some("smtp_transient:451".to_owned()), "queued".to_owned()));
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    let calls = fake.calls();
+    let id = |m: &OutgoingMail| {
+        String::from_utf8_lossy(&m.raw).lines().find(|l| l.starts_with("Message-ID:")).map(str::to_owned)
+    };
+    assert_eq!(calls.len(), 2);
+    assert!(id(&calls[0]).is_some() && id(&calls[0]) == id(&calls[1]));
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
+/// Plus aucune adresse utilisable au moment de partir : rien n'est envoyé, le message est en échec.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_without_recipient_fails_no_recipient(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "bouncing")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("no_recipient".to_owned()), "failed".to_owned()));
+    Ok(())
+}
+
+/// Aucune adresse ne figure dans la ligne d'outbox ni dans son erreur (INV-11).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_outbox_row_keeps_no_address_after_send(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    run(&app, &fake, T0).await?;
+    let dump: String = sqlx::query_scalar("SELECT o::text FROM outbox o").fetch_one(&pool).await?;
+    assert!(!dump.contains("nadia") && !dump.contains("example.net"), "{dump}");
+    Ok(())
+}
+
+/// Un domaine de réponse que la construction MIME refuse : rien ne part, fin définitive en `compose_failed`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_compose_failure_ends_as_compose_failed(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE mailboxes SET reply_domain = 'domaine invalide'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    assert!(fake.calls().is_empty());
+    assert_eq!(state(&pool).await?, (Some("compose_failed".to_owned()), "failed".to_owned()));
+    Ok(())
+}

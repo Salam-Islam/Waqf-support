@@ -31,3 +31,19 @@ fn ac_p1_t9b_send_error_codes_match_schema() {
     }
     assert!(!fits_schema("smtp_permanent:354") && !fits_schema("autre"));
 }
+
+/// Relances : 1 min, 5 min, 15 min, 1 h ; jamais après un refus définitif ni après `OUTBOX_MAX_ATTEMPTS` tentatives.
+#[test]
+fn ac_p1_t9b_retry_schedule_bounded() {
+    use std::time::Duration;
+    let secs = |failure: SendFailure, attempts| failure.retry_after(attempts).map(|d| d.as_secs());
+    assert_eq!(secs(SendFailure::Transient { code: Some(451) }, 1), Some(60));
+    assert_eq!(secs(SendFailure::Network, 2), Some(300));
+    assert_eq!(secs(SendFailure::Tls, 3), Some(900));
+    assert_eq!(secs(SendFailure::Network, 4), Some(3_600));
+    assert_eq!(SendFailure::Network.retry_after(domain::limits::OUTBOX_MAX_ATTEMPTS), None);
+    assert_eq!(SendFailure::Network.retry_after(0), Some(Duration::from_secs(60)));
+    for attempts in 0..10 {
+        assert_eq!(SendFailure::Permanent { code: Some(550) }.retry_after(attempts), None);
+    }
+}

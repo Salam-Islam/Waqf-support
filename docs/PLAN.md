@@ -322,7 +322,7 @@ car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
-**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (**[x] T9b1**, **[~] T9b2** = T9b2a transport faite, [ ] T9b2b worker, [ ] T9b3) · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (**[x] T9b1**, **[x] T9b2** (T9b2a transport, T9b2b worker), [ ] T9b3) · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
 Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
 Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
 Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
@@ -344,8 +344,12 @@ qu'elle n'est pas `verified`) et `mail::compose` (fonction pure, `lettre` 0.11.2
 citation à 2 000 caractères, texte tiers nettoyé, `X-Waqf-Loop` = 16 hexadécimaux d'un HMAC du `Message-ID`, instantanés FR/AR/EN dans
 `fixtures/mail/out/`). Licence 0BSD ajoutée à `deny.toml` (accord de Bello, `quoted_printable` tirée par lettre). T9b2, coupé en deux : **T9b2a** = port `OutboundMail` (domaine : `OutgoingMail`, `SendFailure` et son code `send_error`) et `mail::smtp::SmtpSender`
 (lettre + rustls/ring ; TLS toujours exigé : 465 = TLS dès la connexion, autre port = STARTTLS obligatoire ; texte en clair seulement vers la boucle
-locale, pour les tests ; timeout 30 s ; la coupure après DATA donne `network`, le doublon éventuel est le sujet de T9c) ; **T9b2b** = worker `SKIP LOCKED`
-(composition, envoi, `sent_at` ou relance avec backoff, `dead_at` sur 5xx). T9b3 : copie dans « Envoyés » (`sent_copy`).
+locale, pour les tests ; timeout 30 s ; la coupure après DATA donne `network`, le doublon éventuel est le sujet de T9c) ; **T9b2b** = `store::send` (réservation `FOR UPDATE SKIP LOCKED` avec bail
+de 5 min et tentative comptée, sans transaction ouverte pendant l'envoi ; `finish_sent`, `finish_failed` ; `context` relit le message avec la règle du
+destinataire de l'écran) et `jobs::outbox::run_once` (composition, envoi, relances 1, 5, 15, 60 min, fin après 5 tentatives, `dead_at` sur 5xx, ligne
+perdue après sa dernière tentative = `unknown_result`). Migration 0017 : code `compose_failed`. La page montre « en file », « envoyée » ou « échec de
+l'envoi ». Langue par défaut des réponses : `fr` tant que la conversation n'a pas de langue. Pas encore branché dans `app` ; le passage en « en attente »
+(`PublicReplySent`) et l'annulation restent à T9c. T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.
