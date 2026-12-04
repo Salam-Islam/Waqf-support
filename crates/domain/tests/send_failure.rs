@@ -1,0 +1,33 @@
+//! P1-T9b2a : les codes d'échec d'envoi tiennent dans le format de la colonne `outbox.send_error` (migration 0016).
+
+use domain::ports::SendFailure;
+
+/// `^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient)(:[245][0-9]{2})?$`
+fn fits_schema(code: &str) -> bool {
+    let (kind, smtp) = code.split_once(':').map_or((code, None), |(k, c)| (k, Some(c)));
+    let kind_ok =
+        ["smtp_permanent", "smtp_transient", "network", "tls", "unknown_result", "no_recipient"].contains(&kind);
+    let smtp_ok =
+        smtp.is_none_or(|c| c.len() == 3 && c.starts_with(['2', '4', '5']) && c.chars().all(|d| d.is_ascii_digit()));
+    kind_ok && smtp_ok
+}
+
+#[test]
+fn ac_p1_t9b_send_error_codes_match_schema() {
+    let all = [
+        SendFailure::Permanent { code: Some(550) },
+        SendFailure::Permanent { code: None },
+        SendFailure::Transient { code: Some(451) },
+        SendFailure::Transient { code: None },
+        SendFailure::Network,
+        SendFailure::Tls,
+    ];
+    for failure in all {
+        assert!(fits_schema(&failure.error_code()), "{failure:?} : {}", failure.error_code());
+    }
+    // Un code SMTP hors des familles prévues (3xx, 1xx, hors plage) est omis plutôt que stocké de travers.
+    for odd in [100, 354, 600, 0, 9999] {
+        assert_eq!(SendFailure::Permanent { code: Some(odd) }.error_code(), "smtp_permanent", "{odd}");
+    }
+    assert!(!fits_schema("smtp_permanent:354") && !fits_schema("autre"));
+}

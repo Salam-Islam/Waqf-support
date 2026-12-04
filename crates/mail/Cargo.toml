@@ -23,8 +23,9 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 # Nettoyage du HTML reçu (ADR 0015, P1-T6b) : liste blanche sur un vrai parseur HTML5.
 ammonia = "=4.2.5"
 domain = { path = "../domain", version = "0.0.0" }
-# Construction MIME des réponses (ADR 0015, P1-T9b1) : `builder` seulement, sans transport ni TLS (le transport SMTP vient en T9b2).
-lettre = { version = "=0.11.24", default-features = false, features = ["builder"] }
+# Construction MIME (P1-T9b1) et transport SMTP (P1-T9b2) des réponses, ADR 0015 §4 : rustls avec ring (pas d'OpenSSL, pas d'aws-lc-rs),
+# autorités du système, sans pool de connexions.
+lettre = { version = "=0.11.24", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs"] }
 # Adresses de réponse signées (ADR 0012, P1-T5c2) : mêmes versions que `store` et `web`.
 hmac = "0.13.0"
 sha2 = "0.11.1"

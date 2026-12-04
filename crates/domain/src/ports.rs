@@ -1,6 +1,7 @@
 //! Ports : ce dont le cœur pur a besoin du monde extérieur (ARCHITECTURE.md §3). Le cœur ne lit jamais l'heure
 //! ni le hasard lui-même : on les lui donne.
 
+use crate::email::EmailAddress;
 use crate::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
 use crate::timestamp::Timestamp;
 
@@ -100,4 +101,53 @@ pub enum BlobError {
 pub trait BlobStore {
     fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError>;
     fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError>;
+}
+
+/// Un message prêt à partir (P1-T9b2) : l'enveloppe, puis le brut MIME composé par `mail::compose`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutgoingMail {
+    pub from: EmailAddress,
+    pub to: EmailAddress,
+    pub raw: Vec<u8>,
+}
+
+/// Échec d'un envoi. Ne porte jamais le texte du serveur : il peut citer l'adresse du destinataire (`DATA_MODEL`
+/// `outbox.send_error`). Seul le code SMTP à trois chiffres est gardé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SendFailure {
+    /// 5xx : refus définitif, pas de relance.
+    #[error("refus définitif du serveur")]
+    Permanent { code: Option<u16> },
+    /// 4xx : refus temporaire, à relancer.
+    #[error("refus temporaire du serveur")]
+    Transient { code: Option<u16> },
+    /// Connexion, délai ou coupure (le message a pu partir si la coupure suit DATA : T9c).
+    #[error("erreur réseau")]
+    Network,
+    /// Chiffrement impossible ou refusé : rien n'est parti en clair.
+    #[error("chiffrement impossible")]
+    Tls,
+}
+
+impl SendFailure {
+    /// Valeur de `outbox.send_error` : `smtp_permanent:550`, `smtp_transient:451`, `network`, `tls`. Un code SMTP
+    /// hors des familles 2xx, 4xx et 5xx est omis.
+    #[must_use]
+    pub fn error_code(&self) -> String {
+        let (kind, code) = match self {
+            Self::Permanent { code } => ("smtp_permanent", *code),
+            Self::Transient { code } => ("smtp_transient", *code),
+            Self::Network => return "network".to_owned(),
+            Self::Tls => return "tls".to_owned(),
+        };
+        match code.filter(|c| matches!(c, 200..=299 | 400..=599)) {
+            Some(code) => format!("{kind}:{code}"),
+            None => kind.to_owned(),
+        }
+    }
+}
+
+/// Envoi d'un message (SMTP en production, faux en mémoire dans les tests).
+pub trait OutboundMail {
+    fn send(&self, mail: &OutgoingMail) -> impl Future<Output = Result<(), SendFailure>> + Send;
 }

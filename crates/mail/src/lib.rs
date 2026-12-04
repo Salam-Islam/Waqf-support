@@ -7,6 +7,7 @@ pub mod memory;
 pub mod parse;
 pub mod reply;
 pub mod secret;
+pub mod smtp;
 
 pub use imap::{ImapIdleSource, ImapSettings};
 pub use memory::MemorySource;

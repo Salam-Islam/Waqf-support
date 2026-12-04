@@ -219,3 +219,5 @@ pub const REPLY_QUOTE_MAX_CHARS: usize = 2_000;
 pub const REPLY_REFERENCES_MAX: usize = 20;
 /// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
+/// Envoi SMTP (P1-T9b2) : délai de chaque échange avec le serveur, en secondes.
+pub const SMTP_TIMEOUT_SECS: u64 = 30;
