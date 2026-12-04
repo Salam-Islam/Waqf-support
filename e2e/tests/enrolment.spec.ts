@@ -253,3 +253,63 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
+  // P1-T6c : un HTML piégé écrit directement en base (sans passer par le nettoyage de la réception) est nettoyé de
+  // nouveau par la route, puis affiché dans l'iframe isolée : aucun script, aucune boîte de dialogue, aucune requête
+  // vers un autre hôte. Données inventées, domaines example.*.
+  sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Karim') RETURNING id),
+             v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                   SELECT id, 'email', 'Piège HTML', 'open', now() FROM c RETURNING id, contact_id),
+             m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_html_clean)
+                   SELECT id, 'inbound', contact_id, 'texte',
+                          $h$<p>Salam</p><script>parent.document.title='pwned'</script>
+                          <img src=x onerror="parent.document.title='pwned'"><svg onload="alert(1)"></svg>
+                          <a href="javascript:alert(2)">lien</a><img src="https://track.example/p.gif">
+                          <form action="https://evil.example"><button>envoyer</button></form>$h$
+                   FROM v RETURNING id)
+        INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion,
+                                sender_mismatch, category, from_junk)
+        SELECT id, sha256('t6c-key'), sha256('t6c-raw'), 'karim@example.net', '{}', '{}', false, 'human', false FROM m`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Piège HTML'");
+  const baseURL = info.project.use.baseURL ?? "";
+  const context = await browser.newContext({ baseURL, locale: "fr", extraHTTPHeaders: { "Accept-Language": "fr" } });
+  await context.addCookies(await page.context().cookies());
+  const tab = await context.newPage();
+  // La page parente note tout message reçu d'une autre fenêtre (postMessage) : l'iframe ne doit jamais lui parler.
+  await tab.addInitScript(() => {
+    (window as unknown as { received: unknown[] }).received = [];
+    window.addEventListener("message", (e) => (window as unknown as { received: unknown[] }).received.push(e.data));
+  });
+  const dialogs: string[] = [];
+  tab.on("dialog", (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  const consoleLines: string[] = [];
+  tab.on("console", (msg) => consoleLines.push(`${msg.type()}: ${msg.text()}`));
+  tab.on("pageerror", (err) => consoleLines.push(`exception: ${err.message}`));
+  const outside: string[] = [];
+  context.on("request", (r) => {
+    if (!r.url().startsWith(baseURL)) outside.push(r.url());
+  });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByText("Afficher la mise en forme (HTML)").click();
+  const frame = tab.frameLocator("iframe");
+  await expect(frame.locator("p").first()).toHaveText("Salam");
+  await frame.getByText("lien").click();
+  await expect(frame.locator("script, svg, form, button, [onerror], [onload], a[href^='javascript']")).toHaveCount(0);
+  expect(await tab.title()).not.toBe("pwned");
+  expect(await tab.evaluate(() => (window as unknown as { received: unknown[] }).received)).toEqual([]);
+  // Le document de l'iframe a une origine opaque (sandbox), dans la page comme ouvert directement par son URL.
+  const src = (await tab.locator("iframe").getAttribute("src")) ?? "";
+  const inner = tab.frames().find((f) => f.url().endsWith(src));
+  expect(await inner?.evaluate(() => window.origin)).toBe("null");
+  const direct = await tab.goto(src);
+  expect(direct?.headers()["content-security-policy"]).toContain("sandbox allow-popups allow-popups-to-escape-sandbox");
+  expect(await tab.evaluate(() => window.origin)).toBe("null");
+  expect(dialogs).toEqual([]);
+  expect(consoleLines).toEqual([]);
+  expect(outside).toEqual([]);
+  await context.close();
+});

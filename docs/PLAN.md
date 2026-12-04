@@ -282,14 +282,18 @@ si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est i
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.
 Tests d'abord : `prop_reply_token_roundtrip`, `prop_thread_resolution_deterministic`, preuves **K6, K7**, `ac_p1_t5_reply_to_closed_creates_new`, corpus (fils = 100 %).
 
-**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[ ] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images**
+**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[x] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images**
 Plan validé le 4 déc. (D1 à D7) : HTML nettoyé à la réception puis à l'affichage ; iframe `src` vers `/c/WS-n/m/{id}/html` (CSP propre avec `sandbox`,
 portée de lecture et audit des sensibles, message vérifié dans la conversation) ; images distantes toujours retirées, proxy en P1-T6d (relecture SSRF) ;
 `cid:` affichés seulement en P1-T7, après analyse. P1-T6a : `domain::quote::new_text`, pur ; corpus synthétique `fixtures/mail/quotes/` (entrée et sortie attendue).
 P1-T6b : `mail::html::sanitize` (ammonia, liste blanche stricte, contrôles bidirectionnels retirés, 512 Kio et 20 000 balises au plus),
 `CleanHtml` ; à la réception, `body_new_text` (si différent du corps) et `body_html_clean` sont écrits. Signature `-- ` coupée seulement
-si elle tient en 10 lignes (`SIGNATURE_MAX_LINES`). Corpus piégé `fixtures/mail/html/` (14 familles, sortie attendue `*.clean.html`).
-Extraction (EMAIL §5), `ammonia` (liste blanche), rendu en `iframe sandbox srcdoc` (qui hérite de la CSP de la page : les styles en ligne des emails seront bloqués, c'est voulu), proxy d'images ; cibles de fuzzing (parseur, nettoyeur).
+si elle tient en 10 lignes (`SIGNATURE_MAX_LINES`). Corpus piégé `fixtures/mail/html/` (15 familles, sortie attendue `*.clean.html`).
+P1-T6c : `GET /c/WS-n/m/{id}/html` renettoie le HTML stocké et l'envoie avec sa propre CSP (`default-src 'none'`, `sandbox`,
+`frame-ancestors 'self'`), `no-store` et `no-referrer` ; la page montre le texte nouveau (« Afficher tout » pour le corps complet) et
+l'iframe `sandbox` sans `allow-scripts` ni `allow-same-origin`, repliée par défaut ; `unicode-bidi` retiré des styles admis.
+Le bandeau « N images distantes bloquées » attend P1-T6d (le nombre n'est pas encore stocké).
+Extraction (EMAIL §5), `ammonia` (liste blanche), rendu en `iframe sandbox` servie par sa propre route (plan D3), proxy d'images ; cibles de fuzzing (parseur, nettoyeur).
 Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Playwright : `<script>`, `onerror`, `javascript:`, SVG), corpus (texte nouveau attendu).
 
 **[ ] P1-T7 — Pièces jointes**
