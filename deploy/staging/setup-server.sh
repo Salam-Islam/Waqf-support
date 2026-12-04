@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Mise en place du VPS de staging (OPERATIONS §2, « Mise en place du serveur »).
+# À lancer UNE FOIS, sur Debian 13, depuis le compte `debian` : sudo bash setup-server.sh
+# Idempotent : on peut le relancer sans danger. N'affiche jamais un secret.
+#
+# Ce que le script fait :
+#   1. mises à jour de sécurité automatiques (unattended-upgrades) ;
+#   2. SSH : clé seulement, root refusé, seuls `debian` et `deploy` admis ;
+#   3. pare-feu : tout refusé en entrée sauf 22/tcp (provisoire), 80/tcp, 443/tcp ;
+#   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
+#   5. cosign 3.1.5 (version de la CI), somme de contrôle vérifiée ;
+#   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
+#   7. dossiers /srv/waqf/{state,secrets,backups}, les 5 secrets aléatoires (créés seulement s'ils manquent), et la sauvegarde
+#      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
+# Ce qu'il ne fait PAS : WireGuard (SSH reste ouvert sur 22 en attendant), jeton GHCR, premier déploiement (first-deploy.sh).
+set -euo pipefail
+
+[[ $EUID -eq 0 ]] || { echo "Lancer avec sudo : sudo bash $0" >&2; exit 1; }
+. /etc/os-release
+[[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
+
+readonly COSIGN_VERSION=3.1.5
+readonly DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+export DEBIAN_FRONTEND=noninteractive
+
+echo "== 1/7 Paquets de base et mises à jour automatiques"
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl gnupg ufw unattended-upgrades openssl >/dev/null
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' >/etc/apt/apt.conf.d/20auto-upgrades
+
+echo "== 2/7 Utilisateur deploy (sans sudo)"
+if ! id deploy >/dev/null 2>&1; then
+	adduser --disabled-password --gecos "" deploy >/dev/null
+fi
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+# Même clé que `debian` pour l'instant (la seule connue du serveur). À remplacer par une clé dédiée plus tard.
+[[ -s /home/debian/.ssh/authorized_keys ]] || { echo "Clé SSH de debian introuvable." >&2; exit 1; }
+install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
+
+echo "== 3/7 SSH : clé seulement, pas de root"
+cat >/etc/ssh/sshd_config.d/00-waqf.conf <<'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+AllowUsers debian deploy
+EOF
+sshd -t
+systemctl reload ssh
+
+echo "== 4/7 Pare-feu (22 provisoire, 80, 443)"
+ufw --force reset >/dev/null
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
+ufw allow 22/tcp >/dev/null
+ufw allow 80/tcp >/dev/null
+ufw allow 443/tcp >/dev/null
+ufw --force enable >/dev/null
+
+echo "== 5/7 Docker Engine + compose (dépôt officiel Docker)"
+if ! command -v docker >/dev/null; then
+	install -m 0755 -d /etc/apt/keyrings
+	curl -fsSL https://download.docker.com/linux/debian/gpg -o /tmp/docker.asc
+	actual=$(gpg --show-keys --with-colons /tmp/docker.asc | awk -F: '$1=="fpr"{print $10; exit}')
+	[[ $actual == "$DOCKER_KEY_FPR" ]] || { echo "Empreinte de la clé Docker inattendue : $actual" >&2; exit 1; }
+	gpg --dearmor </tmp/docker.asc >/etc/apt/keyrings/docker.gpg
+	rm -f /tmp/docker.asc
+	echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $VERSION_CODENAME stable" \
+		>/etc/apt/sources.list.d/docker.list
+	apt-get update -qq
+	apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
+fi
+usermod -aG docker deploy
+docker compose version
+
+echo "== 6/7 cosign $COSIGN_VERSION (et IPv6 de Sigstore)"
+if ! command -v cosign >/dev/null || ! cosign version 2>/dev/null | grep -q "$COSIGN_VERSION"; then
+	tmp=$(mktemp -d)
+	base="https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}"
+	deb="cosign_${COSIGN_VERSION}_$(dpkg --print-architecture).deb"
+	curl -fsSL "$base/$deb" -o "$tmp/$deb"
+	curl -fsSL "$base/cosign_checksums.txt" -o "$tmp/checksums.txt"
+	(cd "$tmp" && grep " $deb\$" checksums.txt | sha256sum --check --status) || { echo "Somme de contrôle de cosign invalide." >&2; exit 1; }
+	dpkg -i "$tmp/$deb" >/dev/null
+	rm -rf "$tmp"
+fi
+cosign version | head -3
+# Depuis certains VPS (OVHcloud), le CDN de la racine de confiance de Sigstore répond 403 en IPv6 et 200 en IPv4 : cosign échoue
+# alors, et le déploiement s'arrête (voulu : jamais de vérification sautée). Dans ce cas seulement, on fixe l'IPv4 du CDN dans
+# /etc/hosts. Relancer ce script rafraîchit la ligne si l'adresse change ; si cosign échoue plus tard avec un 403, relancer.
+tuf=tuf-repo-cdn.sigstore.dev
+sed -i "/ $tuf\$/d" /etc/hosts
+if [[ $(curl -6 -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$tuf/" || true) == 403 ]]; then
+	v4=$(getent ahostsv4 "$tuf" | awk 'NR==1{print $1}')
+	[[ $v4 =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "IPv4 de $tuf introuvable" >&2; exit 1; }
+	printf '%s    %s\n' "$v4" "$tuf" >>/etc/hosts
+	echo "IPv6 refusé par $tuf : IPv4 $v4 fixée dans /etc/hosts"
+fi
+
+echo "== 7/7 Dossiers et secrets"
+install -d -m 755 -o root -g root /srv/waqf
+install -d -m 755 -o deploy -g deploy /srv/waqf/state
+# Groupe des secrets au GID fixe 10999 (relecture de sécurité de P0, B7), celui de compose.yaml : jamais le GID 999, dont
+# le nom sur l'hôte dépend de l'ordre d'installation des paquets. Arrêt si ce GID est déjà pris par un autre groupe.
+if ! getent group waqf-secrets >/dev/null; then
+	if getent group 10999 >/dev/null; then
+		echo "GID 10999 déjà pris : $(getent group 10999)" >&2
+		exit 1
+	fi
+	groupadd --gid 10999 waqf-secrets
+fi
+[[ $(getent group waqf-secrets | cut -d: -f3) == 10999 ]] || { echo "waqf-secrets n'a pas le GID 10999" >&2; exit 1; }
+install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets
+for name in csrf_key db_password ip_hash_key migrator_password superuser_password; do
+	f=/srv/waqf/secrets/$name
+	if [[ ! -e $f ]]; then
+		( umask 077; printf '%s' "$(openssl rand -hex 32)" >"$f" )
+	fi
+	# Lisible par le groupe waqf-secrets (ajouté par compose aux conteneurs qui lisent un secret), personne d'autre.
+	chown root:waqf-secrets "$f"
+	chmod 0440 "$f"
+done
+ls -l /srv/waqf/secrets | awk 'NR>1{print $1, $3, $4, $NF}'
+# Sauvegardes (dossier 0700) et minuterie nocturne ; les fichiers viennent du dossier de ce script.
+install -d -m 700 -o deploy -g deploy /srv/waqf/backups
+install -d -m 755 -o deploy -g deploy /srv/waqf/staging
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer)
+missing=0
+for u in "${units[@]}"; do [[ -f $here/$u ]] || missing=1; done
+if ((missing == 0)); then
+	for u in "${units[@]}"; do install -m 644 -o root -g root "$here/$u" /etc/systemd/system/; done
+	systemctl daemon-reload
+	systemctl enable --now waqf-backup.timer waqf-backup-check.timer >/dev/null
+else
+	echo "unités waqf-backup* absentes à côté du script : sauvegarde non installée" >&2
+fi
+
+echo
+echo "Terminé. Vérifications :"
+sshd -T 2>/dev/null | grep -E '^(passwordauthentication|permitrootlogin|allowusers) '
+ufw status | head -8

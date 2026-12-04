@@ -40,10 +40,15 @@ impl Sandbox {
     }
 
     fn run(&self, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
+        self.run_with(&[], env)
+    }
+
+    fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/backup.sh");
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         let out = Command::new("bash")
             .arg(script)
+            .args(args)
             .env_clear()
             .env("PATH", path)
             .env("WAQF_BACKUPS", self.backups())
@@ -143,5 +148,49 @@ fn ac_p0_t9c_backup_timer_daily_as_deploy() -> TestResult {
     for line in ["OnCalendar=*-*-* 03:17:00 UTC", "Persistent=true"] {
         assert!(timer.lines().any(|l| l.trim() == line), "timer : {line} attendu");
     }
+    Ok(())
+}
+
+/// Alerte (architecte, 4 déc.) : `backup.sh --check` échoue si la dernière sauvegarde a plus de 36 h, ou s'il n'y en a aucune,
+/// sans toucher à Docker. La minuterie `waqf-backup-check` le lance chaque jour : l'échec se voit dans `systemctl --failed`.
+#[test]
+fn ac_p0_t9c_backup_check_alerts_after_36h() -> TestResult {
+    let sandbox = Sandbox::new("check")?;
+    let none = sandbox.run_with(&["--check"], &[])?;
+    assert!(!none.status.success(), "aucune sauvegarde : alerte");
+    fs::create_dir_all(sandbox.backups())?;
+    let file = sandbox.backups().join("waqf-20260101T000000Z.dump");
+    fs::write(&file, "PGDMP-old")?;
+    let touch = |age: &str| Command::new("touch").args(["-d", age]).arg(&file).status();
+    assert!(touch("35 hours ago")?.success());
+    let fresh = sandbox.run_with(&["--check"], &[])?;
+    assert!(fresh.status.success(), "35 h : pas d'alerte : {}", String::from_utf8_lossy(&fresh.stderr));
+    assert!(touch("37 hours ago")?.success());
+    let stale = sandbox.run_with(&["--check"], &[])?;
+    assert!(!stale.status.success(), "37 h : alerte");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("36"), "le message donne la limite");
+    assert!(sandbox.calls().is_empty(), "le contrôle ne lance aucune commande Docker");
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9c_backup_units_sandboxed() -> TestResult {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
+    for name in ["waqf-backup.service", "waqf-backup-check.service"] {
+        let unit = fs::read_to_string(dir.join(name))?;
+        for line in [
+            "NoNewPrivileges=true",
+            "ProtectSystem=strict",
+            "ReadWritePaths=/srv/waqf/backups",
+            "PrivateTmp=true",
+            "User=deploy",
+        ] {
+            assert!(unit.lines().any(|l| l.trim() == line), "{name} : {line} attendu");
+        }
+    }
+    let check = fs::read_to_string(dir.join("waqf-backup-check.service"))?;
+    assert!(check.contains("ExecStart=/srv/waqf/staging/backup.sh --check"), "le contrôle lance backup.sh --check");
+    let timer = fs::read_to_string(dir.join("waqf-backup-check.timer"))?;
+    assert!(timer.lines().any(|l| l.trim() == "OnCalendar=*-*-* 08:00:00 UTC"), "contrôle quotidien");
     Ok(())
 }

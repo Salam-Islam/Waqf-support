@@ -73,6 +73,12 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   emails se rattacheront alors par leurs `Message-ID`.
 
 Mise en place du serveur (une fois) :
+- **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
+  `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.
+  Il corrige aussi le 403 de Sigstore en IPv6 (journal ci-dessous) quand il le constate.
+  Ensuite, copier le contenu de `deploy/staging/` dans `/srv/waqf/staging` (propriétaire `deploy`), puis, en `deploy` : `docker login ghcr.io` (jeton `read:packages`), et
+  `WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<digest>` (vérifie la signature, écrit `staging.env` et `config.local.toml`, amorce PostgreSQL, passe la main à `deploy.sh`).
+  Livraisons suivantes : `set -a; . ./staging.env; set +a; ./deploy.sh sha256:<digest>`.
 - cosign 3.1.5, la version de la CI, installé depuis la release GitHub et vérifié par sa somme de contrôle.
 - `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
 - Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
@@ -116,8 +122,8 @@ Journal de la première mise en service du staging (4 déc. 2026 ; VPS 2 d'OVHcl
   Les lignes `vnd.docker.reference.digest` de la sortie complète sont celles des attestations, pas de l'image.
 - Compte du premier admin : `bootstrap-admin` ne demande **aucun mot de passe** (connexion par passkey). Le lien d'invitation, valable 48 h, est affiché une seule fois ;
   le propriétaire le lance et l'ouvre lui-même, et il ne le colle jamais dans un chat ni dans un fichier.
-- **À refaire** : ce premier déploiement a été fait avec une image de l'ancien dépôt (archivé), donc avec les anciens noms de dossiers, de base et de variables.
-  Il faut le rebasculer sur une image publiée par ce dépôt (noms `WAQF_*`, base `waqf`, groupe `waqf-secrets`) : nouveau volume de base, nouveaux secrets, puis le premier déploiement ci-dessus.
+- **Rebascule sur ce dépôt** : ce premier déploiement a été fait avec une image de l'ancien dépôt (archivé), donc avec les anciens noms de dossiers, de base et de variables.
+  Il se refait avec `setup-server.sh` et `first-deploy.sh` de ce dépôt (noms `WAQF_*`, base `waqf`, groupe `waqf-secrets`, `/srv/waqf`) : nouveau volume de base, nouveaux secrets ; les données de test sont perdues.
 
 Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, il faut donc la supprimer avant d'en créer une autre.
 1. `docker compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf` (mot de passe : secret `migrator_password`), puis
@@ -129,9 +135,10 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 - **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
 - **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
 - **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
-  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route, une fois, depuis `deploy` et `sudo` :
-  copier `waqf-backup.service` et `waqf-backup.timer` dans `/etc/systemd/system/`, puis `systemctl daemon-reload` et `systemctl enable --now waqf-backup.timer`
-  (T9c2 l'ajoute à `setup-server.sh`). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.
+  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route :
+  `setup-server.sh` installe les unités `waqf-backup*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les deux minuteries.
+  `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`
+  (et, quand Uptime Kuma sera en place, §4, par une alerte). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.
   **Limite** : cette copie est sur le même disque que la base ; elle protège d'une erreur, pas de la perte du serveur. La copie hors serveur chiffrée
   (restic, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
   `docker exec -i <conteneur postgres> sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec createdb -h /run/waqf-pg -U postgres essai'`, puis le même `exec` avec

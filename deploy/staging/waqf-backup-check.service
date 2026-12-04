@@ -1,0 +1,12 @@
+[Unit]
+Description=Contrôle de l'âge de la dernière sauvegarde de staging Waqf (36 h au plus)
+
+[Service]
+Type=oneshot
+User=deploy
+Environment=WAQF_BACKUPS=/srv/waqf/backups
+ExecStart=/srv/waqf/staging/backup.sh --check
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/waqf/backups
+PrivateTmp=true
