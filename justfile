@@ -65,6 +65,10 @@ image:
 db-up:
     {{dev_compose}} up -d --wait
 
+# Jeu de démonstration inventé (P1-T8, D6) dans la base de dev `waqf` migrée et sans conversation ; refusé ailleurs.
+demo-seed:
+    {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -1 -U postgres -d waqf < deploy/dev/demo-seed.sql
+
 # Efface toutes les données de dev (volume compris), puis redémarre une base vide.
 db-reset:
     {{dev_compose}} down --volumes
