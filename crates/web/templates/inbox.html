@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<nav aria-label='{{ tr.msg("inbox-views") }}'>
+<ul>
+{%- for (name, label) in views %}
+<li><a href="/inbox?view={{ name }}"{% if **name == *view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+<main>
+<h1>{{ tr.msg(title) }}</h1>
+{%- if rows.is_empty() %}
+<p>{{ tr.msg("inbox-empty") }}</p>
+{%- else %}
+<table>
+<thead><tr><th scope="col">{{ tr.msg("inbox-number") }}</th><th scope="col">{{ tr.msg("inbox-subject") }}</th><th scope="col">{{ tr.msg("inbox-contact") }}</th><th scope="col">{{ tr.msg("inbox-status") }}</th><th scope="col">{{ tr.msg("inbox-assignee") }}</th><th scope="col">{{ tr.msg("inbox-updated") }}</th></tr></thead>
+<tbody>
+{%- for row in rows %}
+<tr>
+<td><a href="/c/{{ row.number }}">{{ row.number }}</a></td>
+<td><bdi>{{ row.subject }}</bdi>{% for mark in row.marks %} <strong>{{ tr.msg(mark) }}</strong>{% endfor %}</td>
+<td><bdi>{{ row.contact }}</bdi> &lt;<bdi>{{ row.email }}</bdi>&gt;</td>
+<td>{{ tr.msg(row.status) }}</td>
+<td><bdi>{{ row.assignee }}</bdi></td>
+<td><time>{{ row.updated }}</time> UTC</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- endif %}
+{%- if let Some(next) = next %}
+<p><a href="/inbox?view={{ view }}&amp;after={{ next }}">{{ tr.msg("inbox-next") }}</a></p>
+{%- endif %}
+</main>
+{% endblock %}
