@@ -9,7 +9,7 @@
 {%- endif %}
 {%- for m in messages %}
 <article>
-<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi>{{ m.from_address }}</bdi>&gt;{% endif %} · <time>{{ m.at }}</time> UTC{% if m.queued %} · <strong>{{ tr.msg("reply-queued") }}</strong>{% endif %}</header>
+<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi>{{ m.from_address }}</bdi>&gt;{% endif %} · <time>{{ m.at }}</time> UTC{% if let Some(key) = m.delivery %} · <strong>{{ tr.msg(key) }}</strong>{% endif %}</header>
 {%- for w in m.warnings %}
 <p role="note"><strong>{{ tr.msg(w) }}</strong>{% if *w == "warn-sender-mismatch" %} <bdi>{{ m.from_address }}</bdi>{% endif %}</p>
 {%- endfor %}

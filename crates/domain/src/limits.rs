@@ -221,3 +221,7 @@ pub const REPLY_REFERENCES_MAX: usize = 20;
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
 /// Envoi SMTP (P1-T9b2) : délai de chaque échange avec le serveur, en secondes.
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
+/// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
+pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
+/// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
+pub const OUTBOX_LEASE_SECS: u64 = 300;

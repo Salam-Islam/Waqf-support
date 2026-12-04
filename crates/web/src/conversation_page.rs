@@ -25,7 +25,8 @@ struct Message {
     body: String,
     new_text: Option<String>,
     has_html: bool,
-    queued: bool,
+    /// Clé du libellé d'une réponse de l'agent : en file, envoyée ou en échec.
+    delivery: Option<&'static str>,
     warnings: Vec<&'static str>,
 }
 
@@ -48,7 +49,12 @@ impl Message {
             body: row.body,
             new_text: row.new_text,
             has_html: row.has_html,
-            queued: row.delivery == "queued",
+            delivery: match row.delivery.as_str() {
+                "queued" => Some("reply-queued"),
+                "sent" => Some("reply-sent"),
+                "failed" => Some("reply-failed"),
+                _ => None,
+            },
             warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
         }
     }

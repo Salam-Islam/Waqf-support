@@ -236,3 +236,24 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
     assert!(form_html.contains("<bdi>nadia@example.net</bdi>") && !form_html.contains("pas vérifiée"), "{form_html}");
     Ok(())
 }
+
+/// La page dit où en est chaque réponse : en file, envoyée, ou échec (l'agent doit pouvoir le voir).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_page_shows_delivery_state(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, &agent, form(&version, "Salam"), true).await?.0, StatusCode::OK);
+    for (delivery, shown) in
+        [("queued", "en file d&#39;envoi"), ("sent", "envoyée"), ("failed", "échec de l&#39;envoi")]
+    {
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery WHERE kind = 'public_reply'")
+            .bind(delivery)
+            .execute(&pool)
+            .await?;
+        let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        assert!(html.contains(&format!("<strong>{shown}</strong>")), "{delivery} : {html}");
+    }
+    Ok(())
+}

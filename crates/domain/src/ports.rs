@@ -147,6 +147,21 @@ impl SendFailure {
     }
 }
 
+impl SendFailure {
+    /// Délai avant la relance, après `attempts` tentatives faites (celle-ci comprise) : `None` pour un refus définitif,
+    /// et après `OUTBOX_MAX_ATTEMPTS` tentatives.
+    #[must_use]
+    pub fn retry_after(&self, attempts: u32) -> Option<std::time::Duration> {
+        if matches!(self, Self::Permanent { .. }) || attempts >= crate::limits::OUTBOX_MAX_ATTEMPTS {
+            return None;
+        }
+        let index = usize::try_from(attempts.saturating_sub(1)).unwrap_or(usize::MAX);
+        let last = crate::limits::OUTBOX_BACKOFF_SECS.len().saturating_sub(1);
+        let secs = crate::limits::OUTBOX_BACKOFF_SECS.get(index.min(last)).copied()?;
+        Some(std::time::Duration::from_secs(secs))
+    }
+}
+
 /// Envoi d'un message (SMTP en production, faux en mémoire dans les tests).
 pub trait OutboundMail {
     fn send(&self, mail: &OutgoingMail) -> impl Future<Output = Result<(), SendFailure>> + Send;
