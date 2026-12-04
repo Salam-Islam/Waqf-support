@@ -45,7 +45,8 @@ Base (P0-T9b) :
 
 Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 - Variables : `WAQF_APP_DIGEST` (digest `sha256:…` de l'image signée), `WAQF_DOMAIN`, `WAQF_SECRETS` (dossier des fichiers `csrf_key`,
-  `db_password`, `ip_hash_key`, `migrator_password`, `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
+  `db_password`, `ip_hash_key`, `migrator_password`, `reply_key` (adresses de réponse signées, P1-T5 ; créée par Bello à la mise en service,
+  `openssl rand -hex 32` ; sans elle, le rattachement par jeton est sauté), `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
   est ajouté par `compose.yaml` aux seuls conteneurs qui lisent un secret), `WAQF_CONFIG` (facultatif).
   Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
   désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée : après rotation ou

@@ -71,11 +71,17 @@ Ordre de priorité, le premier qui réussit gagne :
 4. Sinon : **nouvelle conversation**.
 
 Règles de sécurité :
-- Si l'étape 1 ou 2 réussit mais que l'expéditeur n'est pas un email connu du contact : on rattache, on marque `sender_mismatch`, on affiche un bandeau à l'agent, et **aucun envoi automatique** (accusé, IA) n'a lieu.
+- Seul le **jeton signé** (étape 1) rattache un expéditeur qui n'est pas un email connu du contact (un collègue en copie) : on rattache, on marque `sender_mismatch`,
+  on affiche un bandeau à l'agent, **aucun envoi automatique** (accusé, IA) n'a lieu, et les réponses de l'agent partent toujours vers le contact.
+- Étape 2 (Message-ID entrant ou sortant) sans jeton : rattachement **seulement** si l'expéditeur est le contact du fil (un fil cité dont il est le contact
+  l'emporte). Sinon, nouvelle conversation liée à l'ancienne pour l'agent, marquée `sender_mismatch` : un Message-ID se devine ou se recopie (copie,
+  transfert), et le message d'un tiers ne doit jamais entrer dans le fil, ni plus tard dans le widget, d'un autre client (décision D6 de P1-T5).
 - Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
 - Si la conversation trouvée est `Spam` : message ajouté silencieusement, sans notification.
 
-`resolve_thread()` est une **fonction pure** de `domain` (entrées : en-têtes parsés + index de recherche fourni) : elle est testée par propriétés et sur le corpus.
+`resolve_thread()` est une **fonction pure** de `domain` (entrées : jeton vérifié, conversations des Message-ID et du numéro trouvées par la base, avec leur état
+et la concordance de l'expéditeur) : elle est testée par propriétés, prouvée (K7) et vérifiée sur le corpus. Le MAC passe par un port (`ReplySigner`) :
+le HMAC-SHA256 et la clé (secret `reply_key`, et `reply_key_previous` pendant une rotation) restent hors du domaine.
 
 ## 4. Envoi
 
