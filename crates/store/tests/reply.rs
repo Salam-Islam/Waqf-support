@@ -1,0 +1,206 @@
+//! P1-T9a : réponse publique mise en file, en une transaction (état, événement, message, outbox), au nom de l'agent de
+//! la capacité, en `app_rw`. Données inventées, domaines `example.*`.
+
+use domain::authz::can_reply;
+use domain::decide::{Command, Decided, State, decide};
+use domain::reply::ReplyBody;
+use domain::role::Role;
+use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::conversation::{Change, PgRepo, RepoError};
+use store::reply::{QueuedReply, new_message_id, queue_public_reply};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const NOW: i64 = 1_796_205_600_000_000;
+
+/// Une conversation ouverte d'un contact (`emails` : ses adresses et leur statut), dans une boîte ou non.
+async fn fixture(pool: &PgPool, emails: &[(&str, &str)], mailbox: bool) -> TestResult<ConversationId> {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Agent', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    let id: String = sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    SELECT 'support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support'
+                    WHERE $1 RETURNING id),
+              c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+         SELECT c.id, (SELECT id FROM b), 'email', 'open', now() FROM c RETURNING id::text",
+    )
+    .bind(mailbox)
+    .fetch_one(pool)
+    .await?;
+    for (email, status) in emails {
+        sqlx::query(
+            "INSERT INTO contact_emails (email, contact_id, status)
+             SELECT $1, contact_id, $2::email_status FROM conversations WHERE id = $3::uuid",
+        )
+        .bind(email)
+        .bind(status)
+        .bind(&id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(ConversationId::parse(&id)?)
+}
+
+/// Les connexions de l'application agissent en `app_rw`.
+async fn app_pool(pool: &PgPool) -> TestResult<PgPool> {
+    let options = (*pool.connect_options()).clone();
+    Ok(PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with(options)
+        .await?)
+}
+
+/// `SendPublicReply` décidée sur l'état lu, pour un nouveau message.
+async fn reply(app: &PgPool, id: ConversationId) -> TestResult<(Decided, MessageId)> {
+    let state = State::Opened(Box::new(PgRepo::new(app.clone()).load(id).await?.ok_or("absente")?));
+    let State::Opened(c) = &state else { return Err("absente".into()) };
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let message = new_message_id(app).await?;
+    let command = Command::SendPublicReply { cap, expected: c.version(), message };
+    Ok((decide(&state, command, Timestamp::from_unix_micros(NOW)?)?, message))
+}
+
+async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, RepoError> {
+    let body = ReplyBody::parse(body).map_err(|_| RepoError::Unsupported)?;
+    let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
+    Ok(queue_public_reply(app, QueuedReply { decided, body: &body, now }).await?.version)
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// État, événement, message et outbox ensemble, ou rien : une panne au milieu (clé d'outbox déjà prise) n'écrit rien.
+/// `PgRepo::commit` refuse une réponse : seul `queue_public_reply` écrit son message.
+#[sqlx::test]
+async fn ac_p1_t9a_reply_queued_in_one_transaction(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let commit = PgRepo::new(app.clone()).commit(Change { decided: &decided, now, outbox: &[], audit: None }).await;
+    assert!(matches!(commit, Err(RepoError::Unsupported)), "{commit:?}");
+    sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('send_email', $1, '{}')")
+        .bind(format!("send_email:{message}"))
+        .execute(&pool)
+        .await?;
+    assert!(matches!(queue(&app, &decided, "Salam").await, Err(RepoError::Database { .. })));
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events").await?, 0);
+    assert_eq!(count(&pool, "SELECT version FROM conversations").await?, 0);
+    sqlx::query("DELETE FROM outbox").execute(&pool).await?;
+    assert_eq!(queue(&app, &decided, "Salam,\nc'est réglé.").await?, Version::new(1)?);
+    let row: (String, String, String, String, i64) = sqlx::query_as(
+        "SELECT m.id::text, m.kind::text, m.delivery::text, m.body_text, (SELECT count(*) FROM outbox) FROM messages m",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(row, (message.to_string(), "public_reply".into(), "queued".into(), "Salam,\nc'est réglé.".into(), 1));
+    let event: String = sqlx::query_scalar("SELECT type FROM conversation_events").fetch_one(&pool).await?;
+    assert_eq!(
+        (event.as_str(), count(&pool, "SELECT count(*) FROM conversations WHERE status = 'open'").await?),
+        ("PublicReplyQueued", 1)
+    );
+    Ok(())
+}
+
+/// L'outbox ne porte que des identifiants : ni l'adresse du contact, ni le corps.
+#[sqlx::test]
+async fn ac_p1_t9a_outbox_payload_has_no_personal_data(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Texte privé de la réponse").await?;
+    let (key, payload): (String, Value) =
+        sqlx::query_as("SELECT idempotency_key, payload FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(key, format!("send_email:{message}"));
+    let expected = json!({
+        "message_id": message.to_string(),
+        "conversation_id": id.to_string(),
+        "rfc_message_id": format!("<{message}@reply.example.org>"),
+    });
+    assert_eq!(payload, expected);
+    Ok(())
+}
+
+/// Sans email utilisable du contact (aucun, ou seulement une adresse qui rebondit) : refusée, rien n'est écrit.
+#[sqlx::test]
+async fn ac_p1_t9a_reply_refused_without_contact_email(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("ancienne@example.net", "bouncing")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    assert!(matches!(queue(&app, &decided, "Salam").await, Err(RepoError::NoRecipient)));
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM messages").await? + count(&pool, "SELECT count(*) FROM outbox").await?,
+        0
+    );
+    Ok(())
+}
+
+/// Sans boîte mail d'où partir : refusée, rien n'est écrit.
+#[sqlx::test]
+async fn ac_p1_t9a_reply_refused_without_mailbox(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], false).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    assert!(matches!(queue(&app, &decided, "Salam").await, Err(RepoError::NoMailbox)));
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM messages").await? + count(&pool, "SELECT count(*) FROM outbox").await?,
+        0
+    );
+    Ok(())
+}
+
+/// Une réponse décidée sur une version dépassée (deux onglets) est refusée par le store aussi.
+#[sqlx::test]
+async fn ac_p1_t9a_store_rejects_stale_version(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (first, _) = reply(&app, id).await?;
+    let (second, _) = reply(&app, id).await?;
+    queue(&app, &first, "Un").await?;
+    assert!(matches!(queue(&app, &second, "Deux").await, Err(RepoError::StaleVersion)));
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 1);
+    Ok(())
+}
+
+/// Clé d'idempotence sans adresse ni `Message-ID` ; code d'erreur catégorisé seulement (jamais une réponse SMTP brute).
+#[sqlx::test]
+async fn ac_p1_t9a_idempotency_key_format_enforced(pool: PgPool) -> TestResult {
+    let insert = "INSERT INTO outbox (kind, idempotency_key, payload, send_error) VALUES ('send_email', $1, '{}', $2)";
+    let ok = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), true);
+    let ko = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), false);
+    let cases = [
+        ok("send_email:0190a8f0-0000-7000-8000-00000000000a", None),
+        ok(&format!("agent.login:{}", "ab".repeat(32)), Some("smtp_permanent:550")),
+        ok(&format!("agent.passkey_removed:{}:1796205600000000", "cd".repeat(32)), Some("network")),
+        ko("k1", None),
+        ko("send_email:nadia@example.net", None),
+        ko("send_email:<0190a8f0@example.org>", None),
+        ko("Send_email:0190a8f0-0000-7000", None),
+        ok("send_email:0190a8f0-0000-7000-8000-00000000000b", Some("unknown_result")),
+        ko("send_email:0190a8f0-0000-7000-8000-00000000000c", Some("smtp_permanent:5501")),
+        ko("send_email:0190a8f0-0000-7000-8000-00000000000d", Some("550 5.1.1 <nadia@example.net> inconnu")),
+    ];
+    for (key, code, accepted) in cases {
+        let result = sqlx::query(insert).bind(&key).bind(&code).execute(&pool).await;
+        let state =
+            result.as_ref().err().and_then(|e| e.as_database_error()).and_then(|e| e.code()).map(|c| c.into_owned());
+        assert_eq!(state, if accepted { None } else { Some("23514".to_owned()) }, "{key} {code:?}");
+    }
+    Ok(())
+}

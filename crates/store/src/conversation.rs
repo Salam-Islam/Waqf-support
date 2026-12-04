@@ -30,6 +30,12 @@ pub enum RepoError {
     /// La ligne d'audit n'est pas au nom de l'auteur de la décision.
     #[error("auteur de l'audit différent de celui de la décision")]
     ActorMismatch,
+    /// Réponse publique (P1-T9a) : la conversation n'a pas de boîte mail d'où partir.
+    #[error("conversation sans boîte mail")]
+    NoMailbox,
+    /// Réponse publique (P1-T9a) : le contact n'a aucun email utilisable (expéditeur illisible, usurpé, ou qui rebondit).
+    #[error("contact sans email utilisable")]
+    NoRecipient,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
     Database { sqlstate: Option<String> },
@@ -114,6 +120,9 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
+        Event::PublicReplyQueued { author, message } => {
+            ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
+        }
         Event::StatusChanged { to } => {
             let c = StatusColumns::of(to, None);
             let mut payload = Map::new();
@@ -217,7 +226,9 @@ impl PgRepo {
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
         let decided = change.decided;
-        let tagged = decided.events().iter().any(|e| matches!(e, Event::Tagged { .. }));
+        // Les tags arrivent avec leur table (P1-T11) ; une réponse passe par `reply::queue_public_reply` (son message).
+        let tagged =
+            decided.events().iter().any(|e| matches!(e, Event::Tagged { .. } | Event::PublicReplyQueued { .. }));
         let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
             return Err(RepoError::Unsupported);
         };

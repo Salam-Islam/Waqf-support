@@ -2,10 +2,10 @@
 
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, Principal, can_assign, can_note};
+use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
 use crate::conversation::{Actor, ConversationStatus, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
-use crate::ids::{AgentId, ConversationId, TagId};
+use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::reference::expected;
 use crate::reply_token::{CONV_CHARS, base32_into, decode_base32, same};
@@ -54,6 +54,10 @@ fn any_handler() -> CanAssign {
 
 fn any_noter() -> CanNote {
     assumed(can_note(&any_principal()))
+}
+
+fn any_replier() -> CanReply {
+    assumed(can_reply(&any_principal()))
 }
 
 fn any_sensitivity() -> Sensitivity {
@@ -152,6 +156,30 @@ fn kani_version_monotonic_note_assign() {
         _ => Command::Assign { cap: any_handler(), agent: any_agent() },
     };
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
+}
+
+/// K4 : deux `SendPublicReply` préparées sur la même version (quelconque), par n'importe quels agents, sur n'importe
+/// quelle conversation : au plus une est acceptée.
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_single_reply_per_version() {
+    let expected = assumed(Version::new(kani::any()));
+    let state = State::Opened(Box::new(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION])));
+    let reply = || Command::SendPublicReply {
+        cap: any_replier(),
+        expected,
+        message: assumed(MessageId::from_uuid(any_uuid())),
+    };
+    let first = decide(&state, reply(), any_time());
+    let after = match &first {
+        Ok(decided) => match apply(&state, decided.events()) {
+            Ok(next) => next,
+            Err(_) => unreachable!(),
+        },
+        Err(_) => state.clone(),
+    };
+    let second = decide(&after, reply(), any_time());
+    assert!(first.is_err() || second.is_err());
 }
 
 /// K3, tags : chaque emplacement est quelconque (vide ou n'importe quel tag, doublons compris).

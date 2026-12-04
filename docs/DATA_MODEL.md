@@ -345,12 +345,14 @@ CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_tas
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
-  idempotency_key  text NOT NULL UNIQUE,          -- [DB]
-  payload          jsonb NOT NULL,                -- contient le corps à envoyer : vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
+  idempotency_key  text NOT NULL UNIQUE           -- [DB] préfixe puis 1 à 3 segments hexadécimaux (0016) : jamais une adresse ni un Message-ID
+                   CHECK (idempotency_key ~ '^[a-z][a-z_.]{0,40}(:[0-9a-f-]{1,80}){1,3}$'),
+  payload          jsonb NOT NULL,                -- identifiants seulement pour send_email (P1-T9a : message, conversation, Message-ID) ; le corps reste dans messages ; vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
   not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
-  last_error       text CHECK (length(last_error) <= 1000),  -- limits::OUTBOX_LAST_ERROR_MAX_CHARS ; peut contenir une adresse (réponse SMTP) : voir P1-T9b
+  send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient)(:[245][0-9]{2})?$'),
+                   -- P1-T9a (0016, remplace last_error) : code catégorisé et code SMTP seulement ; une réponse SMTP brute peut citer l'adresse du destinataire
   sent_at          timestamptz,
   cancelled_at     timestamptz,
   dead_at          timestamptz,

@@ -44,6 +44,10 @@ pub struct ContactId(u128);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MailboxId(u128);
 
+/// Message d'une conversation (table `messages`), réservé avant la décision (`store::conversation::new_message_id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MessageId(u128);
+
 /// Tag du catalogue (table `tags`) : on ne manipule que son identifiant, jamais son libellé.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TagId(u128);
@@ -109,6 +113,24 @@ impl TagId {
     #[must_use]
     pub fn as_uuid(&self) -> Uuid {
         Uuid::from_u128(self.0)
+    }
+}
+
+impl MessageId {
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+impl fmt::Display for MessageId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_uuid().hyphenated())
     }
 }
 

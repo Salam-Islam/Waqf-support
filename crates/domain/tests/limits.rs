@@ -11,7 +11,6 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::MAX_MIME_PARTS, 200);
     assert_eq!(limits::MAX_HEADERS_BYTES, limits::MIB);
     assert_eq!(limits::OUTBOX_MAX_ATTEMPTS, 5);
-    assert_eq!(limits::OUTBOX_LAST_ERROR_MAX_CHARS, 1000);
     assert_eq!(limits::EVENT_PAYLOAD_MAX_BYTES, 16_384); // 16 Kio, DATA_MODEL.md
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);

@@ -102,6 +102,11 @@ pub enum DomainError {
     VersionOverflow,
     #[error("trop d'événements pour une seule commande")]
     TooManyEvents,
+    /// La commande a été préparée sur une autre version de la conversation (K4 : une réponse par version).
+    #[error("version périmée")]
+    StaleVersion,
+    #[error("on ne répond pas à une conversation en spam ou fermée")]
+    ReplyNotAllowed,
 }
 
 /// La table d'ARCHITECTURE §5. `now` sert d'horodatage au nouveau statut et à l'échéance de `Timer`.

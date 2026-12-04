@@ -277,9 +277,18 @@ async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
           VALUES ('d@example.org', 'example.org', 'imap', 993, 'smtp', 587, 'MotDePasseEnClair!')",
             false,
         ),
-        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k1', '{}', 5)", true),
-        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k2', '{}', 6)", false),
-        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k3', '{}', -1)", false),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:01', '{}', 5)",
+            true,
+        ),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:02', '{}', 6)",
+            false,
+        ),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:03', '{}', -1)",
+            false,
+        ),
         // Un nom d'événement en PascalCase, jamais une valeur.
         (
             "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
@@ -329,12 +338,6 @@ async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
     }
 
     // Les bornes SQL valent les constantes de `domain::limits`, à l'octet ou au caractère près.
-    let error = "INSERT INTO outbox (kind, idempotency_key, payload, last_error) VALUES ('send_email', $1, '{}', $2)";
-    let at_limit = "é".repeat(limits::OUTBOX_LAST_ERROR_MAX_CHARS);
-    assert_eq!(sqlstate(sqlx::query(error).bind("e1").bind(&at_limit).execute(&pool).await)?, None);
-    let over = format!("{at_limit}x");
-    assert_eq!(sqlstate(sqlx::query(error).bind("e2").bind(over).execute(&pool).await)?, check);
-
     let event = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
                  SELECT id, 'ConversationOpened', $1::text::jsonb, 'system' FROM conversations";
     // Taille mesurée sur le rendu de `jsonb` : `{"k": "…"}`, soit 9 octets autour de la valeur.
