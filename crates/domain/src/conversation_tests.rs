@@ -285,6 +285,7 @@ enum Spec {
     Unsnooze,
     MarkSpam(u128),
     SystemSpam,
+    Receive,
 }
 impl Spec {
     fn build(self) -> Command {
@@ -301,6 +302,7 @@ impl Spec {
             Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
+            Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         }
     }
 }
@@ -316,6 +318,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Unsnooze),
         (1_u128..4).prop_map(Spec::MarkSpam),
         Just(Spec::SystemSpam),
+        Just(Spec::Receive),
     ]
 }
 /// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.

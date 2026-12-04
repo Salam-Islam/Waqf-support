@@ -3167,7 +3167,9 @@ dependencies = [
  "domain",
  "proptest",
  "serde_json",
+ "sqlx",
  "store",
+ "tokio",
  "trybuild",
 ]
 

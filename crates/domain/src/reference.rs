@@ -115,6 +115,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Unsnooze { .. } => Some(Trigger::Unsnooze),
         Command::MarkSpam { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),
+        Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
         Command::Open { .. } | Command::AddNote { .. } | Command::Assign { .. } | Command::Tag { .. } => None,
     }
 }

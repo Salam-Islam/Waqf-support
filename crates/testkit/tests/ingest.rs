@@ -1,0 +1,269 @@
+//! Écriture d'un email reçu (P1-T5b) : une transaction, idempotente, conversation changée seulement par `decide`.
+//! Ici et non dans `store` : seul `testkit` (jamais en production) peut créer la capacité `CanIngest` pour un test.
+
+#[path = "../../store/tests/common/mod.rs"]
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
+use domain::auth::AuthResults;
+use domain::authz::CanIngest;
+use domain::classify::{AutoReplySignal, Category};
+use domain::parsed::{IdempotenceKey, ParsedEmail, Sender};
+use domain::threading::{SenderCheck, ThreadDecision, ThreadVia};
+use domain::{ConversationId, EmailAddress, Timestamp};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::conversation::RepoError;
+use store::ingest::{Ingested, Pending, Received, ReceptionCaps, commit_inbound, pending};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const NOW: i64 = 1_796_205_600_000_000; // 2026-12-02 10:00 UTC
+const FROM: &str = "fidele@example.net";
+
+fn email(message_id: &str, from: &str) -> ParsedEmail {
+    ParsedEmail {
+        message_id: Some(message_id.into()),
+        key: IdempotenceKey::MessageId { id: message_id.into(), from: from.into() },
+        in_reply_to: vec![],
+        references: vec![],
+        from: Sender {
+            raw: Some(from.into()),
+            display_name: Some("Fidèle".into()),
+            address: EmailAddress::parse(from).ok(),
+        },
+        recipients: vec!["support@example.org".into()],
+        subject: "Horaires de vendredi".into(),
+        date: None,
+        classification_headers: vec![],
+        report: None,
+        text: Some("Salam, une question.".into()),
+        html: None,
+        attachments: vec![],
+        auth: AuthResults::Unknown,
+        suspicion: vec![],
+        dsn: None,
+    }
+}
+
+fn caps() -> ReceptionCaps {
+    ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() }
+}
+
+/// Le pool de l'application : chaque connexion agit en `app_rw`.
+async fn app_pool(pool: &PgPool) -> TestResult<PgPool> {
+    let options = (*pool.connect_options()).clone();
+    let app = PgPoolOptions::new().after_connect(|conn, _| {
+        Box::pin(async move {
+            sqlx::query("SET ROLE app_rw").execute(conn).await?;
+            Ok(())
+        })
+    });
+    Ok(app.connect_with(options).await?)
+}
+
+/// Une boîte et `count` emails stockés (bruts distincts), relevés dans l'ordre.
+async fn stored(pool: &PgPool, folder: &str, count: u8) -> TestResult<Vec<Pending>> {
+    let mailbox: String = sqlx::query_scalar(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+         ON CONFLICT (address) DO UPDATE SET enabled = true RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    for n in 1..=count {
+        sqlx::query(
+            "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+             VALUES ($1::uuid, $2, 1, $3, 'stored', $4, 100, now() + $3 * interval '1 second')",
+        )
+        .bind(&mailbox)
+        .bind(folder)
+        .bind(i64::from(n) + if folder == "junk" { 1000 } else { 0 })
+        .bind(vec![n.wrapping_add(if folder == "junk" { 100 } else { 0 }); 32])
+        .execute(pool)
+        .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    let all = pending(&mut conn, 100).await?;
+    Ok(all.into_iter().filter(|p| (p.folder == domain::mailbox::MailFolder::Junk) == (folder == "junk")).collect())
+}
+
+async fn ingest(
+    app: &PgPool,
+    p: &Pending,
+    email: &ParsedEmail,
+    category: Category,
+    thread: ThreadDecision,
+) -> Result<Ingested, RepoError> {
+    let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
+    commit_inbound(app, Received { pending: p, email, category, thread, now }, caps()).await
+}
+
+fn opened(result: Ingested) -> TestResult<ConversationId> {
+    match result {
+        Ingested::Message { conversation } => Ok(conversation),
+        other => Err(format!("message attendu, obtenu {other:?}").into()),
+    }
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+async fn status(pool: &PgPool, id: ConversationId) -> TestResult<String> {
+    let sql = "SELECT status::text FROM conversations WHERE id = $1::uuid";
+    Ok(sqlx::query_scalar(sql).bind(id.to_string()).fetch_one(pool).await?)
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_commit_is_atomic(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 1).await?;
+    let p = inbound.first().ok_or("email stocké")?;
+    // Panne injectée à la dernière écriture : `email_meta` refuse plus de 100 références (CHECK).
+    let mut broken = email("a@example.net", FROM);
+    broken.references = (0..101).map(|n| format!("r{n}@example.net")).collect();
+    let result = ingest(&app, p, &broken, Category::Human, ThreadDecision::New).await;
+    assert!(matches!(result, Err(RepoError::Database { sqlstate: Some(ref s) }) if s == CHECK_VIOLATION), "{result:?}");
+    for sql in [
+        "SELECT count(*) FROM contacts",
+        "SELECT count(*) FROM contact_emails",
+        "SELECT count(*) FROM conversations",
+        "SELECT count(*) FROM conversation_events",
+        "SELECT count(*) FROM messages",
+        "SELECT count(*) FROM inbound_outcomes",
+    ] {
+        assert_eq!(count(&pool, sql).await?, 0, "{sql}");
+    }
+    // Le même email, valide, s'écrit ensuite en entier : il était toujours en attente.
+    let conversation =
+        opened(ingest(&app, p, &email("a@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(status(&pool, conversation).await?, "open");
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'ConversationOpened'").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM inbound_outcomes WHERE outcome = 'ingested'").await?, 1);
+    assert!(pending(&mut *pool.acquire().await?, 10).await?.is_empty());
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_same_key_twice_one_message(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(first), Some(second)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    // Deux relèves du même email (bruts différents : en-têtes Received) traitées en même temps (AC-MAIL-IN-2).
+    let mail = email("same@example.net", FROM);
+    let (a, b) = tokio::join!(
+        ingest(&app, first, &mail, Category::Human, ThreadDecision::New),
+        ingest(&app, second, &mail, Category::Human, ThreadDecision::New)
+    );
+    let mut results = [a?, b?];
+    results.sort_by_key(|r| matches!(r, Ingested::Duplicate));
+    assert!(matches!(results, [Ingested::Message { .. }, Ingested::Duplicate]), "{results:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversations").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM contacts").await?, 1);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_duplicate_kept_not_dropped(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(first), Some(second)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let mail = email("dup@example.net", FROM);
+    opened(ingest(&app, first, &mail, Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(ingest(&app, second, &mail, Category::Human, ThreadDecision::New).await?, Ingested::Duplicate);
+    // Rejoué, chaque email garde sa première issue.
+    assert_eq!(ingest(&app, first, &mail, Category::Human, ThreadDecision::New).await?, Ingested::AlreadyDone);
+    assert_eq!(ingest(&app, second, &mail, Category::Human, ThreadDecision::New).await?, Ingested::AlreadyDone);
+    // Rien n'est supprimé : les deux lignes du registre restent, la seconde marquée doublon, sans message.
+    assert_eq!(count(&pool, "SELECT count(*) FROM inbound_emails WHERE status = 'stored'").await?, 2);
+    let sql = "SELECT count(*) FROM inbound_outcomes WHERE outcome = 'duplicate' AND message_id IS NULL";
+    assert_eq!(count(&pool, sql).await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 1);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_email_meta_checks(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 1).await?;
+    let p = inbound.first().ok_or("email stocké")?;
+    let mut mail = email("meta@example.net", "Fidele@Example.NET");
+    mail.suspicion = vec![domain::parsed::SuspicionReason::DmarcNotPass];
+    opened(ingest(&app, p, &mail, Category::AutoReply(AutoReplySignal::Subject), ThreadDecision::New).await?)?;
+    let row: (String, Vec<String>, String, bool, bool, String) = sqlx::query_as(
+        "SELECT from_address::text, suspicion, category, sender_mismatch, from_junk, auth_results::text FROM email_meta",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let expected =
+        ("fidele@example.net".into(), vec!["dmarc_not_pass".into()], "auto_reply_subject".into(), false, false);
+    assert_eq!((row.0, row.1, row.2, row.3, row.4), expected);
+    assert_eq!(row.5, "{}");
+    let mut conn = pool.acquire().await?;
+    for (sql, state) in [
+        ("UPDATE email_meta SET category = 'human'", INSUFFICIENT_PRIVILEGE),
+        ("DELETE FROM email_meta", INSUFFICIENT_PRIVILEGE),
+        ("UPDATE inbound_outcomes SET outcome = 'failed'", INSUFFICIENT_PRIVILEGE),
+        ("DELETE FROM inbound_outcomes", INSUFFICIENT_PRIVILEGE),
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?.as_deref(), Some(state), "{sql}");
+    }
+    for sql in [
+        "UPDATE email_meta SET category = 'urgent'",
+        "UPDATE email_meta SET suspicion = '{phishing}'",
+        "UPDATE email_meta SET message_id_hash = '\\x00'",
+        "UPDATE email_meta SET to_addresses = array_fill('a@b.c'::citext, ARRAY[101])",
+        "UPDATE inbound_outcomes SET outcome = 'refused'",
+        "UPDATE inbound_outcomes SET refuse_reason = 'unparsable'",
+        "UPDATE inbound_outcomes SET message_id = NULL",
+        "UPDATE inbound_outcomes SET outcome = 'duplicate'",
+    ] {
+        assert_eq!(as_role(&mut conn, "postgres", sql).await?.as_deref(), Some(CHECK_VIOLATION), "{sql}");
+    }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_effects_applied_by_decide(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 4).await?;
+    let junk = stored(&pool, "junk", 2).await?;
+    let (Some(a), Some(b), Some(c), Some(d)) = (inbound.first(), inbound.get(1), inbound.get(2), inbound.get(3)) else {
+        return Err("quatre emails".into());
+    };
+    let (Some(spam), Some(reply)) = (junk.first(), junk.get(1)) else { return Err("deux indésirables".into()) };
+    let first = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    sqlx::query("UPDATE conversations SET status = 'pending', status_since = now() WHERE id = $1::uuid")
+        .bind(first.to_string())
+        .execute(&pool)
+        .await?;
+    let attach = ThreadDecision::Attach { conversation: first, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    // Auto-réponse par en-tête : le message entre, la conversation reste en attente (AC-MAIL-IN-3).
+    let header = Category::AutoReply(AutoReplySignal::Header);
+    assert_eq!(opened(ingest(&app, b, &email("2@example.net", FROM), header, attach).await?)?, first);
+    assert_eq!(status(&pool, first).await?, "pending");
+    // Réponse venue des indésirables : elle entre, marquée, sans passer la conversation en spam (D3 de P1-T4).
+    assert_eq!(opened(ingest(&app, reply, &email("3@example.net", FROM), Category::Spam, attach).await?)?, first);
+    assert_eq!(status(&pool, first).await?, "pending");
+    assert_eq!(count(&pool, "SELECT count(*) FROM email_meta WHERE from_junk AND category = 'spam'").await?, 1);
+    // Un humain rouvre, par `decide` : événement système, version suivante.
+    assert_eq!(opened(ingest(&app, c, &email("4@example.net", FROM), Category::Human, attach).await?)?, first);
+    assert_eq!(status(&pool, first).await?, "open");
+    let sql = "SELECT count(*) FROM conversation_events WHERE type = 'StatusChanged' AND actor_kind = 'system'";
+    assert_eq!(count(&pool, sql).await?, 1);
+    // Un spam qui ouvre une conversation la passe en spam système ; un autre expéditeur lié est non concordant.
+    let new_spam = opened(
+        ingest(&app, spam, &email("5@example.net", "x@example.com"), Category::Spam, ThreadDecision::New).await?,
+    )?;
+    assert_eq!(status(&pool, new_spam).await?, "spam");
+    let linked = ThreadDecision::NewLinked { previous: first, sender: SenderCheck::Mismatch };
+    let other = opened(ingest(&app, d, &email("6@example.net", "y@example.com"), Category::Human, linked).await?)?;
+    let sql = "SELECT previous_conversation_id::text FROM conversations WHERE id = $1::uuid";
+    let previous: Option<String> = sqlx::query_scalar(sql).bind(other.to_string()).fetch_one(&pool).await?;
+    assert_eq!(previous, Some(first.to_string()));
+    assert_eq!(count(&pool, "SELECT count(*) FROM email_meta WHERE sender_mismatch").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE conversation_id = (SELECT id FROM conversations ORDER BY created_at, id LIMIT 1)").await?, 4);
+    Ok(())
+}

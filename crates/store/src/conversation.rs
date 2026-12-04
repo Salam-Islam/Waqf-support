@@ -158,7 +158,7 @@ fn timestamp(micros: Option<i64>) -> Result<Timestamp, RepoError> {
 }
 
 /// Lit une conversation ; `None` si elle n'existe pas.
-async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Conversation>, RepoError> {
+pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Conversation>, RepoError> {
     let Some(row) = sqlx::query(
         "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
                 (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
@@ -228,75 +228,99 @@ impl PgRepo {
         if change.audit.is_some_and(|entry| entry.actor != actor) {
             return Err(RepoError::ActorMismatch);
         }
-        let id = decided.conversation().to_string();
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
-        let current = read(&mut tx, &id).await?.ok_or(RepoError::NotFound)?;
-        if current.version() != expected {
-            return Err(RepoError::StaleVersion);
-        }
-        let before = current.status();
-        let state = State::Opened(Box::new(current));
-        let State::Opened(next) = apply(&state, decided.events())? else {
-            return Err(RepoError::Corrupt);
-        };
-        let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
+        let committed = write_change(&mut tx, change, actor, expected).await?;
+        tx.commit().await?;
+        Ok(committed)
+    }
+}
+
+/// Le corps de `PgRepo::commit`, dans une transaction déjà ouverte (réception d'un email, P1-T5b) : rien n'est validé ici.
+pub(crate) async fn write_change(
+    tx: &mut PgConnection,
+    change: Change<'_>,
+    actor: AuditActor,
+    expected: Version,
+) -> Result<Committed, RepoError> {
+    let decided = change.decided;
+    let id = decided.conversation().to_string();
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
+    let current = read(tx, &id).await?.ok_or(RepoError::NotFound)?;
+    if current.version() != expected {
+        return Err(RepoError::StaleVersion);
+    }
+    let before = current.status();
+    let state = State::Opened(Box::new(current));
+    let State::Opened(next) = apply(&state, decided.events())? else {
+        return Err(RepoError::Corrupt);
+    };
+    let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query(
+        "UPDATE conversations SET assignee_id = $2::uuid, version = $3, updated_at = now() WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .bind(next.assignee().map(|a| a.to_string()))
+    .bind(version)
+    .execute(&mut *tx)
+    .await?;
+    // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).
+    if next.status() != before {
+        let c = StatusColumns::of(&next.status(), Some(change.now));
         sqlx::query(
-            "UPDATE conversations SET assignee_id = $2::uuid, version = $3, updated_at = now() WHERE id = $1::uuid",
+            "UPDATE conversations SET status = $2::conv_status,
+                    status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                    snoozed_until = 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                    status_by_kind = $5, status_by_agent = $6::uuid
+             WHERE id = $1::uuid",
         )
         .bind(&id)
-        .bind(next.assignee().map(|a| a.to_string()))
-        .bind(version)
+        .bind(c.status)
+        .bind(c.since)
+        .bind(c.until)
+        .bind(c.by_kind)
+        .bind(c.by_agent)
         .execute(&mut *tx)
         .await?;
-        // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).
-        if next.status() != before {
-            let c = StatusColumns::of(&next.status(), Some(change.now));
-            sqlx::query(
-                "UPDATE conversations SET status = $2::conv_status,
-                        status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
-                        snoozed_until = 'epoch'::timestamptz + $4 * interval '1 microsecond',
-                        status_by_kind = $5, status_by_agent = $6::uuid
-                 WHERE id = $1::uuid",
-            )
-            .bind(&id)
-            .bind(c.status)
-            .bind(c.since)
-            .bind(c.until)
-            .bind(c.by_kind)
-            .bind(c.by_agent)
-            .execute(&mut *tx)
-            .await?;
-        }
-        for event in decided.events() {
-            let (kind, payload) = event_record(event);
-            sqlx::query(
-                "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id, at)
-                 VALUES ($1::uuid, $2, $3::jsonb, $4, $5::uuid, 'epoch'::timestamptz + $6 * interval '1 microsecond')",
-            )
-            .bind(&id)
-            .bind(kind)
-            .bind(payload.to_string())
-            .bind(actor.kind())
-            .bind(actor.id().map(|u| u.to_string()))
-            .bind(change.now.as_unix_micros())
-            .execute(&mut *tx)
-            .await?;
-        }
-        for item in change.outbox {
-            sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
-                .bind(item.kind.as_str())
-                .bind(&item.idempotency_key)
-                .bind(item.payload.to_string())
-                .execute(&mut *tx)
-                .await?;
-        }
-        // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
-        sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;
-        if let Some(entry) = change.audit {
-            audit::append(&mut tx, entry).await?;
-        }
-        tx.commit().await?;
-        Ok(Committed { version: next.version(), events: decided.events().to_vec() })
     }
+    insert_events(tx, &id, decided.events(), actor, change.now).await?;
+    for item in change.outbox {
+        sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
+            .bind(item.kind.as_str())
+            .bind(&item.idempotency_key)
+            .bind(item.payload.to_string())
+            .execute(&mut *tx)
+            .await?;
+    }
+    // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;
+    if let Some(entry) = change.audit {
+        audit::append(tx, entry).await?;
+    }
+    Ok(Committed { version: next.version(), events: decided.events().to_vec() })
+}
+
+/// Journal d'événements de la conversation `id` (texte d'UUID).
+pub(crate) async fn insert_events(
+    tx: &mut PgConnection,
+    id: &str,
+    events: &[Event],
+    actor: AuditActor,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    for event in events {
+        let (kind, payload) = event_record(event);
+        sqlx::query(
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id, at)
+             VALUES ($1::uuid, $2, $3::jsonb, $4, $5::uuid, 'epoch'::timestamptz + $6 * interval '1 microsecond')",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(payload.to_string())
+        .bind(actor.kind())
+        .bind(actor.id().map(|u| u.to_string()))
+        .bind(now.as_unix_micros())
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
