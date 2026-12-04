@@ -23,6 +23,8 @@ fn dir(test: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
 
 fn write(dir: &Path, name: &str, content: &str, mode: u32) -> TestResult {
     let path = dir.join(name);
+    // Fichier en lecture seule (0440) : le remplacer, pas le réécrire (refusé hors de root, comme en CI).
+    let _ = std::fs::remove_file(&path);
     std::fs::write(&path, content)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
     Ok(())

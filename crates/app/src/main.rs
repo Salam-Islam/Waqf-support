@@ -490,6 +490,8 @@ mod tests {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         let write = |name: &str, value: &str| -> anyhow::Result<()> {
+            // Fichier en lecture seule (0440) : le remplacer, pas le réécrire (refusé hors de root, comme en CI).
+            let _ = std::fs::remove_file(credentials.join(name));
             std::fs::write(credentials.join(name), value)?;
             Ok(std::fs::set_permissions(credentials.join(name), std::fs::Permissions::from_mode(0o440))?)
         };
