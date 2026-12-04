@@ -27,35 +27,38 @@ struct Row {
 }
 
 impl Row {
-    fn of(row: InboxRow, prefix: &ConversationPrefix) -> Self {
-        let number = u64::try_from(row.number).ok().and_then(|n| ConversationNumber::new(n).ok());
+    /// `None` : numéro ou statut incohérent en base.
+    fn of(row: InboxRow, prefix: &ConversationPrefix) -> Option<Self> {
+        let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?;
         let marks = [
             (row.sensitive, "mark-sensitive"),
             (row.suspicious, "mark-suspicious"),
             (row.sender_mismatch, "mark-sender-mismatch"),
             (row.from_junk, "mark-from-junk"),
         ];
-        Self {
-            number: number.map(|n| n.to_text(prefix)).unwrap_or_default(),
+        Some(Self {
+            number: number.to_text(prefix),
             subject: neutralize_bidi(&row.subject),
             contact: neutralize_bidi(row.contact_name.as_deref().unwrap_or_default()),
             email: neutralize_bidi(row.contact_email.as_deref().unwrap_or_default()),
-            status: status_key(&row.status),
+            status: status_key(&row.status)?,
             assignee: neutralize_bidi(row.assignee.as_deref().unwrap_or_default()),
             updated: row.updated,
             marks: marks.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
-        }
+        })
     }
 }
 
-fn status_key(status: &str) -> &'static str {
+/// Clé de traduction d'un statut lu en base ; `None` pour une valeur inconnue (incohérence, jamais masquée).
+pub(crate) fn status_key(status: &str) -> Option<&'static str> {
     match status {
-        "open" => "status-open",
-        "pending" => "status-pending",
-        "snoozed" => "status-snoozed",
-        "resolved" => "status-resolved",
-        "closed" => "status-closed",
-        _ => "status-spam",
+        "open" => Some("status-open"),
+        "pending" => Some("status-pending"),
+        "snoozed" => Some("status-snoozed"),
+        "resolved" => Some("status-resolved"),
+        "closed" => Some("status-closed"),
+        "spam" => Some("status-spam"),
+        _ => None,
     }
 }
 
@@ -104,7 +107,10 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         }
     };
     let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
-    let rows = page.rows.into_iter().map(|row| Row::of(row, prefix)).collect();
+    let Some(rows) = page.rows.into_iter().map(|row| Row::of(row, prefix)).collect::<Option<Vec<_>>>() else {
+        tracing::error!("inbox : conversation incohérente en base");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let key = |v: InboxView| (v.as_str(), format!("view-{}", v.as_str()));
     let views = InboxView::ALL.into_iter().filter(visible).map(key).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {

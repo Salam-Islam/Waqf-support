@@ -1,0 +1,107 @@
+//! Page d'une conversation (P1-T8b), en lecture seule et en texte brut : aucun HTML d'email avant P1-T6 (ammonia et
+//! iframe sandbox). Un `viewer` reçoit 404 pour une conversation sensible, comme pour un numéro inconnu ; la lecture
+//! d'une conversation sensible est auditée avant l'affichage, et un audit impossible empêche l'affichage.
+
+use askama::Template;
+use axum::extract::{Path, State};
+use axum::http::header::LOCATION;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::ConversationNumber;
+use domain::authz::read_scope;
+use domain::inbox::neutralize_bidi;
+use store::conversation::RepoError;
+use store::inbox::{self, MessageRow};
+
+use crate::session::signed_in;
+use crate::{AppState, assets, i18n, render, with_csrf};
+
+struct Message {
+    at: String,
+    inbound: bool,
+    author: String,
+    from_address: String,
+    body: String,
+    warnings: Vec<&'static str>,
+}
+
+impl Message {
+    fn of(row: MessageRow) -> Self {
+        let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
+        let warnings = [
+            (row.sender_mismatch, "warn-sender-mismatch"),
+            (suspicion("dmarc_not_pass"), "warn-dmarc"),
+            (suspicion("ambiguous_from"), "warn-ambiguous-from"),
+            (suspicion("display_name_impersonation"), "warn-impersonation"),
+            (row.from_junk, "warn-from-junk"),
+        ];
+        Self {
+            at: row.at,
+            inbound: row.kind == "inbound",
+            author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
+            from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
+            body: row.body,
+            warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "conversation.html")]
+struct ConversationPage<'a> {
+    tr: i18n::Tr<'a>,
+    csrf_token: String,
+    number: String,
+    subject: String,
+    contact: String,
+    email: String,
+    status: &'static str,
+    sensitive: bool,
+    messages: Vec<Message>,
+    older: i64,
+}
+
+pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
+    let prefix = &state.settings.conversation_prefix;
+    let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
+    let principal = match signed_in(&state, &headers).await {
+        Ok(Some((_, principal))) => principal,
+        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "conversation : session illisible");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let found = async {
+        let mut conn = state.pool.acquire().await?;
+        let page = inbox::conversation(&mut conn, number, read_scope(&principal)).await?;
+        if let Some(page) = page.as_ref().filter(|p| p.head.sensitive) {
+            inbox::audit_sensitive_view(&mut conn, principal.agent(), &page.head.id).await?;
+        }
+        Ok::<_, RepoError>(page)
+    };
+    let page = match found.await {
+        Ok(Some(page)) => page,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "conversation illisible");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let head = page.head;
+    let (number, older) = (number.to_text(prefix), page.older);
+    let subject = neutralize_bidi(&head.subject);
+    let contact = neutralize_bidi(head.contact_name.as_deref().unwrap_or_default());
+    let email = neutralize_bidi(head.contact_email.as_deref().unwrap_or_default());
+    let Some(status) = crate::inbox::status_key(&head.status) else {
+        tracing::error!("conversation : statut incohérent en base");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let sensitive = head.sensitive;
+    let messages = page.messages.into_iter().map(Message::of).collect();
+    with_csrf(&state, &headers, |tr, csrf_token| {
+        let view =
+            ConversationPage { tr, csrf_token, number, subject, contact, email, status, sensitive, messages, older };
+        render(&view)
+    })
+}

@@ -5,6 +5,7 @@ mod add_passkey;
 mod assets;
 pub mod client_ip;
 mod clock;
+mod conversation_page;
 mod csrf;
 mod enrolment;
 mod i18n;
@@ -139,6 +140,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/reauth/options", post(reauth::options))
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
+        .route("/c/{number}", get(conversation_page::page))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
