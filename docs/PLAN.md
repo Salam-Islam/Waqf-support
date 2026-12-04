@@ -296,13 +296,14 @@ Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Pla
 Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine, URL signée de 5 min sur le domaine `files.`.
 Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_down_fails_closed`, `ac_p1_t7_signed_url_expires`.
 
-**[x] P1-T8a — Liste de l'inbox** · **[~] P1-T8b — Page conversation** (reste AC-INBOX-2, axe-core) · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
+**[x] P1-T8a — Liste de l'inbox** · **[x] P1-T8b — Page conversation** · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
 P1-T8a (plan validé le 4 déc. : D1 à D6) : `GET /inbox?view=…&after=WS-n`, en lecture seule. Vues de F-INBOX-1 sauf *En retard (SLA)* (P1-T12).
 Un `viewer` ne voit aucune conversation sensible (vue *Sensibles* : 404). Sujet, nom et adresse sont affichés sans contrôle bidirectionnel,
 chacun dans un `<bdi>`, et l'adresse est toujours à côté du nom affiché. La pagination par clé `(priorité, updated_at, id)` peut sauter ou répéter
 une conversation modifiée entre deux pages : c'est accepté, le temps réel (P1-T8c) rafraîchira la liste. Pour un `viewer`, un curseur qui désigne une
-conversation sensible donne une page vide (comme un numéro inconnu) : il ne révèle pas qu'elle existe, mais ne pagine pas non plus. AC-INBOX-2 (axe-core) attend l'accord
-sur la dépendance de test `@axe-core/playwright`. Tests : `ac_p1_t8a_*`.
+conversation sensible donne une page vide (comme un numéro inconnu) : il ne révèle pas qu'elle existe, mais ne pagine pas non plus. AC-INBOX-2 : `@axe-core/playwright` 4.14.1
+(accord de Bello du 4 déc.), WCAG 2.1 A et AA, inbox et conversation en FR et en AR ; chaque nouvel écran principal s'ajoute à
+`ac_p1_t8b_axe_main_screens`. Tests : `ac_p1_t8a_*`.
 P1-T8b : `GET /c/WS-n`, en lecture seule et en texte brut (`<pre dir="auto">`, aucun HTML d'email avant P1-T6), 200 derniers messages
 (`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué). Bandeaux : expéditeur différent du contact (avec
 l'adresse réelle), raisons de suspicion, venu des indésirables. Une conversation sensible : 404 pour un `viewer`, et sa lecture est auditée
