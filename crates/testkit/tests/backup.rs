@@ -1,0 +1,147 @@
+//! `deploy/staging/backup.sh` (P0-T9c1), sans Docker : `docker` est remplacé par un script qui note ses arguments et
+//! écrit un faux export. La sauvegarde est vérifiée avant d'être gardée, ses droits sont 0600 dans un dossier 0700,
+//! un échec ne laisse aucun fichier partiel et n'efface aucune sauvegarde, et seules les 14 dernières sont conservées.
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+struct Sandbox(PathBuf);
+
+impl Sandbox {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let dir = std::env::temp_dir().join(format!("waqf-backup-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin"))?;
+        // `docker ps` donne un identifiant ; `exec … pg_dump` écrit un faux export (ou échoue : FAKE_DUMP_FAIL) ;
+        // `exec … pg_restore --list` lit l'export et échoue s'il est vide ou marqué FAKE_RESTORE_FAIL.
+        let log = dir.join("calls.log");
+        let body = format!(
+            "#!/bin/sh\necho \"docker $*\" >> '{log}'\n\
+             case \"$*\" in\n\
+             'ps '*) echo cid123 ;;\n\
+             *pg_dump*) [ -z \"${{FAKE_DUMP_FAIL:-}}\" ] || exit 1; printf 'PGDMP-fake'; [ -z \"${{FAKE_DUMP_EMPTY:-}}\" ] || true ;;\n\
+             *pg_restore*) grep -q PGDMP && [ -z \"${{FAKE_RESTORE_FAIL:-}}\" ] ;;\n\
+             esac\n",
+            log = log.display()
+        );
+        let path = dir.join("bin/docker");
+        fs::write(&path, body)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(Self(dir))
+    }
+
+    fn backups(&self) -> PathBuf {
+        self.0.join("backups")
+    }
+
+    fn run(&self, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/backup.sh");
+        let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
+        let out = Command::new("bash")
+            .arg(script)
+            .env_clear()
+            .env("PATH", path)
+            .env("WAQF_BACKUPS", self.backups())
+            .envs(env.iter().copied())
+            .output()?;
+        Ok(out)
+    }
+
+    fn files(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut names: Vec<String> = match fs::read_dir(self.backups()) {
+            Ok(entries) => {
+                entries.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+            }
+            Err(_) => Vec::new(),
+        };
+        names.sort();
+        Ok(names)
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(self.0.join("calls.log")).unwrap_or_default()
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn ac_p0_t9c_backup_writes_checked_dump_private() -> TestResult {
+    let sandbox = Sandbox::new("ok")?;
+    let out = sandbox.run(&[])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let files = sandbox.files()?;
+    assert_eq!(files.len(), 1, "une seule sauvegarde, aucun fichier temporaire : {files:?}");
+    let name = files.first().ok_or("fichier absent")?;
+    assert!(name.starts_with("waqf-") && name.ends_with(".dump"), "nom attendu waqf-<date>.dump : {name}");
+    let mode = |p: &Path| fs::metadata(p).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode(&sandbox.backups().join(name))?, 0o600, "fichier lisible par son propriétaire seul");
+    assert_eq!(mode(&sandbox.backups())?, 0o700, "dossier fermé aux autres");
+    let calls = sandbox.calls();
+    assert!(calls.contains("pg_dump") && calls.contains("pg_restore --list"), "export puis vérification : {calls}");
+    // Le mot de passe est lu par le conteneur dans son fichier secret : l'hôte ne le lit ni ne le passe en argument.
+    assert!(calls.contains("PGPASSWORD=$(cat /run/secrets/superuser_password)"), "lecture dans le conteneur : {calls}");
+    assert!(
+        !calls.contains("-e PGPASSWORD") && !calls.contains("--env"),
+        "aucune variable passée depuis l'hôte : {calls}"
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing() -> TestResult {
+    for (var, case) in [("FAKE_DUMP_FAIL", "export en échec"), ("FAKE_RESTORE_FAIL", "export illisible")] {
+        let sandbox = Sandbox::new(var)?;
+        fs::create_dir_all(sandbox.backups())?;
+        let old = sandbox.backups().join("waqf-20260101T000000Z.dump");
+        fs::write(&old, "PGDMP-old")?;
+        let out = sandbox.run(&[(var, "1")])?;
+        assert!(!out.status.success(), "{case} : le script doit échouer");
+        assert_eq!(
+            sandbox.files()?,
+            ["waqf-20260101T000000Z.dump"],
+            "{case} : ni fichier partiel, ni ancienne sauvegarde perdue"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9c_backup_keeps_last_14() -> TestResult {
+    let sandbox = Sandbox::new("keep")?;
+    fs::create_dir_all(sandbox.backups())?;
+    for day in 1..=20 {
+        fs::write(sandbox.backups().join(format!("waqf-202601{day:02}T000000Z.dump")), "PGDMP-old")?;
+    }
+    let out = sandbox.run(&[])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let files = sandbox.files()?;
+    assert_eq!(files.len(), 14, "14 sauvegardes gardées : {files:?}");
+    assert!(!files.contains(&"waqf-20260101T000000Z.dump".to_owned()), "la plus ancienne est supprimée");
+    assert!(files.contains(&"waqf-20260120T000000Z.dump".to_owned()), "la précédente est gardée");
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9c_backup_timer_daily_as_deploy() -> TestResult {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
+    let service = fs::read_to_string(dir.join("waqf-backup.service"))?;
+    let timer = fs::read_to_string(dir.join("waqf-backup.timer"))?;
+    for line in ["User=deploy", "Type=oneshot", "Environment=WAQF_BACKUPS=/srv/waqf/backups"] {
+        assert!(service.lines().any(|l| l.trim() == line), "service : {line} attendu");
+    }
+    assert!(service.contains("ExecStart=/srv/waqf/staging/backup.sh"), "le service lance backup.sh");
+    for line in ["OnCalendar=*-*-* 03:17:00 UTC", "Persistent=true"] {
+        assert!(timer.lines().any(|l| l.trim() == line), "timer : {line} attendu");
+    }
+    Ok(())
+}

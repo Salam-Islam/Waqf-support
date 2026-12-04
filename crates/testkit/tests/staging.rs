@@ -197,3 +197,23 @@ fn ac_p0_t9b_staging_ipv6_and_secrets_group() -> TestResult {
     assert!(!service(&compose, "caddy")?.contains("group_add"), "Caddy ne lit aucun secret");
     Ok(())
 }
+
+/// P0-T9c1 : les journaux des conteneurs tournent (10 Mio × 5 fichiers au plus), sinon le disque du serveur se remplit.
+#[test]
+fn ac_p0_t9c_staging_logs_rotated() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let logging: Vec<&str> = compose
+        .lines()
+        .skip_while(|l| *l != "x-logging: &logging")
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .map(str::trim)
+        .collect();
+    for line in ["driver: json-file", "max-size: \"10m\"", "max-file: \"5\""] {
+        assert!(logging.contains(&line), "x-logging : {line} attendu : {logging:?}");
+    }
+    for name in ALL_SERVICES {
+        assert!(has_line(&service(&compose, name)?, "logging: *logging"), "{name} : journaux bornés");
+    }
+    Ok(())
+}

@@ -11,8 +11,16 @@
 # Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
 name: waqf-staging
 
+# Journaux des conteneurs : au plus 5 fichiers de 10 Mio chacun, sinon le disque du serveur se remplit (P0-T9c1).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   caddy:
+    logging: *logging
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     read_only: true
     cap_drop: [ALL]
@@ -37,6 +45,7 @@ services:
     pids_limit: 128
 
   app:
+    logging: *logging
     image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
@@ -65,6 +74,7 @@ services:
 
   # Commandes ponctuelles (`docker compose run --rm …`), même image, chacune avec son seul secret.
   migrate:
+    logging: *logging
     image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
@@ -87,6 +97,7 @@ services:
       - migrator_password
 
   bootstrap:
+    logging: *logging
     image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
     read_only: true
     cap_drop: [ALL]
@@ -109,6 +120,7 @@ services:
       - superuser_password
 
   postgres:
+    logging: *logging
     # Même image que le développement (18.7-bookworm, publiée le 24 novembre 2026).
     image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     # Utilisateur postgres de l'image dès le départ : aucune capacité nécessaire (ni chown, ni changement d'utilisateur).

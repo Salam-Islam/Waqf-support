@@ -1,0 +1,8 @@
+[Unit]
+Description=Sauvegarde locale de la base de staging Waqf
+
+[Service]
+Type=oneshot
+User=deploy
+Environment=WAQF_BACKUPS=/srv/waqf/backups
+ExecStart=/srv/waqf/staging/backup.sh

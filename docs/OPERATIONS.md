@@ -128,6 +128,14 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 ## 3. Sauvegardes et restauration
 - **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
 - **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
+- **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
+  (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route, une fois, depuis `deploy` et `sudo` :
+  copier `waqf-backup.service` et `waqf-backup.timer` dans `/etc/systemd/system/`, puis `systemctl daemon-reload` et `systemctl enable --now waqf-backup.timer`
+  (T9c2 l'ajoute à `setup-server.sh`). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.
+  **Limite** : cette copie est sur le même disque que la base ; elle protège d'une erreur, pas de la perte du serveur. La copie hors serveur chiffrée
+  (restic, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
+  `docker exec -i <conteneur postgres> sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec createdb -h /run/waqf-pg -U postgres essai'`, puis le même `exec` avec
+  `pg_restore -h /run/waqf-pg -U postgres -d essai --no-owner < waqf-<date>.dump`, et `dropdb essai` ensuite. Le brut des emails (`blob_dir`) n'est pas dans cet export.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
 - **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
   « autres » (sinon démarrage refusé). Il contient des données personnelles : copie restic quotidienne, et **rétention de 90 jours** (SECURITY §6). La purge

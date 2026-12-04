@@ -193,6 +193,14 @@ Découpage (plan validé le 2 déc. 2026), en trois PR :
   compose de dev interdit sur un serveur.
 
 
+**[~] P0-T9c — Exploitation du staging** (T9c1 en cours : [~] journaux et sauvegarde, [ ] T9c2 : script d'installation du serveur aux noms de ce dépôt)
+Suites de la première mise en service (4 déc. 2026, OPERATIONS §2) : le staging n'avait ni sauvegarde ni rotation des journaux.
+T9c1 : `x-logging` dans `compose.yaml` (5 fichiers de 10 Mio au plus par conteneur) ; `deploy/staging/backup.sh` (export `pg_dump` fait dans le conteneur PostgreSQL,
+vérifié par `pg_restore --list`, 0600 dans un dossier 0700, 14 sauvegardes gardées, aucun fichier partiel en cas d'échec) lancé chaque nuit par `waqf-backup.timer`.
+La copie hors serveur chiffrée (OPERATIONS §3) reste une décision du propriétaire : stockage payant.
+Tests : `ac_p0_t9c_staging_logs_rotated`, `ac_p0_t9c_backup_writes_checked_dump_private`, `ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing`,
+`ac_p0_t9c_backup_keeps_last_14`, `ac_p0_t9c_backup_timer_daily_as_deploy`.
+
 **[x] Relecture de sécurité de la phase P0** (3 déc. 2026, rapport dans `/mnt/project-files/p0-fin/`) : corrections en PR #53, PR #54, PR #55, PR #56 ; B4 et B5 (CI) attendent l'accord du propriétaire.
 ---
 
