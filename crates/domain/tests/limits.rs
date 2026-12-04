@@ -30,6 +30,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::LOCALE_MAX_BYTES, 35);
     assert_eq!(limits::LOCALE_SUBTAG_MAX_BYTES, 8);
     assert_eq!(limits::HTTP_BODY_MAX_BYTES, limits::MIB);
+    assert_eq!(limits::REPLY_FORM_MAX_BYTES, 244_096); // PLAN P1-T9a2
+    assert_eq!(limits::FORM_MAX_FIELDS, 8);
     assert_eq!(limits::AUDIT_CODE_MAX_SEGMENTS, 4); // contraintes SQL d'audit_log (migration 0003)
     assert_eq!(limits::AUDIT_CODE_SEGMENT_MAX_BYTES, 32);
     assert_eq!(limits::AUDIT_DETAILS_MAX_ENTRIES, 16);

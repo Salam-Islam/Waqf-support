@@ -96,6 +96,10 @@ pub struct ConversationHead {
     pub sensitive: bool,
     pub contact_name: Option<String>,
     pub contact_email: Option<String>,
+    /// `contact_emails.status = 'verified'` pour `contact_email` (faux sans adresse).
+    pub contact_email_verified: bool,
+    /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
+    pub version: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -115,6 +119,8 @@ pub struct MessageRow {
     pub new_text: Option<String>,
     /// Un HTML nettoyé existe (affiché par `message_html`, dans une iframe isolée).
     pub has_html: bool,
+    /// `message_delivery` : `queued` pour une réponse en file (P1-T9a).
+    pub delivery: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +142,9 @@ pub async fn conversation(
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
                 (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email
+                 ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
+                coalesce((SELECT ce.status = 'verified' FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                          ORDER BY ce.created_at, ce.email LIMIT 1), false) AS contact_email_verified, c.version
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
          WHERE c.number = $1 AND ($2 OR NOT c.sensitive)",
     )
@@ -150,7 +158,7 @@ pub async fn conversation(
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
-                m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html
+                m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html, m.delivery::text AS delivery
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id

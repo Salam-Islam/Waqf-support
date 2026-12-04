@@ -207,3 +207,8 @@ pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;
 
 /// Réponse publique saisie par un agent (P1-T9a), en caractères.
 pub const REPLY_MAX_CHARS: usize = 20_000;
+/// Formulaire de réponse (P1-T9a) : corps du POST au plus. Un caractère pèse au plus 4 octets en UTF-8, chacun encodé
+/// en `%XX` (3 octets) ; la marge couvre le nom des champs et la version.
+pub const REPLY_FORM_MAX_BYTES: usize = REPLY_MAX_CHARS * 4 * 3 + 4 * KIB;
+/// Formulaire `application/x-www-form-urlencoded` : champs lus au plus.
+pub const FORM_MAX_FIELDS: usize = 8;

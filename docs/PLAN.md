@@ -322,7 +322,7 @@ car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
-**[ ] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[ ] T9a2**) · **[ ] P1-T9b — Envoi SMTP et en-têtes** · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[ ] P1-T9b — Envoi SMTP et en-têtes** · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
 Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
 Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
 Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
@@ -334,7 +334,10 @@ version périmée (K4, `kani_single_reply_per_version`) et en `Spam` ou `Closed`
 décision, outbox `send_email:<message>` (identifiants seulement, `Message-ID <message@reply_domain>` de la boîte) et message `queued` ; refusée
 sans boîte (`NoMailbox`) ou sans email du contact qui ne rebondit pas (`NoRecipient`). Migration 0016 : `last_error` remplacé par `send_error`
 (code catégorisé), format de clé contraint (préfixe, puis 1 à 3 segments hexadécimaux, pour garder les clés des alertes existantes).
-P1-T9a2 : formulaire `POST /c/WS-n/reply` (CSRF, `can_reply`, taille du corps bornée par axum).
+P1-T9a2 : formulaire `POST /c/WS-n/reply` envoyé par htmx (CSRF, `can_reply` sinon 403, absent de la page d'un `viewer`), corps borné par axum
+(`REPLY_FORM_MAX_BYTES`, 413 au-delà) et lu avec `url::form_urlencoded` (exactement `version` et `body`, sinon 400). Version périmée ou
+conversation fermée : 409, seul le message d'état est remplacé (le brouillon reste). Succès : `HX-Redirect` vers la page, qui montre la
+réponse « en file d'envoi », échappée.
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

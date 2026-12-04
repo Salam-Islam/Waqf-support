@@ -4,13 +4,30 @@
 //! `Reply-To` d'un message reçu). L'outbox ne porte que des identifiants : ni adresse, ni corps.
 
 use domain::audit::AuditActor;
+use domain::authz::ReadScope;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
-use domain::{MessageId, Timestamp};
+use domain::{ConversationId, ConversationNumber, MessageId, Timestamp};
 use serde_json::json;
 use sqlx::PgPool;
 
 use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, write_change};
+
+/// La conversation `number`, si elle est dans la portée de lecture (sinon `None`, comme un numéro inconnu).
+pub async fn find(
+    pool: &PgPool,
+    number: ConversationNumber,
+    scope: ReadScope,
+) -> Result<Option<ConversationId>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1 AND ($2 OR NOT sensitive)")
+            .bind(number)
+            .bind(scope == ReadScope::All)
+            .fetch_optional(pool)
+            .await?;
+    id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
+}
 
 /// Identifiant du futur message, tiré par la base (`uuidv7()`) avant la décision, qui le porte.
 pub async fn new_message_id(pool: &PgPool) -> Result<MessageId, RepoError> {
