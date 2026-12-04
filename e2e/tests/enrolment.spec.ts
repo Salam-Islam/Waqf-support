@@ -2,6 +2,7 @@
 // l'authentificateur virtuel de Chromium (protocole CDP WebAuthn ; n'existe ni sous Firefox ni sous WebKit).
 // Les tests partagent la page et l'authentificateur : ils s'exécutent dans l'ordre.
 import { execFileSync } from "node:child_process";
+import AxeBuilder from "@axe-core/playwright";
 import path from "node:path";
 import { type CDPSession, type Page, expect, request, test } from "@playwright/test";
 
@@ -220,4 +221,35 @@ test("ac_p0_t8b_reauth_counter_regression_audited_e2e", async () => {
   expect(audited).toBe("agent.login.counter_regression|t");
   expect(sql("SELECT count(*) FROM sessions WHERE reauth_at IS NOT NULL")).toBe("0");
   problems.length = 0; // Le refus 401 est attendu (la console le signale).
+});
+
+test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
+  // AC-INBOX-2 : aucune violation axe-core (WCAG 2.1 A et AA) sur l'inbox et la page d'une conversation, en français et
+  // en arabe (RTL), avec les bandeaux d'avertissement affichés. Données inventées, domaines example.*.
+  sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c),
+             v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, sensitive)
+                   SELECT id, 'email', 'لا يظهر الأذان على الشاشة', 'open', now(), true FROM c RETURNING id, contact_id),
+             m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                   SELECT id, 'inbound', contact_id, E'السلام عليكم\nla prière du vendredi est décalée.' FROM v RETURNING id)
+        INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion,
+                                sender_mismatch, category, from_junk)
+        SELECT id, sha256('a11y-key'), sha256('a11y-raw'), 'inconnu@example.net', '{}', '{dmarc_not_pass}', true, 'human', true
+        FROM m`);
+  const number = sql("SELECT number FROM conversations ORDER BY number DESC LIMIT 1");
+  // axe exige une page de `browser.newContext()` : nouveau contexte par langue, avec le cookie de la session ouverte.
+  const cookies = await page.context().cookies();
+  for (const language of ["fr", "ar"]) {
+    const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: language, extraHTTPHeaders: { "Accept-Language": language } });
+    await context.addCookies(cookies);
+    const tab = await context.newPage();
+    for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
+      const response = await tab.goto(path);
+      expect(response?.status(), path).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${path} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      expect(results.passes.length, "axe a bien analysé la page").toBeGreaterThan(10);
+    }
+    await context.close();
+  }
 });
