@@ -4,6 +4,7 @@ pub mod html;
 pub mod imap;
 pub mod memory;
 pub mod parse;
+pub mod reply;
 pub mod secret;
 
 pub use imap::{ImapIdleSource, ImapSettings};

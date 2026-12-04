@@ -115,6 +115,8 @@ fn config(id: MailboxId, junk: Option<&str>) -> Result<MailboxConfig, Error> {
         imap_port: 993,
         login: "support@example.org".into(),
         authserv_id: None,
+        reply_domain: "example.org".into(),
+        plus_addressing: false,
     })
 }
 

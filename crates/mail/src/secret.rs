@@ -65,24 +65,29 @@ impl SecretRef {
     /// Lit le secret sans course : le fichier **ouvert** (fstat) doit être celui contrôlé par son chemin (même `dev` et
     /// même `ino`), un fichier ordinaire aux droits admis, et la lecture s'arrête à la limite + 1 octet.
     pub fn read(&self) -> Result<Secret, SecretRefError> {
-        let name = || self.name.as_str().to_owned();
-        let by_path = fs::symlink_metadata(&self.path).map_err(|_| SecretRefError::Missing(name()))?;
-        inspect(&by_path).map_err(|e| e(name()))?;
-        let file = File::open(&self.path).map_err(|_| SecretRefError::Missing(name()))?;
-        let opened = file.metadata().map_err(|_| SecretRefError::Missing(name()))?;
-        if (opened.dev(), opened.ino()) != (by_path.dev(), by_path.ino()) {
-            return Err(SecretRefError::Replaced(name()));
-        }
-        inspect(&opened).map_err(|e| e(name()))?;
-        let mut value = Vec::new();
-        let max = u64::try_from(limits::SECRET_FILE_MAX_BYTES).unwrap_or(u64::MAX);
-        file.take(max.saturating_add(1)).read_to_end(&mut value).map_err(|_| SecretRefError::Missing(name()))?;
-        let trimmed = value.trim_ascii();
-        if trimmed.is_empty() || value.len() > limits::SECRET_FILE_MAX_BYTES {
-            return Err(SecretRefError::BadSize(name()));
-        }
-        Ok(Secret(trimmed.to_vec()))
+        read_file(&self.path, self.name.as_str())
     }
+}
+
+/// Lecture d'un fichier de secret nommé `name` (boîtes mail, clés de réponse) : mêmes contrôles pour tous.
+pub(crate) fn read_file(path: &Path, name: &str) -> Result<Secret, SecretRefError> {
+    let name = || name.to_owned();
+    let by_path = fs::symlink_metadata(path).map_err(|_| SecretRefError::Missing(name()))?;
+    inspect(&by_path).map_err(|e| e(name()))?;
+    let file = File::open(path).map_err(|_| SecretRefError::Missing(name()))?;
+    let opened = file.metadata().map_err(|_| SecretRefError::Missing(name()))?;
+    if (opened.dev(), opened.ino()) != (by_path.dev(), by_path.ino()) {
+        return Err(SecretRefError::Replaced(name()));
+    }
+    inspect(&opened).map_err(|e| e(name()))?;
+    let mut value = Vec::new();
+    let max = u64::try_from(limits::SECRET_FILE_MAX_BYTES).unwrap_or(u64::MAX);
+    file.take(max.saturating_add(1)).read_to_end(&mut value).map_err(|_| SecretRefError::Missing(name()))?;
+    let trimmed = value.trim_ascii();
+    if trimmed.is_empty() || value.len() > limits::SECRET_FILE_MAX_BYTES {
+        return Err(SecretRefError::BadSize(name()));
+    }
+    Ok(Secret(trimmed.to_vec()))
 }
 
 /// Contrôles communs au chemin et au fichier ouvert.

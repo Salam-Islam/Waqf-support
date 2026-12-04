@@ -65,7 +65,9 @@ d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublo
 Ordre de priorité, le premier qui réussit gagne :
 
 1. **Adresse de réponse signée** (seulement si `plus_addressing` est activé pour la boîte ; sinon l'étape est sautée et le `Reply-To` reste l'adresse support) dans `To`/`Cc`/`Delivered-To` : `support+r.<conv_b32>.<mac>@<reply_domain>`,
-   avec `mac` = 10 premiers caractères base32 de `HMAC-SHA256(clé_réponse, conv_id)`. Si le MAC est invalide, on passe à l'étape suivante (et on journalise).
+   avec `mac` = 10 premiers caractères base32 de `HMAC-SHA256(clé_réponse, conv_id)`. Adresses lues dans l'ordre `Delivered-To` (posé par notre
+   serveur), `To`, `Cc`, 50 au plus. Si le MAC est invalide, on passe à l'étape suivante : seul un compteur l'enregistre, jamais le jeton ni l'adresse.
+   Deux jetons valides pour deux conversations différentes sont ignorés (étape suivante), avec une alerte qui ne cite que l'identifiant du registre.
 2. **`In-Reply-To` puis `References`** (du plus récent au plus ancien) comparés à nos `Message-ID` sortants (`<uuidv7@reply_domain>`) et aux `Message-ID` entrants déjà connus.
 3. **Jeton dans le sujet** `[WS-1234]` : accepté **seulement** si l'expéditeur est un email du contact de cette conversation.
 4. Sinon : **nouvelle conversation**.
@@ -81,7 +83,8 @@ Règles de sécurité :
 
 `resolve_thread()` est une **fonction pure** de `domain` (entrées : jeton vérifié, conversations des Message-ID et du numéro trouvées par la base, avec leur état
 et la concordance de l'expéditeur) : elle est testée par propriétés, prouvée (K7) et vérifiée sur le corpus. Le MAC passe par un port (`ReplySigner`) :
-le HMAC-SHA256 et la clé (secret `reply_key`, et `reply_key_previous` pendant une rotation) restent hors du domaine.
+le HMAC-SHA256 et la clé (secret `reply_key`, et `reply_key_previous` pendant une rotation) restent hors du domaine (`mail::reply`, P1-T5c2).
+On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifier.
 
 ## 4. Envoi
 

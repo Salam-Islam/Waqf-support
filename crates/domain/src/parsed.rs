@@ -66,7 +66,7 @@ pub struct ParsedEmail {
     pub in_reply_to: Vec<String>,
     pub references: Vec<String>,
     pub from: Sender,
-    /// `To`, `Cc` et `Delivered-To`, adresses brutes.
+    /// `Delivered-To`, `To` et `Cc`, dans cet ordre, adresses brutes.
     pub recipients: Vec<String>,
     pub subject: String,
     /// Date annoncée par l'expéditeur (secondes Unix), jamais utilisée comme heure de réception.

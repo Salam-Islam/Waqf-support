@@ -11,9 +11,11 @@ use domain::limits;
 use domain::parsed::ParseOutcome;
 use domain::ports::Clock;
 use domain::ports::{BlobError, BlobStore, RawSha256};
-use domain::threading::{TokenCheck, claimed_sender, resolve_thread, subject_number};
+use domain::reply_token::{RecipientToken, recipients_token};
+use domain::threading::{claimed_sender, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
 use mail::html::Sanitized;
+use mail::reply::ReplyKeys;
 use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
@@ -50,6 +52,8 @@ pub struct Processed {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    /// Adresses `+r.` au MAC faux : seulement comptées, jamais journalisées (ni jeton, ni adresse).
+    pub invalid_tokens: usize,
 }
 
 /// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2), le préfixe des numéros.
@@ -61,6 +65,7 @@ struct Batch {
 }
 
 /// Traite au plus `PROCESS_BATCH_MAX` emails en attente des boîtes `mailboxes` (les autres attendent leur boîte).
+/// Jeton de réponse lu seulement pour une boîte à `plus_addressing`, avec les clés `keys` (P1-T5c2).
 /// Un email qui échoue `PROCESS_MAX_ATTEMPTS` fois passe à `failed`, avec une alerte ; une panne de la base ou du disque
 /// arrête le lot sans rien marquer.
 pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
@@ -68,6 +73,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     blobs: &B,
     mailboxes: &[MailboxConfig],
     prefix: &ConversationPrefix,
+    keys: Option<&ReplyKeys>,
     now: Timestamp,
 ) -> Result<Processed, ProcessError> {
     let ids: Vec<_> = mailboxes.iter().map(|m| m.id).collect();
@@ -81,13 +87,16 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         let mut attempt = 0;
         let result = loop {
             attempt += 1;
-            match process_one(pool, blobs, mailbox, &batch, email).await {
+            match process_one(pool, blobs, mailbox, keys, &batch, email).await {
                 Err(error) if error.transient() => return Err(error),
                 Err(_) if attempt < limits::PROCESS_MAX_ATTEMPTS => {}
                 result => break result,
             }
         };
-        match result {
+        if let Ok((_, RecipientToken::Invalid)) = result {
+            done.invalid_tokens += 1;
+        }
+        match result.map(|(ingested, _)| ingested) {
             Ok(Some(Ingested::Message { .. })) => done.ingested += 1,
             Ok(Some(Ingested::Duplicate)) => done.duplicates += 1,
             Ok(Some(Ingested::AlreadyDone)) => {}
@@ -102,20 +111,21 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     Ok(done)
 }
 
-/// `None` : email refusé par l'analyse, inscrit `refused`.
+/// `None` : email refusé par l'analyse, inscrit `refused`. Avec le jeton de réponse lu dans les destinataires.
 async fn process_one<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
     mailbox: &MailboxConfig,
+    keys: Option<&ReplyKeys>,
     batch: &Batch,
     pending: &Pending,
-) -> Result<Option<Ingested>, ProcessError> {
+) -> Result<(Option<Ingested>, RecipientToken), ProcessError> {
     let raw = get(blobs, pending.raw).await?.ok_or(ProcessError::BlobMissing)?;
     let email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
         ParseOutcome::Parsed(email) => email,
         ParseOutcome::Refused(reason) => {
             ingest::record(pool, pending, NotIngested::Refused(reason)).await?;
-            return Ok(None);
+            return Ok((None, RecipientToken::Absent));
         }
     };
     let mut conn = pool.acquire().await?;
@@ -125,8 +135,14 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     // `In-Reply-To`, puis `References` du plus récent (le dernier) au plus ancien (EMAIL §3).
     let headers: Vec<String> = email.in_reply_to.iter().chain(email.references.iter().rev()).cloned().collect();
     let subject = subject_number(&email.subject, &batch.prefix);
-    // Jeton de réponse signé : avec le signeur HMAC et la clé `reply_key` (suite de P1-T5c).
-    let lookup = ingest::thread_index(&mut conn, TokenCheck::Absent, &headers, subject, claimed_sender(&email)).await?;
+    let token = match keys.filter(|_| mailbox.plus_addressing) {
+        Some(keys) => recipients_token(&email.recipients, &mailbox.reply_domain, &keys.verifiers()),
+        None => RecipientToken::Absent,
+    };
+    if token == RecipientToken::Conflict {
+        tracing::warn!(inbound = pending.id(), "jetons de réponse valides pour deux conversations : ignorés");
+    }
+    let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, claimed_sender(&email)).await?;
     drop(conn);
     let thread = resolve_thread(&lookup.input, &lookup.known);
     let caps = ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() };
@@ -136,20 +152,26 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         Some(Sanitized::TooLarge) | None => None,
     };
     let received = Received { pending, email: &email, category, thread, now: batch.now, html_clean: html.as_deref() };
-    Ok(Some(ingest::commit_inbound(pool, received, caps).await?))
+    Ok((Some(ingest::commit_inbound(pool, received, caps).await?), token))
 }
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
 /// plein. Une panne (base, disque) est journalisée et le lot suivant attend la pause ; rien n'est perdu (registre).
-pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, prefix: &ConversationPrefix, clock: &C, pause: &mut P)
-where
+pub async fn run<B, C, P>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    prefix: &ConversationPrefix,
+    keys: Option<&ReplyKeys>,
+    clock: &C,
+    pause: &mut P,
+) where
     B: BlobStore + Clone + Send + 'static,
     C: Clock,
     P: Pause,
 {
     loop {
         let full = match mailboxes::enabled(pool).await {
-            Ok(list) => match process_batch(pool, blobs, &list, prefix, clock.now()).await {
+            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
                 Ok(done) => {
                     done.ingested + done.duplicates + done.refused + done.failed
                         >= usize::from(limits::PROCESS_BATCH_MAX)

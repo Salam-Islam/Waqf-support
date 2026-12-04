@@ -178,8 +178,20 @@ fn check_mailboxes(
     for mailbox in mailboxes {
         mail::SecretRef::check(mailbox.secret_ref.clone(), dir).context("boîte mail activée : secret refusé")?;
     }
+    reply_keys(mailboxes, Some(dir))?;
     store::blobs::FsBlobStore::open(blob_dir.context("boîte mail activée : blob_dir exigé")?).context("blob_dir")?;
     Ok(())
+}
+
+/// Clés des adresses de réponse (P1-T5c2) : un secret présent mais invalide, ou une boîte à `plus_addressing` sans
+/// `reply_key`, refusent le démarrage ; sinon la clé est facultative (sans elle, le jeton de réponse est sauté).
+fn reply_keys(mailboxes: &[MailboxConfig], credentials_dir: Option<&Path>) -> Result<Option<mail::reply::ReplyKeys>> {
+    let keys =
+        credentials_dir.map(mail::reply::ReplyKeys::load).transpose().context("clé de réponse refusée")?.flatten();
+    if keys.is_none() && mailboxes.iter().any(|m| m.plus_addressing) {
+        anyhow::bail!("boîte avec plus_addressing : secret « reply_key » exigé");
+    }
+    Ok(keys)
 }
 
 /// Seule une base injoignable reporte le contrôle (refait par la relève avant de démarrer) ; des boîtes incohérentes,
@@ -250,7 +262,12 @@ async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: Conversa
         tracing::error!("stockage des bruts illisible : aucun email stocké n'est traité");
         return;
     };
-    jobs::processing::run(&pool, &blobs, &prefix, &web::SystemClock, &mut pause).await;
+    // Clés relues ici (le contrôle du démarrage peut avoir été reporté) : refusées, aucun jeton n'est lu.
+    let keys = reply_keys(&[], credentials_dir().as_deref()).unwrap_or_else(|error| {
+        tracing::error!(error = %format!("{error:#}"), "jetons de réponse ignorés");
+        None
+    });
+    jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause).await;
 }
 
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
@@ -444,6 +461,8 @@ mod tests {
                 imap_port: 993,
                 login: "support@example.org".into(),
                 authserv_id: None,
+                reply_domain: "example.org".into(),
+                plus_addressing: false,
             })
         };
         let (ok, missing) = ([mailbox("mailbox-ok")?], [mailbox("mailbox-ok")?, mailbox("mailbox-absent")?]);
@@ -455,6 +474,53 @@ mod tests {
         assert!(check_mailboxes(&ok, Some(&credentials), None).is_err());
         std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755))?;
         assert!(check_mailboxes(&ok, Some(&credentials), Some(&blobs)).is_err());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    /// P1-T5c2 : une boîte à `plus_addressing` sans `reply_key`, ou une clé invalide, refuse le démarrage ; sans boîte
+    /// à `plus_addressing`, la clé est facultative. Le message nomme le secret, jamais sa valeur.
+    #[test]
+    fn ac_p1_t5_startup_refuses_plus_addressing_without_reply_key() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("waqf-reply-key-{}", std::process::id()));
+        let (credentials, blobs) = (root.join("credentials"), root.join("blobs"));
+        for dir in [&credentials, &blobs] {
+            std::fs::create_dir_all(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let write = |name: &str, value: &str| -> anyhow::Result<()> {
+            // Fichier en lecture seule (0440) : le remplacer, pas le réécrire (refusé hors de root, comme en CI).
+            let _ = std::fs::remove_file(credentials.join(name));
+            std::fs::write(credentials.join(name), value)?;
+            Ok(std::fs::set_permissions(credentials.join(name), std::fs::Permissions::from_mode(0o440))?)
+        };
+        write("mailbox-ok", "aaaa")?;
+        let mailbox = |plus_addressing: bool| -> anyhow::Result<store::mailboxes::MailboxConfig> {
+            Ok(store::mailboxes::MailboxConfig {
+                id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
+                secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
+                junk_folder: None,
+                imap_host: "imap.example.org".into(),
+                imap_port: 993,
+                login: "support@example.org".into(),
+                authserv_id: None,
+                reply_domain: "example.org".into(),
+                plus_addressing,
+            })
+        };
+        let check = |plus| -> anyhow::Result<anyhow::Result<()>> {
+            Ok(check_mailboxes(&[mailbox(plus)?], Some(&credentials), Some(&blobs)))
+        };
+        assert!(check(false)?.is_ok(), "clé facultative sans plus_addressing");
+        let refused = check(true)?.err().map(|e| format!("{e:#}"));
+        assert!(refused.as_deref().is_some_and(|e| e.contains("reply_key")), "{refused:?}");
+        let bad = "0f".repeat(31);
+        write("reply_key", &bad)?;
+        let refused = check(false)?.err().map(|e| format!("{e:#}"));
+        assert!(refused.as_deref().is_some_and(|e| e.contains("reply_key") && !e.contains(&bad)), "{refused:?}");
+        write("reply_key", &format!("{}\n", "0f".repeat(32)))?;
+        assert!(check(true)?.is_ok());
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

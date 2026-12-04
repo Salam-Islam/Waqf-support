@@ -203,3 +203,6 @@ pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
 pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
+
+/// Jeton de réponse (P1-T5c2) : adresses lues au plus, dans l'ordre `Delivered-To`, `To`, `Cc`.
+pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;

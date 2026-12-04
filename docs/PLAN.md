@@ -275,8 +275,10 @@ Exception accordée par Bello le 4 déc. : seul `crates/jobs/src/processing.rs` 
 Clé d'idempotence avec la classe d'authentification (D7). Tests : `ac_p1_t5_refused_email_recorded`, `ac_p1_t5_loop_rate_counted`,
 `ac_p1_t5_junk_reply_enters_conversation_without_spam`, `ac_p1_t5_autoreply_on_pending_end_to_end`, `ac_p1_t5_failed_after_attempts`,
 `ac_p1_t5_worker_runs_until_stop`.
-**[ ] P1-T5c2** : signeur HMAC et clé `reply_key` (jeton de réponse : `TokenCheck::Absent` jusque-là), corpus des fils
-(`ac_p1_t5_corpus_threads`).
+**[x] P1-T5c2a** : signeur HMAC (`mail::reply`), secrets `reply_key` et `reply_key_previous` (lus comme ceux des boîtes, 64 caractères
+hexadécimaux, la précédente ne fait que vérifier), jeton lu par le worker pour une boîte à `plus_addressing` (`Delivered-To`, puis `To`, puis `Cc`,
+50 adresses au plus ; deux jetons valides différents ignorés avec alerte ; MAC faux seulement compté) ; démarrage refusé pour une boîte
+à `plus_addressing` sans `reply_key`. **[ ] P1-T5c2b** : corpus des fils (`ac_p1_t5_corpus_threads`).
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.

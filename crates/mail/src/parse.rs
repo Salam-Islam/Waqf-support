@@ -71,9 +71,11 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         from: from.raw.as_deref().unwrap_or_default().to_ascii_lowercase(),
         auth: if dmarc_aligned(&auth, from.domain().as_deref()) { KeyAuth::DmarcAligned } else { KeyAuth::Unverified },
     });
-    let mut recipients = addresses(message.to());
+    // `Delivered-To` d'abord : notre serveur le pose ; c'est là que le jeton de réponse est lu en premier (P1-T5c2).
+    let mut recipients: Vec<String> =
+        header_values(&message, "delivered-to").take(limits::PARSED_MAX_RECIPIENTS).collect();
+    recipients.extend(addresses(message.to()));
     recipients.extend(addresses(message.cc()));
-    recipients.extend(header_values(&message, "delivered-to"));
     recipients.truncate(limits::PARSED_MAX_RECIPIENTS);
     let classification_headers = message
         .headers()
