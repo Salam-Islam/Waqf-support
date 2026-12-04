@@ -294,7 +294,9 @@ P1-T8b : `GET /c/WS-n`, en lecture seule et en texte brut (`<pre dir="auto">`, a
 l'adresse réelle), raisons de suspicion, venu des indésirables. Une conversation sensible : 404 pour un `viewer`, et sa lecture est auditée
 (`conversation.sensitive_viewed`, agent et conversation seulement) avant l'affichage ; un audit impossible empêche l'affichage. Tests : `ac_p1_t8b_*`.
 Démonstration (D6) : `just demo-seed` remplit la base de dev `waqf` (migrée, sans conversation) de 10 conversations inventées en FR, AR et EN,
-domaines `example.*` ; refusé sur toute autre base. Test : `ac_p1_t8_demo_seed_refuses_other_database`.
+domaines `example.*`. Il exige le réglage de session explicite `waqf.demo_seed=on` (posé par la recette via `PGOPTIONS`),
+car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base. Tests :
+`ac_p1_t8_demo_seed_refuses_without_explicit_flag`, `ac_p1_t8_demo_seed_refuses_other_database`.
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 

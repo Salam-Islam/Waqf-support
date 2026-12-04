@@ -1,9 +1,13 @@
 -- Jeu de démonstration (P1-T8, décision D6) : 10 conversations inventées en FR, AR et EN pour montrer l'inbox sans boîte
 -- mail branchée. Aucune donnée réelle : contacts, mosquées et adresses sont fictifs (domaines example.*, RFC 2606).
--- Refuse de tourner hors de la base de dev `waqf`, ou si des conversations existent déjà. Lancé par `just demo-seed`.
+-- Refuse sans le réglage de session explicite `waqf.demo_seed=on` (posé par `just demo-seed` via PGOPTIONS : le staging
+-- s'appelle aussi `waqf`, le nom seul ne suffit pas), hors d'une base nommée `waqf`, ou si des conversations existent.
 
 DO $$
 BEGIN
+  IF current_setting('waqf.demo_seed', true) IS DISTINCT FROM 'on' THEN
+    RAISE EXCEPTION 'demo-seed : réglage waqf.demo_seed=on absent (lancer par just demo-seed)';
+  END IF;
   IF current_database() <> 'waqf' THEN
     RAISE EXCEPTION 'demo-seed : base de dev « waqf » seulement';
   END IF;
