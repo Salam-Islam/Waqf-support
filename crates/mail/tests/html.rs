@@ -60,6 +60,8 @@ fn assert_inert(out: &str, name: &str) {
         "href=\"/",
         "\u{202e}",
         "<o:p",
+        "unicode-bidi",
+        "<bdo",
     ] {
         assert!(!lower.contains(bad), "{name} : « {bad} » dans {out}");
     }
@@ -91,7 +93,7 @@ fn ac_p1_t6_sanitize_trap_corpus() -> R<()> {
         })
         .collect();
     names.sort();
-    assert_eq!(names.len(), 14, "corpus complet");
+    assert_eq!(names.len(), 15, "corpus complet");
     for name in names {
         let (out, _, _) = clean(&std::fs::read_to_string(dir.join(format!("{name}.html")))?)?;
         assert_inert(&out, &name);

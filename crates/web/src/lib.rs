@@ -8,6 +8,7 @@ mod clock;
 mod conversation_page;
 mod csrf;
 mod enrolment;
+mod frame;
 mod i18n;
 mod inbox;
 pub mod invitation;
@@ -141,6 +142,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
         .route("/c/{number}", get(conversation_page::page))
+        .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
         .route("/recovery-codes", get(renew_codes::page).post(renew_codes::renew))
@@ -175,8 +177,12 @@ async fn readyz(State(state): State<AppState>) -> Response {
 }
 
 async fn security_headers(mut res: Response) -> Response {
+    // L'iframe d'un email (P1-T6c) garde sa CSP et sa politique de Referer, plus strictes ; le reste s'applique.
+    let own = res.extensions().get::<frame::OwnPolicy>().is_some();
     for (name, value) in SECURITY_HEADERS {
-        res.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
+        if !(own && matches!(name, "content-security-policy" | "referrer-policy")) {
+            res.headers_mut().insert(HeaderName::from_static(name), HeaderValue::from_static(value));
+        }
     }
     res
 }

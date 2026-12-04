@@ -91,8 +91,9 @@ const DROP_WITH_CONTENT: [&str; 14] = [
     "script", "style", "template", "noscript", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "object",
     "svg", "math", "select",
 ];
-/// Propriétés CSS gardées dans `style` : ni `position`, `z-index`, `transform`, `display`, ni `background` (url).
-const STYLE_PROPERTIES: [&str; 17] = [
+/// Propriétés CSS gardées dans `style` : ni `position`, `z-index`, `transform`, `display`, ni `background` (url), ni
+/// `unicode-bidi` (avec `direction`, `bidi-override` retournerait le texte comme U+202E).
+const STYLE_PROPERTIES: [&str; 16] = [
     "color",
     "background-color",
     "font-weight",
@@ -102,7 +103,6 @@ const STYLE_PROPERTIES: [&str; 17] = [
     "text-decoration",
     "text-align",
     "direction",
-    "unicode-bidi",
     "line-height",
     "margin",
     "padding",

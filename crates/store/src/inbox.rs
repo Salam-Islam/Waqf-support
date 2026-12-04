@@ -100,6 +100,7 @@ pub struct ConversationHead {
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MessageRow {
+    pub id: String,
     /// UTC, `AAAA-MM-JJ HH:MI`.
     pub at: String,
     pub kind: String,
@@ -110,6 +111,10 @@ pub struct MessageRow {
     pub sender_mismatch: bool,
     pub suspicion: Vec<String>,
     pub from_junk: bool,
+    /// Texte nouveau (P1-T6a), s'il diffère du corps complet.
+    pub new_text: Option<String>,
+    /// Un HTML nettoyé existe (affiché par `message_html`, dans une iframe isolée).
+    pub has_html: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,10 +146,11 @@ pub async fn conversation(
     .await?;
     let Some(head) = head else { return Ok(None) };
     let mut messages: Vec<MessageRow> = sqlx::query_as(
-        "SELECT to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
+        "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
-                coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk
+                coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
+                m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id
@@ -163,6 +169,36 @@ pub async fn conversation(
         .await?;
     let older = total - i64::try_from(messages.len()).map_err(|_| RepoError::Corrupt)?;
     Ok(Some(ConversationPage { head, messages, older }))
+}
+
+/// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MessageHtml {
+    pub conversation_id: String,
+    pub sensitive: bool,
+    pub html: String,
+}
+
+/// `None` : message inconnu, sans HTML, d'une autre conversation que `number`, ou hors de la portée de lecture.
+/// `message` : UUID déjà validé par l'appelant (sinon la requête échoue, sans rien lire).
+pub async fn message_html(
+    conn: &mut PgConnection,
+    number: ConversationNumber,
+    message: &str,
+    scope: ReadScope,
+) -> Result<Option<MessageHtml>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let found = sqlx::query_as(
+        "SELECT c.id::text AS conversation_id, c.sensitive, m.body_html_clean AS html
+         FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         WHERE c.number = $1 AND m.id = $2::uuid AND ($3 OR NOT c.sensitive) AND m.body_html_clean IS NOT NULL",
+    )
+    .bind(number)
+    .bind(message)
+    .bind(scope == ReadScope::All)
+    .fetch_optional(conn)
+    .await?;
+    Ok(found)
 }
 
 /// Trace la lecture d'une conversation sensible par `agent` (décision D3 de P1-T8) : appelée avant l'affichage, et

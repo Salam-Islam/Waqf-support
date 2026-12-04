@@ -125,7 +125,10 @@ Heuristiques combinées, testées sur le corpus :
 
 ## 6. Rendu sécurisé du HTML reçu
 - `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
-- Affichage dans `<iframe sandbox srcdoc=…>` **sans** `allow-scripts` ni `allow-same-origin`, CSP de l'iframe : `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
+- Affichage (P1-T6c) dans `<iframe sandbox src="/c/WS-n/m/{id}/html">` **sans** `allow-scripts` ni `allow-same-origin`, repliée par défaut.
+  La route vérifie la session, la portée de lecture et que le message est bien dans la conversation, audite la vue d'une conversation sensible
+  et répond avec sa propre CSP : `default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none';
+  frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox` (enfermée même ouverte directement), `no-store`, `no-referrer`.
 - Images distantes bloquées par défaut ; bouton « Afficher les images » qui passe par un proxy interne (pas de fuite d'IP de l'agent, pas de pixel de suivi).
 - Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
   (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.

@@ -3854,6 +3854,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "insta",
+ "mail",
  "serde",
  "serde_json",
  "sha2",

@@ -1,5 +1,5 @@
-//! Page d'une conversation (P1-T8b), en lecture seule et en texte brut : aucun HTML d'email avant P1-T6 (ammonia et
-//! iframe sandbox). Un `viewer` reçoit 404 pour une conversation sensible, comme pour un numéro inconnu ; la lecture
+//! Page d'une conversation (P1-T8b), en lecture seule. Texte nouveau d'abord (P1-T6a), corps complet sous « Afficher
+//! tout » ; le HTML d'un email s'ouvre à la demande dans une iframe isolée servie par `frame` (P1-T6c). Un `viewer` reçoit 404 pour une conversation sensible, comme pour un numéro inconnu ; la lecture
 //! d'une conversation sensible est auditée avant l'affichage, et un audit impossible empêche l'affichage.
 
 use askama::Template;
@@ -17,11 +17,14 @@ use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
+    id: String,
     at: String,
     inbound: bool,
     author: String,
     from_address: String,
     body: String,
+    new_text: Option<String>,
+    has_html: bool,
     warnings: Vec<&'static str>,
 }
 
@@ -36,11 +39,14 @@ impl Message {
             (row.from_junk, "warn-from-junk"),
         ];
         Self {
+            id: row.id,
             at: row.at,
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
             body: row.body,
+            new_text: row.new_text,
+            has_html: row.has_html,
             warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
         }
     }

@@ -13,10 +13,18 @@
 {%- for w in m.warnings %}
 <p role="note"><strong>{{ tr.msg(w) }}</strong>{% if *w == "warn-sender-mismatch" %} <bdi>{{ m.from_address }}</bdi>{% endif %}</p>
 {%- endfor %}
-{%- if m.body.is_empty() %}
+{%- if let Some(new_text) = m.new_text %}
+<pre dir="auto">{{ new_text }}</pre>
+<details><summary>{{ tr.msg("conversation-show-all") }}</summary><pre dir="auto">{{ m.body }}</pre></details>
+{%- else if m.body.is_empty() %}
 <p>{{ tr.msg("conversation-no-text") }}</p>
 {%- else %}
 <pre dir="auto">{{ m.body }}</pre>
+{%- endif %}
+{%- if m.has_html %}
+<details><summary>{{ tr.msg("conversation-show-html") }}</summary>
+<iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="480"></iframe>
+</details>
 {%- endif %}
 </article>
 {%- endfor %}
