@@ -1,7 +1,8 @@
 //! P1-T5a : adresse de réponse signée et rattachement d'un email à une conversation (EMAIL §3, plan de P1-T5, D6 durci).
 
 use domain::ConversationId;
-use domain::reply_token::{ReplySigner, format_reply_tag, reply_conversation};
+use domain::limits;
+use domain::reply_token::{RecipientToken, ReplySigner, format_reply_tag, recipients_token, reply_conversation};
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, ThreadVia, TokenCheck,
     resolve_thread,
@@ -239,5 +240,30 @@ fn ac_p1_t5_spoofed_contact_never_attaches() -> Result<(), Box<dyn std::error::E
     {
         assert_eq!(claimed_sender(&email(counted.clone())), Some(&address), "{counted:?}");
     }
+    Ok(())
+}
+
+/// P1-T5c2 : deux jetons valides pour deux conversations différentes s'annulent (on passe aux `Message-ID`) ; un jeton
+/// valide l'emporte sur un faux ; `Delivered-To` vient en premier ; au-delà de 50 adresses, rien n'est lu.
+#[test]
+fn ac_p1_t5_conflicting_tokens_ignored() -> TestResult {
+    let key = TestSigner(7);
+    let signers: [&dyn ReplySigner; 1] = [&key];
+    let (a, b) = (conv(11)?, conv(12)?);
+    let addr = |id: &ConversationId| format!("support+{}@example.org", format_reply_tag(id, &key));
+    let forged = format!("support+{}@example.org", format_reply_tag(&a, &TestSigner(8)));
+    let token = |list: &[String]| recipients_token(list, "example.org", &signers);
+    assert_eq!(token(&[addr(&a), addr(&b)]), RecipientToken::Conflict);
+    assert_eq!(token(&[addr(&a), addr(&b)]).check(), TokenCheck::Invalid);
+    assert_eq!(token(&[addr(&a), addr(&a).to_uppercase()]), RecipientToken::Valid(a));
+    assert_eq!(token(&[forged.clone(), format!("<{}>", addr(&b))]), RecipientToken::Valid(b));
+    assert_eq!(token(std::slice::from_ref(&forged)), RecipientToken::Invalid);
+    assert_eq!(
+        token(&[addr(&a).replace("example.org", "example.net"), "support+x@example.org".into()]),
+        RecipientToken::Absent
+    );
+    let mut many = vec!["autre@example.net".to_owned(); limits::REPLY_TOKEN_MAX_ADDRESSES];
+    many.push(addr(&a));
+    assert_eq!(token(&many), RecipientToken::Absent, "au-delà de la borne, rien n'est lu");
     Ok(())
 }

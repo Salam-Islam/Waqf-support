@@ -4,6 +4,8 @@
 //! cryptographie ; la clé ne le traverse jamais.
 
 use crate::ids::ConversationId;
+use crate::limits;
+use crate::threading::TokenCheck;
 
 /// HMAC-SHA256 avec la clé de réponse (production : `reply-key`, dans le dossier des secrets).
 pub trait ReplySigner {
@@ -29,6 +31,53 @@ pub fn reply_conversation(address: &str, reply_domain: &str, signers: &[&dyn Rep
         return None;
     }
     parse_reply_tag(local.split_once('+')?.1, signers)
+}
+
+/// Jeton lu dans les destinataires d'un email reçu (P1-T5c2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipientToken {
+    /// Aucune adresse `+r.` à notre domaine de réponse.
+    Absent,
+    /// Seulement des adresses `+r.` au MAC faux.
+    Invalid,
+    Valid(ConversationId),
+    /// Deux jetons valides pour deux conversations différentes : ignorés.
+    Conflict,
+}
+
+impl RecipientToken {
+    /// Pour `resolve_thread` : un jeton faux ou en conflit ne rattache rien, on passe aux `Message-ID`.
+    pub fn check(self) -> TokenCheck {
+        match self {
+            Self::Valid(id) => TokenCheck::Valid(id),
+            Self::Absent => TokenCheck::Absent,
+            Self::Invalid | Self::Conflict => TokenCheck::Invalid,
+        }
+    }
+}
+
+/// Le jeton des destinataires (`Delivered-To`, posé par notre serveur, puis `To`, puis `Cc`), sur au plus
+/// `REPLY_TOKEN_MAX_ADDRESSES` adresses. Un jeton valide l'emporte sur un faux ; deux valides différents s'annulent.
+pub fn recipients_token(recipients: &[String], reply_domain: &str, signers: &[&dyn ReplySigner]) -> RecipientToken {
+    let mut found = RecipientToken::Absent;
+    for address in recipients.iter().take(limits::REPLY_TOKEN_MAX_ADDRESSES) {
+        let Some(tag) = reply_tag(address, reply_domain) else { continue };
+        match (parse_reply_tag(&tag, signers), found) {
+            (Some(id), RecipientToken::Valid(seen)) if seen != id => return RecipientToken::Conflict,
+            (Some(id), _) => found = RecipientToken::Valid(id),
+            (None, RecipientToken::Absent) => found = RecipientToken::Invalid,
+            (None, _) => {}
+        }
+    }
+    found
+}
+
+/// La partie après le `+` d'une adresse à `reply_domain`, si elle commence par `r.` (casse ignorée).
+fn reply_tag(address: &str, reply_domain: &str) -> Option<String> {
+    let (local, domain) = address.trim().trim_matches(['<', '>']).rsplit_once('@')?;
+    let tag = local.split_once('+')?.1;
+    let looks_like = tag.get(..2).is_some_and(|start| start.eq_ignore_ascii_case("r."));
+    (domain.eq_ignore_ascii_case(reply_domain) && looks_like).then(|| tag.to_owned())
 }
 
 /// `r.<conv>.<mac>` seul (casse ignorée) ; `None` pour toute autre chaîne (preuve K6).

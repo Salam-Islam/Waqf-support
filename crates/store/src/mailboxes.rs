@@ -40,13 +40,18 @@ pub struct MailboxConfig {
     pub login: String,
     /// Serveur de confiance (P1-T3a) ; `None` : authentification des emails inconnue.
     pub authserv_id: Option<AuthservId>,
+    /// Domaine des adresses de réponse et des `Message-ID` sortants (EMAIL §3).
+    pub reply_domain: String,
+    /// Adresses `support+r.<conv>.<mac>@…` acceptées par le fournisseur : le jeton de réponse est lu (P1-T5c2).
+    pub plus_addressing: bool,
 }
 
-type Row = (String, String, Option<String>, String, i32, String, String, Option<String>);
+type Row = (String, String, Option<String>, String, i32, String, String, Option<String>, String, bool);
 
 pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, secret_ref, junk_folder, imap_host, imap_port, address::text, imap_auth, authserv_id
+        "SELECT id::text, secret_ref, junk_folder, imap_host, imap_port, address::text, imap_auth, authserv_id, reply_domain,
+                plus_addressing
          FROM mailboxes WHERE enabled ORDER BY id LIMIT $1",
     )
     .bind(i64::try_from(limits::MAX_MAILBOXES).unwrap_or(i64::MAX).saturating_add(1))
@@ -56,16 +61,39 @@ pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> 
         return Err(MailboxError::TooMany);
     }
     rows.into_iter()
-        .map(|(id, secret_ref, junk_folder, imap_host, port, login, auth, authserv_id)| {
-            if auth != "password" {
-                return Err(MailboxError::Unsupported(id));
-            }
-            let parsed =
-                MailboxId::parse(&id).ok().zip(SecretName::parse(&secret_ref).ok()).zip(u16::try_from(port).ok());
-            let authserv_id = authserv_id.map(|a| AuthservId::parse(&a)).transpose();
-            let (((id, secret_ref), imap_port), authserv_id) =
-                parsed.zip(authserv_id.ok()).ok_or(MailboxError::Corrupt(id))?;
-            Ok(MailboxConfig { id, secret_ref, junk_folder, imap_host, imap_port, login, authserv_id })
-        })
+        .map(
+            |(
+                id,
+                secret_ref,
+                junk_folder,
+                imap_host,
+                port,
+                login,
+                auth,
+                authserv_id,
+                reply_domain,
+                plus_addressing,
+            )| {
+                if auth != "password" {
+                    return Err(MailboxError::Unsupported(id));
+                }
+                let parsed =
+                    MailboxId::parse(&id).ok().zip(SecretName::parse(&secret_ref).ok()).zip(u16::try_from(port).ok());
+                let authserv_id = authserv_id.map(|a| AuthservId::parse(&a)).transpose();
+                let (((id, secret_ref), imap_port), authserv_id) =
+                    parsed.zip(authserv_id.ok()).ok_or(MailboxError::Corrupt(id))?;
+                Ok(MailboxConfig {
+                    id,
+                    secret_ref,
+                    junk_folder,
+                    imap_host,
+                    imap_port,
+                    login,
+                    authserv_id,
+                    reply_domain,
+                    plus_addressing,
+                })
+            },
+        )
         .collect()
 }

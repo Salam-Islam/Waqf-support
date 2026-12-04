@@ -10,6 +10,7 @@ use domain::timestamp::Timestamp;
 use jobs::processing::{Processed, process_batch};
 use jobs::reception::ingest_once;
 use mail::MemorySource;
+use mail::reply::{ReplyKey, ReplyKeys};
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
 use store::mailboxes::MailboxConfig;
@@ -49,6 +50,8 @@ async fn mailbox(pool: &PgPool) -> Result<(MailboxId, MailboxConfig), Error> {
         imap_port: 993,
         login: "support@example.org".into(),
         authserv_id: None,
+        reply_domain: "example.org".into(),
+        plus_addressing: false,
     };
     Ok((id, config))
 }
@@ -60,6 +63,7 @@ struct Fixture {
     source: MemorySource,
     blobs: FsBlobStore,
     dir: PathBuf,
+    keys: Option<ReplyKeys>,
 }
 
 impl Fixture {
@@ -67,7 +71,7 @@ impl Fixture {
         let (id, config) = mailbox(&pool).await?;
         let (dir, blobs) = blob_dir(test)?;
         let source = MemorySource::new(UidValidity::new(7).ok_or("UIDVALIDITY nulle")?);
-        Ok(Self { pool, id, config, source, blobs, dir })
+        Ok(Self { pool, id, config, source, blobs, dir, keys: None })
     }
 
     /// Dépose l'email, le relève (registre `stored`), puis traite le lot.
@@ -79,7 +83,15 @@ impl Fixture {
 
     async fn process(&self) -> Result<Processed, Error> {
         let prefix = ConversationPrefix::parse("WS")?;
-        Ok(process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, now()?).await?)
+        Ok(process_batch(
+            &self.pool,
+            &self.blobs,
+            std::slice::from_ref(&self.config),
+            &prefix,
+            self.keys.as_ref(),
+            now()?,
+        )
+        .await?)
     }
 
     /// Statut de la conversation de chaque message, dans l'ordre d'arrivée.
@@ -214,7 +226,7 @@ async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
     let mut pause = StopAtFirst(Vec::new());
     let clock = testkit::FakeClock::new(now()?);
-    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, &clock, &mut pause).await;
+    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, None, &clock, &mut pause).await;
     assert_eq!(pause.0, [domain::limits::PROCESS_POLL_INTERVAL]);
     assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
     Ok(())
@@ -255,5 +267,69 @@ async fn ac_p1_t5_disabled_mailbox_never_blocks_others(pool: PgPool) -> TestResu
     .await?;
     let done = f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
     assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    Ok(())
+}
+
+const KEY: &str = "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
+const OTHER_KEY: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+/// Un email d'une autre adresse, sans `In-Reply-To` ni `[WS-n]`, envoyé à `to`.
+fn to_address(from: &str, id: &str, to: &str) -> String {
+    format!(
+        "From: <{from}>\r\nTo: {to}\r\nSubject: Re: ma question\r\nMessage-ID: <{id}>\r\n\
+         Date: Fri, 04 Dec 2026 11:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSuite\r\n"
+    )
+}
+
+/// L'adresse de réponse signée de la première conversation, avec la clé `key`.
+async fn signed_address(f: &Fixture, key: &str) -> Result<String, Error> {
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM conversations ORDER BY number LIMIT 1").fetch_one(&f.pool).await?;
+    let tag = domain::reply_token::format_reply_tag(
+        &domain::ConversationId::parse(&id)?,
+        &ReplyKey::from_hex(key.as_bytes(), "k")?,
+    );
+    Ok(format!("support+{tag}@example.org"))
+}
+
+/// P1-T5c2 : une réponse à l'adresse signée, même d'une autre adresse, entre dans la conversation (marquée
+/// `sender_mismatch`) ; un MAC faux est seulement compté et l'email ouvre une nouvelle conversation.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_signed_reply_attaches_end_to_end(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "signed").await?;
+    f.config.plus_addressing = true;
+    f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
+    let signed = signed_address(&f, KEY).await?;
+    let done = f.receive(MailFolder::Inbox, to_address("autre@example.net", "b@example.net", &signed)).await?;
+    assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    let forged = signed_address(&f, OTHER_KEY).await?;
+    let done = f.receive(MailFolder::Inbox, to_address("autre@example.net", "c@example.net", &forged)).await?;
+    assert_eq!(done, Processed { ingested: 1, invalid_tokens: 1, ..Processed::default() });
+    let numbers: Vec<i64> = f.threads().await?.into_iter().map(|(n, _)| n).collect();
+    assert_eq!(numbers, [1000, 1000, 1001]);
+    let mismatch: Vec<bool> = sqlx::query_scalar(
+        "SELECT e.sender_mismatch FROM email_meta e JOIN messages m ON m.id = e.message_id_pk ORDER BY m.created_at, m.id",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    assert_eq!(mismatch, [false, true, false]);
+    Ok(())
+}
+
+/// Sans `plus_addressing` sur la boîte, ou sans clé, l'adresse signée n'est pas lue : nouvelle conversation.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_token_ignored_without_plus_addressing(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "no-plus").await?;
+    f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
+    let signed = signed_address(&f, KEY).await?;
+    f.receive(MailFolder::Inbox, to_address("autre@example.net", "b@example.net", &signed)).await?;
+    f.config.plus_addressing = true;
+    f.keys = None;
+    let done = f.receive(MailFolder::Inbox, to_address("autre@example.net", "c@example.net", &signed)).await?;
+    assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    let numbers: Vec<i64> = f.threads().await?.into_iter().map(|(n, _)| n).collect();
+    assert_eq!(numbers, [1000, 1001, 1002]);
     Ok(())
 }

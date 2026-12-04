@@ -46,7 +46,7 @@ Base (P0-T9b) :
 Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 - Variables : `WAQF_APP_DIGEST` (digest `sha256:…` de l'image signée), `WAQF_DOMAIN`, `WAQF_SECRETS` (dossier des fichiers `csrf_key`,
   `db_password`, `ip_hash_key`, `migrator_password`, `reply_key` (adresses de réponse signées, P1-T5 ; créée par Bello à la mise en service,
-  `openssl rand -hex 32` ; sans elle, le rattachement par jeton est sauté), `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
+  `openssl rand -hex 32` ; sans elle, le rattachement par jeton est sauté ; voir plus bas), `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
   est ajouté par `compose.yaml` aux seuls conteneurs qui lisent un secret), `WAQF_CONFIG` (facultatif).
   Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
   désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée : après rotation ou
@@ -61,6 +61,16 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   copier `csrf_key` dans un nouveau fichier `csrf_key_previous` (le serveur refuse de démarrer si les deux sont égales), écrire une nouvelle `csrf_key` (`openssl rand -hex 32`), déclarer le secret
   `csrf_key_previous` pour le service `app` dans `compose.yaml`, puis `docker compose up -d`. Après 24 h (au-delà des 12 h d'inactivité d'une
   session), retirer le secret et le fichier et relancer : l'ancienne clé ne vaut plus rien. Noter ce retrait (date et heure) dans le calendrier de l'équipe au moment de la rotation : une clé ancienne oubliée reste valable. En cas de fuite, sauter l'étape `csrf_key_previous`.
+
+- Clé des adresses de réponse (P1-T5c2) : facultative tant qu'aucune boîte n'a `plus_addressing` ; une boîte activée à `plus_addressing` sans
+  `reply_key`, ou un fichier `reply_key` qui ne contient pas exactement 64 caractères hexadécimaux (fin de ligne tolérée), refuse le démarrage.
+  Lue comme le mot de passe d'une boîte : fichier ordinaire dans `$CREDENTIALS_DIRECTORY`, sans droit pour les « autres », jamais une variable d'environnement.
+  Création, par Bello lui-même, dans le dossier `WAQF_SECRETS` : `openssl rand -hex 32 > reply_key`, puis `chown root:waqf-secrets reply_key` et
+  `chmod 0440 reply_key` ; déclarer le secret `reply_key` pour le service `app` dans `compose.yaml`, puis `docker compose up -d`.
+  Rotation (annuelle, ou tout de suite en cas de fuite) : renommer `reply_key` en `reply_key_previous`, créer une nouvelle `reply_key` comme ci-dessus,
+  déclarer les deux secrets, relancer. La précédente ne fait que vérifier les réponses aux emails déjà envoyés ; la retirer après 90 jours (date à
+  noter dans le calendrier de l'équipe au moment de la rotation). En cas de fuite, ne pas garder de `reply_key_previous` : les réponses aux anciens
+  emails se rattacheront alors par leurs `Message-ID`.
 
 Mise en place du serveur (une fois) :
 - cosign 3.1.5, la version de la CI, installé depuis la release GitHub et vérifié par sa somme de contrôle.
