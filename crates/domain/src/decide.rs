@@ -1,9 +1,9 @@
 //! Commandes, événements et décision pure : `decide(&State, Command, now) -> Result<Decided, DomainError>`.
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
-use crate::authz::{CanAssign, CanIngest, CanNote};
+use crate::authz::{CanAssign, CanIngest, CanNote, CanReply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
-use crate::ids::{AgentId, ConversationId, TagId};
+use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::timestamp::Timestamp;
 use crate::version::Version;
@@ -58,17 +58,51 @@ pub enum State {
 /// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Open { cap: CanIngest, id: ConversationId, sensitivity: Sensitivity },
-    AddNote { cap: CanNote },
-    Assign { cap: CanAssign, agent: AgentId },
-    Tag { cap: CanAssign, tag: TagId },
-    Snooze { cap: CanAssign, until: Timestamp },
-    Resolve { cap: CanAssign },
-    Reopen { cap: CanAssign },
-    Unsnooze { cap: CanAssign },
-    MarkSpam { cap: CanAssign },
-    MarkSpamBySystem { cap: CanIngest },
-    ReceiveMessage { cap: CanIngest },
+    Open {
+        cap: CanIngest,
+        id: ConversationId,
+        sensitivity: Sensitivity,
+    },
+    AddNote {
+        cap: CanNote,
+    },
+    Assign {
+        cap: CanAssign,
+        agent: AgentId,
+    },
+    Tag {
+        cap: CanAssign,
+        tag: TagId,
+    },
+    Snooze {
+        cap: CanAssign,
+        until: Timestamp,
+    },
+    Resolve {
+        cap: CanAssign,
+    },
+    Reopen {
+        cap: CanAssign,
+    },
+    Unsnooze {
+        cap: CanAssign,
+    },
+    MarkSpam {
+        cap: CanAssign,
+    },
+    MarkSpamBySystem {
+        cap: CanIngest,
+    },
+    ReceiveMessage {
+        cap: CanIngest,
+    },
+    /// Réponse publique (P1-T9a), préparée sur la version `expected` : mise en file seulement, le statut ne change
+    /// qu'à l'envoi réel (P1-T9b et T9c).
+    SendPublicReply {
+        cap: CanReply,
+        expected: Version,
+        message: MessageId,
+    },
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
@@ -79,6 +113,7 @@ pub enum Event {
     Assigned { agent: AgentId },
     Tagged { tag: TagId },
     StatusChanged { to: ConversationStatus },
+    PublicReplyQueued { author: AgentId, message: MessageId },
 }
 
 /// Ce que `decide` a accepté : la conversation, la version sur laquelle la décision a été prise (`None` avant l'ouverture),
@@ -112,6 +147,7 @@ fn command_actor(command: &Command) -> Actor {
     match command {
         Command::Open { .. } | Command::MarkSpamBySystem { .. } | Command::ReceiveMessage { .. } => Actor::System,
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
+        Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
         | Command::Tag { cap, .. }
         | Command::Snooze { cap, .. }
@@ -143,6 +179,9 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
     let trigger = match command {
         Command::Open { .. } => return Err(DomainError::AlreadyOpened),
         Command::AddNote { cap } => return Ok(vec![Event::InternalNoteAdded { author: cap.agent() }]),
+        Command::SendPublicReply { cap, expected, message } => {
+            return reply_event(conversation, &cap, expected, message);
+        }
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
@@ -162,6 +201,21 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Outcome::Status(to) => Ok(vec![Event::StatusChanged { to }]),
         // Un message pour une conversation `Closed` en ouvre une nouvelle liée (`threading`) : jamais rattaché ici.
         Outcome::NewLinkedConversation => Err(DomainError::InvalidTransition),
+    }
+}
+
+fn reply_event(
+    conversation: &Conversation,
+    cap: &CanReply,
+    expected: Version,
+    message: MessageId,
+) -> Result<Vec<Event>, DomainError> {
+    if expected != conversation.version {
+        return Err(DomainError::StaleVersion);
+    }
+    match conversation.status {
+        ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. } => Err(DomainError::ReplyNotAllowed),
+        _ => Ok(vec![Event::PublicReplyQueued { author: cap.agent(), message }]),
     }
 }
 
@@ -200,7 +254,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
     for event in events.iter().take(limits::MAX_EVENTS_PER_COMMAND) {
         match event {
             Event::ConversationOpened { .. } => return Err(DomainError::AlreadyOpened),
-            Event::InternalNoteAdded { .. } => {}
+            Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;

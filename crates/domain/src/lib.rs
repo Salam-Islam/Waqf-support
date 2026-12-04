@@ -17,6 +17,7 @@ pub mod mailbox;
 pub mod parsed;
 pub mod ports;
 pub mod quote;
+pub mod reply;
 pub mod reply_token;
 pub mod role;
 pub mod threading;
@@ -28,7 +29,7 @@ pub use conversation_number::{
 };
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
-pub use ids::{AgentId, ContactId, ConversationId, IdError, MailboxId, TagId};
+pub use ids::{AgentId, ContactId, ConversationId, IdError, MailboxId, MessageId, TagId};
 pub use locale::{Locale, LocaleError};
 pub use role::Role;
 pub use timestamp::{Timestamp, TimestampError};

@@ -136,7 +136,7 @@ async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
     // Panne injectée au milieu : l'outbox refuse l'insertion, après l'état et les événements.
     sqlx::query(
         "CREATE FUNCTION panne() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN IF NEW.idempotency_key = 'panne' THEN RAISE EXCEPTION 'panne injectée'; END IF; RETURN NEW; END $$",
+         BEGIN IF NEW.idempotency_key = 'test:0b' THEN RAISE EXCEPTION 'panne injectée'; END IF; RETURN NEW; END $$",
     )
     .execute(&pool)
     .await?;
@@ -157,7 +157,7 @@ async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
         payload: json!({ "conversation_id": id.to_string() }),
     };
     // La panne frappe le second effet : le premier, déjà écrit, doit disparaître avec la transaction.
-    let failing = [item("avant"), item("panne")];
+    let failing = [item("test:0a"), item("test:0b")];
     let decision = decided(&repo, id, Command::Resolve { cap: handler(agent)? }, now(0)?).await?;
     assert_eq!(decision.actor(), Actor::Agent(agent), "l'auteur vient de la capacité");
     let mut resolve = change(&decision, now(0)?);
@@ -183,7 +183,7 @@ async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
     assert!(silent.is_err(), "aucun NOTIFY : {silent:?}");
 
     // Sans panne : tout est écrit ensemble, et la notification part au COMMIT.
-    let working = [item("ok")];
+    let working = [item("test:0c")];
     resolve.outbox = &working;
     let done = repo.commit(resolve).await?;
     let resolved = ConversationStatus::Resolved { at: now(0)?, by: Actor::Agent(agent) };

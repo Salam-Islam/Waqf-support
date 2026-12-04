@@ -4,12 +4,13 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, Principal, can_assign, can_note};
+use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, State, apply, decide};
-use crate::ids::{AgentId, ConversationId, TagId};
+use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
+use crate::reply::{ReplyBody, ReplyBodyError};
 use crate::role::Role;
 use crate::timestamp::Timestamp;
 use crate::version::Version;
@@ -26,6 +27,12 @@ fn handler(n: u128) -> CanAssign {
 }
 fn noter(n: u128) -> CanNote {
     can_note(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+}
+fn replier(n: u128) -> CanReply {
+    can_reply(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+}
+fn reply(expected: Version) -> Command {
+    Command::SendPublicReply { cap: replier(1), expected, message: MessageId::from_uuid(Uuid::from_u128(99)).unwrap() }
 }
 fn tag(n: u128) -> TagId {
     TagId::from_uuid(Uuid::from_u128(n)).unwrap()
@@ -367,5 +374,66 @@ proptest! {
                 state = next;
             }
         }
+    }
+}
+
+/// P1-T9a : une réponse se décide sur la version lue ; la même version ne sert qu'une fois (K4).
+#[test]
+fn ac_p1_t9a_stale_version_conflict() {
+    let state = opened(Sensitivity::Normal);
+    let v0 = conversation(&state).version();
+    let events = decide_events(&state, reply(v0), t(1)).unwrap();
+    let message = MessageId::from_uuid(Uuid::from_u128(99)).unwrap();
+    assert_eq!(events, vec![Event::PublicReplyQueued { author: agent(1), message }]);
+    let next = apply(&state, &events).unwrap();
+    assert_eq!(conversation(&next).version(), v0.next().unwrap());
+    assert_eq!(conversation(&next).status(), ConversationStatus::Open, "statut inchangé avant l'envoi réel");
+    assert_eq!(decide_events(&next, reply(v0), t(2)), Err(DomainError::StaleVersion));
+}
+
+/// P1-T9a : pas de réponse en spam ni sur une conversation fermée ; ailleurs, la mise en file ne change pas le statut.
+#[test]
+fn ac_p1_t9a_reply_refused_on_spam_or_closed() {
+    for status in statuses() {
+        let state = with_status(status, Sensitivity::Normal);
+        let result = decide_events(&state, reply(conversation(&state).version()), t(20));
+        match status {
+            ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. } => {
+                assert_eq!(result, Err(DomainError::ReplyNotAllowed), "{status:?}");
+            }
+            _ => assert_eq!(conversation(&apply(&state, &result.unwrap()).unwrap()).status(), status),
+        }
+    }
+}
+
+/// P1-T9a : texte brut ; contrôles bidirectionnels et de contrôle retirés (sauf retour à la ligne et tabulation).
+#[test]
+fn ac_p1_t9a_reply_body_parsed() {
+    let body = ReplyBody::parse("Salam\r\n\u{202E}gnp.exe\t<b>ok</b>\u{7}").unwrap();
+    assert_eq!(body.as_str(), "Salam\ngnp.exe\t<b>ok</b>");
+    assert_eq!(ReplyBody::parse(" \n\u{202E}\t"), Err(ReplyBodyError::Empty));
+    assert!(ReplyBody::parse(&"ا".repeat(limits::REPLY_MAX_CHARS)).is_ok());
+    assert_eq!(ReplyBody::parse(&"ا".repeat(limits::REPLY_MAX_CHARS + 1)), Err(ReplyBodyError::TooLong));
+}
+
+proptest! {
+    /// K4 en propriété : après n'importe quelle suite de commandes, deux réponses préparées sur la même version ne sont
+    /// jamais acceptées toutes les deux.
+    #[test]
+    fn prop_single_reply_per_version((mut state, run) in any_run()) {
+        for (spec, now) in run {
+            if let Ok(events) = decide_events(&state, spec.build(), now) {
+                state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            }
+        }
+        let State::Opened(c) = &state else { return Ok(()) };
+        let expected = c.version();
+        let first = decide_events(&state, reply(expected), t(5));
+        let after = match &first {
+            Ok(events) => apply(&state, events).map_err(|e| TestCaseError::fail(e.to_string()))?,
+            Err(_) => state.clone(),
+        };
+        let second = decide_events(&after, reply(expected), t(6));
+        prop_assert!(first.is_err() || second == Err(DomainError::StaleVersion), "{:?} puis {:?}", first, second);
     }
 }

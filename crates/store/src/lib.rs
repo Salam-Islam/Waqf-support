@@ -11,5 +11,6 @@ pub mod invitations;
 pub mod mailboxes;
 pub mod passkeys;
 pub mod recovery;
+pub mod reply;
 pub mod sessions;
 pub mod setup;

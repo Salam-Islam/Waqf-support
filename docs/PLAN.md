@@ -259,7 +259,7 @@ Tests : AC-MAIL-IN-3, `ac_p1_t4_*`, corpus (catégorie attendue = 100 %, `expect
 destinataires en échec, Message-ID d'origine) ; une adresse ne sera marquée en échec que si le DSN cite un Message-ID que nous avons envoyé.
 Tests : `ac_p1_t4_display_name_*`, `ac_p1_t4_dsn_*`, `prop_suspicion_reasons_unique_and_bounded`.
 
-**[ ] P1-T5 — Threading et adresse de réponse signée** (plan validé le 4 déc. : D1 à D8, D6 durci, voir EMAIL §3)
+**[x] P1-T5 — Threading et adresse de réponse signée** (plan validé le 4 déc. : D1 à D8, D6 durci, voir EMAIL §3)
 **[x] P1-T5a** : `domain::reply_token` (MAC par le port `ReplySigner`, deux clés pendant une rotation) et `domain::threading::resolve_thread`, purs ;
 un Message-ID sans jeton n'attache que l'email du contact du fil. Tests : `ac_p1_t5_*` du domaine, `prop_reply_token_roundtrip`,
 `prop_thread_resolution_deterministic`, preuves K6 et K7.
@@ -285,7 +285,7 @@ si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est i
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.
 Tests d'abord : `prop_reply_token_roundtrip`, `prop_thread_resolution_deterministic`, preuves **K6, K7**, `ac_p1_t5_reply_to_closed_creates_new`, corpus (fils = 100 %).
 
-**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[x] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images**
+**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[x] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images** (reportée après P1-T11 : plus grande surface SSRF, dépendance directe en plus ; plan gardé dans les fichiers du projet)
 Plan validé le 4 déc. (D1 à D7) : HTML nettoyé à la réception puis à l'affichage ; iframe `src` vers `/c/WS-n/m/{id}/html` (CSP propre avec `sandbox`,
 portée de lecture et audit des sensibles, message vérifié dans la conversation) ; images distantes toujours retirées, proxy en P1-T6d (relecture SSRF) ;
 `cid:` affichés seulement en P1-T7, après analyse. P1-T6a : `domain::quote::new_text`, pur ; corpus synthétique `fixtures/mail/quotes/` (entrée et sortie attendue).
@@ -322,12 +322,19 @@ car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
-**[ ] P1-T9a — Réponse publique et outbox** · **[ ] P1-T9b — Envoi SMTP et en-têtes** · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+**[ ] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[ ] T9a2**) · **[ ] P1-T9b — Envoi SMTP et en-têtes** · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
 Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
 Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
 Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
 (énumération + code SMTP) ou vider `last_error` avec `payload` (30 jours, effacement RGPD et son test), décision à acter dans DATA_MODEL ;
 format contraint pour `idempotency_key` (aucune adresse ni `Message-ID`, par exemple `^[a-z_]+:[0-9a-f-]{16,80}$`).
+P1-T9a1 (plan validé le 4 déc., avec les ajouts de l'architecte) : `Command::SendPublicReply { cap: CanReply, expected, message }`, refusée sur une
+version périmée (K4, `kani_single_reply_per_version`) et en `Spam` ou `Closed` ; événement `PublicReplyQueued`, statut inchangé jusqu'à l'envoi réel.
+`ReplyBody` : texte brut, contrôles retirés, 1 à `REPLY_MAX_CHARS` = 20 000 caractères. `store::reply::queue_public_reply` : en une transaction,
+décision, outbox `send_email:<message>` (identifiants seulement, `Message-ID <message@reply_domain>` de la boîte) et message `queued` ; refusée
+sans boîte (`NoMailbox`) ou sans email du contact qui ne rebondit pas (`NoRecipient`). Migration 0016 : `last_error` remplacé par `send_error`
+(code catégorisé), format de clé contraint (préfixe, puis 1 à 3 segments hexadécimaux, pour garder les clés des alertes existantes).
+P1-T9a2 : formulaire `POST /c/WS-n/reply` (CSRF, `can_reply`, taille du corps bornée par axum).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

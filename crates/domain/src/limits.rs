@@ -43,8 +43,6 @@ pub const SECRET_NAME_MAX_BYTES: usize = 64;
 
 /// Essais d'envoi au total : 1 essai initial + 4 relances (`ARCHITECTURE.md` §7).
 pub const OUTBOX_MAX_ATTEMPTS: u32 = 5;
-/// Dernière erreur d'envoi conservée dans l'outbox (contrainte SQL de `DATA_MODEL.md`).
-pub const OUTBOX_LAST_ERROR_MAX_CHARS: usize = 1000;
 
 /// Charge utile d'un événement de conversation : identifiants et énumérations seulement (contrainte SQL de `DATA_MODEL.md`).
 pub const EVENT_PAYLOAD_MAX_BYTES: usize = 16 * KIB;
@@ -206,3 +204,6 @@ pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
 
 /// Jeton de réponse (P1-T5c2) : adresses lues au plus, dans l'ordre `Delivered-To`, `To`, `Cc`.
 pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;
+
+/// Réponse publique saisie par un agent (P1-T9a), en caractères.
+pub const REPLY_MAX_CHARS: usize = 20_000;
