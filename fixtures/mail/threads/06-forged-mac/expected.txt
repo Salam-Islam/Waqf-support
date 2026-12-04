@@ -1,0 +1,3 @@
+# Adresse signée avec une autre clé (MAC faux) : nouvelle conversation.
+1.eml A
+2.eml B

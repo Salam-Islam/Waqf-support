@@ -1,0 +1,4 @@
+# Réponse à une conversation fermée : nouvelle conversation liée à l'ancienne.
+1.eml A
+!close A
+2.eml B prev=A

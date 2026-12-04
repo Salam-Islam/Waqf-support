@@ -278,7 +278,8 @@ Clé d'idempotence avec la classe d'authentification (D7). Tests : `ac_p1_t5_ref
 **[x] P1-T5c2a** : signeur HMAC (`mail::reply`), secrets `reply_key` et `reply_key_previous` (lus comme ceux des boîtes, 64 caractères
 hexadécimaux, la précédente ne fait que vérifier), jeton lu par le worker pour une boîte à `plus_addressing` (`Delivered-To`, puis `To`, puis `Cc`,
 50 adresses au plus ; deux jetons valides différents ignorés avec alerte ; MAC faux seulement compté) ; démarrage refusé pour une boîte
-à `plus_addressing` sans `reply_key`. **[ ] P1-T5c2b** : corpus des fils (`ac_p1_t5_corpus_threads`).
+à `plus_addressing` sans `reply_key`. **[x] P1-T5c2b** : corpus des fils `fixtures/mail/threads/` (13 scénarios synthétiques rejoués par le vrai worker, juste à 100 %,
+`ac_p1_t5_corpus_threads`).
 Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
 si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.

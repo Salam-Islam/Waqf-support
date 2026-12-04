@@ -1,0 +1,3 @@
+# Adresse signée avec la clé précédente (rotation) : rattachée.
+1.eml A
+2.eml A
