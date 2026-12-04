@@ -244,7 +244,12 @@ async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause)
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
 /// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus).
 async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: ConversationPrefix, mut pause: StopPause) {
-    let Some(blobs) = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok()) else { return };
+    let Some(dir) = blob_dir else { return };
+    let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
+        // Sans le chemin : il ne doit pas fuiter dans les journaux.
+        tracing::error!("stockage des bruts illisible : aucun email stocké n'est traité");
+        return;
+    };
     jobs::processing::run(&pool, &blobs, &prefix, &web::SystemClock, &mut pause).await;
 }
 

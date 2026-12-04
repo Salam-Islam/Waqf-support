@@ -219,3 +219,41 @@ async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
     assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
     Ok(())
 }
+
+/// P1-T6b : à la réception, le texte nouveau (citation retirée) et le HTML nettoyé sont gardés ; jamais le HTML brut.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t6_ingest_stores_new_text_and_clean_html(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "html").await?;
+    let raw = "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: Ecran\r\nMessage-ID: <h@example.net>\r\n\
+               MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
+               --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMerci, c'est réglé.\r\n\r\n\
+               Le lun. 4 déc. 2026 à 10:12, Support <support@example.org> a écrit :\r\n> Bonjour\r\n\
+               --b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+               <p onclick=\"x()\">Merci</p><script>alert(1)</script><img src=\"https://track.example/p.gif\">\r\n--b--\r\n";
+    assert_eq!(f.receive(MailFolder::Inbox, raw.to_owned()).await?.ingested, 1);
+    let (new_text, html): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT body_new_text, body_html_clean FROM messages").fetch_one(&f.pool).await?;
+    assert_eq!(new_text.as_deref(), Some("Merci, c'est réglé."));
+    assert_eq!(html.as_deref(), Some("<p>Merci</p><img>"));
+    Ok(())
+}
+
+/// Une boîte désactivée qui garde plus d'un lot d'emails en attente, plus anciens, ne bloque pas les boîtes actives.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_disabled_mailbox_never_blocks_others(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "disabled").await?;
+    sqlx::query(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                    VALUES ('ancienne@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-ancienne', false)
+                    RETURNING id)
+         INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+         SELECT b.id, 'inbox', 1, n, 'stored', sha256(int4send(n)), 100, now() - interval '1 day' + n * interval '1 second'
+         FROM b, generate_series(1, $1) AS n",
+    )
+    .bind(i32::from(domain::limits::PROCESS_BATCH_MAX) + 10)
+    .execute(&f.pool)
+    .await?;
+    let done = f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
+    assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    Ok(())
+}

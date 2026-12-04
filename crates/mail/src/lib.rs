@@ -1,5 +1,6 @@
 //! Lecture, analyse et envoi des emails.
 
+pub mod html;
 pub mod imap;
 pub mod memory;
 pub mod parse;

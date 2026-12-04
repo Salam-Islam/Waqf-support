@@ -20,6 +20,8 @@ tokio = { version = "1.54.1", default-features = false, features = ["net", "time
 mail-parser = { version = "=1.0.2", features = ["full_encoding"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 # Port `InboundMailSource`, types de la relève, `SecretName` et limites.
+# Nettoyage du HTML reçu (ADR 0015, P1-T6b) : liste blanche sur un vrai parseur HTML5.
+ammonia = "=4.2.5"
 domain = { path = "../domain", version = "0.0.0" }
 thiserror = "2.0.21"
 

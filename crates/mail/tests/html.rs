@@ -1,0 +1,170 @@
+//! P1-T6b : nettoyage du HTML reçu (EMAIL §6, plan P1-T6 D2 et D4), sur le corpus piégé `fixtures/mail/html/`.
+
+use std::error::Error;
+use std::path::Path;
+
+use mail::html::{Sanitized, sanitize};
+use proptest::prelude::*;
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+fn clean(html: &str) -> R<(String, u32, u32)> {
+    match sanitize(html) {
+        Sanitized::Clean { html, remote_images, inline_images } => {
+            Ok((html.as_str().to_owned(), remote_images, inline_images))
+        }
+        Sanitized::TooLarge => Err("trop grand".into()),
+    }
+}
+
+/// Ce qu'aucune sortie ne doit contenir, quel que soit l'email.
+fn assert_inert(out: &str, name: &str) {
+    let lower = out.to_lowercase();
+    for bad in [
+        "<script",
+        "<style",
+        "<form",
+        "<input",
+        "<button",
+        "<meta",
+        "<base",
+        "<link",
+        "<iframe",
+        "<frame",
+        "<object",
+        "<embed",
+        "<svg",
+        "<math",
+        "<template",
+        "<noscript",
+        "<audio",
+        "<video",
+        "<select",
+        "<textarea",
+        "javascript:",
+        "vbscript:",
+        "data:",
+        "url(",
+        "@import",
+        "position",
+        "z-index",
+        "transform",
+        "display",
+        "srcset",
+        "background=",
+        "class=",
+        "id=",
+        "http://",
+        "src=\"https:",
+        "src=\"cid:",
+        "href=\"/",
+        "\u{202e}",
+        "<o:p",
+    ] {
+        assert!(!lower.contains(bad), "{name} : « {bad} » dans {out}");
+    }
+    // Noms d'attributs `on…` dans les balises seulement : ni le texte échappé (`&lt;img onerror=…`) ni une valeur
+    // entre guillemets ne s'exécutent.
+    let names = lower.split('<').skip(1).filter_map(|t| t.split('>').next()).map(|t| {
+        let mut quoted = false;
+        t.chars()
+            .filter(|&c| {
+                let outside = !quoted && c != '"';
+                quoted ^= c == '"';
+                outside
+            })
+            .collect::<String>()
+    });
+    let mut names =
+        names.collect::<Vec<_>>().join(" ").split([' ', '\t', '\n', '/']).map(str::to_owned).collect::<Vec<_>>();
+    names.retain(|w| w.starts_with("on") && w.contains('='));
+    assert!(names.is_empty(), "{name} : on…= dans {out}");
+}
+
+#[test]
+fn ac_p1_t6_sanitize_trap_corpus() -> R<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail/html");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)?
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            (!name.ends_with(".clean.html")).then(|| name.strip_suffix(".html").map(str::to_owned)).flatten()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 14, "corpus complet");
+    for name in names {
+        let (out, _, _) = clean(&std::fs::read_to_string(dir.join(format!("{name}.html")))?)?;
+        assert_inert(&out, &name);
+        let expected = std::fs::read_to_string(dir.join(format!("{name}.clean.html")))?;
+        assert_eq!(out.trim_end_matches('\n'), expected.trim_end_matches('\n'), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t6_no_remote_image_survives() -> R<()> {
+    let (out, remote, inline) = clean(
+        "<img src=\"https://track.example/p.gif\" width=\"1\"><img src=\"http://track.example/q.gif\">\
+         <img src=\"cid:logo@example.org\" alt=\"logo\"><p>texte</p>",
+    )?;
+    assert_eq!((remote, inline), (2, 1), "{out}");
+    assert!(!out.contains("track.example") && !out.contains("cid:"), "{out}");
+    assert!(out.contains("<p>texte</p>"), "{out}");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t6_links_noopener_noreferrer() -> R<()> {
+    let (out, _, _) = clean(
+        "<a href=\"https://example.org/aide\" target=\"_top\" rel=\"opener\" title=\"https://banque.example\">aide</a>\
+         <a href=\"mailto:support@example.org\">m</a><a href=\"ftp://example.org/f\">f</a><a href=\"data:text/html,x\">d</a>",
+    )?;
+    assert_eq!(
+        out,
+        "<a href=\"https://example.org/aide\" rel=\"noopener noreferrer\" target=\"_blank\">aide</a>\
+         <a href=\"mailto:support@example.org\" target=\"_blank\" rel=\"noopener noreferrer\">m</a>\
+         <a target=\"_blank\" rel=\"noopener noreferrer\">f</a><a target=\"_blank\" rel=\"noopener noreferrer\">d</a>"
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t6_html_bounds_fall_back_to_text() {
+    let max = domain::limits::EMAIL_HTML_MAX_KIB * 1024;
+    assert!(matches!(sanitize(&"a".repeat(max)), Sanitized::Clean { .. }));
+    assert_eq!(sanitize(&"a".repeat(max + 1)), Sanitized::TooLarge);
+    let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
+    assert!(matches!(sanitize(&"<b>".repeat(tags)), Sanitized::Clean { .. }));
+    assert_eq!(sanitize(&"<b>".repeat(tags + 1)), Sanitized::TooLarge);
+}
+
+#[test]
+fn ac_p1_t6_deep_nesting_no_stack_overflow() -> R<()> {
+    let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
+    let deep = format!("{}x{}", "<div>".repeat(tags / 2), "</div>".repeat(tags / 2));
+    // Pile de 2 Mio, celle d'un thread de travail de tokio.
+    let ok = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || matches!(sanitize(&deep), Sanitized::Clean { .. }))?
+        .join()
+        .map_err(|_| "panique")?;
+    assert!(ok);
+    assert_eq!(sanitize(&"<div>".repeat(100_000)), Sanitized::TooLarge);
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn prop_sanitize_idempotent_and_inert(parts in proptest::collection::vec(prop_oneof![
+        Just("<script>alert(1)</script>"), Just("<img src=x onerror=alert(1)>"), Just("<a href=\"javascript:x\">a</a>"),
+        Just("<p style=\"position:fixed;color:red\">p</p>"), Just("<a href=\"https://example.org\">l</a>"),
+        Just("<svg><g onload=x></g></svg>"), Just("<b>"), Just("</b>"), Just("<"), Just(">"), Just("\""), Just("texte é ع"),
+        Just("<noscript><p title=\"</noscript><img src=x onerror=y>\">"), Just("<!--"), Just("-->"), Just("<math><style>"),
+    ], 0..16)) {
+        let html: String = parts.concat();
+        let (once, _, _) = clean(&html).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        assert_inert(&once, &html);
+        let (twice, _, _) = clean(&once).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(once, twice);
+    }
+}

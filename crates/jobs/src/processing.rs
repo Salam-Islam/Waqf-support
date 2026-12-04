@@ -13,6 +13,7 @@ use domain::ports::Clock;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::threading::{TokenCheck, claimed_sender, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
+use mail::html::Sanitized;
 use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
@@ -69,7 +70,8 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     prefix: &ConversationPrefix,
     now: Timestamp,
 ) -> Result<Processed, ProcessError> {
-    let pending = ingest::pending(&mut *pool.acquire().await?, limits::PROCESS_BATCH_MAX).await?;
+    let ids: Vec<_> = mailboxes.iter().map(|m| m.id).collect();
+    let pending = ingest::pending(&mut *pool.acquire().await?, &ids, limits::PROCESS_BATCH_MAX).await?;
     let own: Vec<String> = mailboxes.iter().map(|m| m.login.to_ascii_lowercase()).collect();
     let protected = own.iter().filter_map(|o| o.rsplit_once('@')).map(|(_, d)| d.to_owned()).collect();
     let batch = Batch { own, protected, prefix: prefix.clone(), now };
@@ -128,7 +130,12 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     drop(conn);
     let thread = resolve_thread(&lookup.input, &lookup.known);
     let caps = ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() };
-    let received = Received { pending, email: &email, category, thread, now: batch.now };
+    // HTML nettoyé (P1-T6b) ; trop grand, il n'est pas gardé et seul le texte s'affiche.
+    let html = match email.html.as_deref().map(mail::html::sanitize) {
+        Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),
+        Some(Sanitized::TooLarge) | None => None,
+    };
+    let received = Received { pending, email: &email, category, thread, now: batch.now, html_clean: html.as_deref() };
     Ok(Some(ingest::commit_inbound(pool, received, caps).await?))
 }
 

@@ -67,8 +67,9 @@ fn ac_p0_t4_principal_built_only_by_authn() -> TestResult {
     Ok(())
 }
 
-/// P0-T8b : seules `domain`, `testkit`, `authn` et `jobs` (pour `CanIngest`, P1-T5c, accord de Bello) lèvent
-/// `disallowed-methods` (exception déclarée dans leur `Cargo.toml`).
+/// P0-T8b : seules `domain`, `testkit` et `authn` lèvent `disallowed-methods` (exception déclarée dans leur
+/// `Cargo.toml`). Un `clippy.toml` propre à une crate (`jobs`, pour `CanIngest`, P1-T5c) remplace le fichier racine :
+/// il doit garder `Principal::new` interdit.
 #[test]
 fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
     let mut allowed = Vec::new();
@@ -80,7 +81,18 @@ fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
         }
     }
     allowed.sort();
-    assert_eq!(allowed, ["authn", "domain", "jobs", "testkit"]);
+    assert_eq!(allowed, ["authn", "domain", "testkit"]);
+    let mut configs = Vec::new();
+    for entry in fs::read_dir(root().join("crates"))? {
+        let config = entry?.path().join("clippy.toml");
+        if config.is_file() {
+            let text = fs::read_to_string(&config)?;
+            assert!(text.contains("path = \"domain::authz::Principal::new\""), "{}", config.display());
+            configs.push(config.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or("").to_owned());
+        }
+    }
+    configs.sort();
+    assert_eq!(configs, ["jobs"], "clippy.toml propres à une crate");
     Ok(())
 }
 

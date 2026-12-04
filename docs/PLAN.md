@@ -269,8 +269,9 @@ Tests (dans `testkit`, seul à pouvoir créer `CanIngest` pour un test) : `ac_p1
 `ac_p1_t5_duplicate_kept_not_dropped`, `ac_p1_t5_email_meta_checks`, `ac_p1_t5_effects_applied_by_decide`.
 **[x] P1-T5c1** : worker des emails stockés (`jobs::processing`, parse, classify, resolve, commit), lectures `thread_index` et
 `recent_from_sender` (bornées), lots de 50, 3 essais puis `failed`, panne de base ou de disque sans essai compté ; branché dans `app`.
-Exception accordée par Bello le 4 déc. : seul `crates/jobs/src/processing.rs` crée `CanIngest` (lints de `jobs`, garde textuelle
-`ac_p1_t5_ingest_guard_refuses_other_jobs_files`). Contact : un `From` égal au contact vaut `Mismatch` si DMARC donne fail ou permerror.
+Exception accordée par Bello le 4 déc. : seul `crates/jobs/src/processing.rs` crée `CanIngest` (`crates/jobs/clippy.toml`, qui garde
+`Principal::new` interdit ; garde textuelle `ac_p1_t5_ingest_guard_refuses_other_jobs_files`). Seules les boîtes actives sont lues
+(`ac_p1_t5_disabled_mailbox_never_blocks_others`). Contact : un `From` égal au contact vaut `Mismatch` si DMARC donne fail ou permerror.
 Clé d'idempotence avec la classe d'authentification (D7). Tests : `ac_p1_t5_refused_email_recorded`, `ac_p1_t5_loop_rate_counted`,
 `ac_p1_t5_junk_reply_enters_conversation_without_spam`, `ac_p1_t5_autoreply_on_pending_end_to_end`, `ac_p1_t5_failed_after_attempts`,
 `ac_p1_t5_worker_runs_until_stop`.
@@ -281,10 +282,13 @@ si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est i
 `ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.
 Tests d'abord : `prop_reply_token_roundtrip`, `prop_thread_resolution_deterministic`, preuves **K6, K7**, `ac_p1_t5_reply_to_closed_creates_new`, corpus (fils = 100 %).
 
-**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[ ] P1-T6b — Nettoyage HTML** · **[ ] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images**
+**[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[ ] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images**
 Plan validé le 4 déc. (D1 à D7) : HTML nettoyé à la réception puis à l'affichage ; iframe `src` vers `/c/WS-n/m/{id}/html` (CSP propre avec `sandbox`,
 portée de lecture et audit des sensibles, message vérifié dans la conversation) ; images distantes toujours retirées, proxy en P1-T6d (relecture SSRF) ;
 `cid:` affichés seulement en P1-T7, après analyse. P1-T6a : `domain::quote::new_text`, pur ; corpus synthétique `fixtures/mail/quotes/` (entrée et sortie attendue).
+P1-T6b : `mail::html::sanitize` (ammonia, liste blanche stricte, contrôles bidirectionnels retirés, 512 Kio et 20 000 balises au plus),
+`CleanHtml` ; à la réception, `body_new_text` (si différent du corps) et `body_html_clean` sont écrits. Signature `-- ` coupée seulement
+si elle tient en 10 lignes (`SIGNATURE_MAX_LINES`). Corpus piégé `fixtures/mail/html/` (14 familles, sortie attendue `*.clean.html`).
 Extraction (EMAIL §5), `ammonia` (liste blanche), rendu en `iframe sandbox srcdoc` (qui hérite de la CSP de la page : les styles en ligne des emails seront bloqués, c'est voulu), proxy d'images ; cibles de fuzzing (parseur, nettoyeur).
 Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Playwright : `<script>`, `onerror`, `javascript:`, SVG), corpus (texte nouveau attendu).
 
