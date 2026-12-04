@@ -1,0 +1,232 @@
+//! Job de réception (P1-T2, F-MAIL-IN-2) : relever un lot, borner chaque email, écrire le brut, inscrire le lot au
+//! registre en **une** transaction, et seulement après son COMMIT poser `\Seen` sur les emails stockés. Une panne à
+//! n'importe quelle étape fait relire le lot : l'idempotence (empreinte, UID) écarte les doublons. Les rejetés restent
+//! non lus sur le serveur, pour qu'un humain les voie, sans réponse automatique (pas de rétrodiffusion).
+//! La boucle est branchée dans `app` avec `ImapIdleSource` (P1-T1b).
+
+use std::future::Future;
+use std::path::Path;
+use std::time::Duration;
+
+use domain::ids::MailboxId;
+use domain::limits;
+use domain::mailbox::{Fetched, MailFolder, RejectReason, SourceError, check_raw_email};
+use domain::ports::{BlobError, BlobStore, InboundMailSource, RawSha256};
+use mail::SecretRef;
+use sqlx::PgPool;
+use store::inbound::{self, InboundError, Outcome, Recorded};
+use store::mailboxes::{self, MailboxConfig, MailboxError};
+use tokio::task::JoinSet;
+
+/// Échec d'une relève. Ne contient ni adresse ni contenu d'email.
+#[derive(Debug, thiserror::Error)]
+pub enum IngestError {
+    #[error(transparent)]
+    Source(#[from] SourceError),
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    #[error(transparent)]
+    Store(#[from] InboundError),
+}
+
+impl From<sqlx::Error> for IngestError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(InboundError::from(error))
+    }
+}
+
+/// Bilan d'une relève : emails relevés, et lignes nouvelles au registre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub fetched: usize,
+    pub recorded: u64,
+}
+
+/// Attente entre deux cycles. Production : sommeil interrompu par l'arrêt (P1-T1b) ; tests : pause simulée.
+pub trait Pause {
+    /// Attend `delay` ; `false` si l'arrêt est demandé.
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send;
+}
+
+/// Écrit le brut hors de la boucle asynchrone (le stockage est bloquant).
+async fn put<B: BlobStore + Clone + Send + 'static>(blobs: &B, raw: Vec<u8>) -> Result<RawSha256, BlobError> {
+    let blobs = blobs.clone();
+    tokio::task::spawn_blocking(move || blobs.put(&raw)).await.unwrap_or(Err(BlobError::Unavailable))
+}
+
+/// Une relève d'un dossier, de son curseur jusqu'au COMMIT puis `\Seen`.
+pub async fn ingest_once<S, B>(
+    source: &mut S,
+    blobs: &B,
+    pool: &PgPool,
+    mailbox: MailboxId,
+    folder: MailFolder,
+) -> Result<Progress, IngestError>
+where
+    S: InboundMailSource,
+    B: BlobStore + Clone + Send + 'static,
+{
+    let cursor = inbound::cursor(pool, mailbox, folder).await?;
+    let batch = source.fetch(folder, cursor).await?;
+    let mut records = Vec::with_capacity(batch.items().len());
+    for item in batch.items() {
+        records.push(match item {
+            Fetched::TooLarge { uid, size } => {
+                Recorded { uid: *uid, size: *size, outcome: Outcome::Rejected(RejectReason::TooLarge) }
+            }
+            Fetched::Message { uid, raw } => {
+                let outcome = match check_raw_email(raw) {
+                    Err(reason) => Outcome::Rejected(reason),
+                    Ok(()) => Outcome::Stored(put(blobs, raw.clone()).await?),
+                };
+                Recorded { uid: *uid, size: u64::try_from(raw.len()).unwrap_or(u64::MAX), outcome }
+            }
+        });
+    }
+    let mut tx = pool.begin().await?;
+    let recorded = inbound::record_batch(&mut tx, mailbox, folder, batch.uid_validity(), &records).await?;
+    tx.commit().await?;
+    for record in records.iter().filter(|r| matches!(r.outcome, Outcome::Stored(_))) {
+        if let Err(error) = source.mark_seen(folder, batch.uid_validity(), record.uid).await {
+            // Sans gravité : l'email est inscrit ; relu plus tard, il sera écarté par l'idempotence.
+            tracing::warn!(%error, %mailbox, "\\Seen non posé");
+        }
+    }
+    Ok(Progress { fetched: records.len(), recorded })
+}
+
+/// Délai avant le cycle suivant : le minimum après un succès ; après un échec, il double, jusqu'au maximum.
+#[derive(Debug)]
+struct Backoff {
+    next_failure: Duration,
+}
+
+impl Backoff {
+    fn after(&mut self, ok: bool) -> Duration {
+        if ok {
+            self.next_failure = limits::INGEST_MIN_POLL_INTERVAL;
+            return limits::INGEST_MIN_POLL_INTERVAL;
+        }
+        let delay = self.next_failure;
+        self.next_failure = delay.saturating_mul(2).min(limits::INGEST_MAX_BACKOFF);
+        delay
+    }
+}
+
+/// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
+/// du nouveau dans la réception.
+async fn cycle<S, B>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig) -> Result<(), IngestError>
+where
+    S: InboundMailSource,
+    B: BlobStore + Clone + Send + 'static,
+{
+    let junk = mailbox.junk_folder.as_ref().map(|_| MailFolder::Junk);
+    for folder in [Some(MailFolder::Inbox), junk].into_iter().flatten() {
+        for _ in 0..limits::INGEST_MAX_BATCHES_PER_CYCLE {
+            if ingest_once(source, blobs, pool, mailbox.id, folder).await?.fetched == 0 {
+                break;
+            }
+        }
+    }
+    Ok(source.wait_for_new(MailFolder::Inbox).await?)
+}
+
+/// Relève une boîte jusqu'à l'arrêt, seulement en tenant son verrou de relève (une autre instance qui le tient relève
+/// à sa place). Toujours au moins `INGEST_MIN_POLL_INTERVAL` entre deux cycles, même si la source rend la main tout de
+/// suite ; en panne, attente croissante bornée. Les erreurs sont journalisées sans donnée.
+pub async fn run<S, B, P>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig, pause: &mut P)
+where
+    S: InboundMailSource,
+    B: BlobStore + Clone + Send + 'static,
+    P: Pause,
+{
+    let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
+    let mut lock: Option<inbound::IngestLock> = None;
+    loop {
+        // Verrou perdu sans qu'on le lâche (connexion coupée) : une autre instance a pu le prendre, on le redemande.
+        if let Some(held) = lock.as_mut()
+            && !held.held().await
+        {
+            tracing::warn!(mailbox = %mailbox.id, "verrou de relève perdu");
+            lock = None;
+        }
+        if lock.is_none() {
+            lock = inbound::try_lock_ingest(pool, mailbox.id).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, mailbox = %mailbox.id, "verrou de relève indisponible");
+                None
+            });
+        }
+        let result = match lock {
+            Some(_) => cycle(source, blobs, pool, mailbox).await,
+            None => Ok(()),
+        };
+        if let Err(error) = &result {
+            tracing::warn!(%error, mailbox = %mailbox.id, "relève en échec");
+        }
+        if !pause.pause(backoff.after(result.is_ok())).await {
+            if let Some(held) = lock
+                && let Err(error) = held.release().await
+            {
+                tracing::warn!(%error, "verrou de relève lâché à la fermeture de la connexion");
+            }
+            return;
+        }
+    }
+}
+
+/// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Base injoignable : nouvel essai
+/// après une attente bornée. Chaque secret est revérifié juste avant le lancement : un secret refusé est journalisé par
+/// son seul nom et sa boîte n'est pas relevée, jusqu'au redémarrage d'`app`. Boîtes incohérentes, trop nombreuses ou
+/// en XOAUTH2, ou dossier des blobs absent : aucune relève, et une erreur au journal.
+pub async fn ingest_all<S, B, P>(
+    pool: &PgPool,
+    blobs: Option<B>,
+    credentials: Option<&Path>,
+    connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
+    mut pause: P,
+) where
+    S: InboundMailSource + Send + 'static,
+    B: BlobStore + Clone + Send + Sync + 'static,
+    P: Pause + Clone + Send + 'static,
+{
+    let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
+    let list = loop {
+        match mailboxes::enabled(pool).await {
+            Ok(list) => break list,
+            Err(error @ MailboxError::Database { .. }) => {
+                tracing::warn!(%error, "boîtes mail illisibles, nouvel essai");
+                if !pause.pause(backoff.after(false)).await {
+                    return;
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "boîtes mail refusées : aucune relève");
+                return;
+            }
+        }
+    };
+    if list.is_empty() {
+        return;
+    }
+    let Some(blobs) = blobs else {
+        tracing::error!("blob_dir absent ou refusé : aucune relève");
+        return;
+    };
+    let mut tasks = JoinSet::new();
+    for mailbox in list {
+        let secret = credentials.ok_or(SourceError::SecretUnavailable).and_then(|dir| {
+            SecretRef::check(mailbox.secret_ref.clone(), dir).map_err(|_| SourceError::SecretUnavailable)
+        });
+        let Ok(mut source) = secret.and_then(|secret| connect(&mailbox, secret)) else {
+            let name = mailbox.secret_ref.as_str();
+            tracing::error!(mailbox = %mailbox.id, secret = name, "secret ou source refusés : boîte non relevée");
+            continue;
+        };
+        if mailbox.authserv_id.is_none() {
+            tracing::warn!(mailbox = %mailbox.id, "authserv_id absent : authentification des emails inconnue");
+        }
+        let (blobs, pool, mut pause) = (blobs.clone(), pool.clone(), pause.clone());
+        tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &mut pause).await });
+    }
+    while tasks.join_next().await.is_some() {}
+}

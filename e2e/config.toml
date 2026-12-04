@@ -1,0 +1,9 @@
+# Configuration de `app` pour les tests bout en bout : comme deploy/dev/config.toml, mais sur la base jetable
+# `waqf_e2e`, recréée à chaque lancement par prepare-db.sh (la base de dev `waqf` n'est jamais touchée).
+# Rôle applicatif `app_rw` (jamais le superutilisateur, refusé au démarrage).
+listen = "127.0.0.1:8080"
+public_origin = "http://localhost:8080"
+client_ip = "peer"
+database_url = "postgres://app_rw@127.0.0.1:5432/waqf_e2e?sslmode=disable"
+log_level = "info"
+conversation_prefix = "WS"

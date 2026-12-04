@@ -1,0 +1,230 @@
+# SPEC — spécification fonctionnelle
+
+Conventions :
+- `F-XXX` désigne une exigence.
+- `AC-XXX-n` désigne un critère d'acceptation vérifiable : chaque `AC` correspond à au moins un test nommé `ac_<phase>_<tache>_<cas>` (ex. `ac_p1_t5_reply_to_closed_creates_new`) ou à une preuve (voir `TESTING.md` et `VERIFICATION.md`). La correspondance exigence → tâche → test est tenue dans `TRACEABILITY.md` et vérifiée en CI.
+- Toutes les limites chiffrées (tailles, débits, essais, délais) sont des constantes de `domain::limits`, exprimées en unités binaires (Kio, Mio) pour les tailles. Le texte ci-dessous cite la constante et sa valeur par défaut.
+- **DOIT** signifie obligatoire, **DEVRAIT** signifie recommandé, **PEUT** signifie optionnel.
+
+---
+
+## 0. Rôles et permissions
+
+| Rôle | Peut |
+|---|---|
+| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, les procédures sensibles (2ᵉ validation) |
+| `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros |
+| `kb_editor` | Droits `agent` + créer, modifier et publier des articles, des bulletins et l'arbre du bot |
+| `viewer` | Lecture seule des conversations et rapports (formation, observateurs) |
+
+- **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le rôle via une capacité typée (voir ARCHITECTURE §4).
+  - **AC-RBAC-1-1** : un `viewer` qui tente `POST /c/{id}/reply` reçoit 403 et aucun événement n'est écrit.
+  - **AC-RBAC-1-2** : la table des permissions est testée de façon exhaustive (rôle × commande).
+
+---
+
+## 1. Authentification des agents (F-AUTH)
+
+- **F-AUTH-1** : la connexion se fait par **passkey (WebAuthn)** uniquement. Il n'y a pas de mot de passe.
+- **F-AUTH-2** : l'enrôlement se fait par un lien d'invitation à usage unique, valable 48 h, créé par un admin.
+- **F-AUTH-3** : chaque agent DOIT enregistrer au moins 1 passkey et DEVRAIT en enregistrer une 2ᵉ : tant qu'elle manque, un rappel s'affiche à chaque connexion. Il reçoit 10 codes de récupération à usage unique (128 bits d'aléa chacun), montrés une seule fois et stockés hachés en SHA-256 (comme les autres jetons, INV-9 ; un hachage lent est inutile pour un secret aléatoire et coûteux en ressources).
+- **F-AUTH-4** : la session expire après 12 h d'inactivité et au maximum après 7 jours. Elle est révocable par un admin et par l'agent (« déconnecter mes autres sessions »).
+- **F-AUTH-5** : un compte désactivé perd immédiatement toutes ses sessions.
+- **F-AUTH-6** : chaque connexion, ajout ou suppression de passkey, utilisation de code de récupération et changement de rôle est journalisé (audit) et notifié par email à l'agent.
+- **AC-AUTH-1** : test E2E avec un authentificateur virtuel Playwright, de l'invitation à la connexion. **Chromium uniquement** : l'authentificateur virtuel n'existe pas sous Firefox ni WebKit.
+- **AC-AUTH-2** : un lien d'invitation utilisé une fois est refusé la deuxième fois.
+- **AC-AUTH-3** : une session est refusée après sa date d'expiration (horloge simulée).
+- **AC-AUTH-4** : un code de récupération ne fonctionne qu'une fois.
+- **AC-AUTH-5** : un agent avec une seule passkey voit le rappel « ajoutez une 2ᵉ passkey » à chaque connexion ; avec deux, il ne le voit plus.
+
+---
+
+## 2. Réception des emails (F-MAIL-IN) — détails dans EMAIL.md
+
+- **F-MAIL-IN-1** : le système relève une ou plusieurs boîtes en IMAP (IDLE, avec repli en scrutation toutes les 60 s), **dossier de réception et dossier des indésirables** (Junk/Spam, nom découvert par l'attribut IMAP `\Junk` ou configuré). Un email venant des indésirables est ingéré comme les autres et classé `Spam` par le système, visible dans la vue *Spam*. Aucun fournisseur n'est supposé (IMAP standard). D'autres sources (JMAP, webhook) arriveront plus tard, derrière le même port.
+- **F-MAIL-IN-2** : chaque email brut est stocké tel quel (stockage objet, clé = SHA-256) **avant** tout traitement.
+- **F-MAIL-IN-3** : l'ingestion est **idempotente** : le même email (même `Message-ID` **et** même expéditeur `From`, ou même SHA-256 si `Message-ID` absent) ne crée jamais deux messages. Une même clé avec un brut différent n'est jamais écartée en silence : la seconde copie est inscrite au registre (statut `duplicate`, brut gardé), et si la première n'avait pas DMARC `pass` et la seconde l'a, c'est la seconde qui est ingérée (P1-T5).
+- **F-MAIL-IN-4** : le rattachement à une conversation suit l'ordre de priorité de EMAIL.md §3.
+- **F-MAIL-IN-5** : les auto-réponses (reconnues par leurs en-têtes RFC 3834), accusés de lecture, bounces et boucles sont détectés et ne rouvrent pas une conversation. Une auto-réponse reconnue par son seul sujet ne reçoit pas d'accusé mais rouvre la conversation. Aucune catégorie ne fait perdre ni cacher un email. Les bounces marquent l'adresse comme « en échec », seulement si le DSN cite un Message-ID que nous avons envoyé.
+- **F-MAIL-IN-6** : le texte nouveau est extrait (citations et signatures retirées), et le corps complet reste consultable.
+- **F-MAIL-IN-7** : les résultats SPF/DKIM/DMARC sont conservés et affichés. Un message qui se réclame d'un domaine protégé (celui d'une boîte, sous-domaines compris) sans DMARC `pass` du serveur de confiance pour ce domaine exact (échec, absent, inconnu, ou `pass` évalué pour un autre domaine) est marqué « suspect ». Un message sans `From`, avec plusieurs `From` ou plusieurs adresses dans le `From` l'est aussi. Un message d'un domaine extérieur dont le nom affiché imite un domaine protégé (homoglyphes courants compris) l'est aussi. L'agent voit la raison.
+- **F-MAIL-IN-8** : les pièces jointes sont analysées (ClamAV) et typées par signature. Elles ne sont téléchargeables que si elles sont saines.
+- **F-MAIL-IN-9** : un email reçu sur une conversation `Closed` crée une nouvelle conversation liée à la précédente.
+- **AC-MAIL-IN-1** : le corpus `fixtures/mail/` (au moins 100 emails) produit exactement les fils attendus de `expected.json` (100 %).
+- **AC-MAIL-IN-2** : le même email ingéré 2 fois, ou 2 fois en parallèle, donne 1 seul message (test de concurrence).
+- **AC-MAIL-IN-3** : une auto-réponse (`Auto-Submitted: auto-replied`) ne change pas le statut d'une conversation `Pending`.
+- **AC-MAIL-IN-4** : un email de 30 Mio (au-delà de `limits::MAX_RAW_EMAIL_BYTES` = 25 Mio) est rejeté proprement, avec un événement `MessageRejected` et sans plantage.
+- **AC-MAIL-IN-6** : un email déposé dans le dossier des indésirables est ingéré et apparaît dans la vue *Spam* (test sur un vrai serveur IMAP).
+- **AC-MAIL-IN-5** : un email en Windows-1256 (arabe) est décodé correctement (snapshot).
+
+## 3. Envoi des emails (F-MAIL-OUT)
+
+- **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte).
+- **F-MAIL-OUT-2** : les en-têtes de threading (`Message-ID`, `In-Reply-To`, `References`) et l'adresse de réponse signée sont corrects (EMAIL.md §4).
+- **F-MAIL-OUT-3** : le format est `multipart/alternative` (texte + HTML simple), avec la signature de l'équipe dans la langue du contact.
+- **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant **10 secondes** (« Annuler l'envoi »).
+- **F-MAIL-OUT-5** : une note interne ne peut **jamais** produire d'email (garanti par le type, et prouvé).
+- **F-MAIL-OUT-6** : chaque envoi réussi a une copie dans le dossier « Envoyés » de la boîte. Selon la boîte (réglage `mailboxes.sent_copy`) : soit le serveur l'enregistre lui-même (`server`), soit l'application la dépose par `IMAP APPEND` après l'envoi (`append`, cas de beaucoup de serveurs SMTP). Le contrôle du « résultat inconnu » (EMAIL §4.4) n'est possible qu'en mode `server`.
+- **AC-MAIL-OUT-1** : snapshot des emails sortants (en-têtes et corps) pour FR, AR, EN.
+- **AC-MAIL-OUT-2** : en simulation, un SMTP qui échoue 3 fois puis réussit envoie exactement 1 email.
+- **AC-MAIL-OUT-3** : propriété/preuve : aucune séquence de commandes ne produit un `OutboundEmail` à partir d'une `InternalNote`.
+
+---
+
+## 4. Boîte de réception des agents (F-INBOX)
+
+- **F-INBOX-1** : vues standard : *Non assignées*, *Mes conversations*, *En attente de réponse client*, *En retard (SLA)*, *Toutes ouvertes*, *Résolues*, *Spam*, *Sensibles*.
+- **F-INBOX-2** : filtres combinables : produit, thème, langue, tag, agent, canal, dates. Tri par priorité puis par ancienneté.
+- **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
+- **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
+- **F-INBOX-5** : l'interface est utilisable sur mobile (largeur ≥ 360 px) et accessible (WCAG 2.2 AA sur les parcours principaux).
+- **AC-INBOX-1** : un message reçu apparaît chez un autre agent connecté en moins de 2 s (E2E à deux navigateurs).
+- **AC-INBOX-2** : axe-core ne signale aucune erreur critique sur les 5 écrans principaux.
+
+## 5. Conversation (F-CONV)
+
+- **F-CONV-1** : cycle de vie : `Open`, `Pending`, `Snoozed{until}`, `Resolved`, `Closed`, `Spam`. Les transitions sont définies **uniquement** par la table de ARCHITECTURE §5. Un agent peut rouvrir une conversation `Resolved` (`Reopen`) et réveiller une conversation `Snoozed` avant l'échéance (`Unsnooze`). `Closed` est définitif. Le statut passe à `Pending` à l'**envoi effectif** d'une réponse, pas à sa mise en file.
+- **F-CONV-2** : la page d'une conversation montre la chronologie (messages, notes, événements système), la fiche contact, les conversations précédentes du contact, le parcours du bot et les attributs (produit, plateforme, version, langue).
+- **F-CONV-3** : priorité `Low`, `Normal`, `High`, `Urgent`, calculée par règles (ex. « écran de mosquée hors service le vendredi » → High) et modifiable par un agent. Une règle qui dépend du jour (ex. « vendredi ») utilise le **fuseau horaire de la mosquée** s'il est connu ; sinon la règle ne s'applique pas.
+- **F-CONV-4** : une conversation `Pending` sans réponse du client pendant 168 heures passe en `Resolved` (configurable), **sauf si elle est sensible** : elle reste alors `Pending` et apparaît dans la vue *En retard (SLA)*. Une conversation `Resolved` sans activité pendant 720 heures passe en `Closed`. Tous les délais (SLA compris) sont des durées écoulées en UTC, sans calendrier ni changement d'heure.
+- **F-CONV-5** : *(reportée après la bascule, hors PLAN actuel)* fusion de deux conversations du même contact. L'historique est conservé et l'opération est réversible pendant 24 h.
+- **AC-CONV-1** : la table des transitions est vérifiée exhaustivement (Kani + proptest).
+- **AC-CONV-2** : l'auto-résolution à 168 h est testée avec une horloge simulée (juste avant, juste après).
+- **AC-CONV-3** : une conversation sensible `Pending` depuis plus de 168 h n'est pas auto-résolue et apparaît dans la vue *En retard (SLA)*.
+
+## 6. Collaboration (F-COLLAB)
+
+- **F-COLLAB-1 — Assignation** : à un agent ou à une équipe. Il y a au plus un assigné à la fois. Un round-robin optionnel tient compte des agents « disponibles ».
+- **F-COLLAB-2 — Notes internes** : en Markdown limité, avec mentions `@agent` (qui notifient l'agent). Elles sont visuellement distinctes (fond jaune) et jamais envoyées.
+- **F-COLLAB-3 — Tags** : un catalogue géré par les admins, avec couleurs et descriptions. Un agent ne peut pas créer de tag à la volée (pour éviter les doublons), mais peut en proposer. Une conversation porte au plus `limits::MAX_TAGS_PER_CONVERSATION` = 20 tags.
+- **F-COLLAB-4 — Présence et collision** :
+  - un indicateur « X consulte » et « X est en train d'écrire » (soft-lock `composing`, TTL de 30 s renouvelé par battement) ;
+  - à l'envoi, un **verrou optimiste** : si la conversation a changé depuis l'ouverture du brouillon (nouveau message, autre réponse), l'envoi est refusé avec « Nouveau message reçu : relisez avant d'envoyer » et le brouillon est conservé ;
+  - si un autre agent a le soft-lock `composing`, l'envoi demande une confirmation explicite.
+- **F-COLLAB-5 — Brouillons** : sauvegarde automatique toutes les 5 s, par agent et par conversation.
+- **AC-COLLAB-1** : E2E : deux agents répondent simultanément, il y a exactement 1 envoi et l'autre agent voit l'avertissement avec son brouillon intact.
+- **AC-COLLAB-2** : simulation de 10 000 graines (1 000 tant que le dépôt est privé, TESTING §6) mêlant agents concurrents et emails entrants, sans jamais deux réponses publiques envoyées pour la même `version`.
+
+## 7. Macros (F-MACRO)
+
+- **F-MACRO-1** : une macro a un titre, des corps par langue (FR, AR, EN…) et des actions optionnelles (ajouter des tags, changer le statut, assigner).
+- **F-MACRO-2** : variables autorisées (liste fermée) : `{{contact.prenom}}`, `{{agent.prenom}}`, `{{conversation.numero}}`, `{{article:<slug>}}`. Une variable inconnue est une erreur à la **sauvegarde**, pas à l'envoi.
+- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais et un avertissement.
+- **F-MACRO-4** : les réponses existantes de l'arbre du bot Intercom (voir `BOT_TREE.yaml`) sont importées comme macros de départ.
+- **AC-MACRO-1** : propriété : le rendu d'une macro valide ne contient jamais `{{`.
+
+## 8. Contacts (F-CONTACT)
+
+- **F-CONTACT-1** : fiche : nom (facultatif), emails (un ou plusieurs, avec statut vérifié ou en échec), langue, mosquée liée (identifiant externe, facultatif), notes.
+- **F-CONTACT-2** : historique de toutes ses conversations.
+- **F-CONTACT-3** : fusion de deux contacts (avec audit).
+- **F-CONTACT-4** : **effacement RGPD** : un admin efface le contact. Les données personnelles et les pièces jointes sont purgées, les conversations sont anonymisées, les statistiques sont conservées. L'opération est journalisée sans données personnelles.
+- **F-CONTACT-5** : **export RGPD** (droit d'accès) au format JSON + emails `.eml`, en un clic, par un admin.
+- **AC-CONTACT-1** : après effacement, une recherche de l'email ou du nom ne renvoie rien (y compris dans `kb`, `ai_runs` et les fichiers).
+
+## 9. Demandes sensibles : compte et propriété de mosquée (F-SENSITIVE)
+
+Contexte : « changer d'administrateur », « récupérer l'accès », « mot de passe/2FA », « changer nom/adresse » sont des cibles
+d'**ingénierie sociale** : un fraudeur peut chercher à prendre le contrôle de l'affichage d'une mosquée.
+
+- **F-SENSITIVE-1** : ces thèmes, ou leur détection par mots-clés, placent la conversation dans la vue *Sensibles* et posent le tag `sensible`.
+- **F-SENSITIVE-2** : une **checklist de vérification** configurable est affichée (ex. réponse depuis l'email déjà enregistré sur le compte de la mosquée, confirmation par un 2ᵉ responsable connu, preuve fournie). La résolution exige que la checklist soit cochée, avec commentaire.
+- **F-SENSITIVE-3** : la **résolution** d'une demande sensible exige la **validation d'un 2ᵉ agent** (principe des quatre yeux). Elle n'est jamais automatique (F-CONV-4).
+- **F-SENSITIVE-4** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'orientation vers la procédure officielle.
+- **F-SENSITIVE-5** : chaque étape est inscrite au journal d'audit.
+- **AC-SENSITIVE-1** : impossible de résoudre une conversation `sensible` sans checklist complète et 2ᵉ validation, y compris par le job d'auto-résolution (test de domaine + E2E).
+
+---
+
+## 10. Widget web (F-WIDGET)
+
+Le widget s'intègre aux sites de l'association par une balise `<script>` et un élément `<waqf-support>`.
+
+- **F-WIDGET-1** : un bouton flottant ouvre un panneau avec, dans l'ordre :
+  1. bulletins actifs ;
+  2. recherche instantanée dans le centre d'aide ;
+  3. « Poser une question » (bot, voir F-BOT) ;
+  4. « Suivre ma demande ».
+- **F-WIDGET-2** : la langue est détectée (attribut `lang`, navigateur) et modifiable. Le mode RTL est complet en arabe (propriétés CSS logiques).
+- **F-WIDGET-3** : le formulaire de contact demande : email (obligatoire), message (obligatoire, 5 000 caractères maximum), produit (prérempli par le bot), pièces jointes (au plus 3, `limits::WIDGET_MAX_ATTACHMENTS_BYTES` = 10 Mio au total, images et PDF), et une **mention d'information** (pas de case à cocher) : finalité du traitement, base légale (intérêt légitime : traiter la demande), lien vers la politique de confidentialité.
+- **F-WIDGET-4** : la création **ne renvoie aucun jeton au navigateur**. Le **lien magique** de suivi (jeton aléatoire de 128 bits, haché en base) est envoyé **uniquement par email**, dans l'accusé de réception. Cet email ne contient **aucun contenu fourni par l'utilisateur** (pour ne pas servir de relais de spam). Ainsi, seul le titulaire de l'adresse peut lire les réponses.
+- **F-WIDGET-4b** : tant que le lien n'a pas été ouvert, l'adresse est **non vérifiée** : la demande est rattachée à un contact provisoire, **jamais** à la fiche existante du même email (pas d'historique visible, pas de pollution de la fiche). L'agent voit le bandeau « email non vérifié » et ne mène aucune procédure sensible. À la première ouverture du lien, le contact provisoire est rattaché à la fiche existante (ou devient la fiche).
+- **F-WIDGET-5** : la page de suivi montre les échanges publics et permet de répondre, ce qui ajoute un message à la même conversation.
+- **F-WIDGET-6** : anti-abus sans CAPTCHA tiers : preuve de travail invisible auto-hébergée (type ALTCHA, écrite sans dépendance), champ piège, limites par IP, par email et globales (constantes `limits::WIDGET_RATE_*`, valeurs fixées en P3-T1), et refus des domaines jetables (liste configurable).
+- **F-WIDGET-7** : moins de 30 Kio gzip, aucune dépendance runtime, aucun cookie tiers, aucun traceur. **Aucun jeton ni donnée de la demande stocké côté site hôte** (ni cookie, ni `localStorage`, ni `sessionStorage`). Isolation visuelle par Shadow DOM (qui n'est pas une frontière de sécurité).
+- **F-WIDGET-8** : mention **« Assistant IA »** visible dès que le bot génère une réponse (AI Act art. 50), et bouton « Parler à l'équipe » toujours accessible.
+- **AC-WIDGET-1** : 100 soumissions par minute depuis une même IP : au-delà de la limite, toutes sont refusées (HTTP 429), sans création de conversation.
+- **AC-WIDGET-2** : la taille gzip est vérifiée en CI (échec au-delà de 30 Ko).
+- **AC-WIDGET-3** : Playwright en FR, AR et EN, avec capture en RTL ; axe-core sans erreur critique.
+- **AC-WIDGET-4** : l'accusé de réception ne contient aucune chaîne fournie par l'utilisateur (propriété).
+- **AC-WIDGET-5** : la réponse HTTP de création ne contient aucun jeton de suivi, et le widget n'écrit rien dans le stockage du site hôte (test E2E).
+- **AC-WIDGET-6** : une demande du widget avec l'email d'un contact existant n'est pas rattachée à sa fiche tant que le lien n'a pas été ouvert.
+
+## 11. Bot de qualification (F-BOT)
+
+- **F-BOT-1** : l'arbre est **une donnée**, pas du code : un fichier YAML versionné, importé en base, éditable par les `kb_editor` dans l'interface, avec aperçu et validation. Le contenu de départ est `docs/BOT_TREE.yaml`.
+- **F-BOT-2** : structure : langue → thème → sous-thème → réponse (texte + liens vers des articles et des vidéos) → « Cette réponse vous a-t-elle aidé ? » (Oui, merci / Contacter l'équipe / Menu principal). Chaque niveau a « Menu principal » et « Je ne sais pas ».
+- **F-BOT-3** : validation de l'arbre à l'enregistrement : pas de cycle, pas de nœud orphelin, chaque feuille mène à une issue humaine, chaque texte existe dans les langues actives (sinon repli vers l'anglais signalé), liens vers des articles existants et publiés.
+- **F-BOT-4** : le parcours (chemin de nœuds) est enregistré dans la conversation créée et visible par l'agent. Le produit et le thème deviennent des attributs.
+- **F-BOT-5** : à partir de la phase P7, après le choix du sous-thème, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
+- **AC-BOT-1** : propriété : depuis n'importe quel nœud, une issue humaine est atteignable en 3 clics au plus.
+- **AC-BOT-2** : un arbre invalide est refusé avec un message précis (tests de validation).
+
+## 12. Centre d'aide (F-HC) et éditeur (F-KB)
+
+- **F-HC-1** : pages publiques rendues côté serveur, URL `/{lang}/{collection}/{slug}`, `hreflang`, sitemap, `<html lang dir>`, données structurées `Article`/`FAQPage`, polices adaptées à l'arabe.
+- **F-HC-2** : recherche plein texte multilingue (normalisation de l'arabe, voir ARCHITECTURE §8).
+- **F-HC-3** : « Cet article vous a-t-il aidé ? » (oui/non + commentaire facultatif, limité en débit).
+- **F-HC-4** : redirections 301 depuis les anciennes URL Intercom.
+- **F-KB-1** : éditeur Markdown avec aperçu, images téléversées (redimensionnées, sans métadonnées EXIF), liens vidéo YouTube avec horodatage.
+- **F-KB-2** : versions : brouillon → relecture → publié → archivé. Chaque publication crée une version immuable, avec diff entre versions.
+- **F-KB-3** : métadonnées : produit(s), plateformes, plage de versions de l'application, langue, autorité (`official`, `team`), `valid_from` et `valid_until`, `last_reviewed_at`. Un rappel de relecture est envoyé tous les 6 mois.
+- **F-KB-4** : traductions liées entre elles. Les traductions à mettre à jour sont signalées quand l'original change.
+- **AC-HC-1** : import Intercom de 59/59 articles dans toutes leurs langues, sans perte d'image ni de lien (rapport d'import).
+- **AC-HC-2** : Lighthouse SEO ≥ 95 et accessibilité ≥ 95 sur un article FR et un article AR.
+
+## 13. Bulletins d'incident (F-BULLETIN)
+
+- **F-BULLETIN-1** : champs : titre et message par langue, produits et versions concernés, symptômes (mots-clés), contournement, sévérité, statut (`investigating`, `identified`, `monitoring`, `resolved`), début, fin prévue.
+- **F-BULLETIN-2** : un bulletin publié apparaît en tête du widget et du centre d'aide et dans la vue agent en **moins de 60 s**. Il est prioritaire dans le contexte de l'IA.
+- **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, il PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
+- **AC-BULLETIN-1** : un bulletin expiré n'est plus servi (horloge simulée).
+
+## 14. IA (F-AI) — détails dans AI.md
+
+- **F-AI-ASSIST** (agents) : brouillon de réponse dans la langue du contact, résumé de conversation, traduction à la demande, suggestion de tags et d'articles. **Jamais envoyé automatiquement.**
+- **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
+- **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande sensible (F-SENSITIVE), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
+- **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
+
+## 15. SLA, notifications, rapports (F-SLA, F-NOTIF, F-REPORT)
+
+- **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
+- **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche, demande sensible. Par email (résumé) et par notification navigateur (Web Push, optionnel).
+- **F-REPORT-1** : volume par canal, langue, produit et thème ; délais de première réponse et de résolution (médiane et p90) ; taux de résolution du bot ; satisfaction (CSAT 1 à 5 après résolution, facultatif) ; coût IA par jour.
+- **F-REPORT-2** : export CSV de chaque rapport.
+
+## 16. Administration et conformité (F-ADMIN, F-GDPR)
+
+- **F-ADMIN-1** : gestion des agents, rôles, équipes, tags, signatures, horaires, boîtes mail connectées, modèles et budgets IA, durées de rétention.
+- **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
+- **F-GDPR-1** : durées de rétention appliquées par un job quotidien (valeurs par défaut dans SECURITY.md §7).
+- **F-GDPR-2** : registre des traitements et politique de confidentialité publiés (textes fournis par l'association).
+- **F-GDPR-3** : export complet des données de l'association (portabilité, sortie d'outil) : base + fichiers, avec un format documenté.
+
+## 17. Recherche (F-SEARCH)
+
+- **F-SEARCH-1** : recherche agent sur conversations, messages, contacts et articles. Syntaxe simple (`tag:dst`, `lang:ar`, `from:x@y`), résultats en moins de 500 ms pour 100 000 messages.
+
+## 18. Exigences non fonctionnelles (NFR)
+
+| ID | Exigence |
+|---|---|
+| NFR-1 | Disponibilité visée 99,5 % (bénévoles, maintenance annoncée autorisée). Aucune perte de message reçu : **RPO 15 min, RTO 4 h** |
+| NFR-2 | Pages agent en moins de 300 ms p95 côté serveur ; widget interactif en moins de 1 s en 4G |
+| NFR-3 | Fonctionne sur 1 VPS (4 vCPU, 8 Go) jusqu'à au moins 20 000 conversations/mois |
+| NFR-4 | Démarrage à froid du binaire en moins de 2 s, migrations idempotentes |
+| NFR-5 | Toutes les chaînes d'interface sont externalisées (Fluent `.ftl`) en FR, AR, EN |
+| NFR-6 | Journaux JSON structurés sans donnée personnelle ; métriques Prometheus internes |
+| NFR-7 | Le système reste utilisable si l'IA ou le LLM est indisponible (« mode sans IA ») |
+| NFR-8 | Le code compile sur Linux x86_64 et ARM64 ; image Docker de moins de 100 Mio |

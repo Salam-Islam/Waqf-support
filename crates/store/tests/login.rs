@@ -1,0 +1,167 @@
+//! P0-T8b2b : ce qui suit une signature de passkey vérifiée (`sessions::login`), dans une seule transaction et sous
+//! le rôle de l'application : passkey mise à jour, ancienne session révoquée, nouvelle session, alerte par email
+//! (outbox `notify_agent`), puis l'audit `agent.login` en dernier (SPEC F-AUTH-3, F-AUTH-6, AC-AUTH-5).
+
+use std::error::Error;
+
+use domain::audit::IpHash;
+use domain::{AgentId, Timestamp};
+use sqlx::pool::PoolConnection;
+use sqlx::{Connection, PgPool, Postgres};
+use store::sessions::{self, Login, SessionHash};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+/// 2026-11-30T00:00:00Z, en microsecondes.
+const NOW: i64 = 1_796_000_000_000_000;
+
+async fn app_rw(pool: &PgPool) -> R<PoolConnection<Postgres>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT set_config('role', 'app_rw', false)").execute(&mut *conn).await?;
+    Ok(conn)
+}
+
+async fn agent(pool: &PgPool, email: &str, passkeys: &[u8]) -> R<AgentId> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', 'agent') RETURNING id::text",
+    )
+    .bind(email)
+    .fetch_one(pool)
+    .await?;
+    for n in passkeys {
+        sqlx::query(
+            "INSERT INTO agent_passkeys (credential_id, agent_id, passkey_json, label) VALUES ($1, $2::uuid, '{}', 'P')",
+        )
+        .bind([*n; 16].as_slice())
+        .bind(&id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(AgentId::parse(&id)?)
+}
+
+fn login<'a>(agent: AgentId, credential: &'a [u8], new: &'a SessionHash, old: Option<&'a SessionHash>) -> Login<'a> {
+    Login {
+        agent,
+        credential_id: credential,
+        passkey_json: None,
+        new_session: new,
+        old_session: old,
+        ip_hash: IpHash::from_bytes([7; 32]),
+    }
+}
+
+async fn run(pool: &PgPool, request: Login<'_>) -> R<Option<sessions::LoggedIn>> {
+    let mut conn = app_rw(pool).await?;
+    let mut tx = conn.begin().await?;
+    let done = sessions::login(&mut tx, request, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(done)
+}
+
+/// Connexion du test, sans le rôle `app_rw` qu'une connexion rendue au pool peut garder (droits de l'audit).
+async fn owner(pool: &PgPool) -> R<PoolConnection<Postgres>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(conn)
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(&mut *owner(pool).await?).await?)
+}
+
+#[sqlx::test]
+async fn ac_p0_t8b_login_rotates_session(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let (first, second) = (SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]));
+    run(&pool, login(id, &[1; 16], &first, None)).await?.ok_or("connexion refusée")?;
+    run(&pool, login(id, &[1; 16], &second, Some(&first))).await?.ok_or("connexion refusée")?;
+    let mut conn = app_rw(&pool).await?;
+    let now = Timestamp::from_unix_micros(NOW + 1)?;
+    assert!(sessions::find(&mut conn, &first, now).await?.is_none(), "l'ancienne session est révoquée");
+    assert!(sessions::find(&mut conn, &second, now).await?.is_some(), "la nouvelle est utilisable");
+    assert_eq!(count(&pool, "SELECT count(*) FROM sessions WHERE revoked_at IS NULL").await?, 1);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t8b_login_audited_without_personal_data(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let new = SessionHash::of_token(&[1; 32]);
+    let mut request = login(id, &[1; 16], &new, None);
+    request.passkey_json = Some(r#"{"counter": 8}"#);
+    run(&pool, request).await?.ok_or("connexion refusée")?;
+
+    let (actor, action, ip, details): (String, String, Vec<u8>, String) = sqlx::query_as(
+        "SELECT actor_id::text, action, ip_hash, details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&mut *owner(&pool).await?)
+    .await?;
+    assert_eq!(
+        (actor, action.as_str(), ip, details.as_str()),
+        (id.as_uuid().to_string(), "agent.login", vec![7; 32], "{}")
+    );
+    let (payload, key): (String, String) =
+        sqlx::query_as("SELECT payload::text, idempotency_key FROM outbox WHERE kind = 'notify_agent'")
+            .fetch_one(&mut *owner(&pool).await?)
+            .await?;
+    assert_eq!(payload, format!(r#"{{"agent_id": "{}", "template": "agent_login"}}"#, id.as_uuid()));
+    assert!(!format!("{payload}{key}").contains('@'), "ni adresse ni autre donnée personnelle");
+    let (json, used): (String, bool) =
+        sqlx::query_as("SELECT passkey_json::text, last_used_at IS NOT NULL FROM agent_passkeys")
+            .fetch_one(&mut *owner(&pool).await?)
+            .await?;
+    assert_eq!((json.as_str(), used), (r#"{"counter": 8}"#, true), "compteur de signatures enregistré");
+    Ok(())
+}
+
+/// L'acteur est celui de la passkey vérifiée : une passkey d'un autre agent, ou un compte désactivé, n'ouvre rien.
+#[sqlx::test]
+async fn ac_p0_t8b_audit_actor_from_verified_passkey(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let other = agent(&pool, "autre@example.org", &[2]).await?;
+    let new = SessionHash::of_token(&[1; 32]);
+    assert!(run(&pool, login(id, &[2; 16], &new, None)).await?.is_none(), "passkey d'un autre agent");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(other.as_uuid().to_string())
+        .execute(&pool)
+        .await?;
+    assert!(run(&pool, login(other, &[2; 16], &new, None)).await?.is_none(), "compte désactivé");
+    assert_eq!(count(&pool, "SELECT count(*) FROM sessions").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'agent.login'").await?, 0);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t8b_second_passkey_reminder(pool: PgPool) -> R<()> {
+    let one = agent(&pool, "une@example.org", &[1]).await?;
+    let two = agent(&pool, "deux@example.org", &[2, 3]).await?;
+    for n in 1..=2u8 {
+        let hash = SessionHash::of_token(&[n; 32]);
+        let done = run(&pool, login(one, &[1; 16], &hash, None)).await?.ok_or("connexion refusée")?;
+        assert!(done.remind_second_passkey, "une seule passkey : rappel à chaque connexion");
+    }
+    let hash = SessionHash::of_token(&[9; 32]);
+    let done = run(&pool, login(two, &[3; 16], &hash, None)).await?.ok_or("connexion refusée")?;
+    assert!(!done.remind_second_passkey, "deux passkeys : plus de rappel");
+    Ok(())
+}
+
+/// Demande de l'architecte : une signature valide dont le compteur recule (passkey peut-être copiée) est refusée par
+/// webauthn-rs, et le refus est inscrit à l'audit, au nom du système, avec l'agent visé et l'empreinte de l'IP.
+#[sqlx::test]
+async fn ac_p0_t8b_counter_regression_audited(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let mut conn = app_rw(&pool).await?;
+    sessions::counter_regression(&mut conn, id, IpHash::from_bytes([7; 32])).await?;
+    let (kind, action, target, ip, details): (String, String, String, Vec<u8>, String) = sqlx::query_as(
+        "SELECT actor_kind, action, target, ip_hash, details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_one(&mut *owner(&pool).await?)
+    .await?;
+    let expected = ("system", "agent.login.counter_regression", format!("agent:{}", id.as_uuid()), vec![7; 32], "{}");
+    assert_eq!((kind.as_str(), action.as_str(), target, ip, details.as_str()), expected);
+    assert_eq!(count(&pool, "SELECT count(*) FROM sessions").await?, 0, "aucune session");
+    Ok(())
+}

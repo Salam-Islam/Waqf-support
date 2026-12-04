@@ -1,0 +1,190 @@
+//! P0-T4 : seul le code d'authentification fabrique un `Principal` (sinon n'importe qui obtiendrait `CanAdmin`).
+//! Barrière principale : `disallowed-methods` de `clippy.toml` (résout alias, `type` et références de fonction) ;
+//! exceptions décidées une fois dans le `Cargo.toml` de `domain` et de `testkit`. La garde textuelle reste en filet
+//! pour les fichiers de production de `domain`, couverts par l'exception.
+
+use std::error::Error;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// Fichiers hors `tests/` autorisés à créer un `Principal`. Tout ajout force une relecture explicite.
+/// `testkit` fournit un agent aux tests des autres crates (P0-T5c) ; il n'est sûr que tant que `testkit` reste une
+/// dépendance de test, ce que vérifie `ac_p0_t5c_testkit_only_dev_dependency`. La couche session (crate `authn`, P0-T8b)
+/// est le seul code livré qui en crée.
+const ALLOWED_PRODUCTION_FILES: [&str; 2] = ["crates/testkit/src/principal.rs", "crates/authn/src/lib.rs"];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Code de test, hors production : dossier `tests/` à la racine d'une crate (`crates/<x>/tests/`), tests internes et
+/// preuves de `domain`. Un dossier `tests/` placé sous `src/` reste du code de production.
+fn is_test_code(relative: &Path) -> bool {
+    let mut parts = relative.iter();
+    let crate_tests = parts.next() == Some(OsStr::new("crates"))
+        && parts.next().is_some()
+        && parts.next() == Some(OsStr::new("tests"));
+    crate_tests
+        || relative.ends_with("crates/domain/src/conversation_tests.rs")
+        || relative.ends_with("crates/domain/src/proofs.rs")
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> TestResult {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if !["target", ".git", "node_modules"].contains(&name) {
+                rust_files(&path, out)?;
+            }
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t4_principal_built_only_by_authn() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}::new", "Principal"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        let allowed = ALLOWED_PRODUCTION_FILES.iter().any(|a| relative.ends_with(a));
+        if !is_test_code(relative) && !allowed && fs::read_to_string(file)?.contains(&needle) {
+            offenders.push(relative.display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "`Principal` créé hors de la couche d'authentification :\n{}", offenders.join("\n"));
+    assert!(!is_test_code(Path::new("crates/web/src/tests/session.rs")), "`src/tests/` est de la production");
+    Ok(())
+}
+
+/// P0-T8b : seules `domain`, `testkit` et `authn` lèvent `disallowed-methods` (exception déclarée dans leur `Cargo.toml`).
+#[test]
+fn ac_p0_t8b_principal_only_from_authn() -> TestResult {
+    let mut allowed = Vec::new();
+    for entry in fs::read_dir(root().join("crates"))? {
+        let dir = entry?.path();
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file() && fs::read_to_string(&manifest)?.contains("disallowed_methods = \"allow\"") {
+            allowed.push(dir.file_name().and_then(OsStr::to_str).unwrap_or("").to_owned());
+        }
+    }
+    allowed.sort();
+    assert_eq!(allowed, ["authn", "domain", "testkit"]);
+    Ok(())
+}
+
+/// `testkit` crée des `Principal` : il ne doit figurer que dans les `[dev-dependencies]`, jamais dans le code livré.
+#[test]
+fn ac_p0_t5c_testkit_only_dev_dependency() -> TestResult {
+    let mut manifests = vec![root().join("Cargo.toml")];
+    for entry in fs::read_dir(root().join("crates"))? {
+        manifests.push(entry?.path().join("Cargo.toml"));
+    }
+    let mut offenders = Vec::new();
+    for manifest in manifests.iter().filter(|m| m.is_file()) {
+        let mut section = String::new();
+        for line in fs::read_to_string(manifest)?.lines().map(str::trim) {
+            if line.starts_with('[') {
+                section = line.to_owned();
+                if section.contains("testkit") && section != "[dev-dependencies.testkit]" {
+                    offenders.push(format!("{} {section}", manifest.display()));
+                }
+            } else if line.starts_with("testkit") && section != "[dev-dependencies]" {
+                offenders.push(format!("{} {section}", manifest.display()));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "`testkit` hors des dépendances de test :\n{}", offenders.join("\n"));
+    Ok(())
+}
+
+/// Une crate hors de l'espace de travail, avec le `clippy.toml` du dépôt, qui appelle `Principal::new` par un alias
+/// d'import, un alias de type et une référence de fonction : clippy doit refuser les trois appels.
+const PROBE: &str = "use domain::authz::Principal as SessionUser;
+use domain::authz::{AccountState, Denied};
+use domain::{AgentId, Role};
+type Alias = domain::authz::Principal;
+pub fn by_import(a: AgentId) -> Result<SessionUser, Denied> { SessionUser::new(a, Role::Admin, AccountState::Active) }
+pub fn by_type(a: AgentId) -> Result<Alias, Denied> { Alias::new(a, Role::Admin, AccountState::Active) }
+pub fn by_reference(a: AgentId) -> Result<Alias, Denied> { let mk = Alias::new; mk(a, Role::Admin, AccountState::Active) }
+";
+
+/// Lance clippy, avec le `clippy.toml` du dépôt, sur une crate `source` hors de l'espace de travail ; rend sa sortie
+/// d'erreur si clippy a échoué.
+fn clippy_probe(name: &str, source: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let root = root().canonicalize()?;
+    let probe = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir_all(probe.join("src"))?;
+    let domain = root.join("crates/domain");
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [workspace]\n\n[dependencies]\ndomain = {{ path = {:?} }}\n",
+        domain.display().to_string()
+    );
+    fs::write(probe.join("Cargo.toml"), manifest)?;
+    fs::write(probe.join("src/lib.rs"), source)?;
+    fs::copy(root.join("clippy.toml"), probe.join("clippy.toml"))?;
+    fs::copy(root.join("Cargo.lock"), probe.join("Cargo.lock"))?; // mêmes versions, sans réseau
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = Command::new(cargo)
+        .args(["clippy", "--offline", "--quiet", "--target-dir"])
+        .arg(probe.join("target"))
+        .args(["--", "-D", "warnings"])
+        .current_dir(&probe)
+        .output()?;
+    Ok((!output.status.success()).then(|| String::from_utf8_lossy(&output.stderr).into_owned()))
+}
+
+#[test]
+fn ac_p0_t4_principal_new_refused_by_clippy() -> TestResult {
+    let stderr = clippy_probe("principal-probe", PROBE)?.unwrap_or_default();
+    let refused = stderr.matches("use of a disallowed method `domain::authz::Principal::new`").count();
+    assert!(refused == 3, "clippy doit refuser les 3 appels, vu {refused} :\n{stderr}");
+    Ok(())
+}
+
+/// P1-T1 : la capacité système de réception se crée seulement dans le job de réception (exception de crate relue
+/// quand ce job arrivera, P1-T2). Même barrière que `Principal::new` : alias d'import, de type, référence de fonction.
+const INGEST_PROBE: &str = "use domain::authz::CanIngest as Reception;
+type Alias = domain::authz::CanIngest;
+pub fn by_import() -> Reception { Reception::for_reception_job() }
+pub fn by_type() -> Alias { Alias::for_reception_job() }
+pub fn by_reference() -> Alias { let mk = Alias::for_reception_job; mk() }
+";
+
+#[test]
+fn ac_p1_t1_ingest_capability_refused_by_clippy() -> TestResult {
+    let stderr = clippy_probe("ingest-probe", INGEST_PROBE)?.unwrap_or_default();
+    let refused = stderr.matches("use of a disallowed method `domain::authz::CanIngest::for_reception_job`").count();
+    assert!(refused == 3, "clippy doit refuser les 3 appels, vu {refused} :\n{stderr}");
+    Ok(())
+}
+
+/// P1-T1 : garde textuelle, comme pour `Principal` : hors des tests, seul `authz` mentionne le constructeur.
+#[test]
+fn ac_p1_t1_ingest_capability_only_in_authz() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_reception_job", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        let allowed = relative.ends_with("crates/domain/src/authz.rs");
+        if !is_test_code(relative) && !allowed && fs::read_to_string(file)?.contains(&needle) {
+            offenders.push(relative.display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "`CanIngest` créée hors du job de réception :\n{}", offenders.join("\n"));
+    Ok(())
+}

@@ -1,0 +1,40 @@
+[package]
+name = "web"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+askama = "0.16.1"
+authn = { path = "../authn", version = "0.0.0" }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "matched-path", "json"] }
+data-encoding = "2.11.1"
+domain = { path = "../domain", version = "0.0.0" }
+fluent-bundle = "0.16.0"
+getrandom = "0.4.3"
+hmac = "0.13.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+store = { path = "../store", version = "0.0.0" }
+thiserror = "2.0.21"
+tower-http = { version = "0.7.1", features = ["limit", "trace"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+unic-langid = "0.9.6"
+url = "2.5.9"
+uuid = { version = "1.29.3", default-features = false }
+# Passkeys (ADR 0008). Sans la fonction par défaut `attestation` : une passkey n'a pas d'attestation à vérifier.
+webauthn-rs = { version = "0.6.2", default-features = false }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+
+[dev-dependencies]
+# Tests des routes d'invitation sur une base jetable (`#[sqlx::test]`, migrations de `store`).
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+serde_json = "1.0.154"
+testkit = { path = "../testkit", version = "0.0.0" }
+insta = { version = "1.49.0", default-features = false }
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tower = { version = "0.5.3", features = ["util"] }

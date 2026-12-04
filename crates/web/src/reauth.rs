@@ -1,0 +1,183 @@
+//! Ré-authentification par passkey (P0-T8b4c, SPEC F-AUTH-3) : une session complète signe un défi qui lui est propre
+//! (rangé sous l'empreinte de son jeton, repris par elle seule) ; `reauth_at` est alors noté en base, valable
+//! `limits::REAUTH_VALIDITY` et consommé par l'action sensible qui suit (`sessions::consume_reauth`).
+//! Relecture de sécurité de P0 (H1) : la session est remplacée (nouveau cookie) et un jeton à usage unique, lié à
+//! l'action visée, n'est remis qu'à la page qui a fait la cérémonie ; l'action l'envoie dans `X-Waqf-Reauth`.
+
+use std::net::SocketAddr;
+
+use axum::Json;
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::{Extension, State};
+use axum::http::header::SET_COOKIE;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use data_encoding::BASE64URL_NOPAD;
+use domain::AgentId;
+use domain::ports::SecretRng;
+use serde::Deserialize;
+use serde_json::json;
+use store::sessions::{self, Reauth, ReauthPurpose, ReauthTokenHash, SessionError};
+use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PublicKeyCredential, WebauthnError};
+
+use crate::client_ip::{client_ip, ip_hash};
+use crate::csrf;
+use crate::login::{failure, refused, translated};
+use crate::os_rng::OsSecretRng;
+use crate::session::{new_session_token, session_cookie, signed_in};
+use crate::{AppState, no_store};
+
+/// En-tête qui porte le jeton de ré-authentification dans la requête sensible.
+const TOKEN_HEADER: &str = "x-waqf-reauth";
+
+/// Cérémonie en cours d'une session : agent, action visée, ses passkeys et l'état de webauthn-rs.
+pub(crate) struct ReauthState {
+    agent: AgentId,
+    purpose: ReauthPurpose,
+    passkeys: Vec<Passkey>,
+    auth: PasskeyAuthentication,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Purpose {
+    AddPasskey,
+    RenewCodes,
+    RemovePasskey,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OptionsRequest {
+    purpose: Purpose,
+}
+
+/// Empreinte du jeton présenté par la requête pour `purpose`, s'il a la bonne forme.
+pub(crate) fn presented(headers: &HeaderMap, purpose: ReauthPurpose) -> Option<ReauthTokenHash> {
+    let value = headers.get(TOKEN_HEADER)?.as_bytes();
+    let token: [u8; 32] = BASE64URL_NOPAD.decode(value).ok()?.try_into().ok()?;
+    Some(ReauthTokenHash::of(&token, purpose))
+}
+
+pub(crate) async fn options(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<OptionsRequest>,
+) -> Response {
+    let purpose = match req.purpose {
+        Purpose::AddPasskey => ReauthPurpose::AddPasskey,
+        Purpose::RenewCodes => ReauthPurpose::RenewCodes,
+        Purpose::RemovePasskey => ReauthPurpose::RemovePasskey,
+    };
+    let found = async {
+        let Some((hash, principal)) = signed_in(&state, &headers).await? else { return Ok(None) };
+        let registrant = store::passkeys::registrant(&mut *state.pool.acquire().await?, principal.agent()).await?;
+        Ok::<_, SessionError>(registrant.map(|who| (hash, principal.agent(), who.passkeys)))
+    };
+    let (hash, agent, stored) = match found.await {
+        Ok(Some(found)) => found,
+        Ok(None) => return refused(&state, &headers),
+        Err(error) => return failure(&error),
+    };
+    let passkeys: Vec<Passkey> = stored.iter().filter_map(|json| serde_json::from_str(json).ok()).collect();
+    let Ok((challenge, auth)) = state.webauthn.start_passkey_authentication(&passkeys) else {
+        tracing::error!("webauthn : options de ré-authentification impossibles");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if !state.reauth.put(*hash.as_bytes(), ReauthState { agent, purpose, passkeys, auth }, state.clock.now()) {
+        tracing::warn!("trop de ré-authentifications en cours : demande refusée");
+        return translated(&state, &headers, StatusCode::SERVICE_UNAVAILABLE, "login-busy");
+    }
+    no_store(Json(challenge).into_response())
+}
+
+/// Recul du compteur de signatures : même audit qu'à la connexion, avec l'empreinte de l'IP du client.
+async fn audit_regression(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    agent: AgentId,
+) {
+    let peer = peer.map(|Extension(ConnectInfo(addr))| addr);
+    let ip =
+        client_ip(&state.settings.client_ip, headers, peer).and_then(|ip| ip_hash(&state.settings.ip_hash_key, ip));
+    let Some(ip) = ip else {
+        tracing::error!("recul du compteur : IP du client indisponible, audit impossible");
+        return;
+    };
+    let audited = async { sessions::counter_regression(&mut *state.pool.acquire().await?, agent, ip).await };
+    if let Err(error) = audited.await {
+        tracing::error!(%error, "recul du compteur : audit impossible");
+    }
+}
+
+pub(crate) async fn finish(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(credential): Json<PublicKeyCredential>,
+) -> Response {
+    let now = state.clock.now();
+    let (hash, principal) = match signed_in(&state, &headers).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return refused(&state, &headers),
+        Err(error) => return failure(&error),
+    };
+    // Défi de cette session seulement, retiré dès la première réponse (une seule tentative).
+    let Some(ReauthState { agent, purpose, mut passkeys, auth }) = state.reauth.take(hash.as_bytes(), now) else {
+        return refused(&state, &headers);
+    };
+    let result = match state.webauthn.finish_passkey_authentication(&credential, &auth) {
+        Ok(result) => result,
+        Err(WebauthnError::CredentialPossibleCompromise) => {
+            tracing::warn!("compteur de signatures en recul (passkey peut-être copiée) : ré-authentification refusée");
+            audit_regression(&state, &headers, peer, agent).await;
+            return refused(&state, &headers);
+        }
+        Err(_) => {
+            tracing::warn!("webauthn : ré-authentification refusée");
+            return refused(&state, &headers);
+        }
+    };
+    let Some(passkey) = passkeys.iter_mut().find(|p| p.cred_id() == result.cred_id()) else {
+        return refused(&state, &headers);
+    };
+    let changed = passkey.update_credential(&result) == Some(true);
+    let passkey_json = if changed { serde_json::to_string(passkey).ok() } else { None };
+    if agent != principal.agent() {
+        return refused(&state, &headers);
+    }
+    let mut token = [0; 32];
+    let (Ok((cookie, new_session)), Ok(())) = (new_session_token(), OsSecretRng.fill_secret(&mut token)) else {
+        tracing::error!("aléa secret indisponible : ré-authentification refusée");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let token_hash = ReauthTokenHash::of(&token, purpose);
+    let reauth = Reauth {
+        session: &hash,
+        new_session: &new_session,
+        token: &token_hash,
+        agent,
+        credential_id: passkey.cred_id(),
+        passkey_json: passkey_json.as_deref(),
+    };
+    let saved = async {
+        let mut tx = state.pool.begin().await?;
+        let done = sessions::reauthenticate(&mut tx, reauth, now).await?;
+        tx.commit().await?;
+        Ok::<_, SessionError>(done)
+    };
+    let csrf_token = csrf::token_for(&state.settings.csrf_key, &headers, &new_session);
+    match (saved.await, csrf_token) {
+        // Nouveau cookie de session, et jeton CSRF lié à cette nouvelle session pour la suite de la page.
+        (Ok(true), Some(csrf_token)) => no_store(
+            (
+                [(SET_COOKIE, session_cookie(&cookie))],
+                Json(json!({ "reauth_token": BASE64URL_NOPAD.encode(&token), "csrf_token": csrf_token })),
+            )
+                .into_response(),
+        ),
+        (Ok(true), None) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        (Ok(false), _) => refused(&state, &headers),
+        (Err(error), _) => failure(&error),
+    }
+}

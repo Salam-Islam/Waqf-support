@@ -1,0 +1,35 @@
+01-simple-fr.eml : id=a1@example.net de=nadia@example.net à=support@example.org sujet="Horaires du vendredi" réf=0 texte=56 html=0 pj=0 inconnu suspect=false
+02-windows-1256.eml : id=a2@example.net de=nadia@example.net à=support@example.org sujet="سؤال عن الأوقات" réf=0 texte=47 html=0 pj=0 inconnu suspect=false
+03-iso-8859-6.eml : id=a3@example.net de=nadia@example.net à=support@example.org sujet="مرحبا" réf=0 texte=12 html=0 pj=0 inconnu suspect=false
+04-multipart-alt.eml : id=a4@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=12 html=25 pj=0 inconnu suspect=false
+05-attachment-2231.eml : id=a5@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=15 html=0 pj=1 inconnu suspect=false
+06-no-message-id.eml : id=- de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=19 html=0 pj=0 inconnu suspect=false
+07-auto-reply.eml : id=a7@example.net de=nadia@example.net à=support@example.org sujet="Absence du bureau" réf=0 texte=17 html=0 pj=0 inconnu suspect=false auto-submitted=auto-replied x-autoreply=yes precedence=auto_reply
+08-reply-references.eml : id=a8@example.net de=nadia@example.net à=support@example.org sujet="Re: Horaires du vendredi" réf=3 texte=21 html=0 pj=0 inconnu suspect=false
+09-unparsable-from.eml : id=a9@example.net de="ali smith"@example.net à=support@example.org sujet="Question" réf=0 texte=32 html=0 pj=0 inconnu suspect=false
+10-auth-forged.eml : id=a10@example.net de=support@example.org à=support@example.org sujet="Mise à jour urgente" réf=0 texte=14 html=0 pj=0 dmarc=fail suspect=true
+11-html-only.eml : id=a11@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=0 html=52 pj=0 inconnu suspect=false
+12-latin1.eml : id=a12@example.net de=nadia@example.net à=support@example.org sujet="Problème d'écran" réf=0 texte=29 html=0 pj=0 inconnu suspect=false
+13-auto-reply-en.eml : id=a13@example.net de=nadia@example.net à=support@example.org sujet="Automatic reply: Question" réf=0 texte=38 html=0 pj=0 inconnu suspect=false auto-submitted=auto-replied
+14-auto-reply-ar.eml : id=a14@example.net de=nadia@example.net à=support@example.org sujet="رد تلقائي: سؤال" réf=0 texte=33 html=0 pj=0 inconnu suspect=false x-autorespond=yes
+15-auto-reply-subject-only.eml : id=a15@example.net de=nadia@example.net à=support@example.org sujet="Automatische Antwort: Frage" réf=0 texte=38 html=0 pj=0 inconnu suspect=false
+16-dsn-failure.eml : id=a16@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undelivered Mail Returned to Sender" réf=0 texte=58 html=0 pj=2 inconnu suspect=false auto-submitted=auto-replied
+17-dsn-delay.eml : id=a17@mx.example.net de=MAILER-DAEMON@mx.example.net à=support@example.org sujet="Delayed Mail (still being retried)" réf=0 texte=20 html=0 pj=2 inconnu suspect=false auto-submitted=auto-generated
+18-mailing-list.eml : id=a18@lists.example.net de=annonces@lists.example.net à=support@example.org sujet="[Annonces] Lettre de décembre" réf=0 texte=25 html=0 pj=0 inconnu suspect=false list-id=Annonces <annonces.lists.example.net> precedence=list
+19-spam-flagged.eml : id=a19@example.net de=promo@example.net à=support@example.org sujet="Vous avez gagné" réf=0 texte=23 html=0 pj=0 inconnu suspect=false x-spam-flag=YES x-spam-status=Yes, score=9.1 required=5.0
+20-html-only-ar.eml : id=a20@example.net de=nadia@example.net à=support@example.org sujet="الشاشة لا تعمل" réf=0 texte=0 html=77 pj=0 inconnu suspect=false
+21-attachments-multiple.eml : id=a21@example.net de=nadia@example.net à=support@example.org sujet="Captures" réf=0 texte=20 html=0 pj=2 inconnu suspect=false
+22-arabic-utf8-base64.eml : id=a22@example.net de=nadia@example.net à=support@example.org sujet="سؤال عن التطبيق" réf=0 texte=38 html=0 pj=0 inconnu suspect=false
+23-windows-1252.eml : id=a23@example.net de=nadia@example.net à=support@example.org sujet="Don de 20 € – reçu ?" réf=0 texte=45 html=0 pj=0 inconnu suspect=false
+24-iso-8859-15.eml : id=a24@example.net de=nadia@example.net à=support@example.org sujet="Abonnement" réf=0 texte=31 html=0 pj=0 inconnu suspect=false
+25-duplicate-message-id.eml : id=a1@example.net de=nadia@example.net à=support@example.org sujet="Horaires du vendredi" réf=0 texte=49 html=0 pj=0 inconnu suspect=false
+26-empty-message-id.eml : id=- de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=19 html=0 pj=0 inconnu suspect=false
+27-from-without-domain.eml : id=a27@example.net de=inconnu à=support@example.org sujet="Question" réf=0 texte=26 html=0 pj=0 inconnu suspect=false
+28-dmarc-pass-other-domain.eml : id=a28@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=46 html=0 pj=0 dmarc=pass suspect=false
+29-dmarc-pass-protected.eml : id=a29@example.org de=equipe@example.org à=support@example.org sujet="Note interne" réf=0 texte=24 html=0 pj=0 dmarc=pass suspect=false
+30-multiple-from.eml : id=a30@example.net de=nadia@example.net à=support@example.org sujet="Question" réf=0 texte=19 html=0 pj=0 dmarc=pass suspect=true
+31-read-receipt.eml : id=a31@example.net de=nadia@example.net à=support@example.org sujet="Lu : Question" réf=0 texte=23 html=0 pj=1 inconnu suspect=false
+32-bounce-nonstandard.eml : id=a32@mx.example.net de=MAILER-DAEMON@mx.example.net à=support@example.org sujet="Mail delivery failed: returning message to sender" réf=0 texte=149 html=0 pj=0 inconnu suspect=false
+33-loop-header.eml : id=a33@example.net de=nadia@example.net à=support@example.org sujet="Re: [WS-7] Question" réf=0 texte=40 html=0 pj=0 inconnu suspect=false x-waqf-loop=3f9a1c
+34-display-name-impersonation.eml : id=a34@example.com de=support-team@example.com à=support@example.org sujet="Votre compte" réf=0 texte=40 html=0 pj=0 dmarc=pass suspect=true
+35-dsn-multiple.eml : id=a35@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undelivered Mail Returned to Sender" réf=0 texte=23 html=0 pj=2 inconnu suspect=false auto-submitted=auto-replied

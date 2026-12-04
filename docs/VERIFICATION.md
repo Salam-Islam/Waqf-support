@@ -1,0 +1,57 @@
+# VERIFICATION — rendre le cœur du système « mathématiquement juste »
+
+## 0. Ce que « prouvé » veut dire ici (honnêtement)
+- Une **preuve** garantit qu'une **propriété écrite** est vraie **pour toutes les entrées** dans un domaine donné. Pour Kani, ce domaine est borné : par exemple, toutes les suites de 6 commandes.
+- Elle ne garantit pas que la propriété est la bonne. C'est pourquoi les propriétés ci-dessous sont **écrites en français, relues par un humain**, puis traduites en code.
+- On prouve le **cœur pur** (`domain`), là où se trouvent les règles qui ne doivent jamais casser. Les I/O (réseau, base, SMTP) sont couvertes par la simulation, les tests d'intégration et le corpus.
+
+## 1. Les cinq niveaux
+
+| Niveau | Technique | Ce que ça garantit | Coût |
+|---|---|---|---|
+| 1 | **Types** : enums, newtypes, capacités | Des familles entières d'erreurs ne compilent pas (note envoyée, réponse sans autorisation, statut incohérent) | Nul à l'exécution |
+| 2 | **Propriétés** (`proptest`) et **tests basés sur un modèle** (`proptest-state-machine`) | Les invariants tiennent sur des milliers de suites aléatoires, réduites automatiquement en cas d'échec | Faible |
+| 3 | **Preuves bornées** (Kani, model checker d'AWS) | Les invariants tiennent pour **toutes** les entrées jusqu'à une borne ; absence de panique, de débordement et de `unwrap` qui échoue | Moyen (CI) |
+| 4 | **Simulation déterministe** (crate `sim`) | Le système complet (domaine + adaptateurs simulés) respecte les invariants sous concurrence, pannes, doublons et désordre, de façon rejouable par graine | Moyen (CI + nuit) |
+| 5 | **Spécification formelle** du protocole de concurrence (TLA+ ou Quint), vérifiée par model checking | Le **protocole** (verrou optimiste + soft-lock + outbox + relances) est sûr, indépendamment du code | Facultatif, ponctuel |
+
+## 2. Propriétés prouvées par Kani (`crates/domain/src/proofs.rs`, `#[cfg(kani)]`)
+
+Écrire le code de `domain` pour qu'il soit **vérifiable** : fonctions pures, pas de `HashMap` dans les chemins prouvés (utiliser `Vec` ou `BTreeMap` bornés), types de petite taille, pas d'I/O.
+
+| ID | Propriété (en français) | Harnais |
+|---|---|---|
+| K1 | Pour tout statut et tout événement, `transition()` ne panique jamais et renvoie soit un statut autorisé par la table, soit `InvalidTransition` | `kani_transition_total_and_sound` : statut et événement `kani::any()` |
+| K2 | Pour toute suite d'au plus 6 commandes sur une conversation, aucune `InternalNote` ne produit d'`OutboundEmail` | `kani_note_never_emailed` (déroulement borné) |
+| K3 | Pour toute suite de commandes, `version` augmente d'exactement 1 par commande acceptée et ne bouge pas sur un refus. Preuve par récurrence sur **une** étape depuis une conversation ouverte quelconque, découpée par famille de commandes (statut ; ouverture, note, assignation ; tags, seul harnais avec des tags symboliques). La boucle d'`apply` est bornée par `limits::MAX_EVENTS_PER_COMMAND` (P0-T3) | `kani_version_monotonic_status`, `kani_version_monotonic_note_assign`, `kani_version_monotonic_tag` |
+| K4 | Deux `SendPublicReply` avec la même `expected_version` : au plus un est accepté | `kani_single_reply_per_version` |
+| K5 | Une conversation `sensible` ne peut atteindre `Resolved` sans checklist complète et deux agents distincts ; `AutoResolve` est toujours refusé pour elle | `kani_sensitive_four_eyes` |
+| K6 | `ReplyToken::parse(format(id, key))` renvoie `id` ; pour toute chaîne de longueur ≤ 64 différente d'un jeton valide, `parse` renvoie `None` sans paniquer | `kani_reply_token` (le HMAC est abstrait par une fonction déterministe, prouvée séparément par tests) |
+| K7 | `resolve_thread()` respecte l'ordre de priorité (jeton signé > en-têtes > sujet > nouveau) pour toutes les combinaisons de présence et de validité | `kani_thread_priority` |
+| K8 | Le calcul des échéances SLA ne déborde jamais et l'échéance est ≥ à l'instant de départ | `kani_sla_no_overflow` |
+| K9 | Les fonctions de limites (`domain::limits`) rejettent toute taille au-delà de la borne et acceptent toute taille en deçà | `kani_limits` |
+| K10 | Validation de l'arbre du bot : pour tout arbre d'au plus 8 nœuds, `Tree::parse` accepte ⇒ pas de cycle et toute feuille atteint une issue humaine | `kani_bot_tree_valid` |
+
+CI : job séparé **dès P0-T1**, `cargo kani --tests` sur les crates modifiées par la PR (en pratique `-p domain`), avec cache et un délai maximal de 20 min. **Un échec bloque la fusion.**
+Une preuve qui ne termine pas dans le délai est **reportée et signalée** (modèle réduit à écrire), jamais vidée de son contenu pour passer.
+
+## 3. Tests basés sur un modèle
+- Un **modèle de référence** très simple de la conversation (quelques lignes, écrit indépendamment, lisible par un humain) est comparé à l'implémentation réelle sur des suites aléatoires de commandes (`proptest-state-machine`).
+- Même chose pour l'outbox : un modèle « ensemble des clés envoyées » comparé au worker réel avec pannes injectées.
+
+## 4. Simulation déterministe (crate `sim`)
+- **Tout est simulé dans un seul thread** : horloge (`FakeClock`), aléa (`SeededRng`), boîte mail (`MemorySource` avec doublons, désordre, retards), SMTP (`MemorySender` avec échecs 4xx/5xx/inconnus), stockage, antivirus, LLM (`ScriptedLlm`).
+  La base est un `MemoryRepo` **conforme**, vérifié par la même batterie de tests de contrat que `PgRepo` (ARCHITECTURE §3) ; chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL (une base par graine).
+- Un **ordonnanceur** choisit à chaque pas, selon la graine : un email arrive, un agent ouvre, écrit, envoie, annule, assigne ou résout, un job tourne, le temps avance, une panne survient.
+- Après **chaque pas**, on vérifie les invariants de DATA_MODEL.md déjà implémentés (ajoutés au fil des tâches : INV-7 en P2-T8b, INV-10 en P5-T1) et ceux de l'outbox (pas d'email envoyé deux fois avec la même clé, pas d'email perdu sans état `dead` et alerte).
+- `just sim SEED=12345` rejoue exactement un scénario. Toute graine qui a trouvé un bug est ajoutée à `sim/regressions.txt` et rejouée en CI à vie.
+
+## 5. Spécification TLA+ ou Quint (facultatif, recommandé avant la bascule)
+- Fichier `spec/Concurrency.qnt` (Quint, syntaxe proche du code, vérifiable avec Apalache ou TLC) modélisant : N agents, M emails entrants, le verrou optimiste `version`, le soft-lock, l'outbox avec relances et résultats inconnus.
+- Propriétés : *Safety* « jamais deux réponses publiques pour la même version » ; « tout message reçu est soit stocké, soit rejeté avec événement » ; *Liveness* (sous équité) « tout élément de l'outbox finit `sent`, `cancelled` ou `dead` ».
+- Ce modèle sert aussi de **documentation exécutable** du protocole.
+
+## 6. Ce qui est volontairement hors du champ des preuves
+- Le parsing MIME (bibliothèque externe) : couvert par fuzzing + corpus.
+- L'interface web : couverte par E2E + accessibilité.
+- La qualité des réponses de l'IA : couverte par l'évaluation (AI.md §7). En revanche, les **vérifications** de l'IA (`ai::verify`) sont des fonctions pures, testées par propriétés et par mutation.

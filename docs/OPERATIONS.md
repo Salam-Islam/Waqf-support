@@ -1,0 +1,167 @@
+# OPERATIONS — déployer, sauvegarder, surveiller, réparer
+
+## 1. Environnements
+
+| Environnement | Machine | Données | Email |
+|---|---|---|---|
+| dev | VPS de développement ou VM locale | Synthétiques | Dovecot (IMAP de test) + Mailpit |
+| staging | VPS (peut être le même que dev au début) | Synthétiques + boîte de test du propriétaire | Boîte de test |
+| production | VPS dédié (ex. OVHcloud VPS-2 : 4 vCores, 8 Go, 75 Go NVMe) | Réelles | Boîte support de l'association |
+
+## 2. Déploiement (Docker Compose)
+
+`deploy/compose.yaml` (production) contient :
+- `caddy` : TLS automatique, en-têtes de sécurité (SECURITY §5), limites de débit, compression, logs sans IP en clair.
+- `app` : image signée, référencée **par digest**, utilisateur non-root, `read_only`, `cap_drop: [ALL]`, mémoire limitée à 1 Go.
+- `postgres` : `postgres:18` épinglé par digest, volume dédié, `shared_buffers=1GB`, `wal_level=replica`, archivage WAL via pgBackRest.
+- `clamd` : mémoire limitée à 2 Go, mises à jour des signatures par `freshclam`.
+- `pgbackrest` (tâche planifiée) et `restic` (copie hors fournisseur).
+
+Procédure (automatisée par la CI, approuvée à la main pour la production) :
+```
+1. CI, job `publish` sur main : tests → build en archive locale → Trivy et SBOM (sans identifiant) → push GHCR privé (étiquette = SHA) → signature cosign par digest
+   Après le premier push : vérifier dans les réglages du paquet GHCR qu'il est bien privé.
+2. Sur le serveur (via WireGuard/Tailscale + SSH, utilisateur deploy) : `deploy/staging/deploy.sh sha256:<digest>` (P0-T9b3), qui enchaîne
+   cosign verify ghcr.io/salam-islam/waqf-support@sha256:<digest> \
+     --certificate-identity https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com   (refus si la signature est invalide)
+   cosign verify-attestation --type cyclonedx …                           (même identité ; refus sans SBOM signé)
+   docker compose pull app
+   docker compose run --rm migrate       # en `migrator` ; migrations « expand » uniquement, compatibles avec l'ancienne version
+   docker compose up --detach --wait app caddy
+   tests de fumée (30 essais) : /readyz lu dans le conteneur Caddy sur le réseau interne (jamais public : Caddy répond 404),
+   puis /healthz par le Caddy local en TLS ; digest noté ensuite dans $WAQF_STATE/current-digest
+   Une étiquette (`latest`, `:<sha>`) est refusée : seul un digest sha256 est accepté.
+3. En cas d'échec des tests de fumée : retour automatique au digest noté ; le script sort en erreur dans tous les cas.
+```
+Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
+
+Base (P0-T9b) :
+- Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
+- Premier déploiement seulement : `app migrate --bootstrap <superutilisateur>` (mot de passe dans le secret `superuser_password`) joue les migrations
+  qui créent des rôles (0001, 0003) et donne la table de suivi à `migrator`. Ensuite, toujours `app migrate` (secret `migrator_password`).
+- L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
+- Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
+
+Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
+- Variables : `WAQF_APP_DIGEST` (digest `sha256:…` de l'image signée), `WAQF_DOMAIN`, `WAQF_SECRETS` (dossier des fichiers `csrf_key`,
+  `db_password`, `ip_hash_key`, `migrator_password`, `superuser_password`, en `root:waqf-secrets` 0440 ; le groupe `waqf-secrets`, au GID fixe 10999,
+  est ajouté par `compose.yaml` aux seuls conteneurs qui lisent un secret), `WAQF_CONFIG` (facultatif).
+  Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
+  désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée : après rotation ou
+  correction d'un secret, redémarrer app. Une boîte ajoutée ou activée est relevée elle aussi au redémarrage d'app.
+  Mise en service d'une boîte : régler `authserv_id` (l'identifiant en tête de l'`Authentication-Results` écrit par le fournisseur), puis envoyer un email
+  qui contient un `Authentication-Results` forgé portant cet identifiant et `dmarc=pass` : le fournisseur doit le supprimer, ou le laisser sous le sien.
+  Sinon, ne pas régler `authserv_id` (tout reste « inconnu »). Noter le résultat ici, avec la date (P1-T3, décision D3).
+- Premier déploiement : `docker compose up -d --wait postgres`, puis `docker compose run --rm bootstrap`, puis `docker compose run --rm migrate`
+  et `docker compose up -d`. Livraisons suivantes : `run --rm migrate` puis `up -d` (automatisé par `deploy.sh`, P0-T9b3).
+- Le script d'initialisation de PostgreSQL ne tourne qu'à la création du volume `pgdata` : changer un mot de passe ensuite se fait par `ALTER ROLE`.
+- Rotation de la clé CSRF (semestrielle, ou tout de suite en cas de fuite), sans casser les formulaires déjà ouverts :
+  copier `csrf_key` dans un nouveau fichier `csrf_key_previous` (le serveur refuse de démarrer si les deux sont égales), écrire une nouvelle `csrf_key` (`openssl rand -hex 32`), déclarer le secret
+  `csrf_key_previous` pour le service `app` dans `compose.yaml`, puis `docker compose up -d`. Après 24 h (au-delà des 12 h d'inactivité d'une
+  session), retirer le secret et le fichier et relancer : l'ancienne clé ne vaut plus rien. Noter ce retrait (date et heure) dans le calendrier de l'équipe au moment de la rotation : une clé ancienne oubliée reste valable. En cas de fuite, sauter l'étape `csrf_key_previous`.
+
+Mise en place du serveur (une fois) :
+- cosign 3.1.5, la version de la CI, installé depuis la release GitHub et vérifié par sa somme de contrôle.
+- `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
+- Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
+  `curl -sI https://ghcr.io/v2/salam-islam/waqf-support/manifests/<digest>` doit répondre 401.
+- Dossiers `WAQF_STATE` (digest en service, à l'utilisateur deploy) et `WAQF_SECRETS` (fichiers générés par
+  `openssl rand -hex 32`, sans espace final). Dossier `root:waqf-secrets` en 0750, fichiers en 0440 ; le groupe est créé avec un GID fixe
+  (`groupadd --gid 10999 waqf-secrets`, refusé si ce GID est déjà pris) plutôt que de dépendre du GID 999, dont le nom sur l'hôte
+  dépend de l'ordre d'installation des paquets (relecture de sécurité de P0, B7).
+- L'utilisateur `deploy` est membre du groupe `docker`, ce qui **équivaut à root** sur le serveur (il peut monter `/` dans un conteneur).
+  Sa clé SSH est dédiée et protégée comme celle de root (B7).
+- **Interdit sur un serveur** : `deploy/dev/compose.yaml` (authentification sans mot de passe, port publié). Seul `deploy/staging/` y sert.
+
+Fournisseurs retenus par le propriétaire (3 déc. 2026) : serveur **VPS 2 d'OVHcloud**, domaine chez **Infomaniak**. Aucune de ces étapes n'est faite par Claude :
+accès, mots de passe et clés restent entre les mains du propriétaire (ARCHITECTE §1). Liste de contrôle, dans l'ordre :
+1. OVHcloud : datacenter dans l'Union européenne (Gravelines, Roubaix ou Strasbourg), image Debian 13, connexion par clé SSH seulement.
+   Toute option payante (sauvegarde automatique, IP supplémentaire) se décide à part.
+2. Système : `PasswordAuthentication no` et `PermitRootLogin no` dans sshd, utilisateur `deploy` sans sudo (membre du groupe `docker`),
+   un compte d'administration distinct, `unattended-upgrades` pour les correctifs de sécurité, Docker Engine et le plugin compose depuis le dépôt Debian ou Docker.
+3. Pare-feu (nftables ou ufw), tout refusé en entrée sauf 80/tcp et 443/tcp (Caddy ; 80 sert au défi ACME et à la redirection) et le port UDP de WireGuard.
+   SSH n'écoute que sur l'interface WireGuard (§2, étape 2). Le pare-feu réseau d'OVHcloud peut doubler cette règle.
+4. Infomaniak, zone DNS du domaine : enregistrement `A` du sous-domaine de staging vers le VPS, et `AAAA` seulement après la vérification IPv6
+   ci-dessous ; enregistrement
+   `CAA 0 issue "letsencrypt.org"` (seule autorité admise à émettre un certificat) ; DNSSEC activé. Pas de proxy ni de CDN devant Caddy.
+5. `WAQF_DOMAIN` et `public_origin` (config.toml) prennent ce sous-domaine ; puis premier déploiement comme ci-dessus.
+6. Vérification IPv6 (relecture de sécurité de P0, M2), avant de publier l'`AAAA` : le réseau `edge` a IPv6 (`enable_ipv6`, ip6tables actif
+   dans le démon Docker, réglage par défaut). Depuis un navigateur extérieur, une connexion réussie en IPv6 puis une
+   en IPv4 : dans l'audit, les deux lignes `agent.login` doivent porter des empreintes d'IP différentes, et aucune celle de la passerelle
+   Docker. Sinon, pas d'`AAAA`.
+
+Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, il faut donc la supprimer avant d'en créer une autre.
+1. `docker compose exec postgres psql -h /run/waqf-pg -U migrator -d waqf` (mot de passe : secret `migrator_password`), puis
+   `DELETE FROM agent_invitations WHERE created_by IS NULL AND used_at IS NULL;`
+2. `docker compose run --rm app bootstrap-admin --email <adresse> /etc/waqf/config.toml` : nouveau lien, affiché une seule fois
+   (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).
+
+## 3. Sauvegardes et restauration
+- **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
+- **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
+- Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
+- **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
+  « autres » (sinon démarrage refusé). Il contient des données personnelles : copie restic quotidienne, et **rétention de 90 jours** (SECURITY §6). La purge
+  (P2-T8b) et l'effacement RGPD suppriment le blob et gardent la ligne du registre `inbound_emails` (statut `purged`), pour qu'une relecture de la boîte ne
+  ressuscite jamais un email effacé. Côté boîte IMAP, les emails relevés y restent pour l'instant : leur rétention est la tâche P2-T16.
+- **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
+  (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
+- **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
+  reste classé en spam. Un agent le restaure depuis la vue spam (P1-T8).
+- **Exercice mensuel obligatoire** : restauration complète sur une VM jetable, vérification automatique (nombre de conversations, dernier message reçu, intégrité de la chaîne d'audit). Le résultat est consigné.
+- Objectifs : RPO 15 min, RTO 4 h.
+
+## 4. Surveillance
+- **Uptime Kuma** sur une autre machine (ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
+  email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.
+- **GlitchTip** (compatible Sentry, auto-hébergeable) ou équivalent : erreurs applicatives, sans contenu de message.
+- **Prometheus + Grafana** (facultatif au début) : outbox, IMAP, latence, coût IA, disque.
+- Alertes de SECURITY §11 + espace disque > 80 % + certificat qui expire dans moins de 14 jours.
+- Limitation des tentatives de connexion (P0-T8b2) : compteurs en mémoire, donc **une seule instance de l'application** en P0
+  (deux instances doubleraient les tentatives permises). Au-delà de 4 096 IP suivies en 15 min, toute nouvelle IP est refusée
+  (journal `table de limitation pleine`, sans IP) : un attaquant aux nombreuses adresses peut ainsi gêner la connexion,
+  jamais vider les compteurs. Si cette alerte se répète, bloquer les plages en cause chez l'hébergeur.
+  Codes de récupération (P0-T8b3b2) : en plus, 5 essais par heure et par adresse (empreinte HMAC, table de 4 096 adresses,
+  même règle de refus quand elle est pleine). Un agent bloqué après 5 essais attend une heure, ou un admin l'aide.
+
+## 5. Mises à jour régulières (sans souci)
+- **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 7 jours de quarantaine) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.
+- **Mensuelle** : images de base, Postgres mineur, Caddy, ClamAV. Restauration de test.
+- **Annuelle** : Postgres majeur (`pg_upgrade` testé d'abord sur une copie restaurée, puis `REINDEX` des index sur `lower()`, `casefold()` ou `citext` : ADR 0013), revue des ADR, rotation DKIM.
+- Toujours : un changement = une PR = un déploiement réversible.
+
+## 6. Runbooks (procédures d'urgence)
+
+**R1 — Compte agent compromis** : un admin désactive le compte (toutes les sessions tombent), révoque les passkeys et lit l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés). Annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
+
+L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Sinon, en base, en superutilisateur, dans une transaction (`<adresse>` est celle de l'agent ; les sessions tombent avec la désactivation) :
+
+```sql
+BEGIN;
+UPDATE agents SET disabled_at = now() WHERE email = '<adresse>' AND disabled_at IS NULL;
+SELECT encode(credential_id, 'base64'), label, created_at, last_used_at FROM agent_passkeys
+  WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
+DELETE FROM agent_passkeys WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
+COMMIT;
+```
+
+Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de l'agent par un autre canal.
+
+**R2 — Le domaine sert à envoyer du spam** : désactiver l'envoi (`imap.*.send_enabled=false`), vider l'outbox suspecte, révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
+
+**R3 — Article ou bulletin falsifié** : dépublier (version précédente), identifier l'auteur dans l'audit, appliquer R1 si besoin, puis vérifier les réponses IA données entre-temps (`ai_runs.source_ids`).
+
+**R4 — L'IA dérape** (réponses fausses, coût anormal) : coupe-circuit `ai.answer.enabled=false` (effet immédiat), analyser `ai_runs`, ajouter les cas au jeu doré, ne réactiver qu'après une évaluation verte.
+
+**R5 — Perte du serveur** : nouveau VPS, Docker, restauration pgBackRest au dernier point, restauration des blobs, mise à jour du DNS (TTL de 300 s), vérification. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
+
+**R6 — Clé DKIM ou HMAC compromise** : générer une nouvelle clé, publier le DNS (DKIM : nouveau sélecteur), **révoquer immédiatement** l'ancienne clé HMAC (pas de période de vérification seule : les réponses signées avec elle tombent en `sender_mismatch` ou en nouvelle conversation). La rotation normale, elle, garde l'ancienne clé en vérification seule pendant 6 mois (SECURITY §8).
+
+**R7 — Fuite de données personnelles** : contenir (couper l'accès), évaluer l'ampleur sous 24 h, décider de la notification à la CNIL sous 72 h, informer les personnes si le risque est élevé, post-mortem.
+
+## 7. Mode dégradé
+- LLM indisponible ⇒ l'IA se masque, tout le reste fonctionne.
+- clamd indisponible ⇒ pièces jointes en `pending`, non téléchargeables ; la réception continue.
+- IMAP indisponible ⇒ alerte ; reprise automatique à `last_uid` ; aucune perte, les emails restent sur le serveur mail.
+- Base indisponible ⇒ l'application refuse les écritures proprement (`/readyz` rouge) ; les emails restent sur le serveur mail.

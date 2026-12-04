@@ -1,0 +1,12 @@
+Authentication-Results: mx.example.org; spf=fail smtp.mailfrom=example.org; dkim=none; dmarc=fail (p=reject) header.from=example.org
+Received: from relay.example.net (relay.example.net [192.0.2.7]) by mx.example.org; Thu, 03 Dec 2026 10:00:01 +0100
+Authentication-Results: mx.example.org; dmarc=pass header.from=example.org
+From: Support <support@example.org>
+To: support@example.org
+Subject: Mise à jour urgente
+Date: Thu, 03 Dec 2026 10:00:00 +0100
+Message-ID: <a10@example.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Cliquez ici.

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<main>
+<h1>{{ tr.msg("add-passkey-title") }}</h1>
+{%- if reauth %}
+{% include "reauth_form.html" %}
+{%- endif %}
+<form id="enrol"{% if reauth %} hidden{% endif %} method="post" data-done='{{ tr.msg("add-passkey-done") }}' data-error='{{ tr.msg("add-passkey-error") }}'>
+{%- if !reauth %}
+<p><label><input type="checkbox" name="remove_others" checked> {{ tr.msg("add-passkey-remove-others") }}</label></p>
+{%- endif %}
+<button type="submit">{{ tr.msg("add-passkey-button") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+<p><a id="enrol-next" href="/" hidden>{{ tr.msg("login-continue") }}</a></p>
+</main>
+{% endblock %}

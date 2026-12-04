@@ -1,0 +1,10 @@
+From: Mail Delivery Subsystem <MAILER-DAEMON@mx.example.net>
+To: support@example.org
+Subject: Mail delivery failed: returning message to sender
+Date: Fri, 04 Dec 2026 09:00:00 +0100
+Message-ID: <a32@mx.example.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=us-ascii
+
+This message was created automatically by mail delivery software.
+A message that you sent could not be delivered to one or more of its recipients.

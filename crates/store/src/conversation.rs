@@ -1,0 +1,302 @@
+//! Persistance transactionnelle des conversations (P0-T5c, ARCHITECTURE §7). Le store n'écrit qu'une décision du domaine
+//! (`Decided`, que seul `decide` fabrique). En une transaction : verrou de ligne, comparaison avec la version sur laquelle
+//! la décision a été prise, `apply`, état, événements, outbox, `NOTIFY`, puis l'audit en dernier. Rôle `app_rw`.
+
+use domain::audit::{AuditActor, AuditEntry};
+use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
+use domain::decide::{Conversation, Decided, Event, State, apply};
+use domain::{AgentId, ConversationId, Timestamp, Version};
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool, Row};
+
+use crate::audit::{self, AuditStoreError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RepoError {
+    #[error("conversation introuvable")]
+    NotFound,
+    /// Quelqu'un a modifié la conversation depuis sa lecture : recharger et redemander.
+    #[error("version périmée")]
+    StaleVersion,
+    /// Ouverture (P1, ingestion) et tags (P1-T11) ne passent pas encore par ce dépôt.
+    #[error("commande pas encore persistée")]
+    Unsupported,
+    /// `apply` refuse les événements décidés : impossible si la version concorde, signalé plutôt que paniquer.
+    #[error(transparent)]
+    Domain(#[from] DomainError),
+    /// Une ligne lue viole un invariant du domaine : alerte, jamais de panique.
+    #[error("conversation incohérente en base")]
+    Corrupt,
+    /// La ligne d'audit n'est pas au nom de l'auteur de la décision.
+    #[error("auteur de l'audit différent de celui de la décision")]
+    ActorMismatch,
+    /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
+    #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
+    Database { sqlstate: Option<String> },
+}
+
+impl From<sqlx::Error> for RepoError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }
+    }
+}
+
+impl From<AuditStoreError> for RepoError {
+    fn from(error: AuditStoreError) -> Self {
+        match error {
+            AuditStoreError::Database { sqlstate } => Self::Database { sqlstate },
+            // Erreurs de l'export (P0-T6c), jamais renvoyées par `append`.
+            AuditStoreError::KeyTooShort | AuditStoreError::AnchorMissing => Self::Corrupt,
+        }
+    }
+}
+
+/// Genre d'effet externe (`outbox_kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxKind {
+    SendEmail,
+    AckEmail,
+    NotifyAgent,
+    AiTask,
+    Webhook,
+}
+
+impl OutboxKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SendEmail => "send_email",
+            Self::AckEmail => "ack_email",
+            Self::NotifyAgent => "notify_agent",
+            Self::AiTask => "ai_task",
+            Self::Webhook => "webhook",
+        }
+    }
+}
+
+/// Effet externe à exécuter après le COMMIT, une seule fois par clé d'idempotence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutboxItem {
+    pub kind: OutboxKind,
+    pub idempotency_key: String,
+    pub payload: Value,
+}
+
+/// Une décision du domaine à écrire, avec ses effets et sa ligne d'audit éventuelle. L'auteur est celui de la décision,
+/// tiré de la capacité de la commande : il ne se fournit pas à part.
+#[derive(Debug, Clone)]
+pub struct Change<'a> {
+    pub decided: &'a Decided,
+    pub now: Timestamp,
+    pub outbox: &'a [OutboxItem],
+    pub audit: Option<&'a AuditEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Committed {
+    pub version: Version,
+    pub events: Vec<Event>,
+}
+
+fn actor_json(actor: Actor) -> (&'static str, Option<String>) {
+    match actor {
+        Actor::Agent(id) => ("agent", Some(id.to_string())),
+        Actor::System => ("system", None),
+    }
+}
+
+/// Type et contenu d'un événement : identifiants, codes et nombres seulement, jamais de donnée personnelle (INV-11).
+pub fn event_record(event: &Event) -> (&'static str, Value) {
+    match event {
+        Event::ConversationOpened { id, sensitivity } => {
+            let sensitive = *sensitivity == Sensitivity::Sensitive;
+            ("ConversationOpened", json!({ "conversation_id": id.to_string(), "sensitive": sensitive }))
+        }
+        Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
+        Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
+        Event::StatusChanged { to } => {
+            let c = StatusColumns::of(to, None);
+            let mut payload = Map::new();
+            payload.insert("status".into(), json!(c.status));
+            payload.insert("since_us".into(), json!(c.since));
+            payload.insert("until_us".into(), json!(c.until));
+            payload.insert("by_kind".into(), json!(c.by_kind));
+            payload.insert("by_id".into(), json!(c.by_agent));
+            ("StatusChanged", Value::Object(payload))
+        }
+    }
+}
+
+/// Colonnes `status*` d'un statut. `since` vaut `now` pour un statut sans date propre (ouvert, en attente de réveil).
+struct StatusColumns {
+    status: &'static str,
+    since: Option<i64>,
+    until: Option<i64>,
+    by_kind: Option<&'static str>,
+    by_agent: Option<String>,
+}
+
+impl StatusColumns {
+    fn of(status: &ConversationStatus, now: Option<Timestamp>) -> Self {
+        let now = now.map(|t| t.as_unix_micros());
+        let at = |t: &Timestamp| Some(t.as_unix_micros());
+        let (status, since, until, by) = match status {
+            ConversationStatus::Open => ("open", now, None, None),
+            ConversationStatus::Pending { since } => ("pending", at(since), None, None),
+            ConversationStatus::Snoozed { until } => ("snoozed", now, at(until), None),
+            ConversationStatus::Resolved { at: t, by } => ("resolved", at(t), None, Some(*by)),
+            ConversationStatus::Closed { at: t } => ("closed", at(t), None, None),
+            ConversationStatus::Spam { at: t, by } => ("spam", at(t), None, Some(*by)),
+        };
+        let (by_kind, by_agent) = by.map(actor_json).map_or((None, None), |(k, id)| (Some(k), id));
+        Self { status, since, until, by_kind, by_agent }
+    }
+}
+
+fn timestamp(micros: Option<i64>) -> Result<Timestamp, RepoError> {
+    micros.and_then(|m| Timestamp::from_unix_micros(m).ok()).ok_or(RepoError::Corrupt)
+}
+
+/// Lit une conversation ; `None` si elle n'existe pas.
+async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Conversation>, RepoError> {
+    let Some(row) = sqlx::query(
+        "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
+                (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
+                status_by_agent::text AS by_agent, sensitive, assignee_id::text AS assignee, version
+         FROM conversations WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let agent = |column: &str| -> Result<Option<AgentId>, RepoError> {
+        let text: Option<String> = row.try_get(column)?;
+        text.map(|t| AgentId::parse(&t).map_err(|_| RepoError::Corrupt)).transpose()
+    };
+    let by = match (row.try_get::<Option<String>, _>("status_by_kind")?.as_deref(), agent("by_agent")?) {
+        (Some("agent"), Some(agent)) => Some(Actor::Agent(agent)),
+        (Some("system"), None) => Some(Actor::System),
+        (None, None) => None,
+        _ => return Err(RepoError::Corrupt),
+    };
+    let since = || timestamp(row.try_get("since_us").ok());
+    let status = match (row.try_get::<String, _>("status")?.as_str(), by) {
+        ("open", None) => ConversationStatus::Open,
+        ("pending", None) => ConversationStatus::Pending { since: since()? },
+        ("snoozed", None) => ConversationStatus::Snoozed { until: timestamp(row.try_get("until_us")?)? },
+        ("resolved", Some(by)) => ConversationStatus::Resolved { at: since()?, by },
+        ("closed", None) => ConversationStatus::Closed { at: since()? },
+        ("spam", Some(by)) => ConversationStatus::Spam { at: since()?, by },
+        _ => return Err(RepoError::Corrupt),
+    };
+    let id = ConversationId::parse(&row.try_get::<String, _>("id")?).map_err(|_| RepoError::Corrupt)?;
+    let sensitivity = if row.try_get("sensitive")? { Sensitivity::Sensitive } else { Sensitivity::Normal };
+    let version = u64::try_from(row.try_get::<i64, _>("version")?).ok().and_then(|v| Version::new(v).ok());
+    let version = version.ok_or(RepoError::Corrupt)?;
+    Ok(Some(Conversation::restore(id, status, sensitivity, agent("assignee")?, version)))
+}
+
+/// Dépôt des conversations. Le pool agit en `app_rw`.
+#[derive(Debug, Clone)]
+pub struct PgRepo {
+    pool: PgPool,
+}
+
+impl PgRepo {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn load(&self, id: ConversationId) -> Result<Option<Conversation>, RepoError> {
+        let mut conn = self.pool.acquire().await?;
+        read(&mut conn, &id.to_string()).await
+    }
+
+    /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
+    pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
+        let decided = change.decided;
+        let tagged = decided.events().iter().any(|e| matches!(e, Event::Tagged { .. }));
+        let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
+            return Err(RepoError::Unsupported);
+        };
+        let actor = match decided.actor() {
+            Actor::Agent(agent) => AuditActor::Agent(agent),
+            Actor::System => AuditActor::System,
+        };
+        if change.audit.is_some_and(|entry| entry.actor != actor) {
+            return Err(RepoError::ActorMismatch);
+        }
+        let id = decided.conversation().to_string();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
+        let current = read(&mut tx, &id).await?.ok_or(RepoError::NotFound)?;
+        if current.version() != expected {
+            return Err(RepoError::StaleVersion);
+        }
+        let before = current.status();
+        let state = State::Opened(Box::new(current));
+        let State::Opened(next) = apply(&state, decided.events())? else {
+            return Err(RepoError::Corrupt);
+        };
+        let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
+        sqlx::query(
+            "UPDATE conversations SET assignee_id = $2::uuid, version = $3, updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .bind(next.assignee().map(|a| a.to_string()))
+        .bind(version)
+        .execute(&mut *tx)
+        .await?;
+        // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).
+        if next.status() != before {
+            let c = StatusColumns::of(&next.status(), Some(change.now));
+            sqlx::query(
+                "UPDATE conversations SET status = $2::conv_status,
+                        status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                        snoozed_until = 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                        status_by_kind = $5, status_by_agent = $6::uuid
+                 WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .bind(c.status)
+            .bind(c.since)
+            .bind(c.until)
+            .bind(c.by_kind)
+            .bind(c.by_agent)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for event in decided.events() {
+            let (kind, payload) = event_record(event);
+            sqlx::query(
+                "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id, at)
+                 VALUES ($1::uuid, $2, $3::jsonb, $4, $5::uuid, 'epoch'::timestamptz + $6 * interval '1 microsecond')",
+            )
+            .bind(&id)
+            .bind(kind)
+            .bind(payload.to_string())
+            .bind(actor.kind())
+            .bind(actor.id().map(|u| u.to_string()))
+            .bind(change.now.as_unix_micros())
+            .execute(&mut *tx)
+            .await?;
+        }
+        for item in change.outbox {
+            sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
+                .bind(item.kind.as_str())
+                .bind(&item.idempotency_key)
+                .bind(item.payload.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
+        // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
+        sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;
+        if let Some(entry) = change.audit {
+            audit::append(&mut tx, entry).await?;
+        }
+        tx.commit().await?;
+        Ok(Committed { version: next.version(), events: decided.events().to_vec() })
+    }
+}

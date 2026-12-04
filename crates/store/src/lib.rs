@@ -1,0 +1,13 @@
+//! Persistance PostgreSQL.
+
+pub mod agents;
+pub mod audit;
+pub mod blobs;
+pub mod conversation;
+pub mod inbound;
+pub mod invitations;
+pub mod mailboxes;
+pub mod passkeys;
+pub mod recovery;
+pub mod sessions;
+pub mod setup;

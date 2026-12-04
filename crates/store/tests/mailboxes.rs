@@ -1,0 +1,152 @@
+//! P1-T1 : table `mailboxes` resserrée par la migration 0012.
+
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
+use domain::mailbox::SecretName;
+use sqlx::PgPool;
+
+const INSERT: &str =
+    "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+    VALUES ($1, 'example.org', 'imap.example.org', 993, 'smtp.example.org', 465, $2)";
+
+/// Le nom de secret accepté en SQL est exactement celui qu'accepte `SecretName` : ni traversée, ni divergence.
+#[sqlx::test]
+async fn ac_p1_t1_secret_name_matches_database(pool: PgPool) -> sqlx::Result<()> {
+    let long = "a".repeat(64);
+    let too_long = "a".repeat(65);
+    let names = [
+        ".",
+        "..",
+        "../x",
+        ".hidden",
+        "a/b",
+        "",
+        "A",
+        "a b",
+        "é",
+        "a\n",
+        &too_long, // refusés
+        "a",
+        "support.imap",
+        "imap_pass-2",
+        "a..b",
+        "-a",
+        "_",
+        "9",
+        &long, // acceptés
+    ];
+    for (n, name) in names.iter().enumerate() {
+        let address = format!("box{n}@example.org");
+        let result = sqlx::query(INSERT).bind(&address).bind(*name).execute(&pool).await;
+        let accepted_by_sql = sqlstate(result)?.is_none();
+        assert_eq!(accepted_by_sql, SecretName::parse(name).is_ok(), "{name:?}");
+    }
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t1_mailbox_cursor_checks(pool: PgPool) -> sqlx::Result<()> {
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
+    let check = Some(CHECK_VIOLATION.to_string());
+    // (requête, accepté ?)
+    let cases: [(&str, bool); 14] = [
+        ("UPDATE mailboxes SET uid_validity = 1, last_uid = 0", true),
+        ("UPDATE mailboxes SET uid_validity = 4294967295, last_uid = 4294967295", true),
+        ("UPDATE mailboxes SET uid_validity = 0, last_uid = 0", false),
+        ("UPDATE mailboxes SET uid_validity = 4294967296, last_uid = 1", false),
+        ("UPDATE mailboxes SET uid_validity = 1, last_uid = -1", false),
+        ("UPDATE mailboxes SET uid_validity = 1, last_uid = NULL", false),
+        ("UPDATE mailboxes SET uid_validity = NULL, last_uid = 5", false),
+        ("UPDATE mailboxes SET junk_uid_validity = 7, junk_last_uid = 3", true),
+        ("UPDATE mailboxes SET junk_uid_validity = 7, junk_last_uid = NULL", false),
+        ("UPDATE mailboxes SET junk_folder = 'INBOX.Spam'", true),
+        ("UPDATE mailboxes SET junk_folder = ''", false),
+        ("UPDATE mailboxes SET junk_folder = E'Spam\\r\\nA1 DELETE'", false),
+        ("UPDATE mailboxes SET imap_auth = 'xoauth2'", true),
+        ("UPDATE mailboxes SET imap_auth = 'plain'", false),
+    ];
+    for (sql, accepted) in cases {
+        let expected = if accepted { None } else { check.clone() };
+        assert_eq!(sqlstate(sqlx::query(sql).execute(&pool).await)?, expected, "{sql}");
+    }
+    let set_junk = "UPDATE mailboxes SET junk_folder = $1";
+    assert_eq!(sqlstate(sqlx::query(set_junk).bind("x".repeat(255)).execute(&pool).await)?, None);
+    assert_eq!(sqlstate(sqlx::query(set_junk).bind("x".repeat(256)).execute(&pool).await)?, check);
+    Ok(())
+}
+
+/// `app_rw` règle une boîte et avance ses curseurs, mais ne change ni son identifiant ni son adresse,
+/// ne pose pas de curseur à la création et ne supprime rien.
+#[sqlx::test]
+async fn ac_p1_t1_mailbox_app_rw_privileges(pool: PgPool) -> sqlx::Result<()> {
+    let mut conn = pool.acquire().await?;
+    let allowed = [
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support.imap')",
+        "UPDATE mailboxes SET uid_validity = 1, last_uid = 10, junk_uid_validity = 2, junk_last_uid = 0",
+        "UPDATE mailboxes SET enabled = false, junk_folder = 'Junk', secret_ref = 'mailbox-support.imap2'",
+        "SELECT * FROM mailboxes",
+    ];
+    for sql in allowed {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, None, "app_rw : {sql}");
+    }
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
+    for sql in [
+        "UPDATE mailboxes SET address = 'other@example.org'",
+        "UPDATE mailboxes SET id = uuidv7()",
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, last_uid, uid_validity)
+         VALUES ('b@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-b', 5, 1)",
+        "DELETE FROM mailboxes",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "app_rw : {sql}");
+    }
+    Ok(())
+}
+
+/// P1-T2 : seules les boîtes activées sont relevées, lues en types du domaine.
+#[sqlx::test]
+async fn ac_p1_t2_enabled_mailboxes_typed(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    for (address, secret, enabled) in [
+        ("on@example.org", "mailbox-on.imap", true),
+        ("off@example.org", "mailbox-off", false),
+        ("j@example.org", "mailbox-j", true),
+    ] {
+        sqlx::query("INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled) VALUES ($1, 'example.org', 'imap', 993, 'smtp', 465, $2, $3)")
+            .bind(address).bind(secret).bind(enabled).execute(&pool).await?;
+    }
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'INBOX.Spam' WHERE address = 'j@example.org'")
+        .execute(&pool)
+        .await?;
+    let mut found: Vec<(String, Option<String>)> = store::mailboxes::enabled(&pool)
+        .await?
+        .into_iter()
+        .map(|m| (m.secret_ref.as_str().to_owned(), m.junk_folder))
+        .collect();
+    found.sort();
+    assert_eq!(found, [("mailbox-j".to_owned(), Some("INBOX.Spam".to_owned())), ("mailbox-on.imap".to_owned(), None)]);
+    Ok(())
+}
+
+/// P1-T3a : le serveur de confiance d'une boîte a la forme d'`AuthservId` en base, et `enabled` le rend typé.
+#[sqlx::test]
+async fn ac_p1_t3_mailbox_authserv_id_checked(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support").execute(&pool).await?;
+    let set = "UPDATE mailboxes SET authserv_id = $1";
+    for (value, accepted) in
+        [("mx.example.org", true), ("MX-1.Example.org", true), ("", false), ("mx example", false), ("mx;x", false)]
+    {
+        let state = sqlstate(sqlx::query(set).bind(value).execute(&pool).await)?;
+        assert_eq!(state.is_none(), accepted, "{value:?}");
+        assert_eq!(domain::auth::AuthservId::parse(value).is_ok(), accepted, "{value:?}");
+    }
+    assert_eq!(
+        sqlstate(sqlx::query(set).bind("a".repeat(256)).execute(&pool).await)?,
+        Some(CHECK_VIOLATION.to_string())
+    );
+    let found = store::mailboxes::enabled(&pool).await?;
+    let ids: Vec<Option<&str>> =
+        found.iter().map(|m| m.authserv_id.as_ref().map(domain::auth::AuthservId::as_str)).collect();
+    assert_eq!(ids, [Some("mx-1.example.org")]);
+    Ok(())
+}

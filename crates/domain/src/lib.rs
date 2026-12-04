@@ -1,0 +1,38 @@
+//! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
+
+pub mod audit;
+pub mod auth;
+pub mod authz;
+pub mod classify;
+pub mod conversation;
+pub mod conversation_number;
+pub mod decide;
+pub mod display_name;
+pub mod email;
+pub mod ids;
+pub mod limits;
+pub mod locale;
+pub mod mailbox;
+pub mod parsed;
+pub mod ports;
+pub mod role;
+pub mod timestamp;
+pub mod version;
+
+pub use conversation_number::{
+    ConversationNumber, ConversationNumberError, ConversationPrefix, ConversationPrefixError,
+};
+pub use display_name::{DisplayName, DisplayNameError};
+pub use email::{EmailAddress, EmailError};
+pub use ids::{AgentId, ContactId, ConversationId, IdError, MailboxId, TagId};
+pub use locale::{Locale, LocaleError};
+pub use role::Role;
+pub use timestamp::{Timestamp, TimestampError};
+pub use version::{Version, VersionError};
+
+#[cfg(test)]
+mod conversation_tests;
+#[cfg(kani)]
+mod proofs;
+#[cfg(any(test, kani))]
+mod reference;

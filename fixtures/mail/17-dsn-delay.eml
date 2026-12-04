@@ -1,0 +1,31 @@
+From: MAILER-DAEMON@mx.example.net
+To: support@example.org
+Subject: Delayed Mail (still being retried)
+Date: Fri, 04 Dec 2026 09:00:00 +0100
+Message-ID: <a17@mx.example.net>
+Auto-Submitted: auto-generated
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="b17"
+
+--b17
+Content-Type: text/plain; charset=us-ascii
+
+Delivery is delayed.
+--b17
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mx.example.net
+
+Final-Recipient: rfc822; lent@example.net
+Action: delayed
+Status: 4.4.1
+--b17
+Content-Type: message/rfc822
+
+From: support@example.org
+To: lent@example.net
+Subject: Re: Question
+Message-ID: <0189beef@reply.example.org>
+
+Notre réponse.
+--b17--

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<main>
+<h1>{{ tr.msg("passkeys-title") }}</h1>
+{% include "reauth_form.html" %}
+<ul id="passkeys" data-error='{{ tr.msg("passkeys-remove-error") }}'>
+{%- for item in items %}
+<li>{{ item.label }} · {{ tr.msg("passkeys-created") }} {{ item.created }} · {{ tr.msg("passkeys-last-used") }} {{ item.last_used }}
+{%- if items.len() > 1 %}
+<button type="button" data-after-reauth hidden data-remove="{{ item.id }}">{{ tr.msg("passkeys-remove") }}</button>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+<p id="enrol-status" aria-live="polite"></p>
+<p><a href="/passkeys/new">{{ tr.msg("add-passkey-title") }}</a></p>
+</main>
+{% endblock %}

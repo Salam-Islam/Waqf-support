@@ -1,0 +1,170 @@
+//! `deploy/staging/deploy.sh` (P0-T9b3), sans réseau ni vraie signature : `cosign`, `docker`, `curl` et `sleep` sont
+//! remplacés par des scripts qui notent leurs arguments. Le script n'accepte qu'un digest, vérifie la signature et
+//! l'attestation SBOM avant toute commande Docker, et revient au digest précédent si les tests de fumée échouent.
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const IDENTITY: &str = "https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main";
+const ISSUER: &str = "https://token.actions.githubusercontent.com";
+
+fn digest(c: char) -> String {
+    format!("sha256:{}", c.to_string().repeat(64))
+}
+
+/// Dossier jetable : `bin/` (outils simulés), `state/` (digest en service), `calls.log` (appels notés).
+struct Sandbox(PathBuf);
+
+impl Sandbox {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let dir = std::env::temp_dir().join(format!("waqf-deploy-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin"))?;
+        fs::create_dir_all(dir.join("state"))?;
+        // Chaque outil note son nom, le digest exporté et ses arguments. `cosign` échoue sur la sous-commande
+        // nommée par FAKE_COSIGN_FAIL ; `docker … exec` répond « ready » et `curl` « ok » seulement pour le digest FAKE_HEALTHY.
+        let log = dir.join("calls.log");
+        let tools = [
+            ("cosign", "[ \"$1\" != \"${FAKE_COSIGN_FAIL:-}\" ]"),
+            // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
+            (
+                "docker",
+                "case \"$*\" in *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+            ),
+            ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
+            ("sleep", "true"),
+        ];
+        for (tool, body) in tools {
+            let script =
+                format!("#!/bin/sh\necho \"{tool} digest=${{WAQF_APP_DIGEST:-}} $*\" >> '{}'\n{body}\n", log.display());
+            let path = dir.join("bin").join(tool);
+            fs::write(&path, script)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(Self(dir))
+    }
+
+    fn run(&self, arg: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
+        let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
+        let out = Command::new("bash")
+            .arg(script)
+            .arg(arg)
+            .env_clear()
+            .env("PATH", path)
+            .env("WAQF_STATE", self.0.join("state"))
+            .env("WAQF_DOMAIN", "staging.example.org")
+            .envs(env.iter().copied())
+            .output()?;
+        Ok(out)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(self.0.join("calls.log")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
+    fn current(&self) -> Option<String> {
+        fs::read_to_string(self.0.join("state/current-digest")).ok().map(|d| d.trim().to_owned())
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn ac_p0_t9b_deploy_refuses_unsigned_image() -> TestResult {
+    // Jamais une étiquette ni une référence complète : un digest sha256, rien d'autre.
+    let sandbox = Sandbox::new("refuse")?;
+    let short = format!("sha256:{}", "a".repeat(63));
+    let upper = format!("sha256:{}", "A".repeat(64));
+    let full = format!("ghcr.io/salam-islam/waqf-support@{}", digest('a'));
+    for bad in ["latest", "ghcr.io/salam-islam/waqf-support:latest", &short, &upper, &full, ""] {
+        assert!(!sandbox.run(bad, &[])?.status.success(), "accepté : {bad:?}");
+    }
+    assert!(sandbox.calls().is_empty(), "aucun outil appelé avant la validation : {:?}", sandbox.calls());
+
+    // Signature ou attestation SBOM invalide : arrêt avant toute commande Docker, digest en service inchangé.
+    for failing in ["verify", "verify-attestation"] {
+        let sandbox = Sandbox::new(failing)?;
+        let out = sandbox.run(&digest('b'), &[("FAKE_COSIGN_FAIL", failing), ("FAKE_HEALTHY", &digest('b'))])?;
+        assert!(!out.status.success(), "{failing} en échec mais déploiement accepté");
+        let calls = sandbox.calls();
+        assert!(calls.iter().all(|c| c.starts_with("cosign ")), "{failing} : {calls:?}");
+        assert_eq!(sandbox.current(), None);
+    }
+
+    // Les deux vérifications portent sur le digest, avec l'identité exacte du workflow et l'émetteur OIDC de GitHub.
+    let sandbox = Sandbox::new("verify")?;
+    assert!(sandbox.run(&digest('c'), &[("FAKE_HEALTHY", &digest('c'))])?.status.success());
+    let calls = sandbox.calls();
+    let reference = format!("ghcr.io/salam-islam/waqf-support@{}", digest('c'));
+    let tail = format!("--certificate-identity {IDENTITY} --certificate-oidc-issuer {ISSUER}");
+    assert!(calls.contains(&format!("cosign digest= verify {reference} {tail}")), "{calls:?}");
+    assert!(
+        calls.contains(&format!("cosign digest= verify-attestation --type cyclonedx {reference} {tail}")),
+        "{calls:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_records_digest_after_smoke() -> TestResult {
+    let sandbox = Sandbox::new("ok")?;
+    let new = digest('d');
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new)])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(sandbox.current(), Some(new.clone()), "digest en service noté après les tests de fumée");
+    // Ordre : vérifications, image tirée, migrations, démarrage, tests de fumée par Caddy sur la machine locale.
+    let docker: Vec<String> = sandbox.calls().into_iter().filter(|c| c.starts_with("docker ")).collect();
+    let position = |step: &str| docker.iter().position(|c| c.contains(step));
+    let order = [position("pull"), position("run --rm migrate"), position("up --detach --wait")];
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{docker:?}");
+    assert!(docker.iter().all(|c| c.contains("compose") && c.contains(&format!("digest={new}"))), "{docker:?}");
+    // Relecture de sécurité de P0 (B9) : `/readyz` lu dans le conteneur Caddy sur le réseau interne ; de l'extérieur,
+    // `/healthz` seulement, par le Caddy de cette machine (TLS compris).
+    let ready = format!("docker digest={new} compose --project-directory");
+    let exec = docker.iter().find(|c| c.contains(" exec ")).ok_or("aucun exec")?;
+    assert!(
+        exec.starts_with(&ready) && exec.ends_with("exec -T caddy wget -q -T 2 -O- http://app:8080/readyz"),
+        "{exec}"
+    );
+    let curl = sandbox.calls().into_iter().find(|c| c.starts_with("curl ")).unwrap_or_default();
+    assert!(curl.contains("--resolve staging.example.org:443:127.0.0.1"), "{curl}");
+    assert!(curl.contains("https://staging.example.org/healthz"), "{curl}");
+    assert!(
+        !sandbox.calls().iter().any(|c| c.starts_with("curl ") && c.contains("/readyz")),
+        "/readyz n'est pas public"
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_rolls_back_on_failed_smoke() -> TestResult {
+    let sandbox = Sandbox::new("rollback")?;
+    let (previous, new) = (digest('e'), digest('f'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    // La nouvelle version ne répond jamais « ready » ; l'ancienne, si.
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &previous)])?;
+    assert!(!out.status.success(), "tests de fumée en échec : le déploiement doit échouer");
+    let ups: Vec<String> = sandbox.calls().into_iter().filter(|c| c.contains(" up ")).collect();
+    assert_eq!(ups.len(), 2, "démarrage puis retour arrière : {ups:?}");
+    assert!(ups.first().is_some_and(|c| c.contains(&format!("digest={new}"))), "{ups:?}");
+    assert!(ups.last().is_some_and(|c| c.contains(&format!("digest={previous}"))), "{ups:?}");
+    assert_eq!(sandbox.current(), Some(previous), "le digest en service reste l'ancien");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("version précédente rétablie"), "{stderr}");
+
+    // Sans version précédente (premier déploiement) : échec clair, rien de noté.
+    let first = Sandbox::new("first")?;
+    assert!(!first.run(&new, &[])?.status.success());
+    assert_eq!(first.current(), None);
+    Ok(())
+}

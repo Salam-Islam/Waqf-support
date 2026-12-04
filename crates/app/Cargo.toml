@@ -1,0 +1,24 @@
+[package]
+name = "app"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+domain = { path = "../domain", version = "0.0.0" }
+# Relève des boîtes mail (`jobs::reception`) et sa source IMAP (`mail`, P1-T1d).
+jobs = { path = "../jobs", version = "0.0.0" }
+mail = { path = "../mail", version = "0.0.0" }
+serde = { version = "1.0.229", features = ["derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+store = { path = "../store", version = "0.0.0" }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "std"] }
+web = { path = "../web", version = "0.0.0" }

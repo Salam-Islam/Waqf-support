@@ -1,0 +1,47 @@
+# Caddy en staging (P0-T9b2) : TLS automatique, seul accès public à l'application (réseau interne).
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+	# Aucun journal d'accès. Le journal d'erreurs ne garde ni IP, ni URL (qui peut porter un jeton), ni en-têtes.
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			request>remote_ip delete
+			request>client_ip delete
+			request>remote_port delete
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+{$WAQF_DOMAIN} {
+	# TLS 1.3 seulement (SECURITY §8) : sans ce bloc, Caddy accepte aussi TLS 1.2 (relecture de sécurité de P0, B3).
+	tls {
+		protocols tls1.3
+	}
+	encode zstd gzip
+	# État de la base et du rôle : jamais au public, qui y mesurerait l'effet d'un déni de service (relecture P0, B9).
+	# Les tests de fumée de deploy.sh le lisent sur le réseau interne ; la surveillance externe utilise /healthz.
+	respond /readyz 404
+	# IP du client pour l'application (limitation des tentatives, audit) : la valeur envoyée par le client est toujours
+	# écrasée. L'application ne lit aucun autre en-tête (client_ip = "proxy" dans config.toml).
+	reverse_proxy app:8080 {
+		header_up X-Waqf-Client-Ip {remote_host}
+	}
+	# En-têtes de sécurité (SECURITY §5) seulement s'ils manquent, par exemple sur une page d'erreur de Caddy :
+	# l'application reste maîtresse des siens. Mêmes valeurs (test `ac_p0_t9b_caddy_fallback_headers_match_app`).
+	header {
+		-Server
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types htmx"
+		?Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+		?Cross-Origin-Opener-Policy "same-origin"
+		?Cross-Origin-Resource-Policy "same-site"
+	}
+}

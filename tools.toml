@@ -1,0 +1,9 @@
+# Versions exactes (publiées depuis au moins 7 jours) pour `just install-tools` et la CI.
+just = "1.59.0"
+cargo-nextest = "0.9.152"
+cargo-deny = "0.22.1"
+
+# Installés en CI seulement (pas par `just install-tools`).
+[ci]
+kani-verifier = "0.68.0"
+gitleaks = "8.30.1"

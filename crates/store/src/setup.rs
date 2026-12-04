@@ -1,0 +1,154 @@
+//! Mise en place de la base en production (P0-T9b, ARCHITECTE §8, ADR 0013).
+//!
+//! - `bootstrap`, une seule fois, en superutilisateur : les migrations qui créent des rôles ou donnent des objets à
+//!   `audit_owner`/`audit_writer` (`SUPERUSER_MIGRATIONS`) et celles qui les précèdent ; la table de suivi passe à `migrator`.
+//! - `migrate`, à chaque livraison, en `migrator` : tout le reste ; refuse une migration qui exige le superutilisateur.
+//! - `check_app_role` : l'application n'est ni superutilisateur ni propriétaire d'un objet de la base ;
+//!   `app_pool_options` le vérifie à chaque nouvelle connexion du pool de l'application.
+//!
+//! Les deux premières vérifient d'abord la base : propriétaire `migrator`, collation intégrée `PG_UNICODE_FAST`.
+
+use domain::limits;
+use sqlx::PgConnection;
+use sqlx::migrate::{MigrateError, Migrator};
+use sqlx::postgres::PgPoolOptions;
+
+/// Toutes les migrations, embarquées dans le binaire.
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// Migrations qui exigent un superutilisateur : 0001 (rôles, extension), 0003 (rôle et objets `audit_owner`).
+pub const SUPERUSER_MIGRATIONS: [i64; 2] = [1, 3];
+
+#[derive(Debug, thiserror::Error)]
+pub enum SetupError {
+    #[error("la base doit appartenir à migrator (CREATE DATABASE … OWNER migrator)")]
+    DatabaseOwner,
+    #[error("la base doit utiliser la collation intégrée PG_UNICODE_FAST (ADR 0013)")]
+    Collation,
+    #[error("l'amorçage se lance en superutilisateur (app migrate --bootstrap <rôle>)")]
+    NotSuperuser,
+    #[error("les migrations se lancent en tant que migrator")]
+    NotMigrator,
+    #[error("la migration {0} exige le superutilisateur : lancer d'abord app migrate --bootstrap <rôle>")]
+    NeedsBootstrap(i64),
+    #[error("rôle superutilisateur refusé pour l'application")]
+    AppIsSuperuser,
+    #[error("le rôle de l'application possède la base ou un de ses objets")]
+    AppIsOwner,
+    /// Seul le SQLSTATE est gardé : le détail d'une erreur PostgreSQL peut contenir une donnée.
+    #[error("erreur de base (SQLSTATE {0})")]
+    Database(String),
+    #[error("migration refusée : {0}")]
+    Migration(String),
+}
+
+impl From<sqlx::Error> for SetupError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Database(sqlstate(&e))
+    }
+}
+
+impl From<MigrateError> for SetupError {
+    fn from(e: MigrateError) -> Self {
+        match e {
+            MigrateError::Execute(err) => Self::Database(sqlstate(&err)),
+            MigrateError::ExecuteMigration(err, version) => {
+                Self::Migration(format!("{version} (SQLSTATE {})", sqlstate(&err)))
+            }
+            other => Self::Migration(other.to_string()),
+        }
+    }
+}
+
+fn sqlstate(e: &sqlx::Error) -> String {
+    e.as_database_error().and_then(|d| d.code()).map_or_else(|| "inconnu".to_owned(), |c| c.into_owned())
+}
+
+/// Le rôle courant (après un éventuel `SET ROLE`) est-il superutilisateur ?
+async fn is_superuser(conn: &mut PgConnection) -> Result<bool, SetupError> {
+    let sql = "SELECT rolsuper FROM pg_roles WHERE rolname = current_user";
+    Ok(sqlx::query_scalar(sql).fetch_one(&mut *conn).await?)
+}
+
+async fn check_database(conn: &mut PgConnection) -> Result<(), SetupError> {
+    let (owner, provider, locale): (String, String, Option<String>) = sqlx::query_as(
+        "SELECT pg_get_userbyid(datdba)::text, datlocprovider::text, datlocale
+         FROM pg_database WHERE datname = current_database()",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if owner != "migrator" {
+        return Err(SetupError::DatabaseOwner);
+    }
+    if provider != "b" || locale.as_deref() != Some("PG_UNICODE_FAST") {
+        return Err(SetupError::Collation);
+    }
+    Ok(())
+}
+
+/// Versions déjà jouées (aucune si la table de suivi n'existe pas encore).
+async fn applied(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL").fetch_one(&mut *conn).await?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar("SELECT version FROM _sqlx_migrations").fetch_all(&mut *conn).await?)
+}
+
+/// Amorçage, en superutilisateur : jusqu'à la dernière migration qui l'exige, puis la table de suivi à `migrator`.
+pub async fn bootstrap(conn: &mut PgConnection) -> Result<(), SetupError> {
+    check_database(conn).await?;
+    if !is_superuser(conn).await? {
+        return Err(SetupError::NotSuperuser);
+    }
+    let last = SUPERUSER_MIGRATIONS.iter().max().copied().unwrap_or(0);
+    MIGRATOR.run_to(last, &mut *conn).await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations OWNER TO migrator").execute(&mut *conn).await?;
+    Ok(())
+}
+
+/// Livraison, en `migrator` : toutes les migrations restantes.
+pub async fn migrate(conn: &mut PgConnection) -> Result<(), SetupError> {
+    let user: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
+    if user != "migrator" || is_superuser(conn).await? {
+        return Err(SetupError::NotMigrator);
+    }
+    check_database(conn).await?;
+    let done = applied(conn).await?;
+    if let Some(version) = SUPERUSER_MIGRATIONS.iter().find(|v| !done.contains(*v)) {
+        return Err(SetupError::NeedsBootstrap(*version));
+    }
+    MIGRATOR.run(&mut *conn).await?;
+    Ok(())
+}
+
+/// Au démarrage et à chaque `/readyz` : jamais superutilisateur, jamais propriétaire de la base ni d'un de ses objets.
+pub async fn check_app_role(conn: &mut PgConnection) -> Result<(), SetupError> {
+    if is_superuser(conn).await? {
+        return Err(SetupError::AppIsSuperuser);
+    }
+    let owns: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() AND datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user))
+             OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                          AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%')",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if owns {
+        return Err(SetupError::AppIsOwner);
+    }
+    Ok(())
+}
+
+/// Pool de l'application : toute nouvelle connexion passe `check_app_role`, sinon elle est fermée et jamais servie.
+/// Aucune requête ne s'exécute donc avec un mauvais rôle, même si la base n'était pas joignable au démarrage.
+pub fn app_pool_options() -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(limits::DB_MAX_CONNECTIONS)
+        .acquire_timeout(limits::DB_ACQUIRE_TIMEOUT)
+        .after_connect(|conn, _| {
+            Box::pin(async move { check_app_role(conn).await.map_err(|e| sqlx::Error::Configuration(Box::new(e))) })
+        })
+}

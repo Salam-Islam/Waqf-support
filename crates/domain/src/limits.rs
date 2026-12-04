@@ -1,0 +1,184 @@
+//! Toutes les limites chiffrées du produit : une constante par limite, jamais de nombre magique ailleurs.
+//! Tailles en octets, exprimées avec `KIB` et `MIB` (unités binaires).
+
+use std::time::Duration;
+
+pub const KIB: usize = 1024;
+pub const MIB: usize = 1024 * KIB;
+
+// Email entrant (`EMAIL.md` §2, étape 1).
+pub const MAX_RAW_EMAIL_BYTES: usize = 25 * MIB;
+pub const MAX_MIME_DEPTH: usize = 20;
+pub const MAX_MIME_PARTS: usize = 200;
+pub const MAX_HEADERS_BYTES: usize = MIB;
+
+// Relève d'une boîte (P1-T1) : un lot tient en mémoire, quelle que soit la taille de la boîte.
+pub const INGEST_BATCH_MAX_MESSAGES: usize = 20;
+pub const INGEST_BATCH_MAX_BYTES: usize = 32 * MIB;
+/// Emails gardés par `MemorySource` (tests et simulation), tous dossiers confondus.
+pub const MEMORY_SOURCE_MAX_MESSAGES: usize = 10_000;
+/// Boîtes activées relevées par une instance : au-delà, le démarrage est refusé plutôt que d'en ignorer une.
+pub const MAX_MAILBOXES: usize = 50;
+/// Job de réception (P1-T2) : au moins ce délai entre deux cycles de relève, même si la source rend la main tout de suite.
+pub const INGEST_MIN_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// Attente maximale après des échecs répétés (le délai double à chaque échec, à partir du délai minimal).
+pub const INGEST_MAX_BACKOFF: Duration = Duration::from_secs(300);
+/// Lots relevés d'un dossier par cycle : une boîte très remplie est rattrapée sur plusieurs cycles.
+pub const INGEST_MAX_BATCHES_PER_CYCLE: usize = 50;
+/// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
+/// comme par une panne (l'ordre COMMIT puis `\Seen` le tolère).
+pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+/// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
+pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Octets lus par commande au-delà de l'email lui-même (en-têtes de réponse IMAP).
+pub const IMAP_RESPONSE_SLACK_BYTES: usize = 64 * KIB;
+/// Nom d'un secret (`mailboxes.secret_ref`, même borne en SQL).
+pub const SECRET_NAME_MAX_BYTES: usize = 64;
+
+/// Essais d'envoi au total : 1 essai initial + 4 relances (`ARCHITECTURE.md` §7).
+pub const OUTBOX_MAX_ATTEMPTS: u32 = 5;
+/// Dernière erreur d'envoi conservée dans l'outbox (contrainte SQL de `DATA_MODEL.md`).
+pub const OUTBOX_LAST_ERROR_MAX_CHARS: usize = 1000;
+
+/// Charge utile d'un événement de conversation : identifiants et énumérations seulement (contrainte SQL de `DATA_MODEL.md`).
+pub const EVENT_PAYLOAD_MAX_BYTES: usize = 16 * KIB;
+
+// Formulaire de contact (SPEC F-WIDGET-3).
+pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
+pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
+pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
+
+/// Texte d'un message stocké (contrainte SQL de `DATA_MODEL.md`).
+pub const MESSAGE_BODY_MAX_CHARS: usize = 200_000;
+
+// Adresse email (RFC 5321 §4.5.3 : chemin ≤ 256 octets, donc adresse ≤ 254).
+pub const EMAIL_MAX_BYTES: usize = 254;
+pub const EMAIL_LOCAL_PART_MAX_BYTES: usize = 64;
+pub const EMAIL_DOMAIN_MAX_BYTES: usize = 253;
+pub const EMAIL_LABEL_MAX_BYTES: usize = 63;
+
+/// Événements produits par une seule commande (aujourd'hui une commande en produit un) : borne la boucle d'`apply`.
+pub const MAX_EVENTS_PER_COMMAND: usize = 2;
+
+/// Tags posés sur une même conversation (borne de `Conversation::tags`).
+pub const MAX_TAGS_PER_CONVERSATION: usize = 20;
+
+// Compteurs stockés en `bigint` (DATA_MODEL.md) : numéro de conversation `<préfixe>-n` et version (verrou optimiste).
+pub const CONVERSATION_NUMBER_MAX: u64 = i64::MAX.unsigned_abs();
+/// Préfixe des numéros de conversation (`config.toml`, ADR 0014) : 1 à 5 lettres majuscules ASCII.
+pub const CONVERSATION_PREFIX_MAX_CHARS: usize = 5;
+pub const VERSION_MAX: u64 = i64::MAX.unsigned_abs();
+
+// Horodatages : microsecondes UTC, de 1970-01-01T00:00:00 à 9999-12-31T23:59:59.999999.
+pub const TIMESTAMP_MIN_UNIX_MICROS: i64 = 0;
+pub const TIMESTAMP_MAX_UNIX_MICROS: i64 = 253_402_300_799_999_999;
+
+// Langue : longueur maximale conseillée d'une étiquette BCP 47 (RFC 5646 §4.4.1) et d'un sous-étiquette.
+pub const LOCALE_MAX_BYTES: usize = 35;
+pub const LOCALE_SUBTAG_MAX_BYTES: usize = 8;
+
+/// Corps d'une requête HTTP (formulaires de l'interface). Au-delà : 413, avant toute lecture.
+pub const HTTP_BODY_MAX_BYTES: usize = MIB;
+
+/// Durée de validité d'une invitation d'agent (SPEC F-AUTH-2).
+pub const INVITATION_VALIDITY: Duration = Duration::from_hours(48);
+
+/// Enrôlement d'une passkey : délai entre les options envoyées au navigateur et la réponse de l'authentificateur,
+/// et nombre d'enrôlements en cours gardés en mémoire (au-delà : refus clair, jamais d'éviction).
+pub const ENROLMENT_VALIDITY: Duration = Duration::from_mins(5);
+pub const ENROLMENT_PENDING_MAX: usize = 64;
+
+/// Session d'agent (SPEC F-AUTH-4) : refusée après 12 h sans activité, et au plus tard 7 jours après la connexion
+/// (règle SQL `session_usable` et contrainte de la migration 0007). L'activité n'est enregistrée qu'une fois par
+/// `SESSION_TOUCH_INTERVAL` (pas d'écriture à chaque requête). Au-delà de `SESSIONS_PER_AGENT_MAX` sessions ouvertes,
+/// la plus ancienne est révoquée.
+pub const SESSION_IDLE_TIMEOUT: Duration = Duration::from_hours(12);
+pub const SESSION_MAX_LIFETIME: Duration = Duration::from_hours(7 * 24);
+pub const SESSION_TOUCH_INTERVAL: Duration = Duration::from_mins(5);
+pub const SESSIONS_PER_AGENT_MAX: usize = 20;
+
+/// Passkeys d'un agent lues à la connexion (P0-T8b2) : les plus anciennes d'abord, jamais plus.
+pub const PASSKEYS_PER_AGENT_MAX: usize = 10;
+
+/// Connexion (P0-T8b2) : au plus `LOGIN_MAX_ATTEMPTS_PER_IP` tentatives par IP (ou par /64 en IPv6) et par fenêtre de
+/// `LOGIN_ATTEMPT_WINDOW`, et au plus `LOGIN_MAX_ATTEMPTS_PER_PREFIX` par réseau (/48 en IPv6, /24 en IPv4 ; relecture
+/// de sécurité de P0, M1). Pas de limite par compte : une passkey ne se devine pas, et une telle limite permettrait de
+/// bloquer un agent. Table des compteurs bornée à `RATE_LIMIT_ENTRIES_MAX` : pleine, elle évince la clé la plus
+/// ancienne plutôt que de refuser toute IP nouvelle (M1 : la disponibilité prime, ni passkey ni code de 128 bits ne
+/// se devinent).
+pub const LOGIN_ATTEMPT_WINDOW: Duration = Duration::from_mins(15);
+pub const LOGIN_MAX_ATTEMPTS_PER_IP: u32 = 20;
+pub const LOGIN_MAX_ATTEMPTS_PER_PREFIX: u32 = 100;
+pub const RATE_LIMIT_ENTRIES_MAX: usize = 4096;
+
+/// Connexion en cours (P0-T8b2) : délai entre les options et la signature, nombre d'états gardés en mémoire (au-delà :
+/// refus) dont au plus `LOGIN_PENDING_PER_IP_MAX` par IP, la plus ancienne de l'IP remplacée (M1), et longueur du
+/// chemin de retour après connexion (au-delà : retour à l'accueil).
+pub const LOGIN_CHALLENGE_VALIDITY: Duration = Duration::from_mins(2);
+pub const LOGIN_PENDING_MAX: usize = 4096;
+pub const LOGIN_PENDING_PER_IP_MAX: usize = 3;
+pub const LOGIN_NEXT_MAX_BYTES: usize = 2 * KIB;
+
+/// Codes de récupération (P0-T8b3, SPEC F-AUTH-3) : `RECOVERY_CODE_COUNT` codes de `RECOVERY_CODE_BYTES` octets
+/// aléatoires (128 bits) par agent. Un code n'ouvre qu'une session « recovery » de `RECOVERY_SESSION_VALIDITY`, qui
+/// ne sert qu'à ajouter une passkey (contrainte de la migration 0009). Un code saisi de plus de
+/// `RECOVERY_CODE_INPUT_MAX_BYTES` octets est refusé avant d'être lu.
+pub const RECOVERY_CODE_COUNT: usize = 10;
+pub const RECOVERY_CODE_BYTES: usize = 16;
+pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
+/// Connexion par code : en plus de la limite par IP de la connexion, au plus `RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT` essais
+/// par adresse (empreinte HMAC, jamais l'adresse en clair) et par `RECOVERY_ATTEMPT_WINDOW`, que le compte existe ou non.
+pub const RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT: u32 = 5;
+pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
+pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
+
+/// Ré-authentification (P0-T8b4c) : une signature de passkey faite pour la session courante ouvre une seule action
+/// sensible (ajout de passkey, nouveaux codes de récupération) pendant au plus `REAUTH_VALIDITY`.
+pub const REAUTH_VALIDITY: Duration = Duration::from_mins(5);
+
+/// Connexions simultanées à PostgreSQL ouvertes par l'application.
+pub const DB_MAX_CONNECTIONS: u32 = 10;
+
+/// Attente maximale d'une connexion à PostgreSQL (`/readyz` répond 503 au-delà au lieu de rester bloqué).
+pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Nom affiché d'un agent (contrainte SQL de `DATA_MODEL.md`).
+pub const AGENT_DISPLAY_NAME_MAX_CHARS: usize = 80;
+
+// Journal d'audit (DATA_MODEL.md, `audit_log`) : mêmes bornes que les contraintes SQL de la migration 0003.
+pub const AUDIT_CODE_MAX_SEGMENTS: usize = 4;
+pub const AUDIT_CODE_SEGMENT_MAX_BYTES: usize = 32;
+pub const AUDIT_DETAILS_MAX_ENTRIES: usize = 16;
+pub const AUDIT_DETAILS_MAX_BYTES: usize = 4 * KIB;
+/// Lignes d'un export d'audit (au-delà, l'export suivant reprend la suite).
+pub const AUDIT_EXPORT_MAX_ROWS: usize = 100_000;
+/// Taille d'un fichier d'export d'audit, signature comprise : borne la mémoire de l'export et de sa vérification.
+pub const AUDIT_EXPORT_MAX_BYTES: usize = 32 * MIB;
+/// Lignes lues par requête pendant un export (la mémoire ne dépend pas du nombre de lignes en attente).
+pub const AUDIT_EXPORT_PAGE_ROWS: usize = 1_000;
+/// Fichier d'un secret lu au démarrage (`$CREDENTIALS_DIRECTORY/<nom>`).
+pub const SECRET_FILE_MAX_BYTES: usize = 4 * KIB;
+
+/// `Authentication-Results` (P1-T3a) : en-têtes examinés au plus pour trouver celui du serveur de confiance ; taille
+/// d'une valeur ; résultats (`méthode=résultat`) par en-tête ; commentaires imbriqués. Au-delà : authentification inconnue.
+pub const AUTH_RESULTS_MAX_HEADERS: usize = 64;
+pub const AUTH_RESULTS_MAX_HEADER_BYTES: usize = 8 * 1024;
+pub const AUTH_RESULTS_MAX_RESULTS: usize = 32;
+pub const AUTH_RESULTS_MAX_COMMENT_DEPTH: usize = 8;
+
+/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte ou HTML (comme
+/// `messages.body_text`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
+pub const PARSED_MAX_RECIPIENTS: usize = 100;
+pub const PARSED_MAX_CLASSIFICATION_HEADERS: usize = 32;
+pub const PARSED_MAX_BODY_CHARS: usize = 200_000;
+pub const PARSED_MAX_SUBJECT_CHARS: usize = 998;
+pub const PARSED_MAX_MESSAGE_ID_BYTES: usize = 998;
+pub const PARSED_MAX_REFERENCES: usize = 100;
+/// Adresse brute (longueur de ligne de la RFC 5322) ; nom et type d'une pièce jointe.
+pub const PARSED_MAX_FIELD_CHARS: usize = 998;
+pub const PARSED_MAX_NAME_CHARS: usize = 255;
+/// Boucle (EMAIL §2 étape 5) : au-delà de ce nombre d'emails d'un même expéditeur en une heure, les suivants sont une boucle.
+pub const LOOP_MAX_PER_SENDER_PER_HOUR: u32 = 20;
+/// Partie `message/delivery-status` ou `text/rfc822-headers` d'un DSN : octets lus au plus (P1-T4b).
+pub const DSN_MAX_BYTES: usize = 64 * KIB;

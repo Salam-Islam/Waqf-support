@@ -1,0 +1,213 @@
+//! Commandes, événements et décision pure : `decide(&State, Command, now) -> Result<Decided, DomainError>`.
+//! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
+
+use crate::authz::{CanAssign, CanIngest, CanNote};
+use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
+use crate::ids::{AgentId, ConversationId, TagId};
+use crate::limits;
+use crate::timestamp::Timestamp;
+use crate::version::Version;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub(crate) id: ConversationId,
+    pub(crate) status: ConversationStatus,
+    pub(crate) sensitivity: Sensitivity,
+    pub(crate) assignee: Option<AgentId>,
+    /// Emplacements fixes, sans doublon : borné par construction et sans allocation (vérifiable par Kani).
+    pub(crate) tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION],
+    pub(crate) version: Version,
+}
+
+impl Conversation {
+    /// Reconstitue une conversation lue en base (`store`, P0-T5c), sans passer par `apply` : les tags arrivent avec leur
+    /// table (P1-T11). Le statut lu en base n'y est entré que par `decide` et `apply`.
+    pub fn restore(
+        id: ConversationId,
+        status: ConversationStatus,
+        sensitivity: Sensitivity,
+        assignee: Option<AgentId>,
+        version: Version,
+    ) -> Self {
+        Self { id, status, sensitivity, assignee, tags: [None; limits::MAX_TAGS_PER_CONVERSATION], version }
+    }
+    pub fn assignee(&self) -> Option<AgentId> {
+        self.assignee
+    }
+    pub fn status(&self) -> ConversationStatus {
+        self.status
+    }
+    pub fn sensitivity(&self) -> Sensitivity {
+        self.sensitivity
+    }
+    pub fn version(&self) -> Version {
+        self.version
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    NotOpened,
+    /// En boîte : une conversation (emplacements de tags compris) pèse bien plus que `NotOpened`.
+    Opened(Box<Conversation>),
+}
+
+/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0). L'ouverture et `MarkSpamBySystem` (email
+/// relevé dans les indésirables, F-MAIL-IN-1, refusé sur une demande sensible) viennent du job de réception (`CanIngest`).
+/// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Open { cap: CanIngest, id: ConversationId, sensitivity: Sensitivity },
+    AddNote { cap: CanNote },
+    Assign { cap: CanAssign, agent: AgentId },
+    Tag { cap: CanAssign, tag: TagId },
+    Snooze { cap: CanAssign, until: Timestamp },
+    Resolve { cap: CanAssign },
+    Reopen { cap: CanAssign },
+    Unsnooze { cap: CanAssign },
+    MarkSpam { cap: CanAssign },
+    MarkSpamBySystem { cap: CanIngest },
+}
+
+/// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    ConversationOpened { id: ConversationId, sensitivity: Sensitivity },
+    InternalNoteAdded { author: AgentId },
+    Assigned { agent: AgentId },
+    Tagged { tag: TagId },
+    StatusChanged { to: ConversationStatus },
+}
+
+/// Ce que `decide` a accepté : la conversation, la version sur laquelle la décision a été prise (`None` avant l'ouverture),
+/// l'auteur tiré de la capacité de la commande et les événements. Champs privés : seul `decide` en fabrique, donc le store
+/// n'écrit que des événements décidés ici, au nom de l'agent que l'autorisation a reconnu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decided {
+    conversation: ConversationId,
+    version: Option<Version>,
+    actor: Actor,
+    events: Vec<Event>,
+}
+
+impl Decided {
+    pub fn conversation(&self) -> ConversationId {
+        self.conversation
+    }
+    pub fn expected_version(&self) -> Option<Version> {
+        self.version
+    }
+    pub fn actor(&self) -> Actor {
+        self.actor
+    }
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+}
+
+/// Auteur d'une commande : l'agent de sa capacité ; le système pour la réception (`CanIngest`).
+fn command_actor(command: &Command) -> Actor {
+    match command {
+        Command::Open { .. } | Command::MarkSpamBySystem { .. } => Actor::System,
+        Command::AddNote { cap } => Actor::Agent(cap.agent()),
+        Command::Assign { cap, .. }
+        | Command::Tag { cap, .. }
+        | Command::Snooze { cap, .. }
+        | Command::Resolve { cap }
+        | Command::Reopen { cap }
+        | Command::Unsnooze { cap }
+        | Command::MarkSpam { cap } => Actor::Agent(cap.agent()),
+    }
+}
+
+/// Décide sans rien modifier. Une commande acceptée produit toujours au moins un événement.
+pub fn decide(state: &State, command: Command, now: Timestamp) -> Result<Decided, DomainError> {
+    let actor = command_actor(&command);
+    match (state, &command) {
+        (State::NotOpened, Command::Open { id, sensitivity, .. }) => {
+            let events = vec![Event::ConversationOpened { id: *id, sensitivity: *sensitivity }];
+            Ok(Decided { conversation: *id, version: None, actor, events })
+        }
+        (State::NotOpened, _) => Err(DomainError::NotOpened),
+        (State::Opened(conversation), _) => {
+            let events = decide_opened(conversation, command, now)?;
+            Ok(Decided { conversation: conversation.id, version: Some(conversation.version), actor, events })
+        }
+    }
+}
+
+fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) -> Result<Vec<Event>, DomainError> {
+    conversation.version.next().map_err(|_| DomainError::VersionOverflow)?;
+    let trigger = match command {
+        Command::Open { .. } => return Err(DomainError::AlreadyOpened),
+        Command::AddNote { cap } => return Ok(vec![Event::InternalNoteAdded { author: cap.agent() }]),
+        Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
+        Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
+        Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
+        Command::Snooze { until, .. } => Trigger::Snooze { until },
+        Command::Resolve { cap } => Trigger::Resolve { by: Actor::Agent(cap.agent()) },
+        Command::Reopen { .. } => Trigger::Reopen,
+        Command::Unsnooze { .. } => Trigger::Unsnooze,
+        Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
+        Command::MarkSpamBySystem { .. } if conversation.sensitivity == Sensitivity::Sensitive => {
+            return Err(DomainError::SensitiveNeverSpamBySystem);
+        }
+        Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },
+    };
+    match transition(&conversation.status, &trigger, conversation.sensitivity, now)? {
+        Outcome::Status(to) if to == conversation.status => Err(DomainError::NoChange),
+        Outcome::Status(to) => Ok(vec![Event::StatusChanged { to }]),
+        // Aucune commande de P0-T3 ne correspond à un message reçu : cas impossible, refusé plutôt que paniquer.
+        Outcome::NewLinkedConversation => Err(DomainError::InvalidTransition),
+    }
+}
+
+fn tag_event(conversation: &Conversation, tag: TagId) -> Result<Event, DomainError> {
+    if conversation.tags.contains(&Some(tag)) {
+        Err(DomainError::NoChange)
+    } else if !conversation.tags.contains(&None) {
+        Err(DomainError::TooManyTags)
+    } else {
+        Ok(Event::Tagged { tag })
+    }
+}
+
+/// Applique les événements d'une commande acceptée ; `version` augmente de 1 (une liste vide ne change rien).
+pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
+    if events.len() > limits::MAX_EVENTS_PER_COMMAND {
+        return Err(DomainError::TooManyEvents);
+    }
+    let mut conversation = match (state, events) {
+        (_, []) => return Ok(state.clone()),
+        (State::NotOpened, [Event::ConversationOpened { id, sensitivity }]) => {
+            return Ok(State::Opened(Box::new(Conversation {
+                id: *id,
+                status: ConversationStatus::Open,
+                sensitivity: *sensitivity,
+                assignee: None,
+                tags: [None; limits::MAX_TAGS_PER_CONVERSATION],
+                version: Version::INITIAL,
+            })));
+        }
+        (State::NotOpened, [Event::ConversationOpened { .. }, ..]) => return Err(DomainError::AlreadyOpened),
+        (State::NotOpened, _) => return Err(DomainError::NotOpened),
+        (State::Opened(conversation), _) => conversation.clone(),
+    };
+    // `take` : borne connue à la compilation, la boucle reste petite pour Kani.
+    for event in events.iter().take(limits::MAX_EVENTS_PER_COMMAND) {
+        match event {
+            Event::ConversationOpened { .. } => return Err(DomainError::AlreadyOpened),
+            Event::InternalNoteAdded { .. } => {}
+            Event::Assigned { agent } => conversation.assignee = Some(*agent),
+            Event::Tagged { tag } => {
+                tag_event(&conversation, *tag)?;
+                if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {
+                    *slot = Some(*tag);
+                }
+            }
+            Event::StatusChanged { to } => conversation.status = *to,
+        }
+    }
+    conversation.version = conversation.version.next().map_err(|_| DomainError::VersionOverflow)?;
+    Ok(State::Opened(conversation))
+}

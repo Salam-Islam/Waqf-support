@@ -1,0 +1,228 @@
+//! Image Docker de production (P0-T9a1). Ces tests exigent Docker et l'image déjà construite : ils ne tournent pas
+//! avec `just test` (profil nextest par défaut) mais avec `just image` et le job CI `image` (profil nextest `image`).
+//! L'image testée est `$WAQF_IMAGE`, sinon `waqf-app:test`. Le test de la pile de staging (P0-T9b2) exige aussi
+//! `docker compose` et `curl`, et tire les images de Caddy et de PostgreSQL.
+
+use std::error::Error;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
+
+use domain::limits::MIB;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// Taille maximale de l'image sur disque, décompressée (`docker image inspect`, champ `Size`), critère de P0-T9a.
+const IMAGE_MAX_BYTES: usize = 100 * MIB;
+/// Attente maximale du démarrage : 50 essais espacés de 200 ms.
+const HEALTH_ATTEMPTS: u32 = 50;
+/// Services de `deploy/staging/compose.yaml` qui exécutent l'image de l'application.
+const APP_SERVICES_OVERRIDE: [&str; 3] = ["app", "migrate", "bootstrap"];
+
+fn image() -> String {
+    std::env::var("WAQF_IMAGE").unwrap_or_else(|_| "waqf-app:test".to_owned())
+}
+
+/// Lance `docker` et renvoie sa sortie standard, ou une erreur avec sa sortie d'erreur.
+fn docker(args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = Command::new("docker").args(args).output()?;
+    if !out.status.success() {
+        return Err(format!("docker {args:?} : {}", String::from_utf8_lossy(&out.stderr)).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+/// Conteneur supprimé à la fin du test, même en cas d'échec.
+struct Container(String);
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        let _ = Command::new("docker").args(["rm", "--force", &self.0]).output();
+    }
+}
+
+/// Réponse brute de `GET /healthz`, ou `None` si le serveur ne répond pas encore.
+fn get_healthz(addr: SocketAddr) -> Option<String> {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    Some(response)
+}
+
+#[test]
+fn ac_p0_t9a_image_runs_as_non_root() -> TestResult {
+    let image = image();
+    let user = docker(&["image", "inspect", "--format", "{{.Config.User}}", &image])?;
+    let uid: u32 =
+        user.split(':').next().unwrap_or("").parse().map_err(|_| format!("USER non numérique : {user:?}"))?;
+    assert_ne!(uid, 0, "l'image déclare l'utilisateur root");
+
+    // Lancé comme en production (OPERATIONS §2) : système de fichiers en lecture seule, aucune capacité Linux.
+    let dir = std::env::temp_dir().join(format!("waqf-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("config.toml"),
+        // Base absente (socket inexistant) : le service démarre quand même, `/readyz` répond 503.
+        "listen = \"0.0.0.0:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\nlog_level = \"info\"\n\
+         conversation_prefix = \"WS\"\ndatabase_url = \"postgres:///waqf?host=/run/postgresql&user=app_rw\"\n",
+    )?;
+    let volume = format!("{}:/etc/waqf:ro", dir.display());
+    let csrf = format!("WAQF_CSRF_KEY={}", "ab".repeat(32));
+    let ip_hash = format!("WAQF_IP_HASH_KEY={}", "ef".repeat(32));
+    let flags = "run --detach --read-only --cap-drop ALL --security-opt no-new-privileges --publish 127.0.0.1::8080";
+    let mut args: Vec<&str> = flags.split_whitespace().collect();
+    args.extend(["--volume", &volume, "--env", &csrf, "--env", &ip_hash, &image]);
+    let id = docker(&args)?;
+    let container = Container(id);
+
+    let port = docker(&["port", &container.0, "8080/tcp"])?;
+    let addr: SocketAddr = port.lines().next().unwrap_or("").parse()?;
+    let mut healthy = false;
+    for _ in 0..HEALTH_ATTEMPTS {
+        if get_healthz(addr).is_some_and(|r| r.starts_with("HTTP/1.1 200")) {
+            healthy = true;
+            break;
+        }
+        sleep(Duration::from_millis(200));
+    }
+    let logs = || docker(&["logs", &container.0]).unwrap_or_default();
+    assert!(healthy, "/healthz ne répond pas 200 ; journaux :\n{}", logs());
+
+    // Utilisateur réel de chaque processus du conteneur, vu depuis l'hôte.
+    let top = docker(&["top", &container.0, "-o", "pid,uid,comm"])?;
+    let uids: Vec<&str> = top.lines().skip(1).filter_map(|l| l.split_whitespace().nth(1)).collect();
+    assert!(!uids.is_empty(), "aucun processus : {top}");
+    assert!(uids.iter().all(|u| *u != "0"), "un processus tourne en root : {top}");
+    drop(container);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9a_image_under_100mib() -> TestResult {
+    let size: usize = docker(&["image", "inspect", "--format", "{{.Size}}", &image()])?.parse()?;
+    assert!(size > 0 && size < IMAGE_MAX_BYTES, "image de {} Mio, plafond {} Mio", size / MIB, IMAGE_MAX_BYTES / MIB);
+    Ok(())
+}
+
+/// Pile de staging lancée par le test, arrêtée et effacée (volumes compris) à la fin, même en cas d'échec.
+struct Stack {
+    project: String,
+    files: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+impl Stack {
+    fn compose(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
+        let mut command = Command::new("docker");
+        command.args(["compose", "--project-name", &self.project]);
+        for file in &self.files {
+            command.args(["--file", file]);
+        }
+        command.envs(self.env.iter().map(|(k, v)| (k, v))).args(args).output()
+    }
+
+    /// Sortie standard d'une commande `docker compose` qui doit réussir.
+    fn ok(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let out = self.compose(args)?;
+        if !out.status.success() {
+            return Err(format!("docker compose {args:?} : {}", String::from_utf8_lossy(&out.stderr)).into());
+        }
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    }
+}
+
+impl Drop for Stack {
+    fn drop(&mut self) {
+        let _ = self.compose(&["down", "--volumes", "--timeout", "5"]);
+    }
+}
+
+fn free_port() -> Result<u16, Box<dyn Error>> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+/// `deploy/staging/compose.yaml` en entier (Caddy, application, PostgreSQL), comme au premier déploiement :
+/// amorçage, migrations, démarrage, puis `/readyz` répond sur le réseau interne et `/healthz` à travers Caddy (TLS 1.3
+/// interne pour `localhost`), qui ne sert jamais `/readyz`.
+/// Sur la pile en marche, les conditions du propriétaire (SECURITY §10) : PostgreSQL n'écoute sur aucun port TCP,
+/// dossier du socket en 0770, connexion sans mot de passe refusée, socket absent du conteneur Caddy.
+#[test]
+fn ac_p0_t9b_readyz_after_boot() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("waqf-staging-{}", std::process::id()));
+    let secrets = dir.join("secrets");
+    std::fs::create_dir_all(&secrets)?;
+    for (name, value) in [
+        ("csrf_key", "cd".repeat(32)),
+        ("ip_hash_key", "ef".repeat(32)),
+        ("db_password", format!("app-{}", std::process::id())),
+        ("migrator_password", format!("migrator-{}", std::process::id())),
+        ("superuser_password", format!("superuser-{}", std::process::id())),
+    ] {
+        std::fs::write(secrets.join(name), format!("{value}\n"))?;
+    }
+    // L'image locale n'a pas de digest de registre : elle remplace celle de GHCR pour ce test seulement.
+    let image = image();
+    let services = APP_SERVICES_OVERRIDE.iter().map(|s| format!("  {s}:\n    image: {image}\n")).collect::<String>();
+    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}"))?;
+    let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/compose.yaml");
+    let https = free_port()?;
+    let stack = Stack {
+        project: format!("waqf-staging-{}", std::process::id()),
+        files: vec![compose.to_owned(), dir.join("override.yaml").display().to_string()],
+        env: vec![
+            ("WAQF_APP_DIGEST".into(), format!("sha256:{}", "0".repeat(64))),
+            ("WAQF_SECRETS".into(), secrets.display().to_string()),
+            ("WAQF_DOMAIN".into(), "localhost".into()),
+            ("WAQF_HTTP_PORT".into(), free_port()?.to_string()),
+            ("WAQF_HTTPS_PORT".into(), https.to_string()),
+        ],
+    };
+
+    stack.ok(&["up", "--detach", "--wait", "postgres"])?;
+    stack.ok(&["run", "--rm", "bootstrap"])?;
+    stack.ok(&["run", "--rm", "migrate"])?;
+    stack.ok(&["up", "--detach", "app", "caddy"])?;
+    // `/readyz` sur le réseau interne seulement (relecture de sécurité de P0, B9), comme les tests de fumée de deploy.sh.
+    let readyz = ["exec", "-T", "caddy", "wget", "-q", "-T", "2", "-O-", "http://app:8080/readyz"];
+    let mut ready = String::new();
+    for _ in 0..HEALTH_ATTEMPTS {
+        ready = stack.ok(&readyz).unwrap_or_default();
+        if ready == "ready" {
+            break;
+        }
+        sleep(Duration::from_millis(200));
+    }
+    let logs = || stack.ok(&["logs", "--no-color"]).unwrap_or_default();
+    assert_eq!(ready, "ready", "/readyz sur le réseau interne ; journaux :\n{}", logs());
+    // À travers Caddy (`--insecure` : autorité interne de Caddy, propre à cette pile jetable) : `/healthz` répond,
+    // `/readyz` jamais (404), et TLS 1.2 est refusé (B3).
+    let curl = |extra: &[&str], path: &str| -> Result<String, Box<dyn Error>> {
+        let url = format!("https://localhost:{https}{path}");
+        let base = ["--silent", "--insecure", "--max-time", "5", "--write-out", " %{http_code}"];
+        let out = Command::new("curl").args(base).args(extra).arg(&url).output()?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert_eq!(curl(&[], "/healthz")?, "ok 200", "/healthz à travers Caddy ; journaux :\n{}", logs());
+    assert!(curl(&[], "/readyz")?.ends_with(" 404"), "/readyz public");
+    assert_eq!(curl(&["--tls-max", "1.2"], "/healthz")?, " 000", "TLS 1.2 accepté");
+
+    // Aucune socket TCP en écoute (état 0A) dans le conteneur PostgreSQL.
+    // IPv6 peut être absent du conteneur (aucun réseau) : seules les tables présentes sont lues.
+    let tcp = stack.ok(&["exec", "-T", "postgres", "sh", "-c", "cat /proc/net/tcp*"])?;
+    let listening: Vec<&str> = tcp.lines().filter(|l| l.split_whitespace().nth(3) == Some("0A")).collect();
+    assert!(listening.is_empty(), "PostgreSQL écoute en TCP : {listening:?}");
+    assert_eq!(stack.ok(&["exec", "-T", "postgres", "stat", "-c", "%a", "/run/waqf-pg"])?, "770");
+    let no_password = ["exec", "-T", "postgres", "psql", "-h", "/run/waqf-pg", "-U", "app_rw", "-d", "waqf"];
+    let refused = stack.compose(&[&no_password[..], &["-w", "-c", "SELECT 1"]].concat())?;
+    assert!(!refused.status.success(), "connexion sans mot de passe acceptée");
+    let in_caddy = stack.compose(&["exec", "-T", "caddy", "test", "-e", "/run/waqf-pg"])?;
+    assert!(!in_caddy.status.success(), "le socket ne doit pas être visible de Caddy");
+    drop(stack);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

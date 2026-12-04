@@ -1,0 +1,17 @@
+From: Nadia <nadia@example.net>
+To: support@example.org
+Subject: Question
+Date: Thu, 03 Dec 2026 10:00:00 +0100
+Message-ID: <a4@example.net>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b4"
+
+--b4
+Content-Type: text/plain; charset=utf-8
+
+Texte simple
+--b4
+Content-Type: text/html; charset=utf-8
+
+<p>Texte <b>riche</b></p>
+--b4--

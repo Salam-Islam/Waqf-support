@@ -1,0 +1,18 @@
+# Serveur IMAP de test (P1-T1b, jamais en production) : contrat d'`InboundMailSource` rejoué sur Dovecot 2.4.4 (épinglé).
+# TLS par l'autorité de test de `just mail-up` (target/, jamais commitée). Tout nom d'utilisateur est admis avec le mot
+# de passe de test : une boîte vide par test. Port publié sur 127.0.0.1 seulement.
+name: waqf-mail
+
+services:
+  dovecot:
+    image: dovecot/dovecot:2.4.4@sha256:723e3392fe16c6fad8ddc605ea767cc01b4bad9cd9f13eb1dbac15e79c89b2d4
+    environment:
+      # Valeur de test sans secret, aussi écrite par les tests (crates/mail/tests/imap_dovecot.rs).
+      USER_PASSWORD: "aaaa-bbbb"
+    ports:
+      - "127.0.0.1:31993:31993"
+    volumes:
+      - ../../target/dev-mail/tls:/etc/dovecot/ssl:ro
+      - ./dovecot-test.conf:/etc/dovecot/conf.d/zz-waqf-test.conf:ro
+    security_opt:
+      - no-new-privileges:true

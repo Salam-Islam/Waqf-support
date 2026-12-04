@@ -1,0 +1,419 @@
+# PLAN — tâches de réalisation
+
+> Les numéros de PR cités ci-dessous (PR #n) renvoient à l'historique de développement d'origine, non publié.
+
+Règles :
+- **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production et 900 lignes au total, tests et docs compris, hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
+- Ordre : on ne commence une phase que si la précédente est **verte** (CI) et validée par le propriétaire.
+- Pour chaque tâche : écrire d'abord les tests listés (« Tests d'abord »), montrer qu'ils échouent, puis implémenter.
+- Statut à tenir à jour dans ce fichier : `[ ]` à faire · `[~]` en cours · `[x]` fait (avec lien de PR).
+- Les estimations sont en **sessions** (environ 1 à 2 h chacune), à un rythme de bénévole.
+
+---
+
+## P0 — Fondations (≈ 15 sessions)
+
+Préalable : **ADR 0012 (dépendances P0) validé** par le propriétaire. La tâche du PLAN vaut demande explicite pour créer les fichiers protégés qu'elle cite
+(`.github/workflows/`, `deny.toml`…) ; les modifier ensuite reste soumis à demande explicite.
+
+**P0-T1 — Dépôt et outillage** — découpée en deux PR (décision du propriétaire, 2 déc. 2026 : le total dépassait 400 lignes).
+**[x] P0-T1a** (PR #3) : workspace, `rust-toolchain.toml`, `[workspace.lints]`, `justfile`, `tools.toml`, `rustfmt.toml`, `clippy.toml`, `.editorconfig`, `deny.toml`. Tests : `ac_p0_t1_domain_has_no_io_deps`, `ac_p0_t1_direct_deps_in_adr_0012` (les dépendances directes de chaque crate figurent dans l'ADR 0012, dans la même série de version).
+**[x] P0-T1b** (PR #4) : `.github/workflows/ci.yml` (dont job Kani), `renovate.json`, `.gitleaks.toml`, `.gitignore` (secrets), `[advisories]` de `deny.toml`. Test : `ac_p0_t1_traceability_complete`.
+Description commune :
+Workspace (crates vides : `domain mail kb ai store web jobs app sim testkit`), `rust-toolchain.toml` (stable épinglée), `justfile`,
+`rustfmt.toml`, `clippy.toml`, `deny.toml` (SECURITY §9, liste blanche = ADR 0012), `.editorconfig`, `renovate.json` (quarantaine de 7 jours), `.gitleaks.toml`,
+`[workspace.lints]` dans `Cargo.toml` (`unsafe_code = "forbid"` ; `clippy::unwrap_used`, `expect_used`, `panic`, `indexing_slicing` en `deny` hors tests ;
+`clippy::pedantic` sur `domain` avec ses exceptions décidées une fois ici, jamais par `#[allow]` local ;
+`debug_assert!` autorisé pour les invariants en debug, la même vérification en production renvoyant une erreur et une alerte, jamais une panique),
+`.github/workflows/ci.yml` minimal (fmt, clippy, nextest, deny, gitleaks, **job Kani** sur les crates modifiées, **vérification de la matrice de traçabilité**), Actions épinglées par SHA.
+Tests d'abord : `ac_p0_t1_domain_has_no_io_deps` (vérifie via `cargo metadata` que `domain` ne dépend ni de tokio, ni de sqlx, ni de reqwest, ni d'axum),
+`ac_p0_t1_traceability_complete` (chaque `AC-…` de SPEC figure dans `TRACEABILITY.md` avec une tâche ; chaque test cité existe une fois la tâche faite).
+**[ ] Maintenance, le 9 décembre 2026** : passer `pin-project-lite` à 0.2.19 (`cargo update -p pin-project-lite --precise 0.2.19`) et supprimer son exception de `[advisories]` dans `deny.toml` (0.2.18 retirée de crates.io le 2 déc. ; exception datée, accord du propriétaire du 2 déc. 2026). Un fil la reprend ce jour-là, seulement avec l'accord de Bello.
+
+**P0-T2 — Types de base du domaine** — découpée en trois PR (décision du propriétaire, 2 déc. 2026 : le total dépasserait 400 lignes).
+**[x] P0-T2a** (PR #5) : `EmailAddress` (strict, ASCII, minuscules ; voir EMAIL §2bis), `domain::limits` (une constante par limite, tailles en Kio/Mio), erreurs sans donnée personnelle.
+Tests d'abord : `prop_email_parse_roundtrip`, `ac_p0_t2_rejects_invalid_emails` (liste de cas tordus), `prop_email_parse_total_and_canonical`, `ac_p0_t2_email_accepts_usual_addresses`, `ac_p0_t2_email_length_boundaries`, `ac_p0_t2_email_errors_and_debug_never_echo_input`, `ac_p0_t2_limits_match_docs`.
+**[x] P0-T2b** (PR #6) : `ConversationId`, `AgentId`, `ContactId` (UUID à tirets seulement, rendu en minuscules, UUID nul refusé, aucune génération dans `domain`), `ConversationNumber` (`WS-1234`, de 1 à la limite de `bigint`),
+`Locale` (code de langue ; sens d'écriture : `ar`, `fa`, `he`, `ur`, `ps`, `sd`, `ug`, `ckb`, `dv`, `yi`), `Timestamp` (microsecondes UTC, durées écoulées seulement : aucun calcul de calendrier écrit à la main, la crate `time` n'intervient qu'aux frontières), `Version`.
+Tests d'abord : `prop_conversation_number_roundtrip`, `ac_p0_t2_rejects_invalid_conversation_numbers`, `ac_p0_t2_ids_reject_nil_and_non_canonical_forms`, un test par langue RTL (`ac_p0_t2_locale_rtl_<code>`), `ac_p0_t2_timestamp_bounds`, `ac_p0_t2_version_overflow_is_an_error_not_a_panic`.
+**[x] P0-T2c** (PR #7) : traits `Clock` et `Rng` (aléa **non secret** : simulation, jitter) dans `domain::ports`, avec `FakeClock` et `SeededRng` dans `testkit` ;
+port distinct `SecretRng` pour les secrets (jetons, identifiants de session, codes de récupération), **non constructible depuis une graine** : un test de compilation (`trybuild`) prouve qu'on ne peut pas utiliser `SeededRng` là où un `SecretRng` est exigé. L'adaptateur de production (`getrandom`) arrive avec le premier usage (P0-T8a).
+Tests d'abord : `ac_p0_t2_seeded_rng_cannot_be_used_as_secret` (`trybuild`), `ac_p0_t2_secret_rng_has_no_unlisted_implementation`, `prop_seeded_rng_deterministic`, `ac_p0_t2_seeded_rng_matches_reference_vectors`, `ac_p0_t2_fake_clock_starts_where_told_and_advances`, `ac_p0_t2_fake_clock_never_leaves_bounds`.
+
+**[x] P0-T2d** (PR #27) (après P0-T3, ADR 0014) : préfixe des numéros de conversation configurable au lieu de `WS-` codé en dur. Newtype `ConversationPrefix` (1 à 5 lettres majuscules ASCII) ;
+`ConversationNumber` ne stocke que le nombre, l'analyse et l'affichage reçoivent le préfixe ; clé `conversation_prefix` de `config.toml` validée au démarrage (`WS` pour Waqf Support).
+Tests d'abord : `ac_p0_t2_conversation_prefix_rejects_invalid`, `prop_conversation_number_roundtrip` (avec un préfixe quelconque valide), `ac_p0_t2_number_with_other_prefix_rejected`.
+
+**[x] P0-T3 — Machine à états et décisions de base** (PR #20)
+`ConversationStatus`, `transition()` (table d'ARCHITECTURE §5, avec `Reopen`, `Unsnooze`, `Spam { by: Actor }`, pas d'`AutoResolve` sur une conversation sensible),
+`Command`/`Event` (ouvrir, note, assigner, taguer, mettre en attente, résoudre, rouvrir, réveiller, spam), `decide()` pur.
+Tests d'abord : `prop_transitions_only_from_table`, `prop_version_strictly_increments`, `ac_p0_t3_sensitive_never_autoresolved`, preuves **K1, K3** (VERIFICATION §2, exécutées par le job Kani de P0-T1), tests exhaustifs de la table.
+
+**[x] P0-T4 — Autorisation par capacités** (PR #26)
+`Role`, `Actor`, capacités (`CanReply`, `CanNote`, `CanAssign`, `CanAdmin`, `CanEditKb`, `CanResolveSensitive`), constructeurs privés.
+Tests d'abord : `ac_p0_t4_permission_matrix_exhaustive` (rôle × commande = SPEC §0), test de compilation (`trybuild`) prouvant qu'on ne peut pas construire une capacité hors de `authz`.
+Note (relecture de sécurité de la PR #18, M4) : rendre privés les champs de `domain::audit::AuditEntry` et ne la construire que par `AuditEntry::by_agent(&capacité, …)`,
+`AuditEntry::by_contact(&session_contact, …)` ou `AuditEntry::system(…)`, pour que l'acteur d'une ligne d'audit vienne toujours de l'authentification, jamais d'une requête.
+Réalisé avec `Principal` (agent authentifié + rôle) au lieu d'`Actor` (déjà pris par l'auteur d'un statut) et `CanInviteAgent` (admin, préalable de P0-T8c) ; `Principal::new` réservé à la couche d'authentification (test `ac_p0_t4_principal_built_only_by_authn`).
+Relecture de sécurité de la PR #26 : `Principal::new` interdit par `disallowed-methods` (`clippy.toml`, test `ac_p0_t4_principal_new_refused_by_clippy`), compte désactivé refusé (`AccountState`, `Denied::Disabled`),
+capacités, `Principal` et `Command` ni `Clone` ni `Copy` (test `ac_p0_t4_capability_cannot_be_cloned`), `CanResolveSensitive` lié à une conversation.
+**`CanAssign` provisoire** (architecte, 2 déc. 2026) : il couvre « traiter » (assigner, taguer, changer le statut) faute de capacité dédiée ; à revoir quand les rôles se préciseront.
+
+**[x] P0-T5a — Schéma : agents et authentification** (PR #9)
+Complément : collation intégrée de PostgreSQL 18 pour toutes les bases (ADR 0013), test `ac_p0_t5_database_uses_builtin_collation`.
+`deploy/dev/compose.yaml` (Postgres 18) ; migrations : `agents`, `sessions`, `agent_invitations`, `agent_passkeys`, `agent_recovery_codes`, `teams`, `team_members`, `settings` ; rôles SQL (`app_rw`, `app_ro`, `audit_writer`, `migrator`) et droits.
+Tests d'abord : `ac_p0_t5a_roles_least_privilege` (`app_rw` ne peut ni créer ni supprimer de table), `ac_p0_t5a_tokens_stored_hashed` (INV-9 au niveau du schéma).
+
+**[x] P0-T5b — Schéma : contacts, conversations, événements, outbox** (PR #16)
+Migrations : `contacts`, `contact_emails`, `mailboxes`, `conversations` (contraintes `status_by_kind`), `messages`, `conversation_events`, `outbox`.
+Tests d'abord : `ac_p0_t5b_events_append_only` (UPDATE et DELETE refusés pour `app_rw`), `ac_p0_t5b_status_author_constraints` (CHECK de `status_by_kind`).
+
+**[~] P0-T5c — Persistance transactionnelle** (PR #29)
+`store::PgRepo` : charger une conversation `FOR UPDATE`, appliquer les événements, incrémenter la version, écrire les événements et l'outbox, `NOTIFY`, en une transaction.
+Fait : `decide` renvoie `Decided` (conversation, version sur laquelle la décision est prise, auteur tiré de la capacité de la commande, événements),
+à champs privés : seul `decide` en fabrique (exigence de l'architecte, relecture de sécurité de P0-T4, M3). `commit` ne reçoit pas d'auteur :
+il prend celui de `Decided` pour les événements et refuse une ligne d'audit d'un autre auteur (`ActorMismatch`). `PgRepo::load`, puis `PgRepo::commit(Change)` (rôle `app_rw`), qui n'accepte qu'une `Decided` ;
+ordre dans la transaction : verrou de ligne, comparaison avec la version de la décision (`StaleVersion`), `apply`,
+colonnes `status*` et `assignee_id`, `conversation_events` (`store::conversation::event_record` : identifiants, codes et nombres seulement), outbox fourni par l'appelant,
+`pg_notify('conv_changed', id)`, puis la ligne d'audit éventuelle en dernier ; erreurs réduites au SQLSTATE. `Conversation::restore` reconstitue l'état lu.
+L'ouverture (création, avec l'ingestion en P1) et les tags (table en P1-T11) renvoient `Unsupported` pour l'instant.
+Tests d'abord : `ac_p0_t5c_stale_version_rejected`, `ac_p0_t5c_atomic_state_event_outbox` (panne injectée au milieu : rien n'est écrit), `ac_p0_t5c_events_have_no_personal_data` (INV-11),
+`ac_p0_t5c_every_status_roundtrips`, `ac_p0_t5c_decided_only_from_decide` (test de compilation), `ac_p0_t5c_testkit_only_dev_dependency`
+(`testkit::active_principal` fournit un agent aux tests de `store` ; `testkit` ne doit rester qu'une dépendance de test).
+
+**P0-T6 — Journal d'audit chaîné** — découpée en deux PR (décision de l'architecte, 2 déc. 2026 : le total dépasserait 400 lignes de production).
+Table `audit_log`, fonction `audit_append(...)` `SECURITY DEFINER` possédée par `audit_writer` qui sérialise la chaîne (ARCHITECTURE §7), chaîne de hachage,
+fonction `verify_chain()`, export quotidien (fichier JSONL signé) — le stockage Object Lock vient en P2-T14.
+**[x] P0-T6a** (PR #17) : migration `0003_audit_log.sql` : schéma `audit` possédé par le rôle `audit_owner` (NOLOGIN, sans membre),
+table, `audit_hash`, `audit_append`, `verify_chain`, `details_ok`, déclencheurs d'ajout seul `ENABLE ALWAYS`, verrou de ligne `chain_lock` réservé à `audit_writer`, droits.
+Notes de relecture (ARCHITECTE §8 et relecture de sécurité de la PR #17) : `audit_append` avec `SET search_path = pg_catalog, pg_temp` et `lock_timeout = 2s`,
+`REVOKE EXECUTE … FROM PUBLIC` puis `GRANT` au seul `app_rw`, `TEMPORARY` retiré à `PUBLIC` sur la base ; `migrator` ne peut ni écrire, ni désactiver, ni supprimer le journal.
+Tests d'abord : `ac_p0_t6_tamper_detected` (modifier une ligne via un super-utilisateur : `verify_chain` échoue à la bonne ligne),
+`ac_p0_t6_audit_in_same_transaction` (rollback ⇒ aucune ligne d'audit), `ac_p0_t6_concurrent_appends_keep_chain` (écritures parallèles, chaîne valide),
+`ac_p0_t6_canonical_hash_vector`, `ac_p0_t6_append_definer_fixed_search_path`, `ac_p0_t6_append_executable_only_by_app_rw`, `ac_p0_t6_no_temporary_for_public`,
+`ac_p0_t6_audit_log_append_only`, `ac_p0_t6_chain_lock_private_and_bounded`, `ac_p0_t6_columns_reject_free_text`.
+**[x] P0-T6b** (PR #18) : API Rust typée de l'audit (`domain::audit` : `AuditEntry` sans texte libre, détails bornés par `domain::limits`), `store::audit::append` dans la transaction de l'appelant.
+Codes d'audit (relecture de sécurité de la PR #18, M3) : seulement depuis un littéral (`AuditCode::from_static`), pour qu'aucune saisie ne devienne un code ; `Int` est un compteur, jamais un identifiant externe.
+Erreurs de `store::audit` : SQLSTATE seul, jamais le message ni le DETAIL de PostgreSQL.
+Tests d'abord : `ac_p0_t6_details_reject_personal_data`, `ac_p0_t6_audit_errors_never_echo_input`, `ac_p0_t6_append_typed_entries`, `ac_p0_t6_largest_rust_details_accepted_by_database`, `ac_p0_t6_store_errors_keep_only_sqlstate`.
+**[x] P0-T6c** (PR #25) : export JSONL signé, séparé de T6b pour la taille (décision de l'architecte, 2 déc. 2026). `store::audit::export_after` lit par pages de `AUDIT_EXPORT_PAGE_ROWS`,
+au plus `AUDIT_EXPORT_MAX_ROWS` lignes et `AUDIT_EXPORT_MAX_BYTES` octets, avec un indicateur `complete` ; `verify_export` vérifie hors de la base la taille, la signature, l'en-tête,
+le raccord à l'ancre attendue, puis la chaîne recalculée à partir de la ligne canonique de DATA_MODEL.
+Format (relecture de sécurité de la PR #18, M1 et B3) : en-tête signé avec la version du format, l'identifiant de clé `kid`, `after_seq` et l'ancre (empreinte actuelle de la ligne `after_seq`) ;
+ligne de fin signée avec le nombre de lignes et `complete`. L'ancre attendue est obligatoire à la vérification (`Detached` sinon) ; une ligne d'ancre disparue de la base donne `AnchorMissing`.
+Signature : **HMAC-SHA-256** avec une clé dédiée (au moins 256 bits, distincte de la clé CSRF, lue comme les autres secrets), précédée du contexte `audit-export-v1` (décision de l'architecte, 2 déc. 2026).
+Raison : tant que la clé de signature vit sur le même serveur, Ed25519 ne prouverait rien de plus qu'un HMAC et ajouterait une dépendance ; l'immuabilité vient de l'Object Lock (P2-T14).
+Le déclenchement quotidien (job) et l'envoi vers le stockage arrivent avec P2-T14.
+Tests d'abord : `ac_p0_t6_export_signed_and_chain_verifiable`, `ac_p0_t6_export_tamper_detected`, `ac_p0_t6_export_matches_canonical_vector`, `ac_p0_t6_export_key_is_long_and_hidden`,
+`ac_p0_t6_export_anchored_to_previous`, `ac_p0_t6_export_bounded_in_bytes`.
+Limite connue (B7) : la borne de `AUDIT_EXPORT_MAX_ROWS` n'a pas de test dédié (100 000 lignes) ; la borne en octets, testée, limite la mémoire de toute façon.
+Règles d'usage de l'audit (relecture de sécurité de la PR #17), à respecter par T6b et par chaque tâche qui écrit dans l'audit (T8, T8c, P2-T9…) :
+`audit_append` est appelé **en dernier** dans la transaction, en `READ COMMITTED`, avec une nouvelle tentative sur `unique_violation` et sur l'expiration du verrou ;
+l'acteur est tiré du jeton de capacité (P0-T4), jamais d'une donnée d'entrée, avec un test ; `ip_hash` est un HMAC à clé (clé hors base et hors dépôt, rotation documentée), jamais `sha256(ip)`.
+Suite prévue (nouvelle migration, avant la première purge, ADR à écrire) : `verify_chain` bornée (nombre de lignes) et ancrée sur la dernière empreinte d'un export signé,
+pour vérifier par tranches et permettre la purge après 5 ans (SECURITY §6) sans premier maillon nul.
+
+**P0-T7 — Squelette web sécurisé** — découpée en trois PR (le tout fait environ 600 lignes de production, au-delà de la limite de 400).
+**[x] P0-T7a** (PR #10) : binaire `app`, `config.toml` (non secret), `tracing` JSON, `/healthz` et `/readyz`, middleware d'en-têtes (SECURITY §5) sur toutes les réponses.
+Tests d'abord : `ac_p0_t7_security_headers_present` (snapshot des en-têtes), `ac_p0_t7_health_endpoints`, `ac_p0_t7_config_rejects_unknown_or_invalid_keys`.
+**[x] P0-T7b** (PR #13) : gabarit askama de base, Fluent (FR/AR/EN, `dir` automatique), htmx 4 servi localement avec hash SRI, configuré pour la CSP stricte
+(politique Trusted Types, styles d'indicateur désactivés), limite de taille du corps des requêtes, Playwright (ADR 0012, outils hors Rust) et job CI `e2e`.
+Tests d'abord : `ac_p0_t7_rtl_when_ar`, `ac_p0_t7_htmx_served_with_sri`, `ac_p0_t7_body_over_limit_rejected`, `ac_p0_t7_htmx_works_under_csp` (E2E Chromium : un échange htmx fonctionne, la console ne montre aucune violation CSP ni Trusted Types).
+**[x] P0-T7c** (PR #15) : secrets (`LoadCredential` ou variable d'environnement), CSRF (jeton + `Origin`), adaptateur `SecretRng` de production.
+Tests d'abord : `ac_p0_t7_csrf_rejects_missing_token`, `ac_p0_t7_csrf_rejects_foreign_or_missing_origin`.
+
+**[x] P0-T8a — Invitations et enrôlement passkey** (PR #19, PR #30, PR #31) · **[x] P0-T8b — Connexion, sessions, codes de récupération, déconnexion** (T8b1 : sessions et déconnexion, PR #39 ; T8b2a : socle de connexion, PR #41 ; T8b2b1 : connexion enregistrée en base, PR #42 ; T8b2b2 : parcours de connexion web, PR #44 ; T8b3a : codes de récupération en base, PR #45 ; T8b3b1 : codes montrés en fin d'enrôlement, PR #46 ; T8b3b2a : connexion par code, PR #47 ; T8b3b2b : ajout de passkey, PR #48 ; T8b4a : messages traduits et « déconnecter mes autres sessions », PR #49 ; T8b4b : CSRF lié à la session et rotation de sa clé, PR #50 ; T8b4c1 : ré-authentification et ajout de passkey depuis une session complète, PR #51 ; T8b4c2 : nouveaux codes de récupération, PR #52)
+`webauthn-rs`, invitation à usage unique, 1 passkey obligatoire et rappel à chaque connexion tant que la 2ᵉ manque, 10 codes de récupération hachés en SHA-256 (SECURITY §3), expirations, révocation, emails d'alerte (via outbox, envoi réel en P1). Jeton CSRF lié à la session (et plus seulement au cookie `__Host-csrf`, P0-T7c) ; rotation de la clé CSRF (SECURITY §8) en acceptant l'ancienne clé pendant une période de transition.
+Note (relecture de sécurité de la PR #18) : tout appel à l'audit dans T8 prend l'acteur du résultat de la vérification WebAuthn ou de la session, jamais d'un champ de requête,
+avec un test (M4, à écrire dans les « Décisions à valider » de la PR) ; `IpHash` n'est construit qu'à un seul endroit, un `IpHasher` à clé dans `web`, avec un test (B5).
+P0-T8a en deux PR : (1) invitation à usage unique (`store::invitations`, jeton de 256 bits par `OsSecretRng`, empreinte SHA-256, validité `limits::INVITATION_VALIDITY` = 48 h, acceptation atomique) ;
+(2) enrôlement de la 1ʳᵉ passkey avec `webauthn-rs` (état d'enrôlement en mémoire bornée, 5 min, sans la fonction `danger-allow-state-serialisation`),
+en deux PR : 2a-i page d'invitation et règle d'acceptation écrite une seule fois (fonction SQL `agent_invitation_acceptable`, migration 0006) ;
+2a-ii enrôlement, avec l'agent et l'audit de l'acceptation créés dans la transaction de `accept` (relecture sécurité de P0-T8c).
+Reste de la relecture de sécurité de la PR #31 (points bas, pour P0-T8b) : B2 refuser dès « options » une adresse qui a déjà un agent
+(et à la création de l'invitation), avec un message clair ; B3 `residentKey=preferred` (SECURITY.md, décision de Bello) ou autre API de webauthn-rs ;
+B4 filtre de journaux `webauthn_rs_core=warn,webauthn_rs=warn` et variante d'erreur de `finish_passkey_registration` journalisée ;
+B5 audit et alerte email propres à l'ajout d'une passkey (F-AUTH-6), avec `created_by` dans la ligne d'acceptation ; B6 test fixant l'acteur d'audit
+venu de l'état serveur (M4 de la PR #18) ; B7 « une seule instance en P0 » dans OPERATIONS (état d'enrôlement en mémoire) ;
+B8 corps JSON limité à 64 Kio sur ces routes, message 503 traduit, `rp_name` en configuration, délai navigateur plus court que celui du serveur.
+Préalable à toute route qui **crée** une invitation (P0-T8c, administration) : jeton de capacité `CanInviteAgent` (P0-T4, admin seulement),
+ré-authentification par passkey pour inviter un admin, audit dans la même transaction que la création et que l'acceptation (relecture sécurité de la partie 1, M3) ;
+révocation explicite d'une invitation en attente (celles d'un admin désactivé le sont déjà, test `ac_p0_t8a_invitation_refused_when_creator_disabled`).
+Création du `Principal` (relecture de sécurité de la PR #26, H1) : dans une petite crate dédiée `authn` (ou un module isolé), seule exception à `disallowed-methods`
+déclarée dans son `Cargo.toml` et ajoutée à `ALLOWED_PRODUCTION_FILES` ; l'état du compte (`disabled_at`) est passé à `Principal::new`, jamais supposé actif.
+Tests d'abord : AC-AUTH-1 à AC-AUTH-5, `ac_p0_t8b_csrf_token_bound_to_session`, `ac_p0_t8b_csrf_key_rotation_keeps_open_forms` (E2E Playwright **Chromium** avec authentificateur virtuel + tests unitaires avec horloge simulée).
+
+**[x] P0-T8c — Création du premier admin** (PR #24)
+Commande en ligne `app bootstrap-admin --email …` : ne fonctionne que si **aucun** agent n'existe, crée une invitation admin (48 h) et affiche le lien une seule fois ; inscrite à l'audit.
+Invitation sans créateur (migration 0005 : `created_by` facultatif, seulement pour le rôle admin), acceptée tant qu'aucun agent n'existe ; acceptations sérialisées par un verrou consultatif jusqu'à la fin de la transaction qui crée l'agent.
+Tests d'abord : `ac_p0_t8c_bootstrap_only_when_empty` (refus dès qu'un agent existe), `ac_p0_t8c_bootstrap_audited`, `ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent`, `ac_p0_t8c_bootstrap_accepts_serialised`, `ac_p0_t8c_bootstrap_single_admin_under_repeatable_read`, `ac_p0_t8c_command_line`.
+
+**[x] P0-T9a — Image Docker** (PR #23, PR #28)
+`Dockerfile` multi-étapes (image finale distroless ou slim, non-root ; dépendance OpenSSL de `webauthn-rs` à intégrer), CI : build, SBOM (CycloneDX), Trivy, signature cosign, push GHCR.
+Tests d'abord : `ac_p0_t9a_image_runs_as_non_root`, `ac_p0_t9a_image_under_100mib`.
+Découpage (architecte, 2 déc. 2026), en deux PR :
+- T9a1 (fait) : `Dockerfile` (distroless `cc-debian13`, utilisateur 65532, binaire `app` seul ; aucun OpenSSL, `webauthn-rs` 0.6.2 étant en Rust pur),
+  `.dockerignore` en liste blanche, `just image`, job CI `image` qui construit l'image et lance les deux tests (profil nextest `image`).
+- T9a2 (fait) : job CI `publish`, sur push vers main seulement, après tous les autres jobs. Il pousse vers GHCR privé (étiquette = SHA du commit),
+  passe Trivy (bloquant sur CRITICAL et HIGH corrigeables), signe avec cosign sans clé par digest, attache le SBOM CycloneDX et la provenance de build.
+  Décision du propriétaire (2 déc. 2026) : GHCR privé et cosign, nom du dépôt accepté dans le journal public Sigstore.
+  Tests : `ac_p0_t9a_actions_pinned_by_sha`, `ac_p0_t9a_publish_only_on_main_by_digest`.
+
+**[x] P0-T9b — Staging et déploiement** (PR #35, PR #36, PR #37)
+`deploy/staging/compose.yaml` (caddy, app, postgres), Caddyfile, script `deploy.sh` (vérification de signature, migrate, up, tests de fumée, retour arrière).
+Tests d'abord : `ac_p0_t9b_readyz_after_boot` (test de conteneur), `ac_p0_t9b_deploy_refuses_unsigned_image`.
+Amorçage (relecture de sécurité de la PR #17) : les migrations qui créent des rôles ou donnent un objet à `audit_owner` ou `audit_writer` (0001, 0003) s'exécutent **une seule fois en superutilisateur** ; toutes les autres en `migrator`.
+`migrator` garde TEMPORARY s'il possède la base (ACL du propriétaire) : sans gravité (`pg_temp` est en dernier dans le `search_path` des fonctions), mais à vérifier.
+Base en production (relecture sécurité de P0-T8c) : l'application se connecte en `app_rw` (jamais en superutilisateur) ;
+procédure écrite pour un lien de `bootstrap-admin` perdu avant usage (supprimer l'invitation sans créateur en attente, puis relancer la commande).
+Notes de relecture (ARCHITECTE §8) : base créée avec `OWNER migrator` et la collation intégrée (ADR 0013) ; migrations exécutées en tant que `migrator` ;
+l'application se connecte en `app_rw` et refuse de démarrer si son rôle est superutilisateur ou propriétaire des tables ; `deploy/dev/compose.yaml`
+(authentification `trust`) interdit sur le VPS ; dans le conteneur, écoute sur `0.0.0.0` uniquement derrière Caddy.
+Règle du propriétaire (2 déc. 2026), qui remplace « TLS vers PostgreSQL » : **aucune connexion à PostgreSQL ne passe en clair sur un réseau**.
+Même machine : socket Unix uniquement, PostgreSQL sans port TCP (`listen_addresses` vide), dossier du socket monté seulement dans `app` et `postgres` (0770) ;
+base sur une autre machine : TLS `verify-full` obligatoire. Toujours `scram-sha-256` sur le socket, jamais `trust` en staging ni en production.
+Découpage (plan validé le 2 déc. 2026), en trois PR :
+- T9b1 : `app migrate` (en `migrator`) et `app migrate --bootstrap <superutilisateur>` (0001 et 0003 seulement, table de suivi donnée à `migrator`),
+  qui vérifient d'abord la base (`OWNER migrator`, collation `PG_UNICODE_FAST`) ; refus de démarrer en superutilisateur ou propriétaire, rôle revérifié à chaque nouvelle connexion du pool ;
+  `/readyz` vérifie la base et le rôle (503 sinon) ; `public_origin` en `https` hors machine locale ; `database_url` en socket Unix ou boucle locale seulement
+  (une base distante est refusée tant que sqlx n'a pas la TLS).
+  Tests : `ac_p0_t9b_migrate_requires_bootstrap_for_role_migrations`, `ac_p0_t9b_migrate_checks_collation_and_owner`, `ac_p0_t9b_app_refuses_superuser_or_owner`, `ac_p0_t9b_app_pool_refuses_wrong_role`,
+  `ac_p0_t9b_readyz_fails_without_database`, `ac_p0_t9b_readyz_ok_only_for_app_role`, `ac_p0_t9b_public_origin_https_outside_localhost`,
+  `ac_p0_t9b_migrate_command_line`, `ac_p0_t9b_database_url_never_cleartext_over_network`.
+- T9b1 fait (PR #35), T9b2 fait (PR #36).
+- T9b2 : `deploy/staging/` (compose, Caddyfile, `pg_hba.conf`, initialisation de PostgreSQL, `config.toml`). PostgreSQL en `network_mode: none`,
+  socket dans un tmpfs 0770 (utilisateur et groupe postgres) partagé avec les seuls conteneurs de l'image de l'application (`app`, et les commandes
+  ponctuelles `migrate` et `bootstrap`, chacune avec son seul secret) ; Caddy sans journal d'accès et en-têtes de sécurité seulement s'ils manquent.
+  Tests : `ac_p0_t9b_staging_postgres_socket_only`, `ac_p0_t9b_staging_socket_volume_restricted`, `ac_p0_t9b_staging_containers_hardened`,
+  `ac_p0_t9b_caddy_logs_without_ip`, `ac_p0_t9b_caddy_fallback_headers_match_app`, `ac_p0_t9b_staging_config_valid`, `ac_p0_t9b_readyz_after_boot` (pile complète).
+- T9b3 : `deploy/staging/deploy.sh` (digest seulement ; cosign `verify` et `verify-attestation --type cyclonedx` avec l'identité exacte du workflow
+  avant toute commande Docker ; pull, migrate, up, tests de fumée par le Caddy local ; retour au digest précédent, noté seulement après succès).
+  Tests (outils simulés, sans réseau) : `ac_p0_t9b_deploy_refuses_unsigned_image`, `ac_p0_t9b_deploy_records_digest_after_smoke`,
+  `ac_p0_t9b_deploy_rolls_back_on_failed_smoke`. Procédures d'OPERATIONS §2 : mise en place du serveur, paquet GHCR privé, lien `bootstrap-admin` perdu,
+  compose de dev interdit sur un serveur.
+
+
+**[x] Relecture de sécurité de la phase P0** (3 déc. 2026, rapport dans `/mnt/project-files/p0-fin/`) : corrections en PR #53, PR #54, PR #55, PR #56 ; B4 et B5 (CI) attendent l'accord du propriétaire.
+---
+
+## P1 — Email et inbox : le MVP (≈ 22 sessions)
+
+**P1-T1 — Port de réception et adaptateur IMAP** — découpée en trois (décision de l'architecte, 4 déc. 2026 : plan dans `/mnt/project-files/p1/`).
+Ouverture et spam à la réception (F-MAIL-IN-1, relecture de sécurité de la PR #26, B3) : capacité système explicite exigée par `Command::Open` et par un spam système, au lieu d'une commande sans jeton.
+**[x] P1-T1a** (sans nouvelle dépendance), livrée en deux PR pour la taille (environ 600 lignes de production en une seule).
+Partie 1 (PR #58) : capacité système `CanIngest` (constructeur `for_reception_job` dans `disallowed-methods`, comme pour `Principal`) exigée par `Command::Open`
+et par `Command::MarkSpamBySystem`, refusé sur une demande sensible (`SensitiveNeverSpamBySystem` : un faux positif du filtre ne cache jamais un signalement grave) ;
+`SecretName` (`domain::mailbox`, toujours `mailbox-…` pour ne jamais désigner un secret du serveur, puis jamais de point : ni `.`, ni `..`) et `SecretRef` (crate `mail` : fichier ordinaire, même `dev`/`ino` par chemin et par fstat,
+droits « autres » nuls, 1 octet à `SECRET_FILE_MAX_BYTES`, lecture bornée ; `Secret` sans `Clone`, `Display` ni `Serialize`, `Debug` masqué ; pas de repli sur une variable d'environnement) ;
+migration `0012_mailboxes.sql` : CHECK de `secret_ref` identique à `SecretName` (l'ancien acceptait `..`, donc le dossier parent de `$CREDENTIALS_DIRECTORY`), colonne `imap_auth` (`password`, `xoauth2`),
+curseurs complets ou absents sur 32 bits, `junk_folder` borné sans caractère de contrôle, `app_rw` sans droit de changer l'identifiant ni l'adresse d'une boîte ni de poser un curseur à la création.
+Tests : `ac_p1_t1_open_requires_ingest_capability`, `ac_p1_t1_ingest_capability_refused_by_clippy`, `ac_p1_t1_ingest_capability_only_in_authz`, `ac_p1_t1_open_recorded_as_system`,
+`ac_p1_t1_system_spam_recorded_as_system`, `ac_p1_t1_system_spam_never_hides_sensitive`, `ac_p1_t1_secret_name_rejects_traversal`, `ac_p1_t1_secret_name_never_server_secret`, `ac_p1_t1_secret_name_matches_database`,
+`ac_p1_t1_secret_ref_*`, `ac_p1_t1_secret_never_printed`, `ac_p1_t1_mailbox_cursor_checks`, `ac_p1_t1_mailbox_app_rw_privileges`.
+Partie 2 : types de relève (`domain::mailbox` : dossier, UID, UIDVALIDITY, curseur, lot borné à `INGEST_BATCH_MAX_MESSAGES` = 20 et `INGEST_BATCH_MAX_BYTES` = 32 Mio, `Message` trop gros changé en `TooLarge`) ;
+port `InboundMailSource` (`fetch` sans `\Seen`, lecture réelle bornée même si le serveur ment sur la taille, `mark_seen` après COMMIT, `wait_for_new`) ; `MemorySource` (crate `mail`, jamais construite par `app`).
+Tests : contrat de la source sur `MemorySource` (`ac_p1_t1_fetch_never_marks_seen`, `ac_p1_t1_resume_from_cursor`, `ac_p1_t1_uid_validity_change_refetches_all`,
+`ac_p1_t1_junk_folder_fetched`, `ac_p1_t1_fetch_batch_bounded*`, `ac_p1_t1_oversized_never_loaded`).
+**[x] P1-T1b** (PR #63, ADR 0015) : `ImapIdleSource` (`async-imap`, TLS implicite rustls avec les autorités du système, LOGIN, IDLE + repli en scrutation toutes les 60 s,
+reprise `UIDVALIDITY`/`last_uid`, délai sur chaque commande) ; garde de lecture sous la connexion (littéral annoncé au-delà de 25 Mio ou lecture au-delà
+de 25 Mio + 64 Kio par commande : coupure, `TooLarge`) ; relève du **dossier de réception et du dossier des indésirables** ; `deploy/dev/compose.mail.yaml`
+(Dovecot 2.4.4, autorité de test générée par `just mail-up`) ; le contrat de T1a rejoué sur Dovecot (`just mail-test`, job CI `image`).
+Tests : `ac_p1_t1_imap_*`, `ac_p1_t1_junk_folder_ingested`, `ac_p1_t1_resume_after_restart_no_loss`. XOAUTH2 : tâche séparée, seulement si la boîte de l'association l'exige.
+**[x] P1-T1d** : dans `app`, `jobs::reception::ingest_all` lance `run` (`ImapIdleSource`, `FsBlobStore`) pour chaque boîte activée au secret
+vérifié, arrêt propre (`INGEST_SHUTDOWN_GRACE`) ; verrou revérifié à chaque cycle et démarrage refusé pour des boîtes invalides (relecture de #62).
+Volume `blob_dir` du staging : avec la première vraie boîte. Test : `ac_p1_t1_ingests_only_checked_mailboxes`.
+Note (relecture de #63, avant de brancher une vraie boîte) : `UID FETCH first:* (UID RFC822.SIZE)` dépasse le budget de la garde au-delà d'environ
+500 000 emails à relever (première relève d'une grosse boîte, UIDVALIDITY changée) ; découper la liste (fenêtres d'UID bornées par `UIDNEXT`, ou
+`UID SEARCH` puis `UID FETCH` des seuls UID du lot), sans boucler sur une plage d'UID creuse.
+**P1-T1c** (fondue dans P1-T2 par défaut, décision de l'architecte) : `store::mailboxes` (lecture typée, curseurs), `SecretRef::check` de chaque boîte au démarrage de `app`, boucle relever → COMMIT → `\Seen`,
+exception `disallowed-methods` relue pour la crate du job de réception. Tests : `ac_p1_t2_seen_only_after_commit`, AC-MAIL-IN-6 (indésirables, Dovecot).
+
+**[x] P1-T2 — Stockage brut, bornes, idempotence** (avec P1-T1c ; plan validé par l'architecte le 4 déc. 2026, en deux parties)
+`BlobStore` (FS local en dev, S3 en prod), étapes 1 et 2 d'EMAIL §2. Un email rejeté n'a pas de conversation : `MessageRejected` devient une ligne `rejected`
+du registre de réception `inbound_emails`. Idempotence par le SHA-256 du brut ; par le `Message-ID` en P1-T3, avec les bornes MIME (après l'ADR 0015).
+**[x] P1-T2a** (PR #60) : port `BlobStore` et `FsBlobStore` (rangement par empreinte, écriture atomique et durable, 0700/0600, dossier ouvert aux « autres » refusé) ;
+`check_raw_email` (25 Mio, en-têtes ≤ 1 Mio, lecture bornée) ; migration 0013 (registre sans donnée personnelle, `app_rw` inscrit sans modifier ni supprimer) ;
+`store::inbound::record_batch` (une transaction, boîte verrouillée, curseur qui ne recule jamais).
+Tests : `ac_p1_t2_blob_*`, `ac_p1_t2_headers_over_1mib_rejected`, `prop_raw_email_bounds_never_panic_and_bounded_read`, `ac_p1_t2_inbound_*`,
+`ac_p1_t2_record_batch_atomic`, `ac_p1_t2_same_raw_recorded_once`, `ac_p1_t2_uid_validity_change_resets_cursor`, `ac_p1_t2_cursor_never_moves_backwards`.
+**[x] P1-T2b** (PR #62) : boucle de relève `jobs::reception` (relever → bornes → blob → COMMIT → `\Seen` des stockés ; rejetés laissés non lus, sans réponse automatique ;
+une seule relève par boîte, verrou consultatif PostgreSQL ;
+au moins 5 s entre deux relèves, attente croissante bornée en cas d'erreur) ; `store::mailboxes::enabled` (lecture typée, nombre borné) ; clé `blob_dir`
+et contrôle des secrets des boîtes activées au démarrage d'`app`.
+Tests d'abord : `prop_ingest_idempotent`, AC-MAIL-IN-2 (parallèle), AC-MAIL-IN-4 (30 Mio), `ac_p1_t2_seen_only_after_commit`, `ac_p1_t2_poll_interval_respected`,
+`ac_p1_t2_startup_refuses_missing_mailbox_secret`, `ac_p1_t2_enabled_mailboxes_typed`, `ac_p1_t2_single_ingest_per_mailbox`, `ac_p1_t2_backoff_bounded`.
+
+**[x] P1-T3 — Parsing et authentification** (plan validé le 4 déc. : décisions D1 à D5, voir SPEC F-MAIL-IN-3 et 7, EMAIL §2)
+**[x] P1-T3a** : `domain::auth`, analyseur pur de l'`Authentication-Results` du seul serveur de confiance de la boîte (premier en partant du haut,
+réglage `authserv_id`, migration 0014, sans `mail-auth`, ADR 0015) ; sans en-tête de confiance : « inconnu » ; `suspicious` (domaine protégé sans DMARC pass).
+Tests : `ac_p1_t3_auth_results_*`, `ac_p1_t3_forged_header_ignored`, `ac_p1_t3_dmarc_fail_own_domain_marked_suspicious`, propriétés `prop_auth_results_*`.
+**[x] P1-T3b** : `mail::parse`, `mail-parser` (profondeur 20, parties 200 → refusé), jeux de caractères, `ParsedEmail` typé et borné, clé d'idempotence (D1), 12 `.eml` synthétiques.
+Tests : AC-MAIL-IN-5 (Windows-1256), `ac_p1_t3_mime_*_refused`, `ac_p1_t3_message_id_key_stable`, `ac_p1_t3_corpus_snapshots`, `prop_parse_never_panics_and_bounded`.
+**[x] P1-T3c** : corpus porté à 30 `.eml` synthétiques (auto-réponses en trois langues, DSN, liste, indésirable, HTML seul, pièces jointes, arabe, Windows-1252, ISO-8859-15, Message-ID en double ou vide, From sans domaine ou multiple, DMARC pass), snapshots dans `ac_p1_t3_corpus_snapshots`. La cible `cargo-fuzz` vient en P2-T3.
+
+**[x] P1-T4 — Classification** (plan validé le 4 déc. : décisions D1 à D7, voir EMAIL §2 étape 5)
+**[x] P1-T4a** : `domain::classify`, une catégorie par email (boucle, bounce, accusé de lecture, auto-réponse par en-tête, masse, spam du fournisseur,
+auto-réponse par le sujet, humain) et ses effets automatiques ; aucune heuristique de contenu ; le décompte « 20 par heure » est calculé par P1-T5.
+Tests : AC-MAIL-IN-3, `ac_p1_t4_*`, corpus (catégorie attendue = 100 %, `expected-category.txt`), propriétés `prop_classify_*`, `prop_auto_ack_only_for_human`.
+**[x] P1-T4b** : nom affiché qui imite une boîte protégée depuis un domaine extérieur (suspect), raisons de suspicion, détails des DSN (Action,
+destinataires en échec, Message-ID d'origine) ; une adresse ne sera marquée en échec que si le DSN cite un Message-ID que nous avons envoyé.
+Tests : `ac_p1_t4_display_name_*`, `ac_p1_t4_dsn_*`, `prop_suspicion_reasons_unique_and_bounded`.
+
+**[ ] P1-T5 — Threading et adresse de réponse signée**
+Règle D1 : une clé d'idempotence déjà vue avec un brut différent n'est jamais écartée en silence : statut `duplicate` au registre, brut gardé ;
+si la première copie n'avait pas DMARC pass et la seconde l'a, la seconde est ingérée (sinon un faux `From` ferait écarter le vrai email).
+`ReplyToken` (HMAC, base32), `resolve_thread()` pur (EMAIL §3), création ou rattachement, `sender_mismatch`, conversation `Closed` ⇒ nouvelle liée.
+Tests d'abord : `prop_reply_token_roundtrip`, `prop_thread_resolution_deterministic`, preuves **K6, K7**, `ac_p1_t5_reply_to_closed_creates_new`, corpus (fils = 100 %).
+
+**[ ] P1-T6 — Texte nouveau et HTML sûr**
+Extraction (EMAIL §5), `ammonia` (liste blanche), rendu en `iframe sandbox srcdoc` (qui hérite de la CSP de la page : les styles en ligne des emails seront bloqués, c'est voulu), proxy d'images ; cibles de fuzzing (parseur, nettoyeur).
+Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Playwright : `<script>`, `onerror`, `javascript:`, SVG), corpus (texte nouveau attendu).
+
+**[ ] P1-T7 — Pièces jointes**
+Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine, URL signée de 5 min sur le domaine `files.`.
+Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_down_fails_closed`, `ac_p1_t7_signed_url_expires`.
+
+**[ ] P1-T8a — Liste de l'inbox** · **[ ] P1-T8b — Page conversation** · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
+Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
+Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
+
+**[ ] P1-T9a — Réponse publique et outbox** · **[ ] P1-T9b — Envoi SMTP et en-têtes** · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
+Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
+Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
+(énumération + code SMTP) ou vider `last_error` avec `payload` (30 jours, effacement RGPD et son test), décision à acter dans DATA_MODEL ;
+format contraint pour `idempotency_key` (aucune adresse ni `Message-ID`, par exemple `^[a-z_]+:[0-9a-f-]{16,80}$`).
+
+**[ ] P1-T10 — Notes internes et mentions**
+Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.
+Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_note_absent_from_tracking_page`.
+
+**[ ] P1-T11 — Assignation, tags, priorité, statut, présence et collision**
+Commandes et UI, table `presence`, battements htmx, bandeau « X écrit… », confirmation à l'envoi, avertissement de version périmée avec brouillon conservé.
+Tests d'abord : AC-COLLAB-1 (E2E deux agents), `ac_p1_t11_presence_expires_after_30s` (horloge simulée).
+Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL), lecture des tags dans `PgRepo` (`Conversation::restore`) et écriture de `Command::Tag`, qui renvoie `Unsupported` jusque-là.
+
+**[ ] P1-T12 — Macros et brouillons**
+CRUD, variables fermées, choix de langue avec repli, actions ; autosauvegarde des brouillons toutes les 5 s.
+Tests d'abord : `prop_macro_render_no_placeholders`, `ac_p1_t12_unknown_variable_rejected_on_save`.
+
+**[ ] P1-T13 — Contacts et accusé de réception**
+Fiche, historique, fusion ; accusé automatique (EMAIL §4.2).
+Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t13_no_ack_to_autoreply_or_noreply`, `ac_p1_t13_one_ack_per_24h`.
+
+**[ ] P1-T14 — Corpus email complet**
+Outil `tools/anonymize-eml` (règles déterministes, sans IA, EMAIL §7), au moins 100 `.eml` relus par un humain + `expected.json` ; test de corpus en CI.
+Tests d'abord : le test de corpus lui-même (100 %).
+
+---
+
+## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
+
+**[ ] P2-T1 — Simulation déterministe** : crate `sim` (VERIFICATION §4), `MemoryRepo` passant la batterie de contrat de `PgRepo` (+ sous-ensemble nocturne sur PostgreSQL), invariants déjà implémentés à cette date (INV-1 à INV-6, INV-8, INV-9, INV-11 ; INV-7 ajouté en P2-T8b, INV-10 en P5-T1), `regressions.txt`, 200 graines en CI, 1 000 la nuit tant que le dépôt est privé (10 000 ensuite).
+**[ ] P2-T2 — Preuves et mutation** : preuves K5, K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` avec seuils (TESTING §2), chaque semaine.
+**[ ] P2-T3 — Fuzzing** : cibles (parseur email, nettoyeur, normalisation arabe, jeton de réponse), corpus versionné, workflow de nuit.
+**[ ] P2-T4 — SLA et tâches planifiées** : échéances (durées écoulées en UTC), auto-résolution à 168 h (jamais pour une demande sensible), auto-clôture à 720 h, réveil des `Snoozed`, vue « en retard ». Tests : AC-CONV-2, AC-CONV-3, preuve K8.
+**[ ] P2-T5 — Recherche agents** : FTS + normalisation arabe + trigrammes, syntaxe `tag:` `lang:` `from:`. Tests : `prop_arabic_normalize_idempotent`, `ac_p2_t5_search_under_500ms_100k` (données synthétiques).
+**[ ] P2-T6 — Rapports** : F-REPORT-1 et export CSV. Tests : chiffres attendus sur un jeu de données construit.
+**[ ] P2-T7 — Sauvegardes et surveillance** : pgBackRest, restic, script d'exercice de restauration automatisé, Uptime Kuma, GlitchTip, alertes. Test : `ac_p2_t7_restore_drill_passes` (CI hebdomadaire sur VM jetable ou conteneur).
+**Note pour P2-T8b** (relecture sécurité de P0-T8a, B4) : purger les invitations utilisées ou expirées depuis N jours (email de la personne invitée),
+borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello).
+
+**[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
+**[ ] P2-T9 — Demandes sensibles** : vue, checklist, quatre yeux, audit. Tests : AC-SENSITIVE-1, preuve **K5**.
+`decide` refuse un `CanResolveSensitive` dont la conversation n'est pas celle de la commande (relecture de sécurité de la PR #26, M1).
+**[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts.
+**[ ] P2-T11 — (facultatif) Spécification Quint** du protocole de concurrence (VERIFICATION §5), vérifiée en CI.
+**[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche, demande sensible ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`, `ac_p2_t12_sensitive_notifies_admins`.
+**[ ] P2-T13 — Export complet de portabilité** (F-GDPR-3) : base + fichiers, format documenté, réservé à l'admin avec ré-authentification. Tests : `ac_p2_t13_export_roundtrip` (export puis import sur une base vide : mêmes comptes).
+**[ ] P2-T14 — Export de l'audit en Object Lock** (F-ADMIN-2) : envoi quotidien du JSONL signé vers un stockage objet S3 compatible avec rétention verrouillée. Tests : `ac_p2_t14_daily_export_uploaded`, `ac_p2_t14_export_verifies_chain`.
+Exigences (relecture de sécurité de la PR #18) :
+- Job : boucle sur `export_after` jusqu'à `complete`, dans un nombre fixe d'itérations, puis alerte (B4). Il lance `verify_export` juste après l'export et **avant** l'envoi ;
+  sur `BrokenChain`, `Detached` ou `AnchorMissing`, alerte de SECURITY §10 sans contenu (numéro de ligne et `seq` seulement), et le fichier part quand même, marqué altéré (B6).
+- Ancre : le `last_hash` du dernier fichier vérifié se relit **depuis le stockage verrouillé**, jamais depuis la base ; 32 octets nuls pour le tout premier export.
+- Chemin : répertoire fixe de la configuration, jamais d'une requête ; nom fait de nombres et de la date (`audit-AAAAMMJJ-<premier_seq>-<dernier_seq>.jsonl`).
+- Écriture atomique : fichier temporaire dans le même répertoire, `create_new` (O_EXCL) et `O_NOFOLLOW`, mode `0600`, écriture, `fsync`, `rename`, `fsync` du répertoire ; jamais d'écrasement.
+- Envoi : bucket en Object Lock mode *compliance*, rétention 5 ans ; relecture et `verify_export` après l'envoi.
+- Clé : `LoadCredential`, taille bornée par `SECRET_FILE_MAX_BYTES`, 32 octets aléatoires ou plus (hexadécimal ou base64, `OsRng`), distincte de toute autre clé de l'application (B2) ;
+  tampon de lecture effacé après `AuditExportKey::from_bytes`, ou `zeroize` par un ADR (B1) ; trousseau de clés de vérification seule choisi par le `kid` de l'en-tête (B3).
+  Règle à écrire dans SECURITY §8 : un préfixe de contexte par usage HMAC.
+- Journaux du job : nombre de lignes, `seq` de début et de fin, empreinte finale ; jamais le contenu d'une ligne.
+- À long terme (§9 d'ARCHITECTE) : si un tiers doit vérifier un export sans pouvoir en signer, ADR pour Ed25519 avec une clé hors serveur ; le champ `format` permet ce changement.
+**[ ] P2-T16 — Rétention côté boîte mail** (condition G de l'architecte, P1-T2) : au-delà de 90 jours (réglable), déplacer les emails relevés vers
+un dossier d'archive ou les supprimer de la boîte IMAP, pour tenir la rétention de SECURITY §6 ; le choix est à faire avec Bello. Côté application, la purge à
+90 jours (P2-T8b) supprime le blob et garde la ligne du registre avec un statut `purged`. Tests : `ac_p2_t16_old_emails_leave_mailbox`,
+`ac_p2_t8b_purged_email_never_resurrected` (une relecture complète de la boîte ne recrée pas un email effacé).
+**[ ] P2-T15 — (facultatif) CSAT** (F-REPORT-1) : enquête de satisfaction 1 à 5 après résolution, sans pixel de suivi.
+
+> **Point de décision (fin de P2)** : marche parallèle de 2 semaines sans perte ? Sinon, réévaluer l'option Chatwoot (ADR 0011).
+> **Critère d'arrêt (ADR 0011)** : si P1 n'est pas vert après 30 sessions consacrées à P1, on réévalue Chatwoot avant de continuer.
+
+---
+
+## P3 — Widget (≈ 8 sessions)
+
+**[ ] P3-T1 — API publique `/w/v1`** : création de conversation, preuve de travail auto-hébergée, champ piège, limites de débit (IP, email, global), domaines jetables, jetons de suivi hachés **envoyés uniquement par email**, contact provisoire tant que l'email n'est pas vérifié (F-WIDGET-4, 4b). Tests : AC-WIDGET-1, AC-WIDGET-5, AC-WIDGET-6, `ac_p3_t1_pow_required`.
+**[ ] P3-T2 — Web component** : Shadow DOM, i18n, RTL, accessibilité clavier, budget de taille en CI. Tests : AC-WIDGET-2, AC-WIDGET-3 (partie RTL).
+**[ ] P3-T3 — Formulaire, pièces jointes, mention d'information, page de suivi et réponse**. Tests : AC-WIDGET-4, E2E de bout en bout.
+**[ ] P3-T4 — Intégration sur une page de démonstration** (pas sur les sites de l'association), documentation d'intégration, et **page hébergée** du formulaire utilisable par le bouton « Contacter le support » de l'application mobile (lien ou vue web).
+
+## P4 — Centre d'aide, base de connaissances, bulletins (≈ 10 sessions)
+
+**[ ] P4-T1 — Modèle et éditeur KB** (collections, articles, versions, traductions, statuts, images nettoyées).
+**[ ] P4-T2 — Centre d'aide public** (rendu, SEO, `hreflang`, sitemap, données structurées, recherche, « utile ? »). Tests : AC-HC-2.
+**[ ] P4-T3 — Outils d'export et d'import Intercom** (MIGRATION_INTERCOM §2), rapport, redirections 301. Tests : AC-HC-1 sur un export de test fourni par l'association.
+**[ ] P4-T4 — Bulletins** (F-BULLETIN), affichage en moins de 60 s, liaison et réponse groupée avec aperçu. Tests : AC-BULLETIN-1, `ac_p4_t4_visible_in_widget_within_60s`.
+**[ ] P4-T5 — Rappels de relecture et traductions à mettre à jour.**
+
+## P5 — Bot déterministe (≈ 6 sessions)
+
+**[ ] P5-T1 — Modèle d'arbre, validation, import de `docs/BOT_TREE.yaml`.** Tests : `prop_bot_tree_human_exit`, preuve **K10**, AC-BOT-2.
+**[ ] P5-T2 — Parcours dans le widget**, enregistrement du chemin, attributs produit et thème, « Je ne sais pas », mention IA prête (F-WIDGET-8). Tests : AC-BOT-1, E2E.
+**[ ] P5-T3 — Éditeur d'arbre** pour `kb_editor`, avec aperçu, validation et versions.
+**[ ] P5-T4 — Macros générées** depuis les réponses de l'arbre.
+
+## P6 — IA pour les agents (≈ 10 sessions)
+
+Préalable : **AIPD réalisée** et fournisseur LLM inscrit au registre des traitements (SECURITY §7).
+
+**[ ] P6-T1 — Port LLM et adaptateurs** (API Anthropic, Bedrock EU, `ScriptedLlm`), budgets, délais, masquage. Tests : `prop_redact_reversible_and_complete`, `ac_p6_t1_budget_cutoff`.
+**[ ] P6-T2 — Retriever v1 et assemblage du contexte** (AI §3), cache de prompt. Tests : Hit@5 sur un mini jeu doré (30 cas).
+**[ ] P6-T3 — Traduction (A1) et résumé (A2)** dans la page conversation.
+**[ ] P6-T4 — Suggestions (A3).**
+**[ ] P6-T5 — Brouillons (A4)** : contrat de sortie, `ai::verify` V1-V10, insertion dans l'éditeur, traçabilité. Tests : `prop_verify_rejects_fake_quotes`, `prop_time_guard`, tests des gardes religieuse et sensible.
+**[ ] P6-T6 — Harnais d'évaluation** (format du jeu doré, métriques, juge Opus en batch, rapport, job CI réduit).
+
+## P7 — IA pour les utilisateurs (≈ 8 sessions)
+
+**[ ] P7-T1 — Réponse du bot (A5) en mode ombre** (rien n'est montré, tout est mesuré).
+**[ ] P7-T2 — Jeu doré complet** (300 cas + 50 injections) et calibration du juge avec 50 notes humaines.
+**[ ] P7-T3 — Activation progressive** par produit et pourcentage, coupe-circuit, tableau de suivi. Condition : seuils d'AI §7 atteints.
+**[ ] P7-T4 — (facultatif) Audit de la base par l'IA (A6).**
+
+## P8 — Bascule (≈ 6 sessions + calendrier de l'association)
+
+**[ ] P8-T1 — Test d'intrusion** du staging (propriétaire) + corrections ; test de charge.
+**[ ] P8-T2 — Rapport de marche parallèle** et go/no-go (MIGRATION_INTERCOM §4).
+**[ ] P8-T3 — Bascule email, puis widget, puis redirections** ; 30 jours d'observation.
+**[ ] P8-T4 — Clôture** : résiliation d'Intercom, demande d'effacement, documentation finale, passation (au moins 2 mainteneurs formés).
+
+## Après la bascule (non planifié)
+
+- F-CONV-5 — Fusion de conversations (réversible 24 h).
+
+---
+
+## Calendrier indicatif (bénévole, environ 6 à 10 h par semaine)
+
+| Phase | Sessions | Semaines (indicatif) |
+|---|---|---|
+| P0 | 15 | 4 |
+| P1 | 22 | 6 |
+| P2 | 20 | 5 (+ 2 à 4 de marche parallèle en arrière-plan) |
+| P3 | 8 | 2 |
+| P4 | 10 | 3 |
+| P5 | 6 | 1,5 |
+| P6 | 10 | 3 |
+| P7 | 8 | 2 (+ 2 à 4 de mode ombre) |
+| P8 | 6 | 2 |
+| **Total** | **≈ 105** | **≈ 6 à 8 mois** |

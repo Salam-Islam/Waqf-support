@@ -1,0 +1,71 @@
+//! Boîtes mail activées (P1-T2) : lignes de `mailboxes` converties en types du domaine à la lecture. Rôle `app_rw`.
+
+use domain::auth::AuthservId;
+use domain::ids::MailboxId;
+use domain::limits;
+use domain::mailbox::SecretName;
+use sqlx::PgPool;
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailboxError {
+    /// Une ligne viole un invariant du domaine ; seul son identifiant est cité.
+    #[error("boîte mail {0} incohérente en base")]
+    Corrupt(String),
+    /// Plus de boîtes activées que `MAX_MAILBOXES` : refus plutôt qu'en ignorer une.
+    #[error("trop de boîtes mail activées")]
+    TooMany,
+    /// Authentification que la relève ne sait pas faire (XOAUTH2) ; seul l'identifiant de la boîte est cité.
+    #[error("boîte mail {0} : authentification non prise en charge")]
+    Unsupported(String),
+    #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
+    Database { sqlstate: Option<String> },
+}
+
+impl From<sqlx::Error> for MailboxError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }
+    }
+}
+
+/// Ce que la relève doit savoir d'une boîte activée. L'adresse (`login`) ne va jamais dans les journaux : seul `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailboxConfig {
+    pub id: MailboxId,
+    pub secret_ref: SecretName,
+    /// Dossier IMAP des indésirables ; `None` : seule la réception est relevée.
+    pub junk_folder: Option<String>,
+    pub imap_host: String,
+    pub imap_port: u16,
+    /// Identifiant de connexion IMAP : l'adresse de la boîte.
+    pub login: String,
+    /// Serveur de confiance (P1-T3a) ; `None` : authentification des emails inconnue.
+    pub authserv_id: Option<AuthservId>,
+}
+
+type Row = (String, String, Option<String>, String, i32, String, String, Option<String>);
+
+pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id::text, secret_ref, junk_folder, imap_host, imap_port, address::text, imap_auth, authserv_id
+         FROM mailboxes WHERE enabled ORDER BY id LIMIT $1",
+    )
+    .bind(i64::try_from(limits::MAX_MAILBOXES).unwrap_or(i64::MAX).saturating_add(1))
+    .fetch_all(pool)
+    .await?;
+    if rows.len() > limits::MAX_MAILBOXES {
+        return Err(MailboxError::TooMany);
+    }
+    rows.into_iter()
+        .map(|(id, secret_ref, junk_folder, imap_host, port, login, auth, authserv_id)| {
+            if auth != "password" {
+                return Err(MailboxError::Unsupported(id));
+            }
+            let parsed =
+                MailboxId::parse(&id).ok().zip(SecretName::parse(&secret_ref).ok()).zip(u16::try_from(port).ok());
+            let authserv_id = authserv_id.map(|a| AuthservId::parse(&a)).transpose();
+            let (((id, secret_ref), imap_port), authserv_id) =
+                parsed.zip(authserv_id.ok()).ok_or(MailboxError::Corrupt(id))?;
+            Ok(MailboxConfig { id, secret_ref, junk_folder, imap_host, imap_port, login, authserv_id })
+        })
+        .collect()
+}

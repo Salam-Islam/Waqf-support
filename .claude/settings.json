@@ -1,0 +1,56 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(just check)",
+      "Bash(just test-crate:*)",
+      "Bash(just db-up)",
+      "Bash(just db-reset)",
+      "Bash(just mail-up)",
+      "Bash(just sim:*)",
+      "Bash(cargo build:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo nextest:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo fmt:*)",
+      "Bash(git status)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git switch:*)",
+      "Bash(git checkout -b:*)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(cargo add:*)",
+      "Bash(cargo update:*)",
+      "Bash(npm install:*)",
+      "Bash(docker:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(just eval:*)",
+      "Edit(./Cargo.lock)",
+      "Edit(./deny.toml)",
+      "Edit(./.github/**)",
+      "Edit(./docs/SECURITY.md)",
+      "Edit(./docs/adr/**)",
+      "Edit(./.claude/**)",
+      "Edit(./CLAUDE.md)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf:*)",
+      "Bash(cargo publish:*)",
+      "Bash(sudo:*)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)"
+    ]
+  }
+}

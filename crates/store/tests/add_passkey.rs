@@ -1,0 +1,116 @@
+//! P0-T8b3b2 : ajout d'une passkey à son propre compte (SPEC F-AUTH-3), sous le rôle de l'application. Au plus
+//! `limits::PASSKEYS_PER_AGENT_MAX` passkeys ; alerte par email (outbox) et audit ; une session « recovery » est
+//! ensuite remplacée par une session complète neuve (rotation).
+
+use std::error::Error;
+
+use domain::{AgentId, Timestamp, limits};
+use sqlx::pool::PoolConnection;
+use sqlx::{Connection, PgPool, Postgres};
+use store::passkeys;
+use store::sessions::{self, SessionHash, SessionKind};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+/// 2026-11-30T00:00:00Z, en microsecondes.
+const NOW: i64 = 1_796_000_000_000_000;
+
+async fn app_rw(pool: &PgPool) -> R<PoolConnection<Postgres>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT set_config('role', 'app_rw', false)").execute(&mut *conn).await?;
+    Ok(conn)
+}
+
+async fn owner(pool: &PgPool) -> R<PoolConnection<Postgres>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(conn)
+}
+
+async fn agent(pool: &PgPool) -> R<AgentId> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&mut *owner(pool).await?)
+    .await?;
+    Ok(AgentId::parse(&id)?)
+}
+
+async fn add(pool: &PgPool, agent: AgentId, n: u8) -> R<bool> {
+    let mut conn = app_rw(pool).await?;
+    let mut tx = conn.begin().await?;
+    let added = passkeys::add(&mut tx, agent, &[n; 16], "{}", Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(added)
+}
+
+#[sqlx::test]
+async fn ac_p0_t8b_add_passkey_bounded_audited_and_notified(pool: PgPool) -> R<()> {
+    let id = agent(&pool).await?;
+    let max = u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?;
+    for n in 0..max {
+        assert!(add(&pool, id, n).await?, "passkey {n}");
+    }
+    assert!(!add(&pool, id, max).await?, "au-delà du maximum : refus");
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_passkeys").fetch_one(&mut *owner(&pool).await?).await?;
+    assert_eq!(count, i64::from(max));
+
+    let (actor, action, details): (String, String, String) =
+        sqlx::query_as("SELECT actor_id::text, action, details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1")
+            .fetch_one(&mut *owner(&pool).await?)
+            .await?;
+    assert_eq!((actor, action.as_str(), details.as_str()), (id.as_uuid().to_string(), "agent.passkey.added", "{}"));
+    let alerts: Vec<String> = sqlx::query_scalar("SELECT payload::text FROM outbox WHERE kind = 'notify_agent'")
+        .fetch_all(&mut *owner(&pool).await?)
+        .await?;
+    assert_eq!(alerts.len(), limits::PASSKEYS_PER_AGENT_MAX, "une alerte par ajout, aucune pour le refus");
+    assert!(
+        alerts
+            .iter()
+            .all(|p| *p == format!(r#"{{"agent_id": "{}", "template": "agent_passkey_added"}}"#, id.as_uuid()))
+    );
+
+    // Compte désactivé : rien n'est ajouté.
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&mut *owner(&pool).await?).await?;
+    sqlx::query("DELETE FROM agent_passkeys").execute(&mut *owner(&pool).await?).await?;
+    assert!(!add(&pool, id, 1).await?, "compte désactivé");
+    Ok(())
+}
+
+/// Demande de l'architecte : après l'ajout, la session « recovery » est révoquée et une session complète neuve créée.
+#[sqlx::test]
+async fn ac_p0_t8b_add_passkey_rotates_recovery_session(pool: PgPool) -> R<()> {
+    let id = agent(&pool).await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let (recovery, full) = (SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]));
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+         VALUES (sha256($1), $2::uuid, to_timestamp(0) + ($3 / 1000000) * interval '1 second',
+                 to_timestamp(0) + ($3 / 1000000) * interval '1 second',
+                 to_timestamp(0) + ($3 / 1000000) * interval '1 second' + interval '15 minutes', 'recovery')",
+    )
+    .bind([1u8; 32].as_slice())
+    .bind(id.as_uuid().to_string())
+    .bind(NOW)
+    .execute(&mut *owner(&pool).await?)
+    .await?;
+    let mut conn = app_rw(&pool).await?;
+    let mut tx = conn.begin().await?;
+    assert!(sessions::upgrade_recovery(&mut tx, &recovery, &full, id, now).await?);
+    tx.commit().await?;
+    let later = Timestamp::from_unix_micros(NOW + 1)?;
+    assert!(sessions::find(&mut conn, &recovery, later).await?.is_none(), "session recovery révoquée");
+    let found = sessions::find(&mut conn, &full, later).await?.ok_or("session complète absente")?;
+    assert_eq!((found.agent, found.kind), (id, SessionKind::Full));
+
+    // Une session complète, ou celle d'un autre agent, ne s'« améliore » pas.
+    let mut tx = conn.begin().await?;
+    assert!(!sessions::upgrade_recovery(&mut tx, &full, &SessionHash::of_token(&[3; 32]), id, later).await?);
+    tx.commit().await?;
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE revoked_at IS NULL")
+        .fetch_one(&mut *owner(&pool).await?)
+        .await?;
+    assert_eq!(open, 1);
+    Ok(())
+}

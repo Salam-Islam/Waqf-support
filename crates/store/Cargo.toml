@@ -1,0 +1,29 @@
+[package]
+name = "store"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Types du domaine ; les contraintes SQL sont aussi testées contre les constantes de `domain::limits`.
+domain = { path = "../domain", version = "0.0.0" }
+# Export d'audit : empreintes en hexadécimal, JSONL signé par HMAC-SHA-256 (ADR 0012).
+data-encoding = "2.11.1"
+hmac = "0.13.0"
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+# Requêtes avec paramètres liés, jamais de SQL interpolé. Sans TLS : base sur la même machine, par socket Unix (P0-T9b).
+# `macros` et `migrate` : migrations embarquées dans le binaire (`app migrate`).
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+# Capacités pour les tests (`Principal` réservé à l'authentification et à `testkit`).
+testkit = { path = "../testkit", version = "0.0.0" }
+# Tests d'intégration : une base jetable par test (`#[sqlx::test]`), migrations de `migrations/`. Sans TLS (base locale).
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+# Écritures parallèles (audit, acceptation concurrente d'une invitation).
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }

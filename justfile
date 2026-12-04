@@ -1,0 +1,95 @@
+# Waqf Support : commandes du projet. `just` seul lance `just check`.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Base de développement et de test (deploy/dev/compose.yaml) ; une variable d'environnement DATABASE_URL la remplace.
+export DATABASE_URL := env("DATABASE_URL", "postgres://postgres@127.0.0.1:5432/waqf")
+dev_compose := "docker compose -f deploy/dev/compose.yaml"
+mail_compose := "docker compose -f deploy/dev/compose.mail.yaml"
+# Nom local de l'image construite et testée par `just image` ; une variable d'environnement WAQF_IMAGE le remplace.
+export WAQF_IMAGE := env("WAQF_IMAGE", "waqf-app:test")
+
+default: check
+
+# Vérification complète : doit être verte avant de déclarer une tâche finie.
+check: fmt-check clippy test deny sqlx-check
+
+fmt-check:
+    cargo fmt --all --check
+
+clippy:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# Les tests de `store` utilisent une base jetable par test sur le PostgreSQL de dev, démarré au besoin.
+test: db-up db-roles
+    cargo nextest run --workspace --locked
+
+# Rôles du cluster (0001, 0003) créés une fois, en série, par les vraies migrations sur une base jetable, avant les tests
+# parallèles : sur un PostgreSQL neuf (CI), deux tests qui créent le même rôle en même temps échouaient au hasard
+# (« role "audit_owner" does not exist »). Les migrations restent idempotentes pour les rôles déjà là.
+db-roles:
+    {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE IF EXISTS waqf_roles' -c 'CREATE DATABASE waqf_roles'
+    for f in crates/store/migrations/*.sql; do {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -1 -U postgres -d waqf_roles < "$f"; done
+    {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE waqf_roles'
+
+# Tests d'une seule crate (plus rapide pendant le travail). Pour `store`, lancer `just db-up` avant.
+test-crate name:
+    cargo nextest run -p {{name}} --locked
+
+deny:
+    cargo deny --locked check
+
+# Ignorée tant qu'aucune requête n'est vérifiée à la compilation (macros `query!`, attendues en P0-T5c).
+sqlx-check:
+    if grep -rqE 'query(_[a-z_]+)?!\(' crates; then cargo sqlx prepare --workspace --check; else echo "sqlx-check ignoré : aucune macro query! pour l'instant"; fi
+
+# Installe les outils aux versions exactes de tools.toml (après avoir installé `just` lui-même).
+install-tools:
+    sed -E -n '/^\[/q; s/^([a-z-]+) = "([0-9.]+)"$/\1@\2/p' tools.toml | xargs cargo install --locked
+
+# Preuves formelles (lent, plutôt en CI). Réussit tant qu'aucune preuve n'existe (K1 arrive en P0-T3).
+kani:
+    if grep -rq 'kani::proof' crates; then cargo kani --tests -p domain; else echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; fi
+
+# Tests bout en bout (Playwright, Chromium) sur le vrai binaire et la base jetable `waqf_e2e` (démarre le PostgreSQL de dev). Installation (une fois, sans script npm) :
+# `cd e2e && npm ci --ignore-scripts && npx playwright install chromium`.
+e2e:
+    cd e2e && npx playwright test --trace off
+
+# Image de production (Dockerfile) puis ses tests : non-root, taille, pile de staging complète (profil nextest `image`, exclu de `just test`).
+image:
+    docker build -t "$WAQF_IMAGE" .
+    cargo nextest run --locked -p testkit --profile image
+
+# Recettes prévues par CLAUDE.md, branchées par les tâches indiquées (`eval` : P6-T6).
+# PostgreSQL 18 de dev (Docker), attend qu'il soit prêt. Sans effet s'il tourne déjà.
+db-up:
+    {{dev_compose}} up -d --wait
+
+# Efface toutes les données de dev (volume compris), puis redémarre une base vide.
+db-reset:
+    {{dev_compose}} down --volumes
+    {{dev_compose}} up -d --wait
+
+# Serveur IMAP de test (Dovecot, P1-T1b) et son autorité de test, régénérée dans target/dev-mail/tls (jamais commitée).
+mail-up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Régénérée à chaque fois : jamais une autorité ou un certificat périmés ou restaurés d'un cache (target/ en CI).
+    tls=target/dev-mail/tls
+    rm -rf "$tls" && mkdir -p "$tls"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=Waqf test CA" \
+        -keyout "$tls/ca.key" -out "$tls/ca.crt" 2>/dev/null
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=localhost" \
+        -keyout "$tls/tls.key" -out "$tls/tls.csr" 2>/dev/null
+    openssl x509 -req -in "$tls/tls.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -days 30 \
+        -extfile <(printf 'subjectAltName=DNS:localhost') -out "$tls/tls.crt" 2>/dev/null
+    # Lisible par l'utilisateur du conteneur ; clé de test sans valeur hors de cette machine.
+    chmod 0644 "$tls/tls.key"
+    {{mail_compose}} up -d --wait --force-recreate
+
+# Contrat d'`InboundMailSource` rejoué sur Dovecot (profil nextest `mail`, exclu de `just test`).
+mail-test: mail-up
+    cargo nextest run --locked -p mail --profile mail
+
+sim SEED="1":
+    @echo "sim (graine {{SEED}}) arrive avec P2-T1" >&2; exit 1

@@ -1,0 +1,13 @@
+# Autorisé dans les tests seulement (CLAUDE.md : pas d'unwrap/expect/panic/indexation hors tests).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# P0-T4 (relecture de sécurité, H1) : qui crée un `Principal` obtient toutes les capacités de son rôle. Clippy résout le
+# chemin réel (alias d'import, alias de type, référence de fonction). Exceptions dans le `Cargo.toml` de `domain` et de
+# `testkit`, puis de la crate `authn` de P0-T8b ; jamais par `#[allow]` local.
+disallowed-methods = [
+    { path = "domain::authz::Principal::new", reason = "réservé à la couche d'authentification (P0-T4)" },
+    { path = "domain::authz::CanIngest::for_reception_job", reason = "réservé au job de réception des emails (P1-T1)" },
+]

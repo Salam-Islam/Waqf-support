@@ -1,0 +1,202 @@
+//! P1-T3b : analyse des emails stockés (mail-parser, ADR 0015). Corpus synthétique `fixtures/mail/` : adresses
+//! `example.org` et `example.net`, textes inventés, aucune donnée réelle.
+
+use std::path::Path;
+
+use domain::auth::{AuthResults, AuthVerdict, AuthservId};
+use domain::limits;
+use domain::parsed::{IdempotenceKey, ParseOutcome, ParseRefusal, ParsedEmail};
+use mail::parse::parse;
+use proptest::prelude::*;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+fn fixture(name: &str) -> Result<Vec<u8>, Error> {
+    Ok(std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail").join(name))?)
+}
+
+fn parsed(raw: &[u8]) -> Result<ParsedEmail, Error> {
+    let trusted = AuthservId::parse("mx.example.org")?;
+    match parse(raw, Some(&trusted), &["example.org".to_owned()]) {
+        ParseOutcome::Parsed(email) => Ok(*email),
+        ParseOutcome::Refused(refusal) => Err(format!("refusé : {refusal:?}").into()),
+    }
+}
+
+/// AC-MAIL-IN-5 : sujet (RFC 2047) et corps en Windows-1256 décodés en arabe.
+#[test]
+fn ac_p1_t3_windows_1256_decoded() -> TestResult {
+    let email = parsed(&fixture("02-windows-1256.eml")?)?;
+    assert_eq!(email.subject, "سؤال عن الأوقات");
+    assert_eq!(email.text.as_deref(), Some("السلام عليكم، ما هو وقت صلاة الفجر في مسجدنا؟\r\n"));
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t3_iso_8859_6_and_encoded_words() -> TestResult {
+    let arabic = parsed(&fixture("03-iso-8859-6.eml")?)?;
+    assert_eq!((arabic.subject.as_str(), arabic.text.as_deref()), ("مرحبا", Some("شكرا جزيلا\r\n")));
+    let latin = parsed(&fixture("12-latin1.eml")?)?;
+    assert_eq!(
+        (latin.subject.as_str(), latin.text.as_deref()),
+        ("Problème d'écran", Some("L'écran affiche « Erreur ».\r\n"))
+    );
+    // RFC 2231 : nom de pièce jointe encodé en UTF-8.
+    let attached = parsed(&fixture("05-attachment-2231.eml")?)?;
+    let names: Vec<Option<&str>> = attached.attachments.iter().map(|a| a.name.as_deref()).collect();
+    assert_eq!(names, [Some("صورة.png")]);
+    Ok(())
+}
+
+/// `n` conteneurs multipart imbriqués sous le message.
+fn nested(n: usize) -> Vec<u8> {
+    let mut email = String::from("From: a@example.net\r\nMessage-ID: <deep@example.net>\r\n");
+    for level in 0..n {
+        email.push_str(&format!("Content-Type: multipart/mixed; boundary=\"b{level}\"\r\n\r\n--b{level}\r\n"));
+    }
+    email.push_str("Content-Type: text/plain\r\n\r\nfond\r\n");
+    for level in (0..n).rev() {
+        email.push_str(&format!("--b{level}--\r\n"));
+    }
+    email.into_bytes()
+}
+
+/// Profondeur MIME : au plus `MAX_MIME_DEPTH` conteneurs, message compris ; au-delà, refusé (brut gardé, décision D4).
+#[test]
+fn ac_p1_t3_mime_depth_over_20_refused() -> TestResult {
+    parsed(&nested(limits::MAX_MIME_DEPTH - 1))?;
+    assert_eq!(parse(&nested(limits::MAX_MIME_DEPTH), None, &[]), ParseOutcome::Refused(ParseRefusal::MimeTooDeep));
+    Ok(())
+}
+
+/// Un multipart de `n` parties texte.
+fn wide(n: usize) -> Vec<u8> {
+    let mut email = String::from("From: a@example.net\r\nContent-Type: multipart/mixed; boundary=\"w\"\r\n\r\n");
+    for part in 0..n {
+        email.push_str(&format!("--w\r\nContent-Type: text/plain\r\n\r\npartie {part}\r\n"));
+    }
+    email.push_str("--w--\r\n");
+    email.into_bytes()
+}
+
+/// Au plus `MAX_MIME_PARTS` parties, le multipart racine compris ; au-delà, refusé.
+#[test]
+fn ac_p1_t3_mime_parts_over_200_refused() -> TestResult {
+    parsed(&wide(limits::MAX_MIME_PARTS - 1))?;
+    assert_eq!(parse(&wide(limits::MAX_MIME_PARTS), None, &[]), ParseOutcome::Refused(ParseRefusal::TooManyParts));
+    Ok(())
+}
+
+/// Décision D1 : même Message-ID (écriture différente) et même expéditeur, même clé ; la partie gauche garde sa casse.
+#[test]
+fn ac_p1_t3_message_id_key_stable() -> TestResult {
+    let email = |mid: &str, from: &str| format!("From: {from}\r\nMessage-ID: {mid}\r\n\r\nx\r\n").into_bytes();
+    let key = |mid: &str, from: &str| -> Result<IdempotenceKey, Error> { Ok(parsed(&email(mid, from))?.key) };
+    let base = key("<Ab.1@Example.ORG>", "Nadia@Example.net")?;
+    assert_eq!(base, IdempotenceKey::MessageId { id: "Ab.1@example.org".into(), from: "nadia@example.net".into() });
+    assert_eq!(key("  <Ab.1@example.org> ", "nadia@example.net")?, base);
+    assert_ne!(key("<ab.1@example.org>", "nadia@example.net")?, base);
+    assert_ne!(key("<Ab.1@example.org>", "intrus@example.net")?, base);
+    assert!(base.material(&[0; 32]).starts_with(b"mid\0Ab.1@example.org\0"));
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t3_missing_message_id_uses_raw_sha256() -> TestResult {
+    let email = parsed(&fixture("06-no-message-id.eml")?)?;
+    assert_eq!((email.message_id, &email.key), (None, &IdempotenceKey::Raw));
+    let material = email.key.material(&[7; 32]);
+    assert_eq!(material, [b"raw\0".as_slice(), &[7; 32]].concat());
+    Ok(())
+}
+
+/// EMAIL §2bis : un expéditeur hors du format strict est gardé tel quel, sans adresse validée, et l'email est analysé.
+#[test]
+fn ac_p1_t3_unparsable_sender_kept() -> TestResult {
+    let email = parsed(&fixture("09-unparsable-from.eml")?)?;
+    assert_eq!((email.from.raw.as_deref(), email.from.address), (Some("\"ali smith\"@example.net"), None));
+    Ok(())
+}
+
+/// Expéditeur ambigu, même d'un domaine non protégé et authentifié : suspect.
+#[test]
+fn ac_p1_t3_multiple_from_suspicious() -> TestResult {
+    let email = |from: &str| {
+        format!(
+            "Authentication-Results: mx.example.org; dmarc=pass header.from=example.net\r\n{from}To: support@example.org\r\n\
+             Subject: Test\r\nMessage-ID: <m1@example.net>\r\n\r\nBonjour.\r\n"
+        )
+    };
+    let single = parsed(email("From: Ali <ali@example.net>\r\n").as_bytes())?;
+    assert!(!single.is_suspicious());
+    for from in [
+        "",
+        "From: Ali <ali@example.net>\r\nFrom: Bob <bob@example.net>\r\n",
+        "From: Ali <ali@example.net>, Bob <bob@example.net>\r\n",
+    ] {
+        assert!(parsed(email(from).as_bytes())?.is_suspicious(), "From : {from:?}");
+    }
+    Ok(())
+}
+
+/// Une ligne par email du corpus : ce que la suite lira (classification, rattachement, authentification).
+fn summary(email: &ParsedEmail) -> String {
+    let auth = match &email.auth {
+        AuthResults::Unknown => "inconnu".to_owned(),
+        AuthResults::Trusted(v) => format!("dmarc={:?}", v.dmarc.unwrap_or(AuthVerdict::None)).to_lowercase(),
+    };
+    let headers: Vec<String> = email.classification_headers.iter().map(|(n, v)| format!("{n}={v}")).collect();
+    format!(
+        "id={} de={} à={} sujet={:?} réf={} texte={} html={} pj={} {} suspect={} {}",
+        email.message_id.as_deref().unwrap_or("-"),
+        email.from.raw.as_deref().unwrap_or("-"),
+        email.recipients.join(","),
+        email.subject,
+        email.in_reply_to.len() + email.references.len(),
+        email.text.as_ref().map_or(0, |t| t.chars().count()),
+        email.html.as_ref().map_or(0, |t| t.chars().count()),
+        email.attachments.len(),
+        auth,
+        email.is_suspicious(),
+        headers.join(" "),
+    )
+}
+
+#[test]
+fn ac_p1_t3_corpus_snapshots() -> TestResult {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".eml"))
+        .collect();
+    names.sort();
+    let mut got = String::new();
+    for name in names {
+        got.push_str(&format!("{name} : {}\n", summary(&parsed(&fixture(&name)?)?).trim_end()));
+    }
+    let expected = std::fs::read_to_string(dir.join("expected-parse.txt"))?;
+    assert_eq!(got, expected, "\n{got}");
+    Ok(())
+}
+
+proptest! {
+    /// Octets quelconques ou emails générés autour des limites : jamais de panique, sortie toujours bornée.
+    #[test]
+    fn prop_parse_never_panics_and_bounded(
+        noise in prop::collection::vec(any::<u8>(), 0..4096),
+        depth in 0..(limits::MAX_MIME_DEPTH + 3),
+        parts in 0..(limits::MAX_MIME_PARTS + 3),
+    ) {
+        for raw in [noise, nested(depth), wide(parts)] {
+            if let ParseOutcome::Parsed(email) = parse(&raw, None, &["example.org".to_owned()]) {
+                prop_assert!(email.recipients.len() <= limits::PARSED_MAX_RECIPIENTS);
+                prop_assert!(email.references.len() <= limits::PARSED_MAX_REFERENCES);
+                prop_assert!(email.attachments.len() <= limits::MAX_MIME_PARTS);
+                prop_assert!(email.subject.chars().count() <= limits::PARSED_MAX_SUBJECT_CHARS);
+                prop_assert!(email.text.as_ref().is_none_or(|t| t.chars().count() <= limits::PARSED_MAX_BODY_CHARS));
+                prop_assert_eq!(email.auth, AuthResults::Unknown);
+            }
+        }
+    }
+}

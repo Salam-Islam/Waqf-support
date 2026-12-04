@@ -1,0 +1,86 @@
+//! Langue de l'interface (Fluent, NFR-5) : FR, AR, EN, choisie d'après `Accept-Language` en attendant le profil de l'agent.
+
+use axum::http::HeaderValue;
+use domain::Locale;
+use fluent_bundle::FluentResource;
+use fluent_bundle::concurrent::FluentBundle;
+use unic_langid::LanguageIdentifier;
+
+/// Langues livrées. La première sert par défaut.
+const CATALOGS: [(&str, &str); 3] = [
+    ("fr", include_str!("../locales/fr.ftl")),
+    ("ar", include_str!("../locales/ar.ftl")),
+    ("en", include_str!("../locales/en.ftl")),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("traductions « {0} » illisibles")]
+pub struct I18nError(&'static str);
+
+struct Catalog {
+    locale: Locale,
+    bundle: FluentBundle<FluentResource>,
+}
+
+pub(crate) struct I18n(Vec<Catalog>);
+
+impl I18n {
+    pub(crate) fn load() -> Result<Self, I18nError> {
+        let mut catalogs = Vec::new();
+        for (code, source) in CATALOGS {
+            let langid: LanguageIdentifier = code.parse().map_err(|_| I18nError(code))?;
+            let mut bundle = FluentBundle::new_concurrent(vec![langid]);
+            bundle
+                .add_resource(FluentResource::try_new(source.to_owned()).map_err(|_| I18nError(code))?)
+                .map_err(|_| I18nError(code))?;
+            catalogs.push(Catalog { locale: Locale::parse(code).map_err(|_| I18nError(code))?, bundle });
+        }
+        Ok(Self(catalogs))
+    }
+
+    /// Première langue livrée citée par le navigateur (ordre de l'en-tête), sinon le français.
+    pub(crate) fn negotiate(&self, accept_language: Option<&HeaderValue>) -> Tr<'_> {
+        let wanted = accept_language.and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let tags = wanted.split(',').filter_map(|item| Locale::parse(item.split(';').next()?.trim()).ok());
+        let chosen = tags.filter_map(|locale| self.0.iter().find(|c| c.locale == locale)).next();
+        Tr(chosen.or_else(|| self.0.first()))
+    }
+}
+
+/// Traducteur d'une page. `None` seulement si aucun catalogue n'est chargé (impossible après `load`).
+pub(crate) struct Tr<'a>(Option<&'a Catalog>);
+
+impl Tr<'_> {
+    pub(crate) fn lang(&self) -> &str {
+        self.0.map_or("fr", |c| c.locale.as_str())
+    }
+
+    pub(crate) fn dir(&self) -> &'static str {
+        if self.0.is_some_and(|c| c.locale.is_rtl()) { "rtl" } else { "ltr" }
+    }
+
+    /// Texte du message `id` ; l'identifiant lui-même s'il manque (visible en test, jamais une panique).
+    pub(crate) fn msg(&self, id: &str) -> String {
+        let Some(catalog) = self.0 else { return id.to_owned() };
+        let Some(pattern) = catalog.bundle.get_message(id).and_then(|m| m.value()) else { return id.to_owned() };
+        let mut errors = Vec::new();
+        catalog.bundle.format_pattern(pattern, None, &mut errors).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CATALOGS;
+
+    fn ids(source: &str) -> Vec<&str> {
+        source.lines().filter_map(|l| l.split_once(" = ")).map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn ac_p0_t7_same_messages_in_every_language() {
+        let (_, reference) = CATALOGS[0];
+        for (code, source) in CATALOGS {
+            assert_eq!(ids(source), ids(reference), "messages de « {code} » différents de ceux du français");
+        }
+    }
+}

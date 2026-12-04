@@ -1,0 +1,289 @@
+//! Persistance transactionnelle des conversations (P0-T5c) : l'application décide (`decide`, pur) sur l'état lu, puis
+//! `PgRepo::commit` verrouille la ligne, compare la version, écrit l'état, les événements, l'outbox, `NOTIFY` et l'audit,
+//! en une seule transaction. Il agit en `app_rw`.
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
+use domain::authz::{CanAssign, CanNote, can_assign, can_note};
+use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
+use domain::decide::{Command, Decided, Event, State, decide};
+use domain::role::Role;
+use domain::{AgentId, ConversationId, TagId, Timestamp};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
+use store::conversation::{Change, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const NOW: i64 = 1_796_205_600_000_000; // 2026-12-02 10:00 UTC
+
+/// Une conversation ouverte (version 0) et un agent, insérés par le superutilisateur.
+async fn fixture(pool: &PgPool, sensitive: bool) -> TestResult<(ConversationId, AgentId)> {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Agent', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    let id: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, sensitive)
+         SELECT id, 'email', 'open', now(), $1 FROM c RETURNING id::text",
+    )
+    .bind(sensitive)
+    .fetch_one(pool)
+    .await?;
+    Ok((ConversationId::parse(&id)?, AgentId::parse(AGENT)?))
+}
+
+/// Le dépôt tel que l'application le verra : chaque connexion agit en `app_rw`.
+async fn app_repo(pool: &PgPool) -> TestResult<PgRepo> {
+    let options = (*pool.connect_options()).clone();
+    let app = PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with(options)
+        .await?;
+    Ok(PgRepo::new(app))
+}
+
+fn now(offset_s: i64) -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW + offset_s * 1_000_000)?)
+}
+
+/// L'état actuel, tel que l'application le lit avant de décider.
+async fn state(repo: &PgRepo, id: ConversationId) -> TestResult<State> {
+    Ok(State::Opened(Box::new(repo.load(id).await?.ok_or("conversation absente")?)))
+}
+
+/// `command` décidée sur l'état actuel.
+async fn decided(repo: &PgRepo, id: ConversationId, command: Command, at: Timestamp) -> TestResult<Decided> {
+    Ok(decide(&state(repo, id).await?, command, at)?)
+}
+
+/// Capacités d'un agent actif, comme après la vérification de sa session.
+fn handler(agent: AgentId) -> TestResult<CanAssign> {
+    Ok(can_assign(&testkit::active_principal(agent, Role::Agent)?)?)
+}
+
+fn noter(agent: AgentId) -> TestResult<CanNote> {
+    Ok(can_note(&testkit::active_principal(agent, Role::Agent)?)?)
+}
+
+fn change(decided: &Decided, at: Timestamp) -> Change<'_> {
+    Change { decided, now: at, outbox: &[], audit: None }
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+#[sqlx::test]
+async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
+    let (id, agent) = fixture(&pool, false).await?;
+    let repo = app_repo(&pool).await?;
+
+    let since_sql = "SELECT (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations";
+    let since_before = count(&pool, since_sql).await?;
+    let version0 = state(&repo, id).await?;
+    let assign = decide(&version0, Command::Assign { cap: handler(agent)?, agent }, now(0)?)?;
+    let done = repo.commit(change(&assign, now(0)?)).await?;
+    assert_eq!((done.version.get(), done.events), (1, vec![Event::Assigned { agent }]));
+    assert_eq!(count(&pool, since_sql).await?, since_before, "une assignation ne change pas status_since");
+    // Une seconde décision prise sur la version 0 est refusée, sans rien écrire.
+    let note = decide(&version0, Command::AddNote { cap: noter(agent)? }, now(1)?)?;
+    let stale = repo.commit(change(&note, now(1)?)).await;
+    assert!(matches!(stale, Err(RepoError::StaleVersion)), "{stale:?}");
+    // Les tags n'ont pas encore de table (P1-T11) : refusés plutôt que perdus.
+    let tag =
+        decided(&repo, id, Command::Tag { cap: handler(agent)?, tag: TagId::from_uuid(agent.as_uuid())? }, now(1)?)
+            .await?;
+    assert!(matches!(repo.commit(change(&tag, now(1)?)).await, Err(RepoError::Unsupported)));
+
+    // Un autre écrivain tient la ligne (verrou de ligne), la modifie et valide : la commande attend son verrou, puis trouve
+    // la version 2 au lieu de 1 et est refusée. Sans `FOR UPDATE`, elle aurait lu la version 1 et écrasé l'autre écriture.
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *other).await?;
+    let (waiting_repo, note, at) =
+        (repo.clone(), decided(&repo, id, Command::AddNote { cap: noter(agent)? }, now(2)?).await?, now(2)?);
+    let waiting = tokio::spawn(async move { waiting_repo.commit(change(&note, at)).await.map_err(|e| e.to_string()) });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "la commande doit attendre le verrou de ligne");
+    sqlx::query("UPDATE conversations SET version = 2").execute(&mut *other).await?;
+    sqlx::query("INSERT INTO conversation_events (conversation_id, type, payload, actor_kind) SELECT id, 'Assigned', '{}', 'system' FROM conversations")
+        .execute(&mut *other)
+        .await?;
+    other.commit().await?;
+    let refused = waiting.await?;
+    assert_eq!(refused.err().as_deref(), Some("version périmée"));
+    assert_eq!(count(&pool, "SELECT version FROM conversations").await?, 2);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events").await?, 2);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
+    let (id, agent) = fixture(&pool, false).await?;
+    let repo = app_repo(&pool).await?;
+    let mut listener = PgListener::connect_with(&pool).await?;
+    listener.listen("conv_changed").await?;
+
+    // Panne injectée au milieu : l'outbox refuse l'insertion, après l'état et les événements.
+    sqlx::query(
+        "CREATE FUNCTION panne() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.idempotency_key = 'panne' THEN RAISE EXCEPTION 'panne injectée'; END IF; RETURN NEW; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("CREATE TRIGGER panne BEFORE INSERT ON outbox FOR EACH ROW EXECUTE FUNCTION panne()")
+        .execute(&pool)
+        .await?;
+
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(agent),
+        action: AuditCode::from_static("conversation.resolved")?,
+        target: None,
+        ip_hash: None,
+        details: AuditDetails::new(),
+    };
+    let item = |key: &str| OutboxItem {
+        kind: OutboxKind::NotifyAgent,
+        idempotency_key: key.to_string(),
+        payload: json!({ "conversation_id": id.to_string() }),
+    };
+    // La panne frappe le second effet : le premier, déjà écrit, doit disparaître avec la transaction.
+    let failing = [item("avant"), item("panne")];
+    let decision = decided(&repo, id, Command::Resolve { cap: handler(agent)? }, now(0)?).await?;
+    assert_eq!(decision.actor(), Actor::Agent(agent), "l'auteur vient de la capacité");
+    let mut resolve = change(&decision, now(0)?);
+    // L'audit est au nom de l'auteur de la décision, et de personne d'autre : sinon rien n'est écrit.
+    let other = AgentId::parse("0190a8f0-0000-7000-8000-00000000000b")?;
+    for actor in [AuditActor::Agent(other), AuditActor::System] {
+        let forged = AuditEntry { actor, ..entry.clone() };
+        let attempt = Change { audit: Some(&forged), ..resolve.clone() };
+        assert!(matches!(repo.commit(attempt).await, Err(RepoError::ActorMismatch)), "{actor:?}");
+    }
+    resolve.audit = Some(&entry);
+    resolve.outbox = &failing;
+    assert!(matches!(repo.commit(resolve.clone()).await, Err(RepoError::Database { .. })));
+
+    // Rien n'a été écrit : ni l'état, ni les événements, ni l'outbox, ni l'audit, ni la notification.
+    let status: String = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(&pool).await?;
+    assert_eq!(status, "open");
+    assert_eq!(count(&pool, "SELECT version FROM conversations").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log").await?, 0);
+    let silent = tokio::time::timeout(std::time::Duration::from_millis(300), listener.recv()).await;
+    assert!(silent.is_err(), "aucun NOTIFY : {silent:?}");
+
+    // Sans panne : tout est écrit ensemble, et la notification part au COMMIT.
+    let working = [item("ok")];
+    resolve.outbox = &working;
+    let done = repo.commit(resolve).await?;
+    let resolved = ConversationStatus::Resolved { at: now(0)?, by: Actor::Agent(agent) };
+    assert_eq!(done.events, vec![Event::StatusChanged { to: resolved }]);
+    assert_eq!(repo.load(id).await?.map(|c| (c.status(), c.version().get())), Some((resolved, 1)));
+    let author: (String, Option<String>) =
+        sqlx::query_as("SELECT actor_kind, actor_id::text FROM conversation_events").fetch_one(&pool).await?;
+    assert_eq!(author, ("agent".to_owned(), Some(AGENT.to_owned())), "événement au nom de l'agent de la capacité");
+    let audit_author: (String, Option<String>) =
+        sqlx::query_as("SELECT actor_kind, actor_id::text FROM audit.audit_log").fetch_one(&pool).await?;
+    assert_eq!(audit_author, author, "audit au nom du même agent");
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox WHERE kind = 'notify_agent'").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log").await?, 1);
+    let notification = tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv()).await??;
+    assert_eq!(notification.payload(), id.to_string());
+
+    // Une règle du domaine refusée ne donne aucune décision : il n'y a rien à écrire.
+    let (sensitive, _) = fixture_sensitive(&pool).await?;
+    let refused = decide(&state(&repo, sensitive).await?, Command::Resolve { cap: handler(agent)? }, now(1)?);
+    assert_eq!(refused.err(), Some(DomainError::SensitiveRequiresFourEyes));
+    Ok(())
+}
+
+/// Une seconde conversation, sensible, pour le même agent.
+async fn fixture_sensitive(pool: &PgPool) -> TestResult<(ConversationId, i64)> {
+    let id: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, sensitive)
+         SELECT id, 'email', 'open', now(), true FROM c RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok((ConversationId::parse(&id)?, 0))
+}
+
+#[sqlx::test]
+async fn ac_p0_t5c_every_status_roundtrips(pool: PgPool) -> TestResult {
+    // Chaque statut écrit puis relu redonne exactement l'état du domaine (colonnes status_*, snoozed_until).
+    let (id, agent) = fixture(&pool, false).await?;
+    let repo = app_repo(&pool).await?;
+    let steps = [
+        Command::Snooze { cap: handler(agent)?, until: now(3600)? },
+        Command::Unsnooze { cap: handler(agent)? },
+        Command::Resolve { cap: handler(agent)? },
+        Command::Reopen { cap: handler(agent)? },
+        Command::MarkSpam { cap: handler(agent)? },
+    ];
+    let mut expected = repo.load(id).await?.map(|c| State::Opened(Box::new(c))).ok_or("conversation absente")?;
+    for (n, command) in steps.into_iter().enumerate() {
+        let at = now(i64::try_from(n)?)?;
+        let label = format!("{command:?}");
+        let done = repo.commit(change(&decided(&repo, id, command, at).await?, at)).await?;
+        expected = domain::decide::apply(&expected, &done.events)?;
+        let loaded = repo.load(id).await?.map(|c| State::Opened(Box::new(c)));
+        let since: i64 =
+            sqlx::query_scalar("SELECT (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(since, at.as_unix_micros(), "status_since = date du changement de statut");
+        assert_eq!(loaded.as_ref(), Some(&expected), "après {label}");
+    }
+    assert!(repo.load(ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?).await?.is_none());
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
+    // INV-11 : chaque type d'événement, sérialisé, ne contient que des identifiants, des codes et des nombres.
+    let agent = AgentId::parse(AGENT)?;
+    let at = now(0)?;
+    let statuses = [
+        ConversationStatus::Open,
+        ConversationStatus::Pending { since: at },
+        ConversationStatus::Snoozed { until: at },
+        ConversationStatus::Resolved { at, by: Actor::Agent(agent) },
+        ConversationStatus::Closed { at },
+        ConversationStatus::Spam { at, by: Actor::System },
+    ];
+    let mut events = vec![
+        Event::ConversationOpened { id: ConversationId::parse(AGENT)?, sensitivity: Sensitivity::Sensitive },
+        Event::InternalNoteAdded { author: agent },
+        Event::Assigned { agent },
+        Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
+    ];
+    events.extend(statuses.map(|to| Event::StatusChanged { to }));
+    let code = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    let uuid = |s: &str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    for event in &events {
+        let (kind, payload) = event_record(event);
+        assert!(kind.chars().all(|c| c.is_ascii_alphabetic()) && kind.len() <= 64, "{kind}");
+        let Value::Object(fields) = &payload else { panic!("{kind} : objet attendu") };
+        for (key, value) in fields {
+            assert!(code(key), "{kind}.{key}");
+            match value {
+                Value::String(s) => assert!(code(s) || uuid(s), "{kind}.{key} = {s}"),
+                Value::Number(_) | Value::Bool(_) | Value::Null => {}
+                other => panic!("{kind}.{key} : valeur composée {other}"),
+            }
+        }
+        assert!(payload.to_string().len() <= domain::limits::EVENT_PAYLOAD_MAX_BYTES);
+    }
+    Ok(())
+}

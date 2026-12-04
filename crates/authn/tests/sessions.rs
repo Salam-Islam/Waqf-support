@@ -1,0 +1,224 @@
+//! P0-T8b1 : sessions vérifiées par la couche d'authentification, sur une vraie base, sous le rôle de l'application
+//! (SPEC F-AUTH-4, F-AUTH-5, AC-AUTH-3 avec des instants choisis par le test, comme une horloge simulée).
+
+use std::error::Error;
+use std::time::Duration;
+
+use domain::audit::IpHash;
+use domain::{AgentId, EmailAddress, Role, Timestamp, limits};
+use sqlx::pool::PoolConnection;
+use sqlx::{Connection, PgConnection, PgPool, Postgres};
+use store::recovery::{self, RecoveryCodeHash, RecoveryLogin};
+use store::sessions::{self, SessionHash, SessionKind};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+/// 2026-11-30T00:00:00Z, en microsecondes.
+const NOW: i64 = 1_796_000_000_000_000;
+const MICRO: Duration = Duration::from_micros(1);
+
+fn at(micros: i64) -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(micros)?)
+}
+
+fn after(start: Timestamp, elapsed: Duration) -> R<Timestamp> {
+    Ok(start.checked_add(elapsed)?)
+}
+
+async fn agent(pool: &PgPool, email: &str) -> R<AgentId> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', 'agent') RETURNING id::text",
+    )
+    .bind(email)
+    .fetch_one(pool)
+    .await?;
+    Ok(AgentId::parse(&id)?)
+}
+
+/// Connexion sous le rôle de l'application.
+async fn app_rw(pool: &PgPool) -> R<PoolConnection<Postgres>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT set_config('role', 'app_rw', false)").execute(&mut *conn).await?;
+    Ok(conn)
+}
+
+async fn open(conn: &mut PgConnection, n: u8, agent: AgentId, now: Timestamp) -> R<SessionHash> {
+    let hash = SessionHash::of_token(&[n; 32]);
+    let mut tx = conn.begin().await?;
+    sessions::create(&mut tx, &hash, agent, now).await?;
+    tx.commit().await?;
+    Ok(hash)
+}
+
+async fn usable(conn: &mut PgConnection, hash: &SessionHash, now: Timestamp) -> R<bool> {
+    Ok(authn::authenticate(conn, hash, now).await?.is_some())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_session_expires_after_idle(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let start = at(NOW)?;
+    let hash = open(&mut conn, 1, id, start).await?;
+    let principal = authn::authenticate(&mut conn, &hash, start).await?.ok_or("session refusée")?;
+    assert_eq!((principal.agent(), principal.role()), (id, Role::Agent), "agent et rôle lus en base");
+
+    // Une activité juste avant 12 h d'inactivité prolonge la session d'autant.
+    let active = after(start, limits::SESSION_IDLE_TIMEOUT - MICRO)?;
+    assert!(usable(&mut conn, &hash, active).await?);
+    assert!(usable(&mut conn, &hash, after(active, limits::SESSION_IDLE_TIMEOUT - MICRO)?).await?);
+    let idle = after(after(active, limits::SESSION_IDLE_TIMEOUT - MICRO)?, limits::SESSION_IDLE_TIMEOUT)?;
+    assert!(!usable(&mut conn, &hash, idle).await?, "12 h sans activité : refusée");
+    assert!(!usable(&mut conn, &SessionHash::of_token(&[9; 32]), start).await?, "session inconnue");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_session_expires_after_7_days(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let start = at(NOW)?;
+    let hash = open(&mut conn, 1, id, start).await?;
+    // Activité toutes les 11 h : jamais inactive, mais jamais plus de 7 jours.
+    for step in 1..=15 {
+        assert!(usable(&mut conn, &hash, after(start, Duration::from_hours(11) * step)?).await?, "étape {step}");
+    }
+    assert!(usable(&mut conn, &hash, after(start, limits::SESSION_MAX_LIFETIME - MICRO)?).await?);
+    assert!(!usable(&mut conn, &hash, after(start, limits::SESSION_MAX_LIFETIME)?).await?, "7 jours : refusée");
+
+    // L'application ne peut ni repousser l'échéance, ni créer une session de plus de 7 jours.
+    let extend =
+        sqlx::query("UPDATE sessions SET expires_at = expires_at + interval '1 day'").execute(&mut *conn).await;
+    assert!(extend.is_err(), "UPDATE de expires_at refusé à app_rw");
+    let too_long = sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at)
+         VALUES ($1, $2::uuid, now(), now(), now() + interval '7 days 1 second')",
+    )
+    .bind([7u8; 32].as_slice())
+    .bind(id.as_uuid().to_string())
+    .execute(&mut *conn)
+    .await;
+    assert!(too_long.is_err(), "contrainte des 7 jours");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_disabled_agent_loses_sessions(pool: PgPool) -> R<()> {
+    let (id, other) = (agent(&pool, "a@example.org").await?, agent(&pool, "b@example.org").await?);
+    let mut conn = app_rw(&pool).await?;
+    let hash = open(&mut conn, 1, id, at(NOW)?).await?;
+    let kept = open(&mut conn, 2, other, at(NOW)?).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .execute(&mut *conn)
+        .await?;
+    assert!(!usable(&mut conn, &hash, at(NOW + 1)?).await?, "compte désactivé : session refusée");
+    let revoked: bool = sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM sessions WHERE agent_id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .fetch_one(&mut *conn)
+        .await?;
+    assert!(revoked, "désactiver un compte révoque ses sessions dans la même requête");
+    assert!(usable(&mut conn, &kept, at(NOW + 1)?).await?, "les sessions des autres agents restent valides");
+
+    // Même une session restée ouverte (créée après coup) ne donne rien : l'état du compte est passé à `Principal::new`.
+    let late = open(&mut conn, 3, id, at(NOW + 2)?).await?;
+    assert!(!usable(&mut conn, &late, at(NOW + 3)?).await?);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_sessions_per_agent_bounded(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let max = u8::try_from(limits::SESSIONS_PER_AGENT_MAX)?;
+    let mut hashes = Vec::new();
+    for n in 0..=max {
+        hashes.push(open(&mut conn, n, id, at(NOW + i64::from(n))?).await?);
+    }
+    let now = at(NOW + 1_000)?;
+    let oldest = hashes.first().ok_or("aucune session")?;
+    assert!(!usable(&mut conn, oldest, now).await?, "au-delà du maximum, la plus ancienne est révoquée");
+    for hash in hashes.iter().skip(1) {
+        assert!(usable(&mut conn, hash, now).await?);
+    }
+    let active: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sessions WHERE revoked_at IS NULL").fetch_one(&mut *conn).await?;
+    assert_eq!(active, i64::from(max));
+    Ok(())
+}
+
+/// Demande de l'architecte (relecture de #39) : une session d'un compte désactivé n'enregistre plus d'activité.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_disabled_agent_session_not_touched(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .execute(&mut *conn)
+        .await?;
+    // Session restée ouverte (créée après la désactivation, donc pas révoquée par le déclencheur).
+    let hash = open(&mut conn, 1, id, at(NOW)?).await?;
+    let later = after(at(NOW)?, limits::SESSION_TOUCH_INTERVAL * 2)?;
+    let found = sessions::find(&mut conn, &hash, later).await?.ok_or("session introuvable")?;
+    assert_eq!(found.state, domain::authz::AccountState::Disabled);
+    let last_seen: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&mut *conn)
+            .await?;
+    assert_eq!(last_seen, NOW, "aucune écriture pour un compte désactivé");
+    Ok(())
+}
+
+/// Demande de l'architecte (T8b3) : la session ouverte par un code de récupération ne sert qu'à ajouter une passkey.
+/// `authenticate` la refuse, donc toute route qui exige un agent authentifié ; seule `can_add_passkey` l'accepte.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_recovery_session_restricted(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    sqlx::query("INSERT INTO agent_recovery_codes (agent_id, code_hash) VALUES ($1::uuid, sha256($2))")
+        .bind(id.as_uuid().to_string())
+        .bind([0u8; 16].as_slice())
+        .execute(&pool)
+        .await?;
+    let (email, recovery) = (EmailAddress::parse("a@example.org")?, SessionHash::of_token(&[5; 32]));
+    let mut tx = conn.begin().await?;
+    let login = RecoveryLogin {
+        email: &email,
+        code: &RecoveryCodeHash::of_code(&[0; 16]),
+        new_session: &recovery,
+        old_session: None,
+        ip_hash: IpHash::from_bytes([7; 32]),
+    };
+    assert_eq!(recovery::consume(&mut tx, login, at(NOW)?).await?, Some(id));
+    tx.commit().await?;
+
+    let now = at(NOW + 1)?;
+    assert!(!usable(&mut conn, &recovery, now).await?, "session recovery refusée partout");
+    let allowed = authn::can_add_passkey(&mut conn, &recovery, now).await?.ok_or("ajout de passkey refusé")?;
+    assert_eq!((allowed.agent(), allowed.kind()), (id, SessionKind::Recovery));
+
+    let full = open(&mut conn, 1, id, now).await?;
+    assert!(usable(&mut conn, &full, now).await?);
+    // Session complète : ajout seulement après une ré-authentification récente (P0-T8b4c).
+    assert!(
+        authn::can_add_passkey(&mut conn, &full, now).await?.is_none(),
+        "session complète sans ré-authentification"
+    );
+    sqlx::query(
+        "UPDATE sessions SET reauth_at = last_seen_at, reauth_token_hash = sha256('jeton') WHERE kind = 'full'",
+    )
+    .execute(&mut *conn)
+    .await?;
+    let allowed = authn::can_add_passkey(&mut conn, &full, now).await?.ok_or("ajout de passkey refusé")?;
+    assert_eq!((allowed.agent(), allowed.kind()), (id, SessionKind::Full));
+
+    let end = after(at(NOW)?, limits::RECOVERY_SESSION_VALIDITY)?;
+    assert!(authn::can_add_passkey(&mut conn, &recovery, end).await?.is_none(), "15 min au plus");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .execute(&mut *conn)
+        .await?;
+    let late = open(&mut conn, 2, id, now).await?;
+    assert!(authn::can_add_passkey(&mut conn, &late, now).await?.is_none(), "compte désactivé");
+    Ok(())
+}

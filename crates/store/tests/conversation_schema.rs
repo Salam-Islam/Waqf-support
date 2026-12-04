@@ -1,0 +1,341 @@
+//! Schéma des contacts, conversations, messages, événements et outbox (P0-T5b).
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
+use domain::limits;
+use sqlx::PgPool;
+
+/// Tables créées par P0-T5b.
+const TABLES: [&str; 7] =
+    ["contacts", "contact_emails", "mailboxes", "conversations", "messages", "conversation_events", "outbox"];
+
+async fn insert_agent_and_contact(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('agent@example.org', 'Agent', 'agent')")
+        .execute(pool)
+        .await?;
+    sqlx::query("INSERT INTO contacts (display_name) VALUES ('Contact')").execute(pool).await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t5b_events_append_only(pool: PgPool) -> sqlx::Result<()> {
+    for table in TABLES {
+        let owner: String =
+            sqlx::query_scalar("SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = $1")
+                .bind(table)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(owner, "migrator", "propriétaire de {table}");
+    }
+
+    let mut conn = pool.acquire().await?;
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
+
+    // app_rw ouvre une conversation (numéro tiré de la séquence) et ajoute un événement…
+    let writes = [
+        "INSERT INTO contacts (display_name) VALUES ('Contact')",
+        "INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts",
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+         SELECT id, 'ConversationOpened', '{}', 'system' FROM conversations",
+        "SELECT * FROM conversation_events",
+        "UPDATE conversations SET status = 'pending', version = version + 1",
+    ];
+    for sql in writes {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, None, "app_rw : {sql}");
+    }
+    // … mais le journal ne se réécrit ni ne s'efface, et aucune conversation ni aucun message ne se supprime.
+    for sql in [
+        "UPDATE conversation_events SET type = 'falsifié'",
+        "DELETE FROM conversation_events",
+        "TRUNCATE conversation_events",
+        "DELETE FROM conversations",
+        "DELETE FROM messages",
+        "DELETE FROM contacts",
+        // Numéro toujours tiré de la séquence, jamais choisi ni changé ; nature et auteurs d'un message immuables.
+        "INSERT INTO conversations (number, contact_id, channel, status, status_since) SELECT 7, id, 'email', 'open', now() FROM contacts",
+        "UPDATE conversations SET number = 7",
+        "UPDATE messages SET kind = 'public_reply'",
+        "UPDATE messages SET author_agent_id = NULL",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "app_rw : {sql}");
+    }
+
+    // app_ro (rapports) lit le journal et une liste blanche de colonnes des conversations : aucune donnée personnelle.
+    assert_eq!(as_role(&mut conn, "app_ro", "SELECT * FROM conversation_events").await?, None);
+    assert_eq!(as_role(&mut conn, "app_ro", "SELECT number, status, created_at FROM conversations").await?, None);
+    for sql in [
+        "SELECT subject FROM conversations",
+        "SELECT attributes FROM conversations",
+        "SELECT * FROM conversations",
+        "SELECT * FROM contacts",
+        "SELECT * FROM contact_emails",
+        "SELECT * FROM messages",
+        "SELECT * FROM outbox",
+        "SELECT * FROM mailboxes",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_ro", sql).await?, denied, "app_ro : {sql}");
+    }
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t5b_status_author_constraints(pool: PgPool) -> sqlx::Result<()> {
+    insert_agent_and_contact(&pool).await?;
+    let insert = "INSERT INTO conversations (contact_id, channel, status, status_since, snoozed_until, status_by_kind, status_by_agent)
+                  SELECT c.id, 'email', $1::conv_status, now(), CASE WHEN $2 THEN now() + interval '1 day' END, $3,
+                         CASE WHEN $4 THEN a.id END
+                  FROM contacts c, agents a";
+    // (statut, date de réveil ?, auteur du statut, agent renseigné ?, accepté ?)
+    let cases: [(&str, bool, Option<&str>, bool, bool); 16] = [
+        ("open", false, None, false, true),
+        ("pending", false, None, false, true),
+        ("closed", false, None, false, true),
+        ("snoozed", true, None, false, true),
+        ("resolved", false, Some("system"), false, true),
+        ("resolved", false, Some("agent"), true, true),
+        ("spam", false, Some("system"), false, true),
+        ("spam", false, Some("agent"), true, true),
+        // Mise en attente si et seulement si une date de réveil existe.
+        ("snoozed", false, None, false, false),
+        ("open", true, None, false, false),
+        // Auteur connu si et seulement si Resolved ou Spam.
+        ("resolved", false, None, false, false),
+        ("spam", false, None, false, false),
+        ("open", false, Some("system"), false, false),
+        ("closed", false, Some("agent"), true, false),
+        // Un agent seulement si l'auteur est un agent, et alors obligatoirement.
+        ("resolved", false, Some("system"), true, false),
+        ("resolved", false, Some("agent"), false, false),
+    ];
+    for (status, snoozed, kind, by_agent, accepted) in cases {
+        let result = sqlx::query(insert).bind(status).bind(snoozed).bind(kind).bind(by_agent).execute(&pool).await;
+        let expected = if accepted { None } else { Some(CHECK_VIOLATION.to_string()) };
+        assert_eq!(sqlstate(result)?, expected, "{status}, réveil {snoozed}, auteur {kind:?}, agent {by_agent}");
+    }
+    // Seuls « agent » et « system » sont des auteurs possibles.
+    let result = sqlx::query(insert).bind("resolved").bind(false).bind("bot").bind(false).execute(&pool).await;
+    assert_eq!(sqlstate(result)?, Some(CHECK_VIOLATION.to_string()));
+    Ok(())
+}
+
+/// Matrice exacte des droits du schéma `public` (hors propriétaire) : tout droit absent ou en trop fait échouer le test.
+/// Une migration qui ajoute un objet ou un droit met cette matrice à jour, donc la fait relire.
+#[sqlx::test]
+async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
+    // (bénéficiaire, objet, privilèges) sur le schéma, les tables et les séquences.
+    let objects: [(&str, &str, &str); 22] = [
+        ("PUBLIC", "schema:public", "USAGE"),
+        ("app_rw", "schema:public", "USAGE"),
+        ("app_ro", "schema:public", "USAGE"),
+        ("migrator", "schema:public", "CREATE USAGE"),
+        ("app_rw", "agents", "INSERT SELECT UPDATE"),
+        ("app_ro", "agents", "SELECT"),
+        ("app_rw", "agent_invitations", "DELETE INSERT SELECT"),
+        ("app_rw", "agent_passkeys", "DELETE INSERT SELECT"),
+        ("app_rw", "agent_recovery_codes", "DELETE INSERT SELECT"),
+        ("app_rw", "sessions", "DELETE INSERT SELECT"),
+        ("app_rw", "teams", "DELETE INSERT SELECT UPDATE"),
+        ("app_ro", "teams", "SELECT"),
+        ("app_rw", "team_members", "DELETE INSERT SELECT UPDATE"),
+        ("app_ro", "team_members", "SELECT"),
+        ("app_rw", "settings", "DELETE INSERT SELECT UPDATE"),
+        ("app_ro", "settings", "SELECT"),
+        ("app_rw", "contacts", "INSERT SELECT UPDATE"),
+        ("app_rw", "contact_emails", "DELETE INSERT SELECT UPDATE"),
+        ("app_rw", "mailboxes", "SELECT"),
+        ("app_rw", "outbox", "INSERT SELECT UPDATE"),
+        ("app_rw", "conversation_number_seq", "USAGE"),
+        ("app_ro", "conversation_events", "SELECT"),
+    ];
+    let more_objects: [(&str, &str, &str); 10] = [
+        // Registre de réception (P1-T2, 0013) : inscrire et lire, jamais modifier ni supprimer.
+        ("app_rw", "inbound_emails", "SELECT"),
+        ("app_rw", "conversation_events", "INSERT SELECT"),
+        ("app_rw", "conversations", "SELECT"),
+        ("app_rw", "messages", "INSERT SELECT"),
+        // Schéma audit (P0-T6a), possédé par audit_owner.
+        ("audit_writer", "schema:audit", "USAGE"),
+        ("app_rw", "schema:audit", "USAGE"),
+        ("app_ro", "schema:audit", "USAGE"),
+        ("audit_writer", "audit_log", "INSERT SELECT"),
+        ("app_ro", "audit_log", "SELECT"),
+        ("audit_writer", "chain_lock", "SELECT UPDATE"),
+    ];
+    // Colonnes des conversations, sans `subject` ni `attributes` (données personnelles).
+    let reportable = "id number contact_id mailbox_id channel status status_since snoozed_until status_by_kind status_by_agent \
+        priority assignee_id team_id language product topic sensitive bot_path first_response_due_at resolution_due_at \
+        first_responded_at previous_conversation_id merged_into bulletin_id version created_at updated_at";
+    let mutable = "contact_id mailbox_id subject status status_since snoozed_until status_by_kind status_by_agent priority \
+        assignee_id team_id language product topic attributes sensitive bot_path first_response_due_at resolution_due_at \
+        first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
+    // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
+    // Boîtes mail (P1-T1, 0012) : ni l'identifiant ni l'adresse ne changent ; curseurs écrits à la relève seulement.
+    let mailbox_settings = "reply_domain imap_host imap_port smtp_host smtp_port secret_ref enabled junk_folder sent_copy \
+        plus_addressing imap_auth authserv_id";
+    let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
+    let columns: [(&str, &str, &str, String); 12] = [
+        ("app_rw", "inbound_emails", "INSERT", inbound_insert.to_string()),
+        // Rapports : ni l'empreinte ni l'UID.
+        (
+            "app_ro",
+            "inbound_emails",
+            "SELECT",
+            "mailbox_id folder status reject_reason size_bytes received_at".to_string(),
+        ),
+        ("app_rw", "mailboxes", "INSERT", format!("address {mailbox_settings}")),
+        (
+            "app_rw",
+            "mailboxes",
+            "UPDATE",
+            format!("{mailbox_settings} last_uid uid_validity junk_last_uid junk_uid_validity"),
+        ),
+        ("app_ro", "conversations", "SELECT", reportable.to_string()),
+        ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
+        ("app_rw", "conversations", "UPDATE", mutable.to_string()),
+        ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
+        ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
+        ("app_rw", "sessions", "UPDATE", "last_seen_at reauth_at reauth_token_hash revoked_at".to_string()),
+        ("app_rw", "agent_passkeys", "UPDATE", "last_used_at passkey_json".to_string()),
+        ("app_rw", "agent_recovery_codes", "UPDATE", "used_at".to_string()),
+    ];
+
+    let mut expected = BTreeSet::new();
+    for (grantee, object, privileges) in objects.iter().chain(more_objects.iter()) {
+        for privilege in privileges.split_whitespace() {
+            expected.insert(format!("{grantee} {object} {privilege}"));
+        }
+    }
+    for (grantee, table, privilege, names) in &columns {
+        for column in names.split_whitespace() {
+            expected.insert(format!("{grantee} {table}.{column} {privilege}"));
+        }
+    }
+
+    let actual: BTreeSet<String> = sqlx::query_scalar(
+        "WITH acl AS (
+           SELECT 'schema:' || n.nspname AS object, n.nspowner AS owner, n.nspacl AS acl
+           FROM pg_namespace n WHERE n.nspname IN ('public', 'audit')
+           UNION ALL
+           SELECT c.relname, c.relowner, c.relacl
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'audit')
+           UNION ALL
+           SELECT c.relname || '.' || a.attname, c.relowner, a.attacl
+           FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname IN ('public', 'audit') AND a.attacl IS NOT NULL
+         )
+         SELECT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ' ' || acl.object || ' ' || g.privilege_type
+         FROM acl, aclexplode(acl.acl) g
+         WHERE g.grantee <> acl.owner",
+    )
+    .fetch_all(&pool)
+    .await?
+    .into_iter()
+    .collect();
+
+    let missing: Vec<&String> = expected.difference(&actual).collect();
+    let extra: Vec<&String> = actual.difference(&expected).collect();
+    assert!(missing.is_empty() && extra.is_empty(), "droits manquants : {missing:#?}\ndroits en trop : {extra:#?}");
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
+    insert_agent_and_contact(&pool).await?;
+    sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts")
+        .execute(&pool)
+        .await?;
+    let check = Some(CHECK_VIOLATION.to_string());
+    // (requête, accepté ?)
+    let cases: [(&str, bool); 15] = [
+        (
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+          VALUES ('a@example.org', 'example.org', 'imap', 1, 'smtp', 65535, 'mailbox-support.imap')",
+            true,
+        ),
+        (
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+          VALUES ('b@example.org', 'example.org', 'imap', 0, 'smtp', 587, 'mailbox-support.imap')",
+            false,
+        ),
+        (
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+          VALUES ('c@example.org', 'example.org', 'imap', 993, 'smtp', 65536, 'mailbox-support.imap')",
+            false,
+        ),
+        // Un mot de passe collé à la place du nom du secret est refusé par sa forme.
+        (
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+          VALUES ('d@example.org', 'example.org', 'imap', 993, 'smtp', 587, 'MotDePasseEnClair!')",
+            false,
+        ),
+        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k1', '{}', 5)", true),
+        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k2', '{}', 6)", false),
+        ("INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'k3', '{}', -1)", false),
+        // Un nom d'événement en PascalCase, jamais une valeur.
+        (
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+          SELECT id, 'ConversationOpened', '{}', 'system' FROM conversations",
+            true,
+        ),
+        (
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+          SELECT id, 'opened', '{}', 'system' FROM conversations",
+            false,
+        ),
+        (
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+          SELECT id, 'email:jean@example.org', '{}', 'system' FROM conversations",
+            false,
+        ),
+        // Un message reçu a un seul auteur, le contact, et ne s'envoie jamais.
+        (
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+          SELECT v.id, 'inbound', c.id, 'Salam' FROM conversations v, contacts c",
+            true,
+        ),
+        (
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text)
+          SELECT v.id, 'inbound', c.id, a.id, 'Salam' FROM conversations v, contacts c, agents a",
+            false,
+        ),
+        (
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, delivery)
+          SELECT v.id, 'inbound', c.id, 'Salam', 'queued' FROM conversations v, contacts c",
+            false,
+        ),
+        (
+            "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+          SELECT v.id, 'public_reply', a.id, 'Wa alaykum salam', 'queued' FROM conversations v, agents a",
+            true,
+        ),
+        (
+            "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+          SELECT v.id, 'internal_note', a.id, 'Note', 'queued' FROM conversations v, agents a",
+            false,
+        ),
+    ];
+    for (sql, accepted) in cases {
+        let expected = if accepted { None } else { check.clone() };
+        assert_eq!(sqlstate(sqlx::query(sql).execute(&pool).await)?, expected, "{sql}");
+    }
+
+    // Les bornes SQL valent les constantes de `domain::limits`, à l'octet ou au caractère près.
+    let error = "INSERT INTO outbox (kind, idempotency_key, payload, last_error) VALUES ('send_email', $1, '{}', $2)";
+    let at_limit = "é".repeat(limits::OUTBOX_LAST_ERROR_MAX_CHARS);
+    assert_eq!(sqlstate(sqlx::query(error).bind("e1").bind(&at_limit).execute(&pool).await)?, None);
+    let over = format!("{at_limit}x");
+    assert_eq!(sqlstate(sqlx::query(error).bind("e2").bind(over).execute(&pool).await)?, check);
+
+    let event = "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind)
+                 SELECT id, 'ConversationOpened', $1::text::jsonb, 'system' FROM conversations";
+    // Taille mesurée sur le rendu de `jsonb` : `{"k": "…"}`, soit 9 octets autour de la valeur.
+    let payload = |len: usize| format!("{{\"k\":\"{}\"}}", "a".repeat(len - 9));
+    let fits = payload(limits::EVENT_PAYLOAD_MAX_BYTES);
+    assert_eq!(sqlstate(sqlx::query(event).bind(fits).execute(&pool).await)?, None);
+    let too_big = payload(limits::EVENT_PAYLOAD_MAX_BYTES + 1);
+    assert_eq!(sqlstate(sqlx::query(event).bind(too_big).execute(&pool).await)?, check);
+    Ok(())
+}

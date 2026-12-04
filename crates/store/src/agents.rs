@@ -1,0 +1,58 @@
+//! Agents et passkeys (P0-T8a) : création d'un agent avec sa première passkey.
+
+use domain::audit::{AuditActor, AuditTarget};
+use domain::{AgentId, DisplayName};
+use sqlx::{PgConnection, Postgres, Transaction};
+
+use crate::audit;
+use crate::invitations::{AcceptedInvitation, InvitationError, role_entry};
+
+/// Crée l'agent `id` de l'invitation acceptée (son adresse, son rôle) et enregistre sa première passkey
+/// (sérialisation JSON de webauthn-rs). Seul `invitations::accept` fournit une `AcceptedInvitation`, consommée ici :
+/// à appeler dans la transaction qui l'a acceptée, tout réussit ou rien n'est écrit.
+/// L'acceptation est inscrite à l'audit en dernier, dans la même transaction, sans l'adresse.
+/// Preuve qu'un agent vient d'être créé par une invitation acceptée, dans cette transaction : seul
+/// `create_with_passkey` la donne (champ privé, ni `Clone` ni `Copy`).
+#[derive(Debug)]
+pub struct NewAgent {
+    agent: AgentId,
+}
+
+impl NewAgent {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+pub async fn create_with_passkey(
+    tx: &mut Transaction<'_, Postgres>,
+    invitation: AcceptedInvitation,
+    id: AgentId,
+    display_name: &DisplayName,
+    credential_id: &[u8],
+    passkey_json: &str,
+) -> Result<NewAgent, InvitationError> {
+    let conn: &mut PgConnection = tx;
+    let role = invitation.role();
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $2, $3, $4::agent_role)")
+        .bind(id.as_uuid().to_string())
+        .bind(invitation.email().as_str())
+        .bind(display_name.as_str())
+        .bind(role.as_str())
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO agent_passkeys (credential_id, agent_id, passkey_json, label)
+         VALUES ($1, $2::uuid, $3::jsonb, 'Passkey 1')",
+    )
+    .bind(credential_id)
+    .bind(id.as_uuid().to_string())
+    .bind(passkey_json)
+    .execute(&mut *conn)
+    .await?;
+    let target = AuditTarget::new("agent", id.as_uuid())?;
+    let entry = role_entry(AuditActor::Agent(id), "agent.invitation.accepted", Some(target), role)?;
+    audit::append(conn, &entry).await?;
+    Ok(NewAgent { agent: id })
+}

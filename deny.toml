@@ -1,0 +1,55 @@
+# Chaîne d'approvisionnement (SECURITY §9). Créé par P0-T1a ; toute modification exige une demande explicite.
+# La liste blanche des crates directes est l'ADR 0012, vérifiée par `ac_p0_t1_direct_deps_in_adr_0012`
+# (cargo-deny ne sait pas distinguer les dépendances directes des transitives).
+
+[graph]
+all-features = true
+
+[advisories]
+# Toute vulnérabilité connue (RustSec) fait échouer la vérification ; une crate retirée de crates.io aussi.
+yanked = "deny"
+ignore = [
+  # Ajoutée le 2 décembre 2026 avec l'accord écrit du propriétaire (2 décembre 2026, 23 h 16 UTC).
+  # pin-project-lite 0.2.18 (tirée par tokio, hyper, tower, sqlx…) a été retirée de crates.io le 2 décembre 2026 pour un
+  # correctif de l'analyse de `PinnedDrop`, qui ne touche que le code écrivant ses propres macros pin-project : pas le nôtre.
+  # La 0.2.19 n'a pas encore 7 jours. À retirer le 9 décembre 2026 : passer à 0.2.19 et supprimer cette exception.
+  { crate = "pin-project-lite@0.2.18", reason = "Retirée le 2 décembre 2026 (correctif PinnedDrop sans effet ici) ; 0.2.19 trop récente. Retrait de l'exception le 9 décembre 2026." },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0"]
+confidence-threshold = 0.9
+
+# Les crates du workspace n'ont pas encore de licence (ADR 0010 en attente de validation par l'association).
+[licenses.private]
+ignore = true
+
+[bans]
+# Une seule version par crate. Décision du propriétaire (2 décembre 2026) : on ne passe jamais en "warn" ; tout doublon
+# inévitable devient une exception nommée, justifiée et datée ci-dessous, validée par le propriétaire dans une PR.
+multiple-versions = "deny"
+wildcards = "deny"
+skip = [
+  # Ajoutée le 2 décembre 2026.
+  { crate = "syn@2", reason = "Transition syn 2 → 3 : sqlx et tracing (ADR 0012) dépendent encore de syn 2. Crate de compilation uniquement. À retirer dès qu'ils passent à syn 3 (Renovate)." },
+  # Ajoutées le 2 décembre 2026 (P0-T8a, décision de l'architecte) : doublons internes à webauthn-rs 0.6.2 (ADR 0008, ADR 0012),
+  # inévitables sans changer de bibliothèque. À retirer quand webauthn-rs passe à base64 0.22, thiserror 2 et à la version de synstructure de yoke (Renovate).
+  { crate = "base64@0.21", reason = "Interne à webauthn-rs 0.6.2 (webauthn-rs-core et -proto) ; le reste du projet utilise base64 0.22 (sqlx)." },
+  { crate = "base64@0.23", reason = "Interne à webauthn-rs 0.6.2 (crypto-glue, serde_with) ; le reste du projet utilise base64 0.22 (sqlx)." },
+  { crate = "thiserror@1", reason = "Interne à webauthn-rs 0.6.2 (webauthn-rs-core) ; le projet utilise thiserror 2." },
+  { crate = "thiserror-impl@1", reason = "Macro de thiserror 1, interne à webauthn-rs 0.6.2. Compilation seulement." },
+  { crate = "synstructure@0.13", reason = "Interne à webauthn-rs 0.6.2 (asn1-rs-derive) ; yoke utilise synstructure 0.14. Compilation seulement." },
+  # Ajoutées le 4 décembre 2026 (P1-T1b, ADR 0015, validées par le propriétaire) : doublons d'async-imap et de la pile TLS (ring).
+  # À retirer quand async-imap quitte stop-token 0.7, quand ring passe à getrandom 0.3+, et quand webauthn-rs passe à nom 8 (Renovate).
+  { crate = "async-channel@1", reason = "Interne à stop-token 0.7 (async-imap 0.12, ADR 0015) ; le reste utilise async-channel 2." },
+  { crate = "event-listener@2", reason = "Interne à stop-token 0.7 (async-imap 0.12, ADR 0015) ; le reste utilise event-listener 5." },
+  { crate = "getrandom@0.2", reason = "Interne à ring 0.17 (TLS de l'IMAP, ADR 0015) ; le reste utilise getrandom 0.4." },
+  { crate = "windows-sys@0.52", reason = "Interne à ring 0.17 (ADR 0015) ; jamais compilée sous Linux, comptée par cargo-deny." },
+  { crate = "nom@7", reason = "Interne à webauthn-rs 0.6.2 (ADR 0012) ; imap-proto 0.17 (async-imap, ADR 0015) utilise nom 8." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

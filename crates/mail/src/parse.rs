@@ -1,0 +1,226 @@
+//! Analyse d'un email stocké (P1-T3b, EMAIL §2 étapes 3 et 4) : `mail-parser` (ADR 0015), avec ses limites de profondeur
+//! et de parties réglées sur `domain::limits` ; jeux de caractères complets (Windows-1256, ISO-8859-6…). Fonction pure :
+//! aucun journal, aucune I/O. Ni le contenu ni les adresses ne sortent d'ici autrement que dans `ParsedEmail`.
+
+use domain::EmailAddress;
+use domain::auth::{AuthResults, AuthservId, impersonates, parse_trusted, suspicious};
+use domain::classify::ReportKind;
+use domain::limits;
+use domain::parsed::{
+    Attachment, DsnReport, IdempotenceKey, ParseOutcome, ParseRefusal, ParsedEmail, Sender, SuspicionReason,
+};
+use mail_parser::{AddressList, Message, MessageParser, PartFlags, TextList};
+
+/// En-têtes lus pour la classification (P1-T4).
+const CLASSIFICATION_HEADERS: [&str; 8] = [
+    "auto-submitted",
+    "precedence",
+    "x-autoreply",
+    "x-autorespond",
+    "list-id",
+    "x-spam-flag",
+    "x-spam-status",
+    "x-waqf-loop",
+];
+
+/// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
+pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
+    let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
+    let Some(message) = parser.parse(raw) else { return ParseOutcome::Refused(ParseRefusal::Unparsable) };
+    if message.parts().any(|part| part.flags().contains(PartFlags::LIMIT_REACHED)) {
+        let refusal = if message.parts().len() >= limits::MAX_MIME_PARTS {
+            ParseRefusal::TooManyParts
+        } else {
+            ParseRefusal::MimeTooDeep
+        };
+        return ParseOutcome::Refused(refusal);
+    }
+    let auth_headers: Vec<String> =
+        header_values(&message, "authentication-results").take(limits::AUTH_RESULTS_MAX_HEADERS).collect();
+    let auth_refs: Vec<&str> = auth_headers.iter().map(String::as_str).collect();
+    let auth = authserv_id.map_or(AuthResults::Unknown, |id| parse_trusted(&auth_refs, id));
+    let from_raw = message
+        .from()
+        .and_then(|list| list.first())
+        .and_then(|m| m.address())
+        .map(|a| bounded(a, limits::PARSED_MAX_FIELD_CHARS));
+    let display_name = message
+        .from()
+        .and_then(|list| list.first())
+        .and_then(|m| m.name())
+        .map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS));
+    let address = from_raw.as_deref().and_then(|a| EmailAddress::parse(a).ok());
+    let from = Sender { address, raw: from_raw, display_name };
+    // Zéro ou plusieurs `From`, ou plusieurs adresses dans le `From` : on ne sait pas qui écrit, donc suspect.
+    let from_headers = message.headers().iter().filter(|h| h.raw_name().eq_ignore_ascii_case("from")).count();
+    let from_addresses = message.from().map_or(0, |list| list.mailboxes().count());
+    let single_from = from_headers == 1 && from_addresses == 1;
+    let mut suspicion = Vec::new();
+    if suspicious(&auth, from.domain().as_deref(), protected) {
+        suspicion.push(SuspicionReason::DmarcNotPass);
+    }
+    if !single_from {
+        suspicion.push(SuspicionReason::AmbiguousFrom);
+    }
+    if impersonates(from.display_name.as_deref(), from.domain().as_deref(), protected) {
+        suspicion.push(SuspicionReason::DisplayNameImpersonation);
+    }
+    let message_id = message.message_id().and_then(normalize_message_id);
+    let key = message_id.as_ref().map_or(IdempotenceKey::Raw, |id| IdempotenceKey::MessageId {
+        id: id.clone(),
+        from: from.raw.as_deref().unwrap_or_default().to_ascii_lowercase(),
+    });
+    let mut recipients = addresses(message.to());
+    recipients.extend(addresses(message.cc()));
+    recipients.extend(header_values(&message, "delivered-to"));
+    recipients.truncate(limits::PARSED_MAX_RECIPIENTS);
+    let classification_headers = message
+        .headers()
+        .iter()
+        .filter_map(|h| {
+            let name = h.raw_name().to_ascii_lowercase();
+            CLASSIFICATION_HEADERS.contains(&name.as_str()).then(|| (name, raw_text(h.raw_value())))
+        })
+        .take(limits::PARSED_MAX_CLASSIFICATION_HEADERS)
+        .collect();
+    // Listes de la RFC 8621 : chacune se rabat sur l'autre forme ; on ne garde que la vraie forme de chaque partie.
+    let is_html = |p: &mail_parser::MessagePart<'_>| p.is_content_type("text", "html");
+    let text = message.text_body().find(|p| !is_html(p)).and_then(|p| p.text());
+    let html = message.html_body().find(is_html).and_then(|p| p.text());
+    let (text, html) = (
+        text.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
+        html.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
+    );
+    let attachments = message
+        .attachments()
+        .take(limits::MAX_MIME_PARTS)
+        .map(|part| Attachment {
+            name: part.attachment_name().map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS)),
+            declared_mime: part.content_type().map_or_else(
+                || "application/octet-stream".to_owned(),
+                |ct| {
+                    bounded(
+                        &format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or_default()),
+                        limits::PARSED_MAX_NAME_CHARS,
+                    )
+                    .to_ascii_lowercase()
+                },
+            ),
+            size_bytes: part.decoded_len(),
+        })
+        .collect();
+    ParseOutcome::Parsed(Box::new(ParsedEmail {
+        message_id,
+        key,
+        in_reply_to: ids(message.in_reply_to()),
+        references: ids(message.references()),
+        from,
+        recipients,
+        subject: bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS),
+        date: message.date().map(|d| d.to_timestamp()),
+        classification_headers,
+        report: report_kind(&message),
+        text,
+        html,
+        attachments,
+        auth,
+        suspicion,
+        dsn: dsn_report(&message),
+    }))
+}
+
+/// `multipart/report` de la partie principale (RFC 6522) : DSN (RFC 3464) ou accusé de lecture (RFC 8098).
+fn report_kind(message: &Message<'_>) -> Option<ReportKind> {
+    let content_type = message.root_part().content_type()?;
+    let report = content_type.ctype().eq_ignore_ascii_case("multipart")
+        && content_type.subtype().is_some_and(|s| s.eq_ignore_ascii_case("report"));
+    report.then(|| match content_type.attribute("report-type").map(str::to_ascii_lowercase).as_deref() {
+        Some("delivery-status") => ReportKind::DeliveryStatus,
+        Some("disposition-notification") => ReportKind::DispositionNotification,
+        _ => ReportKind::Other,
+    })
+}
+
+/// DSN standard (RFC 3464) : destinataires par action et Message-ID d'origine, lus dans les parties directes du rapport.
+fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
+    if report_kind(message) != Some(ReportKind::DeliveryStatus) {
+        return None;
+    }
+    let mut report = DsnReport::default();
+    for part in message.root_part().children() {
+        let body = part.raw_body();
+        let body = String::from_utf8_lossy(body.get(..limits::DSN_MAX_BYTES).unwrap_or(body));
+        if part.is_content_type("message", "delivery-status") {
+            // Groupes séparés par une ligne vide : `Final-Recipient: rfc822; adresse` et `Action: failed | delayed`.
+            for group in body.replace("\r\n", "\n").split("\n\n") {
+                let field = |name: &str| {
+                    let line = group
+                        .lines()
+                        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)));
+                    line.map(|(_, v)| v.trim().to_ascii_lowercase())
+                };
+                let recipient =
+                    field("final-recipient").and_then(|v| v.split_once(';').map(|(_, a)| a.trim().to_owned()));
+                let (Some(recipient), Some(action)) = (recipient, field("action")) else { continue };
+                if report.failed.len() + report.delayed.len() >= limits::PARSED_MAX_RECIPIENTS {
+                    break;
+                }
+                let recipient = bounded(&recipient, limits::PARSED_MAX_FIELD_CHARS);
+                match action.as_str() {
+                    "failed" => report.failed.push(recipient),
+                    "delayed" => report.delayed.push(recipient),
+                    _ => {}
+                }
+            }
+        } else if report.original_message_id.is_none() {
+            report.original_message_id = match part.nested() {
+                Some(nested) => nested.message_id().and_then(normalize_message_id),
+                None if part.is_content_type("text", "rfc822-headers") => body.lines().find_map(|l| {
+                    let (key, value) = l.split_once(':')?;
+                    key.trim().eq_ignore_ascii_case("message-id").then(|| normalize_message_id(value)).flatten()
+                }),
+                None => None,
+            };
+        }
+    }
+    Some(report)
+}
+
+/// Message-ID sans `<>` ni espaces ; partie droite en minuscules, partie gauche telle quelle (RFC 5322).
+fn normalize_message_id(id: &str) -> Option<String> {
+    let id: String = id.chars().filter(|c| !c.is_whitespace() && *c != '<' && *c != '>').collect();
+    if id.is_empty() || id.len() > limits::PARSED_MAX_MESSAGE_ID_BYTES {
+        return None;
+    }
+    Some(match id.rsplit_once('@') {
+        Some((left, right)) => format!("{left}@{}", right.to_ascii_lowercase()),
+        None => id,
+    })
+}
+
+fn ids(list: Option<TextList<'_>>) -> Vec<String> {
+    let Some(list) = list else { return Vec::new() };
+    list.iter().filter_map(normalize_message_id).take(limits::PARSED_MAX_REFERENCES).collect()
+}
+
+fn addresses(list: Option<AddressList<'_>>) -> Vec<String> {
+    let Some(list) = list else { return Vec::new() };
+    let found = list.mailboxes().filter_map(|m| m.address().map(|a| bounded(a, limits::PARSED_MAX_FIELD_CHARS)));
+    found.take(limits::PARSED_MAX_RECIPIENTS).collect()
+}
+
+/// Valeurs brutes d'un en-tête, dépliées, du haut vers le bas.
+fn header_values<'m>(message: &'m Message<'_>, name: &'m str) -> impl Iterator<Item = String> + 'm {
+    message.headers().iter().filter(move |h| h.raw_name().eq_ignore_ascii_case(name)).map(|h| raw_text(h.raw_value()))
+}
+
+fn raw_text(value: &[u8]) -> String {
+    let text = String::from_utf8_lossy(value);
+    // Un caractère de plus que la limite : un en-tête trop long reste reconnaissable comme tel (`domain::auth`).
+    bounded(text.replace(['\r', '\n'], " ").trim(), limits::AUTH_RESULTS_MAX_HEADER_BYTES + 1)
+}
+
+/// Au plus `max` caractères.
+fn bounded(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}

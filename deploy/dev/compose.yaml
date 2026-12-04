@@ -1,0 +1,28 @@
+# PostgreSQL 18 de développement et de test (P0-T5a). Jamais en production : voir OPERATIONS §2.
+# Image épinglée par digest (18.7-bookworm, publiée le 24 novembre 2026, au moins 7 jours d'ancienneté).
+# Aucun mot de passe : authentification « trust », port publié sur 127.0.0.1 seulement (base locale sans donnée réelle).
+name: waqf-dev
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: waqf
+      # Collation intégrée à PostgreSQL (ADR 0013), indépendante de la glibc. Prise en compte à la création du volume : `just db-reset`.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST"
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    # TCP (-h) : prêt seulement après l'initialisation (le serveur temporaire d'init n'écoute pas en TCP).
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "waqf"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:

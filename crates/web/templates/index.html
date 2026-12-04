@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<main>
+<h1>{{ tr.msg("app-name") }}</h1>
+<p>{{ tr.msg("home-intro") }}</p>
+<button type="button" hx-post="/ping" hx-target="#pong">{{ tr.msg("ping-button") }}</button>
+<p id="pong" aria-live="polite"></p>
+{%- if signed_in %}
+<button type="button" hx-post="/sessions/others" hx-target="#sessions-status">{{ tr.msg("sessions-others-button") }}</button>
+<p id="sessions-status" aria-live="polite"></p>
+<p><a href="/passkeys">{{ tr.msg("passkeys-title") }}</a> · <a href="/passkeys/new">{{ tr.msg("add-passkey-title") }}</a> · <a href="/recovery-codes">{{ tr.msg("codes-renew-title") }}</a></p>
+{%- endif %}
+</main>
+{% endblock %}

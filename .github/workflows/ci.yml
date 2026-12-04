@@ -1,0 +1,229 @@
+# CI minimale de P0-T1b. Actions épinglées par SHA (version en commentaire) ; aucun secret ; pas de pull_request_target.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INSTALL_ROOT: /home/runner/.tools
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Pas de compilation incrémentale en CI : ses fichiers grossissent le cache sans accélérer un build neuf.
+      CARGO_INCREMENTAL: 0
+    steps:
+      # Disque du runner saturé à la restauration du cache (3 déc. 2026) : retirer les SDK préinstallés inutiles ici.
+      - name: Libérer de l'espace disque
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          # v2 : nouveau préfixe pour ne plus restaurer l'ancien cache, devenu trop gros pour le disque du runner.
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-v2-${{ runner.os }}-
+      - name: Installer les outils (versions de tools.toml)
+        run: |
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
+          just install-tools
+      - run: just fmt-check
+      - run: just clippy
+      - run: just test
+      - name: Traçabilité (exigence → tâche → test)
+        run: cargo nextest run --locked -p testkit -E 'test(ac_p0_t1_traceability_complete)'
+      - run: just deny
+      - run: just sqlx-check
+
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOBIN: /home/runner/.tools/bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: gitleaks-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - name: Installer gitleaks (version de tools.toml)
+        run: go install "github.com/zricethezav/gitleaks/v8@v$(sed -n 's/^gitleaks = "\(.*\)"$/\1/p' tools.toml)"
+      - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
+
+  # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
+  kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
+          fetch-depth: 0
+      - name: Faut-il lancer Kani ?
+        id: scope
+        run: |
+          relevant='^(crates/domain/|Cargo\.|rust-toolchain\.toml|tools\.toml|\.github/workflows/ci\.yml)'
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -Eq "$relevant" || { echo "kani : domain inchangé, rien à prouver"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
+          fi
+          grep -rq 'kani::proof' crates || { echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
+          echo run=true >> "$GITHUB_OUTPUT"
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/.tools
+            ~/.kani
+          key: kani-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - if: steps.scope.outputs.run == 'true'
+        run: |
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
+          cargo kani setup
+          cargo kani --tests -p domain
+
+  # Tests bout en bout (P0-T7b) : Playwright sous Chromium, contre le vrai binaire. Aucune exécution de script npm à l'installation.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # le job exécute du code npm tiers : pas de jeton GitHub laissé dans .git/config
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+      - run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: e2e-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: e2e-cargo-${{ runner.os }}-
+      - run: cargo build --locked -p app
+      - name: Installer Playwright (npm ci sans scripts, signatures vérifiées, Chromium seul)
+        working-directory: e2e
+        run: |
+          npm ci --ignore-scripts
+          npm audit signatures
+          npx playwright install --with-deps chromium
+      - run: npx playwright test --trace off
+        working-directory: e2e
+
+  # Image Docker de production (P0-T9a1) : construction puis tests (utilisateur non-root, moins de 100 Mio).
+  # Ni push, ni signature, ni SBOM, ni scan dans ce job : P0-T9a2, après décision du propriétaire.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # Lecture seule : ce cache d'outils est rempli par le job `check`, qui en installe la liste complète.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: image-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: image-cargo-${{ runner.os }}-
+      - name: Installer just et cargo-nextest (versions de tools.toml)
+        run: |
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
+          cargo install --locked "cargo-nextest@$(sed -n 's/^cargo-nextest = "\(.*\)"$/\1/p' tools.toml)"
+      - run: just image
+      # Contrat d'`InboundMailSource` sur un vrai serveur IMAP (Dovecot, P1-T1b ; accord du propriétaire, 4 déc. 2026).
+      - run: just mail-test
+
+  # Publication de l'image (P0-T9a2) : seulement sur push vers main, jamais sur une PR, et après tous les autres jobs.
+  # L'image est construite et scannée par Trivy (bloquant) AVANT toute connexion au registre : Trivy, outil tiers, ne voit
+  # ni jeton ni socket Docker, seulement une archive. Ensuite : push vers GHCR privé (étiquette = SHA du commit, couches
+  # reprises du cache), signature cosign sans clé (identité OIDC du workflow, journal public Sigstore), SBOM CycloneDX et
+  # provenance de build attestés. Tout se fait par digest, jamais par étiquette. Le déploiement (P0-T9b) exige la signature.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, gitleaks, kani, e2e, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # pousser vers GHCR
+      id-token: write # jeton OIDC de cosign (signature sans clé)
+    env:
+      BUILDKIT_IMAGE: docker.io/moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+      - name: Construire en archive locale, sans aucun identifiant (BuildKit épinglé)
+        run: |
+          # Nom tiré du dépôt, en minuscules : une autre association qui reprend le code publie chez elle (ADR 0014).
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          mkdir scan
+          docker buildx create --use --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
+          docker buildx build --provenance=false --output type=docker,dest=scan/image.tar .
+      - name: Trivy sur l'archive (bloquant sur CRITICAL et HIGH corrigeables), puis SBOM CycloneDX
+        run: |
+          trivy() { docker run --rm -v "$PWD/scan:/out" "$TRIVY_IMAGE" "$@"; }
+          trivy image --no-progress --input /out/image.tar --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+          trivy image --no-progress --input /out/image.tar --format cyclonedx --output /out/sbom.cdx.json
+      - name: Pousser vers GHCR (jeton éphémère du job), avec la provenance de build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --push --provenance=mode=max \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$GITHUB_SHA" --metadata-file build.json .
+          digest="$(jq -r '."containerimage.digest"' build.json)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "digest introuvable"; exit 1; }
+          echo "REF=$IMAGE@$digest" >> "$GITHUB_ENV"
+      - name: Signer, attester le SBOM et vérifier, par digest (cosign sans clé)
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate scan/sbom.cdx.json "$REF"
+          cosign verify "$REF" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Image publiée et signée : $REF" >> "$GITHUB_STEP_SUMMARY"

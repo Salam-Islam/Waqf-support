@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<main>
+<h1>{{ tr.msg("invitation-title") }}</h1>
+<p>{{ tr.msg("invitation-for") }} <strong>{{ email }}</strong></p>
+<form id="enrol" method="post" data-done='{{ tr.msg("invitation-done") }}' data-error='{{ tr.msg("invitation-error") }}'>
+<label>{{ tr.msg("invitation-name") }} <input name="display_name" required maxlength="{{ name_max }}" autocomplete="name"></label>
+<button type="submit">{{ tr.msg("invitation-button") }}</button>
+</form>
+<p id="enrol-status" aria-live="polite"></p>
+<section id="recovery" hidden>
+<h2>{{ tr.msg("recovery-title") }}</h2>
+<p><strong>{{ tr.msg("recovery-warning") }}</strong></p>
+<ol id="recovery-codes" dir="ltr" translate="no"></ol>
+</section>
+</main>
+{% endblock %}

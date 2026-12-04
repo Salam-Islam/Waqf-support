@@ -1,0 +1,145 @@
+# SECURITY — modèle de menaces, contrôles, RGPD, réponse aux incidents
+
+Référentiels : **OWASP ASVS 5.0** niveau 2 partout, niveau 3 pour l'authentification, les sessions, l'audit, l'email et le stockage de fichiers ;
+**OWASP Top 10 for LLM Applications (2025)** ; **OWASP Top 10 for Agentic Applications** pour l'usage de Claude Code ; RGPD ; AI Act article 50.
+Ce document est **protégé** : Claude Code ne le modifie que sur demande explicite.
+
+## 1. Actifs à protéger
+| Actif | Pourquoi |
+|---|---|
+| Contenu des conversations et identités des contacts | Données personnelles (RGPD), confiance de la communauté |
+| Comptes des agents | Accès à tout le reste |
+| Capacité d'envoyer des emails au nom de l'association | Phishing, réputation du domaine |
+| Procédures « propriété de mosquée » | Prise de contrôle de l'affichage des horaires dans une mosquée |
+| Base de connaissances et arbre du bot | Désinformation à grande échelle si elle est modifiée |
+| Clés (DKIM, HMAC, API LLM, stockage) | Usurpation, coûts |
+
+## 2. Modèle de menaces (STRIDE) et contrôles
+
+| Menace | Scénario concret | Contrôles (fichier ou section) |
+|---|---|---|
+| **S** – usurpation | Email forgé « From: admin@example.org » ; fraudeur se faisant passer pour l'imam ; vol de session agent | DMARC affiché, `suspicious` et `sender_mismatch` (EMAIL §2-3) ; F-SENSITIVE ; passkeys ; cookies `__Host-` |
+| **T** – altération | Article modifié pour donner une fausse procédure ; effacement de traces | RBAC + versions d'articles + relecture ; `conversation_events` en ajout seul ; audit chaîné exporté en Object Lock |
+| **R** – répudiation | « Je n'ai pas envoyé cette réponse » | Chaque événement porte l'acteur ; audit inaltérable |
+| **I** – divulgation | XSS via un email HTML ; conversation d'un autre utilisateur via le lien de suivi ; données personnelles vers le LLM ; journaux trop bavards | ammonia + iframe sandbox + CSP ; jetons de 128 bits hachés ; masquage IA ; journaux sans contenu |
+| **D** – déni de service | Inondation du widget ; bombe MIME ; boucle d'auto-réponses ; facture LLM qui explose | Limites TigerStyle ; preuve de travail ; limites de débit ; budget LLM plafonné ; anti-boucle |
+| **E** – élévation de privilèges | Agent qui s'auto-promeut admin ; injection de prompt qui pousse l'IA à agir | Capacités typées ; changement de rôle réservé à l'admin et audité ; IA sans outil |
+
+## 3. Authentification et sessions (ASVS V6, V7 — niveau 3)
+- WebAuthn (passkeys) avec `webauthn-rs`, `userVerification=required`, origine et RP ID vérifiés. `residentKey=discouraged`, imposé par
+  `webauthn-rs` 0.6.2 : connexion par adresse email d'abord, comme le recommande la bibliothèque (décision du propriétaire, 3 déc. 2026, plan de P0-T8b).
+- Codes de récupération : 10, chacun de 128 bits d'aléa (`OsRng`), stockés hachés en SHA-256, usage unique, régénération qui invalide les anciens.
+  Un hachage lent (Argon2id) est inutile pour un secret aléatoire et ferait de la vérification (jusqu'à 10 hachés testés) un levier de déni de service.
+  Tentatives limitées en débit par compte et par IP.
+- Identifiant de session : 256 bits aléatoires (`OsRng`), stocké haché (SHA-256), cookie `__Host-sid; Secure; HttpOnly; SameSite=Strict; Path=/`
+  (`Strict` plutôt que `Lax`, décision du propriétaire du 3 déc. 2026 : un lien ouvert depuis un email arrive sans session ; après la connexion,
+  retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
+  (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions.
+- Ré-authentification (passkey) exigée pour : changer un rôle, exporter des données, effacer un contact, gérer les clés, désactiver l'IA ou une boîte mail.
+- Protection contre l'énumération : réponses identiques que l'email existe ou non.
+
+## 4. Autorisation (ASVS V8)
+- Refus par défaut. Capacités typées (ARCHITECTURE §4). Test exhaustif rôle × commande.
+- Les jetons de suivi du widget ne donnent accès qu'aux messages **publics** d'une seule conversation, révocables, expirant 90 jours après la dernière activité.
+
+## 5. Web : en-têtes, CSRF, XSS (ASVS V3, V4, V5)
+- CSP (inbox et centre d'aide) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types htmx`
+  (seule la politique Trusted Types « htmx » peut être créée ; décision de Bello du 2 décembre 2026).
+  htmx 4 n'évalue aucun code : l'extension `waqf-htmx.js` refuse `eval` (`hx-on`, `js:`) et n'exécute jamais un script reçu ; l'extension `hx-csp` n'est pas utilisée (elle exige des nonces).
+- Le widget est servi depuis un sous-domaine dédié, avec une CSP propre. Il ne pose pas de cookie et **ne stocke aucun jeton ni aucune donnée côté site hôte**
+  (ni `localStorage`, ni `sessionStorage`) : tout script du site hôte pourrait les lire, et le Shadow DOM n'est pas une frontière de sécurité.
+  Le lien de suivi n'est envoyé que par email (SPEC F-WIDGET-4), ce qui prouve que le demandeur contrôle l'adresse.
+- `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Permissions-Policy` restrictive, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`.
+- CSRF : jeton synchronisé (en-tête `HX-CSRF` envoyé par htmx) **et** vérification d'`Origin`/`Sec-Fetch-Site` sur toute requête qui modifie un état.
+- CORS du widget : liste blanche d'origines de l'association, pas de `credentials`.
+- Askama échappe automatiquement ; `|safe` est interdit sauf sur du HTML sorti d'`ammonia` (règle vérifiée par un test qui scanne les templates).
+
+## 6. Fichiers et emails (ASVS V5, V12)
+- Voir EMAIL §6 pour le rendu. Pièces jointes servies depuis un **domaine distinct** (`files.…`), avec `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sandbox`, URL signée valable 5 minutes.
+- Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
+- ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
+
+## 7. Données personnelles (RGPD)
+
+| Donnée | Durée par défaut (à valider par l'association) | Ensuite |
+|---|---|---|
+| Email brut (.eml) | 90 jours | Suppression du blob (le texte reste dans la conversation) |
+| Conversations et messages | 24 mois après la clôture | Anonymisation (contact effacé, textes remplacés par un résumé sans donnée personnelle ou supprimés) |
+| Pièces jointes | 12 mois après la clôture | Suppression |
+| `ai_runs` (sorties masquées) | 12 mois | Suppression |
+| Journaux techniques | 30 jours | Rotation |
+| Audit | 5 ans | Archive immuable |
+| Sauvegardes | 35 jours | Rotation (l'effacement RGPD s'y applique au fil de la rotation, mentionné dans la politique) |
+
+- Base légale : intérêt légitime (traiter les demandes), **y compris pour le widget** : pas de case de consentement, mais une mention d'information claire sous le formulaire avec un lien vers la politique de confidentialité ; information rappelée dans l'accusé de réception.
+- Sous-traitants avec DPA : hébergeur (OVHcloud ou autre), stockage objet, fournisseur LLM (AWS Bedrock EU ou Anthropic), fournisseur email.
+- AIPD légère (IA + volume) à faire **avant P6** (premiers envois de messages d'utilisateurs à un fournisseur LLM). Registre des traitements tenu par l'association.
+- Droits : accès/export (F-CONTACT-5), effacement (F-CONTACT-4), rectification (fiche contact).
+
+## 8. Secrets et cryptographie
+- Secrets hors du dépôt : fichiers d'identifiants systemd (`LoadCredential`) ou `sops` + `age`. `gitleaks` en pre-commit et en CI.
+- Clés distinctes par environnement ; rotation semestrielle.
+- Clé HMAC de réponse, deux cas :
+  - **rotation normale** : l'ancienne clé reste valable **en vérification seule pendant 6 mois** (les clients qui répondent à d'anciens emails restent rattachés) ;
+  - **compromission** : l'ancienne clé est **révoquée immédiatement**. Les réponses signées avec elle tombent alors en `sender_mismatch` (si un en-tête les rattache) ou en nouvelle conversation, ce qui est sûr (EMAIL §3).
+- TLS 1.3 (Caddy) ; chiffrement au repos du volume (LUKS si le fournisseur le permet) ; sauvegardes chiffrées **côté client** (restic/pgBackRest avec clé hors serveur).
+- Aléa : `OsRng` uniquement pour les secrets. Comparaisons en temps constant (`subtle`) pour les jetons et les MAC.
+
+## 9. Chaîne d'approvisionnement
+- Contexte : compromission de `arrayref`, `internment` et `append-only-vec` sur crates.io le 20 août 2026 (dépendance typosquattée `proc-macro1` exécutant un malware **à la compilation**).
+- `cargo-deny` : licences autorisées (MIT, Apache-2.0, BSD, ISC, Unicode, Zlib, MPL-2.0), sources limitées à crates.io, **liste blanche** des crates directes, bannissement des doublons de versions majeures.
+- **Délai de 7 jours** avant d'adopter une nouvelle version (Renovate `minimumReleaseAge: 7 days`), sauf correctif de sécurité vérifié manuellement.
+- `cargo-audit` / RustSec chaque jour ; `Cargo.lock` versionné ; `cargo vet` (facultatif) pour les crates critiques.
+- Builds CI sans secret de production ; les builds de pull requests venant de forks n'ont **aucun** secret (pas de `pull_request_target`).
+- GitHub Actions épinglées par SHA ; permissions `contents: read` par défaut ; Dependabot ou Renovate pour les Actions.
+- Images Docker : base distroless ou `debian:stable-slim` épinglée par digest, utilisateur non-root, SBOM CycloneDX, scan Trivy, signature **cosign**, attestation de provenance (SLSA niveau 2 via GitHub).
+- Widget : **zéro dépendance runtime** ; dépendances de build épinglées.
+
+## 10. Serveur et réseau
+- Debian 13 ou Ubuntu 24.04 LTS minimal ; `unattended-upgrades` (sécurité) ; redémarrage planifié si nécessaire.
+- SSH : clés uniquement, pas de root, accès via **WireGuard ou Tailscale** (port 22 fermé publiquement) ; `fail2ban` ou CrowdSec.
+- Pare-feu : seuls 80/443 publics ; clamd sur le réseau Docker interne uniquement.
+- PostgreSQL (décision du propriétaire, 2 déc. 2026) : **aucune connexion en clair sur un réseau**. Même machine : socket Unix uniquement, aucun port TCP
+  (`listen_addresses` vide), dossier du socket monté seulement dans les conteneurs `app` et `postgres` (droits 0770). Base sur une autre machine : TLS
+  `verify-full` obligatoire. Toujours `scram-sha-256`, jamais `trust` en staging ni en production. L'application refuse une `database_url` qui ne respecte pas cette règle.
+- Conteneurs : `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, limites mémoire et CPU, profil AppArmor par défaut.
+- `auditd` sur les fichiers sensibles ; surveillance d'intégrité légère (AIDE) facultative.
+
+## 11. Journalisation et détection
+- Journaux structurés sans donnée personnelle (identifiants internes uniquement, IP hachée par HMAC).
+- Alertes : connexion d'un admin, nouvelle passkey, utilisation d'un code de récupération, export, effacement, désactivation de l'IA,
+  plus de 20 refus 403 en 5 minutes, pic d'envois sortants, taux de bounce > 2 %, outbox morte, coût LLM > 80 % du budget, échec de sauvegarde.
+
+## 12. Sécurité de l'IA (OWASP LLM 2025)
+| Risque | Contrôle |
+|---|---|
+| LLM01 Injection de prompt | Données délimitées ; aucun outil ; vérifications V1-V10 ; tests d'injection |
+| LLM02 Divulgation d'informations sensibles | Masquage avant envoi ; contexte minimal ; pas de secret dans le prompt |
+| LLM05 Mauvaise gestion des sorties | Sortie JSON validée ; Markdown rendu puis nettoyé ; URLs en liste blanche |
+| LLM06 Autonomie excessive | Aucune action possible ; brouillons validés par un humain |
+| LLM07 Fuite du prompt système | Rien de secret dedans (on considère qu'il est public) |
+| LLM08 Faiblesses des vecteurs | Pas de base vectorielle en v1 ; sources validées uniquement |
+| LLM09 Désinformation | Citations exactes vérifiées ; abstention ; gardes horaires et religieuse |
+| LLM10 Consommation non bornée | Budgets, plafonds, délais, limites de débit |
+
+## 13. Risques propres au code écrit par une IA (et contre-mesures)
+| Risque | Contre-mesure |
+|---|---|
+| Paquets inventés ou typosquattés (slopsquatting) | Aucune dépendance sans accord humain ; liste blanche cargo-deny ; délai de 7 jours |
+| Tests qui ne testent rien | Mutation testing (`cargo-mutants`) avec seuils ; revue des tests `ac_*` d'abord |
+| Contournements silencieux (`#[allow]`, `#[ignore]`, seuils baissés) | Interdits dans CLAUDE.md + vérification CI (grep) + fichiers protégés |
+| Sur-confiance dans le code généré | Preuves Kani et simulation sur le cœur ; revue croisée par une session « relecteur sécurité » séparée |
+| Injection via le contenu du dépôt (fichiers, issues, PR) | Claude Code en mode permissions restreintes (`.claude/settings.json`), pas de secrets sur la machine de dev, pas de lecture des `.env` |
+| Agent qui agit hors périmètre | Session par tâche, `deny` sur `git push --force`, `rm -rf`, `curl \| sh`, et accès réseau limité si possible |
+
+## 14. Réponse aux incidents
+- 2 admins d'astreinte (bénévoles) ; canal d'alerte dédié ; contact `security@` publié avec `/.well-known/security.txt`.
+- **Runbooks** (dans `OPERATIONS.md`) : compte agent compromis · fuite de données · domaine utilisé pour du spam · article falsifié · LLM qui dérape (coupe-circuit) · perte du serveur (restauration) · clé DKIM ou HMAC compromise.
+- Violation de données personnelles : évaluation sous 24 h ; notification à la CNIL sous 72 h si nécessaire ; information des personnes si risque élevé.
+- Post-mortem sans recherche de coupable, publié en interne sous 7 jours.
+
+## 15. Vérifications de sécurité planifiées
+- À chaque PR : revue par une session Claude « relecteur sécurité » séparée (sans contexte de l'auteur) + CI (clippy, deny, audit, gitleaks, tests de sécurité).
+- Avant la bascule en production : **test d'intrusion** du staging par le propriétaire (expert sécurité) avec la checklist ASVS ; scan ZAP de base automatisé.
+- Mensuel : restauration de sauvegarde testée. Trimestriel : revue des accès et des rôles. Semestriel : rotation des clés.

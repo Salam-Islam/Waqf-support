@@ -1,0 +1,125 @@
+// Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
+// passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
+// ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`). Rien n'est injecté en HTML : `textContent` seulement.
+// Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.getElementById("enrol");
+  const reauth = document.getElementById("reauth");
+  const renew = document.getElementById("codes");
+  const owned = document.getElementById("passkeys");
+  if (!form && !reauth && !renew && !owned) return;
+  const status = document.getElementById("enrol-status");
+  let csrf = document.querySelector('meta[name="csrf-token"]').content;
+  // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
+  let reauthToken = null;
+  const decode = (text) => {
+    const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    return Uint8Array.from(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")), (c) => c.charCodeAt(0)).buffer;
+  };
+  const encode = (buffer) =>
+    btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const post = async (path, body) => {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "HX-CSRF": csrf,
+        ...(reauthToken ? { "X-Waqf-Reauth": reauthToken } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    return res;
+  };
+  reauth?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const { publicKey } = await (await post("/reauth/options", { purpose: reauth.dataset.purpose })).json();
+      publicKey.challenge = decode(publicKey.challenge);
+      for (const c of publicKey.allowCredentials ?? []) c.id = decode(c.id);
+      const cred = await navigator.credentials.get({ publicKey });
+      const r = cred.response;
+      const done = await (await post("/reauth", {
+        id: cred.id,
+        rawId: encode(cred.rawId),
+        type: cred.type,
+        extensions: cred.getClientExtensionResults(),
+        response: {
+          authenticatorData: encode(r.authenticatorData),
+          clientDataJSON: encode(r.clientDataJSON),
+          signature: encode(r.signature),
+          userHandle: r.userHandle ? encode(r.userHandle) : null,
+        },
+      })).json();
+      // Nouvelle session (nouveau cookie) : le jeton CSRF de la page change avec elle.
+      csrf = done.csrf_token;
+      reauthToken = done.reauth_token;
+      reauth.hidden = true;
+      if (form ?? renew) (form ?? renew).hidden = false;
+      for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
+    } catch {
+      status.textContent = reauth.dataset.error;
+    }
+  });
+  // Codes de récupération : montrés cette fois seulement, jamais gardés par la page.
+  const show = (codes) => {
+    const list = document.getElementById("recovery-codes");
+    for (const code of codes ?? []) list.appendChild(document.createElement("li")).textContent = code;
+    if (codes) document.getElementById("recovery").hidden = false;
+  };
+  renew?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      show((await (await post("/recovery-codes", {})).json()).recovery_codes);
+      renew.hidden = true;
+    } catch {
+      status.textContent = renew.dataset.error;
+    }
+  });
+  // Mes passkeys (M3) : retrait d'une passkey après la ré-authentification ; la page est relue ensuite.
+  for (const button of document.querySelectorAll("[data-remove]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await post("/passkeys/remove", { credential_id: button.dataset.remove });
+        location.reload();
+      } catch {
+        status.textContent = owned.dataset.error;
+      }
+    });
+  }
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const { publicKey } = await (await post(location.pathname + "/options", { display_name: form.elements.display_name?.value })).json();
+      publicKey.challenge = decode(publicKey.challenge);
+      publicKey.user.id = decode(publicKey.user.id);
+      for (const c of publicKey.excludeCredentials ?? []) c.id = decode(c.id);
+      const cred = await navigator.credentials.create({ publicKey });
+      // Session « recovery » (M3) : case cochée par défaut, les autres passkeys sont retirées avec l'ajout.
+      const others = form.elements.remove_others?.checked ? "?remove_others=1" : "";
+      const res = await post(location.pathname + "/passkey" + others, {
+        id: cred.id,
+        rawId: encode(cred.rawId),
+        type: cred.type,
+        extensions: cred.getClientExtensionResults(),
+        response: {
+          attestationObject: encode(cred.response.attestationObject),
+          clientDataJSON: encode(cred.response.clientDataJSON),
+          transports: cred.response.getTransports ? cred.response.getTransports() : [],
+        },
+      });
+      const done = await res.json();
+      show(done.recovery_codes);
+      form.hidden = true;
+      status.textContent = form.dataset.done;
+      const next = document.getElementById("enrol-next");
+      if (next && done.next) {
+        next.href = done.next;
+        next.hidden = false;
+      }
+    } catch {
+      status.textContent = form.dataset.error;
+    }
+  });
+});

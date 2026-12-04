@@ -1,0 +1,126 @@
+# BOT_TREE.yaml — arbre de qualification du bot (contenu de départ)
+#
+# Source : relevé manuel du widget public de l'association (parcours visible côté visiteur), le 2 décembre 2026.
+# Les nœuds marqués `status: a_completer` doivent être complétés avec l'export du workflow Intercom
+# (fourni plus tard par l'équipe de l'association) : textes des réponses, liens, traductions AR et EN.
+# Le validateur (SPEC F-BOT-3) REFUSE de publier un arbre qui contient encore des nœuds `a_completer`.
+#
+# Schéma :
+#   node:
+#     id: identifiant stable (kebab-case)
+#     kind: menu | answer | handoff | external_link
+#     label: {fr, ar, en}          # texte du bouton
+#     prompt: {fr, ar, en}         # texte du message du bot (menus)
+#     body: {fr, ar, en}           # texte de la réponse (answer)
+#     links: [{type: article|video|url, ref, label: {…}}]
+#     product / topic: valeurs du catalogue (deviennent des attributs de la conversation)
+#     sensitive: true              # déclenche F-SENSITIVE (jamais d'IA, checklist, 4 yeux)
+#     ai_followup: true|false      # à partir de P7 : autoriser une question libre traitée par l'IA après cette feuille
+#     status: publie | a_completer
+#     children: [ ... ]
+
+version: 1
+languages: [fr, ar, en]
+
+welcome:
+  fr: "Assalāmu ʿalaykum 👋 Bienvenue sur l'assistant de l'association. Je vais vous aider à trouver rapidement une réponse grâce à nos réponses support, aux articles de notre centre d'aide et à nos tutoriels vidéo."
+  ar: "السلام عليكم ورحمة الله وبركاته 👋 مرحبًا بكم في الدعم."
+  en: "Assalamu alaykum 👋 Welcome to support."
+ai_disclosure:
+  fr: "Assistant IA — vous pouvez demander à parler à l'équipe à tout moment."
+  ar: "مساعد بالذكاء الاصطناعي — يمكنكم طلب التحدث إلى الفريق في أي وقت."
+  en: "AI assistant — you can ask to talk to the team at any time."
+
+after_answer:          # proposé après chaque feuille `answer`
+  prompt: {fr: "Cette réponse vous a-t-elle aidé ?", ar: "هل ساعدكم هذا الرد؟", en: "Did this answer help you?"}
+  options:
+    - {id: resolved, label: {fr: "✅ Oui, merci", ar: "✅ نعم، شكرًا", en: "✅ Yes, thanks"}}
+    - {id: handoff,  label: {fr: "💬 Contacter l'équipe", ar: "💬 التواصل مع الفريق", en: "💬 Contact the team"}}
+    - {id: main_menu, label: {fr: "⬅️ Menu principal", ar: "⬅️ القائمة الرئيسية", en: "⬅️ Main menu"}}
+
+root:
+  id: root
+  kind: menu
+  prompt: {fr: "Comment pouvons-nous vous aider aujourd'hui ? Choisissez un sujet 👇", ar: "كيف يمكننا مساعدتكم اليوم؟ اختاروا موضوعًا 👇", en: "How can we help you today? Choose a topic 👇"}
+  children:
+
+    - id: compte-mosquee
+      kind: menu
+      label: {fr: "🕌 Inscription & compte mosquée", ar: "🕌 التسجيل وحساب المسجد", en: "🕌 Registration & mosque account"}
+      product: backoffice
+      topic: account
+      children:
+        - {id: ajouter-mosquee,         kind: answer, label: {fr: "➕ Ajouter une mosquée"},          status: a_completer}
+        - {id: mosquee-absente,         kind: answer, label: {fr: "🔍 Ma mosquée n'apparaît pas"},    status: a_completer}
+        - {id: changer-admin,           kind: answer, label: {fr: "👤 Changer d'administrateur"},     sensitive: true, status: a_completer}
+        - {id: ajouter-second-admin,    kind: answer, label: {fr: "👥 Ajouter un 2e admin"},           sensitive: true, status: a_completer}
+        - {id: mot-de-passe-2fa,        kind: answer, label: {fr: "🔐 Mot de passe / code 2FA"},       sensitive: true, status: a_completer}
+        - {id: recuperer-acces,         kind: answer, label: {fr: "🔑 Récupérer l'accès"},             sensitive: true, status: a_completer}
+        - {id: changer-nom-adresse,     kind: answer, label: {fr: "📍 Changer nom / adresse"},         sensitive: true, status: a_completer}
+
+    - id: horaires-ecran
+      kind: menu
+      label: {fr: "⏰ Horaires & réglages écran", ar: "⏰ أوقات الصلاة وإعدادات الشاشة", en: "⏰ Prayer times & screen settings"}
+      product: backoffice
+      topic: settings
+      children:
+        - {id: horaires-iqama,          kind: answer, label: {fr: "🕓 Horaires de prière & iqama"},   status: a_completer}
+        - {id: calendrier-horaires,     kind: answer, label: {fr: "📅 Calendrier des horaires"},      status: a_completer}
+        - {id: annonces,                kind: answer, label: {fr: "📢 Gérer les annonces"},           status: a_completer}
+        - {id: adhan-fond-ecran,        kind: answer, label: {fr: "🔊 Adhan & fond d'écran perso"},   status: a_completer}
+        - {id: jumuah-direct,           kind: answer, label: {fr: "🎙️ Jumu'ah en direct"},            status: a_completer}
+        - {id: widget-site,             kind: answer, label: {fr: "🌐 Widget pour mon site web"},     status: a_completer}
+
+    - id: application-mobile
+      kind: menu
+      label: {fr: "📱 Application mobile", ar: "📱 تطبيق الجوال", en: "📱 Mobile app"}
+      product: mobile_app
+      status: a_completer          # sous-thèmes non relevés
+
+    - id: tv-box-tablette
+      kind: menu
+      label: {fr: "📺 TV / Box / Tablette", ar: "📺 التلفاز / الصندوق / اللوحي", en: "📺 TV / Box / Tablet"}
+      product: screen
+      children:
+        - {id: installer-tv,            kind: answer, label: {fr: "🛠️ Installer l'application TV"},     status: a_completer}
+        - {id: maj-app-ecran,           kind: answer, label: {fr: "⬆️ Mettre à jour l'app écran"},    status: a_completer}
+        - id: vider-cache
+          kind: answer
+          label: {fr: "🧹 Vider le cache"}
+          topic: cache
+          ai_followup: true
+          status: a_completer        # texte FR relevé ; AR/EN et identifiants de liens à importer
+          body:
+            fr: >-
+              Veuillez effacer le cache et les données de l'application : allez dans les Paramètres de votre
+              téléviseur, puis dans Applications, sélectionnez l'application, et choisissez « Effacer les données ».
+              Ensuite, éteignez puis rallumez votre téléviseur. Reconnectez-le à Internet et saisissez à nouveau
+              votre identifiant (ID) dans l'application pour finaliser l'opération.
+          links:
+            - {type: article, ref: "a-importer:comment-vider-le-cache-de-ma-box", label: {fr: "Comment vider le cache de ma BOX"}}
+            - {type: video,   ref: "a-importer:video-vider-cache-box",            label: {fr: "Comment vider le cache sur BOX"}}
+        - {id: decalage-heure-ete,      kind: answer, label: {fr: "🕐 Décalage d'1h (heure d'été)"},  topic: dst, status: a_completer}
+        - {id: problemes-affichage,     kind: answer, label: {fr: "🖥️ Problèmes d'affichage"},        status: a_completer}
+        - {id: adhan-tablette,          kind: answer, label: {fr: "📟 Adhan sur la Tablette"},         status: a_completer}
+
+    - id: commandes-boutique
+      kind: menu
+      label: {fr: "🛒 Commandes & boutique", ar: "🛒 الطلبات والمتجر", en: "🛒 Orders & shop"}
+      product: shop
+      status: a_completer
+
+    - id: dons
+      kind: menu
+      label: {fr: "💝 Dons", ar: "💝 التبرعات", en: "💝 Donations"}
+      product: donations
+      status: a_completer
+
+    - id: autre-demande
+      kind: menu
+      label: {fr: "💬 Autre demande", ar: "💬 طلب آخر", en: "💬 Other request"}
+      children:
+        - {id: acces-api,               kind: answer,  label: {fr: "🔌 Accès API"},                   status: a_completer}
+        - {id: devenir-benevole,        kind: answer,  label: {fr: "🙋 Devenir bénévole"},            status: a_completer}
+        - {id: partenariat,             kind: answer,  label: {fr: "🤝 Partenariat / sponsoring"},    status: a_completer}
+        - {id: suggestion,              kind: answer,  label: {fr: "💡 Suggestion"},                  status: a_completer}
+        - {id: parler-equipe,           kind: handoff, label: {fr: "🗨️ Parler à l'équipe", ar: "🗨️ التحدث إلى الفريق", en: "🗨️ Talk to the team"}, status: publie}

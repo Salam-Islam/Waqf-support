@@ -1,0 +1,33 @@
+// Playwright : Chromium sur chaque PR (TESTING.md §1). Le serveur est le vrai binaire `app`, en `app_rw` sur la base jetable
+// `waqf_e2e` (e2e/config.toml), recréée et migrée par e2e/prepare-db.sh juste avant son démarrage.
+import { defineConfig, devices } from "@playwright/test";
+
+// Clés de test uniquement (jamais utilisées ailleurs).
+const TEST_CSRF_KEY = "ab".repeat(32);
+const TEST_IP_HASH_KEY = "ef".repeat(32);
+
+export default defineConfig({
+  testDir: "tests",
+  forbidOnly: !!process.env.CI,
+  reporter: "list",
+  use: { baseURL: "http://localhost:8080", locale: "fr-FR", trace: "off" },
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // Permet d'utiliser un Chromium déjà installé (variable facultative).
+        launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
+      },
+    },
+  ],
+  webServer: {
+    command: "bash e2e/prepare-db.sh && cargo run --locked -q -p app -- e2e/config.toml",
+    cwd: "..",
+    // `/readyz` : base joignable et rôle `app_rw` vérifié (P0-T9b), donc prête pour l'enrôlement.
+    url: "http://localhost:8080/readyz",
+    env: { WAQF_CSRF_KEY: TEST_CSRF_KEY, WAQF_IP_HASH_KEY: TEST_IP_HASH_KEY },
+    reuseExistingServer: false,
+    timeout: 300_000,
+  },
+});

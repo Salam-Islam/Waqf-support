@@ -1,0 +1,135 @@
+# EMAIL — réception, threading, envoi, délivrabilité
+
+L'email est **la partie la plus risquée** du projet : c'est là qu'on perd des messages, qu'on crée des boucles et qu'on se fait
+classer en spam. Ce document est la référence ; toute divergence est un bug.
+
+## 1. Environnements de messagerie
+
+| Environnement | Réception | Envoi | Usage |
+|---|---|---|---|
+| Tests automatiques | `MemorySource` + **Dovecot** (Docker, IMAP, `just mail-test`) | `MemorySender` + **Mailpit** | CI, développement |
+| Développement du propriétaire | Boîte créée par lui chez un fournisseur avec **IMAP + SMTP + mot de passe d'application** (ex. Infomaniak, OVHcloud, Migadu, Fastmail) | SMTP de la même boîte | Essais réels sans toucher à l'association |
+| Marche parallèle | **Copie** du flux de l'association (transfert automatique ou boîte dédiée en BCC) | **Désactivé** (lecture seule) | Comparer avec Intercom sans risque |
+| Production | Boîte support de l'association en IMAP IDLE (pas de changement DNS) | SMTP de la boîte ou fournisseur transactionnel UE avec DKIM `example.org` | Après validation |
+
+Éviter Gmail et Outlook.com personnels pour le développement : ils imposent OAuth2 pour IMAP ou en restreignent l'accès.
+
+**Agnosticisme** : l'outil ne suppose aucun fournisseur (ni cloud, ni service email). Il ne s'appuie que sur IMAP et SMTP standard.
+Les capacités qui varient d'une boîte à l'autre sont des **réglages de la boîte** (table `mailboxes`), jamais du code spécifique :
+dossier des indésirables, copie dans « Envoyés » (`sent_copy`), adresses `+` (`plus_addressing`), méthode d'authentification.
+L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour le cas où la boîte de l'association est sur Google Workspace ou Microsoft 365).
+
+## 2. Pipeline de réception
+
+```
+IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
+  1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
+  2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
+  3. Parser (mail-parser) : RFC 5322, 2045-2049, 2047 (en-têtes encodés), 2231 ; jeux de caractères dont Windows-1256 / ISO-8859-6 ;
+     profondeur MIME ≤ 20 et parties ≤ 200 (limites de mail-parser) → sinon refusé, brut gardé pour un humain, aucune réponse automatique
+  4. Authentification : SPF, DKIM, DMARC, ARC lus dans l'Authentication-Results du seul serveur de confiance de la boîte (authserv_id ; tout
+     autre Authentication-Results est ignoré, ADR 0015) → auth_results ; sans en-tête de confiance : « inconnu » ; suspicious si domaine protégé sans DMARC pass
+  5. Classification (domain::classify, P1-T4) : une seule catégorie, par priorité ; elle ne fait jamais perdre ni cacher un email,
+     elle ne règle que les effets automatiques (accusé, statut, spam, notification) :
+       boucle (en-tête X-Waqf-Loop, notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5)
+       bounce / DSN (RFC 3464 : multipart/report; report-type=delivery-status ; ou mailer-daemon / postmaster ET sujet de non-remise connu)
+       accusé de lecture (RFC 8098 : multipart/report; report-type=disposition-notification)
+       auto-réponse par en-tête (RFC 3834 : Auto-Submitted ≠ no, X-Autoreply, X-Autorespond, Precedence: auto_reply) → statut inchangé
+       envoi de masse (Precedence: bulk/junk/list, List-Id) → pas d'accusé
+       spam : signaux du fournisseur seulement (dossier des indésirables, X-Spam-Flag / X-Spam-Status à yes), aucune heuristique de contenu ;
+         une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé
+       auto-réponse par le seul sujet (expressions entières en tête, 7 langues) → pas d'accusé, mais rouvre (signal faible)
+  6. Rattachement (§3)
+  7. Extraction du texte nouveau (§5) ; HTML → nettoyé (ammonia, liste blanche) ; texte → normalisé
+  8. Pièces jointes : type par signature (magic bytes), nom de fichier nettoyé, ClamAV INSTREAM ; quarantaine si exécutable, archive chiffrée, macro Office
+  9. Transaction : messages + email_meta + attachments + conversation (création ou mise à jour) + événement + NOTIFY
+ 10. Marquer l'email \Seen côté IMAP **après** COMMIT (jamais avant), puis avancer last_uid
+```
+
+Reprise après panne : si le processus s'arrête entre 9 et 10, l'email est relu au redémarrage. L'étape 2 ou la contrainte
+d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublon.**
+
+## 2bis. Adresses email : deux usages à ne jamais mélanger
+
+- **`EmailAddress`** (`domain::email`) est **strict** et sert aux adresses que le produit *valide* : formulaire du widget, fiche contact, destinataire d'un envoi.
+  Il accepte uniquement `local@domaine` en **ASCII**, en minuscules, sans guillemets, commentaires, nom d'affichage ni adresse IP ; les domaines internationaux s'écrivent en punycode (`xn--…`).
+- **L'expéditeur brut d'un email entrant** (en-têtes `From`, `Reply-To`, `Sender`, enveloppe) est **toujours conservé tel que reçu**, même s'il ne passe pas `EmailAddress::parse`.
+  Un expéditeur illisible ne fait jamais perdre ni rejeter le message : l'email est ingéré, rattaché sans l'étape « adresse connue » (§3), marqué `sender_mismatch`, et aucun envoi automatique n'a lieu.
+  Un test de P1 le prouvera (P1-T2).
+
+**Limite connue (décision du propriétaire, 2 déc. 2026)** : les adresses internationalisées (EAI, RFC 6531 : partie locale en arabe ou accentuée) et certains signes rares de la RFC 5322
+(`! # $ % & * / ? ^ ` { | } ~`, guillemets) sont refusés par `EmailAddress`. On réévaluera avec le corpus réel d'emails.
+
+## 3. Rattachement à une conversation (threading)
+
+Ordre de priorité, le premier qui réussit gagne :
+
+1. **Adresse de réponse signée** (seulement si `plus_addressing` est activé pour la boîte ; sinon l'étape est sautée et le `Reply-To` reste l'adresse support) dans `To`/`Cc`/`Delivered-To` : `support+r.<conv_b32>.<mac>@<reply_domain>`,
+   avec `mac` = 10 premiers caractères base32 de `HMAC-SHA256(clé_réponse, conv_id)`. Si le MAC est invalide, on passe à l'étape suivante (et on journalise).
+2. **`In-Reply-To` puis `References`** (du plus récent au plus ancien) comparés à nos `Message-ID` sortants (`<uuidv7@reply_domain>`) et aux `Message-ID` entrants déjà connus.
+3. **Jeton dans le sujet** `[WS-1234]` : accepté **seulement** si l'expéditeur est un email du contact de cette conversation.
+4. Sinon : **nouvelle conversation**.
+
+Règles de sécurité :
+- Si l'étape 1 ou 2 réussit mais que l'expéditeur n'est pas un email connu du contact : on rattache, on marque `sender_mismatch`, on affiche un bandeau à l'agent, et **aucun envoi automatique** (accusé, IA) n'a lieu.
+- Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
+- Si la conversation trouvée est `Spam` : message ajouté silencieusement, sans notification.
+
+`resolve_thread()` est une **fonction pure** de `domain` (entrées : en-têtes parsés + index de recherche fourni) : elle est testée par propriétés et sur le corpus.
+
+## 4. Envoi
+
+### 4.1 Format
+- `From: "<Nom agent> — Waqf Support" <support@…>` (nom d'affichage configurable : prénom seul possible).
+- `Reply-To: support+r.<conv>.<mac>@<reply_domain>`
+- `Message-ID: <uuidv7@reply_domain>` (généré **avant** la mise en file, stocké dans l'outbox).
+- `In-Reply-To` = dernier `Message-ID` du client ; `References` = chaîne existante + celui-ci (au plus 20 éléments, on garde le premier et les 19 derniers).
+- `Subject: Re: <sujet d'origine> [WS-1234]`.
+- `multipart/alternative` : texte brut + HTML minimal (aucun script, aucun pixel de suivi) ; `dir="rtl"` pour l'arabe.
+- Historique cité : le dernier message du client uniquement, tronqué à 2 000 caractères.
+- En-têtes ajoutés : `X-Waqf-Loop: <hash court>` (anti-boucle), `Auto-Submitted: auto-replied` pour les accusés automatiques uniquement.
+
+### 4.2 Accusé de réception automatique
+- Envoyé uniquement pour une **nouvelle** conversation, au plus 1 par adresse et par 24 h, jamais en réponse à une auto-réponse, un bounce, un expéditeur suspect, un `sender_mismatch` ou une adresse `noreply`.
+- Contenu fixe et traduit, **sans aucune chaîne fournie par l'expéditeur** (pas même le sujet), plus le numéro WS et le lien vers le centre d'aide.
+
+### 4.3 Délivrabilité (production)
+- SPF incluant l'émetteur ; DKIM 2048 bits, rotation annuelle ; DMARC `p=none` (rapports) → `quarantine` → `reject` sur 6 semaines ; alignement sur le domaine `From`.
+- Si un fournisseur transactionnel est utilisé : UE de préférence (ex. Scaleway TEM, Brevo), avec DPA.
+- Surveillance : taux de bounce > 2 % sur 24 h ou plainte → alerte.
+
+### 4.4 Échecs et doublons
+- Erreur SMTP permanente (5xx) → `PublicReplyFailed`, alerte à l'agent, pas de relance.
+- Erreur temporaire (4xx, réseau) → relance avec backoff.
+- **Copie dans « Envoyés »** : si `sent_copy = append`, l'application dépose la copie par `IMAP APPEND` après un envoi réussi (pour que l'historique reste complet dans le webmail).
+- **Résultat inconnu** (coupure après DATA) → si `sent_copy = server`, chercher le `Message-ID` dans le dossier « Envoyés » via IMAP avant de relancer ; s'il y est, marquer `sent` ; sinon relancer.
+  Si `sent_copy = append`, ce contrôle est impossible (la copie n'est déposée qu'après un succès connu) : on relance, ce qui peut produire au plus un doublon par incident, signalé à l'agent.
+
+## 5. Extraction du texte nouveau
+
+Heuristiques combinées, testées sur le corpus :
+- Couper au premier séparateur de citation reconnu : `On … wrote:` ; `Le … a écrit :` ; `El … escribió:` ; `Am … schrieb:` ; `في … كتب:` ; `بتاريخ … كتب` ;
+  `-----Original Message-----` ; `De : … Envoyé : …` (Outlook) ; blocs `>` en fin de message ; `<blockquote type="cite">` ; `div.gmail_quote` ; `#divRplyFwdMsg`.
+- Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … ».
+- Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
+- Le corps complet reste toujours accessible (« Afficher tout »).
+
+## 6. Rendu sécurisé du HTML reçu
+- `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
+- Affichage dans `<iframe sandbox srcdoc=…>` **sans** `allow-scripts` ni `allow-same-origin`, CSP de l'iframe : `default-src 'none'; img-src data:; style-src 'unsafe-inline'`.
+- Images distantes bloquées par défaut ; bouton « Afficher les images » qui passe par un proxy interne (pas de fuite d'IP de l'agent, pas de pixel de suivi).
+- Liens réécrits avec `rel="noopener noreferrer nofollow"` et affichage du domaine réel au survol.
+
+## 7. Corpus de tests (`fixtures/mail/`)
+
+Au moins 100 fichiers `.eml` **anonymisés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
+Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
+UTF-8, Windows-1256, ISO-8859-6, ISO-8859-1 ; quoted-printable, base64 ; transferts, réponses à des transferts, CC multiples ;
+auto-réponses de 5 fournisseurs ; DSN de 3 fournisseurs ; boucles ; sujet sans jeton, jeton falsifié, MAC invalide ;
+pièce jointe EICAR (antivirus), zip chiffré, docm ; bombe MIME (profondeur), 26 Mio, en-têtes géants ; emails sans `Message-ID` ; email déposé dans les indésirables.
+
+**Anonymisation** (`tools/anonymize-eml`, sans IA) : règles déterministes (emails, téléphones, IP, IBAN, URLs à jetons, noms repérés dans les en-têtes `From`/`To`
+puis remplacés partout dans le corps), en préservant la structure MIME et les jeux de caractères. Un outil de détection de données personnelles sans LLM
+(ex. Microsoft Presidio, à évaluer comme outil externe, pas comme dépendance de l'application) peut compléter les règles. Si ce n'est pas suffisant, un petit
+modèle local peut servir en dernier recours. **Chaque fichier est relu par un humain** avant d'entrer dans le dépôt. Seul un membre de l'équipe support
+autorisé par l'association extrait et anonymise de vrais emails ; les autres fichiers du corpus sont écrits à la main.

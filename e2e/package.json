@@ -1,0 +1,11 @@
+{
+  "name": "waqf-support-e2e",
+  "private": true,
+  "description": "Tests bout en bout (Playwright). Version exacte, publiée depuis au moins 7 jours (SECURITY §9).",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

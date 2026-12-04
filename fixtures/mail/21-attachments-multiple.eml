@@ -1,0 +1,26 @@
+From: Nadia <nadia@example.net>
+To: support@example.org
+Subject: Captures
+Date: Fri, 04 Dec 2026 09:00:00 +0100
+Message-ID: <a21@example.net>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b21"
+
+--b21
+Content-Type: text/plain; charset=windows-1256
+Content-Transfer-Encoding: base64
+
+x+TZ0SDH4dXm0SDH4ePR3d7JLgo=
+--b21
+Content-Type: application/pdf; name="notice.pdf"
+Content-Disposition: attachment; filename="notice.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--b21
+Content-Type: image/jpeg
+Content-Disposition: attachment; filename="ecran.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQ
+--b21--

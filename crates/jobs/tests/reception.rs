@@ -1,0 +1,436 @@
+//! P1-T2 : job de réception (relever → bornes → blob → COMMIT → `\Seen`), sur `MemorySource` et une base jetable.
+
+use std::collections::BTreeSet;
+use std::future::{Future, ready};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use domain::ids::MailboxId;
+use domain::limits;
+use domain::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
+use domain::ports::{InboundMailSource, Rng};
+use jobs::reception::{Pause, ingest_all, ingest_once, run};
+use mail::MemorySource;
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use store::blobs::FsBlobStore;
+use store::mailboxes::MailboxConfig;
+use testkit::SeededRng;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+type Error = Box<dyn std::error::Error>;
+
+/// Source qui compte ses relèves et peut refuser `\Seen` (panne entre le COMMIT et `\Seen`).
+struct Probe {
+    inner: MemorySource,
+    fetches: usize,
+    fail_seen: bool,
+}
+
+impl InboundMailSource for Probe {
+    fn fetch(
+        &mut self,
+        folder: MailFolder,
+        after: Option<MailCursor>,
+    ) -> impl Future<Output = Result<FetchBatch, SourceError>> + Send {
+        self.fetches += 1;
+        self.inner.fetch(folder, after)
+    }
+    fn mark_seen(
+        &mut self,
+        folder: MailFolder,
+        uid_validity: UidValidity,
+        uid: ImapUid,
+    ) -> impl Future<Output = Result<(), SourceError>> + Send {
+        let fail = self.fail_seen;
+        let inner = self.inner.mark_seen(folder, uid_validity, uid);
+        async move { if fail { Err(SourceError::Unavailable) } else { inner.await } }
+    }
+    fn wait_for_new(&mut self, folder: MailFolder) -> impl Future<Output = Result<(), SourceError>> + Send {
+        self.inner.wait_for_new(folder)
+    }
+}
+
+fn probe(validity: u32) -> Result<Probe, Error> {
+    Ok(Probe {
+        inner: MemorySource::new(UidValidity::new(validity).ok_or("UIDVALIDITY nulle")?),
+        fetches: 0,
+        fail_seen: false,
+    })
+}
+
+/// Pause simulée : note les délais demandés, et demande l'arrêt après `stop_after` pauses (aucun sommeil réel).
+#[derive(Clone)]
+struct FakePause {
+    delays: Vec<Duration>,
+    stop_after: usize,
+}
+
+impl Pause for FakePause {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        self.delays.push(delay);
+        ready(self.delays.len() < self.stop_after)
+    }
+}
+
+fn blob_dir(test: &str) -> Result<(PathBuf, FsBlobStore), Error> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reception").join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let blobs = FsBlobStore::open(&dir)?;
+    Ok((dir, blobs))
+}
+
+/// Nombre de blobs écrits sous `dir`.
+fn blob_count(dir: &Path) -> Result<usize, Error> {
+    let mut count = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() { stack.push(entry.path()) } else { count += 1 }
+        }
+    }
+    Ok(count)
+}
+
+async fn mailbox(pool: &PgPool) -> Result<MailboxId, Error> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support') RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(MailboxId::parse(&id)?)
+}
+
+fn config(id: MailboxId, junk: Option<&str>) -> Result<MailboxConfig, Error> {
+    Ok(MailboxConfig {
+        id,
+        secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+        junk_folder: junk.map(str::to_owned),
+        imap_host: "imap".into(),
+        imap_port: 993,
+        login: "support@example.org".into(),
+        authserv_id: None,
+    })
+}
+
+/// Empreintes des emails stockés au registre.
+async fn stored(pool: &PgPool) -> sqlx::Result<BTreeSet<Vec<u8>>> {
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT raw_sha256 FROM inbound_emails WHERE status = 'stored'").fetch_all(pool).await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn sha(raw: &[u8]) -> Vec<u8> {
+    Sha256::digest(raw).to_vec()
+}
+
+/// Panne au COMMIT (contrainte différée qui échoue tant que `crash.on`) : ni ligne, ni curseur, ni `\Seen`.
+async fn arm_commit_crash(pool: &PgPool) -> sqlx::Result<()> {
+    for sql in [
+        "CREATE TABLE crash (on_commit boolean NOT NULL)",
+        "INSERT INTO crash VALUES (false)",
+        "CREATE FUNCTION crash() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+           IF (SELECT on_commit FROM crash) THEN RAISE EXCEPTION 'panne simulée'; END IF; RETURN NULL; END $$",
+        "CREATE CONSTRAINT TRIGGER crash AFTER INSERT ON inbound_emails DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW EXECUTE FUNCTION crash()",
+    ] {
+        sqlx::query(sql).execute(pool).await?;
+    }
+    Ok(())
+}
+
+async fn set_crash(pool: &PgPool, on: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE crash SET on_commit = $1").bind(on).execute(pool).await.map(|_| ())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_seen_only_after_commit(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("seen-after-commit")?;
+    let mut source = probe(7)?;
+    let uid = source.inner.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec())?;
+    arm_commit_crash(&pool).await?;
+    set_crash(&pool, true).await?;
+    assert!(ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await.is_err());
+    assert_eq!(source.inner.is_seen(MailFolder::Inbox, uid), Some(false));
+    assert_eq!(store::inbound::cursor(&pool, id, MailFolder::Inbox).await?, None);
+    assert!(stored(&pool).await?.is_empty());
+    // Relance : l'email est relu, inscrit, puis marqué lu.
+    set_crash(&pool, false).await?;
+    assert_eq!(ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?.fetched, 1);
+    assert_eq!(source.inner.is_seen(MailFolder::Inbox, uid), Some(true));
+    assert_eq!(stored(&pool).await?, BTreeSet::from([sha(b"Subject: a\r\n\r\nx")]));
+    Ok(())
+}
+
+/// AC-MAIL-IN-2 : deux relèves en parallèle du même email (deux instances, par erreur) : une seule ligne.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_parallel_ingest_single_message(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (dir, blobs) = blob_dir("parallel")?;
+    let (mut a, mut b) = (probe(7)?, probe(7)?);
+    for source in [&mut a, &mut b] {
+        source.inner.deliver(MailFolder::Inbox, b"Subject: parallel\r\n\r\nx".to_vec())?;
+    }
+    let (ra, rb) = tokio::join!(
+        ingest_once(&mut a, &blobs, &pool, id, MailFolder::Inbox),
+        ingest_once(&mut b, &blobs, &pool, id, MailFolder::Inbox)
+    );
+    assert_eq!(ra?.recorded + rb?.recorded, 1);
+    assert_eq!(stored(&pool).await?.len(), 1);
+    assert_eq!(blob_count(&dir)?, 1);
+    Ok(())
+}
+
+/// AC-MAIL-IN-4 : un email de 30 Mio est rejeté proprement (ligne `rejected`, aucun blob, laissé non lu) ; de même
+/// pour des en-têtes de plus de 1 Mio. Les suivants sont reçus normalement.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_oversized_email_rejected(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (dir, blobs) = blob_dir("oversized")?;
+    let mut source = probe(7)?;
+    let big = source.inner.deliver(MailFolder::Inbox, vec![b'a'; 30 * limits::MIB])?;
+    let headers = source.inner.deliver(MailFolder::Inbox, vec![b'h'; limits::MAX_HEADERS_BYTES + 1])?;
+    let fine = source.inner.deliver(MailFolder::Inbox, b"Subject: ok\r\n\r\nx".to_vec())?;
+    assert_eq!(ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?.recorded, 3);
+    let rows: Vec<(i64, String, Option<String>, i64)> =
+        sqlx::query_as("SELECT uid, status, reject_reason, size_bytes FROM inbound_emails ORDER BY uid")
+            .fetch_all(&pool)
+            .await?;
+    let over = i64::try_from(30 * limits::MIB)?;
+    let header_size = i64::try_from(limits::MAX_HEADERS_BYTES + 1)?;
+    assert_eq!(
+        rows,
+        [
+            (1, "rejected".to_owned(), Some("too_large".to_owned()), over),
+            (2, "rejected".to_owned(), Some("headers_too_large".to_owned()), header_size),
+            (3, "stored".to_owned(), None, 16),
+        ]
+    );
+    assert_eq!(blob_count(&dir)?, 1);
+    for (uid, seen) in [(big, false), (headers, false), (fine, true)] {
+        assert_eq!(source.inner.is_seen(MailFolder::Inbox, uid), Some(seen));
+    }
+    Ok(())
+}
+
+/// Une source qui rend la main tout de suite ne fait pas tourner la boucle à vide : une relève par pause d'au moins
+/// `INGEST_MIN_POLL_INTERVAL` ; les indésirables sont relevés si la boîte en a.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_poll_interval_respected(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("interval")?;
+    let mut source = probe(7)?;
+    let junk = source.inner.deliver(MailFolder::Junk, b"Subject: spam\r\n\r\nx".to_vec())?;
+    let config = config(id, Some("Junk"))?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    assert_eq!(pause.delays, [limits::INGEST_MIN_POLL_INTERVAL; 3]);
+    // Par cycle : réception vide (1 relève), indésirables (1 lot au premier cycle, puis 1 relève vide).
+    assert_eq!(source.fetches, 3 * 2 + 1);
+    assert_eq!(source.inner.is_seen(MailFolder::Junk, junk), Some(true));
+    Ok(())
+}
+
+/// Une seule relève par boîte : tant qu'une autre relève tient le verrou, celle-ci attend sans rien relever.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_single_ingest_per_mailbox(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("single")?;
+    let mut source = probe(7)?;
+    source.inner.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec())?;
+    let config = config(id, None)?;
+    let other = store::inbound::try_lock_ingest(&pool, id).await?.ok_or("verrou non pris")?;
+    assert!(store::inbound::try_lock_ingest(&pool, id).await?.is_none());
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 2 };
+    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    assert_eq!((source.fetches, pause.delays.len()), (0, 2));
+    other.release().await?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 1 };
+    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    assert_eq!(stored(&pool).await?.len(), 1);
+    Ok(())
+}
+
+/// Pause qui note si le verrou de la boîte est libre, et à la première tue la connexion qui le tient (PostgreSQL
+/// redémarré, par exemple).
+struct KillLock {
+    pool: PgPool,
+    id: MailboxId,
+    free: Vec<bool>,
+}
+
+impl Pause for KillLock {
+    async fn pause(&mut self, _: Duration) -> bool {
+        let free = match store::inbound::try_lock_ingest(&self.pool, self.id).await {
+            Ok(Some(lock)) => lock.release().await.is_ok(),
+            _ => false,
+        };
+        self.free.push(free);
+        if self.free.len() == 1 {
+            // Seulement dans la base de ce test : les tests voisins (migrations comprises) prennent aussi des verrous.
+            let kill = "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+            let _ = sqlx::query(kill).execute(&self.pool).await;
+            let gone = "SELECT NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+                AND database = (SELECT oid FROM pg_database WHERE datname = current_database())), pg_sleep(0.05)::text";
+            for _ in 0..100 {
+                if sqlx::query_scalar::<_, bool>(gone).fetch_one(&self.pool).await.unwrap_or(false) {
+                    break;
+                }
+            }
+        }
+        self.free.len() < 2
+    }
+}
+
+/// Connexion du verrou coupée entre deux cycles : le cycle suivant le voit et le reprend avant de relever.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t1_lost_lock_retaken(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("lost-lock")?;
+    let mut source = probe(7)?;
+    let mut pause = KillLock { pool: pool.clone(), id, free: Vec::new() };
+    run(&mut source, &blobs, &pool, &config(id, None)?, &mut pause).await;
+    assert_eq!((pause.free, source.fetches), (vec![false, false], 2));
+    Ok(())
+}
+
+/// En panne, l'attente double à partir du délai minimal, sans dépasser `INGEST_MAX_BACKOFF`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_backoff_bounded(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("backoff")?;
+    let mut source = probe(7)?;
+    source.inner.set_unavailable(true);
+    let config = config(id, None)?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 9 };
+    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    let seconds: Vec<u64> = pause.delays.iter().map(Duration::as_secs).collect();
+    assert_eq!(seconds, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
+    Ok(())
+}
+
+/// Suites aléatoires de dépôts (parfois en double), relèves, pannes au COMMIT ou avant `\Seen`, renumérotations :
+/// chaque contenu déposé est inscrit exactement une fois, aucun n'est perdu, aucun `\Seen` sans ligne en base.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn prop_ingest_idempotent(pool: PgPool) -> TestResult {
+    let id = mailbox(&pool).await?;
+    arm_commit_crash(&pool).await?;
+    for seed in 0..24u64 {
+        sqlx::query("DELETE FROM inbound_emails").execute(&pool).await?;
+        sqlx::query("UPDATE mailboxes SET uid_validity = NULL, last_uid = NULL").execute(&pool).await?;
+        let (_, blobs) = blob_dir(&format!("prop-{seed}"))?;
+        let mut rng = SeededRng::new(seed);
+        let mut source = probe(1)?;
+        // Le i-ème email déposé porte l'UID i + 1, avant comme après une renumérotation (l'ordre est gardé).
+        let mut delivered: Vec<Vec<u8>> = Vec::new();
+        let mut validity = 1;
+        for _ in 0..30 {
+            match rng.next_u64() % 6 {
+                0 | 1 => {
+                    let n = rng.next_u64() % 8; // contenus répétés : même brut déposé deux fois
+                    let raw = format!("Subject: {n}\r\n\r\ncorps").into_bytes();
+                    source.inner.deliver(MailFolder::Inbox, raw.clone())?;
+                    delivered.push(raw);
+                }
+                2 => {
+                    validity += 1;
+                    source.inner.renumber(MailFolder::Inbox, UidValidity::new(validity).ok_or("nulle")?);
+                }
+                3 => {
+                    set_crash(&pool, true).await?;
+                    let _ = ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await;
+                    set_crash(&pool, false).await?;
+                }
+                4 => {
+                    source.fail_seen = true;
+                    ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?;
+                    source.fail_seen = false;
+                }
+                _ => {
+                    ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?;
+                }
+            }
+            // Aucun `\Seen` sans ligne en base.
+            let recorded = stored(&pool).await?;
+            for (n, raw) in delivered.iter().enumerate() {
+                let uid = ImapUid::new(u32::try_from(n + 1)?).ok_or("UID nul")?;
+                if source.inner.is_seen(MailFolder::Inbox, uid) == Some(true) {
+                    assert!(recorded.contains(&sha(raw)), "graine {seed}");
+                }
+            }
+        }
+        while ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?.fetched > 0 {}
+        let expected: BTreeSet<Vec<u8>> = delivered.iter().map(|raw| sha(raw)).collect();
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM inbound_emails").fetch_one(&pool).await?;
+        assert_eq!(stored(&pool).await?, expected, "graine {seed}");
+        assert_eq!(usize::try_from(rows)?, expected.len(), "graine {seed}");
+    }
+    Ok(())
+}
+
+/// P1-T1d : deux boîtes activées, dont une sans secret valide. Seule la boîte au secret vérifié est relevée, et la
+/// relève s'arrête quand la pause le demande.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t1_ingests_only_checked_mailboxes(pool: PgPool) -> TestResult {
+    let checked = mailbox(&pool).await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('other@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-absent')",
+    )
+    .execute(&pool)
+    .await?;
+    let (dir, blobs) = blob_dir("checked")?;
+    // Dossier repris à neuf : un secret en 0400 laissé par une exécution précédente (cache de target/ en CI) ne
+    // peut pas être réécrit.
+    let credentials = dir.with_extension("credentials");
+    let _ = std::fs::remove_dir_all(&credentials);
+    std::fs::create_dir_all(&credentials)?;
+    std::fs::write(credentials.join("mailbox-support"), "aaaa")?;
+    std::fs::set_permissions(credentials.join("mailbox-support"), std::os::unix::fs::PermissionsExt::from_mode(0o400))?;
+    let connect = |_: &MailboxConfig, _| {
+        let mut source = MemorySource::new(UidValidity::new(7).ok_or(SourceError::Protocol)?);
+        source.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec()).map_err(|_| SourceError::Protocol)?;
+        Ok(source)
+    };
+    let pause = FakePause { delays: Vec::new(), stop_after: 1 };
+    ingest_all(&pool, Some(blobs), Some(&credentials), connect, pause).await;
+    let ingested: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT mailbox_id::text FROM inbound_emails").fetch_all(&pool).await?;
+    assert_eq!(ingested, [checked.to_string()]);
+    Ok(())
+}
+
+/// Base injoignable au démarrage : la relève attend (délai croissant borné) au lieu de partir sans vérifier les boîtes.
+#[tokio::test]
+async fn ac_p1_t1_ingest_waits_for_database() -> TestResult {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy("postgres://nobody@127.0.0.1:1/absent")?;
+    let delays = Arc::new(Mutex::new(Vec::new()));
+    let connect = |_: &MailboxConfig, _| Err::<MemorySource, _>(SourceError::Unavailable);
+    ingest_all(&pool, None::<FsBlobStore>, None, connect, SharedPause(delays.clone())).await;
+    let seconds: Vec<u64> = delays.lock().map_err(|_| "verrou")?.iter().map(Duration::as_secs).collect();
+    assert_eq!(seconds, [5, 10, 20]);
+    Ok(())
+}
+
+/// Pause partagée entre clones : note les délais, demande l'arrêt à la troisième.
+#[derive(Clone)]
+struct SharedPause(Arc<Mutex<Vec<Duration>>>);
+
+impl Pause for SharedPause {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        let count = self.0.lock().map(|mut delays| {
+            delays.push(delay);
+            delays.len()
+        });
+        ready(count.is_ok_and(|n| n < 3))
+    }
+}

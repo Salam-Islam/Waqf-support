@@ -1,0 +1,354 @@
+//! P0-T7 : squelette web sécurisé (santé, en-têtes, CSRF, limite de corps, langue et sens d'écriture, htmx servi localement avec SRI).
+
+use std::error::Error;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use data_encoding::BASE64;
+use sha2::{Digest, Sha384};
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+type Reply = (StatusCode, HeaderMap, String);
+
+const ORIGIN: &str = "https://support.example.org";
+
+fn app() -> R<Router> {
+    // Aucune route testée ici ne touche la base : pool paresseux, jamais connecté (port 1 fermé).
+    let options = sqlx::postgres::PgPoolOptions::new().acquire_timeout(domain::limits::DB_ACQUIRE_TIMEOUT);
+    app_with(options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?)
+}
+
+fn app_with(pool: sqlx::PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    Ok(web::router(settings, pool, std::sync::Arc::new(web::SystemClock))?)
+}
+
+async fn send(req: Request<Body>) -> R<Reply> {
+    let res = app()?.oneshot(req).await?;
+    let (parts, body) = res.into_parts();
+    let body = to_bytes(body, 1 << 20).await?;
+    Ok((parts.status, parts.headers, String::from_utf8_lossy(&body).into_owned()))
+}
+
+async fn get(uri: &str, accept_language: Option<&str>) -> R<Reply> {
+    let mut req = Request::get(uri);
+    if let Some(lang) = accept_language {
+        req = req.header(header::ACCEPT_LANGUAGE, lang);
+    }
+    send(req.body(Body::empty())?).await
+}
+
+/// Ouvre la page d'accueil : renvoie le cookie CSRF (`nom=valeur`) et le jeton placé dans la page.
+async fn csrf_pair() -> R<(String, String)> {
+    let (_, headers, html) = get("/", None).await?;
+    let set_cookie = headers.get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let cookie = set_cookie.split(';').next().ok_or("cookie vide")?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?;
+    Ok((cookie.to_string(), token.to_string()))
+}
+
+fn post_ping(cookie: &str, token: Option<&str>, origin: Option<&str>) -> R<Request<Body>> {
+    let mut req = Request::post("/ping").header(header::COOKIE, cookie);
+    if let Some(token) = token {
+        req = req.header("HX-CSRF", token);
+    }
+    if let Some(origin) = origin {
+        req = req.header(header::ORIGIN, origin);
+    }
+    Ok(req.body(Body::empty())?)
+}
+
+const SECURITY_HEADERS: [&str; 7] = [
+    "content-security-policy",
+    "strict-transport-security",
+    "x-content-type-options",
+    "referrer-policy",
+    "permissions-policy",
+    "cross-origin-opener-policy",
+    "cross-origin-resource-policy",
+];
+
+#[tokio::test]
+async fn ac_p0_t7_security_headers_present() -> R<()> {
+    let (status, headers, _) = get("/", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let snapshot: Vec<String> =
+        SECURITY_HEADERS.iter().map(|h| format!("{h}: {}", headers[*h].to_str().unwrap())).collect();
+    insta::assert_snapshot!(snapshot.join("\n"));
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.starts_with("__Host-csrf="), "{cookie}");
+    assert!(cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Strict"), "{cookie}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store", "une page qui porte un jeton ne va jamais dans un cache");
+
+    // Mêmes en-têtes sur toutes les réponses : santé, fichier statique, page absente, méthode refusée, CSRF refusé.
+    let refused = send(post_ping("__Host-csrf=x", None, Some(ORIGIN))?).await?;
+    let (cookie, token) = csrf_pair().await?;
+    let mut put = post_ping(&cookie, Some(&token), Some(ORIGIN))?;
+    *put.method_mut() = Method::PUT;
+    let wrong_method = send(put).await?;
+    assert_eq!(wrong_method.0, StatusCode::METHOD_NOT_ALLOWED, "PUT avec CSRF valide sur une route POST");
+    let others = [
+        get("/healthz", None).await?,
+        get("/static/waqf-htmx.js", None).await?,
+        get("/absente", None).await?,
+        wrong_method,
+        refused,
+    ];
+    for (status, other, _) in others {
+        for name in SECURITY_HEADERS {
+            assert_eq!(other.get(name), headers.get(name), "{name} différent sur une réponse {status}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_csrf_rejects_missing_token() -> R<()> {
+    let (cookie, _) = csrf_pair().await?;
+    let (status, _, _) = send(post_ping(&cookie, None, Some(ORIGIN))?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = send(post_ping(&cookie, Some(""), Some(ORIGIN))?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_csrf_accepts_valid_token() -> R<()> {
+    let (cookie, token) = csrf_pair().await?;
+    let (status, _, body) = send(post_ping(&cookie, Some(&token), Some(ORIGIN))?).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("pong"), "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_csrf_rejects_foreign_or_missing_origin() -> R<()> {
+    let (cookie, token) = csrf_pair().await?;
+    for origin in [Some("https://evil.example"), Some("http://support.example.org"), Some("null"), None] {
+        let (status, _, _) = send(post_ping(&cookie, Some(&token), origin)?).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "origine {origin:?}");
+    }
+    let mut cross_site = post_ping(&cookie, Some(&token), Some(ORIGIN))?;
+    cross_site.headers_mut().insert("sec-fetch-site", "cross-site".parse().unwrap());
+    assert_eq!(send(cross_site).await?.0, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_csrf_rejects_token_of_another_cookie() -> R<()> {
+    let (cookie_a, _) = csrf_pair().await?;
+    let (cookie_b, token_b) = csrf_pair().await?;
+    assert_ne!(cookie_a, cookie_b, "chaque visiteur reçoit un cookie différent");
+    let (status, _, _) = send(post_ping(&cookie_a, Some(&token_b), Some(ORIGIN))?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = send(post_ping("", Some(&token_b), Some(ORIGIN))?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "jeton sans cookie");
+    Ok(())
+}
+
+/// Le garde CSRF ne protège que les routes déclarées avant lui (`Router::layer`) : ce test casse si une route lui échappe.
+#[tokio::test]
+async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
+    let (cookie, _) = csrf_pair().await?;
+    // Relecture de sécurité de P0 (B1) : la liste vient du routeur lui-même (`src/lib.rs`), jamais d'une liste figée.
+    let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))?;
+    let (routes, after) =
+        source.split_once(".layer(from_fn_with_state(state.clone(), csrf::guard))").ok_or("couche CSRF")?;
+    let after = after.split("\n}").next().unwrap_or_default();
+    for mounted in [".route(", ".merge(", ".nest(", ".fallback", ".route_service("] {
+        assert!(!after.contains(mounted), "{mounted} après la couche CSRF : non protégé");
+    }
+    let paths: Vec<String> = routes
+        .split(".route(\"")
+        .skip(1)
+        .filter_map(|r| r.split('"').next())
+        .map(|p| p.replace("{token}", "x"))
+        .collect();
+    assert!(paths.len() >= 20, "routes introuvables : {paths:?}");
+    for uri in paths.iter().map(String::as_str).chain(["/absente"]) {
+        for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
+            let mut req = post_ping(&cookie, None, Some(ORIGIN))?;
+            (*req.method_mut(), *req.uri_mut()) = (method.clone(), uri.parse()?);
+            assert_eq!(send(req).await?.0, StatusCode::FORBIDDEN, "{method} {uri} sans jeton");
+        }
+    }
+    let others = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))?;
+    for file in others {
+        let path = file?.path();
+        if path.file_name().is_some_and(|name| name != "lib.rs") {
+            let text = std::fs::read_to_string(&path)?;
+            assert!(!text.contains(".route(") && !text.contains(".nest("), "route hors de lib.rs : {}", path.display());
+        }
+    }
+    Ok(())
+}
+
+/// Tout le HTML passe par l'échappement d'askama : la politique Trusted Types « htmx » laisse passer le HTML reçu tel quel.
+#[test]
+fn ac_p0_t7_templates_never_use_safe_filter() -> R<()> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let compact: String = std::fs::read_to_string(&path)?.split_whitespace().collect();
+        for forbidden in ["|safe", r#"|escape("none")"#, r#"|e("none")"#] {
+            assert!(!compact.contains(forbidden), "{} contient {forbidden}", path.display());
+        }
+        seen += 1;
+    }
+    assert!(seen >= 3, "gabarits introuvables");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_rtl_when_ar() -> R<()> {
+    let (_, _, html) = get("/", Some("ar-MA,ar;q=0.9,fr;q=0.8")).await?;
+    assert!(html.contains(r#"<html lang="ar" dir="rtl">"#), "{html}");
+    assert!(html.contains("دعم"), "texte arabe attendu : {html}");
+    let (cookie, token) = csrf_pair().await?;
+    let mut ping = post_ping(&cookie, Some(&token), Some(ORIGIN))?;
+    ping.headers_mut().insert(header::ACCEPT_LANGUAGE, "ar".parse()?);
+    let (_, _, fragment) = send(ping).await?;
+    assert!(fragment.contains("الخادم"), "fragment htmx en arabe attendu : {fragment}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_ltr_for_fr_en_and_default() -> R<()> {
+    for (accept, lang) in
+        [(Some("en-GB,en;q=0.9"), "en"), (Some("de-DE, fr;q=0.5"), "fr"), (Some("zz"), "fr"), (None, "fr")]
+    {
+        let (_, _, html) = get("/", accept).await?;
+        assert!(html.contains(&format!(r#"<html lang="{lang}" dir="ltr">"#)), "{accept:?} : {html}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_htmx_served_with_sri() -> R<()> {
+    let (_, _, html) = get("/", None).await?;
+    for path in ["/static/htmx-4.0.2.min.js", "/static/waqf-htmx.js", "/static/waqf-login.js"] {
+        let (status, headers, body) = get(path, None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
+        let integrity = format!("sha384-{}", BASE64.encode(&Sha384::digest(body.as_bytes())));
+        let tag = format!(r#"<script src="{path}" integrity="{integrity}"></script>"#);
+        assert!(html.contains(&tag), "balise attendue : {tag}");
+    }
+    assert_eq!(get("/static/inconnu.js", None).await?.0, StatusCode::NOT_FOUND);
+    assert!(
+        html.contains(r#"<meta name="htmx-config" content='{"includeIndicatorCSS":false,"extensions":"waqf-htmx"}'>"#)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_health_endpoints() -> R<()> {
+    let (status, _, text) = get("/healthz", None).await?;
+    assert_eq!((status, text.as_str()), (StatusCode::OK, "ok"));
+    assert_eq!(get("/absente", None).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p0_t7_body_over_limit_rejected() -> R<()> {
+    let (cookie, token) = csrf_pair().await?;
+    let mut req = post_ping(&cookie, Some(&token), Some(ORIGIN))?;
+    let size = domain::limits::HTTP_BODY_MAX_BYTES + 1;
+    req.headers_mut().insert(header::CONTENT_LENGTH, size.into());
+    *req.body_mut() = Body::from(vec![b'a'; size]);
+    assert_eq!(send(req).await?.0, StatusCode::PAYLOAD_TOO_LARGE);
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t7_settings_reject_bad_values() {
+    for bad in [
+        "support.example.org",
+        "ftp://support.example.org",
+        "https://support.example.org/inbox",
+        "https://u:p@support.example.org",
+    ] {
+        assert!(PublicOrigin::parse(bad).is_err(), "{bad}");
+    }
+    for bad in ["", "11", &"zz".repeat(32), &"11".repeat(31)] {
+        assert!(CsrfKey::from_hex(bad).is_err(), "clé de {} caractères acceptée", bad.len());
+    }
+    assert!(
+        !format!("{:?}", CsrfKey::from_hex(&"ab".repeat(32)).unwrap()).contains("abab"),
+        "Debug ne montre pas la clé"
+    );
+}
+
+/// `/readyz` dit si la base répond ; `/healthz` reste sans dépendance (le processus vit).
+#[tokio::test]
+async fn ac_p0_t9b_readyz_fails_without_database() -> R<()> {
+    assert_eq!(get("/readyz", None).await?.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(get("/healthz", None).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+async fn readyz(pool: sqlx::PgPool) -> R<(StatusCode, Vec<u8>)> {
+    let res = app_with(pool)?.oneshot(Request::get("/readyz").body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, to_bytes(res.into_body(), 1 << 10).await?.to_vec()))
+}
+
+/// Prêt seulement si la base répond **et** que le rôle connecté n'est ni superutilisateur ni propriétaire (ARCHITECTE §8).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t9b_readyz_ok_only_for_app_role(pool: sqlx::PgPool) -> R<()> {
+    let options = pool.connect_options().as_ref().clone();
+    let app_rw = store::setup::app_pool_options().connect_lazy_with(options.clone().options([("role", "app_rw")]));
+    assert_eq!(readyz(app_rw).await?, (StatusCode::OK, b"ready".to_vec()));
+    // Superutilisateur : refusé par le pool de l'application comme par la vérification de `/readyz` elle-même.
+    assert_eq!(
+        readyz(store::setup::app_pool_options().connect_lazy_with(options)).await?.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(readyz(pool).await?.0, StatusCode::SERVICE_UNAVAILABLE, "superutilisateur refusé");
+    Ok(())
+}
+
+/// `http://` seulement pour la machine locale (développement, tests) ; partout ailleurs, `https://` (ARCHITECTE §8).
+#[test]
+fn ac_p0_t9b_public_origin_https_outside_localhost() {
+    for bad in
+        ["http://support.example.org", "http://10.0.0.5:8080", "http://localhost.example.org", "http://127.0.0.2"]
+    {
+        assert!(PublicOrigin::parse(bad).is_err(), "{bad}");
+    }
+    for good in ["https://support.example.org", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"] {
+        assert!(PublicOrigin::parse(good).is_ok(), "{good}");
+    }
+}
+
+/// Caddy (staging, P0-T9b2) ajoute les en-têtes de sécurité seulement s'ils manquent (`?`), par exemple sur ses propres
+/// pages d'erreur : mêmes valeurs que l'application, qui reste maîtresse de ses réponses (CSP propre d'une route).
+#[tokio::test]
+async fn ac_p0_t9b_caddy_fallback_headers_match_app() -> R<()> {
+    let caddyfile = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/Caddyfile"))?;
+    let (_, headers, _) = get("/healthz", None).await?;
+    for name in SECURITY_HEADERS {
+        let value = headers.get(name).ok_or(format!("{name} absent"))?.to_str()?;
+        let quoted = format!("\"{value}\"");
+        let found = caddyfile
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('?')?.split_once(' '))
+            .any(|(n, v)| n.eq_ignore_ascii_case(name) && v == quoted);
+        assert!(found, "Caddyfile : ?{name} {quoted}");
+    }
+    assert!(caddyfile.lines().any(|l| l.trim() == "-Server"), "Caddy ne s'annonce pas");
+    Ok(())
+}

@@ -1,0 +1,21 @@
+error[E0308]: mismatched types
+ --> tests/ui/accepted_invitation_forged.rs:6:5
+  |
+5 | fn twice(accepted: &AcceptedInvitation) -> AcceptedInvitation {
+  |                                            ------------------ expected `AcceptedInvitation` because of return type
+6 |     accepted.clone()
+  |     ^^^^^^^^^^^^^^^^ expected `AcceptedInvitation`, found `&AcceptedInvitation`
+  |
+note: `AcceptedInvitation` does not implement `Clone`, so `&AcceptedInvitation` was cloned instead
+ --> tests/ui/accepted_invitation_forged.rs:6:5
+  |
+6 |     accepted.clone()
+  |     ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/accepted_invitation_forged.rs:10:5
+   |
+ 9 | fn from_peek(usable: UsableInvitation) -> AcceptedInvitation {
+   |                                           ------------------ expected `AcceptedInvitation` because of return type
+10 |     usable
+   |     ^^^^^^ expected `AcceptedInvitation`, found `UsableInvitation`

@@ -1,0 +1,27 @@
+error[E0308]: mismatched types
+ --> tests/ui/new_agent_forged.rs:7:26
+  |
+7 |     CodesOwner::NewAgent(agent)
+  |     -------------------- ^^^^^ expected `&NewAgent`, found `AgentId`
+  |     |
+  |     arguments to this enum variant are incorrect
+  |
+note: tuple variant defined here
+ --> $WORKSPACE/crates/store/src/recovery.rs
+  |
+  |     NewAgent(&'a NewAgent),
+  |     ^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/new_agent_forged.rs:11:5
+   |
+10 | fn twice(new: &NewAgent) -> NewAgent {
+   |                             -------- expected `store::agents::NewAgent` because of return type
+11 |     new.clone()
+   |     ^^^^^^^^^^^ expected `NewAgent`, found `&NewAgent`
+   |
+note: `store::agents::NewAgent` does not implement `Clone`, so `&store::agents::NewAgent` was cloned instead
+  --> tests/ui/new_agent_forged.rs:11:5
+   |
+11 |     new.clone()
+   |     ^^^

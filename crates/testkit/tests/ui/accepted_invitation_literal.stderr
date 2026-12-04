@@ -1,0 +1,7 @@
+error[E0451]: fields `email` and `role` of struct `AcceptedInvitation` are private
+ --> tests/ui/accepted_invitation_literal.rs:7:26
+  |
+7 |     AcceptedInvitation { email, role: Role::Admin }
+  |                          ^^^^^  ^^^^ private field
+  |                          |
+  |                          private field

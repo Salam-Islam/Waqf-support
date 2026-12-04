@@ -1,0 +1,368 @@
+//! P0-T3 : machine à états, `decide()` et `apply()`. Tests internes à la crate pour partager le modèle de référence
+//! (`reference.rs`) avec les preuves Kani et pour construire des états quelconques.
+
+use proptest::prelude::*;
+use uuid::Uuid;
+
+use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, Principal, can_assign, can_note};
+use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
+use crate::decide::{Command, Conversation, Event, State, apply, decide};
+use crate::ids::{AgentId, ConversationId, TagId};
+use crate::limits;
+use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
+use crate::role::Role;
+use crate::timestamp::Timestamp;
+use crate::version::Version;
+
+fn t(micros: i64) -> Timestamp {
+    Timestamp::from_unix_micros(micros).unwrap()
+}
+fn agent(n: u128) -> AgentId {
+    AgentId::from_uuid(Uuid::from_u128(n)).unwrap()
+}
+/// Capacités d'un agent de rôle `agent` (P0-T4).
+fn handler(n: u128) -> CanAssign {
+    can_assign(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+}
+fn noter(n: u128) -> CanNote {
+    can_note(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+}
+fn tag(n: u128) -> TagId {
+    TagId::from_uuid(Uuid::from_u128(n)).unwrap()
+}
+fn conv_id() -> ConversationId {
+    ConversationId::from_uuid(Uuid::from_u128(7)).unwrap()
+}
+fn opened(sensitivity: Sensitivity) -> State {
+    let open = Command::Open { cap: CanIngest::for_reception_job(), id: conv_id(), sensitivity };
+    execute(&State::NotOpened, open, t(0)).unwrap().0
+}
+/// Les événements d'une décision acceptée.
+fn decide_events(state: &State, command: Command, now: Timestamp) -> Result<Vec<Event>, DomainError> {
+    decide(state, command, now).map(|decided| decided.events().to_vec())
+}
+
+fn conversation(state: &State) -> &Conversation {
+    match state {
+        State::Opened(c) => c,
+        State::NotOpened => panic!("conversation non ouverte"),
+    }
+}
+fn with_status(status: ConversationStatus, sensitivity: Sensitivity) -> State {
+    let mut state = opened(sensitivity);
+    if let State::Opened(c) = &mut state {
+        c.status = status;
+    }
+    state
+}
+
+/// Un représentant de chaque ligne et de chaque colonne, avec des instants avant, à et après les échéances.
+fn statuses() -> Vec<ConversationStatus> {
+    let by = Actor::Agent(agent(1));
+    vec![
+        ConversationStatus::Open,
+        ConversationStatus::Pending { since: t(10) },
+        ConversationStatus::Snoozed { until: t(50) },
+        ConversationStatus::Resolved { at: t(10), by },
+        ConversationStatus::Closed { at: t(10) },
+        ConversationStatus::Spam { at: t(10), by: Actor::System },
+    ]
+}
+fn triggers() -> Vec<Trigger> {
+    let by = Actor::Agent(agent(2));
+    vec![
+        Trigger::MessageReceived,
+        Trigger::PublicReplySent,
+        Trigger::Snooze { until: t(80) },
+        Trigger::Snooze { until: t(50) },
+        Trigger::Snooze { until: t(20) },
+        Trigger::Timer,
+        Trigger::Unsnooze,
+        Trigger::Resolve { by },
+        Trigger::AutoResolve,
+        Trigger::AutoClose,
+        Trigger::Reopen,
+        Trigger::MarkSpam { by },
+        Trigger::MarkSpam { by: Actor::System },
+        Trigger::NotSpam,
+    ]
+}
+const SENSITIVITIES: [Sensitivity; 2] = [Sensitivity::Normal, Sensitivity::Sensitive];
+
+#[test]
+fn ac_p0_t3_table_exhaustive() {
+    let mut checked = 0;
+    for from in statuses() {
+        for trigger in triggers() {
+            for sensitivity in SENSITIVITIES {
+                for now in [t(20), t(50), t(60)] {
+                    let got = transition(&from, &trigger, sensitivity, now);
+                    assert_eq!(
+                        got,
+                        expected(&from, &trigger, sensitivity, now),
+                        "{from:?} + {trigger:?} ({sensitivity:?})"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 6 * 14 * 2 * 3);
+}
+
+#[test]
+fn ac_p0_t3_table_matches_architecture() {
+    // Garde-fou du modèle lui-même : nombre de cellules permises par ligne, compté à la main dans ARCHITECTURE §5.
+    let allowed = |k: Kind| {
+        TABLE.iter().filter(|(row, _)| *row == k).flat_map(|(_, c)| c.iter()).filter(|c| **c != Cell::No).count()
+    };
+    let counts = [
+        (Kind::Open, 5),
+        (Kind::Pending, 6),
+        (Kind::Snoozed, 7),
+        (Kind::Resolved, 5),
+        (Kind::Closed, 1),
+        (Kind::Spam, 2),
+    ];
+    for (k, n) in counts {
+        assert_eq!(allowed(k), n, "{k:?}");
+    }
+    assert_eq!(cell(Kind::Closed, &Trigger::MessageReceived), Cell::Linked);
+    assert_eq!(cell(Kind::Spam, &Trigger::MessageReceived), Cell::Same);
+}
+
+#[test]
+fn ac_p0_t3_sensitive_never_autoresolved() {
+    let pending = ConversationStatus::Pending { since: t(0) };
+    let got = transition(&pending, &Trigger::AutoResolve, Sensitivity::Sensitive, t(1_000_000_000_000));
+    assert_eq!(got, Err(DomainError::SensitiveNeverAutoResolved));
+    let normal = transition(&pending, &Trigger::AutoResolve, Sensitivity::Normal, t(5));
+    assert_eq!(normal, Ok(Outcome::Status(ConversationStatus::Resolved { at: t(5), by: Actor::System })));
+}
+
+#[test]
+fn ac_p0_t3_sensitive_resolve_refused_until_four_eyes() {
+    let state = opened(Sensitivity::Sensitive);
+    assert_eq!(
+        decide_events(&state, Command::Resolve { cap: handler(1) }, t(5)),
+        Err(DomainError::SensitiveRequiresFourEyes)
+    );
+    let normal = opened(Sensitivity::Normal);
+    let to = ConversationStatus::Resolved { at: t(5), by: Actor::Agent(agent(1)) };
+    assert_eq!(
+        decide_events(&normal, Command::Resolve { cap: handler(1) }, t(5)),
+        Ok(vec![Event::StatusChanged { to }])
+    );
+}
+
+#[test]
+fn ac_p0_t3_timer_wakes_only_when_due() {
+    let snoozed = ConversationStatus::Snoozed { until: t(50) };
+    assert_eq!(transition(&snoozed, &Trigger::Timer, Sensitivity::Normal, t(49)), Err(DomainError::InvalidTransition));
+    let open = Ok(Outcome::Status(ConversationStatus::Open));
+    assert_eq!(transition(&snoozed, &Trigger::Timer, Sensitivity::Normal, t(50)), open);
+    assert_eq!(transition(&snoozed, &Trigger::Unsnooze, Sensitivity::Normal, t(1)), open);
+}
+
+#[test]
+fn ac_p0_t3_snooze_must_be_in_future() {
+    let state = opened(Sensitivity::Normal);
+    assert_eq!(
+        decide_events(&state, Command::Snooze { cap: handler(1), until: t(10) }, t(10)),
+        Err(DomainError::SnoozeNotInFuture)
+    );
+    let to = ConversationStatus::Snoozed { until: t(11) };
+    assert_eq!(
+        decide_events(&state, Command::Snooze { cap: handler(1), until: t(11) }, t(10)),
+        Ok(vec![Event::StatusChanged { to }])
+    );
+}
+
+#[test]
+fn ac_p0_t3_closed_and_spam_on_message() {
+    let closed = ConversationStatus::Closed { at: t(1) };
+    let got = transition(&closed, &Trigger::MessageReceived, Sensitivity::Normal, t(2));
+    assert_eq!(got, Ok(Outcome::NewLinkedConversation));
+    let spam = ConversationStatus::Spam { at: t(1), by: Actor::System };
+    assert_eq!(transition(&spam, &Trigger::MessageReceived, Sensitivity::Normal, t(2)), Ok(Outcome::Status(spam)));
+}
+
+#[test]
+fn ac_p0_t3_open_starts_at_initial_version() {
+    let state = opened(Sensitivity::Sensitive);
+    let c = conversation(&state);
+    assert_eq!(
+        (c.status(), c.sensitivity(), c.version()),
+        (ConversationStatus::Open, Sensitivity::Sensitive, Version::INITIAL)
+    );
+    assert_eq!((c.id, c.assignee, c.tags), (conv_id(), None, [None; limits::MAX_TAGS_PER_CONVERSATION]));
+    let again = Command::Open { cap: CanIngest::for_reception_job(), id: conv_id(), sensitivity: Sensitivity::Normal };
+    assert_eq!(decide_events(&state, again, t(1)), Err(DomainError::AlreadyOpened));
+    assert_eq!(
+        decide_events(&State::NotOpened, Command::Reopen { cap: handler(1) }, t(1)),
+        Err(DomainError::NotOpened)
+    );
+}
+
+#[test]
+fn ac_p0_t3_note_assign_tag() {
+    let state = opened(Sensitivity::Normal);
+    let (state, events) = execute(&state, Command::AddNote { cap: noter(1) }, t(1)).unwrap();
+    assert_eq!(events, vec![Event::InternalNoteAdded { author: agent(1) }]);
+    let (state, _) = execute(&state, Command::Assign { cap: handler(1), agent: agent(2) }, t(2)).unwrap();
+    assert_eq!(
+        decide_events(&state, Command::Assign { cap: handler(1), agent: agent(2) }, t(3)),
+        Err(DomainError::NoChange)
+    );
+    let (state, _) = execute(&state, Command::Tag { cap: handler(1), tag: tag(1) }, t(3)).unwrap();
+    assert_eq!(decide_events(&state, Command::Tag { cap: handler(1), tag: tag(1) }, t(4)), Err(DomainError::NoChange));
+    let c = conversation(&state);
+    assert_eq!((c.assignee, c.tags[0], c.version().get()), (Some(agent(2)), Some(tag(1)), 3));
+}
+
+#[test]
+fn ac_p0_t3_tags_bounded() {
+    let mut state = opened(Sensitivity::Normal);
+    for n in 1..=limits::MAX_TAGS_PER_CONVERSATION {
+        state = execute(&state, Command::Tag { cap: handler(1), tag: tag(n as u128) }, t(1)).unwrap().0;
+    }
+    let extra = Command::Tag { cap: handler(1), tag: tag(10_000) };
+    assert_eq!(decide_events(&state, extra, t(1)), Err(DomainError::TooManyTags));
+}
+
+#[test]
+fn ac_p0_t3_version_overflow_refuses_command() {
+    let mut state = opened(Sensitivity::Normal);
+    if let State::Opened(c) = &mut state {
+        c.version = Version::new(limits::VERSION_MAX).unwrap();
+    }
+    assert_eq!(decide_events(&state, Command::AddNote { cap: noter(1) }, t(1)), Err(DomainError::VersionOverflow));
+}
+
+#[test]
+fn ac_p0_t3_apply_rejects_inconsistent_events() {
+    let opened_state = opened(Sensitivity::Normal);
+    let open = Event::ConversationOpened { id: conv_id(), sensitivity: Sensitivity::Normal };
+    assert_eq!(apply(&opened_state, std::slice::from_ref(&open)), Err(DomainError::AlreadyOpened));
+    assert_eq!(apply(&State::NotOpened, &[Event::InternalNoteAdded { author: agent(1) }]), Err(DomainError::NotOpened));
+    assert_eq!(apply(&State::NotOpened, &[open.clone(), open]), Err(DomainError::AlreadyOpened));
+    assert_eq!(apply(&opened_state, &[]), Ok(opened_state.clone()));
+    let note = Event::InternalNoteAdded { author: agent(1) };
+    let many = vec![note; limits::MAX_EVENTS_PER_COMMAND + 1];
+    assert_eq!(apply(&opened_state, &many), Err(DomainError::TooManyEvents));
+}
+
+fn any_time() -> impl Strategy<Value = Timestamp> {
+    (0_i64..100).prop_map(t)
+}
+fn any_actor() -> impl Strategy<Value = Actor> {
+    prop_oneof![Just(Actor::System), (1_u128..4).prop_map(|n| Actor::Agent(agent(n)))]
+}
+fn any_status() -> impl Strategy<Value = ConversationStatus> {
+    prop_oneof![
+        Just(ConversationStatus::Open),
+        any_time().prop_map(|since| ConversationStatus::Pending { since }),
+        any_time().prop_map(|until| ConversationStatus::Snoozed { until }),
+        (any_time(), any_actor()).prop_map(|(at, by)| ConversationStatus::Resolved { at, by }),
+        any_time().prop_map(|at| ConversationStatus::Closed { at }),
+        (any_time(), any_actor()).prop_map(|(at, by)| ConversationStatus::Spam { at, by }),
+    ]
+}
+fn any_sensitivity() -> impl Strategy<Value = Sensitivity> {
+    prop_oneof![Just(Sensitivity::Normal), Just(Sensitivity::Sensitive)]
+}
+/// Description d'une commande, copiable pour proptest : la commande (et sa capacité, non copiable) est construite
+/// au moment de l'exécuter.
+#[derive(Debug, Clone, Copy)]
+enum Spec {
+    Open(Sensitivity),
+    AddNote(u128),
+    Assign(u128, u128),
+    Tag(u128),
+    Snooze(Timestamp),
+    Resolve(u128),
+    Reopen,
+    Unsnooze,
+    MarkSpam(u128),
+    SystemSpam,
+}
+impl Spec {
+    fn build(self) -> Command {
+        match self {
+            Spec::Open(sensitivity) => {
+                Command::Open { cap: CanIngest::for_reception_job(), id: conv_id(), sensitivity }
+            }
+            Spec::AddNote(n) => Command::AddNote { cap: noter(n) },
+            Spec::Assign(by, n) => Command::Assign { cap: handler(by), agent: agent(n) },
+            Spec::Tag(n) => Command::Tag { cap: handler(1), tag: tag(n) },
+            Spec::Snooze(until) => Command::Snooze { cap: handler(1), until },
+            Spec::Resolve(n) => Command::Resolve { cap: handler(n) },
+            Spec::Reopen => Command::Reopen { cap: handler(2) },
+            Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
+            Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
+            Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
+        }
+    }
+}
+fn any_command() -> impl Strategy<Value = Spec> {
+    prop_oneof![
+        any_sensitivity().prop_map(Spec::Open),
+        (1_u128..4).prop_map(Spec::AddNote),
+        (1_u128..4, 1_u128..4).prop_map(|(by, n)| Spec::Assign(by, n)),
+        (1_u128..4).prop_map(Spec::Tag),
+        any_time().prop_map(Spec::Snooze),
+        (1_u128..4).prop_map(Spec::Resolve),
+        Just(Spec::Reopen),
+        Just(Spec::Unsnooze),
+        (1_u128..4).prop_map(Spec::MarkSpam),
+        Just(Spec::SystemSpam),
+    ]
+}
+/// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.
+fn any_run() -> impl Strategy<Value = (State, Vec<(Spec, Timestamp)>)> {
+    let start = prop_oneof![
+        Just(State::NotOpened),
+        (any_status(), any_sensitivity()).prop_map(|(s, sens)| with_status(s, sens)),
+    ];
+    (start, prop::collection::vec((any_command(), any_time()), 0..16))
+}
+
+proptest! {
+    #[test]
+    fn prop_transitions_only_from_table((mut state, run) in any_run()) {
+        for (spec, now) in run {
+            let command = spec.build();
+            let trigger = trigger_of(&command);
+            if let Ok((next, events)) = execute(&state, command, now) {
+                if let (State::Opened(before), State::Opened(after)) = (&state, &next) {
+                    let changed = events.iter().any(|e| matches!(e, Event::StatusChanged { .. }));
+                    prop_assert_eq!(changed, before.status() != after.status());
+                    if changed {
+                        let trigger = trigger.ok_or_else(|| TestCaseError::fail("statut changé sans événement de table"))?;
+                        let want = expected(&before.status(), &trigger, before.sensitivity(), now);
+                        prop_assert_eq!(want, Ok(Outcome::Status(after.status())));
+                    }
+                }
+                state = next;
+            }
+        }
+    }
+
+    #[test]
+    fn prop_version_strictly_increments((mut state, run) in any_run()) {
+        for (spec, now) in run {
+            let command = spec.build();
+            let before = match &state { State::Opened(c) => Some(c.version()), State::NotOpened => None };
+            // Refusée : l'état n'est pas touché (`decide` ne reçoit qu'une référence).
+            if let Ok(events) = decide_events(&state, command, now) {
+                prop_assert!(!events.is_empty());
+                let next = apply(&state, &events);
+                prop_assert!(next.is_ok(), "apply refuse les événements de decide : {:?}", next);
+                let next = next.map_err(|e| TestCaseError::fail(e.to_string()))?;
+                let after = conversation(&next).version();
+                prop_assert_eq!(after, before.map_or(Ok(Version::INITIAL), |v| v.next()).unwrap());
+                state = next;
+            }
+        }
+    }
+}

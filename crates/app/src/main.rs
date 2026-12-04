@@ -1,0 +1,602 @@
+//! Binaire unique de Waqf Support : lit la configuration, démarre les journaux JSON puis le serveur web.
+//!
+//! Usage : `app [chemin/config.toml]` (par défaut `config.toml`) démarre le service ;
+//! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier admin (P0-T8c) ;
+//! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
+//! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
+//! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
+//! variable `WAQF_<NOM>`.
+
+use std::future::Future;
+use std::io::{Read, Write};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use serde::Deserialize;
+use sqlx::Connection;
+use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
+use store::mailboxes::{MailboxConfig, MailboxError};
+use store::setup::SetupError;
+use tracing::Level;
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+/// Réglages non secrets. Un champ inconnu est une erreur (faute de frappe repérée au démarrage).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    listen: SocketAddr,
+    /// Origine publique du service (`https://support.example.org`), comparée à l'en-tête `Origin`.
+    public_origin: String,
+    /// IP du client : `proxy` (en-tête écrit par Caddy) ou `peer` (socket, origine locale seulement). Sans défaut.
+    client_ip: String,
+    /// Base PostgreSQL, sans mot de passe dans l'URL (secret `db_password`, facultatif : authentification locale sinon).
+    database_url: String,
+    /// `error`, `warn`, `info` ou `debug`.
+    log_level: String,
+    /// Préfixe des numéros de conversation : 1 à 5 lettres majuscules ASCII (`WS` pour Waqf Support, ADR 0014).
+    conversation_prefix: String,
+    /// Dossier du brut des emails (P1-T2) : exigé dès qu'une boîte est activée.
+    blob_dir: Option<PathBuf>,
+}
+
+fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
+    let config: Config = toml::from_str(text).context("configuration invalide")?;
+    let level = match config.log_level.as_str() {
+        "error" => Level::ERROR,
+        "warn" => Level::WARN,
+        "info" => Level::INFO,
+        "debug" => Level::DEBUG,
+        _ => anyhow::bail!("log_level doit valoir error, warn, info ou debug"),
+    };
+    anyhow::ensure!(!url_has_password(&config.database_url), "database_url ne doit pas contenir de mot de passe");
+    let options = PgConnectOptions::from_str(&config.database_url).context("database_url invalide")?;
+    // `hostaddr` (paramètre ou PGHOSTADDR) remplacerait l'hôte local par une adresse réseau : refusé.
+    let socket = options.get_socket().is_some() || options.get_host().starts_with('/');
+    let loopback = matches!(options.get_host(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
+        && !url_has_key(&config.database_url, "hostaddr")
+        && std::env::var_os("PGHOSTADDR").is_none()
+        && cleartext_explicit(&config.database_url);
+    anyhow::ensure!(
+        socket || loopback,
+        "database_url : socket Unix (host=/chemin), ou machine locale avec sslmode=disable explicite (développement) ; une base distante exige TLS verify-full, non disponible"
+    );
+    let prefix = ConversationPrefix::parse(&config.conversation_prefix).context("conversation_prefix")?;
+    let origin = web::PublicOrigin::parse(&config.public_origin)?;
+    let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
+    Ok((config, level, prefix, client_ip))
+}
+
+/// TCP sur la machine locale (développement, tests bout en bout) : en clair, mais seulement s'il est demandé par un seul
+/// `sslmode=disable` (ou `ssl-mode`), jamais par le `prefer` implicite (relecture de sécurité de P0, B6).
+fn cleartext_explicit(url: &str) -> bool {
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    let modes: Vec<&str> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(key, _)| key.eq_ignore_ascii_case("sslmode") || key.eq_ignore_ascii_case("ssl-mode"))
+        .map(|(_, value)| value)
+        .collect();
+    modes == ["disable"]
+}
+
+fn url_has_key(url: &str, name: &str) -> bool {
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    query.split('&').any(|pair| pair.split('=').next().is_some_and(|key| key.eq_ignore_ascii_case(name)))
+}
+
+/// Mot de passe dans l'URL : `utilisateur:mot_de_passe@` ou paramètre `password` (toute casse). Un nom de paramètre
+/// encodé (`%`) est refusé aussi, puisqu'il pourrait cacher `password`.
+fn url_has_password(url: &str) -> bool {
+    let (before_query, query) = url.split_once('?').unwrap_or((url, ""));
+    let authority = before_query.split_once("://").map_or(before_query, |(_, rest)| rest);
+    let userinfo = authority.split('/').next().and_then(|a| a.rsplit_once('@')).map(|(u, _)| u);
+    let in_query = query
+        .split('&')
+        .map(|pair| pair.split('=').next().unwrap_or(pair))
+        .any(|key| key.eq_ignore_ascii_case("password") || key.contains('%'));
+    userinfo.is_some_and(|u| u.contains(':')) || in_query
+}
+
+/// Lit un secret. Les messages d'erreur nomment le secret, jamais sa valeur.
+fn secret(name: &str) -> Result<String> {
+    let var = format!("WAQF_{}", name.to_ascii_uppercase());
+    secret_from(name, std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from), std::env::var(&var).ok())
+        .with_context(|| format!("secret « {name} » : fichier $CREDENTIALS_DIRECTORY/{name} ou, hors systemd, {var}"))
+}
+
+/// Secret facultatif : absent partout, il vaut `None` (par exemple, base en authentification locale).
+fn optional_secret(name: &str) -> Result<Option<String>> {
+    let file = std::env::var_os("CREDENTIALS_DIRECTORY").map(|dir| PathBuf::from(dir).join(name));
+    let var = format!("WAQF_{}", name.to_ascii_uppercase());
+    if file.as_ref().is_some_and(|f| f.exists()) || std::env::var_os(&var).is_some() {
+        return secret(name).map(Some);
+    }
+    Ok(None)
+}
+
+/// Options de `database_url`, avec le mot de passe lu dans le secret `password_secret` s'il existe.
+fn database_options(config: &Config, password_secret: &str) -> Result<PgConnectOptions> {
+    let options = PgConnectOptions::from_str(&config.database_url).context("database_url invalide")?;
+    Ok(match optional_secret(password_secret)? {
+        Some(password) => options.password(&password),
+        None => options,
+    })
+}
+
+/// Migrations : `migrator` à chaque livraison ; une seule fois, un superutilisateur pour l'amorçage (rôles, extension).
+/// Même hôte et même base que `database_url`, autre rôle, mot de passe dans son propre secret.
+async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
+    let (role, password_secret) =
+        bootstrap_role.map_or(("migrator", "migrator_password"), |r| (r, "superuser_password"));
+    let options = database_options(config, password_secret)?.username(role);
+    let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
+    match bootstrap_role {
+        Some(_) => store::setup::bootstrap(&mut conn).await?,
+        None => store::setup::migrate(&mut conn).await?,
+    }
+    tracing::info!(amorcage = bootstrap_role.is_some(), "migrations jouées");
+    Ok(())
+}
+
+/// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
+/// répond 503 tant qu'elle ne l'est pas, et le pool de l'application revérifie le rôle à chaque nouvelle connexion.
+async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
+    let probe = PgPoolOptions::new().max_connections(1).acquire_timeout(limits::DB_ACQUIRE_TIMEOUT);
+    let Ok(mut conn) = probe.connect_lazy_with(options).acquire().await else {
+        tracing::warn!("base injoignable au démarrage");
+        return Ok(());
+    };
+    match store::setup::check_app_role(&mut conn).await {
+        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner)) => Err(e).context("démarrage refusé"),
+        Err(e) => {
+            tracing::warn!(%e, "rôle non vérifié au démarrage");
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
+/// Boîtes activées (P1-T2) : chaque secret est contrôlé, et le dossier des emails ouvert ; sinon le démarrage est
+/// refusé, en citant le nom du secret seulement. Une boîte qui échoue en silence serait pire qu'un retour en arrière.
+fn check_mailboxes(
+    mailboxes: &[store::mailboxes::MailboxConfig],
+    credentials_dir: Option<&Path>,
+    blob_dir: Option<&Path>,
+) -> Result<()> {
+    if mailboxes.is_empty() {
+        return Ok(());
+    }
+    let dir = credentials_dir.context("boîte mail activée : $CREDENTIALS_DIRECTORY (secrets systemd) exigé")?;
+    for mailbox in mailboxes {
+        mail::SecretRef::check(mailbox.secret_ref.clone(), dir).context("boîte mail activée : secret refusé")?;
+    }
+    store::blobs::FsBlobStore::open(blob_dir.context("boîte mail activée : blob_dir exigé")?).context("blob_dir")?;
+    Ok(())
+}
+
+/// Seule une base injoignable reporte le contrôle (refait par la relève avant de démarrer) ; des boîtes incohérentes,
+/// trop nombreuses ou en XOAUTH2 refusent le démarrage.
+fn check_found(
+    found: Result<Vec<MailboxConfig>, MailboxError>,
+    credentials_dir: Option<&Path>,
+    blob_dir: Option<&Path>,
+) -> Result<()> {
+    match found {
+        Ok(mailboxes) => check_mailboxes(&mailboxes, credentials_dir, blob_dir),
+        Err(e @ MailboxError::Database { .. }) => {
+            tracing::warn!(%e, "boîtes mail non vérifiées au démarrage");
+            Ok(())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn check_mailboxes_at_startup(pool: &sqlx::PgPool, config: &Config) -> Result<()> {
+    let found = store::mailboxes::enabled(pool).await;
+    check_found(found, credentials_dir().as_deref(), config.blob_dir.as_deref()).context("démarrage refusé")
+}
+
+fn credentials_dir() -> Option<PathBuf> {
+    std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from)
+}
+
+/// Pause de la relève : sommeil, interrompu dès que l'arrêt est demandé.
+#[derive(Clone)]
+struct StopPause(tokio::sync::watch::Receiver<bool>);
+
+impl jobs::reception::Pause for StopPause {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        let mut stop = self.0.clone();
+        async move {
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                _ = stop.wait_for(|stopped| *stopped) => return false,
+            }
+            !*stop.borrow()
+        }
+    }
+}
+
+/// Relève des boîtes activées (P1-T1d) : IMAP en TLS implicite, certificat et nom d'hôte vérifiés par les autorités
+/// du système. Le brut va dans `blob_dir` ; rien n'est relevé sans boîte activée.
+async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause) {
+    let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
+    let connect = |mailbox: &MailboxConfig, secret| {
+        let settings = mail::ImapSettings {
+            host: mailbox.imap_host.clone(),
+            port: mailbox.imap_port,
+            user: mailbox.login.clone(),
+            junk_folder: mailbox.junk_folder.clone(),
+        };
+        Ok(mail::ImapIdleSource::new(settings, secret, mail::imap::system_tls()?))
+    };
+    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), connect, pause).await;
+}
+
+/// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
+/// seul sur la sortie standard, jamais dans les journaux (sortie d'erreur) ; seule son empreinte est enregistrée.
+async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let origin = web::PublicOrigin::parse(&config.public_origin)?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let (token, hash) = web::invitation::new_invitation_token()?;
+    store::invitations::create_bootstrap(&mut conn, &hash, &email, now).await.context("invitation refusée")?;
+    tracing::info!("invitation du premier admin créée");
+    // `writeln!` plutôt que `println!` : une sortie fermée donne une erreur, jamais une panique (l'invitation est déjà créée).
+    writeln!(std::io::stdout(), "{}/invitation/{}", origin.as_str(), token.as_str()).context("lien non affiché")?;
+    Ok(())
+}
+
+/// Sous systemd (`$CREDENTIALS_DIRECTORY` défini), le fichier est exigé, sans repli sur la variable d'environnement :
+/// celle-ci est lisible dans `/proc/<pid>/environ` et héritée par les processus enfants. Elle sert au développement.
+fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<String>) -> Result<String> {
+    let Some(dir) = credentials_dir else { return env_value.context("secret absent") };
+    let file = std::fs::File::open(dir.join(name)).context("fichier de secret absent ou illisible")?;
+    let mut value = String::new();
+    file.take(u64::try_from(limits::SECRET_FILE_MAX_BYTES)? + 1)
+        .read_to_string(&mut value)
+        .context("secret illisible")?;
+    anyhow::ensure!(value.len() <= limits::SECRET_FILE_MAX_BYTES, "fichier de secret trop long");
+    Ok(value.trim().to_owned())
+}
+
+const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
+                     | app migrate [--bootstrap <superutilisateur>] [config.toml]";
+
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Serve,
+    BootstrapAdmin(String),
+    Migrate,
+    MigrateBootstrap(String),
+}
+
+/// Ligne de commande : `[config]`, `bootstrap-admin --email <adresse> [config]` ou `migrate [--bootstrap <rôle>] [config]`.
+fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
+    let (command, rest) = match args {
+        [command, rest @ ..] if command == "bootstrap-admin" => match rest {
+            [flag, email, rest @ ..] if flag == "--email" => (Command::BootstrapAdmin(email.clone()), rest),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, flag, role, rest @ ..] if command == "migrate" && flag == "--bootstrap" && !role.starts_with('-') => {
+            (Command::MigrateBootstrap(role.clone()), rest)
+        }
+        [command, rest @ ..] if command == "migrate" => (Command::Migrate, rest),
+        _ => (Command::Serve, args),
+    };
+    match rest {
+        [] => Ok((command, PathBuf::from("config.toml"))),
+        [path] if !path.starts_with('-') => Ok((command, PathBuf::from(path))),
+        _ => anyhow::bail!(USAGE),
+    }
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(mut term) => tokio::select! { _ = ctrl_c => {}, _ = term.recv() => {} },
+        Err(_) => drop(ctrl_c.await),
+    }
+}
+
+/// Filtre des journaux : `level` partout, mais au plus `warn` pour webauthn-rs, qui journalise l'état des cérémonies
+/// (défis, identifiants) en `debug`, et pour sqlx (texte des requêtes), quel que soit `log_level` (relecture P0, B2).
+fn log_filter(level: Level) -> Targets {
+    let quiet = LevelFilter::from_level(level.min(Level::WARN));
+    Targets::new().with_default(level).with_targets([
+        ("webauthn_rs_core", quiet),
+        ("webauthn_rs", quiet),
+        ("sqlx", quiet),
+    ])
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    // `args_os` : un argument qui n'est pas en UTF-8 donne une erreur, jamais une panique.
+    let args = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>();
+    let args = args.map_err(|_| anyhow::anyhow!("argument illisible (UTF-8 attendu)"))?;
+    let (command, path) = parse_args(&args)?;
+    let text = std::fs::read_to_string(&path).with_context(|| format!("configuration {} illisible", path.display()))?;
+    let (config, level, conversation_prefix, client_ip) = parse_config(&text)?;
+    let logs = tracing_subscriber::fmt().json().with_current_span(true);
+    match command {
+        Command::BootstrapAdmin(email) => {
+            // Journaux sur la sortie d'erreur : la sortie standard ne porte que le lien (qui contient le jeton).
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            return bootstrap_admin(&config, &email).await;
+        }
+        Command::Migrate => {
+            logs.finish().with(log_filter(level)).init();
+            return migrate(&config, None).await;
+        }
+        Command::MigrateBootstrap(role) => {
+            logs.finish().with(log_filter(level)).init();
+            return migrate(&config, Some(&role)).await;
+        }
+        Command::Serve => logs.finish().with(log_filter(level)).init(),
+    }
+
+    let settings = web::Settings {
+        public_origin: web::PublicOrigin::parse(&config.public_origin)?,
+        csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
+        csrf_key_previous: optional_secret("csrf_key_previous")?.map(|key| web::CsrfKey::from_hex(&key)).transpose()?,
+        client_ip,
+        ip_hash_key: web::IpHashKey::from_hex(&secret("ip_hash_key")?)?,
+        conversation_prefix,
+    };
+    let options = database_options(&config, "db_password")?;
+    check_role_at_startup(options.clone()).await?;
+    // Chaque nouvelle connexion revérifie le rôle (après un démarrage sans base, par exemple).
+    let pool = store::setup::app_pool_options().connect_lazy_with(options);
+    check_mailboxes_at_startup(&pool, &config).await?;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let ingestion = tokio::spawn(ingest(pool.clone(), config.blob_dir.clone(), StopPause(stopped)));
+    let app = web::router(settings, pool, Arc::new(web::SystemClock))?;
+    let listen = config.listen;
+    let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
+    tracing::info!(%listen, "serveur démarré");
+    // Adresse de la socket transmise aux routes : seule source de l'IP du client avec `client_ip = "peer"`.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
+    let shutdown = async move {
+        shutdown_signal().await;
+        let _ = stop.send(true);
+    };
+    axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
+    if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, ingestion).await.is_err() {
+        tracing::warn!("relève interrompue à l'arrêt");
+    }
+    tracing::info!("serveur arrêté proprement");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, StopPause, check_found, check_mailboxes, log_filter, parse_args, parse_config, secret_from};
+    use tracing::Level;
+
+    /// Relecture de sécurité de P0 (B2) : webauthn-rs (état des cérémonies) et sqlx ne journalisent jamais en deçà de
+    /// `warn`, quel que soit `log_level`.
+    #[test]
+    fn ac_p0_t8b_logs_quiet_for_webauthn_and_sqlx() {
+        let debug = log_filter(Level::DEBUG);
+        for target in ["webauthn_rs_core::core", "webauthn_rs::interface", "sqlx::query"] {
+            assert!(!debug.would_enable(target, &Level::INFO), "{target}");
+            assert!(debug.would_enable(target, &Level::WARN), "{target}");
+        }
+        assert!(debug.would_enable("web::login", &Level::DEBUG));
+        assert!(
+            !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
+            "jamais plus bavard que log_level"
+        );
+    }
+
+    /// P1-T2 : une boîte activée sans secret valide, sans dossier d'identifiants ou sans `blob_dir` refuse le démarrage.
+    #[test]
+    fn ac_p1_t2_startup_refuses_missing_mailbox_secret() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("waqf-mailboxes-{}", std::process::id()));
+        let (credentials, blobs) = (root.join("credentials"), root.join("blobs"));
+        for dir in [&credentials, &blobs] {
+            std::fs::create_dir_all(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        std::fs::write(credentials.join("mailbox-ok"), "aaaa")?;
+        std::fs::set_permissions(credentials.join("mailbox-ok"), std::fs::Permissions::from_mode(0o400))?;
+        let mailbox = |secret: &str| -> anyhow::Result<store::mailboxes::MailboxConfig> {
+            Ok(store::mailboxes::MailboxConfig {
+                id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
+                secret_ref: domain::mailbox::SecretName::parse(secret)?,
+                junk_folder: None,
+                imap_host: "imap.example.org".into(),
+                imap_port: 993,
+                login: "support@example.org".into(),
+                authserv_id: None,
+            })
+        };
+        let (ok, missing) = ([mailbox("mailbox-ok")?], [mailbox("mailbox-ok")?, mailbox("mailbox-absent")?]);
+        assert!(check_mailboxes(&[], None, None).is_ok(), "sans boîte activée, rien ne change");
+        assert!(check_mailboxes(&ok, Some(&credentials), Some(&blobs)).is_ok());
+        let refused = check_mailboxes(&missing, Some(&credentials), Some(&blobs)).err().map(|e| format!("{e:#}"));
+        assert!(refused.as_deref().is_some_and(|e| e.contains("mailbox-absent") && !e.contains("aaaa")), "{refused:?}");
+        assert!(check_mailboxes(&ok, None, Some(&blobs)).is_err());
+        assert!(check_mailboxes(&ok, Some(&credentials), None).is_err());
+        std::fs::set_permissions(&blobs, std::fs::Permissions::from_mode(0o755))?;
+        assert!(check_mailboxes(&ok, Some(&credentials), Some(&blobs)).is_err());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    /// Relecture de #62 : boîtes trop nombreuses, incohérentes ou en XOAUTH2 refusent le démarrage ; seule une base
+    /// injoignable le reporte (contrôle refait par la relève).
+    #[test]
+    fn ac_p1_t1_startup_refuses_invalid_mailboxes() {
+        use store::mailboxes::MailboxError::{Corrupt, Database, TooMany, Unsupported};
+        for refused in [TooMany, Corrupt("x".into()), Unsupported("x".into())] {
+            assert!(check_found(Err(refused), None, None).is_err());
+        }
+        assert!(check_found(Err(Database { sqlstate: None }), None, None).is_ok());
+    }
+
+    /// P1-T1d : l'arrêt interrompt la pause de la relève tout de suite, quel que soit le délai demandé.
+    #[tokio::test]
+    async fn ac_p1_t1_ingest_pause_stops_on_shutdown() {
+        use jobs::reception::Pause;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let mut pause = StopPause(stopped);
+        assert!(pause.pause(std::time::Duration::from_millis(1)).await, "sans arrêt, la relève continue");
+        let started = std::time::Instant::now();
+        let waiting = tokio::spawn(async move { pause.pause(domain::limits::INGEST_MAX_BACKOFF).await });
+        let _ = stop.send(true);
+        assert!(matches!(waiting.await, Ok(false)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn ac_p0_t7_secret_file_required_under_systemd() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("waqf-secret-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("present"), "abc\n")?;
+        std::fs::write(dir.join("long"), "a".repeat(domain::limits::SECRET_FILE_MAX_BYTES + 1))?;
+        let env = || Some("variable".to_owned());
+        assert_eq!(secret_from("present", Some(dir.clone()), env())?, "abc");
+        assert!(secret_from("absent", Some(dir.clone()), env()).is_err(), "pas de repli sur la variable sous systemd");
+        assert!(secret_from("long", Some(dir.clone()), None).is_err());
+        assert_eq!(secret_from("absent", None, env())?, "variable");
+        assert!(secret_from("absent", None, None).is_err());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn ac_p0_t8c_command_line() -> anyhow::Result<()> {
+        let (command, path) = parse_args(&args(&["bootstrap-admin", "--email", "a@example.org", "c.toml"]))?;
+        assert_eq!((command, path.to_str()), (Command::BootstrapAdmin("a@example.org".into()), Some("c.toml")));
+        assert_eq!(parse_args(&args(&[]))?, (Command::Serve, "config.toml".into()));
+        assert_eq!(parse_args(&args(&["c.toml"]))?, (Command::Serve, "c.toml".into()));
+        for bad in [&["bootstrap-admin"][..], &["bootstrap-admin", "a@example.org"], &["a.toml", "b.toml"]] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p0_t9b_migrate_command_line() -> anyhow::Result<()> {
+        assert_eq!(parse_args(&args(&["migrate"]))?, (Command::Migrate, "config.toml".into()));
+        assert_eq!(parse_args(&args(&["migrate", "c.toml"]))?, (Command::Migrate, "c.toml".into()));
+        let bootstrap = parse_args(&args(&["migrate", "--bootstrap", "postgres", "c.toml"]))?;
+        assert_eq!(bootstrap, (Command::MigrateBootstrap("postgres".into()), "c.toml".into()));
+        for bad in
+            [&["migrate", "--bootstrap"][..], &["migrate", "a.toml", "b.toml"], &["migrate", "--bootstrap", "--x"]]
+        {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Règle de Bello (2 déc. 2026) : aucune connexion à PostgreSQL en clair sur un réseau. Socket Unix (staging,
+    /// production) ou boucle locale (développement) ; une base distante exigerait TLS `verify-full`, non disponible ici.
+    #[test]
+    fn ac_p0_t9b_database_url_never_cleartext_over_network() {
+        let config = |url: &str| {
+            format!(
+                "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"{url}\"\nlog_level = \"info\"\nconversation_prefix = \"WS\""
+            )
+        };
+        for good in [
+            "postgres:///waqf?host=/run/postgresql&user=app_rw",
+            "postgres://app_rw@%2Frun%2Fpostgresql/waqf",
+            "postgres://postgres@127.0.0.1:5432/waqf?sslmode=disable",
+            "postgres://app_rw@localhost/waqf?sslmode=disable",
+            "postgres://app_rw@[::1]/waqf?SSLMODE=disable",
+        ] {
+            assert!(parse_config(&config(good)).is_ok(), "{good}");
+        }
+        for bad in [
+            "postgres://app_rw@db/waqf",
+            "postgres://app_rw@10.0.0.5/waqf",
+            "postgres://app_rw@db.example.org/waqf?sslmode=require",
+            "postgres://app_rw@db.example.org/waqf?sslmode=verify-full",
+            "postgres:///waqf?host=db&user=app_rw",
+            "postgres://app_rw@localhost/waqf?hostaddr=10.0.0.5",
+            "postgres://app_rw@localhost.example.org/waqf",
+            // Relecture de sécurité de P0 (B6) : TCP local seulement avec `sslmode=disable` explicite (développement).
+            "postgres://postgres@127.0.0.1:5432/waqf",
+            "postgres://app_rw@localhost/waqf?sslmode=prefer",
+            "postgres://app_rw@localhost/waqf?sslmode=disable&ssl-mode=prefer",
+        ] {
+            assert!(parse_config(&config(bad)).is_err(), "{bad}");
+        }
+    }
+
+    /// Configuration de staging (P0-T9b2) : valide, socket Unix, https.
+    #[test]
+    fn ac_p0_t9b_staging_config_valid() -> anyhow::Result<()> {
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        assert!(config.database_url.starts_with("postgres:///waqf?host=/"), "socket Unix");
+        assert!(config.public_origin.starts_with("https://"));
+        assert_eq!(config.listen.to_string(), "0.0.0.0:8080", "derrière Caddy, sur le réseau interne seulement");
+        assert_eq!(config.client_ip, "proxy", "IP du client lue dans l'en-tête que Caddy écrase");
+        Ok(())
+    }
+
+    /// Exigence de l'architecte (P0-T8b2a) : `client_ip` est obligatoire, sans valeur par défaut, et `peer` n'est admis
+    /// que pour une origine locale (derrière Caddy, la limite par IP deviendrait une limite globale).
+    #[test]
+    fn ac_p0_t8b_client_ip_required_and_checked() {
+        let config = |origin: &str, client_ip: &str| {
+            format!(
+                "listen = \"127.0.0.1:8080\"\npublic_origin = \"{origin}\"\n{client_ip}database_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"WS\""
+            )
+        };
+        assert!(parse_config(&config("http://localhost:8080", "client_ip = \"peer\"\n")).is_ok());
+        assert!(parse_config(&config("https://support.example.org", "client_ip = \"proxy\"\n")).is_ok());
+        for (origin, client_ip) in [
+            ("http://localhost:8080", ""),
+            ("https://support.example.org", ""),
+            ("https://support.example.org", "client_ip = \"peer\"\n"),
+            ("https://support.example.org", "client_ip = \"x-forwarded-for\"\n"),
+        ] {
+            assert!(parse_config(&config(origin, client_ip)).is_err(), "{origin} {client_ip}");
+        }
+    }
+
+    #[test]
+    fn ac_p0_t7_config_rejects_unknown_or_invalid_keys() {
+        let ok = parse_config(include_str!("../../../deploy/dev/config.toml"));
+        assert!(ok.is_ok(), "la configuration de dev doit être valide : {ok:?}");
+        for bad in [
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"\nport = 1",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"verbeux\"\nconversation_prefix = \"WS\"",
+            "listen = \"localhost\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"",
+            "listen = \"127.0.0.1:8080\"\nlog_level = \"info\"",
+            // P0-T2d : préfixe absent ou invalide.
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"ws\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"ABCDEF\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app\"\nlog_level = \"info\"\nconversation_prefix = \"WS-\"",
+            // P0-T8c : base absente, ou mot de passe dans l'URL (utilisateur:mot de passe, paramètre `password`).
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres://app:secret@localhost/x\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app&sslmode=disable&PassWord=secret\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"",
+            "listen = \"127.0.0.1:8080\"\npublic_origin = \"http://localhost:8080\"\nclient_ip = \"peer\"\ndatabase_url = \"postgres:///x?host=/run/postgresql&user=app&pass%77ord=secret\"\nlog_level = \"info\"\nconversation_prefix = \"WS\"",
+        ] {
+            assert!(parse_config(bad).is_err(), "{bad}");
+        }
+    }
+}

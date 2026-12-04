@@ -1,0 +1,7 @@
+# Contexte de construction de l'image : liste blanche. Seuls les fichiers nécessaires à `cargo build -p app` entrent ;
+# jamais `.git`, `target`, `e2e`, `docs` ni aucun secret.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/

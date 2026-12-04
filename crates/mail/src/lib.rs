@@ -1,0 +1,10 @@
+//! Lecture, analyse et envoi des emails.
+
+pub mod imap;
+pub mod memory;
+pub mod parse;
+pub mod secret;
+
+pub use imap::{ImapIdleSource, ImapSettings};
+pub use memory::MemorySource;
+pub use secret::{Secret, SecretRef, SecretRefError};

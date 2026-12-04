@@ -1,0 +1,199 @@
+//! Fichiers de staging (P0-T9b2), lus sans Docker. Règle du propriétaire (2 déc. 2026, SECURITY §10) :
+//! aucune connexion à PostgreSQL en clair sur un réseau (socket Unix seulement, aucun port TCP), toujours
+//! `scram-sha-256` et jamais d'authentification sans mot de passe, dossier du socket en 0770 et monté seulement
+//! dans les conteneurs de l'application et de PostgreSQL. La pile en marche est vérifiée par `image.rs`.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// Image de l'application : toujours par digest, jamais par étiquette.
+const APP_IMAGE: &str = "image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?";
+/// Services qui exécutent l'image de l'application (le service et ses commandes ponctuelles).
+const APP_SERVICES: [&str; 3] = ["app", "migrate", "bootstrap"];
+const ALL_SERVICES: [&str; 5] = ["caddy", "postgres", "app", "migrate", "bootstrap"];
+
+fn staging() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
+}
+
+fn read(name: &str) -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(staging().join(name))?)
+}
+
+/// Bloc `  nom:` sous `services:` (ou une autre clé de premier niveau), jusqu'à la clé suivante de même niveau.
+fn block(text: &str, name: &str) -> Option<String> {
+    let header = format!("  {name}:");
+    let mut lines = text.lines().skip_while(|l| *l != header);
+    let first = lines.next()?;
+    let same_level = |l: &&str| !l.starts_with("   ") && !l.trim().is_empty();
+    let body: Vec<&str> = lines.take_while(|l| !same_level(l)).collect();
+    Some(format!("{first}\n{}\n", body.join("\n")))
+}
+
+fn service(compose: &str, name: &str) -> Result<String, Box<dyn Error>> {
+    block(compose, name).ok_or_else(|| format!("service {name} absent de compose.yaml").into())
+}
+
+fn has_line(block: &str, line: &str) -> bool {
+    block.lines().any(|l| l.trim() == line)
+}
+
+#[test]
+fn ac_p0_t9b_staging_postgres_socket_only() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let postgres = service(&compose, "postgres")?;
+    assert!(has_line(&postgres, "network_mode: none"), "PostgreSQL sans aucun réseau");
+    assert!(has_line(&postgres, "- listen_addresses="), "PostgreSQL n'écoute sur aucune adresse TCP");
+    assert!(has_line(&postgres, "- hba_file=/etc/waqf-pg/pg_hba.conf"), "pg_hba.conf du dépôt, en lecture seule");
+    assert!(postgres.contains("--auth-local=scram-sha-256 --auth-host=reject"), "initdb sans authentification ouverte");
+    for name in ALL_SERVICES {
+        let ports = service(&compose, name)?.lines().any(|l| l.trim_start().starts_with("ports:"));
+        assert_eq!(ports, name == "caddy", "{name} : seul Caddy publie des ports");
+    }
+
+    let hba = read("pg_hba.conf")?;
+    let rules: Vec<Vec<&str>> = hba
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert!(!rules.is_empty(), "pg_hba.conf vide");
+    for rule in &rules {
+        let local_scram = rule.first() == Some(&"local") && rule.last() == Some(&"scram-sha-256");
+        assert!(local_scram, "pg_hba.conf : socket local en scram-sha-256 seulement : {rule:?}");
+    }
+
+    // Aucun fichier de staging ne mentionne l'authentification sans mot de passe, même en commentaire.
+    for entry in fs::read_dir(staging())?.chain(fs::read_dir(staging().join("initdb"))?) {
+        let path = entry?.path();
+        if path.is_file() {
+            let text = fs::read_to_string(&path)?.to_ascii_lowercase();
+            let trust = text.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == "trust");
+            assert!(!trust, "{} : « trust » interdit en staging", path.display());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_staging_socket_volume_restricted() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let volumes = compose.split_once("\nvolumes:\n").map(|(_, v)| v).ok_or("volumes de premier niveau absents")?;
+    let socket = block(volumes, "pgsocket").ok_or("volume pgsocket absent")?;
+    assert!(has_line(&socket, "type: tmpfs"), "socket en mémoire, jamais sur disque");
+    assert!(socket.contains("mode=0770"), "dossier du socket en 0770");
+    assert!(socket.contains("uid=999,gid=999"), "dossier du socket à l'utilisateur postgres de l'image");
+    for name in ALL_SERVICES {
+        let block = service(&compose, name)?;
+        let mounted = block.lines().any(|l| l.trim_start().starts_with("- pgsocket:"));
+        let app = block.lines().any(|l| l.trim_start().starts_with(APP_IMAGE));
+        assert_eq!(
+            mounted,
+            name == "postgres" || app,
+            "{name} : socket monté seulement pour l'application et PostgreSQL"
+        );
+        assert_eq!(app, APP_SERVICES.contains(&name), "{name} : image de l'application par digest");
+    }
+    let config = read("config.toml")?;
+    assert!(config.contains("database_url = \"postgres:///waqf?host=/run/waqf-pg&user=app_rw\""));
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_staging_containers_hardened() -> TestResult {
+    let compose = read("compose.yaml")?;
+    for name in ALL_SERVICES {
+        let block = service(&compose, name)?;
+        for line in ["read_only: true", "cap_drop: [ALL]", "- no-new-privileges:true"] {
+            assert!(has_line(&block, line), "{name} : {line} attendu");
+        }
+        assert!(block.contains("mem_limit: "), "{name} : mémoire limitée");
+        assert!(block.contains("pids_limit: "), "{name} : nombre de processus limité");
+        let cap_add = block.lines().find(|l| l.trim_start().starts_with("cap_add:")).map(str::trim);
+        assert_eq!(cap_add, (name == "caddy").then_some("cap_add: [NET_BIND_SERVICE]"), "{name} : capacités ajoutées");
+        let image = block.lines().map(str::trim).find(|l| l.starts_with("image: ")).ok_or("image absente")?;
+        if !APP_SERVICES.contains(&name) {
+            let digest = image.split_once("@sha256:").map_or("", |(_, d)| d);
+            let pinned = digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+            assert!(pinned, "{name} : image épinglée par digest : {image}");
+        }
+    }
+    // Chaque conteneur ne reçoit que ses secrets : l'application jamais ceux de migrator ou du superutilisateur.
+    let expected = [
+        ("app", &["csrf_key", "db_password", "ip_hash_key"][..]),
+        ("migrate", &["migrator_password"]),
+        ("bootstrap", &["superuser_password"]),
+        ("postgres", &["superuser_password", "migrator_password", "db_password"]),
+        ("caddy", &[]),
+    ];
+    for (name, secrets) in expected {
+        let block = service(&compose, name)?;
+        let listed: Vec<&str> = block
+            .split_once("    secrets:\n")
+            .map_or("", |(_, rest)| rest)
+            .lines()
+            .take_while(|l| l.starts_with("      - "))
+            .map(|l| l.trim_start_matches("      - "))
+            .collect();
+        assert_eq!(listed, secrets, "{name} : secrets reçus");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_caddy_logs_without_ip() -> TestResult {
+    let caddy = read("Caddyfile")?;
+    assert!(has_line(&caddy, "admin off"), "API d'administration de Caddy coupée");
+    assert!(has_line(&caddy, "reverse_proxy app:8080 {"));
+    // P0-T8b2a : Caddy écrase toujours l'en-tête de l'IP du client (jamais celui qu'envoie le client), et
+    // l'application ne lit que lui (`client_ip = "proxy"`).
+    let proxy: Vec<&str> = caddy
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| *l != "reverse_proxy app:8080 {")
+        .take_while(|l| *l != "}")
+        .collect();
+    assert!(proxy.contains(&"header_up X-Waqf-Client-Ip {remote_host}"), "en-tête posé par Caddy : {proxy:?}");
+    assert!(has_line(&read("config.toml")?, "client_ip = \"proxy\""));
+    // Aucun journal d'accès ; le journal d'erreurs ne garde ni IP, ni URL (qui peut porter un jeton), ni en-têtes.
+    for field in ["request>remote_ip", "request>client_ip", "request>remote_port", "request>uri", "request>headers"] {
+        assert!(has_line(&caddy, &format!("{field} delete")), "journal de Caddy : {field} supprimé");
+    }
+    let access_log = caddy.lines().map(str::trim).filter(|l| l.starts_with("log")).count();
+    assert_eq!(access_log, 1, "un seul bloc log : celui, global, qui filtre");
+    Ok(())
+}
+
+/// Relecture de sécurité de P0 (B3, B9) : TLS 1.3 seulement (SECURITY §8) ; `/readyz` (état de la base et du rôle)
+/// n'est pas servi au public, seulement sur le réseau interne (tests de fumée de `deploy.sh`).
+#[test]
+fn ac_p0_t9b_caddy_tls13_and_readyz_internal() -> TestResult {
+    let caddy = read("Caddyfile")?;
+    let site: Vec<&str> = caddy.lines().map(str::trim).skip_while(|l| *l != "{$WAQF_DOMAIN} {").collect();
+    assert!(site.contains(&"protocols tls1.3"), "TLS 1.3 seulement : {site:?}");
+    assert!(site.contains(&"respond /readyz 404"), "/readyz réservé au réseau interne : {site:?}");
+    Ok(())
+}
+
+/// Relecture de sécurité de P0 (M2) : réseau `edge` en IPv6, sinon Docker relaie les clients IPv6 par docker-proxy et
+/// tous arrivent avec l'IP de la passerelle (une seule limite de connexion partagée). B7 : secrets lisibles par un
+/// groupe dédié au GID fixe, ajouté aux seuls conteneurs qui en reçoivent.
+#[test]
+fn ac_p0_t9b_staging_ipv6_and_secrets_group() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let networks = compose.split_once("\nnetworks:\n").map_or("", |(_, rest)| rest);
+    let edge: Vec<&str> =
+        networks.lines().skip_while(|l| l.trim() != "edge:").skip(1).take_while(|l| l.starts_with("    ")).collect();
+    assert!(edge.iter().any(|l| l.trim() == "enable_ipv6: true"), "edge en IPv6 : {edge:?}");
+    for name in ["app", "migrate", "bootstrap", "postgres"] {
+        let block = service(&compose, name)?;
+        let groups = block.lines().map(str::trim).find(|l| l.starts_with("group_add:")).ok_or("group_add absent")?;
+        assert!(groups.contains("\"10999\""), "{name} : groupe waqf-secrets : {groups}");
+    }
+    assert!(!service(&compose, "caddy")?.contains("group_add"), "Caddy ne lit aucun secret");
+    Ok(())
+}

@@ -1,0 +1,126 @@
+//! P0-T9b1 : migrations en production et rôle de l'application (ARCHITECTE §8, ADR 0013).
+//! Amorçage en superutilisateur pour les seules migrations qui créent des rôles, tout le reste en `migrator` ;
+//! base propriété de `migrator` avec la collation intégrée ; application jamais superutilisateur ni propriétaire.
+
+use sqlx::{Connection, PgConnection, PgPool, Row};
+use store::setup::{self, SetupError};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Base jetable en collation glibc, nom fixe (pas de SQL construit) : seul ce test l'utilise.
+const LIBC_DB: &str = "ws_t9b_libc";
+
+/// Crée `migrator` s'il manque (rôles partagés par tout le serveur) puis lui donne la base de ce test.
+async fn give_database_to_migrator(conn: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'migrator') THEN
+             BEGIN CREATE ROLE migrator LOGIN; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END;
+           END IF;
+           EXECUTE format('ALTER DATABASE %I OWNER TO migrator', current_database());
+         END $$",
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn set_role(conn: &mut PgConnection, role: &str) -> sqlx::Result<()> {
+    sqlx::query("SELECT set_config('role', $1, false)").bind(role).execute(&mut *conn).await?;
+    Ok(())
+}
+
+async fn applied(conn: &mut PgConnection) -> sqlx::Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version").fetch_all(&mut *conn).await
+}
+
+#[sqlx::test(migrations = false)]
+async fn ac_p0_t9b_migrate_requires_bootstrap_for_role_migrations(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+
+    // Base neuve : `migrator` ne peut pas créer les rôles ; il renvoie vers l'amorçage.
+    set_role(&mut conn, "migrator").await?;
+    assert!(matches!(setup::migrate(&mut conn).await, Err(SetupError::NeedsBootstrap(1))));
+    assert!(matches!(setup::bootstrap(&mut conn).await, Err(SetupError::NotSuperuser)));
+
+    // Amorçage en superutilisateur : seulement jusqu'à la dernière migration qui l'exige ; table de suivi à `migrator`.
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    assert!(matches!(setup::migrate(&mut conn).await, Err(SetupError::NotMigrator)));
+    setup::bootstrap(&mut conn).await?;
+    let last_superuser = setup::SUPERUSER_MIGRATIONS.iter().max().copied().unwrap_or(0);
+    assert_eq!(applied(&mut conn).await?, (1..=last_superuser).collect::<Vec<_>>());
+    let owner: String = sqlx::query_scalar(
+        "SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = '_sqlx_migrations'::regclass",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    assert_eq!(owner, "migrator");
+
+    // Le reste en `migrator`, sans erreur, puis une seconde fois sans effet.
+    set_role(&mut conn, "migrator").await?;
+    setup::migrate(&mut conn).await?;
+    setup::migrate(&mut conn).await?;
+    let all: Vec<i64> = store::setup::MIGRATOR.iter().map(|m| m.version).collect();
+    assert_eq!(applied(&mut conn).await?, all);
+    let foreign: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'S', 'v') AND pg_get_userbyid(c.relowner) <> 'migrator'",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    assert_eq!(foreign, 0, "tout objet de public appartient à migrator");
+    Ok(())
+}
+
+#[sqlx::test(migrations = false)]
+async fn ac_p0_t9b_migrate_checks_collation_and_owner(pool: PgPool) -> TestResult {
+    // Base de test propriété du superutilisateur : refus, avant toute migration.
+    let mut conn = pool.acquire().await?;
+    assert!(matches!(setup::bootstrap(&mut conn).await, Err(SetupError::DatabaseOwner)));
+    let tracked: Option<String> =
+        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations')::text").fetch_one(&mut *conn).await?;
+    assert_eq!(tracked, None, "aucune migration jouée");
+
+    // Base propriété de migrator mais en collation glibc : refus aussi.
+    give_database_to_migrator(&mut conn).await?;
+    sqlx::raw_sql("DROP DATABASE IF EXISTS ws_t9b_libc").execute(&mut *conn).await?;
+    sqlx::raw_sql("CREATE DATABASE ws_t9b_libc OWNER migrator TEMPLATE template0 LOCALE_PROVIDER libc LOCALE 'C'")
+        .execute(&mut *conn)
+        .await?;
+    let options = pool.connect_options().as_ref().clone().database(LIBC_DB);
+    let mut libc = PgConnection::connect_with(&options).await?;
+    let refused = setup::bootstrap(&mut libc).await;
+    libc.close().await?;
+    sqlx::raw_sql("DROP DATABASE ws_t9b_libc").execute(&mut *conn).await?;
+    assert!(matches!(refused, Err(SetupError::Collation)), "{refused:?}");
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p0_t9b_app_refuses_superuser_or_owner(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    assert!(matches!(setup::check_app_role(&mut conn).await, Err(SetupError::AppIsSuperuser)));
+    set_role(&mut conn, "migrator").await?;
+    assert!(matches!(setup::check_app_role(&mut conn).await, Err(SetupError::AppIsOwner)));
+    set_role(&mut conn, "app_rw").await?;
+    setup::check_app_role(&mut conn).await?;
+    let role = sqlx::query("SELECT current_user::text AS r").fetch_one(&mut *conn).await?;
+    assert_eq!(role.get::<String, _>("r"), "app_rw");
+    Ok(())
+}
+
+/// Chaque nouvelle connexion du pool de l'application vérifie le rôle : superutilisateur ou propriétaire n'en obtient aucune.
+#[sqlx::test]
+async fn ac_p0_t9b_app_pool_refuses_wrong_role(pool: PgPool) -> TestResult {
+    let options = pool.connect_options().as_ref().clone();
+    for refused in [None, Some("migrator")] {
+        let options = refused.map_or_else(|| options.clone(), |role| options.clone().options([("role", role)]));
+        let app = setup::app_pool_options().connect_lazy_with(options);
+        assert!(app.acquire().await.is_err(), "connexion servie au rôle {refused:?}");
+    }
+    let app = setup::app_pool_options().connect_lazy_with(options.options([("role", "app_rw")]));
+    let role: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&app).await?;
+    assert_eq!(role, "app_rw");
+    Ok(())
+}

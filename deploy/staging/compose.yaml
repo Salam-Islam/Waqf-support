@@ -1,0 +1,189 @@
+# Pile de staging (P0-T9b2) : Caddy (seul point d'entrée public), l'application, PostgreSQL. Jamais `deploy/dev/` sur un serveur.
+# Règle du propriétaire (SECURITY §10) : PostgreSQL sans aucun réseau ni port TCP ; l'application le joint par un socket Unix,
+# dans un dossier en mémoire (tmpfs) en 0770, monté seulement dans les conteneurs de l'application et de PostgreSQL ;
+# mot de passe exigé partout (scram-sha-256).
+# Variables (environnement du déploiement, voir OPERATIONS §2) :
+#   WAQF_APP_DIGEST  digest `sha256:…` de l'image signée (jamais une étiquette)
+#   WAQF_DOMAIN      domaine public servi par Caddy (certificat automatique)
+#   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, ip_hash_key, migrator_password, superuser_password
+#                       (root:waqf-secrets, GID 10999, en 0440)
+#   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
+# Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
+name: waqf-staging
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    # Caddy tourne en root dans son conteneur : seule capacité rendue, écouter sur 80 et 443.
+    cap_add: [NET_BIND_SERVICE]
+    ports:
+      - "${WAQF_HTTP_PORT:-80}:80"
+      - "${WAQF_HTTPS_PORT:-443}:443"
+    environment:
+      WAQF_DOMAIN: ${WAQF_DOMAIN:?domaine public exigé}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    tmpfs: [/tmp]
+    networks: [edge, internal]
+    depends_on: [app]
+    mem_limit: 256m
+    pids_limit: 128
+
+  app:
+    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Utilisateur 65532 de l'image ; groupe 999 (postgres) pour joindre le socket, 10999 (waqf-secrets) pour lire
+    # ses secrets.
+    group_add: ["999", "10999"]
+    environment:
+      CREDENTIALS_DIRECTORY: /run/secrets
+    networks: [internal]
+    mem_limit: 1g
+    pids_limit: 256
+    restart: unless-stopped
+    command: ["/etc/waqf/config.toml"]
+    volumes:
+      - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
+      - pgsocket:/run/waqf-pg
+    secrets:
+      - csrf_key
+      - db_password
+      - ip_hash_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Commandes ponctuelles (`docker compose run --rm …`), même image, chacune avec son seul secret.
+  migrate:
+    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Utilisateur 65532 de l'image ; groupe 999 (postgres) pour joindre le socket, 10999 (waqf-secrets) pour lire
+    # ses secrets.
+    group_add: ["999", "10999"]
+    environment:
+      CREDENTIALS_DIRECTORY: /run/secrets
+    networks: [internal]
+    mem_limit: 1g
+    pids_limit: 256
+    profiles: [tools]
+    command: ["migrate", "/etc/waqf/config.toml"]
+    volumes:
+      - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
+      - pgsocket:/run/waqf-pg
+    secrets:
+      - migrator_password
+
+  bootstrap:
+    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Utilisateur 65532 de l'image ; groupe 999 (postgres) pour joindre le socket, 10999 (waqf-secrets) pour lire
+    # ses secrets.
+    group_add: ["999", "10999"]
+    environment:
+      CREDENTIALS_DIRECTORY: /run/secrets
+    networks: [internal]
+    mem_limit: 1g
+    pids_limit: 256
+    profiles: [tools]
+    command: ["migrate", "--bootstrap", "postgres", "/etc/waqf/config.toml"]
+    volumes:
+      - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
+      - pgsocket:/run/waqf-pg
+    secrets:
+      - superuser_password
+
+  postgres:
+    # Même image que le développement (18.7-bookworm, publiée le 24 novembre 2026).
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    # Utilisateur postgres de l'image dès le départ : aucune capacité nécessaire (ni chown, ni changement d'utilisateur).
+    user: "999:999"
+    # Groupe waqf-secrets (GID fixe, OPERATIONS §2) : lecture de ses secrets.
+    group_add: ["10999"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    network_mode: none
+    command:
+      - postgres
+      - -c
+      - listen_addresses=
+      # Socket partagé, plus celui de l'image (privé au conteneur) qu'utilise l'initialisation.
+      - -c
+      - unix_socket_directories=/run/postgresql,/run/waqf-pg
+      - -c
+      - unix_socket_permissions=0770
+      - -c
+      - hba_file=/etc/waqf-pg/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/superuser_password
+      # Collation intégrée (ADR 0013) ; aucune méthode d'authentification ouverte, même pendant l'initialisation.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=PG_UNICODE_FAST --auth-local=scram-sha-256 --auth-host=reject"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - pgsocket:/run/waqf-pg
+      - ./pg_hba.conf:/etc/waqf-pg/pg_hba.conf:ro
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs: [/tmp, /run/postgresql]
+    secrets:
+      - superuser_password
+      - migrator_password
+      - db_password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "/run/waqf-pg", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1g
+    pids_limit: 256
+
+networks:
+  # IPv6 (relecture de sécurité de P0, M2) : sans lui, Docker relaie les clients IPv6 par docker-proxy et Caddy les voit
+  # tous avec l'IP de la passerelle (une seule limite de connexion pour tous). Sous-réseau ULA attribué par Docker.
+  edge:
+    enable_ipv6: true
+  # Sans sortie vers Internet : Caddy et l'application seulement.
+  internal:
+    internal: true
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
+  # Dossier du socket : en mémoire, à l'utilisateur et au groupe postgres de l'image (999), droits 0770.
+  pgsocket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=999,gid=999,mode=0770,size=1m
+
+secrets:
+  csrf_key:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/csrf_key
+  db_password:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_password
+  ip_hash_key:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/ip_hash_key
+  migrator_password:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/migrator_password
+  superuser_password:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/superuser_password

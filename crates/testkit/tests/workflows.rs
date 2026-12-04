@@ -1,0 +1,91 @@
+//! Règles de la CI (P0-T9a2) : actions épinglées par SHA, publication de l'image seulement depuis main, par digest.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn workflows() -> Result<Vec<(PathBuf, String)>, Box<dyn Error>> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "yml" || e == "yaml") {
+            let text = fs::read_to_string(&path)?;
+            files.push((path, text));
+        }
+    }
+    Ok(files)
+}
+
+/// Lignes d'un job de premier niveau (`  nom:`), jusqu'à la ligne suivante indentée de deux espaces exactement.
+fn job(workflow: &str, name: &str) -> Option<String> {
+    let header = format!("  {name}:");
+    let mut lines = workflow.lines().skip_while(|l| *l != header);
+    let first = lines.next()?;
+    let top_level = |l: &&str| l.starts_with("  ") && !l.starts_with("   ");
+    let body: Vec<&str> = lines.take_while(|l| !top_level(l)).collect();
+    Some(format!("{first}\n{}\n", body.join("\n")))
+}
+
+#[test]
+fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
+    let files = workflows()?;
+    assert!(!files.is_empty());
+    for (path, text) in &files {
+        let trigger = text.lines().any(|l| l.trim_start().trim_start_matches("- ").starts_with("pull_request_target"));
+        assert!(!trigger, "{} : déclencheur pull_request_target interdit", path.display());
+        for line in
+            text.lines().filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:"))
+        {
+            let reference = line.split("uses:").nth(1).unwrap_or("").trim();
+            let (action, rest) = reference.split_once('@').unwrap_or((reference, ""));
+            let sha = rest.get(..40).unwrap_or("");
+            let pinned = sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+            let commented = rest.get(40..).is_some_and(|c| c.starts_with(" # v"));
+            assert!(
+                !action.is_empty() && pinned && commented,
+                "{} : action non épinglée par SHA : {line}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
+    let ci = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"))?;
+    let publish = job(&ci, "publish").ok_or("job publish absent de ci.yml")?;
+    let publish = publish.as_str();
+    assert!(publish.contains("    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"));
+    let permissions = "    permissions:\n      contents: read\n      packages: write # pousser vers GHCR\n      id-token: write # jeton OIDC de cosign (signature sans clé)\n    env:";
+    assert!(publish.contains(permissions), "permissions du job publish différentes du minimum attendu");
+    assert!(publish.contains("echo \"REF=$IMAGE@$digest\""), "la référence publiée doit être un digest");
+    for command in ["cosign sign --yes \"$REF\"", "cosign attest --yes --type cyclonedx", "cosign verify \"$REF\""] {
+        assert!(publish.contains(command), "commande attendue par digest : {command}");
+    }
+    assert!(publish.contains("--exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed"), "Trivy doit être bloquant");
+    // Trivy (outil tiers) ne reçoit ni jeton, ni variable, ni socket Docker, et scanne avant toute connexion au registre.
+    for line in publish.lines().filter(|l| l.to_ascii_lowercase().contains("trivy")) {
+        let leaks = ["PASSWORD", "TOKEN", "docker.sock", " -e ", "--env"].iter().any(|w| line.contains(w));
+        assert!(!leaks, "Trivy ne doit recevoir aucun identifiant : {line}");
+    }
+    let scan = publish.find("--exit-code 1").ok_or("scan Trivy absent")?;
+    let login = publish.find("docker login").ok_or("connexion GHCR absente")?;
+    assert!(scan < login, "Trivy doit passer avant la connexion au registre");
+    assert!(publish.contains("--provenance=mode=max"), "provenance de build attendue");
+    let images: Vec<&str> = publish.lines().filter(|l| l.trim_start().contains("_IMAGE: ")).collect();
+    assert!(
+        images.len() >= 2 && images.iter().all(|l| l.contains("@sha256:")),
+        "images d'outils non épinglées : {images:?}"
+    );
+    // Les autres jobs n'obtiennent aucun droit d'écriture : seules les permissions de tête (`contents: read`) s'appliquent.
+    for (path, text) in workflows()? {
+        let writes = text.matches(": write").count();
+        let expected = if path.ends_with("ci.yml") { 2 } else { 0 };
+        assert_eq!(writes, expected, "{} : droits d'écriture hors du job publish", path.display());
+    }
+    Ok(())
+}

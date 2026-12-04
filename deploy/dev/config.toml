@@ -1,0 +1,13 @@
+# Configuration de développement de `app` (non secrète, ARCHITECTURE §10). Lancer : `cargo run -p app -- deploy/dev/config.toml`.
+# Secrets requis : WAQF_CSRF_KEY et WAQF_IP_HASH_KEY (au moins 64 caractères hexadécimaux chacun), ou les fichiers
+# $CREDENTIALS_DIRECTORY/csrf_key et ip_hash_key.
+listen = "127.0.0.1:8080"
+public_origin = "http://localhost:8080"
+# IP du client lue sur la socket : admis seulement pour une origine locale (derrière un proxy, utiliser "proxy").
+client_ip = "peer"
+# Base de dev (`just db-up`), rôle applicatif `app_rw` : jamais le superutilisateur (refusé au démarrage).
+# Authentification locale sans mot de passe ; sinon secret `db_password`.
+database_url = "postgres://app_rw@127.0.0.1:5432/waqf?sslmode=disable"
+log_level = "info"
+# Préfixe des numéros de conversation (1 à 5 lettres majuscules ASCII) : `WS-1234` pour Waqf Support.
+conversation_prefix = "WS"

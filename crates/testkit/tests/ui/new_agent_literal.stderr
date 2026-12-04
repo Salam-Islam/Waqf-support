@@ -1,0 +1,5 @@
+error[E0451]: field `agent` of struct `store::agents::NewAgent` is private
+ --> tests/ui/new_agent_literal.rs:7:16
+  |
+7 |     NewAgent { agent }
+  |                ^^^^^ private field

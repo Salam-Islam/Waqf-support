@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<main>
+<h1>{{ tr.msg("login-title") }}</h1>
+<form id="login" method="post" data-next="{{ next }}" data-error='{{ tr.msg("login-error") }}' data-reminder='{{ tr.msg("login-reminder") }}'>
+<label>{{ tr.msg("login-email") }} <input name="email" type="email" required autocomplete="username"></label>
+<button type="submit">{{ tr.msg("login-button") }}</button>
+</form>
+<p id="login-status" aria-live="polite"></p>
+<p><a id="login-next" href="/" hidden>{{ tr.msg("login-continue") }}</a></p>
+<details>
+<summary>{{ tr.msg("recovery-link") }}</summary>
+<form id="recovery-login" method="post" data-error='{{ tr.msg("recovery-error") }}'>
+<label>{{ tr.msg("recovery-email") }} <input name="email" type="email" required autocomplete="username"></label>
+<label>{{ tr.msg("recovery-code") }} <input name="code" required autocomplete="off" spellcheck="false" dir="ltr"></label>
+<button type="submit">{{ tr.msg("recovery-button") }}</button>
+</form>
+<p id="recovery-status" aria-live="polite"></p>
+</details>
+</main>
+{% endblock %}

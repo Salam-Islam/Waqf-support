@@ -1,0 +1,103 @@
+//! Ports : ce dont le cœur pur a besoin du monde extérieur (ARCHITECTURE.md §3). Le cœur ne lit jamais l'heure
+//! ni le hasard lui-même : on les lui donne.
+
+use crate::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
+use crate::timestamp::Timestamp;
+
+/// Heure courante. Production : horloge système (dans `app`) ; tests : `testkit::FakeClock`.
+pub trait Clock {
+    fn now(&self) -> Timestamp;
+}
+
+/// Aléa **non secret** : simulation, délais aléatoires (jitter), choix d'un élément. Reproductible depuis une graine
+/// (`testkit::SeededRng`). Ne JAMAIS l'utiliser pour un jeton, un identifiant de session ou un code de récupération :
+/// ces secrets exigent un [`SecretRng`].
+pub trait Rng {
+    fn next_u64(&mut self) -> u64;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SecretRngError {
+    #[error("source d'aléa secret indisponible")]
+    Unavailable,
+}
+
+/// Octets **secrets** (jetons, identifiants de session, codes de récupération), tirés du système d'exploitation.
+///
+/// Ce trait est volontairement distinct de [`Rng`] et aucun type constructible depuis une graine ne doit l'implémenter :
+/// un code qui exige un `SecretRng` refuse ainsi, à la compilation, un générateur déterministe.
+/// Seule l'adaptateur de production (P0-T8a, adossé à `getrandom`) l'implémente ; un test du dépôt le vérifie.
+pub trait SecretRng {
+    fn fill_secret(&mut self, buf: &mut [u8]) -> Result<(), SecretRngError>;
+}
+
+/// Source d'emails entrants (ARCHITECTURE §3) : IMAP (`ImapIdleSource`, T1b) ou mémoire (`MemorySource`, tests et
+/// simulation). Contrat commun à toutes les implémentations, vérifié par les mêmes tests :
+/// - `fetch` lit sans rien marquer (`BODY.PEEK[]`) les emails d'UID supérieur à `after.last_uid`, par UID croissant,
+///   dans un [`FetchBatch`] borné. Si l'UIDVALIDITY du dossier n'est plus celle de `after`, la relève repart du début
+///   (l'idempotence de l'ingestion écarte les doublons). Sans `after`, elle part du début.
+/// - Un email annoncé au-delà de `MAX_RAW_EMAIL_BYTES` n'est jamais chargé ; la lecture réelle est **aussi** bornée à
+///   `MAX_RAW_EMAIL_BYTES + 1` octets : un serveur qui ment sur la taille ne fait jamais charger plus (`TooLarge`).
+/// - `mark_seen` pose `\Seen`, et seulement après le COMMIT de l'ingestion ; refusé si l'UIDVALIDITY a changé.
+/// - `wait_for_new` rend la main quand du nouveau peut être arrivé (IDLE, ou délai de scrutation) ; jamais d'attente
+///   sans fin côté appelant.
+pub trait InboundMailSource {
+    fn fetch(
+        &mut self,
+        folder: MailFolder,
+        after: Option<MailCursor>,
+    ) -> impl Future<Output = Result<FetchBatch, SourceError>> + Send;
+    fn mark_seen(
+        &mut self,
+        folder: MailFolder,
+        uid_validity: UidValidity,
+        uid: ImapUid,
+    ) -> impl Future<Output = Result<(), SourceError>> + Send;
+    fn wait_for_new(&mut self, folder: MailFolder) -> impl Future<Output = Result<(), SourceError>> + Send;
+}
+
+/// Empreinte SHA-256 du brut d'un email : son seul nom dans le stockage, et la clé d'idempotence de la réception.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RawSha256([u8; 32]);
+
+impl RawSha256 {
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+    /// 64 chiffres hexadécimaux en minuscules.
+    pub fn to_hex(&self) -> String {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = String::with_capacity(64);
+        for byte in self.0 {
+            for nibble in [byte >> 4, byte & 0x0f] {
+                hex.push(char::from(DIGITS.get(usize::from(nibble)).copied().unwrap_or(b'0')));
+            }
+        }
+        hex
+    }
+}
+
+/// Échecs du stockage des bruts. Ne contient jamais de chemin ni de contenu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BlobError {
+    #[error("stockage des emails indisponible")]
+    Unavailable,
+    /// Le contenu relu n'a plus l'empreinte sous laquelle il est rangé (ou dépasse la limite).
+    #[error("email stocké corrompu")]
+    Corrupted,
+    #[error("email plus gros que la limite")]
+    TooLarge,
+}
+
+/// Stockage du brut des emails, adressé par son contenu (ARCHITECTURE §3) : disque local (`store::blobs`), objet S3
+/// plus tard. Bloquant : l'appelant asynchrone le confie à un fil dédié.
+/// - `put` calcule lui-même l'empreinte (une clé fausse est impossible), écrit de façon atomique et durable, et refuse
+///   plus de `MAX_RAW_EMAIL_BYTES` octets. Écrire deux fois le même contenu est sans effet.
+/// - `get` relit au plus `MAX_RAW_EMAIL_BYTES + 1` octets et revérifie l'empreinte ; `None` si le contenu est absent.
+pub trait BlobStore {
+    fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError>;
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError>;
+}

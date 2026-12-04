@@ -1,0 +1,26 @@
+[package]
+name = "testkit"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+# Mêmes règles que le workspace (une table `[lints]` ne peut pas être étendue), plus une exception : les tests
+# fabriquent des `Principal` (interdit hors authentification par `clippy.toml`) ; `testkit` n'est jamais en production.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+disallowed_methods = "allow"
+
+[dependencies]
+domain = { path = "../domain", version = "0.0.0" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
+store = { path = "../store", version = "0.0.0" }
+trybuild = "1.0.125"

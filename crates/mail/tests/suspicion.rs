@@ -1,0 +1,126 @@
+//! P1-T4b : raisons de suspicion (nom affiché trompeur, décision D6) et détails des DSN (D5).
+//! Emails synthétiques : domaine protégé `example.org`, domaines extérieurs `example.net` et `example.com`.
+
+use std::path::Path;
+
+use domain::auth::AuthservId;
+use domain::limits;
+use domain::parsed::{DsnReport, ParseOutcome, ParsedEmail, SuspicionReason};
+use mail::parse::parse;
+use proptest::prelude::*;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+fn parsed(raw: &str) -> Result<ParsedEmail, Error> {
+    let trusted = AuthservId::parse("mx.example.org")?;
+    match parse(raw.as_bytes(), Some(&trusted), &["example.org".to_owned()]) {
+        ParseOutcome::Parsed(email) => Ok(*email),
+        ParseOutcome::Refused(refusal) => Err(format!("refusé : {refusal:?}").into()),
+    }
+}
+
+fn from(from: &str) -> Result<Vec<SuspicionReason>, Error> {
+    let raw = format!(
+        "Authentication-Results: mx.example.org; dmarc=pass header.from=example.net\r\nFrom: {from}\r\n\
+         To: support@example.org\r\nSubject: Question\r\nMessage-ID: <s1@example.net>\r\n\r\nBonjour.\r\n"
+    );
+    Ok(parsed(&raw)?.suspicion)
+}
+
+/// D6 : un domaine extérieur dont le nom affiché imite un domaine protégé, homoglyphes compris.
+#[test]
+fn ac_p1_t4_display_name_impersonation_suspicious() -> TestResult {
+    let impersonation = vec![SuspicionReason::DisplayNameImpersonation];
+    for name in [
+        "Support Example <x@example.net>",
+        "\"support@example.org\" <x@example.net>",
+        "EXAMP1E Support <x@example.net>",
+        "=?utf-8?B?0LV4YW1wbGU=?= <x@example.net>",
+        "\"E x a m p l e\" <x@example.net>",
+        "=?utf-8?Q?=CE=B5xample?= <x@example.net>",
+    ] {
+        assert_eq!(from(name)?, impersonation, "{name:?}");
+    }
+    let fixture = parsed(&fixture("34-display-name-impersonation.eml")?)?;
+    assert_eq!(fixture.suspicion, impersonation);
+    for name in ["Nadia <nadia@example.net>", "Exam Center <x@example.net>", "x@example.net", "Ex <x@example.net>"] {
+        assert_eq!(from(name)?, Vec::<SuspicionReason>::new(), "{name:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t4_display_name_from_protected_domain_ok() -> TestResult {
+    let raw = "Authentication-Results: mx.example.org; dmarc=pass header.from=example.org\r\n\
+               From: Support Example <support@example.org>\r\nTo: x@example.net\r\nSubject: Note\r\n\r\nBonjour.\r\n";
+    assert!(!parsed(raw)?.is_suspicious());
+    // Sans DMARC pass, la raison est l'authentification, jamais le nom affiché.
+    let forged = raw.replace("dmarc=pass", "dmarc=fail");
+    assert_eq!(parsed(&forged)?.suspicion, vec![SuspicionReason::DmarcNotPass]);
+    Ok(())
+}
+
+fn fixture(name: &str) -> Result<String, Error> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mail").join(name);
+    Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
+}
+
+#[test]
+fn ac_p1_t4_dsn_failed_recipients_extracted() -> TestResult {
+    let report = |failed: &[&str], delayed: &[&str], original: &str| DsnReport {
+        failed: failed.iter().map(|s| (*s).to_owned()).collect(),
+        delayed: delayed.iter().map(|s| (*s).to_owned()).collect(),
+        original_message_id: Some(original.to_owned()),
+    };
+    for (name, expected) in [
+        ("16-dsn-failure.eml", report(&["inconnu@example.net"], &[], "0189dead@reply.example.org")),
+        ("17-dsn-delay.eml", report(&[], &["lent@example.net"], "0189beef@reply.example.org")),
+        ("35-dsn-multiple.eml", report(&["un@example.net"], &["deux@example.net"], "0189f00d@reply.example.org")),
+    ] {
+        assert_eq!(parsed(&fixture(name)?)?.dsn, Some(expected), "{name}");
+    }
+    // Un bounce non standard n'a aucun détail : il ne marquera jamais d'adresse (D5).
+    assert_eq!(parsed(&fixture("32-bounce-nonstandard.eml")?)?.dsn, None);
+    assert_eq!(parsed(&fixture("01-simple-fr.eml")?)?.dsn, None);
+    Ok(())
+}
+
+fn dsn(recipients: usize) -> String {
+    let groups: String = (0..recipients)
+        .map(|i| format!("\r\nFinal-Recipient: rfc822; r{i}@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\n"))
+        .collect();
+    format!(
+        "From: mailer-daemon@mx.example.net\r\nTo: support@example.org\r\nSubject: Echec\r\nMIME-Version: 1.0\r\n\
+         Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n\r\n--b\r\n\
+         Content-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example.net\r\n{groups}--b--\r\n"
+    )
+}
+
+#[test]
+fn ac_p1_t4_dsn_bounded() -> TestResult {
+    let report = parsed(&dsn(limits::PARSED_MAX_RECIPIENTS + 50))?.dsn.ok_or("DSN attendu")?;
+    assert_eq!(report.failed.len(), limits::PARSED_MAX_RECIPIENTS);
+    assert_eq!(report.failed.first().map(String::as_str), Some("r0@example.net"));
+    Ok(())
+}
+
+proptest! {
+    /// Chaque raison au plus une fois, et dans un ordre stable.
+    #[test]
+    fn prop_suspicion_reasons_unique_and_bounded(name in "\\PC{0,40}", dmarc in prop::sample::select(vec!["pass", "fail"]),
+        domain in prop::sample::select(vec!["example.org", "example.net"]), twice in any::<bool>()) {
+        let second = if twice { "From: autre@example.net\r\n" } else { "" };
+        let raw = format!(
+            "Authentication-Results: mx.example.org; dmarc={dmarc} header.from={domain}\r\nFrom: \"{}\" <a@{domain}>\r\n{second}\
+             Subject: Q\r\n\r\nB\r\n", name.replace(['"', '\\'], "")
+        );
+        if let Ok(email) = parsed(&raw) {
+            let mut sorted = email.suspicion.clone();
+            sorted.sort();
+            sorted.dedup();
+            prop_assert_eq!(&sorted, &email.suspicion);
+            prop_assert!(email.suspicion.len() <= 3);
+        }
+    }
+}

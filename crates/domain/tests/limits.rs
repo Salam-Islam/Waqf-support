@@ -1,0 +1,48 @@
+//! P0-T2a : les constantes de `domain::limits` valent ce que disent les docs.
+
+use domain::limits;
+
+#[test]
+fn ac_p0_t2_limits_match_docs() {
+    assert_eq!(limits::KIB, 1024);
+    assert_eq!(limits::MIB, 1_048_576);
+    assert_eq!(limits::MAX_RAW_EMAIL_BYTES, 26_214_400); // 25 Mio, DATA_MODEL.md
+    assert_eq!(limits::MAX_MIME_DEPTH, 20);
+    assert_eq!(limits::MAX_MIME_PARTS, 200);
+    assert_eq!(limits::MAX_HEADERS_BYTES, limits::MIB);
+    assert_eq!(limits::OUTBOX_MAX_ATTEMPTS, 5);
+    assert_eq!(limits::OUTBOX_LAST_ERROR_MAX_CHARS, 1000);
+    assert_eq!(limits::EVENT_PAYLOAD_MAX_BYTES, 16_384); // 16 Kio, DATA_MODEL.md
+    assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
+    assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
+    assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
+    assert_eq!(limits::MESSAGE_BODY_MAX_CHARS, 200_000);
+    assert_eq!(limits::EMAIL_MAX_BYTES, 254);
+    assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);
+    assert_eq!(limits::EMAIL_DOMAIN_MAX_BYTES, 253);
+    assert_eq!(limits::EMAIL_LABEL_MAX_BYTES, 63);
+    assert_eq!(limits::MAX_TAGS_PER_CONVERSATION, 20); // SPEC F-COLLAB-3
+    assert_eq!(limits::MAX_EVENTS_PER_COMMAND, 2); // VERIFICATION §2 (K3)
+    assert_eq!(limits::CONVERSATION_NUMBER_MAX, 9_223_372_036_854_775_807); // bigint
+    assert_eq!(limits::CONVERSATION_PREFIX_MAX_CHARS, 5); // ADR 0014
+    assert_eq!(limits::VERSION_MAX, 9_223_372_036_854_775_807);
+    assert_eq!(limits::TIMESTAMP_MIN_UNIX_MICROS, 0);
+    assert_eq!(limits::TIMESTAMP_MAX_UNIX_MICROS, 253_402_300_799 * 1_000_000 + 999_999);
+    assert_eq!(limits::LOCALE_MAX_BYTES, 35);
+    assert_eq!(limits::LOCALE_SUBTAG_MAX_BYTES, 8);
+    assert_eq!(limits::HTTP_BODY_MAX_BYTES, limits::MIB);
+    assert_eq!(limits::AUDIT_CODE_MAX_SEGMENTS, 4); // contraintes SQL d'audit_log (migration 0003)
+    assert_eq!(limits::AUDIT_CODE_SEGMENT_MAX_BYTES, 32);
+    assert_eq!(limits::AUDIT_DETAILS_MAX_ENTRIES, 16);
+    assert_eq!(limits::AUDIT_DETAILS_MAX_BYTES, 4096);
+    assert_eq!(limits::AUDIT_EXPORT_MAX_ROWS, 100_000);
+    assert_eq!(limits::AUDIT_EXPORT_MAX_BYTES, 32 * 1024 * 1024);
+    assert_eq!(limits::AUDIT_EXPORT_PAGE_ROWS, 1_000);
+    assert_eq!(limits::SECRET_FILE_MAX_BYTES, 4 * limits::KIB);
+    assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
+    assert_eq!(limits::DB_ACQUIRE_TIMEOUT.as_secs(), 2); // /readyz répond vite quand la base ne répond pas
+    assert_eq!(limits::ENROLMENT_VALIDITY.as_secs(), 5 * 60);
+    assert_eq!(limits::ENROLMENT_PENDING_MAX, 64);
+    assert_eq!(limits::AGENT_DISPLAY_NAME_MAX_CHARS, 80);
+    assert_eq!(limits::DB_MAX_CONNECTIONS, 10);
+}

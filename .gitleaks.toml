@@ -1,0 +1,13 @@
+# Détection de secrets (SECURITY §9). Règles par défaut de gitleaks ; une exception se justifie ici, ligne par ligne.
+title = "Waqf Support"
+
+[extend]
+useDefault = true
+
+# Faux positif : un nom de test (`ac_p1_t3_dmarc_fail_…`) cité dans la documentation ressemble à une clé d'API.
+[[allowlists]]
+description = "Noms de tests ac_pX_tY_… dans docs/"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^docs/''']
+regexes = ['''ac_p\d_t\d+[a-z]?_[a-z0-9_*]+''']

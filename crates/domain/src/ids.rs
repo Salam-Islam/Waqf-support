@@ -1,0 +1,128 @@
+//! Identifiants typés : impossible de passer une conversation là où un agent est attendu.
+//!
+//! Une seule écriture en texte : UUID à tirets (8-4-4-4-12), rendu en minuscules. Ce module ne génère aucun
+//! identifiant (la base le fait, `uuidv7()`), il ne fait que valider ceux qu'il reçoit.
+
+use std::fmt;
+
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IdError {
+    #[error("identifiant nul")]
+    Nil,
+    #[error("identifiant mal formé")]
+    Malformed,
+}
+
+// Identifiants stockés en `u128` (même ordre que les octets) : une comparaison = une opération, preuves Kani rapides.
+/// Longueur d'un UUID écrit avec tirets.
+const HYPHENATED_LEN: usize = 36;
+
+fn check(uuid: Uuid) -> Result<Uuid, IdError> {
+    if uuid.is_nil() { Err(IdError::Nil) } else { Ok(uuid) }
+}
+
+fn parse_hyphenated(input: &str) -> Result<Uuid, IdError> {
+    // Seule la forme à tirets fait 36 octets : les formes sans tirets, avec accolades ou `urn:uuid:` sont refusées.
+    if input.len() != HYPHENATED_LEN {
+        return Err(IdError::Malformed);
+    }
+    check(Uuid::try_parse(input).map_err(|_| IdError::Malformed)?)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConversationId(u128);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AgentId(u128);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ContactId(u128);
+
+/// Boîte mail relevée (table `mailboxes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MailboxId(u128);
+
+/// Tag du catalogue (table `tags`) : on ne manipule que son identifiant, jamais son libellé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TagId(u128);
+
+impl ConversationId {
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+impl fmt::Display for ConversationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_uuid().hyphenated())
+    }
+}
+
+impl AgentId {
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+impl fmt::Display for AgentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_uuid().hyphenated())
+    }
+}
+
+impl ContactId {
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+impl fmt::Display for ContactId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_uuid().hyphenated())
+    }
+}
+
+impl TagId {
+    pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        check(uuid).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
+impl MailboxId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+impl fmt::Display for MailboxId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_uuid().hyphenated())
+    }
+}

@@ -1,0 +1,10 @@
+error: cannot construct `Decided` with struct literal syntax due to private fields
+ --> tests/ui/decided_outside_domain.rs:6:5
+  |
+6 |     Decided { conversation, version: None, events }
+  |     ^^^^^^^   ------------  -------------  ------ private field
+  |               |             |
+  |               |             private field
+  |               private field
+  |
+  = note: ...and other private field `actor` that was not provided

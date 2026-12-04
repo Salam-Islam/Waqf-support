@@ -1,0 +1,522 @@
+# DATA_MODEL — schéma PostgreSQL 18
+
+Règles :
+- Les migrations sont gérées par `sqlx migrate`, numérotées, **jamais modifiées après fusion**. Une évolution suit le schéma *expand → migrate → contract* : 3 migrations, aucune interruption de service.
+- Identifiants `uuid` en `uuidv7()` (natif PG 18). Horodatages `timestamptz`. Textes `text`, emails `citext`.
+- Les invariants marqués **[DB]** sont garantis par une contrainte SQL. Ceux marqués **[DOM]** sont garantis par `domain` et testés.
+- Rôles PostgreSQL : `app_rw` (application), `app_ro` (rapports), `audit_writer` (exécute `audit_append` : SELECT et INSERT sur `audit_log`), `audit_owner` (possède le schéma `audit`, personne n'en est membre), `migrator`.
+  Créés par les migrations (0001, et 0003 pour `audit_owner`) s'ils manquent, sans mot de passe (posé hors dépôt) ; `audit_writer` et `audit_owner` ne peuvent pas se connecter.
+  `migrator` possède les tables : lui seul peut les modifier ou les supprimer. `app_rw` n'a que des droits sur les données
+  (ni `CREATE` sur le schéma, ni `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN`) ; il ne supprime que ce qui doit l'être
+  (sessions, invitations, passkeys, codes, équipes, paramètres, `contact_emails` pour l'effacement RGPD), jamais un agent, un contact,
+  une conversation, un message ni un événement ; `conversation_events` est en ajout seul ; dans `conversations`, `id`, `number`
+  (toujours tiré de la séquence), `channel` et `created_at` ne changent jamais ; dans `messages`, seuls `delivery`, `language` et le corps changent.
+  `app_ro` (rapports) : **liste blanche explicite, jamais de donnée personnelle ni d'empreinte de secret** (`agents`, `teams`,
+  `team_members`, `settings`, `conversation_events`, et les colonnes de `conversations` sauf `subject` et `attributes`).
+  Chaque droit est accordé explicitement (aucun droit par défaut) ; la matrice exacte est vérifiée par `ac_p0_t5b_grants_match_matrix`.
+  Sur `agent_invitations`, `app_rw` ne peut modifier que `used_at` (migration 0004, P0-T8a).
+- Migrations dans `crates/store/migrations/`. Base de dev et de test : `deploy/dev/compose.yaml` (`just db-up`, `just db-reset`).
+- Collation : fournisseur intégré `PG_UNICODE_FAST`, encodage UTF-8, pour toutes les bases (ADR 0013). Le tri par défaut suit les points de code ;
+  un tri montré à une personne utilise une collation ICU explicite. Index sur `lower()`, `casefold()` ou `citext` à reconstruire après une montée majeure.
+
+```sql
+-- ===== Extensions =====
+CREATE EXTENSION IF NOT EXISTS citext;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+
+-- ===== Agents et authentification =====
+CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer');
+
+CREATE TABLE agents (
+  id            uuid PRIMARY KEY DEFAULT uuidv7(),
+  email         citext NOT NULL UNIQUE,
+  display_name  text   NOT NULL CHECK (length(display_name) BETWEEN 1 AND 80),
+  role          agent_role NOT NULL,
+  locale        text   NOT NULL DEFAULT 'fr' CHECK (locale IN ('fr','ar','en')),
+  available     boolean NOT NULL DEFAULT true,
+  disabled_at   timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+-- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
+
+CREATE TABLE agent_invitations (
+  token_hash  bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- [DB] SHA-256 du jeton (jamais le jeton en clair)
+  email       citext NOT NULL,
+  role        agent_role NOT NULL,
+  created_by  uuid REFERENCES agents(id),         -- NULL : invitation du premier admin (`app bootstrap-admin`, migration 0005)
+  expires_at  timestamptz NOT NULL,
+  used_at     timestamptz,
+  CHECK (created_by IS NOT NULL OR role = 'admin')
+);
+-- Règle d'acceptation écrite une seule fois : fonction agent_invitation_acceptable(invitation, instant), STABLE, search_path figé,
+-- EXECUTE pour app_rw seul (migration 0006) : ni utilisée ni expirée, et créateur admin actif, ou, sans créateur, aucun agent.
+CREATE UNIQUE INDEX agent_invitations_one_bootstrap_used ON agent_invitations ((created_by IS NULL))
+  WHERE created_by IS NULL AND used_at IS NOT NULL;     -- une seule invitation sans créateur utilisée (migration 0005)
+
+CREATE TABLE agent_passkeys (
+  credential_id bytea PRIMARY KEY,
+  agent_id      uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  passkey_json  jsonb NOT NULL,                   -- sérialisation webauthn-rs
+  label         text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_used_at  timestamptz
+);
+-- Migration 0008 (P0-T8b2a) : app_rw ne modifie que passkey_json (compteur de signatures) et last_used_at.
+
+CREATE TABLE agent_recovery_codes (
+  agent_id   uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  code_hash  bytea NOT NULL CHECK (octet_length(code_hash) = 32),  -- [DB] SHA-256 du code (code aléatoire de 128 bits : pas de hachage lent)
+  used_at    timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),  -- migration 0009 : émission de la série
+  PRIMARY KEY (agent_id, code_hash)
+);
+-- Migration 0009 (P0-T8b3a) : app_rw ne modifie que used_at ; régénérer supprime puis réinsère toute la série.
+
+CREATE TABLE sessions (
+  id_hash      bytea PRIMARY KEY CHECK (octet_length(id_hash) = 32),  -- [DB] SHA-256 de l'identifiant de session
+  agent_id     uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,              -- max 7 jours
+  user_agent   text,                              -- jamais rempli tant qu'aucun écran ne le montre (P0-T8b4a)
+  revoked_at   timestamptz,
+  kind         text NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'recovery')),  -- migration 0009
+  reauth_at    timestamptz CHECK (kind = 'full' OR reauth_at IS NULL),  -- migration 0010 : passkey signée, sur la session neuve qui remplace celle qui a signé (H1) ; 5 min, consommée par l'action sensible
+  reauth_token_hash bytea CHECK (octet_length(reauth_token_hash) = 32),  -- migration 0011 : SHA-256 du jeton à usage unique et de l'action visée ; posé et remis à NULL avec reauth_at
+  CHECK (expires_at <= created_at + interval '7 days'),  -- [DB] migration 0007
+  CHECK (kind = 'full' OR expires_at <= created_at + interval '15 minutes')  -- [DB] migration 0009
+);
+-- Règle d'usage écrite une seule fois : fonction session_usable(session, instant), STABLE, search_path figé, EXECUTE pour
+-- app_rw seul (migration 0007) : ni révoquée, ni expirée, moins de 12 h d'inactivité. app_rw ne met à jour que
+-- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
+-- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
+
+CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
+CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
+                           agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
+                           PRIMARY KEY (team_id, agent_id));
+
+-- ===== Contacts =====
+CREATE TABLE contacts (
+  id            uuid PRIMARY KEY DEFAULT uuidv7(),
+  display_name  text,
+  locale        text,                             -- fr, ar, en, …
+  mosque_ref    text,                             -- identifiant externe, facultatif
+  notes         text,
+  merged_into   uuid REFERENCES contacts(id),
+  unverified_email citext,                        -- contact provisoire du widget (SPEC F-WIDGET-4b) : email pas encore confirmé
+  erased_at     timestamptz,                      -- RGPD : si non nul, plus aucune donnée personnelle
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  CHECK (erased_at IS NULL OR (display_name IS NULL AND notes IS NULL AND mosque_ref IS NULL AND unverified_email IS NULL))  -- [DB]
+);
+-- [DOM] un contact provisoire (unverified_email non nul) n'a aucune ligne dans contact_emails : il ne touche pas la fiche existante du même email.
+
+CREATE TYPE email_status AS ENUM ('unverified','verified','bouncing');
+CREATE TABLE contact_emails (
+  email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
+  contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  status      email_status NOT NULL DEFAULT 'unverified',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== Boîtes mail connectées =====
+CREATE TABLE mailboxes (
+  id            uuid PRIMARY KEY DEFAULT uuidv7(),
+  address       citext NOT NULL UNIQUE,           -- ex. support@…
+  reply_domain  text NOT NULL,                    -- domaine des adresses de réponse signées
+  imap_host     text NOT NULL, imap_port int NOT NULL CHECK (imap_port BETWEEN 1 AND 65535),
+  smtp_host     text NOT NULL, smtp_port int NOT NULL CHECK (smtp_port BETWEEN 1 AND 65535),
+  secret_ref    text NOT NULL CHECK (secret_ref ~ '^mailbox-[a-z0-9_-][a-z0-9_.-]{0,55}$'),  -- [DB] nom du secret, jamais le secret ; toujours « mailbox-… » (jamais csrf_key, db_password…), jamais « .. » (0012, = SecretName)
+  enabled       boolean NOT NULL DEFAULT true,
+  junk_folder   text CHECK (char_length(junk_folder) BETWEEN 1 AND 255 AND junk_folder !~ '[[:cntrl:]]'),  -- dossier des indésirables relevé aussi (découvert par \Junk ou configuré)
+  sent_copy     text NOT NULL DEFAULT 'append' CHECK (sent_copy IN ('server','append')),  -- qui dépose la copie dans « Envoyés »
+  plus_addressing boolean NOT NULL DEFAULT false, -- la boîte accepte support+r.…@ (sinon : threading par en-têtes et sujet)
+  imap_auth     text NOT NULL DEFAULT 'password' CHECK (imap_auth IN ('password','xoauth2')),  -- méthode d'authentification (EMAIL §1)
+  authserv_id   text CHECK (char_length(authserv_id) BETWEEN 1 AND 255 AND authserv_id ~ '^[A-Za-z0-9.-]+$'),  -- serveur de confiance (0014) ; NULL : authentification inconnue
+  last_uid      bigint, uid_validity bigint,       -- reprise IMAP (dossier de réception)
+  junk_last_uid bigint, junk_uid_validity bigint,  -- reprise IMAP (dossier des indésirables)
+  -- [DB] curseur complet ou absent ; UIDVALIDITY de 1 à 2³²−1, dernier UID de 0 à 2³²−1 (RFC 9051)
+  CHECK ((uid_validity IS NULL) = (last_uid IS NULL) AND uid_validity BETWEEN 1 AND 4294967295 AND last_uid BETWEEN 0 AND 4294967295),
+  CHECK ((junk_uid_validity IS NULL) = (junk_last_uid IS NULL) AND junk_uid_validity BETWEEN 1 AND 4294967295 AND junk_last_uid BETWEEN 0 AND 4294967295)
+);
+-- app_rw : INSERT sans id ni curseurs ; UPDATE des réglages et des curseurs, jamais de id ni de address ; aucun DELETE (0012).
+
+-- ===== Registre de réception (P1-T2, 0013) =====
+-- Une ligne par email relevé, avant tout traitement : file durable des étapes suivantes (P1-T3…). Aucune donnée personnelle.
+CREATE TABLE inbound_emails (
+  id            uuid PRIMARY KEY DEFAULT uuidv7(),
+  mailbox_id    uuid NOT NULL REFERENCES mailboxes(id),
+  folder        text NOT NULL CHECK (folder IN ('inbox','junk')),
+  uid_validity  bigint NOT NULL CHECK (uid_validity BETWEEN 1 AND 4294967295),
+  uid           bigint NOT NULL CHECK (uid BETWEEN 1 AND 4294967295),
+  status        text NOT NULL CHECK (status IN ('stored','rejected')),     -- P1-T3 et suivantes ajoutent leurs statuts ; `purged` en P2
+  reject_reason text CHECK (reject_reason IN ('too_large','headers_too_large')),
+  raw_sha256    bytea CHECK (octet_length(raw_sha256) = 32),               -- nom du blob ; absent pour un rejeté (jamais stocké)
+  size_bytes    bigint NOT NULL CHECK (size_bytes >= 0),
+  received_at   timestamptz NOT NULL DEFAULT now(),
+  CHECK ((status = 'rejected') = (reject_reason IS NOT NULL)),
+  CHECK ((status = 'stored') = (raw_sha256 IS NOT NULL)),
+  UNIQUE (raw_sha256),                          -- [DB] INV-6 côté brut
+  UNIQUE (mailbox_id, folder, uid_validity, uid) -- [DB] un même email IMAP, une seule ligne
+);
+-- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
+-- Effacement RGPD et rétention de 90 jours (SECURITY §6) : le blob est supprimé, la ligne gardée (statut `purged`, P2) ; elle empêche
+-- qu'une relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé.
+
+-- ===== Conversations et messages =====
+CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
+CREATE TYPE conv_priority AS ENUM ('low','normal','high','urgent');
+CREATE TYPE conv_channel  AS ENUM ('email','widget','bot');
+
+CREATE SEQUENCE conversation_number_seq START 1000;
+
+CREATE TABLE conversations (
+  id               uuid PRIMARY KEY DEFAULT uuidv7(),
+  number           bigint NOT NULL UNIQUE DEFAULT nextval('conversation_number_seq'), -- <préfixe>-<number>, préfixe de config.toml (ADR 0014)
+  contact_id       uuid NOT NULL REFERENCES contacts(id),
+  mailbox_id       uuid REFERENCES mailboxes(id),
+  channel          conv_channel NOT NULL,
+  subject          text NOT NULL DEFAULT '',
+  status           conv_status NOT NULL,
+  status_since     timestamptz NOT NULL,
+  snoozed_until    timestamptz,
+  status_by_kind   text CHECK (status_by_kind IN ('agent','system')),  -- auteur du statut courant (Resolved, Spam)
+  status_by_agent  uuid REFERENCES agents(id),
+  priority         conv_priority NOT NULL DEFAULT 'normal',
+  assignee_id      uuid REFERENCES agents(id),
+  team_id          uuid REFERENCES teams(id),
+  language         text,
+  product          text,                          -- valeurs du catalogue (kb)
+  topic            text,
+  attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
+  sensitive        boolean NOT NULL DEFAULT false,
+  bot_path         text[] NOT NULL DEFAULT '{}',
+  first_response_due_at timestamptz,
+  resolution_due_at     timestamptz,
+  first_responded_at    timestamptz,
+  previous_conversation_id uuid REFERENCES conversations(id),
+  merged_into      uuid REFERENCES conversations(id),
+  bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
+  version          bigint NOT NULL DEFAULT 0,     -- verrou optimiste
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  CHECK ((status = 'snoozed') = (snoozed_until IS NOT NULL)),                  -- [DB]
+  CHECK ((status IN ('resolved','spam')) = (status_by_kind IS NOT NULL)),      -- [DB] auteur connu si et seulement si Resolved ou Spam
+  CHECK (status_by_agent IS NULL OR status_by_kind = 'agent'),                 -- [DB]
+  CHECK (status_by_kind IS DISTINCT FROM 'agent' OR status_by_agent IS NOT NULL) -- [DB]
+);
+CREATE INDEX ON conversations (status, priority DESC, updated_at);
+CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','snoozed');
+CREATE INDEX ON conversations (contact_id);
+
+CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
+CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled');
+
+CREATE TABLE messages (
+  id                 uuid PRIMARY KEY DEFAULT uuidv7(),
+  conversation_id    uuid NOT NULL REFERENCES conversations(id),
+  kind               message_kind NOT NULL,
+  author_agent_id    uuid REFERENCES agents(id),
+  author_contact_id  uuid REFERENCES contacts(id),
+  body_text          text NOT NULL CHECK (length(body_text) <= 200000),
+  body_new_text      text,                        -- partie nouvelle (citations retirées)
+  body_html_clean    text,                        -- HTML nettoyé par ammonia (jamais le brut)
+  language           text,
+  raw_blob_sha256    bytea,                       -- email brut dans le stockage objet
+  delivery           message_delivery NOT NULL DEFAULT 'none',
+  ai_draft_run_id    uuid,                        -- si une proposition IA a servi de base
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  -- [DB] une note interne n'est jamais « envoyable »
+  CHECK (kind <> 'internal_note' OR delivery = 'none'),
+  CHECK (kind <> 'inbound' OR author_contact_id IS NOT NULL),
+  CHECK (kind NOT IN ('public_reply','internal_note') OR author_agent_id IS NOT NULL),
+  CHECK (author_agent_id IS NULL OR author_contact_id IS NULL),  -- [DB] un seul auteur
+  CHECK (kind <> 'inbound' OR delivery = 'none')                 -- [DB] un message reçu ne s'envoie pas
+);
+CREATE INDEX ON messages (conversation_id, created_at);
+
+CREATE TABLE email_meta (
+  message_id_pk      uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  rfc_message_id     text,                        -- valeur brute (vidée à l'effacement RGPD)
+  message_id_hash    bytea NOT NULL UNIQUE,       -- [DB] idempotence : SHA-256(Message-ID normalisé + From), ou du brut sans Message-ID (F-MAIL-IN-3)
+  raw_sha256         bytea NOT NULL UNIQUE,
+  in_reply_to        text,
+  references_ids     text[] NOT NULL DEFAULT '{}',
+  from_address       citext NOT NULL,
+  to_addresses       citext[] NOT NULL DEFAULT '{}',
+  auth_results       jsonb NOT NULL,              -- SPF/DKIM/DMARC/ARC
+  suspicion          text[] NOT NULL DEFAULT '{}',  -- raisons (P1-T4b) : dmarc_not_pass, ambiguous_from, display_name_impersonation
+  sender_mismatch    boolean NOT NULL DEFAULT false,
+  category           text NOT NULL CHECK (category IN ('human','auto_reply_header','auto_reply_subject','bulk','bounce','read_receipt','spam','loop')),  -- P1-T4
+  from_junk          boolean NOT NULL DEFAULT false  -- relevé dans le dossier des indésirables (affiché à l'agent)
+);
+CREATE INDEX ON email_meta USING gin (references_ids);
+CREATE INDEX ON email_meta (rfc_message_id);
+
+CREATE TYPE scan_status AS ENUM ('pending','clean','infected','rejected','error');
+CREATE TABLE attachments (
+  id              uuid PRIMARY KEY DEFAULT uuidv7(),
+  message_id      uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  blob_sha256     bytea NOT NULL,
+  filename        text NOT NULL,                  -- nettoyé (pas de chemin, longueur bornée)
+  declared_mime   text,
+  sniffed_mime    text NOT NULL,
+  size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
+  -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
+  scan            scan_status NOT NULL DEFAULT 'pending'
+);
+
+CREATE TABLE conversation_events (
+  id               uuid PRIMARY KEY DEFAULT uuidv7(),
+  conversation_id  uuid NOT NULL REFERENCES conversations(id),
+  type             text NOT NULL CHECK (type ~ '^[A-Z][A-Za-z]{2,63}$'),  -- [DB] nom d'événement en PascalCase, jamais une valeur
+  schema_version   int  NOT NULL DEFAULT 1,
+  payload          jsonb NOT NULL CHECK (octet_length(payload::text) <= 16384),  -- limits::EVENT_PAYLOAD_MAX_BYTES ; identifiants et énumérations seulement, AUCUNE donnée personnelle (ARCHITECTURE §6)
+  actor_kind       text NOT NULL CHECK (actor_kind IN ('agent','contact','system','bot')),
+  actor_id         uuid,
+  at               timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON conversation_events (conversation_id, at);
+-- [DB] app_rw n'a que INSERT et SELECT sur cette table (REVOKE UPDATE, DELETE).
+
+-- ===== Tags, macros, brouillons, présence =====
+CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9-]{1,40}$'),
+                   label jsonb NOT NULL, color text NOT NULL, description text, archived_at timestamptz);
+CREATE TABLE conversation_tags (conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
+                                tag_id uuid REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
+
+CREATE TABLE macros (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  title       text NOT NULL,
+  owner_id    uuid REFERENCES agents(id),         -- NULL = partagée
+  bodies      jsonb NOT NULL,                     -- {"fr": "...", "ar": "...", "en": "..."} validé dans domain
+  actions     jsonb NOT NULL DEFAULT '[]',
+  archived_at timestamptz,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE drafts (
+  conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
+  body            text NOT NULL,
+  base_version    bigint NOT NULL,                -- version vue à l'ouverture
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (conversation_id, agent_id)
+);
+
+CREATE TYPE presence_kind AS ENUM ('viewing','composing');
+CREATE TABLE presence (
+  conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
+  kind            presence_kind NOT NULL,
+  expires_at      timestamptz NOT NULL,
+  PRIMARY KEY (conversation_id, agent_id)
+);
+
+-- ===== Demandes sensibles =====
+CREATE TABLE sensitive_checks (
+  conversation_id   uuid PRIMARY KEY REFERENCES conversations(id),
+  checklist         jsonb NOT NULL,               -- items + état + commentaire
+  completed_by      uuid REFERENCES agents(id),
+  second_approver   uuid REFERENCES agents(id),
+  approved_at       timestamptz,
+  CHECK (second_approver IS NULL OR second_approver <> completed_by)  -- [DB] quatre yeux
+);
+
+-- ===== Outbox =====
+CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
+CREATE TABLE outbox (
+  id               uuid PRIMARY KEY DEFAULT uuidv7(),
+  kind             outbox_kind NOT NULL,
+  idempotency_key  text NOT NULL UNIQUE,          -- [DB]
+  payload          jsonb NOT NULL,                -- contient le corps à envoyer : vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
+  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
+  attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
+  next_attempt_at  timestamptz NOT NULL DEFAULT now(),
+  last_error       text CHECK (length(last_error) <= 1000),  -- limits::OUTBOX_LAST_ERROR_MAX_CHARS ; peut contenir une adresse (réponse SMTP) : voir P1-T9b
+  sent_at          timestamptz,
+  cancelled_at     timestamptz,
+  dead_at          timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
+
+-- ===== Base de connaissances =====
+CREATE TABLE kb_collections (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text UNIQUE NOT NULL,
+                             titles jsonb NOT NULL, position int NOT NULL DEFAULT 0);
+
+CREATE TYPE kb_status    AS ENUM ('draft','review','published','archived');
+CREATE TYPE kb_authority AS ENUM ('official','team');
+
+CREATE TABLE articles (
+  id                 uuid PRIMARY KEY DEFAULT uuidv7(),
+  collection_id      uuid NOT NULL REFERENCES kb_collections(id),
+  translation_group  uuid NOT NULL,               -- relie les traductions
+  locale             text NOT NULL,
+  slug               text NOT NULL,
+  current_version_id uuid,                        -- dernière version publiée
+  status             kb_status NOT NULL DEFAULT 'draft',
+  products           text[] NOT NULL DEFAULT '{}',
+  platforms          text[] NOT NULL DEFAULT '{}',
+  app_version_range  text,                        -- ex. ">=6.2,<7"
+  authority          kb_authority NOT NULL DEFAULT 'team',
+  valid_from         timestamptz, valid_until timestamptz,
+  last_reviewed_at   timestamptz,
+  intercom_id        text UNIQUE,                 -- pour les redirections 301
+  UNIQUE (locale, slug),
+  UNIQUE (translation_group, locale)
+);
+
+CREATE TABLE article_versions (
+  id           uuid PRIMARY KEY DEFAULT uuidv7(),
+  article_id   uuid NOT NULL REFERENCES articles(id),
+  title        text NOT NULL,
+  body_md      text NOT NULL,
+  body_html    text NOT NULL,                     -- rendu + nettoyé
+  search_text  text NOT NULL,                     -- normalisé (arabe, accents)
+  tsv          tsvector NOT NULL,
+  author_id    uuid NOT NULL REFERENCES agents(id),
+  reviewed_by  uuid REFERENCES agents(id),
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ON article_versions USING gin (tsv);
+CREATE INDEX ON article_versions USING gin (search_text gin_trgm_ops);
+
+CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);
+
+CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
+CREATE TABLE bulletins (
+  id           uuid PRIMARY KEY DEFAULT uuidv7(),
+  titles       jsonb NOT NULL, messages jsonb NOT NULL, workarounds jsonb NOT NULL DEFAULT '{}',
+  products     text[] NOT NULL, app_versions text, symptoms text[] NOT NULL DEFAULT '{}',
+  severity     int NOT NULL CHECK (severity BETWEEN 1 AND 4),
+  status       bulletin_status NOT NULL,
+  starts_at    timestamptz NOT NULL, ends_at timestamptz,
+  published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
+);
+ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
+
+CREATE TABLE bot_trees (
+  id           uuid PRIMARY KEY DEFAULT uuidv7(),
+  version      int NOT NULL UNIQUE,
+  tree         jsonb NOT NULL,                    -- validé par domain::bot::Tree::parse
+  published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
+);
+
+CREATE TABLE kb_feedback (
+  id uuid PRIMARY KEY DEFAULT uuidv7(), article_id uuid REFERENCES articles(id),
+  helpful boolean NOT NULL, comment text CHECK (length(comment) <= 1000), at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ===== Widget =====
+CREATE TABLE tracking_tokens (
+  token_hash       bytea PRIMARY KEY,             -- SHA-256 du jeton de 128 bits
+  conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  expires_at       timestamptz NOT NULL,
+  first_used_at    timestamptz,                   -- première ouverture du lien = email vérifié (SPEC F-WIDGET-4b)
+  revoked_at       timestamptz
+);
+
+-- ===== IA =====
+CREATE TYPE ai_task AS ENUM ('answer','draft','summary','translate','tags','judge');
+CREATE TYPE ai_verdict AS ENUM ('answered','abstained','blocked','error');
+CREATE TABLE ai_runs (
+  id               uuid PRIMARY KEY DEFAULT uuidv7(),
+  task             ai_task NOT NULL,
+  conversation_id  uuid REFERENCES conversations(id) ON DELETE SET NULL,
+  provider         text NOT NULL, model text NOT NULL,
+  prompt_version   text NOT NULL,                 -- hash du gabarit
+  source_ids       uuid[] NOT NULL DEFAULT '{}',  -- articles/bulletins fournis
+  cited_ids        uuid[] NOT NULL DEFAULT '{}',
+  input_tokens     int NOT NULL, cached_tokens int NOT NULL DEFAULT 0, output_tokens int NOT NULL,
+  cost_microusd    bigint NOT NULL,
+  verdict          ai_verdict NOT NULL,
+  block_reasons    text[] NOT NULL DEFAULT '{}',
+  shadow           boolean NOT NULL DEFAULT false,
+  output_redacted  jsonb,                         -- sortie, sans données personnelles
+  latency_ms       int NOT NULL,
+  at               timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
+                          by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
+                          rating smallint NOT NULL CHECK (rating IN (-1,1)), comment text, at timestamptz NOT NULL DEFAULT now());
+
+-- ===== Paramètres et audit =====
+CREATE TABLE settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_by uuid REFERENCES agents(id),
+                       updated_at timestamptz NOT NULL DEFAULT now());
+
+-- Schéma audit, possédé par audit_owner (NOLOGIN, sans membre) : ni migrator ni l'application ne peuvent modifier, désactiver ou supprimer
+-- le journal. Seul un superutilisateur le peut, d'où verify_chain et l'export signé.
+CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qui fait foi
+  seq        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  at         timestamptz NOT NULL DEFAULT now(),  -- clock_timestamp() lu sous le verrou (suit l'horloge système, qui peut reculer)
+  actor_kind text NOT NULL CHECK (actor_kind IN ('agent','contact','system','bot')),
+  actor_id   uuid,                                -- présent si et seulement si agent ou contact
+  action     text NOT NULL,                       -- code « a.b.c » : minuscules, chiffres, _ et points
+  target     text,                                -- « genre:uuid » seulement
+  ip_hash    bytea,                               -- HMAC à clé de l'IP (pas l'IP en clair), 32 octets
+  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid
+  prev_hash  bytea NOT NULL UNIQUE,               -- 32 octets ; 32 octets nuls pour la première ligne
+  hash       bytea NOT NULL                       -- audit.audit_hash(...) = SHA-256(prev_hash || ligne canonique)
+);
+-- [DB] personne ne peut UPDATE/DELETE/TRUNCATE : déclencheurs ENABLE ALWAYS (actifs même en mode réplication). Export quotidien en Object Lock.
+-- L'application écrit via audit.audit_append(...) : SECURITY DEFINER possédée par audit_writer (SELECT et INSERT sur la table,
+-- verrou de audit.chain_lock), exécutable par le seul app_rw, SET search_path = pg_catalog, pg_temp et lock_timeout = 2s. Le verrou
+-- de ligne de chain_lock (FOR UPDATE, réservé à audit_writer) sérialise la chaîne. L'audit est ainsi dans la même transaction que l'état
+-- (ARCHITECTURE §7). app_rw n'a aucun droit sur la table ; app_ro la lit et appelle audit.verify_chain(), qui renvoie le seq de la
+-- première ligne rompue (NULL si intacte).
+-- Ligne canonique (indépendante des réglages de session), champs séparés par « \n » : « audit-v1 », at en microsecondes Unix,
+-- actor_kind, actor_id, action, target, ip_hash en hexadécimal (vide si absent), details en texte jsonb, en dernier (le texte jsonb
+-- échappe les sauts de ligne : la ligne est sans ambiguïté). seq n'en fait pas partie. Vecteur figé : ac_p0_t6_canonical_hash_vector.
+-- La suppression des dernières lignes ne se voit que par l'export quotidien.
+-- La migration retire aussi TEMPORARY sur la base à PUBLIC (aucun objet dans pg_temp pour détourner une fonction SECURITY DEFINER).
+-- Export (P0-T6c, store::audit), un fichier JSONL :
+--   1. en-tête {"after_seq":N,"anchor":"<hex>","format":"audit-export-v1","kid":"<16 hex>"} ; anchor = hash actuel de la ligne N
+--      (32 octets nuls si N = 0 ; ligne disparue => export refusé, AnchorMissing) ; kid = 8 premiers octets de SHA-256("audit-export-kid\n" || clé) ;
+--   2. une ligne JSON par entrée (seq, at_us, actor_kind, actor_id, action, target, ip_hash, details en texte jsonb, prev_hash et hash en hexadécimal) ;
+--   3. fin {"complete":bool,"end":true,"rows":k} ; complete est faux si une borne a coupé l'export (le suivant reprend au dernier seq) ;
+--   4. {"signature":"hmac-sha256:<hex>"} = HMAC-SHA-256(clé d'export, "audit-export-v1\n" || lignes 1 à 3).
+-- La vérification exige l'ancre attendue (last_hash du dernier export vérifié) : un export, même vide, se raccroche au précédent.
+-- Bornes de domain::limits : codes de 4 segments de 32 octets au plus, 16 détails à clé d'un segment, 100 000 lignes et 32 Mio par export.
+```
+
+## Invariants de domaine (résumé, testés et en partie prouvés)
+
+| ID | Invariant |
+|---|---|
+| INV-1 | Le statut ne change que par `transition()` ; toute transition appliquée appartient à la table d'ARCHITECTURE §5 |
+| INV-2 | Une note interne ne produit jamais d'email sortant |
+| INV-3 | `version` augmente de exactement 1 à chaque commande acceptée et jamais autrement |
+| INV-4 | Au plus une réponse publique est mise en file par couple (conversation, version de base) |
+| INV-5 | Une conversation `sensible` n'est résolue qu'avec checklist complète et deux agents distincts, jamais par l'auto-résolution |
+| INV-6 | Un email avec le même `message_id_hash` ou `raw_sha256` n'est stocké qu'une fois (le brut : `inbound_emails`, P1-T2 ; le `Message-ID` : P1-T3) |
+| INV-7 | Un contact effacé n'a plus aucune donnée personnelle, dans toutes les tables et tous les blobs de la liste d'effacement ci-dessous |
+| INV-8 | Au moins un admin actif existe toujours |
+| INV-9 | Tout jeton (session, invitation, suivi, réponse) n'est stocké que haché |
+| INV-10 | Le bot ne sert qu'un arbre validé (aucun cycle, chaque feuille mène à une issue humaine) |
+| INV-11 | Aucun `conversation_events.payload` ni `audit_log.details` ne contient de donnée personnelle |
+
+## Liste d'effacement RGPD (SPEC F-CONTACT-4)
+
+L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
+qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test (`ac_p2_t8b_erasure_*`).
+
+| Élément | Traitement |
+|---|---|
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli |
+| `contact_emails` | lignes supprimées |
+| `messages` (du contact et réponses qui lui sont adressées) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
+| `conversations` | `subject` vidé, `attributes` réduits aux clés non personnelles |
+| `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
+| `attachments` | lignes supprimées ; blob supprimé si plus aucune référence |
+| `drafts` | lignes des conversations du contact supprimées |
+| `outbox` | `payload` vidé pour les lignes des conversations du contact |
+| `tracking_tokens` | révoqués |
+| `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
+| `kb_feedback` | non concerné (anonyme) |
+| `inbound_emails` | ligne gardée, statut `purged` (P2) : aucune donnée personnelle, et elle empêche de ressusciter l'email à une relecture de la boîte |
+| Blobs `.eml` bruts | supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
+| Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité |
+| `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

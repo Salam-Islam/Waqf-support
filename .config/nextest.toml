@@ -1,0 +1,12 @@
+# Profils nextest. Les tests de l'image Docker (P0-T9a1) exigent Docker et l'image construite : ils sont exclus du profil
+# par défaut (`just test`) et forment le profil `image` (`just image`, job CI `image`). Rien n'est ignoré : chaque test
+# tourne dans exactement un des deux profils.
+[profile.default]
+default-filter = "not binary_id(testkit::image) and not binary_id(mail::imap_dovecot)"
+
+[profile.image]
+default-filter = "binary_id(testkit::image)"
+
+# Contrat d'`InboundMailSource` sur un vrai serveur IMAP (P1-T1b) : exige Dovecot (`just mail-test`, job CI `image`).
+[profile.mail]
+default-filter = "binary_id(mail::imap_dovecot)"

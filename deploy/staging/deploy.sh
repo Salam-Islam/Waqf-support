@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Livraison en staging (P0-T9b3, OPERATIONS §2). Lancé sur le serveur par l'utilisateur deploy, jamais par la CI.
+# Usage : deploy.sh sha256:<64 caractères hexadécimaux>   (un digest, jamais une étiquette)
+# Environnement : WAQF_STATE (dossier où est noté le digest en service), WAQF_DOMAIN, WAQF_SECRETS (compose.yaml),
+# WAQF_HTTPS_PORT (facultatif, 443 par défaut).
+# Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
+# image tirée ; migrations (« expand » seulement, compatibles avec la version en service) ; démarrage ; tests de fumée
+# (/readyz sur le réseau interne, /healthz par Caddy). En cas d'échec : retour automatique au digest précédent, noté seulement après un succès.
+set -euo pipefail
+
+readonly IMAGE=ghcr.io/salam-islam/waqf-support
+readonly IDENTITY=https://github.com/Salam-Islam/Waqf-support/.github/workflows/ci.yml@refs/heads/main
+readonly ISSUER=https://token.actions.githubusercontent.com
+readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
+# Tests de fumée : 30 essais espacés de 2 s.
+readonly SMOKE_ATTEMPTS=30
+
+die() {
+	echo "deploy.sh : $*" >&2
+	exit 1
+}
+
+[[ $# -eq 1 && $1 =~ $DIGEST_PATTERN ]] || die "usage : deploy.sh sha256:<64 caractères hexadécimaux> (jamais une étiquette)"
+readonly DIGEST=$1
+readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé}
+readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
+readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+ref="$IMAGE@$DIGEST"
+cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
+	die "signature absente ou invalide : $ref"
+cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
+	die "attestation SBOM absente ou invalide : $ref"
+
+previous=""
+if [[ -f $STATE/current-digest ]]; then
+	previous=$(<"$STATE/current-digest")
+	[[ $previous =~ $DIGEST_PATTERN ]] || die "digest en service illisible : $STATE/current-digest"
+fi
+
+compose() {
+	docker compose --project-directory "$DIR" --file "$DIR/compose.yaml" "$@"
+}
+
+# `/readyz` (base et rôle) n'est pas public : lu depuis le conteneur Caddy, sur le réseau interne. Puis `/healthz` par
+# le Caddy de cette machine, joint directement (`--resolve`) : on teste le serveur et son TLS, pas ce que répond le DNS.
+smoke() {
+	local attempt
+	for ((attempt = 0; attempt < SMOKE_ATTEMPTS; attempt++)); do
+		if [[ $(compose exec -T caddy wget -q -T 2 -O- http://app:8080/readyz 2>/dev/null) == ready &&
+			$(curl --silent --max-time 2 --resolve "$DOMAIN:${WAQF_HTTPS_PORT:-443}:127.0.0.1" \
+				"https://$DOMAIN/healthz") == ok ]]; then
+			return 0
+		fi
+		sleep 2
+	done
+	return 1
+}
+
+export WAQF_APP_DIGEST=$DIGEST
+compose pull app || die "image non tirée, version en service inchangée"
+compose run --rm migrate || die "migrations en échec, version en service inchangée"
+if compose up --detach --wait app caddy && smoke; then
+	printf '%s\n' "$DIGEST" >"$STATE/current-digest.tmp"
+	mv "$STATE/current-digest.tmp" "$STATE/current-digest"
+	echo "déployé : $DIGEST"
+	exit 0
+fi
+
+[[ -n $previous ]] || die "tests de fumée en échec, et aucune version précédente à rétablir"
+echo "deploy.sh : tests de fumée en échec, retour à $previous" >&2
+export WAQF_APP_DIGEST=$previous
+compose up --detach --wait app caddy && smoke || die "retour arrière en échec : intervention manuelle (OPERATIONS §2)"
+die "déploiement refusé, version précédente rétablie : $previous"

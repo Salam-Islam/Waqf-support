@@ -1,0 +1,65 @@
+# CLAUDE.md — Waqf Support (sadaqa jariya)
+
+Tu développes l'outil de support d'une association, un Waqf à but non lucratif qui aide les musulmans à connaître
+les horaires de prière de leur mosquée. Le support répond aux mosquées et aux fidèles (FR, AR en RTL, EN, et d'autres langues).
+**La justesse prime sur la vitesse.** Le propriétaire du projet n'est pas développeur (il est expert en sécurité) :
+chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
+
+## Lire avant toute tâche
+- `docs/PLAN.md` : la liste des tâches. Tu ne fais **qu'une tâche à la fois** (identifiant `Px-Ty`).
+- `docs/SPEC.md` : ce que le produit doit faire (exigences `F-…` et critères `AC-…`).
+- `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` : comment c'est construit.
+- Selon le sujet : `docs/EMAIL.md`, `docs/AI.md`, `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
+- `docs/TRACEABILITY.md` : quelle tâche et quel test couvrent chaque critère `AC-…`.
+- `docs/adr/` : décisions déjà prises. Ne les contredis pas sans proposer un nouvel ADR.
+- `docs/ARCHITECTE.md` : rôle de l'architecte, règles de décision (qui décide quoi) et méthode de relecture et de fusion des PR. À suivre pour tout découpage, relecture ou fusion.
+
+## Stack (figée par ADR)
+- Rust stable, édition 2024, workspace. axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 + SSE.
+- Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
+- Crates : `domain` (pur, sans I/O) · `mail` · `kb` · `ai` · `store` · `web` · `jobs` · `app` (binaire) · `sim` (simulation) · `testkit`.
+
+## Commandes (via `just`)
+- `just check` : fmt + clippy `-D warnings` + nextest + `sqlx prepare --check` + cargo-deny. **Doit être vert avant de déclarer fini.**
+- `just test-crate <nom>` : tests d'une seule crate (à préférer pendant le travail, c'est plus rapide).
+- `just db-up` / `just db-reset` : PostgreSQL de dev (Docker).
+- `just mail-up` : serveur IMAP de test (Dovecot) ; `just mail-test` : contrat IMAP rejoué dessus.
+- `just kani` : preuves formelles (lent, plutôt en CI) · `just sim SEED=n` : rejouer une simulation.
+- `just e2e` : Playwright · `just eval` : jeu doré IA (consomme de l'API, à lancer seulement si demandé).
+
+## Méthode obligatoire
+1. Lis la tâche dans `docs/PLAN.md`. Résume-la en moins de 10 lignes, liste les tests d'acceptation que tu vas écrire,
+   puis **attends « OK »** si la tâche touche : sécurité, schéma de base, dépendances, CI, ou un fichier de `docs/`.
+2. Écris d'abord les tests `ac_<phase>_<tache>_<cas>` (ex. `ac_p0_t5c_stale_version_rejected`, seul format admis) et les propriétés ou preuves demandées. Lance-les et montre qu'ils échouent. Mets à jour `docs/TRACEABILITY.md`.
+3. Implémente le minimum pour les faire passer. Pas de fonctionnalité non demandée.
+4. `just check` vert. Mets à jour `docs/` si le comportement a changé.
+5. Commit conventionnel (`feat(mail): …`). Résumé final : ce qui a changé, comment le vérifier, les risques, en langage simple.
+
+## Règles de conception (non négociables)
+- **Functional core, imperative shell** : `domain::decide(&State, Command, Now) -> Result<Decided, DomainError>` est pur.
+  Aucune I/O, aucune horloge, aucun aléa dans `domain`. L'horloge (`Clock`) et l'aléa (`Rng`) sont injectés.
+- **Parse, don't validate** : toute entrée externe est convertie en type de domaine à la frontière (newtypes avec constructeur validant).
+- **États illégaux non représentables** : enums plutôt que booléens et `Option` combinés. Le statut ne change **que** via la machine à états.
+- **Capacités typées** : une action sensible exige un jeton de capacité (`CanReply`, `CanSendEmail`…) que seule la couche d'autorisation peut créer.
+- État + événement + outbox **dans la même transaction**. Tout effet externe passe par l'outbox avec une clé d'idempotence.
+- Limites explicites partout (constantes dans `domain::limits`). Pas de boucle ni de file sans borne.
+- Erreurs : `thiserror` dans les bibliothèques, `anyhow` seulement dans `app`. **Pas d'`unwrap`/`expect`/`panic!` ni d'indexation `v[i]` hors tests** (imposé par `[workspace.lints]` dans `Cargo.toml` ; les exceptions de lints se décident là, une fois, jamais par `#[allow]` local).
+  `debug_assert!` est **autorisé** pour vérifier un invariant en build de debug. En production, la violation d'un invariant ne fait **jamais** paniquer : elle renvoie une erreur typée et journalise une alerte (sans donnée personnelle).
+- Limites : une constante par limite dans `domain::limits`, tailles en Kio/Mio. Délais : durées écoulées en UTC.
+- « Rust ennuyeux » : pas de lifetimes explicites dans `domain`, pas de génériques ou traits sophistiqués, pas de macros maison. `clone()` accepté.
+
+## Interdits
+- `unsafe`, `#[allow(...)]` pour faire taire un lint, `#[ignore]` sur un test, baisser un seuil de test, de couverture ou de mutation.
+- Ajouter ou mettre à jour une dépendance sans accord explicite. Les crates de `docs/adr/0012-dependances-p0.md` (une fois l'ADR accepté) sont pré-approuvées à la version indiquée. Toute autre proposition donne : nom exact sur crates.io,
+  auteur, nombre de téléchargements, licence, date de la version (**au moins 7 jours** d'ancienneté), et pourquoi la bibliothèque standard ne suffit pas.
+- Interpoler du SQL. Afficher du HTML d'email sans `ammonia` + iframe sandbox. Écrire dans les logs du contenu de message, un email, un IP en clair ou un secret.
+- Donner à un LLM un outil qui agit (envoyer, modifier, supprimer). Envoyer des tickets bruts dans le contexte d'un LLM. Laisser le bot donner un horaire de prière ou un avis religieux.
+- Modifier `.github/workflows/`, `deny.toml`, `docs/SECURITY.md`, `docs/adr/` ou `.claude/` sans demande explicite. Une tâche du PLAN qui cite un de ces fichiers vaut demande explicite **pour le créer ou le modifier comme elle le décrit**, pas au-delà.
+- Lire ou écrire des fichiers `.env*`, des clés ou des secrets. Utiliser des données réelles d'utilisateurs dans les tests (fixtures anonymisées uniquement).
+
+## Définition de « terminé »
+Tests d'acceptation présents et verts · `just check` vert · aucun `TODO` ni `FIXME` ajouté · docs à jour ·
+au plus 400 lignes de code de production (tout ce qui n'est pas test, fixture ou doc) et au plus 900 lignes au total, tests et docs compris, hors `Cargo.lock` (sinon découper la tâche ; les deux chiffres figurent dans la description de la PR) · explication non technique fournie · aucun interdit enfreint.
+
+## En cas de doute
+Pose une question courte plutôt que de deviner. Si une exigence te paraît fausse ou dangereuse, dis-le et propose mieux.
