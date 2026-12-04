@@ -212,3 +212,10 @@ pub const REPLY_MAX_CHARS: usize = 20_000;
 pub const REPLY_FORM_MAX_BYTES: usize = REPLY_MAX_CHARS * 4 * 3 + 4 * KIB;
 /// Formulaire `application/x-www-form-urlencoded` : champs lus au plus.
 pub const FORM_MAX_FIELDS: usize = 8;
+
+/// Réponse sortante (P1-T9b, EMAIL §4.1) : citation du dernier message du client, en caractères.
+pub const REPLY_QUOTE_MAX_CHARS: usize = 2_000;
+/// `References` d'une réponse : au plus ce nombre d'identifiants, le premier et les derniers.
+pub const REPLY_REFERENCES_MAX: usize = 20;
+/// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
+pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;

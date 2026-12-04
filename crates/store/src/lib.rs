@@ -10,6 +10,7 @@ pub mod ingest;
 pub mod invitations;
 pub mod mailboxes;
 pub mod passkeys;
+pub mod recipient;
 pub mod recovery;
 pub mod reply;
 pub mod sessions;

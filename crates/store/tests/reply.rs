@@ -1,8 +1,10 @@
 //! P1-T9a : réponse publique mise en file, en une transaction (état, événement, message, outbox), au nom de l'agent de
 //! la capacité, en `app_rw`. Données inventées, domaines `example.*`.
 
+use domain::authz::ReadScope;
 use domain::authz::can_reply;
 use domain::decide::{Command, Decided, State, decide};
+use domain::inbox::InboxView;
 use domain::reply::ReplyBody;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
@@ -11,6 +13,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::{QueuedReply, new_message_id, queue_public_reply};
+use store::{inbox, recipient};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -202,5 +205,51 @@ async fn ac_p1_t9a_idempotency_key_format_enforced(pool: PgPool) -> TestResult {
             result.as_ref().err().and_then(|e| e.as_database_error()).and_then(|e| e.code()).map(|c| c.into_owned());
         assert_eq!(state, if accepted { None } else { Some("23514".to_owned()) }, "{key} {code:?}");
     }
+    Ok(())
+}
+
+/// Demande de l'architecte (#16) : l'agent voit l'adresse à laquelle la réponse partira. La liste, la page et l'envoi
+/// retiennent la même : la première adresse du contact qui ne rebondit pas.
+#[sqlx::test]
+async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send(pool: PgPool) -> TestResult {
+    let emails = [
+        ("a-ancienne@example.net", "bouncing"),
+        ("b-bonne@example.net", "verified"),
+        ("c-autre@example.net", "unverified"),
+    ];
+    let id = fixture(&pool, &emails, true).await?;
+    let mut conn = pool.acquire().await?;
+    let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
+    assert_eq!((sent.email.as_str(), sent.verified), ("b-bonne@example.net", true));
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let page = inbox::conversation(&mut conn, number, ReadScope::All).await?.ok_or("absente")?;
+    assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
+    assert!(page.head.contact_email_verified);
+    let list = inbox::list(&mut conn, InboxView::Open, ReadScope::All, AgentId::parse(AGENT)?, None).await?;
+    assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some("b-bonne@example.net"));
+    // Si la bonne adresse se met à rebondir, tout suit la suivante.
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing' WHERE email = 'b-bonne@example.net'")
+        .execute(&pool)
+        .await?;
+    let sent = recipient::primary(&mut conn, &id.to_string()).await?.ok_or("sans destinataire")?;
+    assert_eq!((sent.email.as_str(), sent.verified), ("c-autre@example.net", false));
+    let page = inbox::conversation(&mut conn, number, ReadScope::All).await?.ok_or("absente")?;
+    assert_eq!(
+        (page.head.contact_email.as_deref(), page.head.contact_email_verified),
+        (Some("c-autre@example.net"), false)
+    );
+    Ok(())
+}
+
+/// Une adresse que l'envoi refuserait (hors `EmailAddress`, EMAIL §2bis) est refusée dès la mise en file : l'agent
+/// ne voit pas « en file » pour un message qui ne partira jamais.
+#[sqlx::test]
+async fn ac_p1_t9b_unparseable_recipient_refused_at_queue(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("\"nadia\"@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    assert!(matches!(queue(&app, &decided, "Salam").await, Err(RepoError::NoRecipient)));
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     Ok(())
 }

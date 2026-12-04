@@ -17,7 +17,8 @@ ignore = [
 ]
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0"]
+# 0BSD : quoted_printable 0.5.2, tirée par lettre (accord de Bello, 4 décembre 2026).
+allow = ["0BSD", "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0"]
 confidence-threshold = 0.9
 
 # Les crates du workspace n'ont pas encore de licence (ADR 0010 en attente de validation par l'association).
