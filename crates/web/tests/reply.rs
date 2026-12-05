@@ -493,3 +493,33 @@ async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
     assert_eq!(cancelled, 0);
     Ok(())
 }
+
+/// Le bouton « Annuler l'envoi » n'est offert que dans la fenêtre de 10 s : il porte le temps restant (le script de la
+/// page le retire à l'échéance), et il n'est plus rendu une fois la fenêtre passée ni la ligne réservée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let url = format!("/c/WS-{n}");
+    let remaining = limits::REPLY_CANCEL_WINDOW_SECS * 1_000;
+    assert!(get(&app, &url, &agent).await?.1.contains(&format!(r#"data-hide-after-ms="{remaining}""#)));
+    async fn set(pool: &PgPool, not_before: i64, attempts: i32) -> R<()> {
+        sqlx::query(
+            "UPDATE outbox SET attempts = $2, not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'",
+        )
+        .bind(not_before)
+        .bind(attempts)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+    set(&pool, NOW + 3_000_000, 0).await?;
+    assert!(get(&app, &url, &agent).await?.1.contains(r#"data-hide-after-ms="3000""#));
+    set(&pool, NOW, 0).await?; // fenêtre échue : plus de bouton
+    assert!(!get(&app, &url, &agent).await?.1.contains("/cancel"));
+    set(&pool, NOW + 3_000_000, 1).await?; // ligne réservée : plus de bouton
+    assert!(!get(&app, &url, &agent).await?.1.contains("/cancel"));
+    Ok(())
+}

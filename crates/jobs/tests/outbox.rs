@@ -360,3 +360,33 @@ async fn ac_p1_t9c_send_after_spam_records_fact_without_status_change(pool: PgPo
     assert_eq!((status.as_str(), events), ("spam", vec!["PublicReplySent".to_owned()]));
     Ok(())
 }
+
+/// Panne réseau, puis résultat inconnu : la conversation reste « ouverte » (rien n'est parti à coup sûr). Le renvoi humain
+/// (nouvelle ligne d'outbox, même `Message-ID`, message de nouveau en file) qui réussit fait seul passer « en attente ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_unknown_then_human_resend_sets_pending(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let before = conversation(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network), Err(SendFailure::Unknown)]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Failed);
+    assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
+    assert_eq!(conversation(&pool).await?, before);
+    // Ce que fait `store::reply::resend_unknown` : une nouvelle ligne avec la même charge utile, le message en file.
+    let later = T0 + 3_600_000_000;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
+         SELECT kind, idempotency_key || ':1', payload, 'epoch'::timestamptz + $1 * interval '1 microsecond',
+                'epoch'::timestamptz + $1 * interval '1 microsecond' FROM outbox",
+    )
+    .bind(later)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    assert_eq!(run(&app, &fake, later).await?, Outcome::Sent);
+    let (status, version, events) = conversation(&pool).await?;
+    assert_eq!((status.as_str(), version), ("pending", before.1 + 1));
+    assert_eq!(events, vec!["PublicReplySent".to_owned(), "StatusChanged".to_owned()]);
+    Ok(())
+}
