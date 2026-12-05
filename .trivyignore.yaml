@@ -1,0 +1,13 @@
+# Exceptions Trivy de l'image publiée (job `publish`), à durée limitée. Accord de Bello le 5 déc. 2026.
+# Ces deux failles viennent de libssl3t64 3.5.9 de l'image de base distroless (cc-debian13) : déni de service dans le code QUIC
+# d'OpenSSL, que cette application n'utilise pas (aucun serveur ni client QUIC, TLS par rustls ; HTTP/3 désactivé dans Caddy).
+# Le correctif (3.5.10) n'est pas encore dans l'image amont. À RETIRER dès que `publish` passe sans elles : mettre à jour le
+# digest de l'image de base dans le Dockerfile, puis supprimer ce fichier et sa ligne dans ci.yml. Trivy ignore l'exception
+# toute seule après `expired_at` : la publication redevient alors bloquante, il n'y a rien à penser à retirer pour la sécurité.
+vulnerabilities:
+  - id: CVE-2026-107494
+    statement: "OpenSSL, déni de service par une trame QUIC non bornée : QUIC n'est pas utilisé. Exception jusqu'au 12 déc. 2026."
+    expired_at: 2026-12-12
+  - id: CVE-2026-124709
+    statement: "OpenSSL, fuite de mémoire dans QUIC : QUIC n'est pas utilisé. Exception jusqu'au 12 déc. 2026."
+    expired_at: 2026-12-12
