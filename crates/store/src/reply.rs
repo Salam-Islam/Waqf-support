@@ -90,6 +90,17 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .bind(reply.now.as_unix_micros())
     .execute(&mut *tx)
     .await?;
+    // Délai d'annulation (F-MAIL-OUT-4) : la ligne ne part pas avant sa fin.
+    sqlx::query(
+        "UPDATE outbox SET not_before = 'epoch'::timestamptz + $2 * interval '1 microsecond' + $3 * interval '1 second',
+                           next_attempt_at = 'epoch'::timestamptz + $2 * interval '1 microsecond' + $3 * interval '1 second'
+         WHERE idempotency_key = $1",
+    )
+    .bind(&item.idempotency_key)
+    .bind(reply.now.as_unix_micros())
+    .bind(i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS).map_err(|_| RepoError::Corrupt)?)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(committed)
 }
@@ -149,6 +160,50 @@ pub async fn resend_unknown(
     let entry = AuditEntry {
         actor: AuditActor::Agent(cap.agent()),
         action: AuditCode::from_static("reply.resent").map_err(|_| RepoError::Corrupt)?,
+        target: Some(target),
+        ip_hash: None,
+        details: AuditDetails::default(),
+    };
+    crate::audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Annulation d'une réponse mise en file (P1-T9c3, F-MAIL-OUT-4) : seulement avant la fin du délai de 10 s et avant
+/// qu'un travailleur ait réservé la ligne (`attempts = 0`). Le verrou de ligne de PostgreSQL tranche la course : si le
+/// travailleur réserve en premier, cette mise à jour ne trouve plus la ligne ; sinon il l'ignore (`SKIP LOCKED`).
+/// L'audit est dans la même transaction, sans contenu.
+pub async fn cancel_queued(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: &ConversationId,
+    message: &MessageId,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
+    let mut tx = pool.begin().await?;
+    let done: Option<String> = sqlx::query_scalar(
+        "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'
+         FROM messages m
+         WHERE o.kind = 'send_email' AND o.payload->>'message_id' = $1 AND m.id = $1::uuid AND m.conversation_id = $2::uuid
+           AND m.kind = 'public_reply' AND m.delivery = 'queued'
+           AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.attempts = 0
+           AND o.not_before > 'epoch'::timestamptz + $3 * interval '1 microsecond'
+         RETURNING o.id::text",
+    )
+    .bind(message.to_string())
+    .bind(conversation.to_string())
+    .bind(now.as_unix_micros())
+    .fetch_optional(&mut *tx)
+    .await?;
+    done.ok_or(RepoError::NotCancellable)?;
+    sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE id = $1::uuid")
+        .bind(message.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(cap.agent()),
+        action: AuditCode::from_static("reply.cancelled").map_err(|_| RepoError::Corrupt)?,
         target: Some(target),
         ip_hash: None,
         details: AuditDetails::default(),

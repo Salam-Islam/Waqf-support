@@ -362,13 +362,15 @@ perdue après sa dernière tentative = `unknown_result`). Migration 0017 : code 
 l'envoi ». Langue par défaut des réponses : `fr` tant que la conversation n'a pas de langue. **T9b3a** (branchement sûr) : `finish_sent` vérifie que la ligne n'est ni
 terminée ni annulée ; `jobs::outbox::smtp_opener` n'ouvre que les secrets `mailbox-…` ; boucle du worker dans `app`, éteinte par défaut
 (`send_replies = false`, exige `reply_key`). Plan de la suite : `p1/plan-p1-t9c.md` (résultat inconnu jamais relancé automatiquement, décision de
-l'architecte du 4 déc. ; test TLS sur Dovecot ; passage en « en attente » ; annulation 10 s). **T9c1** (résultat inconnu) : `mail::smtp` pilote la
+l'architecte du 4 déc. ; passage en « en attente » ; annulation 10 s ; le test TLS se fait sur un SMTP scripté, Dovecot ne parle pas SMTP, et une étape « test d'envoi réel » est prévue à l'activation en staging). **T9c1** (résultat inconnu) : `mail::smtp` pilote la
 connexion de lettre étape par étape ; `SendFailure::Unknown` = coupure ou délai après le début du contenu seulement (lettre ne dit pas l'étape : la session suit
 elle-même si `DATA` est parti) ; session bornée à 120 s ; jamais relancé, message en échec `unknown_result`, page « résultat inconnu : vérifiez Envoyés » ;
 les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (renvoi humain) : `POST /c/WS-n/resend` (CSRF, `can_reply` sinon 403), bouton affiché seulement sous un message `unknown_result` ;
 `store::reply::resend_unknown` (verrou de la conversation, nouvelle ligne d'outbox `send_email:<message>:<k>` avec la même charge utile donc le même
 `Message-ID`, message de nouveau en file, audit `reply.resent` sans contenu, dans la même transaction) ; au plus 3 renvois par message
-(`REPLY_RESEND_MAX`). T9b3 : copie dans « Envoyés » (`sent_copy`).
+(`REPLY_RESEND_MAX`). **T9c3** (annulation) : `not_before` = mise en file + 10 s (`REPLY_CANCEL_WINDOW_SECS`) ; `POST /c/WS-n/cancel` (CSRF, `can_reply` sinon 403) ;
+`store::reply::cancel_queued` refuse si la ligne est déjà réservée (`attempts = 0`) ou si le délai est passé ; message « annulé », audit `reply.cancelled`.
+T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

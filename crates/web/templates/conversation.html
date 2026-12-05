@@ -33,6 +33,13 @@
 <p id="resend-status-{{ m.id }}" role="status"></p>
 </form>
 {%- endif %}
+{%- if m.cancel %}
+<form hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<input type="hidden" name="message" value="{{ m.id }}">
+<button>{{ tr.msg("cancel-send") }}</button>
+<p id="cancel-status-{{ m.id }}" role="status"></p>
+</form>
+{%- endif %}
 </article>
 {%- endfor %}
 {%- if let Some(version) = reply_version %}

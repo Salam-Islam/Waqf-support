@@ -1,5 +1,7 @@
-//! Renvoi humain d'une réponse au résultat d'envoi inconnu (P1-T9c2, EMAIL §4.4) : l'agent a vérifié le dossier
-//! « Envoyés » et décide de renvoyer. Même `Message-ID`, action auditée, réservée à ce seul cas ; un `viewer` reçoit 403.
+//! Actions d'un agent sur une réponse déjà mise en file, par un formulaire à un seul champ `message` ; un `viewer` reçoit 403.
+//! - Renvoi (P1-T9c2, EMAIL §4.4) : l'agent a vérifié « Envoyés » après un résultat inconnu et renvoie. Même `Message-ID`,
+//!   action auditée, réservée à ce seul cas.
+//! - Annulation (P1-T9c3, F-MAIL-OUT-4) : pendant le délai de 10 s, avant qu'un travailleur ait réservé la ligne.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -9,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::{can_reply, read_scope};
 use domain::{ConversationNumber, MessageId, limits};
 use store::conversation::RepoError;
-use store::reply::{find, resend_unknown};
+use store::reply::{cancel_queued, find, resend_unknown};
 
 use crate::session::signed_in;
 use crate::{AppState, no_store};
@@ -27,7 +29,22 @@ fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> 
     no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
 }
 
-pub(crate) async fn post(
+#[derive(Clone, Copy)]
+enum Action {
+    Resend,
+    Cancel,
+}
+
+pub(crate) async fn resend(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
+    run(Action::Resend, state, headers, number, form).await
+}
+
+pub(crate) async fn cancel(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
+    run(Action::Cancel, state, headers, number, form).await
+}
+
+async fn run(
+    action: Action,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(number): Path<String>,
@@ -39,7 +56,7 @@ pub(crate) async fn post(
         Ok(Some((_, principal))) => principal,
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
         Err(error) => {
-            tracing::error!(%error, "renvoi : session illisible");
+            tracing::error!(%error, "action sur une réponse : session illisible");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
@@ -51,7 +68,11 @@ pub(crate) async fn post(
         let Some(conversation) = find(&state.pool, number, read_scope(&principal)).await? else {
             return Err(RepoError::NotFound);
         };
-        resend_unknown(&state.pool, &cap, &conversation, &message, state.clock.now()).await
+        let now = state.clock.now();
+        match action {
+            Action::Resend => resend_unknown(&state.pool, &cap, &conversation, &message, now).await,
+            Action::Cancel => cancel_queued(&state.pool, &cap, &conversation, &message, now).await,
+        }
     };
     match resent.await {
         Ok(()) => match HeaderValue::from_str(&format!("/c/{}", number.to_text(prefix))) {
@@ -60,9 +81,10 @@ pub(crate) async fn post(
         },
         Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(RepoError::NotResendable) => status(&state, &headers, StatusCode::CONFLICT, "resend-refused"),
+        Err(RepoError::NotCancellable) => status(&state, &headers, StatusCode::CONFLICT, "cancel-refused"),
         Err(RepoError::NoRecipient) => status(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, "reply-no-recipient"),
         Err(error) => {
-            tracing::error!(%error, "renvoi non mis en file");
+            tracing::error!(%error, "action sur une réponse refusée par la base");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }

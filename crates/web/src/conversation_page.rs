@@ -20,6 +20,8 @@ struct Message {
     id: String,
     /// Bouton « renvoyer » : seulement pour un envoi au résultat inconnu, et pour qui peut répondre (P1-T9c2).
     resend: bool,
+    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre (P1-T9c3).
+    cancel: bool,
     at: String,
     inbound: bool,
     author: String,
@@ -45,6 +47,7 @@ impl Message {
         Self {
             id: row.id,
             resend: false,
+            cancel: false,
             at: row.at,
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
@@ -57,6 +60,7 @@ impl Message {
                 "sent" => Some("reply-sent"),
                 "failed" => Some("reply-failed"),
                 "unknown" => Some("reply-unknown"),
+                "cancelled" => Some("reply-cancelled"),
                 _ => None,
             },
             warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
@@ -128,6 +132,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         .map(|row| {
             let mut message = Message::of(row);
             message.resend = can && message.delivery == Some("reply-unknown");
+            message.cancel = can && message.delivery == Some("reply-queued");
             message
         })
         .collect();

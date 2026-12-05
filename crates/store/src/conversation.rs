@@ -36,6 +36,9 @@ pub enum RepoError {
     /// Renvoi (P1-T9c2) : le message n'est pas (ou plus) un envoi au résultat inconnu de cette conversation, ou la limite de renvois est atteinte.
     #[error("message non renvoyable")]
     NotResendable,
+    /// Annulation (P1-T9c3) : trop tard (délai de 10 s passé, ou envoi déjà réservé) ou plus en file.
+    #[error("réponse non annulable")]
+    NotCancellable,
     /// Réponse publique (P1-T9a) : le contact n'a aucun email utilisable (expéditeur illisible, usurpé, ou qui rebondit).
     #[error("contact sans email utilisable")]
     NoRecipient,
