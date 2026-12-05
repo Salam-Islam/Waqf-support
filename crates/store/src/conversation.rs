@@ -5,7 +5,7 @@
 use domain::audit::{AuditActor, AuditEntry};
 use domain::conversation::{Actor, ConversationStatus, DomainError, Priority, Sensitivity};
 use domain::decide::{Conversation, Decided, Event, State, apply};
-use domain::{AgentId, ConversationId, Timestamp, Version};
+use domain::{AgentId, ConversationId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -18,7 +18,7 @@ pub enum RepoError {
     /// Quelqu'un a modifié la conversation depuis sa lecture : recharger et redemander.
     #[error("version périmée")]
     StaleVersion,
-    /// Ouverture (P1, ingestion) et tags (P1-T11) ne passent pas encore par ce dépôt.
+    /// Ouverture (P1, ingestion) et réponses (`reply`, `send`) ne passent pas par `PgRepo::commit`.
     #[error("commande pas encore persistée")]
     Unsupported,
     /// `apply` refuse les événements décidés : impossible si la version concorde, signalé plutôt que paniquer.
@@ -42,6 +42,9 @@ pub enum RepoError {
     /// Réponse publique (P1-T9a) : le contact n'a aucun email utilisable (expéditeur illisible, usurpé, ou qui rebondit).
     #[error("contact sans email utilisable")]
     NoRecipient,
+    /// Tag (P1-T11b) inconnu ou archivé : il ne s'ajoute plus (il reste affiché là où il est déjà).
+    #[error("tag inconnu ou archivé")]
+    TagUnavailable,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
     Database { sqlstate: Option<String> },
@@ -124,6 +127,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
             ("ConversationOpened", json!({ "conversation_id": id.to_string(), "sensitive": sensitive }))
         }
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
+        Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
@@ -176,6 +180,7 @@ fn timestamp(micros: Option<i64>) -> Result<Timestamp, RepoError> {
 
 /// Lit une conversation ; `None` si elle n'existe pas.
 pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Conversation>, RepoError> {
+    let id_text = id;
     let Some(row) = sqlx::query(
         "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
                 (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
@@ -183,7 +188,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
          FROM conversations WHERE id = $1::uuid",
     )
     .bind(id)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?
     else {
         return Ok(None);
@@ -213,7 +218,16 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     let version = u64::try_from(row.try_get::<i64, _>("version")?).ok().and_then(|v| Version::new(v).ok());
     let version = version.ok_or(RepoError::Corrupt)?;
     let priority = Priority::parse(&row.try_get::<String, _>("priority")?).ok_or(RepoError::Corrupt)?;
-    Ok(Some(Conversation::restore(id, status, sensitivity, agent("assignee")?, priority, version)))
+    let tags: Vec<String> = sqlx::query_scalar(
+        "SELECT tag_id::text FROM conversation_tags WHERE conversation_id = $1::uuid ORDER BY tag_id LIMIT $2",
+    )
+    .bind(id_text)
+    .bind(i64::try_from(limits::MAX_TAGS_PER_CONVERSATION + 1).map_err(|_| RepoError::Corrupt)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let tags = tags.iter().map(|t| TagId::parse(t).map_err(|_| RepoError::Corrupt)).collect::<Result<Vec<_>, _>>()?;
+    let conversation = Conversation::restore(id, status, sensitivity, agent("assignee")?, priority, &tags, version);
+    Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?))
 }
 
 /// Dépôt des conversations. Le pool agit en `app_rw`.
@@ -235,10 +249,11 @@ impl PgRepo {
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
         let decided = change.decided;
-        // Les tags arrivent avec leur table (P1-T11) ; une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
-        let tagged = decided.events().iter().any(|e| {
-            matches!(e, Event::Tagged { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. })
-        });
+        // Une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
+        let tagged = decided
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. }));
         let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
             return Err(RepoError::Unsupported);
         };
@@ -305,6 +320,7 @@ pub(crate) async fn write_change(
         .execute(&mut *tx)
         .await?;
     }
+    write_tags(tx, &id, decided.events()).await?;
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
     for item in change.outbox {
         sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
@@ -344,6 +360,38 @@ pub(crate) async fn insert_events(
         .bind(now.as_unix_micros())
         .execute(&mut *tx)
         .await?;
+    }
+    Ok(())
+}
+
+/// Tags de la décision (P1-T11b) : un tag inconnu ou archivé ne s'ajoute pas, même si l'écran l'offrait ; la clé primaire
+/// (conversation, tag) refuse un doublon en cas de course. Un retrait de ce qui n'y est plus ne change rien.
+async fn write_tags(tx: &mut PgConnection, conversation: &str, events: &[Event]) -> Result<(), RepoError> {
+    for event in events {
+        match event {
+            Event::Tagged { tag } => {
+                let added = sqlx::query(
+                    "INSERT INTO conversation_tags (conversation_id, tag_id)
+                     SELECT $1::uuid, id FROM tags WHERE id = $2::uuid AND archived_at IS NULL",
+                )
+                .bind(conversation)
+                .bind(tag.as_uuid().to_string())
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                if added != 1 {
+                    return Err(RepoError::TagUnavailable);
+                }
+            }
+            Event::Untagged { tag } => {
+                sqlx::query("DELETE FROM conversation_tags WHERE conversation_id = $1::uuid AND tag_id = $2::uuid")
+                    .bind(conversation)
+                    .bind(tag.as_uuid().to_string())
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            _ => {}
+        }
     }
     Ok(())
 }

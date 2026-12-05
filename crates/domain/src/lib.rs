@@ -20,6 +20,7 @@ pub mod quote;
 pub mod reply;
 pub mod reply_token;
 pub mod role;
+pub mod tag;
 pub mod threading;
 pub mod timestamp;
 pub mod version;

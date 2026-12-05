@@ -76,7 +76,7 @@ il prend celui de `Decided` pour les événements et refuse une ligne d'audit d'
 ordre dans la transaction : verrou de ligne, comparaison avec la version de la décision (`StaleVersion`), `apply`,
 colonnes `status*` et `assignee_id`, `conversation_events` (`store::conversation::event_record` : identifiants, codes et nombres seulement), outbox fourni par l'appelant,
 `pg_notify('conv_changed', id)`, puis la ligne d'audit éventuelle en dernier ; erreurs réduites au SQLSTATE. `Conversation::restore` reconstitue l'état lu.
-L'ouverture (création, avec l'ingestion en P1) et les tags (table en P1-T11) renvoient `Unsupported` pour l'instant.
+L'ouverture (création, avec l'ingestion en P1) renvoie `Unsupported` ; les tags passent par `PgRepo::commit` depuis P1-T11b (table `tags`, migration 0019).
 Tests d'abord : `ac_p0_t5c_stale_version_rejected`, `ac_p0_t5c_atomic_state_event_outbox` (panne injectée au milieu : rien n'est écrit), `ac_p0_t5c_events_have_no_personal_data` (INV-11),
 `ac_p0_t5c_every_status_roundtrips`, `ac_p0_t5c_decided_only_from_decide` (test de compilation), `ac_p0_t5c_testkit_only_dev_dependency`
 (`testkit::active_principal` fournit un agent aux tests de `store` ; `testkit` ne doit rester qu'une dépendance de test).
@@ -389,6 +389,7 @@ Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_no
 **T11a** (sans migration) : `domain::conversation::Priority` (quatre valeurs exactes, `parse` strict), `Command::SetPriority` → `Event::PriorityChanged` (même valeur : `NoChange`) ; `Conversation::restore` reçoit la priorité ; `store` lit et écrit `priority` ;
 `web::triage` : `POST /c/WS-n/{assign,status,priority}` (champs `version` et `value`, `can_assign` sinon 403, version périmée 409, décision par `decide`, `PgRepo::commit`) ; actions de statut `resolve`, `reopen`, `snooze` (24 h), `unsnooze`, `spam` ;
 l'assignation n'accepte que les agents actifs de rôle admin, agent ou kb_editor (`store::agents::assignable`, au plus 200).
+**T11b1a** (migration 0019) : tables `tags` et `conversation_tags` (DATA_MODEL), `domain::tag` (`TagSlug`, `TagLabels`, `TagColor`), `Command::Untag` → `Event::Untagged` (absent : `NoChange`), `Conversation::restore` reçoit les tags (au plus 20), `PgRepo` lit et écrit `conversation_tags` (tag archivé ou inconnu : `RepoError::TagUnavailable`, rien n'est écrit). **T11b1b** : `store::tags` (catalogue réservé à `CanAdmin`, audit `tag.created|archived|restored`, au plus 500 tags) et page `/admin/tags` (admin seulement, fr/ar/en). Ensuite **T11b2** : pose et retrait sur la page d'une conversation et filtre de l'inbox ; description d'un tag et « proposer un tag » (SPEC F-COLLAB-3) ne sont pas livrés, à décider avant T11b2.
 Commandes et UI, table `presence`, battements htmx, bandeau « X écrit… », confirmation à l'envoi, avertissement de version périmée avec brouillon conservé.
 Tests d'abord : AC-COLLAB-1 (E2E deux agents), `ac_p1_t11_presence_expires_after_30s` (horloge simulée).
 Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL), lecture des tags dans `PgRepo` (`Conversation::restore`) et écriture de `Command::Tag`, qui renvoie `Unsupported` jusque-là.
