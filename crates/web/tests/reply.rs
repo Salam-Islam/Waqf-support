@@ -392,3 +392,104 @@ async fn ac_p1_t9c_resend_forbidden_and_bounded(pool: PgPool) -> R<()> {
     assert_eq!(resend_state(&pool).await?.0, 1 + i64::from(limits::REPLY_RESEND_MAX));
     Ok(())
 }
+
+// ---- P1-T9c3 : annulation pendant 10 secondes ----
+
+async fn cancel(app: &Router, n: i64, who: &Agent, message: &str, csrf: bool) -> R<StatusCode> {
+    let mut req = Request::post(format!("/c/WS-{n}/cancel"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    Ok(app.clone().oneshot(req.body(Body::from(format!("message={message}")))?).await?.status())
+}
+
+/// Réponse mise en file ; renvoie l'identifiant du message.
+async fn queued_reply(app: &Router, agent: &Agent, n: i64, pool: &PgPool) -> R<String> {
+    let version = form_version(app, n, agent).await?;
+    assert_eq!(post(app, n, agent, form(&version, "Salam"), true).await?.0, StatusCode::OK);
+    Ok(sqlx::query_scalar("SELECT id::text FROM messages WHERE kind = 'public_reply'").fetch_one(pool).await?)
+}
+
+async fn claim_at(pool: &PgPool, secs_after: i64) -> R<bool> {
+    let at = Timestamp::from_unix_micros(NOW + secs_after * 1_000_000)?;
+    Ok(store::send::claim(pool, at).await?.is_some())
+}
+
+/// Annuler : dans les 10 secondes, avant qu'un travailleur ait réservé la ligne. Le travailleur ne la prend pas avant
+/// la fin du délai, ni après l'annulation ; le message est « annulé », l'audit n'a pas de contenu, un 2e clic est refusé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    let not_before: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(not_before, NOW + i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS)? * 1_000_000);
+    assert!(!claim_at(&pool, 5).await?, "pas de départ avant la fin du délai");
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(&format!("/c/WS-{n}/cancel")), "{html}");
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::OK);
+    let state: (String, bool) = sqlx::query_as(
+        "SELECT (SELECT delivery::text FROM messages WHERE kind = 'public_reply'), (SELECT cancelled_at IS NOT NULL FROM outbox)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(state, ("cancelled".to_owned(), true));
+    assert!(!claim_at(&pool, 60).await?, "une réponse annulée ne part jamais");
+    let audit: Vec<String> = sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action = 'reply.cancelled'")
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(audit.len(), 1);
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains("<strong>annulée</strong>") && !html.contains("/cancel"), "{html}");
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Trop tard : un travailleur a réservé la ligne (l'envoi est en cours), ou le délai de 10 s est passé. Rien ne change.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_after_claim_refused(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    assert!(claim_at(&pool, 11).await?);
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
+    let state: (String, bool) = sqlx::query_as(
+        "SELECT (SELECT delivery::text FROM messages WHERE kind = 'public_reply'), (SELECT cancelled_at IS NOT NULL FROM outbox)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(state, ("queued".to_owned(), false));
+    // Délai passé sans réservation : refusé aussi (l'horloge de l'application est figée à NOW).
+    sqlx::query("UPDATE outbox SET attempts = 0, not_before = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(NOW - 1)
+        .execute(&pool)
+        .await?;
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// `viewer` : 403 ; sans jeton CSRF : 403 ; identifiant mal formé : 400 ; message inconnu ou d'une autre conversation : 409.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool, false).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    assert_eq!(cancel(&app, n, &viewer, &message, true).await?, StatusCode::FORBIDDEN);
+    assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/cancel"));
+    assert_eq!(cancel(&app, n, &agent, &message, false).await?, StatusCode::FORBIDDEN);
+    assert_eq!(cancel(&app, n, &agent, "pas-un-uuid", true).await?, StatusCode::BAD_REQUEST);
+    assert_eq!(cancel(&app, n, &agent, "0190a8f0-0000-7000-8000-0000000000ff", true).await?, StatusCode::CONFLICT);
+    let cancelled: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(cancelled, 0);
+    Ok(())
+}
