@@ -204,8 +204,9 @@ jobs:
           docker buildx build --provenance=false --output type=docker,dest=scan/image.tar .
       - name: Trivy sur l'archive (bloquant sur CRITICAL et HIGH corrigeables), puis SBOM CycloneDX
         run: |
-          trivy() { docker run --rm -v "$PWD/scan:/out" "$TRIVY_IMAGE" "$@"; }
-          trivy image --no-progress --input /out/image.tar --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+          # Exceptions datées et nommées : `.trivyignore.yaml` (deux failles QUIC d'OpenSSL, expirées le 12 déc. 2026).
+          trivy() { docker run --rm -v "$PWD/scan:/out" -v "$PWD/.trivyignore.yaml:/.trivyignore.yaml:ro" "$TRIVY_IMAGE" "$@"; }
+          trivy image --no-progress --input /out/image.tar --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --ignorefile /.trivyignore.yaml
           trivy image --no-progress --input /out/image.tar --format cyclonedx --output /out/sbom.cdx.json
       - name: Pousser vers GHCR (jeton éphémère du job), avec la provenance de build
         env:
