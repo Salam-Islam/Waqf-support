@@ -485,3 +485,21 @@ fn ac_p1_t9c_status_pending_only_after_send() {
         assert_eq!(conversation(&next).status(), want, "{status:?}");
     }
 }
+
+/// P1-T9c : depuis aucun statut, aucun déclencheur autre que `PublicReplySent` ne mène à « en attente » pour une
+/// conversation qui n'y était pas déjà (table d'états entière, sensible ou non).
+#[test]
+fn ac_p1_t9c_only_public_reply_sent_leads_to_pending() {
+    for sensitivity in [Sensitivity::Normal, Sensitivity::Sensitive] {
+        for status in statuses() {
+            for trigger in triggers() {
+                if let Ok(Outcome::Status(ConversationStatus::Pending { .. })) =
+                    transition(&status, &trigger, sensitivity, t(60))
+                {
+                    let was_pending = matches!(status, ConversationStatus::Pending { .. });
+                    assert!(was_pending || trigger == Trigger::PublicReplySent, "{status:?} + {trigger:?}");
+                }
+            }
+        }
+    }
+}
