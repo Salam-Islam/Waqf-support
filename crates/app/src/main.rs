@@ -425,7 +425,8 @@ async fn main() -> Result<()> {
     let sending = match (config.send_replies, credentials_dir()) {
         (false, _) => None,
         (true, Some(dir)) => {
-            let boxes = store::mailboxes::enabled(&pool).await.unwrap_or_default();
+            let boxes =
+                store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
             let keys = reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?;
             let prefix = settings.conversation_prefix.clone();
             Some(tokio::spawn(send_replies(pool.clone(), dir, keys, prefix, StopPause(stopped.clone()))))

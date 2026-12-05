@@ -89,6 +89,7 @@ reply-send = Envoyer la réponse
 reply-queued = en file d'envoi
 reply-sent = envoyée
 reply-failed = échec de l'envoi
+reply-unknown = résultat d'envoi inconnu : vérifiez le dossier Envoyés avant de renvoyer
 reply-empty = La réponse est vide.
 reply-too-long = La réponse dépasse 20 000 caractères.
 reply-stale = La conversation a changé depuis l'ouverture de la page. Copiez votre réponse, puis rechargez la page.

@@ -89,6 +89,7 @@ reply-send = Send reply
 reply-queued = queued for sending
 reply-sent = sent
 reply-failed = sending failed
+reply-unknown = delivery result unknown: check the Sent folder before resending
 reply-empty = The reply is empty.
 reply-too-long = The reply is longer than 20,000 characters.
 reply-stale = The conversation changed since this page was opened. Copy your reply, then reload the page.

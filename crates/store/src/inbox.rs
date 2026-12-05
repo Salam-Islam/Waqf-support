@@ -119,7 +119,7 @@ pub struct MessageRow {
     pub new_text: Option<String>,
     /// Un HTML nettoyé existe (affiché par `message_html`, dans une iframe isolée).
     pub has_html: bool,
-    /// `message_delivery` : `queued` pour une réponse en file (P1-T9a).
+    /// `message_delivery`, avec `unknown` pour un envoi dont le résultat est inconnu (P1-T9c).
     pub delivery: String,
 }
 
@@ -159,7 +159,10 @@ pub async fn conversation(
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
-                m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html, m.delivery::text AS delivery
+                m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
+                CASE WHEN m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
+                         WHERE o.payload->>'message_id' = m.id::text AND o.send_error = 'unknown_result')
+                     THEN 'unknown' ELSE m.delivery::text END AS delivery
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id

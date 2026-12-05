@@ -21,6 +21,7 @@ fn ac_p1_t9b_send_error_codes_match_schema() {
         SendFailure::Transient { code: None },
         SendFailure::Network,
         SendFailure::Tls,
+        SendFailure::Unknown,
     ];
     for failure in all {
         assert!(fits_schema(&failure.error_code()), "{failure:?} : {}", failure.error_code());
@@ -42,6 +43,8 @@ fn ac_p1_t9b_retry_schedule_bounded() {
     assert_eq!(secs(SendFailure::Tls, 3), Some(900));
     assert_eq!(secs(SendFailure::Network, 4), Some(3_600));
     assert_eq!(SendFailure::Network.retry_after(domain::limits::OUTBOX_MAX_ATTEMPTS), None);
+    assert_eq!(SendFailure::Unknown.retry_after(1), None, "un résultat inconnu n'est jamais relancé");
+    assert_eq!(SendFailure::Unknown.error_code(), "unknown_result");
     assert_eq!(SendFailure::Network.retry_after(0), Some(Duration::from_secs(60)));
     for attempts in 0..10 {
         assert_eq!(SendFailure::Permanent { code: Some(550) }.retry_after(attempts), None);

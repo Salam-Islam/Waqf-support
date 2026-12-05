@@ -229,3 +229,5 @@ pub const OUTBOX_LEASE_SECS: u64 = 300;
 pub const OUTBOX_BATCH_MAX: u32 = 20;
 /// Envoi des réponses : pause entre deux cycles.
 pub const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
+pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;

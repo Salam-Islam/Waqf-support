@@ -1,78 +1,158 @@
-//! P1-T9b2a : envoi SMTP (lettre) contre un serveur scripté sur la boucle locale. Données inventées, domaines `example.*`.
-//! Le serveur enregistre tout ce qu'il reçoit : on vérifie aussi ce qui n'est jamais parti (TLS exigé).
+//! P1-T9b2a et P1-T9c1 : envoi SMTP (lettre) contre un serveur scripté sur la boucle locale, en clair, en STARTTLS et en
+//! TLS dès la connexion (certificats de test créés avec `openssl`, comme `just mail-up`). Données inventées.
+//! Le serveur enregistre tout ce qu'il reçoit : on vérifie aussi ce qui n'est jamais parti.
 
 use std::error::Error;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use domain::EmailAddress;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use mail::smtp::{SmtpSender, SmtpSettings};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsAcceptor;
 
 type R<T> = Result<T, Box<dyn Error>>;
 
 const RAW: &[u8] =
     b"From: support@example.org\r\nTo: nadia@example.net\r\nSubject: Re: test\r\n\r\nSalam\r\n.point seul\r\n";
+const PASSWORD: &str = "mot-de-passe-inventé";
 
-/// Réponses du serveur scripté.
-#[derive(Clone, Copy)]
+/// Comportement du serveur scripté.
+#[derive(Clone, Default)]
 struct Script {
-    rcpt: &'static str,
-    after_data: &'static str,
-    /// Coupe la connexion après DATA, sans répondre.
-    drop_after_data: bool,
+    rcpt: Option<&'static str>,
+    after_data: Option<&'static str>,
+    /// Ferme la connexion à cette commande (préfixe), ou `END` après le message.
+    drop_on: Option<&'static str>,
+    /// Se tait à cette commande (préfixe), ou `END` après le message.
+    stall_on: Option<&'static str>,
+    /// Offre STARTTLS (en clair) avec ce certificat.
+    starttls: Option<TlsAcceptor>,
+    /// Mécanismes annoncés à `AUTH` (par défaut `PLAIN LOGIN`).
+    auth: Option<&'static str>,
 }
-
-const OK: Script = Script { rcpt: "250 ok", after_data: "250 2.0.0 queued", drop_after_data: false };
 
 #[derive(Default)]
 struct Seen {
-    commands: Vec<String>,
+    /// (la commande, reçue sur une connexion chiffrée)
+    commands: Vec<(String, bool)>,
     data: Vec<u8>,
 }
 
-async fn serve(script: Script) -> R<(SocketAddr, JoinHandle<Seen>)> {
+trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
+
+async fn converse(stream: Box<dyn Duplex>, script: Script, seen: Arc<Mutex<Seen>>, secure: bool) {
+    let mut stream = BufReader::new(stream);
+    let say = |text: String| async move { text };
+    let _ = say(String::new()).await;
+    let mut line = String::new();
+    if !secure {
+        let _ = stream.get_mut().write_all(b"220 test ESMTP\r\n").await;
+    }
+    loop {
+        line.clear();
+        if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
+            return;
+        }
+        let command = line.trim_end().to_owned();
+        if let Ok(mut s) = seen.lock() {
+            s.commands.push((command.clone(), secure));
+        }
+        let upper = command.to_ascii_uppercase();
+        let hits = |what: Option<&'static str>| what.is_some_and(|p| upper.starts_with(p));
+        if hits(script.drop_on) {
+            return;
+        }
+        if hits(script.stall_on) {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            return;
+        }
+        let reply: String = if upper.starts_with("EHLO") {
+            let mut r = String::from("250-test\r\n");
+            if script.starttls.is_some() && !secure {
+                r.push_str("250-STARTTLS\r\n");
+            }
+            if secure {
+                r.push_str(&format!("250-AUTH {}\r\n", script.auth.unwrap_or("PLAIN LOGIN")));
+            }
+            r.push_str("250 8BITMIME");
+            r
+        } else if upper.starts_with("STARTTLS") {
+            let Some(acceptor) = script.starttls.clone() else { return };
+            let _ = stream.get_mut().write_all(b"220 go\r\n").await;
+            let Ok(tls) = acceptor.accept(stream.into_inner()).await else { return };
+            Box::pin(converse(Box::new(tls), script, seen, true)).await;
+            return;
+        } else if upper.starts_with("AUTH PLAIN") {
+            "235 2.7.0 ok".to_owned()
+        } else if upper.starts_with("RCPT") {
+            script.rcpt.unwrap_or("250 ok").to_owned()
+        } else if upper.starts_with("DATA") {
+            let _ = stream.get_mut().write_all(b"354 go\r\n").await;
+            let mut body = Vec::new();
+            loop {
+                line.clear();
+                if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let l = line.trim_end_matches(['\r', '\n']);
+                if l == "." {
+                    break;
+                }
+                body.extend_from_slice(l.strip_prefix('.').unwrap_or(l).as_bytes());
+                body.extend_from_slice(b"\r\n");
+            }
+            if let Ok(mut s) = seen.lock() {
+                s.data = body;
+            }
+            if script.drop_on == Some("END") {
+                return;
+            }
+            if script.stall_on == Some("END") {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                return;
+            }
+            script.after_data.unwrap_or("250 2.0.0 queued").to_owned()
+        } else if upper.starts_with("QUIT") {
+            let _ = stream.get_mut().write_all(b"221 bye\r\n").await;
+            return;
+        } else {
+            "250 ok".to_owned()
+        };
+        let _ = stream.get_mut().write_all(format!("{reply}\r\n").as_bytes()).await;
+    }
+}
+
+/// Un serveur : `implicit` = TLS dès la connexion avec ce certificat.
+async fn serve(script: Script, implicit: Option<TlsAcceptor>) -> R<(SocketAddr, Arc<Mutex<Seen>>, JoinHandle<()>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let shared = Arc::clone(&seen);
     let task = tokio::spawn(async move {
-        let mut seen = Seen::default();
-        let Ok((stream, _)) = listener.accept().await else { return seen };
-        let (read, mut write) = stream.into_split();
-        let mut lines = BufReader::new(read).lines();
-        let _ = write.write_all(b"220 test ESMTP\r\n").await;
-        while let Ok(Some(line)) = lines.next_line().await {
-            seen.commands.push(line.clone());
-            let upper = line.to_ascii_uppercase();
-            let reply: &str = if upper.starts_with("EHLO") || upper.starts_with("HELO") {
-                "250-test\r\n250 8BITMIME"
-            } else if upper.starts_with("RCPT") {
-                script.rcpt
-            } else if upper.starts_with("DATA") {
-                let _ = write.write_all(b"354 go\r\n").await;
-                while let Ok(Some(l)) = lines.next_line().await {
-                    if l == "." {
-                        break;
-                    }
-                    seen.data.extend_from_slice(l.strip_prefix('.').unwrap_or(&l).as_bytes());
-                    seen.data.extend_from_slice(b"\r\n");
-                }
-                if script.drop_after_data {
-                    return seen;
-                }
-                script.after_data
-            } else if upper.starts_with("QUIT") {
-                let _ = write.write_all(b"221 bye\r\n").await;
-                return seen;
-            } else {
-                "250 ok"
-            };
-            let _ = write.write_all(format!("{reply}\r\n").as_bytes()).await;
+        let Ok((tcp, _)) = listener.accept().await else { return };
+        match implicit {
+            None => converse(Box::new(tcp), script, shared, false).await,
+            Some(acceptor) => {
+                let Ok(mut tls) = acceptor.accept(tcp).await else { return };
+                let _ = tls.write_all(b"220 test ESMTP\r\n").await;
+                converse(Box::new(tls), script, shared, true).await;
+            }
         }
-        seen
     });
-    Ok((addr, task))
+    Ok((addr, seen, task))
+}
+
+fn commands(seen: &Arc<Mutex<Seen>>) -> Vec<(String, bool)> {
+    seen.lock().map(|s| s.commands.clone()).unwrap_or_default()
 }
 
 fn mail() -> R<OutgoingMail> {
@@ -83,56 +163,94 @@ fn mail() -> R<OutgoingMail> {
     })
 }
 
+async fn plain(script: Script) -> R<(SmtpSender, Arc<Mutex<Seen>>, JoinHandle<()>)> {
+    let (addr, seen, task) = serve(script, None).await?;
+    Ok((SmtpSender::plaintext_loopback(addr)?, seen, task))
+}
+
+async fn failure(sender: &SmtpSender) -> R<SendFailure> {
+    Ok(sender.send(&mail()?).await.err().ok_or("aurait dû échouer")?)
+}
+
+// ---- en clair, vers la boucle locale ----
+
 /// Le message part tel quel (lignes commençant par un point comprises), avec l'enveloppe attendue.
 #[tokio::test]
 async fn ac_p1_t9b_smtp_delivers_raw_message() -> R<()> {
-    let (addr, server) = serve(OK).await?;
-    SmtpSender::plaintext_loopback(addr)?.send(&mail()?).await.map_err(|e| format!("{e:?}"))?;
-    let seen = server.await?;
-    assert_eq!(seen.data, RAW);
-    assert!(
-        seen.commands.iter().any(|c| c.eq_ignore_ascii_case("MAIL FROM:<support@example.org>")),
-        "{:?}",
-        seen.commands
-    );
-    assert!(seen.commands.iter().any(|c| c.eq_ignore_ascii_case("RCPT TO:<nadia@example.net>")), "{:?}", seen.commands);
+    let (sender, seen, task) = plain(Script::default()).await?;
+    sender.send(&mail()?).await.map_err(|e| format!("{e:?}"))?;
+    task.await?;
+    assert_eq!(seen.lock().map_err(|_| "verrou")?.data, RAW);
+    let sent = commands(&seen);
+    let has = |text: &str| sent.iter().any(|(c, _)| c.eq_ignore_ascii_case(text));
+    assert!(has("MAIL FROM:<support@example.org>") && has("RCPT TO:<nadia@example.net>"), "{sent:?}");
     Ok(())
 }
 
 /// 5xx : refus définitif. Le texte du serveur (qui peut citer l'adresse) n'entre ni dans l'erreur ni dans son code.
 #[tokio::test]
 async fn ac_p1_t9b_smtp_5xx_is_permanent_and_carries_no_address() -> R<()> {
-    let script = Script { rcpt: "550 5.1.1 <nadia@example.net> unknown user", ..OK };
-    let (addr, _server) = serve(script).await?;
-    let failure = SmtpSender::plaintext_loopback(addr)?.send(&mail()?).await.err().ok_or("aurait dû échouer")?;
-    assert_eq!(failure, SendFailure::Permanent { code: Some(550) });
-    for text in [failure.error_code(), format!("{failure:?}"), failure.to_string()] {
+    let script = Script { rcpt: Some("550 5.1.1 <nadia@example.net> unknown user"), ..Script::default() };
+    let (sender, _, _) = plain(script).await?;
+    let failed = failure(&sender).await?;
+    assert_eq!(failed, SendFailure::Permanent { code: Some(550) });
+    for text in [failed.error_code(), format!("{failed:?}"), failed.to_string()] {
         assert!(!text.contains("nadia") && !text.contains("example.net"), "{text}");
     }
-    assert_eq!(failure.error_code(), "smtp_permanent:550");
+    assert_eq!(failed.error_code(), "smtp_permanent:550");
     Ok(())
 }
 
-/// 4xx : refus temporaire, à relancer.
+/// 4xx sur le message : refus temporaire, le serveur ne l'a pas accepté, à relancer.
 #[tokio::test]
 async fn ac_p1_t9b_smtp_4xx_is_transient() -> R<()> {
-    let script = Script { after_data: "451 4.3.0 try later", ..OK };
-    let (addr, _server) = serve(script).await?;
-    let failure = SmtpSender::plaintext_loopback(addr)?.send(&mail()?).await.err().ok_or("aurait dû échouer")?;
-    assert_eq!(failure, SendFailure::Transient { code: Some(451) });
-    assert_eq!(failure.error_code(), "smtp_transient:451");
+    let script = Script { after_data: Some("451 4.3.0 try later"), ..Script::default() };
+    let (sender, _, _) = plain(script).await?;
+    let failed = failure(&sender).await?;
+    assert_eq!(failed, SendFailure::Transient { code: Some(451) });
+    assert_eq!(failed.error_code(), "smtp_transient:451");
     Ok(())
 }
 
-/// Connexion coupée après DATA : le résultat est inconnu ; en T9b2 c'est une erreur réseau, relancée avec le même
-/// `Message-ID` (la détection du doublon est le sujet de T9c).
+/// Condition de l'architecte (T9c) : seules les coupures APRÈS le début du contenu sont « inconnues ».
+/// Coupure ou silence après le message : inconnu, jamais relancé.
 #[tokio::test]
-async fn ac_p1_t9b_smtp_dropped_connection_is_network() -> R<()> {
-    let script = Script { drop_after_data: true, ..OK };
-    let (addr, _server) = serve(script).await?;
-    let failure = SmtpSender::plaintext_loopback(addr)?.send(&mail()?).await.err().ok_or("aurait dû échouer")?;
-    assert_eq!(failure, SendFailure::Network);
-    assert_eq!(failure.error_code(), "network");
+async fn ac_p1_t9c_drop_or_stall_after_content_is_unknown() -> R<()> {
+    for script in
+        [Script { drop_on: Some("END"), ..Script::default() }, Script { stall_on: Some("END"), ..Script::default() }]
+    {
+        let (sender, _, _) = plain(script).await?;
+        let failed = failure(&sender.with_session_timeout(Duration::from_millis(400))).await?;
+        assert_eq!(failed, SendFailure::Unknown);
+        assert_eq!(failed.error_code(), "unknown_result");
+        assert_eq!(failed.retry_after(1), None);
+    }
+    Ok(())
+}
+
+/// Coupure ou silence avant le contenu (connexion, `MAIL FROM`, `RCPT TO`, `DATA`) : rien n'est parti, relance normale.
+#[tokio::test]
+async fn ac_p1_t9c_drop_or_stall_before_content_is_retryable() -> R<()> {
+    for command in ["EHLO", "MAIL", "RCPT", "DATA"] {
+        for script in [
+            Script { drop_on: Some(command), ..Script::default() },
+            Script { stall_on: Some(command), ..Script::default() },
+        ] {
+            let (sender, _, _) = plain(script).await?;
+            let failed = failure(&sender.with_session_timeout(Duration::from_millis(400))).await?;
+            assert_eq!(failed, SendFailure::Network, "{command}");
+            assert!(failed.retry_after(1).is_some());
+        }
+    }
+    Ok(())
+}
+
+/// Serveur injoignable : rien n'est parti, relance normale.
+#[tokio::test]
+async fn ac_p1_t9c_unreachable_server_is_network() -> R<()> {
+    let addr = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
+    let sender = SmtpSender::plaintext_loopback(addr)?;
+    assert_eq!(failure(&sender).await?, SendFailure::Network);
     Ok(())
 }
 
@@ -147,21 +265,178 @@ fn ac_p1_t9b_smtp_plaintext_refused_off_loopback() -> R<()> {
     Ok(())
 }
 
+// ---- avec TLS ----
+
+/// Autorité et certificat de test pour `localhost`, créés avec `openssl` dans un dossier propre au test.
+struct Pki {
+    ca_pem: Vec<u8>,
+    acceptor: TlsAcceptor,
+}
+
+fn pki(test: &str) -> R<Pki> {
+    let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("smtp-tls").join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let run = |args: &[&str]| -> R<()> {
+        let out = std::process::Command::new("openssl").args(args).current_dir(&dir).output()?;
+        if out.status.success() { Ok(()) } else { Err(format!("openssl {args:?} a échoué").into()) }
+    };
+    std::fs::write(dir.join("ext.cnf"), "subjectAltName=DNS:localhost\n")?;
+    run(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Waqf test CA",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.crt",
+    ])?;
+    run(&[
+        "req",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-subj",
+        "/CN=localhost",
+        "-keyout",
+        "tls.key",
+        "-out",
+        "tls.csr",
+    ])?;
+    run(&[
+        "x509",
+        "-req",
+        "-in",
+        "tls.csr",
+        "-CA",
+        "ca.crt",
+        "-CAkey",
+        "ca.key",
+        "-CAcreateserial",
+        "-days",
+        "2",
+        "-extfile",
+        "ext.cnf",
+        "-out",
+        "tls.crt",
+    ])?;
+    let certs = CertificateDer::pem_file_iter(dir.join("tls.crt"))?.collect::<Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_file(dir.join("tls.key"))?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    Ok(Pki { ca_pem: std::fs::read(dir.join("ca.crt"))?, acceptor: TlsAcceptor::from(Arc::new(config)) })
+}
+
+fn tls_sender(addr: SocketAddr, host: &str, implicit_tls: bool, pki: &Pki, trust: bool) -> R<SmtpSender> {
+    let settings = SmtpSettings {
+        host: host.to_owned(),
+        port: addr.port(),
+        implicit_tls,
+        user: "support@example.org".to_owned(),
+        hello_name: "reply.example.org".to_owned(),
+    };
+    let roots = if trust { vec![pki.ca_pem.clone()] } else { vec![] };
+    Ok(SmtpSender::connect_tls(&settings, PASSWORD.as_bytes(), &roots)?)
+}
+
+/// Chemin TLS réussi, STARTTLS : l'identifiant et le message ne partent qu'après le chiffrement.
+#[tokio::test]
+async fn ac_p1_t9b_smtp_tls_success_starttls() -> R<()> {
+    let pki = pki("starttls")?;
+    let (addr, seen, task) = serve(Script { starttls: Some(pki.acceptor.clone()), ..Script::default() }, None).await?;
+    tls_sender(addr, "localhost", false, &pki, true)?.send(&mail()?).await.map_err(|e| format!("{e:?}"))?;
+    task.await?;
+    let sent = commands(&seen);
+    for (command, secure) in &sent {
+        let upper = command.to_ascii_uppercase();
+        if ["AUTH", "MAIL", "RCPT", "DATA"].iter().any(|c| upper.starts_with(c)) {
+            assert!(secure, "{command} parti en clair");
+        }
+    }
+    assert!(sent.iter().any(|(c, s)| *s && c.to_ascii_uppercase().starts_with("AUTH PLAIN")), "{sent:?}");
+    assert!(sent.iter().any(|(c, _)| c == "EHLO reply.example.org"), "{sent:?}");
+    assert_eq!(seen.lock().map_err(|_| "verrou")?.data, RAW);
+    Ok(())
+}
+
+/// Chemin TLS réussi, TLS dès la connexion (port 465 en production).
+#[tokio::test]
+async fn ac_p1_t9b_smtp_tls_success_implicit() -> R<()> {
+    let pki = pki("implicit")?;
+    let (addr, seen, task) = serve(Script::default(), Some(pki.acceptor.clone())).await?;
+    tls_sender(addr, "localhost", true, &pki, true)?.send(&mail()?).await.map_err(|e| format!("{e:?}"))?;
+    task.await?;
+    let sent = commands(&seen);
+    assert!(sent.iter().all(|(_, secure)| *secure), "{sent:?}");
+    assert!(sent.iter().any(|(c, _)| c.to_ascii_uppercase().starts_with("AUTH PLAIN")), "{sent:?}");
+    assert_eq!(seen.lock().map_err(|_| "verrou")?.data, RAW);
+    Ok(())
+}
+
 /// Un serveur qui n'offre pas STARTTLS : rien ne part en clair (ni identifiant, ni message).
 #[tokio::test]
 async fn ac_p1_t9b_smtp_tls_required_nothing_sent_in_clear() -> R<()> {
-    let (addr, server) = serve(OK).await?;
-    let settings =
-        SmtpSettings { host: "127.0.0.1".to_owned(), port: addr.port(), user: "support@example.org".to_owned() };
-    let sender = SmtpSender::connect_tls(&settings, "mot-de-passe-inventé".as_bytes(), &[])?;
-    let failure = sender.send(&mail()?).await.err().ok_or("aurait dû échouer")?;
-    assert_eq!(failure, SendFailure::Tls);
-    let seen = server.await?;
-    for command in &seen.commands {
-        let upper = command.to_ascii_uppercase();
-        assert!(!["AUTH", "MAIL", "RCPT", "DATA"].iter().any(|c| upper.starts_with(c)), "{command}");
+    let pki = pki("no-starttls")?;
+    let (addr, seen, task) = serve(Script::default(), None).await?;
+    assert_eq!(failure(&tls_sender(addr, "localhost", false, &pki, true)?).await?, SendFailure::Tls);
+    let _ = task.await;
+    let sent = commands(&seen);
+    assert!(
+        !sent
+            .iter()
+            .any(|(c, _)| ["AUTH", "MAIL", "RCPT", "DATA"].iter().any(|p| c.to_ascii_uppercase().starts_with(p))),
+        "{sent:?}"
+    );
+    assert!(seen.lock().map_err(|_| "verrou")?.data.is_empty());
+    assert!(!sent.iter().any(|(c, _)| c.contains(PASSWORD)));
+    Ok(())
+}
+
+/// Nom d'hôte absent du certificat, ou autorité inconnue : refusés, sans identifiant ni message.
+#[tokio::test]
+async fn ac_p1_t9b_smtp_tls_refuses_wrong_hostname_and_unknown_authority() -> R<()> {
+    let pki = pki("refused")?;
+    // Le certificat ne couvre que `localhost` : se connecter par `127.0.0.1` échoue à la vérification du nom.
+    for (host, trust) in [("127.0.0.1", true), ("localhost", false)] {
+        let (addr, seen, task) =
+            serve(Script { starttls: Some(pki.acceptor.clone()), ..Script::default() }, None).await?;
+        assert_eq!(failure(&tls_sender(addr, host, false, &pki, trust)?).await?, SendFailure::Tls, "{host} {trust}");
+        let _ = task.await;
+        let sent = commands(&seen);
+        assert!(
+            !sent
+                .iter()
+                .any(|(c, _)| ["AUTH", "MAIL", "RCPT", "DATA"].iter().any(|p| c.to_ascii_uppercase().starts_with(p))),
+            "{host} {sent:?}"
+        );
+        assert!(seen.lock().map_err(|_| "verrou")?.data.is_empty());
     }
-    assert!(seen.data.is_empty());
-    assert!(!seen.commands.iter().any(|c| c.contains("mot-de-passe")));
+    Ok(())
+}
+
+/// Demande de l'architecte sur #19 : une erreur « client » de lettre (aucun mécanisme d'authentification commun) n'est
+/// pas un problème de chiffrement ; elle n'est pas relancée, et le code ne dit pas `tls`.
+#[tokio::test]
+async fn ac_p1_t9c_client_error_is_not_tls() -> R<()> {
+    let pki = pki("no-auth-mechanism")?;
+    let script = Script { starttls: Some(pki.acceptor.clone()), auth: Some("XOAUTH2"), ..Script::default() };
+    let (addr, seen, _) = serve(script, None).await?;
+    let failed = failure(&tls_sender(addr, "localhost", false, &pki, true)?).await?;
+    assert_eq!(failed, SendFailure::Permanent { code: None });
+    assert_eq!(failed.error_code(), "smtp_permanent");
+    assert!(!commands(&seen).iter().any(|(c, _)| c.to_ascii_uppercase().starts_with("MAIL")));
     Ok(())
 }
