@@ -103,7 +103,10 @@ fn ac_p0_t9a_trivy_exception_dated_and_named() -> TestResult {
     for date in &expiries {
         assert!(*date <= "2026-12-12", "expiration trop lointaine : {date}");
     }
-    assert!(ignore.lines().filter(|l| l.trim().starts_with("statement: ")).count() == ids.len(), "chaque exception est justifiée");
+    assert!(
+        ignore.lines().filter(|l| l.trim().starts_with("statement: ")).count() == ids.len(),
+        "chaque exception est justifiée"
+    );
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
     let publish = job(&ci, "publish").ok_or("job publish absent de ci.yml")?;
     let scan = publish.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
