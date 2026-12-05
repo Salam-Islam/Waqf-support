@@ -316,7 +316,7 @@ async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
-    send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?;
+    assert!(send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     assert!(claim_at(&app, T0 + 3_600 * SECOND).await?.is_none());
     Ok(())
@@ -382,6 +382,20 @@ async fn ac_p1_t9b_exhausted_lease_ends_as_unknown_result(pool: PgPool) -> TestR
         .await?;
     let app = app_pool(&pool).await?;
     assert!(claim_at(&app, T0).await?.is_none());
+    assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
+    Ok(())
+}
+
+/// Un autre travailleur a déjà classé la ligne en `unknown_result` (bail expiré) : l'arrivée tardive de `finish_sent`
+/// ne la déclare pas envoyée et ne touche pas le message, qui reste en échec.
+#[sqlx::test]
+async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    sqlx::query("UPDATE outbox SET dead_at = now(), send_error = 'unknown_result'").execute(&pool).await?;
+    sqlx::query("UPDATE messages SET delivery = 'failed' WHERE kind = 'public_reply'").execute(&pool).await?;
+    assert!(!send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
     assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
     Ok(())
 }

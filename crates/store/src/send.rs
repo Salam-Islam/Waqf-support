@@ -55,19 +55,27 @@ pub async fn claim(pool: &PgPool, now: Timestamp) -> Result<Option<Claimed>, Rep
     .transpose()
 }
 
-/// Envoyé : la ligne et le message sont marqués ensemble.
-pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Result<(), RepoError> {
+/// Envoyé : la ligne et le message sont marqués ensemble. `false` : la ligne était déjà terminée (classée en
+/// `unknown_result` par un autre travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
+pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
-    sqlx::query("UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL WHERE id = $2::uuid AND sent_at IS NULL")
-        .bind(now.as_unix_micros())
-        .bind(&claimed.outbox_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'queued'")
-        .bind(&claimed.message_id)
-        .execute(&mut *tx)
-        .await?;
-    Ok(tx.commit().await?)
+    let done = sqlx::query(
+        "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL
+         WHERE id = $2::uuid AND sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL",
+    )
+    .bind(now.as_unix_micros())
+    .bind(&claimed.outbox_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if done == 1 {
+        sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'queued'")
+            .bind(&claimed.message_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(done == 1)
 }
 
 /// Échec : `code` est une valeur de `outbox.send_error` ; `retry_after` `None` met fin à la ligne et le message passe en

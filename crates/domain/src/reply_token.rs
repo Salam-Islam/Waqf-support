@@ -7,8 +7,9 @@ use crate::ids::ConversationId;
 use crate::limits;
 use crate::threading::TokenCheck;
 
+/// `Sync` : le travailleur d'envoi garde le signataire à travers des attentes.
 /// HMAC-SHA256 avec la clé de réponse (production : `reply-key`, dans le dossier des secrets).
-pub trait ReplySigner {
+pub trait ReplySigner: Sync {
     fn mac(&self, message: &[u8]) -> [u8; 32];
 }
 

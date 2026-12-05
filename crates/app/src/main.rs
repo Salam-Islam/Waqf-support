@@ -45,6 +45,9 @@ struct Config {
     conversation_prefix: String,
     /// Dossier du brut des emails (P1-T2) : exigé dès qu'une boîte est activée.
     blob_dir: Option<PathBuf>,
+    /// Envoi des réponses des agents (P1-T9b) : éteint par défaut. Exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`.
+    #[serde(default)]
+    send_replies: bool,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -253,6 +256,33 @@ async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause)
     jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), connect, pause).await;
 }
 
+/// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
+async fn send_replies(
+    pool: sqlx::PgPool,
+    credentials_dir: PathBuf,
+    keys: mail::reply::ReplyKeys,
+    prefix: ConversationPrefix,
+    mut pause: StopPause,
+) {
+    use domain::ports::Clock;
+    let open = jobs::outbox::smtp_opener(&credentials_dir);
+    loop {
+        for _ in 0..limits::OUTBOX_BATCH_MAX {
+            match jobs::outbox::run_once(&pool, keys.signer(), &prefix, &open, web::SystemClock.now()).await {
+                Ok(jobs::outbox::Outcome::Idle) => break,
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!(%error, "envoi des réponses : base illisible");
+                    break;
+                }
+            }
+        }
+        if !jobs::reception::Pause::pause(&mut pause, limits::OUTBOX_POLL_INTERVAL).await {
+            return;
+        }
+    }
+}
+
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
 /// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus).
 async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: ConversationPrefix, mut pause: StopPause) {
@@ -392,6 +422,16 @@ async fn main() -> Result<()> {
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let ingestion = tokio::spawn(ingest(pool.clone(), config.blob_dir.clone(), StopPause(stopped.clone())));
+    let sending = match (config.send_replies, credentials_dir()) {
+        (false, _) => None,
+        (true, Some(dir)) => {
+            let boxes = store::mailboxes::enabled(&pool).await.unwrap_or_default();
+            let keys = reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?;
+            let prefix = settings.conversation_prefix.clone();
+            Some(tokio::spawn(send_replies(pool.clone(), dir, keys, prefix, StopPause(stopped.clone()))))
+        }
+        (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
+    };
     let processing = tokio::spawn(process(
         pool.clone(),
         config.blob_dir.clone(),
@@ -411,6 +451,11 @@ async fn main() -> Result<()> {
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
     if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, ingestion).await.is_err() {
         tracing::warn!("relève interrompue à l'arrêt");
+    }
+    if let Some(sending) = sending
+        && tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, sending).await.is_err()
+    {
+        tracing::warn!("envoi interrompu à l'arrêt");
     }
     if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, processing).await.is_err() {
         tracing::warn!("traitement interrompu à l'arrêt");
@@ -438,6 +483,18 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P1-T9b3 : l'envoi des réponses est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
+    #[test]
+    fn ac_p1_t9b_worker_disabled_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert!(!config.send_replies, "la configuration de staging n'active pas l'envoi");
+        let (config, _, _, _) = parse_config(&format!("{staging}\nsend_replies = true\n"))?;
+        assert!(config.send_replies);
+        assert!(parse_config(&format!("{staging}\nsend_reply = true\n")).is_err());
+        Ok(())
     }
 
     /// P1-T2 : une boîte activée sans secret valide, sans dossier d'identifiants ou sans `blob_dir` refuse le démarrage.

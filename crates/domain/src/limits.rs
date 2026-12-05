@@ -225,3 +225,7 @@ pub const SMTP_TIMEOUT_SECS: u64 = 30;
 pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
 /// File d'envoi : un travailleur qui réserve une ligne la garde ce temps ; passé ce délai, une autre tentative peut la reprendre.
 pub const OUTBOX_LEASE_SECS: u64 = 300;
+/// Envoi des réponses (P1-T9b3) : lignes de l'outbox traitées au plus par cycle, puis pause.
+pub const OUTBOX_BATCH_MAX: u32 = 20;
+/// Envoi des réponses : pause entre deux cycles.
+pub const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(5);

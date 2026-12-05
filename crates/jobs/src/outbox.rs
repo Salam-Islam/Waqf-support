@@ -3,13 +3,18 @@
 //! moment d'envoyer (même règle que l'écran) et ne figure jamais dans l'outbox. Le passage de la conversation en
 //! « en attente » après l'envoi et l'annulation viennent en T9c.
 
+use std::path::Path;
+
 use domain::ConversationPrefix;
+use domain::mailbox::SecretName;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::reply::ReplyBody;
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, ConversationNumber, EmailAddress, Locale, MessageId};
+use mail::SecretRef;
 use mail::compose::{OutgoingReply, compose};
+use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::send::{self, Claimed, MailboxSmtp, SendContext};
@@ -65,8 +70,12 @@ where
     let failure = match open(&context.mailbox) {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
-                send::finish_sent(pool, &claimed, now).await?;
-                return Ok(Outcome::Sent);
+                if send::finish_sent(pool, &claimed, now).await? {
+                    return Ok(Outcome::Sent);
+                }
+                // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.
+                tracing::warn!("réponse envoyée après la fin de sa ligne : résultat inconnu");
+                return Ok(Outcome::Failed);
             }
             Err(failure) => failure,
         },
@@ -76,6 +85,19 @@ where
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     send::finish_failed(pool, &claimed, &failure.error_code(), retry, now).await?;
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+}
+
+/// Ouvre l'expéditeur SMTP d'une boîte, en relisant son secret à chaque envoi (rotation sans redémarrage). Seuls les
+/// secrets `mailbox-…` sont acceptés (`SecretName`) : une boîte ne peut pas désigner `db_password` ou `csrf_key`. Un
+/// secret refusé ou illisible est une `SendFailure::Tls` : aucune connexion n'est tentée, et la relance laisse à
+/// l'exploitant le temps de corriger.
+pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<SmtpSender, SendFailure> + '_ {
+    move |mailbox| {
+        let name = SecretName::parse(&mailbox.secret_ref).map_err(|_| SendFailure::Tls)?;
+        let secret = SecretRef::check(name, credentials_dir).and_then(|r| r.read()).map_err(|_| SendFailure::Tls)?;
+        let settings = SmtpSettings { host: mailbox.host.clone(), port: mailbox.port, user: mailbox.address.clone() };
+        SmtpSender::connect_tls(&settings, secret.expose(), &[])
+    }
 }
 
 /// Fin définitive sans envoi.
