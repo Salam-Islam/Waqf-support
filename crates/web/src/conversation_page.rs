@@ -8,7 +8,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use domain::authz::{can_reply, read_scope};
+use domain::authz::{can_assign, can_reply, read_scope};
 use domain::inbox::neutralize_bidi;
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow};
@@ -88,6 +88,40 @@ struct ConversationPage<'a> {
     reply_version: Option<i64>,
     /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
     email_verified: bool,
+    /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
+    triage: Option<Triage>,
+}
+
+struct Triage {
+    version: i64,
+    /// Actions de statut possibles depuis le statut actuel : (valeur du formulaire, libellé).
+    actions: Vec<(&'static str, &'static str)>,
+    priority: String,
+    priorities: [(&'static str, &'static str); 4],
+    assignee: Option<String>,
+    agents: Vec<(String, String)>,
+}
+
+/// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide).
+fn status_actions(status: &str) -> Vec<(&'static str, &'static str)> {
+    let all = [
+        ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
+        ("reopen", "action-reopen", ["resolved", "", ""]),
+        ("snooze", "action-snooze", ["open", "pending", ""]),
+        ("unsnooze", "action-unsnooze", ["snoozed", "", ""]),
+        ("spam", "action-spam", ["open", "pending", "snoozed"]),
+    ];
+    all.into_iter().filter(|(_, _, from)| from.contains(&status)).map(|(value, key, _)| (value, key)).collect()
+}
+
+fn priority_key(priority: &str) -> Option<&'static str> {
+    Some(match priority {
+        "low" => "priority-low",
+        "normal" => "priority-normal",
+        "high" => "priority-high",
+        "urgent" => "priority-urgent",
+        _ => return None,
+    })
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
@@ -107,10 +141,12 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         if let Some(page) = page.as_ref().filter(|p| p.head.sensitive) {
             inbox::audit_sensitive_view(&mut conn, principal.agent(), &page.head.id).await?;
         }
-        Ok::<_, RepoError>(page)
+        let agents =
+            if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+        Ok::<_, RepoError>(page.map(|page| (page, agents)))
     };
-    let page = match found.await {
-        Ok(Some(page)) => page,
+    let (page, agents) = match found.await {
+        Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
             tracing::error!(%error, "conversation illisible");
@@ -127,6 +163,18 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let (sensitive, email_verified) = (head.sensitive, head.contact_email_verified);
+    let triage = can_assign(&principal).ok().and_then(|_| {
+        priority_key(&head.priority)?;
+        let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
+        Some(Triage {
+            version: head.version,
+            actions: status_actions(&head.status),
+            priority: head.priority.clone(),
+            priorities,
+            assignee: head.assignee_id.clone(),
+            agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
+        })
+    });
     let reply_version = can_reply(&principal).ok().map(|_| head.version);
     let can = reply_version.is_some();
     let now = state.clock.now();
@@ -155,6 +203,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
             older,
             reply_version,
             email_verified,
+            triage,
         };
         render(&view)
     })

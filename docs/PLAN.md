@@ -385,7 +385,10 @@ T9b3 : copie dans « Envoyés » (`sent_copy`).
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.
 Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_note_absent_from_tracking_page`.
 
-**[ ] P1-T11 — Assignation, tags, priorité, statut, présence et collision**
+**[ ] P1-T11 — Assignation, tags, priorité, statut, présence et collision** (plan : T11-0 ✔ #32, **T11a** statut/assignation/priorité, T11b tags, T11c présence, T11d collision à l'envoi + E2E)
+**T11a** (sans migration) : `domain::conversation::Priority` (quatre valeurs exactes, `parse` strict), `Command::SetPriority` → `Event::PriorityChanged` (même valeur : `NoChange`) ; `Conversation::restore` reçoit la priorité ; `store` lit et écrit `priority` ;
+`web::triage` : `POST /c/WS-n/{assign,status,priority}` (champs `version` et `value`, `can_assign` sinon 403, version périmée 409, décision par `decide`, `PgRepo::commit`) ; actions de statut `resolve`, `reopen`, `snooze` (24 h), `unsnooze`, `spam` ;
+l'assignation n'accepte que les agents actifs de rôle admin, agent ou kb_editor (`store::agents::assignable`, au plus 200).
 Commandes et UI, table `presence`, battements htmx, bandeau « X écrit… », confirmation à l'envoi, avertissement de version périmée avec brouillon conservé.
 Tests d'abord : AC-COLLAB-1 (E2E deux agents), `ac_p1_t11_presence_expires_after_30s` (horloge simulée).
 Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL), lecture des tags dans `PgRepo` (`Conversation::restore`) et écriture de `Command::Tag`, qui renvoie `Unsupported` jusque-là.

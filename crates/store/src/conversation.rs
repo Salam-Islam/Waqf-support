@@ -3,7 +3,7 @@
 //! la décision a été prise, `apply`, état, événements, outbox, `NOTIFY`, puis l'audit en dernier. Rôle `app_rw`.
 
 use domain::audit::{AuditActor, AuditEntry};
-use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
+use domain::conversation::{Actor, ConversationStatus, DomainError, Priority, Sensitivity};
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::{AgentId, ConversationId, Timestamp, Version};
 use serde_json::{Map, Value, json};
@@ -125,6 +125,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         }
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::PublicReplyQueued { author, message } => {
             ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
@@ -178,7 +179,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     let Some(row) = sqlx::query(
         "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
                 (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
-                status_by_agent::text AS by_agent, sensitive, assignee_id::text AS assignee, version
+                status_by_agent::text AS by_agent, sensitive, assignee_id::text AS assignee, priority::text AS priority, version
          FROM conversations WHERE id = $1::uuid",
     )
     .bind(id)
@@ -211,7 +212,8 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     let sensitivity = if row.try_get("sensitive")? { Sensitivity::Sensitive } else { Sensitivity::Normal };
     let version = u64::try_from(row.try_get::<i64, _>("version")?).ok().and_then(|v| Version::new(v).ok());
     let version = version.ok_or(RepoError::Corrupt)?;
-    Ok(Some(Conversation::restore(id, status, sensitivity, agent("assignee")?, version)))
+    let priority = Priority::parse(&row.try_get::<String, _>("priority")?).ok_or(RepoError::Corrupt)?;
+    Ok(Some(Conversation::restore(id, status, sensitivity, agent("assignee")?, priority, version)))
 }
 
 /// Dépôt des conversations. Le pool agit en `app_rw`.
@@ -275,11 +277,13 @@ pub(crate) async fn write_change(
     };
     let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
-        "UPDATE conversations SET assignee_id = $2::uuid, version = $3, updated_at = now() WHERE id = $1::uuid",
+        "UPDATE conversations SET assignee_id = $2::uuid, priority = $4::conv_priority, version = $3, updated_at = now()
+         WHERE id = $1::uuid",
     )
     .bind(&id)
     .bind(next.assignee().map(|a| a.to_string()))
     .bind(version)
+    .bind(next.priority().as_str())
     .execute(&mut *tx)
     .await?;
     // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).

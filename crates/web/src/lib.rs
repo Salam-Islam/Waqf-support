@@ -25,6 +25,7 @@ mod renew_codes;
 mod reply;
 pub mod session;
 mod settings;
+mod triage;
 
 use std::sync::Arc;
 
@@ -152,6 +153,15 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route(
             "/c/{number}/cancel",
             post(message_action::cancel).layer(DefaultBodyLimit::max(limits::RESEND_FORM_MAX_BYTES)),
+        )
+        .route("/c/{number}/assign", post(triage::assign).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route(
+            "/c/{number}/status",
+            post(triage::set_status).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/c/{number}/priority",
+            post(triage::set_priority).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
         )
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/passkeys", get(passkeys::page))

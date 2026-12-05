@@ -1,0 +1,317 @@
+//! P1-T11a : tri d'une conversation depuis sa page (statut, assignation, priorité). Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+/// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
+async fn conversation(pool: &PgPool, sensitive: bool) -> R<i64> {
+    Ok(sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+                    ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
+              c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now(), $1 FROM c, b RETURNING number",
+    )
+    .bind(sensitive)
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get(uri).header(header::COOKIE, &who.cookies).body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// Version lue dans le formulaire de la page.
+async fn form_version(app: &Router, n: i64, who: &Agent) -> R<String> {
+    let (_, html) = get(app, &format!("/c/WS-{n}"), who).await?;
+    let after = html.split(r#"name="version" value=""#).nth(1).ok_or("pas de formulaire")?;
+    Ok(after.split('"').next().ok_or("version mal formée")?.to_owned())
+}
+
+/// POST du formulaire tel que l'envoie htmx (`application/x-www-form-urlencoded`), avec ou sans jeton CSRF.
+async fn post(
+    app: &Router,
+    n: i64,
+    route: &str,
+    who: &Agent,
+    form: String,
+    csrf: bool,
+) -> R<(StatusCode, Option<String>, String)> {
+    let mut req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
+    let status = res.status();
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+fn form(version: &str, value: &str) -> String {
+    format!("version={version}&value={value}")
+}
+
+/// Un autre agent de rôle `role` (sans session) ; renvoie son identifiant.
+async fn other_agent(pool: &PgPool, email: &str, name: &str, role: &str, disabled: bool) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, disabled_at) VALUES ($1, $2, $3::agent_role, CASE WHEN $4 THEN now() END)
+         RETURNING id::text",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(role)
+    .bind(disabled)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// (statut, priorité, assigné, version) de la conversation.
+async fn row(pool: &PgPool, n: i64) -> R<(String, String, Option<String>, i64)> {
+    Ok(sqlx::query_as(
+        "SELECT status::text, priority::text, assignee_id::text, version FROM conversations WHERE number = $1",
+    )
+    .bind(n)
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn events(pool: &PgPool, kind: &str) -> R<Vec<serde_json::Value>> {
+    Ok(sqlx::query_scalar("SELECT payload FROM conversation_events WHERE type = $1 ORDER BY id")
+        .bind(kind)
+        .fetch_all(pool)
+        .await?)
+}
+
+/// Deux agents agissent sur la même version : le premier réussit, le second reçoit 409 (page périmée) et rien n'est écrit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_assign_stale_version_conflict(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let (first, second) = (
+        other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?,
+        other_agent(&pool, "c@example.org", "Chaïma", "agent", false).await?,
+    );
+    let version = form_version(&app, n, &agent).await?;
+    let (code, redirect, _) = post(&app, n, "assign", &agent, form(&version, &first), true).await?;
+    assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(format!("/c/WS-{n}").as_str())));
+    let after = row(&pool, n).await?;
+    assert_eq!((after.2.as_deref(), after.3), (Some(first.as_str()), 1));
+    let (code, redirect, body) = post(&app, n, "assign", &agent, form(&version, &second), true).await?;
+    assert_eq!((code, redirect), (StatusCode::CONFLICT, None));
+    assert!(body.contains("a changé depuis l'ouverture"), "{body}");
+    assert_eq!(row(&pool, n).await?, after, "rien n'est écrit sur une page périmée");
+    // Le formulaire rechargé porte la nouvelle version et l'assigné courant.
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(&format!(r#"<option value="{first}" selected>Bilal</option>"#)), "{html}");
+    let fresh = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "assign", &agent, form(&fresh, &second), true).await?.0, StatusCode::OK);
+    assert_eq!(row(&pool, n).await?.2.as_deref(), Some(second.as_str()));
+    Ok(())
+}
+
+/// Seuls les agents actifs dont le rôle traite les conversations peuvent recevoir une conversation.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let version = form_version(&app, n, &agent).await?;
+    let viewer = other_agent(&pool, "v@example.org", "Vue", "viewer", false).await?;
+    let gone = other_agent(&pool, "g@example.org", "Parti", "agent", true).await?;
+    for target in [viewer.as_str(), gone.as_str(), "0190a8f0-0000-7000-8000-0000000000ff"] {
+        let (code, _, body) = post(&app, n, "assign", &agent, form(&version, target), true).await?;
+        assert_eq!(code, StatusCode::CONFLICT, "{target}");
+        assert!(body.contains("ne peut pas recevoir"), "{body}");
+    }
+    for bad in ["", "pas-un-uuid", "0190a8f0-0000-7000-8000-0000000000ff%0A"] {
+        assert_eq!(
+            post(&app, n, "assign", &agent, form(&version, bad), true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(row(&pool, n).await?.2, None);
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(!html.contains("Vue") && !html.contains("Parti"), "{html}");
+    assert!(events(&pool, "Assigned").await?.is_empty());
+    Ok(())
+}
+
+/// Les actions de statut suivent la table d'états du domaine ; une demande sensible ne se résout pas ainsi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let act = |value: &'static str| {
+        let (app, agent, pool) = (app.clone(), &agent, pool.clone());
+        async move {
+            let version = form_version(&app, n, agent).await?;
+            let (code, _, body) = post(&app, n, "status", agent, form(&version, value), true).await?;
+            Ok::<_, Box<dyn Error>>((code, body, row(&pool, n).await?.0))
+        }
+    };
+    assert_eq!(act("resolve").await?.2, "resolved");
+    assert_eq!(act("reopen").await?.2, "open");
+    let until: i64 = {
+        assert_eq!(act("snooze").await?.2, "snoozed");
+        sqlx::query_scalar("SELECT (extract(epoch FROM snoozed_until) * 1000000)::bigint FROM conversations")
+            .fetch_one(&pool)
+            .await?
+    };
+    assert_eq!(until, NOW + 86_400 * 1_000_000);
+    assert_eq!(act("unsnooze").await?.2, "open");
+    // Refus sans effet : action impossible depuis ce statut, mot inconnu.
+    let (code, body, status) = act("reopen").await?;
+    assert_eq!((code, status.as_str()), (StatusCode::CONFLICT, "open"));
+    assert!(body.contains("pas possible"), "{body}");
+    assert_eq!(act("delete").await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(act("RESOLVE").await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(act("spam").await?.2, "spam");
+    // Chaque changement est un événement du journal, au nom de l'agent.
+    let changed = events(&pool, "StatusChanged").await?;
+    assert_eq!(changed.len(), 5);
+    // Demande sensible : la résolution reste refusée.
+    let sensitive: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
+         SELECT contact_id, mailbox_id, 'email', 'Sensible', 'open', now(), true FROM conversations LIMIT 1 RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let version = form_version(&app, sensitive, &agent).await?;
+    let (code, _, body) = post(&app, sensitive, "status", &agent, form(&version, "resolve"), true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(body.contains("deux agents"), "{body}");
+    assert_eq!(row(&pool, sensitive).await?.0, "open");
+    Ok(())
+}
+
+/// La priorité : quatre valeurs exactes ; l'événement ne contient que la valeur ; la même valeur est refusée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_priority_event_without_personal_data(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let version = form_version(&app, n, &agent).await?;
+    assert_eq!(post(&app, n, "priority", &agent, form(&version, "urgent"), true).await?.0, StatusCode::OK);
+    let after = row(&pool, n).await?;
+    assert_eq!((after.1.as_str(), after.3), ("urgent", 1));
+    assert_eq!(events(&pool, "PriorityChanged").await?, vec![serde_json::json!({ "priority": "urgent" })]);
+    let fresh = form_version(&app, n, &agent).await?;
+    let (code, _, body) = post(&app, n, "priority", &agent, form(&fresh, "urgent"), true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(body.contains("déjà le cas"), "{body}");
+    for bad in ["", "Urgent", "critical", "3", "urgent%20"] {
+        assert_eq!(
+            post(&app, n, "priority", &agent, form(&fresh, bad), true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{bad:?}"
+        );
+    }
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(r#"<option value="urgent" selected>urgente</option>"#), "{html}");
+    assert_eq!(row(&pool, n).await?, after);
+    Ok(())
+}
+
+/// Un `viewer` ne voit pas le tri et reçoit 403 ; sans jeton CSRF, 403 aussi ; formulaire mal formé : 400.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_viewer_cannot_change_status(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let version = form_version(&app, n, &agent).await?;
+    for (route, value) in
+        [("status", "resolve"), ("priority", "high"), ("assign", "0190a8f0-0000-7000-8000-0000000000ff")]
+    {
+        assert_eq!(
+            post(&app, n, route, &viewer, form(&version, value), true).await?.0,
+            StatusCode::FORBIDDEN,
+            "{route}"
+        );
+        assert_eq!(
+            post(&app, n, route, &agent, form(&version, value), false).await?.0,
+            StatusCode::FORBIDDEN,
+            "{route}"
+        );
+        for malformed in [
+            format!("version={version}"),
+            format!("value={value}"),
+            format!("version={version}&value={value}&x=1"),
+            format!("version=1&version=2&value={value}"),
+            format!("version=-1&value={value}"),
+        ] {
+            assert_eq!(post(&app, n, route, &agent, malformed, true).await?.0, StatusCode::BAD_REQUEST, "{route}");
+        }
+    }
+    assert_eq!(row(&pool, n).await?, ("open".to_owned(), "normal".to_owned(), None, 0));
+    assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/priority"));
+    Ok(())
+}

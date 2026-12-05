@@ -122,6 +122,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::AddNote { .. }
         | Command::Assign { .. }
         | Command::Tag { .. }
+        | Command::SetPriority { .. }
         | Command::SendPublicReply { .. } => None,
     }
 }
