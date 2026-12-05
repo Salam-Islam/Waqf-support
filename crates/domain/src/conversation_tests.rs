@@ -7,7 +7,9 @@ use uuid::Uuid;
 use crate::authz::{
     AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
 };
-use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
+use crate::conversation::{
+    Actor, ConversationStatus, DomainError, Outcome, Priority, Sensitivity, Trigger, transition,
+};
 use crate::decide::{Command, Conversation, Event, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -302,6 +304,7 @@ enum Spec {
     SystemSpam,
     Receive,
     Sent,
+    Priority(usize),
 }
 impl Spec {
     fn build(self) -> Command {
@@ -319,6 +322,7 @@ impl Spec {
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
+            Spec::Priority(n) => Command::SetPriority { cap: handler(1), priority: Priority::ALL[n % 4] },
             Spec::Sent => {
                 Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
             }
@@ -339,6 +343,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::SystemSpam),
         Just(Spec::Receive),
         Just(Spec::Sent),
+        (0_usize..4).prop_map(Spec::Priority),
     ]
 }
 /// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.
@@ -501,5 +506,28 @@ fn ac_p1_t9c_only_public_reply_sent_leads_to_pending() {
                 }
             }
         }
+    }
+}
+
+/// P1-T11a : la priorité change seule (ni statut, ni assigné), de façon visible dans l'événement ; la même valeur est un
+/// refus sans effet ; chaque valeur s'écrit et se relit exactement (`parse`), aucune autre n'est admise.
+#[test]
+fn ac_p1_t11_priority_changes_only_priority() {
+    let state = opened(Sensitivity::Normal);
+    let v0 = conversation(&state).version();
+    assert_eq!(conversation(&state).priority(), Priority::Normal);
+    let set = |p| Command::SetPriority { cap: handler(1), priority: p };
+    assert_eq!(decide_events(&state, set(Priority::Normal), t(1)), Err(DomainError::NoChange));
+    let events = decide_events(&state, set(Priority::Urgent), t(1)).unwrap();
+    assert_eq!(events, vec![Event::PriorityChanged { to: Priority::Urgent }]);
+    let next = apply(&state, &events).unwrap();
+    let c = conversation(&next);
+    assert_eq!((c.priority(), c.status(), c.assignee()), (Priority::Urgent, ConversationStatus::Open, None));
+    assert_eq!(c.version(), v0.next().unwrap());
+    for priority in Priority::ALL {
+        assert_eq!(Priority::parse(priority.as_str()), Some(priority));
+    }
+    for other in ["", "URGENT", "urgent ", "5", "medium", "normal\n"] {
+        assert_eq!(Priority::parse(other), None, "{other:?}");
     }
 }

@@ -1,0 +1,155 @@
+//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation et priorité. Un formulaire de deux champs,
+//! `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
+//! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide` : les règles des
+//! demandes sensibles (pas de résolution sans les quatre yeux) restent celles du domaine.
+
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::authz::{CanAssign, can_assign, read_scope};
+use domain::conversation::{DomainError, Priority};
+use domain::decide::{Command, State as Conversation, decide};
+use domain::{AgentId, ConversationNumber, Timestamp, Version, limits};
+use store::conversation::{Change, PgRepo, RepoError};
+use store::reply::find;
+
+use crate::session::signed_in;
+use crate::{AppState, no_store};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Assign,
+    Status,
+    Priority,
+}
+
+/// Champs `version` et `value`, chacun présent une seule fois, et rien d'autre.
+fn fields(form: &[u8]) -> Option<(Version, String)> {
+    let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
+    let one = |name: &str| {
+        let mut found = pairs.iter().filter(|(key, _)| key == name);
+        match (found.next(), found.next()) {
+            (Some((_, value)), None) => Some(value.to_string()),
+            _ => None,
+        }
+    };
+    (pairs.len() == 2).then_some(())?;
+    let version = one("version")?;
+    let digits = !version.is_empty() && version.len() <= 19 && version.bytes().all(|b| b.is_ascii_digit());
+    Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?))
+}
+
+/// Action de statut : un mot fermé, jamais une valeur libre.
+fn status_command(cap: CanAssign, action: &str, now: Timestamp) -> Option<Command> {
+    Some(match action {
+        "resolve" => Command::Resolve { cap },
+        "reopen" => Command::Reopen { cap },
+        "unsnooze" => Command::Unsnooze { cap },
+        "spam" => Command::MarkSpam { cap },
+        "snooze" => {
+            Command::Snooze { cap, until: now.checked_add(Duration::from_secs(limits::SNOOZE_PRESET_SECS)).ok()? }
+        }
+        _ => return None,
+    })
+}
+
+fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> Response {
+    no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
+}
+
+pub(crate) async fn assign(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
+    run(Kind::Assign, state, headers, number, form).await
+}
+
+pub(crate) async fn set_status(
+    state: State<AppState>,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Status, state, headers, number, form).await
+}
+
+pub(crate) async fn set_priority(
+    state: State<AppState>,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Priority, state, headers, number, form).await
+}
+
+enum Outcome {
+    Done,
+    NotFound,
+    Refused(&'static str),
+}
+
+async fn run(
+    kind: Kind,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+    form: Bytes,
+) -> Response {
+    let prefix = &state.settings.conversation_prefix;
+    let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
+    let principal = match signed_in(&state, &headers).await {
+        Ok(Some((_, principal))) => principal,
+        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "tri : session illisible");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
+    let Some((expected, value)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let now = state.clock.now();
+    let command = match kind {
+        Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
+        Kind::Status => status_command(cap, &value, now),
+        Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),
+    };
+    let Some(command) = command else { return StatusCode::BAD_REQUEST.into_response() };
+    let done = async {
+        let Some(id) = find(&state.pool, number, read_scope(&principal)).await? else { return Ok(Outcome::NotFound) };
+        let repo = PgRepo::new(state.pool.clone());
+        let Some(conversation) = repo.load(id).await? else { return Ok(Outcome::NotFound) };
+        if conversation.version() != expected {
+            return Ok(Outcome::Refused("triage-stale"));
+        }
+        if let Command::Assign { agent, .. } = &command {
+            let mut conn = state.pool.acquire().await?;
+            let agents = store::agents::assignable(&mut conn).await?;
+            if !agents.iter().any(|a| a.id == agent.to_string()) {
+                return Ok(Outcome::Refused("triage-unknown-agent"));
+            }
+        }
+        let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
+            Ok(decided) => decided,
+            Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
+            Err(DomainError::SensitiveRequiresFourEyes) => return Ok(Outcome::Refused("triage-sensitive")),
+            Err(DomainError::InvalidTransition) => return Ok(Outcome::Refused("triage-invalid")),
+            Err(error) => return Err(RepoError::Domain(error)),
+        };
+        repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
+        Ok::<_, RepoError>(Outcome::Done)
+    };
+    match done.await {
+        Ok(Outcome::Done) => match HeaderValue::from_str(&format!("/c/{}", number.to_text(prefix))) {
+            Ok(to) => no_store([("HX-Redirect", to)].into_response()),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Outcome::Refused(id)) => status(&state, &headers, StatusCode::CONFLICT, id),
+        Err(RepoError::StaleVersion) => status(&state, &headers, StatusCode::CONFLICT, "triage-stale"),
+        Err(error) => {
+            tracing::error!(%error, "tri refusé par la base");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}

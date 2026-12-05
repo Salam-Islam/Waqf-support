@@ -4,6 +4,40 @@
 <main>
 <h1>{{ number }} · <bdi>{{ subject }}</bdi></h1>
 <p><bdi>{{ contact }}</bdi> &lt;<bdi>{{ email }}</bdi>&gt; · {{ tr.msg(status) }}{% if sensitive %} · <strong>{{ tr.msg("mark-sensitive") }}</strong>{% endif %}</p>
+{%- if let Some(t) = triage %}
+<section aria-labelledby="triage-title">
+<h2 id="triage-title">{{ tr.msg("triage-title") }}</h2>
+{%- for (value, key) in t.actions %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="value" value="{{ value }}">
+<button>{{ tr.msg(key) }}</button>
+</form>
+{%- endfor %}
+<form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label>
+<select id="triage-assignee" name="value">
+<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
+{%- for (id, name) in t.agents %}
+<option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select>
+<button>{{ tr.msg("triage-assign") }}</button>
+</form>
+<form hx-post="/c/{{ number }}/priority" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<label for="triage-priority">{{ tr.msg("triage-priority") }}</label>
+<select id="triage-priority" name="value">
+{%- for (value, key) in t.priorities %}
+<option value="{{ value }}"{% if t.priority == *value %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select>
+<button>{{ tr.msg("triage-set-priority") }}</button>
+</form>
+<p id="triage-status" role="status"></p>
+</section>
+{%- endif %}
 {%- if older > 0 %}
 <p>{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}

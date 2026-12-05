@@ -2,7 +2,9 @@
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
 use crate::authz::{CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
-use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
+use crate::conversation::{
+    Actor, ConversationStatus, DomainError, Outcome, Priority, Sensitivity, Trigger, transition,
+};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::timestamp::Timestamp;
@@ -14,6 +16,7 @@ pub struct Conversation {
     pub(crate) status: ConversationStatus,
     pub(crate) sensitivity: Sensitivity,
     pub(crate) assignee: Option<AgentId>,
+    pub(crate) priority: Priority,
     /// Emplacements fixes, sans doublon : borné par construction et sans allocation (vérifiable par Kani).
     pub(crate) tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION],
     pub(crate) version: Version,
@@ -27,12 +30,16 @@ impl Conversation {
         status: ConversationStatus,
         sensitivity: Sensitivity,
         assignee: Option<AgentId>,
+        priority: Priority,
         version: Version,
     ) -> Self {
-        Self { id, status, sensitivity, assignee, tags: [None; limits::MAX_TAGS_PER_CONVERSATION], version }
+        Self { id, status, sensitivity, assignee, priority, tags: [None; limits::MAX_TAGS_PER_CONVERSATION], version }
     }
     pub fn assignee(&self) -> Option<AgentId> {
         self.assignee
+    }
+    pub fn priority(&self) -> Priority {
+        self.priority
     }
     pub fn status(&self) -> ConversationStatus {
         self.status
@@ -73,6 +80,11 @@ pub enum Command {
     Tag {
         cap: CanAssign,
         tag: TagId,
+    },
+    /// Change la priorité (P1-T11a) ; refusée sans effet si elle est déjà celle-là.
+    SetPriority {
+        cap: CanAssign,
+        priority: Priority,
     },
     Snooze {
         cap: CanAssign,
@@ -118,6 +130,7 @@ pub enum Event {
     InternalNoteAdded { author: AgentId },
     Assigned { agent: AgentId },
     Tagged { tag: TagId },
+    PriorityChanged { to: Priority },
     StatusChanged { to: ConversationStatus },
     PublicReplyQueued { author: AgentId, message: MessageId },
     PublicReplySent { message: MessageId },
@@ -160,6 +173,7 @@ fn command_actor(command: &Command) -> Actor {
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
         | Command::Tag { cap, .. }
+        | Command::SetPriority { cap, .. }
         | Command::Snooze { cap, .. }
         | Command::Resolve { cap }
         | Command::Reopen { cap }
@@ -196,6 +210,10 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
+        Command::SetPriority { priority, .. } if conversation.priority == priority => {
+            return Err(DomainError::NoChange);
+        }
+        Command::SetPriority { priority, .. } => return Ok(vec![Event::PriorityChanged { to: priority }]),
         Command::Snooze { until, .. } => Trigger::Snooze { until },
         Command::Resolve { cap } => Trigger::Resolve { by: Actor::Agent(cap.agent()) },
         Command::Reopen { .. } => Trigger::Reopen,
@@ -266,6 +284,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
                 status: ConversationStatus::Open,
                 sensitivity: *sensitivity,
                 assignee: None,
+                priority: Priority::Normal,
                 tags: [None; limits::MAX_TAGS_PER_CONVERSATION],
                 version: Version::INITIAL,
             })));
@@ -280,6 +299,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             Event::ConversationOpened { .. } => return Err(DomainError::AlreadyOpened),
             Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
+            Event::PriorityChanged { to } => conversation.priority = *to,
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::authz::{
     AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
 };
-use crate::conversation::{Actor, ConversationStatus, Sensitivity, Trigger, transition};
+use crate::conversation::{Actor, ConversationStatus, Priority, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -108,6 +108,7 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
         status: any_status(),
         sensitivity: any_sensitivity(),
         assignee: if kani::any() { Some(any_agent()) } else { None },
+        priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)],
         tags,
         version: assumed(Version::new(kani::any())),
     }
@@ -144,18 +145,19 @@ fn kani_version_monotonic_status() {
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
 }
 
-/// K3, ouverture (refusée sur une conversation déjà ouverte), note et assignation.
+/// K3, ouverture (refusée sur une conversation déjà ouverte), note, assignation et priorité.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
-    let command = match kani::any::<u8>() % 3 {
+    let command = match kani::any::<u8>() % 4 {
         0 => Command::Open {
             cap: CanIngest::for_reception_job(),
             id: assumed(ConversationId::from_uuid(any_uuid())),
             sensitivity: any_sensitivity(),
         },
         1 => Command::AddNote { cap: any_noter() },
-        _ => Command::Assign { cap: any_handler(), agent: any_agent() },
+        2 => Command::Assign { cap: any_handler(), agent: any_agent() },
+        _ => Command::SetPriority { cap: any_handler(), priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)] },
     };
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
 }
@@ -193,7 +195,7 @@ fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 10 {
+    let other = match kani::any::<u8>() % 11 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },
@@ -203,6 +205,7 @@ fn kani_pending_only_after_send() {
         6 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         7 => Command::AddNote { cap: any_noter() },
         8 => Command::Assign { cap: any_handler(), agent: any_agent() },
+        9 => Command::SetPriority { cap: any_handler(), priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)] },
         _ => Command::SendPublicReply {
             cap: any_replier(),
             expected: before.version,

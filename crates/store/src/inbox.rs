@@ -100,6 +100,9 @@ pub struct ConversationHead {
     pub contact_email_verified: bool,
     /// Version lue, que le formulaire de réponse renvoie (P1-T9a : une réponse par version).
     pub version: i64,
+    /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
+    pub assignee_id: Option<String>,
+    pub priority: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -143,7 +146,8 @@ pub async fn conversation(
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
-                NULL::text AS contact_email, false AS contact_email_verified, c.version
+                NULL::text AS contact_email, false AS contact_email_verified, c.version,
+                c.assignee_id::text AS assignee_id, c.priority::text AS priority
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
          WHERE c.number = $1 AND ($2 OR NOT c.sensitive)",
     )

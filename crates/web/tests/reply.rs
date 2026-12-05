@@ -227,12 +227,12 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    let form_html = html.split("<form").nth(1).ok_or("pas de formulaire")?;
+    let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
     assert!(form_html.contains("<bdi>nadia@example.net</bdi>"), "{form_html}");
     assert!(form_html.contains(r#"<p role="note">"#) && form_html.contains("pas vérifiée"), "{form_html}");
     sqlx::query("UPDATE contact_emails SET status = 'verified'").execute(&pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    let form_html = html.split("<form").nth(1).ok_or("pas de formulaire")?;
+    let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
     assert!(form_html.contains("<bdi>nadia@example.net</bdi>") && !form_html.contains("pas vérifiée"), "{form_html}");
     Ok(())
 }

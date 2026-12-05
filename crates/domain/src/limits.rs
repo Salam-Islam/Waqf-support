@@ -245,5 +245,11 @@ pub const SETTLE_GIVE_UP_SECS: u64 = 86_400;
 pub const SETTLE_BATCH_MAX: u32 = 20;
 /// Résultat d'envoi inconnu : pause entre deux passages.
 pub const SETTLE_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
+pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
+/// Tri d'une conversation : durée du report proposé (« Reporter »), en secondes (24 h).
+pub const SNOOZE_PRESET_SECS: u64 = 86_400;
+/// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
+pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;

@@ -56,3 +56,22 @@ pub async fn create_with_passkey(
     audit::append(conn, &entry).await?;
     Ok(NewAgent { agent: id })
 }
+
+/// Un agent à qui une conversation peut être assignée : actif, et dont le rôle traite les conversations.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Assignable {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// Les agents assignables, par nom puis identifiant, au plus `ASSIGNABLE_AGENTS_MAX` (un `viewer` ou un compte
+/// désactivé n'y figure jamais). Même liste pour le choix de l'écran et pour la vérification de l'assignation.
+pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id::text AS id, display_name FROM agents
+         WHERE disabled_at IS NULL AND role IN ('admin', 'agent', 'kb_editor') ORDER BY display_name, id LIMIT $1",
+    )
+    .bind(i64::try_from(domain::limits::ASSIGNABLE_AGENTS_MAX).unwrap_or(i64::MAX))
+    .fetch_all(conn)
+    .await
+}
