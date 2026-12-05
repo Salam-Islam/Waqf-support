@@ -2,7 +2,7 @@
 //! ni le hasard lui-même : on les lui donne.
 
 use crate::email::EmailAddress;
-use crate::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
+use crate::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
 use crate::timestamp::Timestamp;
 
 /// Heure courante. Production : horloge système (dans `app`) ; tests : `testkit::FakeClock`.
@@ -165,6 +165,13 @@ impl SendFailure {
         let secs = crate::limits::OUTBOX_BACKOFF_SECS.get(index.min(last)).copied()?;
         Some(std::time::Duration::from_secs(secs))
     }
+}
+
+/// Contrôle du dossier « Envoyés » d'une boîte (EMAIL §4.4) : la copie d'une réponse y est-elle ? Lecture seule, rien
+/// n'est marqué ni déplacé. `FolderMissing` si la boîte n'a pas de dossier réglé ou si le serveur ne le connaît pas :
+/// jamais « absent », qui ferait conclure à tort que le message n'est pas parti.
+pub trait SentLookup {
+    fn has_message_id(&mut self, id: &SentMessageId) -> impl Future<Output = Result<bool, SourceError>> + Send;
 }
 
 /// Envoi d'un message (SMTP en production, faux en mémoire dans les tests).

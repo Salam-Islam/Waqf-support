@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use async_imap::Session;
 use contract::{Error, TestMailbox, TestResult, uids};
 use domain::limits;
-use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SourceError, UidValidity};
-use domain::ports::InboundMailSource;
+use domain::mailbox::{Fetched, ImapUid, MailCursor, MailFolder, SecretName, SentMessageId, SourceError, UidValidity};
+use domain::ports::{InboundMailSource, SentLookup};
 use futures_util::TryStreamExt;
 use mail::imap::{system_tls, tls_with_roots};
 use mail::{ImapIdleSource, ImapSettings, SecretRef};
@@ -48,7 +48,13 @@ fn secret(test: &str, value: &str) -> Result<SecretRef, Error> {
 }
 
 fn settings(user: &str) -> ImapSettings {
-    ImapSettings { host: "localhost".into(), port: PORT, user: user.into(), junk_folder: Some("Junk".into()) }
+    ImapSettings {
+        host: "localhost".into(),
+        port: PORT,
+        user: user.into(),
+        junk_folder: Some("Junk".into()),
+        sent_folder: Some("Sent".into()),
+    }
 }
 
 /// La source à tester, et à côté une session « humaine » qui dépose les emails et lit les drapeaux.
@@ -188,5 +194,47 @@ async fn ac_p1_t1_imap_seen_refused_on_validity_change() -> TestResult {
     let other = UidValidity::new(validity.get().wrapping_add(1).max(1)).ok_or("nulle")?;
     assert_eq!(boxes.source.mark_seen(MailFolder::Inbox, other, uid).await, Err(SourceError::UidValidityMismatch));
     assert_eq!(boxes.seen(MailFolder::Inbox, uid).await?, Some(false));
+    Ok(())
+}
+
+// ---- P1-T9c : contrôle du dossier « Envoyés » (EMAIL §4.4, `sent_copy = server`) ----
+
+fn sent_id(n: u8) -> Result<SentMessageId, Error> {
+    Ok(SentMessageId::parse(&format!("<0190a8f0-0000-7000-8000-0000000000{n:02x}@reply.example.org>"))?)
+}
+
+/// Le `Message-ID` écrit par l'application est trouvé dans « Envoyés », un autre non, et la recherche ne change rien :
+/// ni drapeau `\Seen`, ni dossier de réception touché.
+#[tokio::test]
+async fn ac_p1_t9c_sent_lookup_finds_only_the_written_message_id() -> TestResult {
+    let mut boxes = Dovecot::open("sent-lookup").await?;
+    boxes.admin.create("Sent").await?;
+    let copy =
+        b"Message-ID: <0190a8f0-0000-7000-8000-0000000000e1@reply.example.org>\r\nSubject: Re: test\r\n\r\nSalam";
+    boxes.admin.append("Sent", None, None, copy).await?;
+    // Un message d'identifiant voisin (même domaine, autre identifiant) et une citation dans un autre en-tête.
+    let other = b"Message-ID: <0190a8f0-0000-7000-8000-0000000000e2@reply.example.org>\r\nReferences: <0190a8f0-0000-7000-8000-0000000000e3@reply.example.org>\r\n\r\nx";
+    boxes.admin.append("Sent", None, None, other).await?;
+    assert!(boxes.source.has_message_id(&sent_id(0xe1)?).await?);
+    assert!(boxes.source.has_message_id(&sent_id(0xe2)?).await?);
+    assert!(!boxes.source.has_message_id(&sent_id(0xe3)?).await?, "une citation dans References n'est pas une copie");
+    assert!(!boxes.source.has_message_id(&sent_id(0xe4)?).await?);
+    boxes.admin.examine("Sent").await?;
+    let flags: Vec<_> = boxes.admin.fetch("1:*", "FLAGS").await?.try_collect().await?;
+    assert!(flags.iter().all(|f| f.flags().all(|flag| flag != async_imap::types::Flag::Seen)));
+    Ok(())
+}
+
+/// Pas de dossier réglé, ou dossier absent du serveur : `FolderMissing`, jamais « absent » (ce serait relancer à tort).
+#[tokio::test]
+async fn ac_p1_t9c_sent_lookup_missing_folder_is_an_error() -> TestResult {
+    let boxes = Dovecot::open("sent-missing").await?;
+    // Dovecot crée « Sent » à la demande : un dossier réglé mais inconnu du serveur s'appelle autrement.
+    let absent = ImapSettings { sent_folder: Some("Dossier-inconnu".into()), ..settings(&boxes.user) };
+    let mut source = ImapIdleSource::new(absent, secret("sent-absent", PASSWORD)?, test_tls()?);
+    assert_eq!(source.has_message_id(&sent_id(0xe1)?).await, Err(SourceError::FolderMissing));
+    let unset = ImapSettings { sent_folder: None, ..settings(&boxes.user) };
+    let mut source = ImapIdleSource::new(unset, secret("sent-unset", PASSWORD)?, test_tls()?);
+    assert_eq!(source.has_message_id(&sent_id(0xe1)?).await, Err(SourceError::FolderMissing));
     Ok(())
 }

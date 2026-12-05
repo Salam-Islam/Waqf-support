@@ -250,6 +250,7 @@ async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause)
             port: mailbox.imap_port,
             user: mailbox.login.clone(),
             junk_folder: mailbox.junk_folder.clone(),
+            sent_folder: None,
         };
         Ok(mail::ImapIdleSource::new(settings, secret, mail::imap::system_tls()?))
     };

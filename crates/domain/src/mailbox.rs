@@ -12,6 +12,36 @@ pub enum MailFolder {
     Junk,
 }
 
+/// Longueur maximale d'un nom de domaine (RFC 1035) ; borne le `Message-ID` cherché dans « Envoyés ».
+const SENT_ID_DOMAIN_MAX: usize = 253;
+
+/// `Message-ID` d'une réponse écrit par l'application (`<uuid@domaine-de-réponse>`, EMAIL §4.1), reparsé à la frontière
+/// avant d'entrer dans une commande IMAP de recherche (EMAIL §4.4) : un identifiant tiers (`client-1@example.net`) ou
+/// tout texte qui pourrait modifier la commande (guillemet, espace, retour à la ligne, `\`, `(`, `{`, `*`) est refusé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentMessageId(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Message-ID de réponse invalide")]
+pub struct SentMessageIdError;
+
+impl SentMessageId {
+    pub fn parse(text: &str) -> Result<Self, SentMessageIdError> {
+        let inner = text.strip_prefix('<').and_then(|t| t.strip_suffix('>')).ok_or(SentMessageIdError)?;
+        let (uuid, domain) = inner.split_once('@').ok_or(SentMessageIdError)?;
+        let uuid_ok = matches!(uuid.len(), 32 | 36) && uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        let domain_ok = !domain.is_empty()
+            && domain.len() <= SENT_ID_DOMAIN_MAX
+            && !domain.starts_with(['.', '-'])
+            && domain.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if uuid_ok && domain_ok { Ok(Self(text.to_owned())) } else { Err(SentMessageIdError) }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// UID IMAP d'un email : entier de 32 bits non nul (RFC 9051 §2.3.1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ImapUid(NonZeroU32);

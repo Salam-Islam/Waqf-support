@@ -11,8 +11,8 @@ use std::sync::Arc;
 use async_imap::error::Error as ImapError;
 use async_imap::{Client, Session};
 use domain::limits;
-use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
-use domain::ports::InboundMailSource;
+use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
+use domain::ports::{InboundMailSource, SentLookup};
 use futures_util::TryStreamExt;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
@@ -36,6 +36,8 @@ pub struct ImapSettings {
     pub user: String,
     /// Dossier des indésirables ; `None` : le dossier `Junk` est introuvable.
     pub junk_folder: Option<String>,
+    /// Dossier « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible (EMAIL §4.4).
+    pub sent_folder: Option<String>,
 }
 
 pub struct ImapIdleSource {
@@ -177,6 +179,20 @@ impl ImapIdleSource {
         Ok(batch)
     }
 
+    /// Recherche du `Message-ID` dans « Envoyés », en lecture seule (`EXAMINE`). L'identifiant est un `SentMessageId` :
+    /// ni guillemet ni caractère de commande n'y entre. `HEADER` cherche une sous-chaîne, mais les chevrons bornent
+    /// l'identifiant ; seul l'en-tête `Message-ID` compte (une citation dans `References` ne trouve rien).
+    async fn has_message_id_now(&mut self, id: &SentMessageId) -> Result<bool, SourceError> {
+        let folder = self.settings.sent_folder.clone().ok_or(SourceError::FolderMissing)?;
+        let mut session = self.session().await?;
+        session.get_mut().reset();
+        bounded(session.examine(&folder)).await?;
+        session.get_mut().reset();
+        let found = bounded(session.uid_search(format!("HEADER Message-ID \"{}\"", id.as_str()))).await?;
+        self.session = Some(session);
+        Ok(!found.is_empty())
+    }
+
     async fn mark_seen_now(
         &mut self,
         folder: MailFolder,
@@ -227,5 +243,11 @@ impl InboundMailSource for ImapIdleSource {
     }
     fn wait_for_new(&mut self, folder: MailFolder) -> impl Future<Output = Result<(), SourceError>> + Send {
         self.wait_now(folder)
+    }
+}
+
+impl SentLookup for ImapIdleSource {
+    fn has_message_id(&mut self, id: &SentMessageId) -> impl Future<Output = Result<bool, SourceError>> + Send {
+        self.has_message_id_now(id)
     }
 }
