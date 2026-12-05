@@ -365,7 +365,10 @@ terminée ni annulée ; `jobs::outbox::smtp_opener` n'ouvre que les secrets `mai
 l'architecte du 4 déc. ; test TLS sur Dovecot ; passage en « en attente » ; annulation 10 s). **T9c1** (résultat inconnu) : `mail::smtp` pilote la
 connexion de lettre étape par étape ; `SendFailure::Unknown` = coupure ou délai après le début du contenu seulement (lettre ne dit pas l'étape : la session suit
 elle-même si `DATA` est parti) ; session bornée à 120 s ; jamais relancé, message en échec `unknown_result`, page « résultat inconnu : vérifiez Envoyés » ;
-les erreurs « client » de lettre ne sont plus rangées sous `tls`. T9b3 : copie dans « Envoyés » (`sent_copy`).
+les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (renvoi humain) : `POST /c/WS-n/resend` (CSRF, `can_reply` sinon 403), bouton affiché seulement sous un message `unknown_result` ;
+`store::reply::resend_unknown` (verrou de la conversation, nouvelle ligne d'outbox `send_email:<message>:<k>` avec la même charge utile donc le même
+`Message-ID`, message de nouveau en file, audit `reply.resent` sans contenu, dans la même transaction) ; au plus 3 renvois par message
+(`REPLY_RESEND_MAX`). T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

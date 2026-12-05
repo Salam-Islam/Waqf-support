@@ -26,6 +26,13 @@
 <iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="480"></iframe>
 </details>
 {%- endif %}
+{%- if m.resend %}
+<form hx-post="/c/{{ number }}/resend" hx-target="#resend-status-{{ m.id }}">
+<input type="hidden" name="message" value="{{ m.id }}">
+<button>{{ tr.msg("resend-send") }}</button>
+<p id="resend-status-{{ m.id }}" role="status"></p>
+</form>
+{%- endif %}
 </article>
 {%- endfor %}
 {%- if let Some(version) = reply_version %}

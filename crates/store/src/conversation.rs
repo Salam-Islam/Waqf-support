@@ -33,6 +33,9 @@ pub enum RepoError {
     /// Réponse publique (P1-T9a) : la conversation n'a pas de boîte mail d'où partir.
     #[error("conversation sans boîte mail")]
     NoMailbox,
+    /// Renvoi (P1-T9c2) : le message n'est pas (ou plus) un envoi au résultat inconnu de cette conversation, ou la limite de renvois est atteinte.
+    #[error("message non renvoyable")]
+    NotResendable,
     /// Réponse publique (P1-T9a) : le contact n'a aucun email utilisable (expéditeur illisible, usurpé, ou qui rebondit).
     #[error("contact sans email utilisable")]
     NoRecipient,

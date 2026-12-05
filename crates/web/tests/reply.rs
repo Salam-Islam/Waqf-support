@@ -257,3 +257,138 @@ async fn ac_p1_t9b_page_shows_delivery_state(pool: PgPool) -> R<()> {
     }
     Ok(())
 }
+
+// ---- P1-T9c2 : « renvoyer » après un résultat inconnu ----
+
+/// Réponse mise en file puis déclarée au résultat inconnu (comme le fait le worker) ; renvoie l'identifiant du message.
+async fn unknown_reply(pool: &PgPool, app: &Router, agent: &Agent, n: i64) -> R<String> {
+    let version = form_version(app, n, agent).await?;
+    assert_eq!(post(app, n, agent, form(&version, "Salam"), true).await?.0, StatusCode::OK);
+    mark_unknown(pool).await
+}
+
+async fn mark_unknown(pool: &PgPool) -> R<String> {
+    sqlx::query(
+        "UPDATE outbox SET dead_at = now(), send_error = 'unknown_result', attempts = 1
+         WHERE id = (SELECT id FROM outbox ORDER BY created_at DESC, id DESC LIMIT 1)",
+    )
+    .execute(pool)
+    .await?;
+    Ok(sqlx::query_scalar("UPDATE messages SET delivery = 'failed' WHERE kind = 'public_reply' RETURNING id::text")
+        .fetch_one(pool)
+        .await?)
+}
+
+async fn resend(
+    app: &Router,
+    n: i64,
+    who: &Agent,
+    message: &str,
+    csrf: bool,
+) -> R<(StatusCode, Option<String>, String)> {
+    let mut req = Request::post(format!("/c/WS-{n}/resend"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(format!("message={message}")))?).await?;
+    let status = res.status();
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// (lignes d'outbox, lignes d'outbox sans fin, messages en file)
+async fn resend_state(pool: &PgPool) -> R<(i64, i64, i64)> {
+    Ok(sqlx::query_as(
+        "SELECT (SELECT count(*) FROM outbox), (SELECT count(*) FROM outbox WHERE dead_at IS NULL AND sent_at IS NULL),
+                (SELECT count(*) FROM messages WHERE delivery = 'queued')",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Le renvoi met le MÊME message (même `Message-ID`) de nouveau en file, une seule fois, et laisse une trace d'audit
+/// sans contenu ; deux clics ne donnent pas deux envois.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(&format!("/c/WS-{n}/resend")) && html.contains("vérifiez le dossier"), "{html}");
+    let before: serde_json::Value = sqlx::query_scalar("SELECT payload FROM outbox").fetch_one(&pool).await?;
+    let (status, redirect, _) = resend(&app, n, &agent, &message, true).await?;
+    assert_eq!((status, redirect.as_deref()), (StatusCode::OK, Some(format!("/c/WS-{n}").as_str())));
+    assert_eq!(resend_state(&pool).await?, (2, 1, 1));
+    let payloads: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT payload FROM outbox ORDER BY created_at, id").fetch_all(&pool).await?;
+    assert_eq!(payloads, vec![before.clone(), before]);
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT idempotency_key FROM outbox ORDER BY created_at, id").fetch_all(&pool).await?;
+    assert!(keys.iter().all(|k| k.starts_with(&format!("send_email:{message}"))) && keys[0] != keys[1], "{keys:?}");
+    let audit: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, target FROM audit.audit_log WHERE action = 'reply.resent'")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(audit.len(), 1);
+    assert!(audit[0].1.as_deref().is_some_and(|t| t.contains(&message)), "{audit:?}");
+    // Un deuxième clic : le message n'est plus au résultat inconnu.
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
+    assert_eq!(resend_state(&pool).await?, (2, 1, 1));
+    Ok(())
+}
+
+/// Le renvoi n'existe que pour `unknown_result` : ni un message envoyé, ni en file, ni un refus définitif.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    for (delivery, error) in
+        [("queued", "unknown_result"), ("sent", "unknown_result"), ("failed", "smtp_permanent:550")]
+    {
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery").bind(delivery).execute(&pool).await?;
+        sqlx::query("UPDATE outbox SET send_error = $1").bind(error).execute(&pool).await?;
+        assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT, "{delivery} {error}");
+        let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        assert!(!html.contains("/resend"), "{delivery} {error}");
+    }
+    assert_eq!(resend_state(&pool).await?.0, 1);
+    let unknown = "0190a8f0-0000-7000-8000-0000000000ff";
+    assert_eq!(resend(&app, n, &agent, unknown, true).await?.0, StatusCode::CONFLICT);
+    assert_eq!(resend(&app, n, &agent, "pas-un-uuid", true).await?.0, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+/// `viewer` : 403 et pas de bouton ; sans jeton CSRF : 403 ; le message d'une autre conversation (ou sensible, hors portée)
+/// n'est pas renvoyable ; au plus `REPLY_RESEND_MAX` renvois par message.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_resend_forbidden_and_bounded(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    assert_eq!(resend(&app, n, &viewer, &message, true).await?.0, StatusCode::FORBIDDEN);
+    assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/resend"));
+    assert_eq!(resend(&app, n, &agent, &message, false).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(resend_state(&pool).await?.0, 1);
+    let other: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, 'email', 'Autre', 'open', now() FROM conversations LIMIT 1 RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(resend(&app, other, &agent, &message, true).await?.0, StatusCode::CONFLICT);
+    for round in 1..=limits::REPLY_RESEND_MAX {
+        assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::OK, "renvoi {round}");
+        mark_unknown(&pool).await?;
+    }
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
+    assert_eq!(resend_state(&pool).await?.0, 1 + i64::from(limits::REPLY_RESEND_MAX));
+    Ok(())
+}
