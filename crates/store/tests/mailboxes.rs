@@ -45,6 +45,31 @@ async fn ac_p1_t1_secret_name_matches_database(pool: PgPool) -> sqlx::Result<()>
     Ok(())
 }
 
+/// Dossier « Envoyés » (0018) : nom borné et sans caractère de contrôle comme `junk_folder` ; absent par défaut
+/// (contrôle impossible) ; `app_rw` peut le régler.
+#[sqlx::test]
+async fn ac_p1_t9c_sent_folder_checks(pool: PgPool) -> sqlx::Result<()> {
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
+    let default: Option<String> = sqlx::query_scalar("SELECT sent_folder FROM mailboxes").fetch_one(&pool).await?;
+    assert_eq!(default, None);
+    let set = "UPDATE mailboxes SET sent_folder = $1";
+    let check = Some(CHECK_VIOLATION.to_string());
+    for (name, accepted) in [
+        ("Sent", true),
+        ("INBOX.Sent Items", true),
+        ("", false),
+        ("Sent\r\nA1 DELETE", false),
+        (&"x".repeat(255), true),
+        (&"x".repeat(256), false),
+    ] {
+        let result = sqlx::query(set).bind(name).execute(&pool).await;
+        assert_eq!(sqlstate(result)?, if accepted { None } else { check.clone() }, "{name:?}");
+    }
+    let mut conn = pool.acquire().await?;
+    assert_eq!(as_role(&mut conn, "app_rw", "UPDATE mailboxes SET sent_folder = 'Sent'").await?, None);
+    Ok(())
+}
+
 #[sqlx::test]
 async fn ac_p1_t1_mailbox_cursor_checks(pool: PgPool) -> sqlx::Result<()> {
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;

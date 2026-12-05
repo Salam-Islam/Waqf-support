@@ -371,8 +371,9 @@ les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (r
 (`REPLY_RESEND_MAX`). **T9c3** (annulation) : `not_before` = mise en file + 10 s (`REPLY_CANCEL_WINDOW_SECS`) ; `POST /c/WS-n/cancel` (CSRF, `can_reply` sinon 403) ;
 `store::reply::cancel_queued` refuse si la ligne est déjà réservée (`attempts = 0`) ou si le délai est passé ; message « annulé », audit `reply.cancelled`.
 **T9c4a** (recherche dans « Envoyés ») : port `domain::ports::SentLookup`, `domain::mailbox::SentMessageId` (identifiant reparsé avant toute commande IMAP),
-`ImapIdleSource::has_message_id` (`EXAMINE` + `UID SEARCH HEADER Message-ID`, lecture seule), réglage `ImapSettings.sent_folder` ; la migration `sent_folder`
-et la tâche qui règle les résultats inconnus suivent (T9c4b). T9b3 : copie dans « Envoyés » (`sent_copy`).
+`ImapIdleSource::has_message_id` (`EXAMINE` + `UID SEARCH HEADER Message-ID`, lecture seule), réglage `ImapSettings.sent_folder` ; **T9c4b** (règlement des résultats inconnus) : migration 0018 (`mailboxes.sent_folder`, NULL = contrôle impossible ;
+`outbox.settle_checks`), tâche `jobs::outbox::settle_unknown` (3 contrôles à 1, 5 et 15 min, 20 lignes par passage, abandon après un jour ; seul un « trouvé » marque
+`sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

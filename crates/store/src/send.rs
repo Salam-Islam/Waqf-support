@@ -3,6 +3,8 @@
 //! comptée, bail posé), puis l'envoi se fait sans transaction ouverte. Un travailleur disparu laisse sa ligne se
 //! reprendre à l'expiration du bail ; après la dernière tentative, elle se termine en `unknown_result`.
 
+use domain::MessageId;
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::limits;
 use domain::timestamp::Timestamp;
 use sqlx::{PgConnection, PgPool};
@@ -204,4 +206,87 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         references: references.iter().map(|r| angle(r)).collect(),
         quoted: rfc_id.is_some().then(|| new_text.unwrap_or(body_text)),
     }))
+}
+
+/// Une réponse au résultat d'envoi inconnu, à chercher dans « Envoyés » : sa ligne d'outbox, son message et sa boîte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsettled {
+    pub outbox_id: String,
+    pub message_id: String,
+    pub mailbox_id: String,
+}
+
+/// Les contrôles dus (P1-T9c4b, EMAIL §4.4) : la DERNIÈRE ligne d'outbox du message est terminée en `unknown_result`, le
+/// message est toujours en échec (un renvoi humain l'a sinon remis en file), la boîte dépose elle-même la copie
+/// (`sent_copy = server`, dossier réglé), et le prochain contrôle est échu : 1, 5 puis 15 min après la fin de la ligne
+/// (`SETTLE_CHECK_DELAYS_SECS`), pas plus d'un jour après (`SETTLE_GIVE_UP_SECS`).
+pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Unsettled>, RepoError> {
+    let delays: Vec<i64> = limits::SETTLE_CHECK_DELAYS_SECS
+        .iter()
+        .map(|d| i64::try_from(*d))
+        .collect::<Result<_, _>>()
+        .map_err(|_| RepoError::Corrupt)?;
+    let give_up = i64::try_from(limits::SETTLE_GIVE_UP_SECS).map_err(|_| RepoError::Corrupt)?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT o.id::text, m.id::text, c.mailbox_id::text
+         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
+         JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+         WHERE o.kind = 'send_email' AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL AND o.sent_at IS NULL
+           AND o.settle_checks < $3
+           AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.payload->>'message_id' = o.payload->>'message_id'
+                           AND (n.created_at, n.id) > (o.created_at, o.id))
+           AND m.kind = 'public_reply' AND m.delivery = 'failed'
+           AND b.enabled AND b.sent_copy = 'server' AND b.sent_folder IS NOT NULL
+           AND o.dead_at + ($4::bigint[])[o.settle_checks + 1] * interval '1 second' <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+           AND o.dead_at + $5::bigint * interval '1 second' > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+         ORDER BY o.dead_at, o.id LIMIT $2",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i64::from(max))
+    .bind(i16::try_from(delays.len()).map_err(|_| RepoError::Corrupt)?)
+    .bind(delays)
+    .bind(give_up)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(outbox_id, message_id, mailbox_id)| Unsettled { outbox_id, message_id, mailbox_id })
+        .collect())
+}
+
+/// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » et l'audit `reply.settled_sent` est écrit dans la
+/// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
+/// en échec (un humain l'a remis en file entre-temps) : rien n'est modifié.
+pub async fn settle_sent(pool: &PgPool, item: &Unsettled) -> Result<bool, RepoError> {
+    let message = MessageId::parse(&item.message_id).map_err(|_| RepoError::Corrupt)?;
+    let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
+    let mut tx = pool.begin().await?;
+    let done = sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'failed'")
+        .bind(&item.message_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if done == 1 {
+        let entry = AuditEntry {
+            actor: AuditActor::System,
+            action: AuditCode::from_static("reply.settled_sent").map_err(|_| RepoError::Corrupt)?,
+            target: Some(target),
+            ip_hash: None,
+            details: AuditDetails::default(),
+        };
+        crate::audit::append(&mut tx, &entry).await?;
+    }
+    tx.commit().await?;
+    Ok(done == 1)
+}
+
+/// Un contrôle a eu lieu et le `Message-ID` n'est pas dans « Envoyés » : il est compté (3 au plus). Rien d'autre ne change :
+/// le message reste en échec, aucun renvoi automatique.
+pub async fn record_absent(pool: &PgPool, item: &Unsettled) -> Result<(), RepoError> {
+    sqlx::query("UPDATE outbox SET settle_checks = settle_checks + 1 WHERE id = $1::uuid AND settle_checks < $2")
+        .bind(&item.outbox_id)
+        .bind(i16::try_from(limits::SETTLE_CHECK_DELAYS_SECS.len()).map_err(|_| RepoError::Corrupt)?)
+        .execute(pool)
+        .await?;
+    Ok(())
 }

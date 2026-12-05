@@ -1,0 +1,214 @@
+//! P1-T9c4b : contrôle de « Envoyés » après un résultat d'envoi inconnu (EMAIL §4.4). Faux dossier en mémoire, base jetable.
+//! Données inventées, domaines `example.*`.
+
+use std::sync::Mutex;
+
+use domain::mailbox::{SentMessageId, SourceError};
+use domain::ports::SentLookup;
+use domain::timestamp::Timestamp;
+use jobs::outbox::{Settled, settle_unknown};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::mailboxes::MailboxConfig;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+const MESSAGE: &str = "0190a8f0-0000-7000-8000-0000000000e1";
+const T0: i64 = 1_796_205_600_000_000;
+const SECOND: i64 = 1_000_000;
+
+/// Faux dossier : répond selon `script` (puis « absent ») et garde chaque identifiant cherché.
+struct Folder {
+    script: Mutex<Vec<Result<bool, SourceError>>>,
+    searched: Mutex<Vec<String>>,
+}
+
+impl Folder {
+    fn new(script: Vec<Result<bool, SourceError>>) -> Self {
+        Self { script: Mutex::new(script), searched: Mutex::new(Vec::new()) }
+    }
+    fn searched(&self) -> Vec<String> {
+        self.searched.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+struct Shared<'a>(&'a Folder);
+
+impl SentLookup for Shared<'_> {
+    async fn has_message_id(&mut self, id: &SentMessageId) -> Result<bool, SourceError> {
+        if let Ok(mut searched) = self.0.searched.lock() {
+            searched.push(id.as_str().to_owned());
+        }
+        let mut script = self.0.script.lock().map_err(|_| SourceError::Protocol)?;
+        if script.is_empty() { Ok(false) } else { script.remove(0) }
+    }
+}
+
+async fn app_pool(pool: &PgPool) -> Result<PgPool, Error> {
+    let options = (*pool.connect_options()).clone();
+    Ok(PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with(options)
+        .await?)
+}
+
+/// Une réponse dont le résultat d'envoi est inconnu depuis `T0` : message en échec, ligne d'outbox terminée en
+/// `unknown_result`, boîte dont le serveur dépose la copie dans « Sent ».
+async fn fixture(pool: &PgPool) -> Result<(), Error> {
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ('0190a8f0-0000-7000-8000-00000000000a', 'a@example.org', 'Aïcha', 'agent');
+         INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, sent_copy, sent_folder)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'support@example.org', 'reply.example.org', 'imap.example.org', 993,
+                   'smtp.example.org', 587, 'mailbox-support', 'server', 'Sent');
+         INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'Nadia');
+         INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000c1', '0190a8f0-0000-7000-8000-0000000000d1',
+                   '0190a8f0-0000-7000-8000-0000000000b1', 'email', 'Écran noir', 'open', now());
+         INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
+                   '0190a8f0-0000-7000-8000-00000000000a', 'Salam, c''est corrigé.', 'failed');
+         INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at, attempts, send_error, dead_at)
+           VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1',
+                   '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\"}', 'epoch', 'epoch', 1, 'unknown_result',
+                   'epoch'::timestamptz + 1796205600000000 * interval '1 microsecond')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn settle(app: &PgPool, folder: &Folder, at: i64) -> Result<Settled, Error> {
+    let connect = |_: &MailboxConfig| Ok::<_, SourceError>(Shared(folder));
+    Ok(settle_unknown(app, connect, Timestamp::from_unix_micros(at)?).await?)
+}
+
+/// (livraison du message, `send_error` de la ligne, contrôles faits, nombre de lignes d'outbox).
+async fn state(pool: &PgPool) -> Result<(String, Option<String>, i16, i64), Error> {
+    Ok(sqlx::query_as(
+        "SELECT m.delivery::text, o.send_error, o.settle_checks, (SELECT count(*) FROM outbox)
+         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn audit_actions(pool: &PgPool) -> Result<Vec<(String, String)>, Error> {
+    Ok(sqlx::query_as("SELECT action, actor_kind FROM audit.audit_log WHERE action LIKE 'reply.%' ORDER BY seq")
+        .fetch_all(pool)
+        .await?)
+}
+
+/// La copie est dans « Envoyés » : le message passe en « envoyé » sans intervention, la ligne d'outbox garde son
+/// `unknown_result` (historique), l'audit note le règlement sans contenu, et l'identifiant cherché est celui écrit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_settle_found_marks_sent_and_audits(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Ok(true)]);
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(folder.searched(), vec![format!("<{MESSAGE}@reply.example.org>")]);
+    assert_eq!(state(&pool).await?, ("sent".to_owned(), Some("unknown_result".to_owned()), 0, 1));
+    assert_eq!(audit_actions(&pool).await?, vec![("reply.settled_sent".to_owned(), "system".to_owned())]);
+    // Réglé une fois : aucun nouveau contrôle, aucun second audit.
+    assert_eq!(settle(&app, &folder, T0 + 3_600 * SECOND).await?, Settled::default());
+    assert_eq!(folder.searched().len(), 1);
+    assert_eq!(audit_actions(&pool).await?.len(), 1);
+    Ok(())
+}
+
+/// Trois contrôles à 1, 5 et 15 minutes de la fin de la ligne, pas avant. Jamais trouvé : le message reste en échec,
+/// la ligne reste `unknown_result`, et RIEN n'est renvoyé (ni nouvelle ligne d'outbox) : c'est un humain qui décide.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_settle_absent_after_three_checks_stays_failed_without_resend(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![]);
+    let absent = Settled { found: 0, absent: 1, deferred: 0 };
+    assert_eq!(settle(&app, &folder, T0 + 59 * SECOND).await?, Settled::default());
+    assert_eq!(settle(&app, &folder, T0 + 60 * SECOND).await?, absent);
+    assert_eq!(settle(&app, &folder, T0 + 299 * SECOND).await?, Settled::default());
+    assert_eq!(settle(&app, &folder, T0 + 300 * SECOND).await?, absent);
+    assert_eq!(settle(&app, &folder, T0 + 899 * SECOND).await?, Settled::default());
+    assert_eq!(settle(&app, &folder, T0 + 900 * SECOND).await?, absent);
+    assert_eq!(folder.searched().len(), 3);
+    assert_eq!(state(&pool).await?, ("failed".to_owned(), Some("unknown_result".to_owned()), 3, 1));
+    // Après le troisième contrôle, plus aucune recherche, même des heures plus tard.
+    assert_eq!(settle(&app, &folder, T0 + 7_200 * SECOND).await?, Settled::default());
+    assert_eq!(folder.searched().len(), 3);
+    assert!(audit_actions(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// Dossier inconnu du serveur ou serveur injoignable : jamais « absent ». Rien ne change, le contrôle n'est pas
+/// consommé, et il est refait au passage suivant ; trouvé ensuite, le message passe en « envoyé ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_settle_folder_missing_or_network_error_changes_nothing(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Err(SourceError::FolderMissing), Err(SourceError::Unavailable), Ok(true)]);
+    let deferred = Settled { found: 0, absent: 0, deferred: 1 };
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, deferred);
+    assert_eq!(state(&pool).await?, ("failed".to_owned(), Some("unknown_result".to_owned()), 0, 1));
+    assert_eq!(settle(&app, &folder, T0 + 121 * SECOND).await?, deferred);
+    assert_eq!(state(&pool).await?, ("failed".to_owned(), Some("unknown_result".to_owned()), 0, 1));
+    assert!(audit_actions(&pool).await?.is_empty());
+    assert_eq!(settle(&app, &folder, T0 + 181 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(state(&pool).await?.0, "sent");
+    Ok(())
+}
+
+/// Seules les réponses en échec `unknown_result` d'une boîte dont le serveur dépose la copie (`sent_copy = server`,
+/// dossier réglé) sont contrôlées : ni boîte `append`, ni dossier non réglé, ni message déjà remis en file par un
+/// humain, ni autre cause d'échec, ni ligne terminée depuis plus d'un jour.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_settle_only_unknown_results_of_server_copy_mailboxes(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![]);
+    // (aliénation, rétablissement)
+    let cases = [
+        ("UPDATE mailboxes SET sent_copy = 'append'", "UPDATE mailboxes SET sent_copy = 'server'"),
+        ("UPDATE mailboxes SET sent_folder = NULL", "UPDATE mailboxes SET sent_folder = 'Sent'"),
+        ("UPDATE mailboxes SET enabled = false", "UPDATE mailboxes SET enabled = true"),
+        ("UPDATE messages SET delivery = 'queued'", "UPDATE messages SET delivery = 'failed'"),
+        ("UPDATE messages SET delivery = 'sent'", "UPDATE messages SET delivery = 'failed'"),
+        ("UPDATE outbox SET send_error = 'smtp_permanent:550'", "UPDATE outbox SET send_error = 'unknown_result'"),
+    ];
+    for (spoil, restore) in cases {
+        sqlx::query(spoil).execute(&pool).await?;
+        assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled::default(), "{spoil}");
+        sqlx::query(restore).execute(&pool).await?;
+    }
+    assert!(folder.searched().is_empty());
+    // Plus d'un jour après la fin de la ligne : on renonce (le renvoi humain reste possible).
+    assert_eq!(settle(&app, &folder, T0 + 86_401 * SECOND).await?, Settled::default());
+    assert!(folder.searched().is_empty());
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled { found: 0, absent: 1, deferred: 0 });
+    Ok(())
+}
+
+/// Après un renvoi humain suivi d'un second résultat inconnu, seule la dernière ligne est contrôlée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_settle_checks_only_the_latest_unknown_row(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at, attempts, send_error, dead_at, created_at)
+         SELECT kind, 'send_email:0190a8f0-0000-7000-8000-0000000000e1:1', payload, not_before, next_attempt_at, attempts,
+                send_error, dead_at + interval '1 hour', created_at + interval '1 hour' FROM outbox",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Ok(true)]);
+    // Seule la seconde ligne (terminée une heure plus tard) est due, une minute après sa fin.
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled::default());
+    assert_eq!(settle(&app, &folder, T0 + 3_661 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(folder.searched().len(), 1);
+    Ok(())
+}

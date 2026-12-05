@@ -236,5 +236,14 @@ pub const OUTBOX_LEASE_SECS: u64 = 300;
 pub const OUTBOX_BATCH_MAX: u32 = 20;
 /// Envoi des réponses : pause entre deux cycles.
 pub const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// Résultat d'envoi inconnu (EMAIL §4.4) : contrôles de « Envoyés » après la fin de la ligne, en secondes (1, 5 et 15 min).
+pub const SETTLE_CHECK_DELAYS_SECS: [u64; 3] = [60, 300, 900];
+/// Résultat d'envoi inconnu : au-delà de ce délai après la fin de la ligne, on ne cherche plus (un dossier ou un serveur
+/// hors service ne retient pas la tâche indéfiniment), en secondes.
+pub const SETTLE_GIVE_UP_SECS: u64 = 86_400;
+/// Résultat d'envoi inconnu : lignes contrôlées au plus par passage.
+pub const SETTLE_BATCH_MAX: u32 = 20;
+/// Résultat d'envoi inconnu : pause entre deux passages.
+pub const SETTLE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;

@@ -72,6 +72,14 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   noter dans le calendrier de l'équipe au moment de la rotation). En cas de fuite, ne pas garder de `reply_key_previous` : les réponses aux anciens
   emails se rattacheront alors par leurs `Message-ID`.
 
+- **Activer l'envoi des réponses** (`send_replies = true`, P1-T9c4b) : étape à faire une fois par boîte, par Bello, avant tout vrai client.
+  1. Créer les secrets `mailbox-…` et `reply_key` (voir ci-dessus), régler `smtp_host`/`smtp_port` et, si le serveur dépose lui-même la copie, `sent_copy = server` et `sent_folder`
+     (nom IMAP exact, p. ex. `Sent` ou `INBOX.Sent` ; laissé vide, le contrôle de « Envoyés » est simplement désactivé pour cette boîte).
+  2. Passer `send_replies = true`, relancer, puis envoyer **un message de test vers une adresse de Bello** depuis une conversation de test.
+  3. Vérifier dans sa boîte : le message arrive (pas dans les indésirables), TLS dans les en-têtes `Received`, `Message-ID` `<uuid@domaine-de-réponse>`, `Reply-To` en
+     `support+r.…@`, et la copie dans « Envoyés » de la boîte (le `Message-ID` y est le même). Répondre à ce message : la réponse doit se rattacher à la conversation de test.
+  4. En cas de doute, remettre `send_replies = false` : rien ne part, les lignes restent en file.
+
 Mise en place du serveur (une fois) :
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi
   `waqf-backup.service` et `waqf-backup.timer`), fait ce qui suit sauf le jeton GHCR, WireGuard et le premier déploiement ; il est relançable sans danger et n'affiche aucun secret.

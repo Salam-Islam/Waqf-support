@@ -1,13 +1,16 @@
 //! Travailleur d'envoi des réponses publiques (P1-T9b2b, EMAIL §4) : réserve une ligne `send_email` de l'outbox, relit le
 //! message, compose le courriel (`mail::compose`), l'envoie, puis note l'issue. L'adresse du destinataire est relue au
 //! moment d'envoyer (même règle que l'écran) et ne figure jamais dans l'outbox. Le passage de la conversation en
-//! « en attente » après l'envoi et l'annulation viennent en T9c.
+//! « en attente » après l'envoi et l'annulation viennent en T9c. `settle_unknown` contrôle ensuite « Envoyés » pour les
+//! résultats inconnus (T9c4b, EMAIL §4.4).
 
 use std::path::Path;
 
 use domain::ConversationPrefix;
+use domain::limits;
 use domain::mailbox::SecretName;
-use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::mailbox::{SentMessageId, SourceError};
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure, SentLookup};
 use domain::reply::ReplyBody;
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
@@ -17,6 +20,7 @@ use mail::compose::{OutgoingReply, compose};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
+use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send::{self, Claimed, MailboxSmtp, SendContext};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
@@ -40,6 +44,8 @@ pub enum Outcome {
 pub enum OutboxError {
     #[error(transparent)]
     Store(#[from] RepoError),
+    #[error(transparent)]
+    Mailboxes(#[from] MailboxError),
 }
 
 impl From<sqlx::Error> for OutboxError {
@@ -155,4 +161,73 @@ fn prepare(
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })
+}
+
+/// Bilan d'un passage de `settle_unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Settled {
+    /// Copie trouvée : le message est passé en « envoyé ».
+    pub found: u32,
+    /// Contrôle fait, copie absente : compté, le message reste en échec.
+    pub absent: u32,
+    /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) : rien n'a changé.
+    pub deferred: u32,
+}
+
+/// Règle les résultats d'envoi inconnus d'après « Envoyés » (T9c4b, EMAIL §4.4), au plus `SETTLE_BATCH_MAX` par passage.
+/// La tâche ne conclut « envoyé » que sur un « trouvé » : une erreur (dossier inconnu, réseau) laisse tout inchangé et le
+/// contrôle est refait au passage suivant ; une copie absente après les trois contrôles laisse le message en échec, et
+/// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage.
+/// `connect` ouvre la source IMAP d'une boîte (elle lit son secret) ; l'identifiant cherché est celui que l'application
+/// a écrit (`<message>@domaine-de-réponse`), reparsé avant d'entrer dans la commande IMAP.
+pub async fn settle_unknown<L, F>(pool: &PgPool, connect: F, now: Timestamp) -> Result<Settled, OutboxError>
+where
+    L: SentLookup + Send,
+    F: Fn(&MailboxConfig) -> Result<L, SourceError> + Sync,
+{
+    let due = send::unsettled(pool, now, limits::SETTLE_BATCH_MAX).await?;
+    let mut report = Settled::default();
+    if due.is_empty() {
+        return Ok(report);
+    }
+    let boxes = store::mailboxes::enabled(pool).await?;
+    // Une source par boîte, ouverte au premier besoin ; `None` : cette boîte a échoué à ce passage.
+    let mut sources: Vec<(String, Option<L>)> = Vec::new();
+    for item in due {
+        let position = match sources.iter().position(|(id, _)| *id == item.mailbox_id) {
+            Some(position) => position,
+            None => {
+                let source = boxes.iter().find(|b| b.id.to_string() == item.mailbox_id).and_then(|b| connect(b).ok());
+                sources.push((item.mailbox_id.clone(), source));
+                sources.len() - 1
+            }
+        };
+        let domain = boxes.iter().find(|b| b.id.to_string() == item.mailbox_id).map(|b| b.reply_domain.clone());
+        let id = domain.and_then(|d| SentMessageId::parse(&format!("<{}@{d}>", item.message_id)).ok());
+        let source = sources.get_mut(position).and_then(|(_, source)| source.as_mut());
+        let (Some(id), Some(source)) = (id, source) else {
+            report.deferred += 1;
+            continue;
+        };
+        match source.has_message_id(&id).await {
+            Ok(true) => {
+                if send::settle_sent(pool, &item).await? {
+                    report.found += 1;
+                }
+            }
+            Ok(false) => {
+                send::record_absent(pool, &item).await?;
+                report.absent += 1;
+            }
+            Err(error) => {
+                // Sans identifiant ni adresse : seule la cause. Cette boîte n'est plus sollicitée à ce passage.
+                tracing::warn!(%error, "contrôle d'Envoyés impossible");
+                if let Some(entry) = sources.get_mut(position) {
+                    entry.1 = None;
+                }
+                report.deferred += 1;
+            }
+        }
+    }
+    Ok(report)
 }
