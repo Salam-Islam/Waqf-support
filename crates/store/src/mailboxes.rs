@@ -34,6 +34,8 @@ pub struct MailboxConfig {
     pub secret_ref: SecretName,
     /// Dossier IMAP des indésirables ; `None` : seule la réception est relevée.
     pub junk_folder: Option<String>,
+    /// Dossier IMAP « Envoyés » ; `None` : le contrôle du résultat inconnu est impossible (EMAIL §4.4).
+    pub sent_folder: Option<String>,
     pub imap_host: String,
     pub imap_port: u16,
     /// Identifiant de connexion IMAP : l'adresse de la boîte.
@@ -46,11 +48,11 @@ pub struct MailboxConfig {
     pub plus_addressing: bool,
 }
 
-type Row = (String, String, Option<String>, String, i32, String, String, Option<String>, String, bool);
+type Row = (String, String, Option<String>, Option<String>, String, i32, String, String, Option<String>, String, bool);
 
 pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, secret_ref, junk_folder, imap_host, imap_port, address::text, imap_auth, authserv_id, reply_domain,
+        "SELECT id::text, secret_ref, junk_folder, sent_folder, imap_host, imap_port, address::text, imap_auth, authserv_id, reply_domain,
                 plus_addressing
          FROM mailboxes WHERE enabled ORDER BY id LIMIT $1",
     )
@@ -66,6 +68,7 @@ pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> 
                 id,
                 secret_ref,
                 junk_folder,
+                sent_folder,
                 imap_host,
                 port,
                 login,
@@ -86,6 +89,7 @@ pub async fn enabled(pool: &PgPool) -> Result<Vec<MailboxConfig>, MailboxError> 
                     id,
                     secret_ref,
                     junk_folder,
+                    sent_folder,
                     imap_host,
                     imap_port,
                     login,

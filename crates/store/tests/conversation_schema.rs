@@ -176,7 +176,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     // Boîtes mail (P1-T1, 0012) : ni l'identifiant ni l'adresse ne changent ; curseurs écrits à la relève seulement.
-    let mailbox_settings = "reply_domain imap_host imap_port smtp_host smtp_port secret_ref enabled junk_folder sent_copy \
+    let mailbox_settings = "reply_domain imap_host imap_port smtp_host smtp_port secret_ref enabled junk_folder sent_folder sent_copy \
         plus_addressing imap_auth authserv_id";
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
     let columns: [(&str, &str, &str, String); 14] = [

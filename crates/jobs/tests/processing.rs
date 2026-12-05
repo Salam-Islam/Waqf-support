@@ -46,6 +46,7 @@ async fn mailbox(pool: &PgPool) -> Result<(MailboxId, MailboxConfig), Error> {
         id,
         secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
         junk_folder: Some("Junk".into()),
+        sent_folder: None,
         imap_host: "imap".into(),
         imap_port: 993,
         login: "support@example.org".into(),

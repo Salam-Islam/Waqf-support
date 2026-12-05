@@ -244,17 +244,50 @@ impl jobs::reception::Pause for StopPause {
 /// du système. Le brut va dans `blob_dir` ; rien n'est relevé sans boîte activée.
 async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause) {
     let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
-    let connect = |mailbox: &MailboxConfig, secret| {
-        let settings = mail::ImapSettings {
-            host: mailbox.imap_host.clone(),
-            port: mailbox.imap_port,
-            user: mailbox.login.clone(),
-            junk_folder: mailbox.junk_folder.clone(),
-            sent_folder: None,
-        };
-        Ok(mail::ImapIdleSource::new(settings, secret, mail::imap::system_tls()?))
+    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, pause).await;
+}
+
+/// Source IMAP d'une boîte (relève et contrôle d'« Envoyés ») : TLS implicite, autorités du système.
+fn imap_source(
+    mailbox: &MailboxConfig,
+    secret: mail::SecretRef,
+) -> Result<mail::ImapIdleSource, domain::mailbox::SourceError> {
+    let settings = mail::ImapSettings {
+        host: mailbox.imap_host.clone(),
+        port: mailbox.imap_port,
+        user: mailbox.login.clone(),
+        junk_folder: mailbox.junk_folder.clone(),
+        sent_folder: mailbox.sent_folder.clone(),
     };
-    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), connect, pause).await;
+    Ok(mail::ImapIdleSource::new(settings, secret, mail::imap::system_tls()?))
+}
+
+/// Résultats d'envoi inconnus (P1-T9c4b) : contrôle d'« Envoyés » à chaque passage, jusqu'à l'arrêt. Le secret de la boîte
+/// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique).
+async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause: StopPause) {
+    use domain::ports::Clock;
+    let connect = |mailbox: &MailboxConfig| {
+        let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
+            .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
+        imap_source(mailbox, secret)
+    };
+    loop {
+        match jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now()).await {
+            Ok(settled) if settled != jobs::outbox::Settled::default() => {
+                tracing::info!(
+                    found = settled.found,
+                    absent = settled.absent,
+                    deferred = settled.deferred,
+                    "Envoyés contrôlé"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "contrôle d'Envoyés : base illisible"),
+        }
+        if !jobs::reception::Pause::pause(&mut pause, limits::SETTLE_POLL_INTERVAL).await {
+            return;
+        }
+    }
 }
 
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
@@ -430,7 +463,9 @@ async fn main() -> Result<()> {
                 store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
             let keys = reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?;
             let prefix = settings.conversation_prefix.clone();
-            Some(tokio::spawn(send_replies(pool.clone(), dir, keys, prefix, StopPause(stopped.clone()))))
+            let settling = tokio::spawn(settle_unknown(pool.clone(), dir.clone(), StopPause(stopped.clone())));
+            let sending = tokio::spawn(send_replies(pool.clone(), dir, keys, prefix, StopPause(stopped.clone())));
+            Some((sending, settling))
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     };
@@ -454,10 +489,13 @@ async fn main() -> Result<()> {
     if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, ingestion).await.is_err() {
         tracing::warn!("relève interrompue à l'arrêt");
     }
-    if let Some(sending) = sending
-        && tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, sending).await.is_err()
-    {
-        tracing::warn!("envoi interrompu à l'arrêt");
+    if let Some((sending, settling)) = sending {
+        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, sending).await.is_err() {
+            tracing::warn!("envoi interrompu à l'arrêt");
+        }
+        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, settling).await.is_err() {
+            tracing::warn!("contrôle d'Envoyés interrompu à l'arrêt");
+        }
     }
     if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, processing).await.is_err() {
         tracing::warn!("traitement interrompu à l'arrêt");
@@ -516,6 +554,7 @@ mod tests {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse(secret)?,
                 junk_folder: None,
+                sent_folder: None,
                 imap_host: "imap.example.org".into(),
                 imap_port: 993,
                 login: "support@example.org".into(),
@@ -560,6 +599,7 @@ mod tests {
                 id: domain::MailboxId::parse("01890000-0000-7000-8000-000000000001")?,
                 secret_ref: domain::mailbox::SecretName::parse("mailbox-ok")?,
                 junk_folder: None,
+                sent_folder: None,
                 imap_host: "imap.example.org".into(),
                 imap_port: 993,
                 login: "support@example.org".into(),
