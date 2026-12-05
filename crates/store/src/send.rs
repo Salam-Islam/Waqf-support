@@ -5,6 +5,7 @@
 
 use domain::MessageId;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::timestamp::Timestamp;
 use sqlx::{PgConnection, PgPool};
@@ -57,9 +58,34 @@ pub async fn claim(pool: &PgPool, now: Timestamp) -> Result<Option<Claimed>, Rep
     .transpose()
 }
 
-/// Envoyé : la ligne et le message sont marqués ensemble. `false` : la ligne était déjà terminée (classée en
-/// `unknown_result` par un autre travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
-pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Result<bool, RepoError> {
+/// Enregistre l'envoi dans la conversation (événement `PublicReplySent`, statut « en attente » par la table d'états), dans
+/// la transaction de l'appelant. La capacité est celle du travailleur d'envoi : elle est exigée pour tout ce qui déclare un
+/// message parti.
+async fn record_sent(
+    tx: &mut PgConnection,
+    cap: CanRecordSend,
+    message_id: &str,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let message = MessageId::parse(message_id).map_err(|_| RepoError::Corrupt)?;
+    let conversation: Option<String> =
+        sqlx::query_scalar("SELECT conversation_id::text FROM messages WHERE id = $1::uuid")
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let conversation = conversation.ok_or(RepoError::NotFound)?;
+    crate::conversation::record_reply_sent(tx, cap, &conversation, message, now).await
+}
+
+/// Envoyé : la ligne, le message et la conversation (« en attente du client ») sont mis à jour ensemble. `false` : la ligne
+/// était déjà terminée (classée en `unknown_result` par un autre travailleur après l'expiration du bail, ou annulée) : rien
+/// n'est modifié.
+pub async fn finish_sent(
+    pool: &PgPool,
+    cap: CanRecordSend,
+    claimed: &Claimed,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
     let done = sqlx::query(
         "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL
@@ -71,10 +97,14 @@ pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Re
     .await?
     .rows_affected();
     if done == 1 {
-        sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'queued'")
+        let marked = sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'queued'")
             .bind(&claimed.message_id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+        if marked == 1 {
+            record_sent(&mut tx, cap, &claimed.message_id, now).await?;
+        }
     }
     tx.commit().await?;
     Ok(done == 1)
@@ -257,7 +287,12 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
 /// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » et l'audit `reply.settled_sent` est écrit dans la
 /// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
 /// en échec (un humain l'a remis en file entre-temps) : rien n'est modifié.
-pub async fn settle_sent(pool: &PgPool, item: &Unsettled) -> Result<bool, RepoError> {
+pub async fn settle_sent(
+    pool: &PgPool,
+    cap: CanRecordSend,
+    item: &Unsettled,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
     let message = MessageId::parse(&item.message_id).map_err(|_| RepoError::Corrupt)?;
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
@@ -267,6 +302,7 @@ pub async fn settle_sent(pool: &PgPool, item: &Unsettled) -> Result<bool, RepoEr
         .await?
         .rows_affected();
     if done == 1 {
+        record_sent(&mut tx, cap, &item.message_id, now).await?;
         let entry = AuditEntry {
             actor: AuditActor::System,
             action: AuditCode::from_static("reply.settled_sent").map_err(|_| RepoError::Corrupt)?,

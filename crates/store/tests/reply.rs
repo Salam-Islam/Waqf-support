@@ -316,7 +316,7 @@ async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
-    assert!(send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
+    assert!(send::finish_sent(&app, testkit::send_worker_cap(), &claimed, Timestamp::from_unix_micros(T0)?).await?);
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     assert!(claim_at(&app, T0 + 3_600 * SECOND).await?.is_none());
     Ok(())
@@ -395,7 +395,7 @@ async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
     sqlx::query("UPDATE outbox SET dead_at = now(), send_error = 'unknown_result'").execute(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'failed' WHERE kind = 'public_reply'").execute(&pool).await?;
-    assert!(!send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
+    assert!(!send::finish_sent(&app, testkit::send_worker_cap(), &claimed, Timestamp::from_unix_micros(T0)?).await?);
     assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
     Ok(())
 }

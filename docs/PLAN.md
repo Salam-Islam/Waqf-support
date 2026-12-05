@@ -333,7 +333,7 @@ car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
-**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (**[x] T9b1**, **[x] T9b2** (T9b2a transport, T9b2b worker), [ ] T9b3) · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (**[x] T9b1**, **[x] T9b2** (T9b2a transport, T9b2b worker), [ ] T9b3) · **[x] P1-T9c — Annulation 10 s et résultat inconnu** (**T9c1** à **T9c5**)
 Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
 Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
 Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
@@ -373,7 +373,11 @@ les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (r
 **T9c4a** (recherche dans « Envoyés ») : port `domain::ports::SentLookup`, `domain::mailbox::SentMessageId` (identifiant reparsé avant toute commande IMAP),
 `ImapIdleSource::has_message_id` (`EXAMINE` + `UID SEARCH HEADER Message-ID`, lecture seule), réglage `ImapSettings.sent_folder` ; **T9c4b** (règlement des résultats inconnus) : migration 0018 (`mailboxes.sent_folder`, NULL = contrôle impossible ;
 `outbox.settle_checks`), tâche `jobs::outbox::settle_unknown` (3 contrôles à 1, 5 et 15 min, 20 lignes par passage, abandon après un jour ; seul un « trouvé » marque
-`sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. T9b3 : copie dans « Envoyés » (`sent_copy`).
+`sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. **T9c5** (« en attente ») : capacité système `CanRecordSend` (créée seulement par le travailleur d'envoi,
+`crates/jobs/src/outbox.rs` : `disallowed-methods` de `clippy.toml` et garde textuelle `ac_p1_t9c_send_capability_only_in_send_worker`),
+`Command::RecordPublicReplySent` → événement `PublicReplySent` puis, par la table d'états, `Pending` ; exigée par `store::send::finish_sent` et `settle_sent`,
+dans la transaction du message « envoyé » ; une conversation fermée ou en spam n'est pas rouverte (le message est consigné, le statut ne bouge pas) ;
+preuve Kani `kani_pending_only_after_reply_sent`. T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

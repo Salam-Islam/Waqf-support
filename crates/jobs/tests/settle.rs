@@ -115,6 +115,9 @@ async fn ac_p1_t9c_settle_found_marks_sent_and_audits(pool: PgPool) -> TestResul
     assert_eq!(folder.searched(), vec![format!("<{MESSAGE}@reply.example.org>")]);
     assert_eq!(state(&pool).await?, ("sent".to_owned(), Some("unknown_result".to_owned()), 0, 1));
     assert_eq!(audit_actions(&pool).await?, vec![("reply.settled_sent".to_owned(), "system".to_owned())]);
+    // La copie existe : le message est vraiment parti, la conversation attend le client (P1-T9c).
+    let status: String = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(&pool).await?;
+    assert_eq!(status, "pending");
     // Réglé une fois : aucun nouveau contrôle, aucun second audit.
     assert_eq!(settle(&app, &folder, T0 + 3_600 * SECOND).await?, Settled::default());
     assert_eq!(folder.searched().len(), 1);

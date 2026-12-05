@@ -1,7 +1,7 @@
 //! Commandes, événements et décision pure : `decide(&State, Command, now) -> Result<Decided, DomainError>`.
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
-use crate::authz::{CanAssign, CanIngest, CanNote, CanReply};
+use crate::authz::{CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -103,6 +103,12 @@ pub enum Command {
         expected: Version,
         message: MessageId,
     },
+    /// La réponse `message` est vraiment partie (P1-T9c) : c'est le seul chemin vers « en attente du client ». Commande du
+    /// système (travailleur d'envoi), sur la version courante : une conversation modifiée entre-temps ne la fait pas échouer.
+    RecordPublicReplySent {
+        cap: CanRecordSend,
+        message: MessageId,
+    },
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
@@ -114,6 +120,7 @@ pub enum Event {
     Tagged { tag: TagId },
     StatusChanged { to: ConversationStatus },
     PublicReplyQueued { author: AgentId, message: MessageId },
+    PublicReplySent { message: MessageId },
 }
 
 /// Ce que `decide` a accepté : la conversation, la version sur laquelle la décision a été prise (`None` avant l'ouverture),
@@ -145,7 +152,10 @@ impl Decided {
 /// Auteur d'une commande : l'agent de sa capacité ; le système pour la réception (`CanIngest`).
 fn command_actor(command: &Command) -> Actor {
     match command {
-        Command::Open { .. } | Command::MarkSpamBySystem { .. } | Command::ReceiveMessage { .. } => Actor::System,
+        Command::Open { .. }
+        | Command::MarkSpamBySystem { .. }
+        | Command::ReceiveMessage { .. }
+        | Command::RecordPublicReplySent { .. } => Actor::System,
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
@@ -182,6 +192,7 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::SendPublicReply { cap, expected, message } => {
             return reply_event(conversation, &cap, expected, message);
         }
+        Command::RecordPublicReplySent { message, .. } => return sent_events(conversation, message, now),
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
@@ -216,6 +227,17 @@ fn reply_event(
     match conversation.status {
         ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. } => Err(DomainError::ReplyNotAllowed),
         _ => Ok(vec![Event::PublicReplyQueued { author: cap.agent(), message }]),
+    }
+}
+
+/// L'envoi a eu lieu : toujours consigné. Le statut passe par la table (`PublicReplySent`) ; sur une conversation fermée ou en
+/// spam (changée entre la mise en file et l'envoi), la table refuse : le message est parti, le statut ne bouge pas.
+fn sent_events(conversation: &Conversation, message: MessageId, now: Timestamp) -> Result<Vec<Event>, DomainError> {
+    let sent = Event::PublicReplySent { message };
+    match transition(&conversation.status, &Trigger::PublicReplySent, conversation.sensitivity, now) {
+        Ok(Outcome::Status(to)) if to != conversation.status => Ok(vec![sent, Event::StatusChanged { to }]),
+        Ok(_) | Err(DomainError::InvalidTransition) => Ok(vec![sent]),
+        Err(error) => Err(error),
     }
 }
 
@@ -254,7 +276,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
     for event in events.iter().take(limits::MAX_EVENTS_PER_COMMAND) {
         match event {
             Event::ConversationOpened { .. } => return Err(DomainError::AlreadyOpened),
-            Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } => {}
+            Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;

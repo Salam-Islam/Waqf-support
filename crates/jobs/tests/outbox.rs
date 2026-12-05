@@ -291,3 +291,48 @@ fn ac_p1_t9b_opener_refuses_non_mailbox_secret() -> TestResult {
     assert!(open(&mailbox("mailbox-ok")).is_ok());
     Ok(())
 }
+
+/// (statut de la conversation, types d'événements écrits, du plus ancien au plus récent)
+async fn conversation_state(pool: &PgPool) -> Result<(String, Vec<String>), Error> {
+    let status = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(pool).await?;
+    let events = sqlx::query_scalar("SELECT type FROM conversation_events ORDER BY at, id").fetch_all(pool).await?;
+    Ok((status, events))
+}
+
+/// P1-T9c : tant que rien n'est parti (refus, résultat inconnu, serveur injoignable), la conversation reste « ouverte » ; dès
+/// que l'envoi réussit, elle passe « en attente du client » par la table d'états (événements `PublicReplySent` puis
+/// `StatusChanged`), dans la même transaction que le message « envoyé ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_status_pending_only_after_send(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network), Err(SendFailure::Unknown)]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(conversation_state(&pool).await?, ("open".to_owned(), vec![]));
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Failed);
+    assert_eq!(conversation_state(&pool).await?, ("open".to_owned(), vec![]));
+    // Le renvoi humain (même message) réussit : seulement alors, la conversation attend le client.
+    sqlx::query("UPDATE outbox SET dead_at = NULL, send_error = NULL, next_attempt_at = 'epoch', attempts = 0")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    assert_eq!(run(&app, &fake, T0 + 120_000_000).await?, Outcome::Sent);
+    assert_eq!(
+        conversation_state(&pool).await?,
+        ("pending".to_owned(), vec!["PublicReplySent".to_owned(), "StatusChanged".to_owned()])
+    );
+    Ok(())
+}
+
+/// P1-T9c : une conversation fermée entre la mise en file et l'envoi n'est pas rouverte : le message est parti et consigné,
+/// le statut ne bouge pas (la table refuse de quitter `closed` par une réponse).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_sent_on_closed_conversation_keeps_status(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE conversations SET status = 'closed', status_since = now()").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(run(&app, &Fake::new(vec![]), T0).await?, Outcome::Sent);
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    assert_eq!(conversation_state(&pool).await?, ("closed".to_owned(), vec!["PublicReplySent".to_owned()]));
+    Ok(())
+}

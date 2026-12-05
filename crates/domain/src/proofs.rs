@@ -2,8 +2,10 @@
 
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
-use crate::conversation::{Actor, ConversationStatus, Sensitivity, Trigger, transition};
+use crate::authz::{
+    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+};
+use crate::conversation::{Actor, ConversationStatus, Outcome, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -130,8 +132,12 @@ fn check_step(before: Conversation, command: Command) {
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 7 {
+    let command = match kani::any::<u8>() % 8 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
+        6 => Command::RecordPublicReplySent {
+            cap: CanRecordSend::for_send_worker(),
+            message: assumed(MessageId::from_uuid(any_uuid())),
+        },
         5 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },
@@ -140,6 +146,18 @@ fn kani_version_monotonic_status() {
         _ => Command::MarkSpam { cap: any_handler() },
     };
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
+}
+
+/// P1-T9c : « en attente du client » n'est atteint que par `PublicReplySent` : aucun autre déclencheur, depuis aucun statut,
+/// n'aboutit à `Pending`.
+#[kani::proof]
+fn kani_pending_only_after_reply_sent() {
+    let trigger = any_trigger();
+    if let Ok(Outcome::Status(ConversationStatus::Pending { .. })) =
+        transition(&any_status(), &trigger, any_sensitivity(), any_time())
+    {
+        assert!(matches!(trigger, Trigger::PublicReplySent));
+    }
 }
 
 /// K3, ouverture (refusée sur une conversation déjà ouverte), note et assignation.

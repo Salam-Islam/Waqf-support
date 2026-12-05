@@ -122,6 +122,22 @@ impl CanIngest {
     }
 }
 
+/// Capacité **système** du travailleur d'envoi (P1-T9c) : enregistrer qu'une réponse est vraiment partie, ce qui range la
+/// conversation « en attente du client ». Aucun agent derrière : l'auteur est `Actor::System`. Seul le travailleur
+/// d'envoi (`crates/jobs/src/outbox.rs`) la crée (`disallowed-methods` et garde textuelle).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanRecordSend {
+    _p: Private,
+}
+
+impl CanRecordSend {
+    /// Réservé au travailleur d'envoi. Interdit ailleurs par `disallowed-methods` (`clippy.toml`), comme `CanIngest`.
+    #[must_use]
+    pub fn for_send_worker() -> Self {
+        Self { _p: Private }
+    }
+}
+
 impl CanReply {
     #[must_use]
     pub fn agent(&self) -> AgentId {

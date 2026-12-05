@@ -1,12 +1,13 @@
 //! Travailleur d'envoi des réponses publiques (P1-T9b2b, EMAIL §4) : réserve une ligne `send_email` de l'outbox, relit le
 //! message, compose le courriel (`mail::compose`), l'envoie, puis note l'issue. L'adresse du destinataire est relue au
-//! moment d'envoyer (même règle que l'écran) et ne figure jamais dans l'outbox. Le passage de la conversation en
-//! « en attente » après l'envoi et l'annulation viennent en T9c. `settle_unknown` contrôle ensuite « Envoyés » pour les
+//! moment d'envoyer (même règle que l'écran) et ne figure jamais dans l'outbox. Ce fichier est le seul du travailleur à créer
+//! `CanRecordSend` (P1-T9c) : un envoi réussi range la conversation « en attente du client » par la table d'états. `settle_unknown` contrôle ensuite « Envoyés » pour les
 //! résultats inconnus (T9c4b, EMAIL §4.4).
 
 use std::path::Path;
 
 use domain::ConversationPrefix;
+use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::mailbox::SecretName;
 use domain::mailbox::{SentMessageId, SourceError};
@@ -79,7 +80,7 @@ where
     let failure = match open(&context.mailbox) {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
-                if send::finish_sent(pool, &claimed, now).await? {
+                if send::finish_sent(pool, CanRecordSend::for_send_worker(), &claimed, now).await? {
                     return Ok(Outcome::Sent);
                 }
                 // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.
@@ -211,7 +212,7 @@ where
         };
         match source.has_message_id(&id).await {
             Ok(true) => {
-                if send::settle_sent(pool, &item).await? {
+                if send::settle_sent(pool, CanRecordSend::for_send_worker(), &item, now).await? {
                     report.found += 1;
                 }
             }

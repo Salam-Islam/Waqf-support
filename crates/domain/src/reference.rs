@@ -116,7 +116,8 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::MarkSpam { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),
         Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
-        // La réponse ne change le statut qu'à l'envoi réel (`PublicReplySent`, P1-T9b) : pas à la mise en file.
+        // La réponse ne change le statut qu'à l'envoi réel (`PublicReplySent`, P1-T9c) : pas à la mise en file.
+        Command::RecordPublicReplySent { .. } => Some(Trigger::PublicReplySent),
         Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }

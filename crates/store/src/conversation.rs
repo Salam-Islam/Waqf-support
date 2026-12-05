@@ -3,9 +3,10 @@
 //! la décision a été prise, `apply`, état, événements, outbox, `NOTIFY`, puis l'audit en dernier. Rôle `app_rw`.
 
 use domain::audit::{AuditActor, AuditEntry};
+use domain::authz::CanRecordSend;
 use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
-use domain::decide::{Conversation, Decided, Event, State, apply};
-use domain::{AgentId, ConversationId, Timestamp, Version};
+use domain::decide::{Command, Conversation, Decided, Event, State, apply, decide};
+use domain::{AgentId, ConversationId, MessageId, Timestamp, Version};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -129,6 +130,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::PublicReplyQueued { author, message } => {
             ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
         }
+        Event::PublicReplySent { message } => ("PublicReplySent", json!({ "message_id": message.to_string() })),
         Event::StatusChanged { to } => {
             let c = StatusColumns::of(to, None);
             let mut payload = Map::new();
@@ -250,6 +252,28 @@ impl PgRepo {
         tx.commit().await?;
         Ok(committed)
     }
+}
+
+/// La réponse `message` est partie (P1-T9c) : événement `PublicReplySent` et, par la table d'états, statut « en attente du
+/// client », dans la transaction de l'appelant. La décision se prend sur la version lue sous le verrou de la conversation : une
+/// modification arrivée entre la mise en file et l'envoi n'est pas un conflit, le message est de toute façon parti.
+pub(crate) async fn record_reply_sent(
+    tx: &mut PgConnection,
+    cap: CanRecordSend,
+    conversation: &str,
+    message: MessageId,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(conversation)
+        .execute(&mut *tx)
+        .await?;
+    let current = read(tx, conversation).await?.ok_or(RepoError::NotFound)?;
+    let version = current.version();
+    let state = State::Opened(Box::new(current));
+    let decided = decide(&state, Command::RecordPublicReplySent { cap, message }, now)?;
+    write_change(tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version).await?;
+    Ok(())
 }
 
 /// Le corps de `PgRepo::commit`, dans une transaction déjà ouverte (réception d'un email, P1-T5b) : rien n'est validé ici.

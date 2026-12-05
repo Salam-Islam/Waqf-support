@@ -4,7 +4,9 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
+use crate::authz::{
+    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
@@ -293,6 +295,7 @@ enum Spec {
     MarkSpam(u128),
     SystemSpam,
     Receive,
+    Sent,
 }
 impl Spec {
     fn build(self) -> Command {
@@ -310,6 +313,7 @@ impl Spec {
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
+            Spec::Sent => sent(),
         }
     }
 }
@@ -326,6 +330,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (1_u128..4).prop_map(Spec::MarkSpam),
         Just(Spec::SystemSpam),
         Just(Spec::Receive),
+        Just(Spec::Sent),
     ]
 }
 /// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.
@@ -435,5 +440,66 @@ proptest! {
         };
         let second = decide_events(&after, reply(expected), t(6));
         prop_assert!(first.is_err() || second == Err(DomainError::StaleVersion), "{:?} puis {:?}", first, second);
+    }
+}
+
+fn sent() -> Command {
+    Command::RecordPublicReplySent {
+        cap: CanRecordSend::for_send_worker(),
+        message: MessageId::from_uuid(Uuid::from_u128(99)).unwrap(),
+    }
+}
+
+/// P1-T9c : l'envoi effectif range la conversation « en attente du client » par la table, depuis tout statut actif
+/// ou résolu, avec l'événement `PublicReplySent` ; l'auteur est le système.
+#[test]
+fn ac_p1_t9c_status_pending_only_after_send() {
+    let message = MessageId::from_uuid(Uuid::from_u128(99)).unwrap();
+    for status in statuses() {
+        let state = with_status(status, Sensitivity::Normal);
+        let decided = decide(&state, sent(), t(50)).unwrap();
+        assert_eq!(decided.actor(), Actor::System);
+        let events = decided.events().to_vec();
+        match status {
+            ConversationStatus::Closed { .. } | ConversationStatus::Spam { .. } => {
+                // Le message est parti : on le consigne, sans changer un statut que la table ne permet pas de quitter.
+                assert_eq!(events, vec![Event::PublicReplySent { message }], "{status:?}");
+            }
+            _ => {
+                let pending = ConversationStatus::Pending { since: t(50) };
+                assert_eq!(events, vec![Event::PublicReplySent { message }, Event::StatusChanged { to: pending }]);
+                assert_eq!(conversation(&apply(&state, &events).unwrap()).status(), pending);
+            }
+        }
+        // Mettre en file ne change jamais le statut (rien n'est parti).
+        let queued = decide_events(&state, reply(conversation(&state).version()), t(50));
+        if let Ok(events) = queued {
+            assert!(!events.iter().any(|e| matches!(e, Event::StatusChanged { .. })), "{status:?}");
+        }
+    }
+}
+
+/// P1-T9c : aucun autre déclencheur que `PublicReplySent` ne mène à « en attente » (preuve Kani du même nom).
+#[test]
+fn ac_p1_t9c_only_reply_sent_leads_to_pending() {
+    for from in statuses() {
+        for trigger in [
+            Trigger::MessageReceived,
+            Trigger::Timer,
+            Trigger::Unsnooze,
+            Trigger::AutoResolve,
+            Trigger::AutoClose,
+            Trigger::Reopen,
+            Trigger::NotSpam,
+            Trigger::Snooze { until: t(1_000) },
+            Trigger::Resolve { by: Actor::System },
+            Trigger::MarkSpam { by: Actor::System },
+        ] {
+            let outcome = transition(&from, &trigger, Sensitivity::Normal, t(500));
+            assert!(
+                !matches!(outcome, Ok(Outcome::Status(ConversationStatus::Pending { .. }))),
+                "{from:?} {trigger:?}"
+            );
+        }
     }
 }

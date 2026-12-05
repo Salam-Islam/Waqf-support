@@ -224,3 +224,62 @@ fn ac_p1_t1_ingest_capability_only_in_authz() -> TestResult {
     assert!(offenders.is_empty(), "`CanIngest` créée hors du job de réception :\n{}", offenders.join("\n"));
     Ok(())
 }
+
+/// P1-T9c : la capacité système du travailleur d'envoi se crée seulement dans `crates/jobs/src/outbox.rs`. Même barrière
+/// que `CanIngest` : alias d'import, de type, référence de fonction.
+const SEND_PROBE: &str = "use domain::authz::CanRecordSend as Worker;
+type Alias = domain::authz::CanRecordSend;
+pub fn by_import() -> Worker { Worker::for_send_worker() }
+pub fn by_type() -> Alias { Alias::for_send_worker() }
+pub fn by_reference() -> Alias { let mk = Alias::for_send_worker; mk() }
+";
+
+#[test]
+fn ac_p1_t9c_send_capability_refused_by_clippy() -> TestResult {
+    let stderr = clippy_probe("send-probe", SEND_PROBE)?.unwrap_or_default();
+    let refused = stderr.matches("use of a disallowed method `domain::authz::CanRecordSend::for_send_worker`").count();
+    assert!(refused == 3, "clippy doit refuser les 3 appels, vu {refused} :\n{stderr}");
+    Ok(())
+}
+
+/// Seuls fichiers livrés qui peuvent créer `CanRecordSend` : sa définition, l'assistant de `testkit` (jamais en production)
+/// et le travailleur d'envoi, ce seul fichier.
+fn send_allowed(relative: &Path) -> bool {
+    relative == Path::new("crates/domain/src/authz.rs")
+        || relative == Path::new("crates/testkit/src/principal.rs")
+        || relative == Path::new("crates/jobs/src/outbox.rs")
+}
+
+#[test]
+fn ac_p1_t9c_send_capability_only_in_send_worker() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_send_worker", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if !is_test_code(relative) && !send_allowed(relative) && fs::read_to_string(file)?.contains(&needle) {
+            offenders.push(relative.display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "`CanRecordSend` créée hors du travailleur d'envoi :\n{}", offenders.join("\n"));
+    Ok(())
+}
+
+/// L'exception de `jobs` ne vaut que pour `outbox.rs` : ni le reste de la crate, ni un fichier homonyme ailleurs.
+#[test]
+fn ac_p1_t9c_send_guard_refuses_other_files() {
+    assert!(send_allowed(Path::new("crates/jobs/src/outbox.rs")));
+    for other in [
+        "crates/jobs/src/lib.rs",
+        "crates/jobs/src/reception.rs",
+        "crates/jobs/src/processing.rs",
+        "crates/jobs/src/outbox/mod.rs",
+        "crates/web/src/outbox.rs",
+        "crates/store/src/send.rs",
+        "crates/app/src/main.rs",
+    ] {
+        assert!(!send_allowed(Path::new(other)), "{other}");
+    }
+}

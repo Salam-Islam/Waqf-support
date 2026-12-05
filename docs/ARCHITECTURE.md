@@ -142,7 +142,7 @@ pub enum ConversationStatus {
 - `*` : si la conversation est `sensible`, il faut `CanResolveSensitive` (checklist complète + 2ᵉ agent distinct).
 - `**` : **jamais pour une conversation `sensible`** : la transition est refusée, la conversation reste `Pending` et apparaît dans la vue « En retard (SLA) ». Une demande sensible ne se résout qu'à la main (INV-5, K5).
 - « — » : transition refusée (`DomainError::InvalidTransition`).
-- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP), pas à la mise en file.
+- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP, ou copie retrouvée dans « Envoyés »), pas à la mise en file. Il vient de `Command::RecordPublicReplySent`, qui exige la capacité système `CanRecordSend` (travailleur d'envoi seulement) ; sur une conversation `Closed` ou `Spam`, le message est consigné et le statut ne change pas.
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
