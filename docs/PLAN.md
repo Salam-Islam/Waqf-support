@@ -359,8 +359,10 @@ locale, pour les tests ; timeout 30 s ; la coupure après DATA donne `network`, 
 de 5 min et tentative comptée, sans transaction ouverte pendant l'envoi ; `finish_sent`, `finish_failed` ; `context` relit le message avec la règle du
 destinataire de l'écran) et `jobs::outbox::run_once` (composition, envoi, relances 1, 5, 15, 60 min, fin après 5 tentatives, `dead_at` sur 5xx, ligne
 perdue après sa dernière tentative = `unknown_result`). Migration 0017 : code `compose_failed`. La page montre « en file », « envoyée » ou « échec de
-l'envoi ». Langue par défaut des réponses : `fr` tant que la conversation n'a pas de langue. Pas encore branché dans `app` ; le passage en « en attente »
-(`PublicReplySent`) et l'annulation restent à T9c. T9b3 : copie dans « Envoyés » (`sent_copy`).
+l'envoi ». Langue par défaut des réponses : `fr` tant que la conversation n'a pas de langue. **T9b3a** (branchement sûr) : `finish_sent` vérifie que la ligne n'est ni
+terminée ni annulée ; `jobs::outbox::smtp_opener` n'ouvre que les secrets `mailbox-…` ; boucle du worker dans `app`, éteinte par défaut
+(`send_replies = false`, exige `reply_key`). Plan de la suite : `p1/plan-p1-t9c.md` (résultat inconnu jamais relancé automatiquement, décision de
+l'architecte du 4 déc. ; test TLS sur Dovecot ; passage en « en attente » ; annulation 10 s). T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

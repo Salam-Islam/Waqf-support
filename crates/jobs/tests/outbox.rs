@@ -225,3 +225,30 @@ async fn ac_p1_t9b_worker_compose_failure_ends_as_compose_failed(pool: PgPool) -
     assert_eq!(state(&pool).await?, (Some("compose_failed".to_owned()), "failed".to_owned()));
     Ok(())
 }
+
+/// Un secret qui n'est pas `mailbox-…` n'est jamais lu pour une boîte, même présent et valide dans le dossier des
+/// secrets (`db_password`, `csrf_key`, `reply_key` partiraient vers le serveur SMTP de la boîte).
+#[test]
+fn ac_p1_t9b_opener_refuses_non_mailbox_secret() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("opener");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    for name in ["db_password", "csrf_key", "reply_key", "mailbox-ok"] {
+        std::fs::write(dir.join(name), "aaaa")?;
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(0o400))?;
+    }
+    let open = jobs::outbox::smtp_opener(&dir);
+    let mailbox = |secret: &str| store::send::MailboxSmtp {
+        address: "support@example.org".to_owned(),
+        reply_domain: "reply.example.org".to_owned(),
+        host: "smtp.example.org".to_owned(),
+        port: 587,
+        secret_ref: secret.to_owned(),
+    };
+    for refused in ["db_password", "csrf_key", "reply_key", "../db_password", "mailbox-absent", "mailbox-"] {
+        assert!(open(&mailbox(refused)).is_err(), "{refused}");
+    }
+    assert!(open(&mailbox("mailbox-ok")).is_ok());
+    Ok(())
+}
