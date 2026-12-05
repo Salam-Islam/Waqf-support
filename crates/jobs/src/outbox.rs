@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use domain::ConversationPrefix;
+use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::mailbox::SecretName;
 use domain::mailbox::{SentMessageId, SourceError};
@@ -66,20 +67,21 @@ where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    let Some(claimed) = send::claim(pool, now).await? else { return Ok(Outcome::Idle) };
+    let cap = CanRecordSend::for_send_worker();
+    let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed.message_id).await?
     };
-    let Some(context) = context else { return end(pool, &claimed, "unknown_result", now).await };
+    let Some(context) = context else { return end(pool, &cap, &claimed, "unknown_result", now).await };
     let mail = match prepare(&context, &claimed, signer, prefix, now) {
         Ok(mail) => mail,
-        Err(code) => return end(pool, &claimed, code, now).await,
+        Err(code) => return end(pool, &cap, &claimed, code, now).await,
     };
     let failure = match open(&context.mailbox) {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
-                if send::finish_sent(pool, &claimed, now).await? {
+                if send::finish_sent(pool, cap, &claimed, now).await? {
                     return Ok(Outcome::Sent);
                 }
                 // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.
@@ -92,7 +94,7 @@ where
     };
     let retry = failure.retry_after(claimed.attempts);
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
-    send::finish_failed(pool, &claimed, &failure.error_code(), retry, now).await?;
+    send::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
 }
 
@@ -116,9 +118,15 @@ pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<Sm
 }
 
 /// Fin définitive sans envoi.
-async fn end(pool: &PgPool, claimed: &Claimed, code: &str, now: Timestamp) -> Result<Outcome, OutboxError> {
+async fn end(
+    pool: &PgPool,
+    cap: &CanRecordSend,
+    claimed: &Claimed,
+    code: &str,
+    now: Timestamp,
+) -> Result<Outcome, OutboxError> {
     tracing::warn!(code, "réponse abandonnée avant l'envoi");
-    send::finish_failed(pool, claimed, code, None, now).await?;
+    send::finish_failed(pool, cap, claimed, code, None, now).await?;
     Ok(Outcome::Failed)
 }
 
@@ -211,7 +219,7 @@ where
         };
         match source.has_message_id(&id).await {
             Ok(true) => {
-                if send::settle_sent(pool, &item).await? {
+                if send::settle_sent(pool, CanRecordSend::for_send_worker(), &item, now).await? {
                     report.found += 1;
                 }
             }

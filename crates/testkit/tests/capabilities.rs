@@ -18,3 +18,9 @@ fn ac_p1_t1_open_requires_ingest_capability() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/ingest_capability_forged.rs");
 }
+
+#[test]
+fn ac_p1_t9c_record_send_requires_worker_capability() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/record_send_capability_forged.rs");
+}

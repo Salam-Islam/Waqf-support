@@ -2,7 +2,9 @@
 
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
+use crate::authz::{
+    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+};
 use crate::conversation::{Actor, ConversationStatus, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
@@ -180,6 +182,49 @@ fn kani_single_reply_per_version() {
     };
     let second = decide(&after, reply(), any_time());
     assert!(first.is_err() || second.is_err());
+}
+
+/// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune autre commande (réponse mise en
+/// file, note interne, statut, assignation, spam, message reçu) ne fait passer une conversation qui n'était pas en
+/// attente à « en attente » ; et `RecordPublicReplySent` y mène toujours, sauf spam ou fermé (statut inchangé).
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_pending_only_after_send() {
+    let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
+    let state = State::Opened(Box::new(before.clone()));
+    let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
+    let other = match kani::any::<u8>() % 10 {
+        0 => Command::Snooze { cap: any_handler(), until: any_time() },
+        1 => Command::Resolve { cap: any_handler() },
+        2 => Command::Reopen { cap: any_handler() },
+        3 => Command::Unsnooze { cap: any_handler() },
+        4 => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
+        5 => Command::MarkSpam { cap: any_handler() },
+        6 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
+        7 => Command::AddNote { cap: any_noter() },
+        8 => Command::Assign { cap: any_handler(), agent: any_agent() },
+        _ => Command::SendPublicReply {
+            cap: any_replier(),
+            expected: before.version,
+            message: assumed(MessageId::from_uuid(any_uuid())),
+        },
+    };
+    if let Ok(decided) = decide(&state, other, any_time())
+        && let Ok(State::Opened(after)) = apply(&state, decided.events())
+        && matches!(after.status, ConversationStatus::Pending { .. })
+    {
+        assert!(was_pending);
+    }
+    let sent = Command::RecordPublicReplySent {
+        cap: CanRecordSend::for_send_worker(),
+        message: assumed(MessageId::from_uuid(any_uuid())),
+    };
+    if let Ok(decided) = decide(&state, sent, any_time())
+        && let Ok(State::Opened(after)) = apply(&state, decided.events())
+    {
+        let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
+        assert!(closed || matches!(after.status, ConversationStatus::Pending { .. }));
+    }
 }
 
 /// K3, tags : chaque emplacement est quelconque (vide ou n'importe quel tag, doublons compris).

@@ -3,7 +3,9 @@
 mod fake_clock;
 mod principal;
 mod seeded_rng;
+mod send_worker;
 
 pub use fake_clock::FakeClock;
 pub use principal::active_principal;
 pub use seeded_rng::SeededRng;
+pub use send_worker::send_worker_capability;

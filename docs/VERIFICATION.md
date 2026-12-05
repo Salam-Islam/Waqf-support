@@ -31,6 +31,7 @@
 | K8 | Le calcul des échéances SLA ne déborde jamais et l'échéance est ≥ à l'instant de départ | `kani_sla_no_overflow` |
 | K9 | Les fonctions de limites (`domain::limits`) rejettent toute taille au-delà de la borne et acceptent toute taille en deçà | `kani_limits` |
 | K10 | Validation de l'arbre du bot : pour tout arbre d'au plus 8 nœuds, `Tree::parse` accepte ⇒ pas de cycle et toute feuille atteint une issue humaine | `kani_bot_tree_valid` |
+| K11 | « En attente » n'est atteint que par `RecordPublicReplySent` : aucune autre commande (réponse mise en file, note, statut, assignation, spam, message reçu) ne fait passer une conversation qui n'était pas en attente à « en attente » ; `RecordPublicReplySent` y mène toujours, sauf spam ou fermé (statut inchangé) | `kani_pending_only_after_send` |
 
 CI : job séparé **dès P0-T1**, `cargo kani --tests` sur les crates modifiées par la PR (en pratique `-p domain`), avec cache et un délai maximal de 20 min. **Un échec bloque la fusion.**
 Une preuve qui ne termine pas dans le délai est **reportée et signalée** (modèle réduit à écrire), jamais vidée de son contenu pour passer.

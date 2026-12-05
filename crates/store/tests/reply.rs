@@ -272,7 +272,7 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
 }
 
 async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
-    Ok(send::claim(app, Timestamp::from_unix_micros(at)?).await?)
+    Ok(send::claim(app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(at)?).await?)
 }
 
 async fn outcome(pool: &PgPool) -> TestResult<(Option<String>, String, bool, bool)> {
@@ -316,7 +316,9 @@ async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
-    assert!(send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
+    assert!(
+        send::finish_sent(&app, testkit::send_worker_capability(), &claimed, Timestamp::from_unix_micros(T0)?).await?
+    );
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     assert!(claim_at(&app, T0 + 3_600 * SECOND).await?.is_none());
     Ok(())
@@ -331,6 +333,7 @@ async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry(pool: PgPool) -> Test
     let failure = SendFailure::Permanent { code: Some(550) };
     send::finish_failed(
         &app,
+        &testkit::send_worker_capability(),
         &claimed,
         &failure.error_code(),
         failure.retry_after(claimed.attempts),
@@ -353,7 +356,15 @@ async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max(pool: PgPool) -
         let claimed = claim_at(&app, at).await?.ok_or("à réserver")?;
         assert_eq!(claimed.attempts, attempt);
         let retry = failure.retry_after(claimed.attempts);
-        send::finish_failed(&app, &claimed, &failure.error_code(), retry, Timestamp::from_unix_micros(at)?).await?;
+        send::finish_failed(
+            &app,
+            &testkit::send_worker_capability(),
+            &claimed,
+            &failure.error_code(),
+            retry,
+            Timestamp::from_unix_micros(at)?,
+        )
+        .await?;
         assert_eq!(outcome(&pool).await?, (Some("smtp_transient:451".to_owned()), "queued".to_owned(), false, false));
         assert!(claim_at(&app, at + (wait - 1) * SECOND).await?.is_none(), "trop tôt après {wait} s");
         at += wait * SECOND;
@@ -362,6 +373,7 @@ async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max(pool: PgPool) -
     assert_eq!(last.attempts, 5);
     send::finish_failed(
         &app,
+        &testkit::send_worker_capability(),
         &last,
         &failure.error_code(),
         failure.retry_after(last.attempts),
@@ -395,7 +407,9 @@ async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
     sqlx::query("UPDATE outbox SET dead_at = now(), send_error = 'unknown_result'").execute(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'failed' WHERE kind = 'public_reply'").execute(&pool).await?;
-    assert!(!send::finish_sent(&app, &claimed, Timestamp::from_unix_micros(T0)?).await?);
+    assert!(
+        !send::finish_sent(&app, testkit::send_worker_capability(), &claimed, Timestamp::from_unix_micros(T0)?).await?
+    );
     assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
     Ok(())
 }

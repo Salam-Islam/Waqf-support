@@ -376,7 +376,10 @@ les erreurs « client » de lettre ne sont plus rangées sous `tls`. **T9c2** (r
 **T9c4a** (recherche dans « Envoyés ») : port `domain::ports::SentLookup`, `domain::mailbox::SentMessageId` (identifiant reparsé avant toute commande IMAP),
 `ImapIdleSource::has_message_id` (`EXAMINE` + `UID SEARCH HEADER Message-ID`, lecture seule), réglage `ImapSettings.sent_folder` ; **T9c4b** (règlement des résultats inconnus) : migration 0018 (`mailboxes.sent_folder`, NULL = contrôle impossible ;
 `outbox.settle_checks`), tâche `jobs::outbox::settle_unknown` (3 contrôles à 1, 5 et 15 min, 20 lignes par passage, abandon après un jour ; seul un « trouvé » marque
-`sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. T9b3 : copie dans « Envoyés » (`sent_copy`).
+`sent`, audit `reply.settled_sent` ; erreur ou dossier inconnu = inchangé ; jamais de renvoi automatique), branchée dans `app` avec `send_replies`. **PR 3** (réponse envoyée → « en attente ») : capacité `CanRecordSend` (travailleur d'envoi seulement : `for_send_worker`, `disallowed-methods` et garde textuelle
+`crates/jobs/src/outbox.rs`), `Command::RecordPublicReplySent` → événement `PublicReplySent` puis `Pending` (spam ou fermé : le fait seul), appelée par `finish_sent`
+et `settle_sent` dans la transaction de `delivery = 'sent'` (idempotent) ; `claim` et `finish_failed` exigent la même capacité ; preuve Kani `kani_pending_only_after_send`.
+T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.

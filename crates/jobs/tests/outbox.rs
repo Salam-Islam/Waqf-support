@@ -291,3 +291,72 @@ fn ac_p1_t9b_opener_refuses_non_mailbox_secret() -> TestResult {
     assert!(open(&mailbox("mailbox-ok")).is_ok());
     Ok(())
 }
+
+/// (statut, version, types des événements) de la conversation de test.
+async fn conversation(pool: &PgPool) -> Result<(String, i64, Vec<String>), Error> {
+    let (status, version): (String, i64) =
+        sqlx::query_as("SELECT status::text, version FROM conversations WHERE id = $1::uuid")
+            .bind(CONVERSATION)
+            .fetch_one(pool)
+            .await?;
+    let events =
+        sqlx::query_scalar("SELECT type FROM conversation_events WHERE conversation_id = $1::uuid ORDER BY id")
+            .bind(CONVERSATION)
+            .fetch_all(pool)
+            .await?;
+    Ok((status, version, events))
+}
+
+/// F-MAIL-OUT-5 : la conversation reste « ouverte » tant que rien n'est parti (mise en file, échec, relance) et passe
+/// « en attente » dans la même transaction que `delivery = 'sent'`, avec le fait `PublicReplySent`, une seule fois.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_status_pending_only_after_send(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let (status, version, events) = conversation(&pool).await?;
+    assert_eq!((status.as_str(), events.len()), ("open", 0));
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(conversation(&pool).await?, ("open".to_owned(), version, vec![]));
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    let (status, after, events) = conversation(&pool).await?;
+    assert_eq!((status.as_str(), after), ("pending", version + 1));
+    assert_eq!(events, vec!["PublicReplySent".to_owned(), "StatusChanged".to_owned()]);
+    // Une seconde passe ne rejoue rien.
+    assert_eq!(run(&app, &fake, T0 + 3_600_000_000).await?, Outcome::Idle);
+    assert_eq!(conversation(&pool).await?.1, version + 1);
+    Ok(())
+}
+
+/// Un refus définitif ne change pas le statut de la conversation : rien n'est parti.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_failed_send_keeps_status(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let before = conversation(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    assert_eq!(conversation(&pool).await?, before);
+    Ok(())
+}
+
+/// Conversation devenue spam entre la mise en file et l'envoi : le message est parti, il est noté « envoyé » et le fait
+/// est écrit, mais le statut reste « spam » (jamais une erreur qui laisserait un message envoyé sans trace).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_send_after_spam_records_fact_without_status_change(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query(
+        "UPDATE conversations SET status = 'spam', status_since = now(), status_by_kind = 'system' WHERE id = $1::uuid",
+    )
+    .bind(CONVERSATION)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    let (status, _, events) = conversation(&pool).await?;
+    assert_eq!((status.as_str(), events), ("spam", vec!["PublicReplySent".to_owned()]));
+    Ok(())
+}

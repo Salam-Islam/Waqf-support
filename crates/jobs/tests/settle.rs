@@ -98,6 +98,16 @@ async fn state(pool: &PgPool) -> Result<(String, Option<String>, i16, i64), Erro
     .await?)
 }
 
+/// (statut de la conversation, nombre de faits `PublicReplySent`).
+async fn pending_facts(pool: &PgPool) -> Result<(String, i64), Error> {
+    Ok(sqlx::query_as(
+        "SELECT c.status::text, (SELECT count(*) FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'PublicReplySent')
+         FROM conversations c",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
 async fn audit_actions(pool: &PgPool) -> Result<Vec<(String, String)>, Error> {
     Ok(sqlx::query_as("SELECT action, actor_kind FROM audit.audit_log WHERE action LIKE 'reply.%' ORDER BY seq")
         .fetch_all(pool)
@@ -115,10 +125,13 @@ async fn ac_p1_t9c_settle_found_marks_sent_and_audits(pool: PgPool) -> TestResul
     assert_eq!(folder.searched(), vec![format!("<{MESSAGE}@reply.example.org>")]);
     assert_eq!(state(&pool).await?, ("sent".to_owned(), Some("unknown_result".to_owned()), 0, 1));
     assert_eq!(audit_actions(&pool).await?, vec![("reply.settled_sent".to_owned(), "system".to_owned())]);
+    // Même chemin qu'un envoi réussi : la conversation passe « en attente », une seule fois.
+    assert_eq!(pending_facts(&pool).await?, ("pending".to_owned(), 1));
     // Réglé une fois : aucun nouveau contrôle, aucun second audit.
     assert_eq!(settle(&app, &folder, T0 + 3_600 * SECOND).await?, Settled::default());
     assert_eq!(folder.searched().len(), 1);
     assert_eq!(audit_actions(&pool).await?.len(), 1);
+    assert_eq!(pending_facts(&pool).await?, ("pending".to_owned(), 1));
     Ok(())
 }
 
@@ -142,6 +155,7 @@ async fn ac_p1_t9c_settle_absent_after_three_checks_stays_failed_without_resend(
     assert_eq!(settle(&app, &folder, T0 + 7_200 * SECOND).await?, Settled::default());
     assert_eq!(folder.searched().len(), 3);
     assert!(audit_actions(&pool).await?.is_empty());
+    assert_eq!(pending_facts(&pool).await?, ("open".to_owned(), 0), "rien n'est parti à coup sûr : statut inchangé");
     Ok(())
 }
 
