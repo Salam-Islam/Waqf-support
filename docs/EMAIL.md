@@ -114,7 +114,8 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - **Résultat inconnu** (coupure ou délai APRÈS le début du contenu, `DATA`) : le message n'est **jamais relancé automatiquement**, parce qu'il a peut-être déjà
   été remis. Il passe en échec avec le code `unknown_result` et la page demande de vérifier le dossier « Envoyés » avant de renvoyer. Tout ce qui arrive avant le
   contenu (connexion, TLS, `EHLO`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`) reste une relance normale : rien n'est parti.
-  Le « renvoyer » est une action humaine, auditée, réservée à `unknown_result`, qui garde le même `Message-ID` (le client ne verra qu'un message si le premier est arrivé).
+  Le « renvoyer » est une action humaine, auditée, réservée à `unknown_result`, qui garde le même `Message-ID` (le client ne verra qu'un message si le premier est arrivé). Il n'écrit pas d'événement de conversation, seulement l'audit chaîné (`reply.resent`).
+  La recherche dans « Envoyés » est en lecture seule (`EXAMINE`, `UID SEARCH HEADER Message-ID`), sur un `Message-ID` que l'application a écrit (reparsé : `SentMessageId`), jamais sur un identifiant tiers. Dossier non réglé ou inconnu du serveur : « contrôle impossible », jamais « absent ».
   Si `sent_copy = server`, une vérification IMAP du `Message-ID` dans « Envoyés » pourra marquer le message `sent` sans intervention (tâche suivante).
   Si `sent_copy = append`, ce contrôle est impossible (la copie n'est déposée qu'après un succès connu) : seul l'agent décide.
 
