@@ -4,7 +4,9 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use crate::authz::{AccountState, CanAssign, CanIngest, CanNote, CanReply, Principal, can_assign, can_note, can_reply};
+use crate::authz::{
+    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
@@ -33,6 +35,12 @@ fn replier(n: u128) -> CanReply {
 }
 fn reply(expected: Version) -> Command {
     Command::SendPublicReply { cap: replier(1), expected, message: MessageId::from_uuid(Uuid::from_u128(99)).unwrap() }
+}
+fn sent_message() -> MessageId {
+    MessageId::from_uuid(Uuid::from_u128(99)).unwrap()
+}
+fn recorded() -> Command {
+    Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
 }
 fn tag(n: u128) -> TagId {
     TagId::from_uuid(Uuid::from_u128(n)).unwrap()
@@ -293,6 +301,7 @@ enum Spec {
     MarkSpam(u128),
     SystemSpam,
     Receive,
+    Sent,
 }
 impl Spec {
     fn build(self) -> Command {
@@ -310,6 +319,9 @@ impl Spec {
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
+            Spec::Sent => {
+                Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
+            }
         }
     }
 }
@@ -326,6 +338,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (1_u128..4).prop_map(Spec::MarkSpam),
         Just(Spec::SystemSpam),
         Just(Spec::Receive),
+        Just(Spec::Sent),
     ]
 }
 /// Une suite de commandes horodatées, en partant d'une conversation pas encore ouverte ou d'un statut quelconque.
@@ -435,5 +448,40 @@ proptest! {
         };
         let second = decide_events(&after, reply(expected), t(6));
         prop_assert!(first.is_err() || second == Err(DomainError::StaleVersion), "{:?} puis {:?}", first, second);
+    }
+}
+
+/// P1-T9c, F-MAIL-OUT-5 : « en attente » seulement après l'envoi réel. La mise en file et une note interne ne changent
+/// pas le statut ; `RecordPublicReplySent` écrit le fait puis passe en attente, y compris depuis résolu ou en pause ;
+/// spam ou fermé : le fait s'écrit (le message est parti), le statut reste.
+#[test]
+fn ac_p1_t9c_status_pending_only_after_send() {
+    let state = opened(Sensitivity::Normal);
+    let v0 = conversation(&state).version();
+    let queued = decide_events(&state, reply(v0), t(1)).unwrap();
+    assert!(!queued.iter().any(|e| matches!(e, Event::StatusChanged { .. })));
+    let noted = decide_events(&state, Command::AddNote { cap: noter(1) }, t(1)).unwrap();
+    assert!(!noted.iter().any(|e| matches!(e, Event::StatusChanged { .. })));
+    let queued_state = apply(&state, &queued).unwrap();
+    assert_eq!(conversation(&queued_state).status(), ConversationStatus::Open);
+    // Après l'envoi réel.
+    let sent = decide_events(&queued_state, recorded(), t(30)).unwrap();
+    let pending = ConversationStatus::Pending { since: t(30) };
+    assert_eq!(sent, vec![Event::PublicReplySent { message: sent_message() }, Event::StatusChanged { to: pending }]);
+    let after = apply(&queued_state, &sent).unwrap();
+    assert_eq!(conversation(&after).status(), pending);
+    assert_eq!(conversation(&after).version(), conversation(&queued_state).version().next().unwrap());
+    // Résolu ou en pause : l'envoi rouvre le fil en attente (table d'états). Spam ou fermé : le fait seul.
+    for status in statuses() {
+        let state = with_status(status, Sensitivity::Normal);
+        let events = decide_events(&state, recorded(), t(40)).unwrap();
+        assert_eq!(events.first(), Some(&Event::PublicReplySent { message: sent_message() }), "{status:?}");
+        let changes = events.iter().any(|e| matches!(e, Event::StatusChanged { .. }));
+        let expect_change = !matches!(status, ConversationStatus::Closed { .. } | ConversationStatus::Spam { .. });
+        // Déjà en attente : le statut change quand même d'horodatage (le délai d'attente repart de l'envoi).
+        assert_eq!(changes, expect_change, "{status:?}");
+        let next = apply(&state, &events).unwrap();
+        let want = if expect_change { ConversationStatus::Pending { since: t(40) } } else { status };
+        assert_eq!(conversation(&next).status(), want, "{status:?}");
     }
 }

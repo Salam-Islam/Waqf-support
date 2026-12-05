@@ -129,6 +129,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::PublicReplyQueued { author, message } => {
             ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
         }
+        Event::PublicReplySent { message } => ("PublicReplySent", json!({ "message_id": message.to_string() })),
         Event::StatusChanged { to } => {
             let c = StatusColumns::of(to, None);
             let mut payload = Map::new();
@@ -232,9 +233,10 @@ impl PgRepo {
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
         let decided = change.decided;
-        // Les tags arrivent avec leur table (P1-T11) ; une réponse passe par `reply::queue_public_reply` (son message).
-        let tagged =
-            decided.events().iter().any(|e| matches!(e, Event::Tagged { .. } | Event::PublicReplyQueued { .. }));
+        // Les tags arrivent avec leur table (P1-T11) ; une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
+        let tagged = decided.events().iter().any(|e| {
+            matches!(e, Event::Tagged { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. })
+        });
         let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
             return Err(RepoError::Unsupported);
         };

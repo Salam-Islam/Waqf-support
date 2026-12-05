@@ -5,11 +5,13 @@
 
 use domain::MessageId;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::CanRecordSend;
+use domain::decide::{Command, State, decide};
 use domain::limits;
 use domain::timestamp::Timestamp;
 use sqlx::{PgConnection, PgPool};
 
-use crate::conversation::RepoError;
+use crate::conversation::{Change, RepoError, read, write_change};
 use crate::recipient;
 
 /// Une ligne réservée : son identifiant, le message à envoyer, et le numéro de cette tentative (1 à 5).
@@ -20,7 +22,7 @@ pub struct Claimed {
     pub attempts: u32,
 }
 
-pub async fn claim(pool: &PgPool, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
+pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
     let micros = now.as_unix_micros();
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
@@ -57,9 +59,15 @@ pub async fn claim(pool: &PgPool, now: Timestamp) -> Result<Option<Claimed>, Rep
     .transpose()
 }
 
-/// Envoyé : la ligne et le message sont marqués ensemble. `false` : la ligne était déjà terminée (classée en
-/// `unknown_result` par un autre travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
-pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Result<bool, RepoError> {
+/// Envoyé : la ligne et le message sont marqués ensemble, et la conversation passe « en attente » (`PublicReplySent`,
+/// P1-T9c) dans la même transaction. `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
+/// travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
+pub async fn finish_sent(
+    pool: &PgPool,
+    cap: CanRecordSend,
+    claimed: &Claimed,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
     let done = sqlx::query(
         "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL
@@ -71,19 +79,48 @@ pub async fn finish_sent(pool: &PgPool, claimed: &Claimed, now: Timestamp) -> Re
     .await?
     .rows_affected();
     if done == 1 {
-        sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'queued'")
-            .bind(&claimed.message_id)
-            .execute(&mut *tx)
-            .await?;
+        record_sent(&mut tx, cap, &claimed.message_id, "queued", now).await?;
     }
     tx.commit().await?;
     Ok(done == 1)
+}
+
+/// Le message `message_id` (en `from`) est parti : `delivery = 'sent'`, puis `decide` écrit le fait `PublicReplySent` et
+/// le statut « en attente » dans la même transaction. Idempotent : un message déjà `sent` (ou plus dans l'état `from`)
+/// ne rejoue rien.
+async fn record_sent(
+    tx: &mut sqlx::PgConnection,
+    cap: CanRecordSend,
+    message_id: &str,
+    from: &str,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
+    let conversation: Option<String> = sqlx::query_scalar(
+        "UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = $2::message_delivery
+         RETURNING conversation_id::text",
+    )
+    .bind(message_id)
+    .bind(from)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(conversation) = conversation else { return Ok(false) };
+    let message = MessageId::parse(message_id).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(&conversation)
+        .execute(&mut *tx)
+        .await?;
+    let current = read(tx, &conversation).await?.ok_or(RepoError::NotFound)?;
+    let version = current.version();
+    let decided = decide(&State::Opened(Box::new(current)), Command::RecordPublicReplySent { cap, message }, now)?;
+    write_change(tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version).await?;
+    Ok(true)
 }
 
 /// Échec : `code` est une valeur de `outbox.send_error` ; `retry_after` `None` met fin à la ligne et le message passe en
 /// échec, sinon la ligne est reprise après ce délai.
 pub async fn finish_failed(
     pool: &PgPool,
+    _cap: &CanRecordSend,
     claimed: &Claimed,
     code: &str,
     retry_after: Option<std::time::Duration>,
@@ -254,19 +291,21 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
         .collect())
 }
 
-/// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » et l'audit `reply.settled_sent` est écrit dans la
+/// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » (même chemin que `finish_sent`, donc la
+/// conversation passe aussi « en attente ») et l'audit `reply.settled_sent` est écrit dans la
 /// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
 /// en échec (un humain l'a remis en file entre-temps) : rien n'est modifié.
-pub async fn settle_sent(pool: &PgPool, item: &Unsettled) -> Result<bool, RepoError> {
+pub async fn settle_sent(
+    pool: &PgPool,
+    cap: CanRecordSend,
+    item: &Unsettled,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
     let message = MessageId::parse(&item.message_id).map_err(|_| RepoError::Corrupt)?;
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
-    let done = sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = 'failed'")
-        .bind(&item.message_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    if done == 1 {
+    let done = record_sent(&mut tx, cap, &item.message_id, "failed", now).await?;
+    if done {
         let entry = AuditEntry {
             actor: AuditActor::System,
             action: AuditCode::from_static("reply.settled_sent").map_err(|_| RepoError::Corrupt)?,
@@ -277,7 +316,7 @@ pub async fn settle_sent(pool: &PgPool, item: &Unsettled) -> Result<bool, RepoEr
         crate::audit::append(&mut tx, &entry).await?;
     }
     tx.commit().await?;
-    Ok(done == 1)
+    Ok(done)
 }
 
 /// Un contrôle a eu lieu et le `Message-ID` n'est pas dans « Envoyés » : il est compté (3 au plus). Rien d'autre ne change :

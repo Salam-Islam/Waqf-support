@@ -224,3 +224,60 @@ fn ac_p1_t1_ingest_capability_only_in_authz() -> TestResult {
     assert!(offenders.is_empty(), "`CanIngest` créée hors du job de réception :\n{}", offenders.join("\n"));
     Ok(())
 }
+
+/// P1-T9c : la capacité du travailleur d'envoi se crée seulement dans `jobs`, comme `CanIngest`. Même barrière clippy.
+const SEND_PROBE: &str = "use domain::authz::CanRecordSend as Worker;
+type Alias = domain::authz::CanRecordSend;
+pub fn by_import() -> Worker { Worker::for_send_worker() }
+pub fn by_type() -> Alias { Alias::for_send_worker() }
+pub fn by_reference() -> Alias { let mk = Alias::for_send_worker; mk() }
+";
+
+#[test]
+fn ac_p1_t9c_record_send_capability_refused_by_clippy() -> TestResult {
+    let stderr = clippy_probe("record-send-probe", SEND_PROBE)?.unwrap_or_default();
+    let refused = stderr.matches("use of a disallowed method `domain::authz::CanRecordSend::for_send_worker`").count();
+    assert!(refused == 3, "clippy doit refuser les 3 appels, vu {refused} :\n{stderr}");
+    Ok(())
+}
+
+/// Seuls fichiers livrés qui peuvent créer `CanRecordSend` : sa définition, le travailleur d'envoi (un seul fichier de
+/// `jobs`) et l'aide de `testkit` (dépendance de test seulement, `ac_p0_t5c_testkit_only_dev_dependency`).
+fn record_send_allowed(relative: &Path) -> bool {
+    ["crates/domain/src/authz.rs", "crates/jobs/src/outbox.rs", "crates/testkit/src/send_worker.rs"]
+        .iter()
+        .any(|allowed| relative == Path::new(allowed))
+}
+
+#[test]
+fn ac_p1_t9c_record_send_guard_refuses_other_files() {
+    assert!(record_send_allowed(Path::new("crates/jobs/src/outbox.rs")));
+    for other in [
+        "crates/jobs/src/processing.rs",
+        "crates/jobs/src/reception.rs",
+        "crates/jobs/src/outbox/mod.rs",
+        "crates/web/src/outbox.rs",
+        "crates/store/src/send.rs",
+        "crates/app/src/main.rs",
+    ] {
+        assert!(!record_send_allowed(Path::new(other)), "{other}");
+    }
+}
+
+/// Garde textuelle : hors des tests, seuls `authz` et le travailleur d'envoi mentionnent le constructeur.
+#[test]
+fn ac_p1_t9c_record_send_capability_only_in_send_worker() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_send_worker", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if !is_test_code(relative) && !record_send_allowed(relative) && fs::read_to_string(file)?.contains(&needle) {
+            offenders.push(relative.display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "`CanRecordSend` créée hors du travailleur d'envoi :\n{}", offenders.join("\n"));
+    Ok(())
+}

@@ -1,7 +1,9 @@
 # Clippy ne fusionne pas ses fichiers de configuration : il prend le plus proche. Ce fichier reprend donc le
 # `clippy.toml` racine, sans `CanIngest::for_reception_job` : le job de traitement crée cette capacité (P1-T5c, accord
 # de Bello du 4 déc. 2026), limitée à `crates/jobs/src/processing.rs` par la garde textuelle
-# `ac_p1_t1_ingest_capability_only_in_authz`. `Principal::new` reste interdit ici par clippy et par sa garde textuelle.
+# `ac_p1_t1_ingest_capability_only_in_authz`. Même exception pour `CanRecordSend::for_send_worker` (P1-T9c, travailleur
+# d'envoi), limitée à `crates/jobs/src/outbox.rs` par la garde `ac_p1_t9c_record_send_capability_only_in_send_worker`.
+# `Principal::new` reste interdit ici par clippy et par sa garde textuelle.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true

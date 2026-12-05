@@ -415,7 +415,7 @@ async fn queued_reply(app: &Router, agent: &Agent, n: i64, pool: &PgPool) -> R<S
 
 async fn claim_at(pool: &PgPool, secs_after: i64) -> R<bool> {
     let at = Timestamp::from_unix_micros(NOW + secs_after * 1_000_000)?;
-    Ok(store::send::claim(pool, at).await?.is_some())
+    Ok(store::send::claim(pool, &testkit::send_worker_capability(), at).await?.is_some())
 }
 
 /// Annuler : dans les 10 secondes, avant qu'un travailleur ait réservé la ligne. Le travailleur ne la prend pas avant

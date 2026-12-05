@@ -112,6 +112,7 @@ Un test exhaustif « rôle × commande » vérifie la table de permissions de SP
 Capacité **système** `CanIngest` (P1-T1a) : le job de réception ouvre une conversation (`Command::Open`) et classe en spam un email des
 indésirables (`Command::MarkSpamBySystem`, jamais sur une demande sensible). Elle n'a pas d'agent (auteur `System`) ; son seul constructeur,
 `CanIngest::for_reception_job`, est interdit hors de `domain` par `disallowed-methods` (`clippy.toml`), comme `Principal::new`.
+Même principe pour `CanRecordSend::for_send_worker` (P1-T9c, travailleur d'envoi : seul `crates/jobs/src/outbox.rs`, exception de `crates/jobs/clippy.toml`).
 
 Secrets des boîtes mail (`mail::SecretRef`) : lus dans `$CREDENTIALS_DIRECTORY` par leur nom seul (`SecretName`, toujours `mailbox-…`, jamais un secret du serveur), sans repli sur une variable
 d'environnement ; fichier ordinaire revérifié sur le fichier ouvert (même `dev`/`ino`), droits « autres » nuls. Le `Secret` lu n'a ni `Clone`,
@@ -143,6 +144,10 @@ pub enum ConversationStatus {
 - `**` : **jamais pour une conversation `sensible`** : la transition est refusée, la conversation reste `Pending` et apparaît dans la vue « En retard (SLA) ». Une demande sensible ne se résout qu'à la main (INV-5, K5).
 - « — » : transition refusée (`DomainError::InvalidTransition`).
 - `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP), pas à la mise en file.
+  Il naît de la seule commande `RecordPublicReplySent`, qui exige la capacité système `CanRecordSend` (P1-T9c) : seul le travailleur d'envoi
+  (`jobs::outbox`) la crée (`for_send_worker`, `disallowed-methods` + garde textuelle, comme `CanIngest`). Elle s'applique dans la même transaction que
+  `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
+  Conversation devenue spam ou fermée entre-temps : le fait `PublicReplySent` s'écrit (le message est parti) et le statut ne change pas.
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.

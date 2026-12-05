@@ -122,6 +122,23 @@ impl CanIngest {
     }
 }
 
+/// Capacité **système** du travailleur d'envoi (F-MAIL-OUT-5) : noter qu'une réponse publique est réellement partie
+/// (ou, pour `claim` et `finish_failed`, qu'elle ne partira pas). Aucun agent derrière : l'auteur est `Actor::System`.
+/// Seul le travailleur d'envoi (`jobs::outbox`) la crée (`disallowed-methods` + garde textuelle) : un agent ne peut pas
+/// faire passer une conversation « en attente » sans qu'un message soit réellement parti.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanRecordSend {
+    _p: Private,
+}
+
+impl CanRecordSend {
+    /// Réservé au travailleur d'envoi. Interdit ailleurs par `disallowed-methods` (`clippy.toml`), comme `CanIngest`.
+    #[must_use]
+    pub fn for_send_worker() -> Self {
+        Self { _p: Private }
+    }
+}
+
 impl CanReply {
     #[must_use]
     pub fn agent(&self) -> AgentId {

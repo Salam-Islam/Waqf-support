@@ -1,0 +1,17 @@
+error[E0063]: missing field `cap` in initializer of `domain::decide::Command`
+ --> tests/ui/record_send_capability_forged.rs:7:5
+  |
+7 |     Command::RecordPublicReplySent { message }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `cap`
+
+error: cannot construct `CanRecordSend` with struct literal syntax due to private fields
+  --> tests/ui/record_send_capability_forged.rs:11:43
+   |
+11 |     Command::RecordPublicReplySent { cap: CanRecordSend {}, message }
+   |                                           ^^^^^^^^^^^^^
+   |
+help: you might have meant to use the `for_send_worker` associated function
+   |
+11 -     Command::RecordPublicReplySent { cap: CanRecordSend {}, message }
+11 +     Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message }
+   |
