@@ -205,7 +205,7 @@ contournement du 403 IPv6 de Sigstore seulement s'il est constaté) et `first-de
 Tests : `ac_p0_t9c_scripts_parse_and_use_waqf_names`, `ac_p0_t9c_setup_server_hardening`, `ac_p0_t9c_first_deploy_verifies_before_docker`, `ac_p0_t9c_first_deploy_refuses_tag_or_bad_domain`, `ac_p0_t9c_backup_check_alerts_after_36h`, `ac_p0_t9c_backup_units_sandboxed`.
 T9c3 (accord de Bello, 5 déc. 2026) : exception Trivy **datée** pour CVE-2026-107494 et CVE-2026-124709 (QUIC d'OpenSSL, libssl3t64 3.5.9 de l'image de base, correctif 3.5.10 pas encore amont ; QUIC inutilisé,
 HTTP/3 désactivé dans Caddy). `.trivyignore.yaml` (expire le 12 déc. 2026, Trivy la ignore ensuite tout seul), lu par le scan bloquant de `publish` (`--ignorefile`), qui garde `--severity CRITICAL,HIGH`.
-Elle ne débloque que la publication ; à retirer dès que l'image amont est corrigée. Test : `ac_p0_t9a_trivy_exception_dated_and_named`.
+Elle ne débloque que la publication ; à retirer dès que l'image amont est corrigée. Test : `ac_p0_t9c_trivy_exception_dated_and_named`.
 
 **[x] Relecture de sécurité de la phase P0** (3 déc. 2026, rapport dans `/mnt/project-files/p0-fin/`) : corrections en PR #53, PR #54, PR #55, PR #56 ; B4 et B5 (CI) attendent l'accord du propriétaire.
 ---

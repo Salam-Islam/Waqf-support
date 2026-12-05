@@ -93,7 +93,7 @@ fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
 /// Exception de sécurité datée (accord de Bello, 5 déc. 2026) : deux failles QUIC d'OpenSSL de l'image de base, pas encore corrigées
 /// en amont, et le code QUIC n'est pas utilisé. L'exception est nommée, expire au plus tard le 12 déc. 2026, et Trivy reste bloquant.
 #[test]
-fn ac_p0_t9a_trivy_exception_dated_and_named() -> TestResult {
+fn ac_p0_t9c_trivy_exception_dated_and_named() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ignore = fs::read_to_string(root.join(".trivyignore.yaml"))?;
     let ids: Vec<&str> = ignore.lines().filter_map(|l| l.trim().strip_prefix("- id: ")).collect();
