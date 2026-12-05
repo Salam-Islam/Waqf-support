@@ -20,8 +20,10 @@ struct Message {
     id: String,
     /// Bouton « renvoyer » : seulement pour un envoi au résultat inconnu, et pour qui peut répondre (P1-T9c2).
     resend: bool,
-    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre (P1-T9c3).
-    cancel: bool,
+    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre, et seulement dans la fenêtre de
+    /// 10 s (P1-T9c3) ; la valeur est le temps restant en millisecondes, que le script de la page utilise pour le retirer.
+    cancel: Option<u64>,
+    cancel_until_us: Option<i64>,
     at: String,
     inbound: bool,
     author: String,
@@ -47,7 +49,8 @@ impl Message {
         Self {
             id: row.id,
             resend: false,
-            cancel: false,
+            cancel: None,
+            cancel_until_us: row.cancel_until_us,
             at: row.at,
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
@@ -126,13 +129,15 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
     let (sensitive, email_verified) = (head.sensitive, head.contact_email_verified);
     let reply_version = can_reply(&principal).ok().map(|_| head.version);
     let can = reply_version.is_some();
+    let now = state.clock.now();
     let messages = page
         .messages
         .into_iter()
         .map(|row| {
             let mut message = Message::of(row);
             message.resend = can && message.delivery == Some("reply-unknown");
-            message.cancel = can && message.delivery == Some("reply-queued");
+            let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
+            message.cancel = left_us.filter(|left| can && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message
         })
         .collect();

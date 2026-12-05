@@ -16,4 +16,12 @@
       if (token) detail.ctx.request.headers["HX-CSRF"] = token;
     },
   });
+  // Éléments à retirer à l'échéance (bouton « Annuler l'envoi » : fenêtre de 10 s, EMAIL §4). Le serveur refuse de toute
+  // façon une annulation tardive ; ceci évite d'offrir un bouton qui ne marche plus. Délai borné à une minute.
+  document.addEventListener("DOMContentLoaded", () => {
+    for (const element of document.querySelectorAll("[data-hide-after-ms]")) {
+      const delay = Math.min(Math.max(Number(element.dataset.hideAfterMs) || 0, 0), 60000);
+      setTimeout(() => element.remove(), delay);
+    }
+  });
 })();
