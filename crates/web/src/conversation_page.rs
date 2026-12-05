@@ -53,6 +53,7 @@ impl Message {
                 "queued" => Some("reply-queued"),
                 "sent" => Some("reply-sent"),
                 "failed" => Some("reply-failed"),
+                "unknown" => Some("reply-unknown"),
                 _ => None,
             },
             warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),

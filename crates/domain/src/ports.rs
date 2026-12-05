@@ -121,12 +121,16 @@ pub enum SendFailure {
     /// 4xx : refus temporaire, à relancer.
     #[error("refus temporaire du serveur")]
     Transient { code: Option<u16> },
-    /// Connexion, délai ou coupure (le message a pu partir si la coupure suit DATA : T9c).
+    /// Connexion impossible, ou coupure ou délai avant le contenu : rien n'est parti.
     #[error("erreur réseau")]
     Network,
     /// Chiffrement impossible ou refusé : rien n'est parti en clair.
     #[error("chiffrement impossible")]
     Tls,
+    /// Coupure ou délai **après** le début du contenu (`DATA` accepté) : le message a pu arriver. Jamais relancé
+    /// automatiquement (EMAIL §4.4) : un humain vérifie le dossier « Envoyés » avant de renvoyer.
+    #[error("résultat inconnu")]
+    Unknown,
 }
 
 impl SendFailure {
@@ -139,6 +143,7 @@ impl SendFailure {
             Self::Transient { code } => ("smtp_transient", *code),
             Self::Network => return "network".to_owned(),
             Self::Tls => return "tls".to_owned(),
+            Self::Unknown => return "unknown_result".to_owned(),
         };
         match code.filter(|c| matches!(c, 200..=299 | 400..=599)) {
             Some(code) => format!("{kind}:{code}"),
@@ -148,11 +153,11 @@ impl SendFailure {
 }
 
 impl SendFailure {
-    /// Délai avant la relance, après `attempts` tentatives faites (celle-ci comprise) : `None` pour un refus définitif,
-    /// et après `OUTBOX_MAX_ATTEMPTS` tentatives.
+    /// Délai avant la relance, après `attempts` tentatives faites (celle-ci comprise) : `None` pour un refus définitif et un résultat
+    /// inconnu, et après `OUTBOX_MAX_ATTEMPTS` tentatives.
     #[must_use]
     pub fn retry_after(&self, attempts: u32) -> Option<std::time::Duration> {
-        if matches!(self, Self::Permanent { .. }) || attempts >= crate::limits::OUTBOX_MAX_ATTEMPTS {
+        if matches!(self, Self::Permanent { .. } | Self::Unknown) || attempts >= crate::limits::OUTBOX_MAX_ATTEMPTS {
             return None;
         }
         let index = usize::try_from(attempts.saturating_sub(1)).unwrap_or(usize::MAX);

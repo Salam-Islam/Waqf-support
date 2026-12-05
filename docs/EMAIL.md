@@ -111,8 +111,12 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - Erreur SMTP permanente (5xx) → `PublicReplyFailed`, alerte à l'agent, pas de relance.
 - Erreur temporaire (4xx, réseau) → relance avec backoff.
 - **Copie dans « Envoyés »** : si `sent_copy = append`, l'application dépose la copie par `IMAP APPEND` après un envoi réussi (pour que l'historique reste complet dans le webmail).
-- **Résultat inconnu** (coupure après DATA) → si `sent_copy = server`, chercher le `Message-ID` dans le dossier « Envoyés » via IMAP avant de relancer ; s'il y est, marquer `sent` ; sinon relancer.
-  Si `sent_copy = append`, ce contrôle est impossible (la copie n'est déposée qu'après un succès connu) : on relance, ce qui peut produire au plus un doublon par incident, signalé à l'agent.
+- **Résultat inconnu** (coupure ou délai APRÈS le début du contenu, `DATA`) : le message n'est **jamais relancé automatiquement**, parce qu'il a peut-être déjà
+  été remis. Il passe en échec avec le code `unknown_result` et la page demande de vérifier le dossier « Envoyés » avant de renvoyer. Tout ce qui arrive avant le
+  contenu (connexion, TLS, `EHLO`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`) reste une relance normale : rien n'est parti.
+  Le « renvoyer » est une action humaine, auditée, réservée à `unknown_result`, qui garde le même `Message-ID` (le client ne verra qu'un message si le premier est arrivé).
+  Si `sent_copy = server`, une vérification IMAP du `Message-ID` dans « Envoyés » pourra marquer le message `sent` sans intervention (tâche suivante).
+  Si `sent_copy = append`, ce contrôle est impossible (la copie n'est déposée qu'après un succès connu) : seul l'agent décide.
 
 ## 5. Extraction du texte nouveau
 

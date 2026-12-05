@@ -189,6 +189,45 @@ async fn ac_p1_t9b_worker_transient_error_retried_with_same_message_id(pool: PgP
     Ok(())
 }
 
+/// Résultat inconnu (coupure après le contenu) : jamais relancé, même des jours plus tard ; le message est en échec
+/// `unknown_result` et la page dit de vérifier « Envoyés » avant de renvoyer.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_unknown_result_never_retried(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Unknown)]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Failed);
+    for days in [1, 30] {
+        assert_eq!(run(&app, &fake, T0 + days * 86_400_000_000).await?, Outcome::Idle);
+    }
+    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let page = store::inbox::conversation(
+        &mut conn,
+        domain::ConversationNumber::new(number.try_into()?)?,
+        domain::authz::ReadScope::All,
+    )
+    .await?
+    .ok_or("conversation absente")?;
+    let delivery: Vec<&str> = page.messages.iter().map(|m| m.delivery.as_str()).collect();
+    assert!(delivery.contains(&"unknown"), "{delivery:?}");
+    Ok(())
+}
+
+/// Serveur injoignable (rien n'est parti) : relance normale avec le même `Message-ID`, puis succès.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_unreachable_server_is_retried(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network)]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(state(&pool).await?, (Some("network".to_owned()), "queued".to_owned()));
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    Ok(())
+}
+
 /// Plus aucune adresse utilisable au moment de partir : rien n'est envoyé, le message est en échec.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t9b_worker_without_recipient_fails_no_recipient(pool: PgPool) -> TestResult {

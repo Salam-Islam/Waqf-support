@@ -19,6 +19,9 @@ use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::send::{self, Claimed, MailboxSmtp, SendContext};
 
+/// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
+const IMPLICIT_TLS_PORT: u16 = 465;
+
 /// Langue d'une réponse quand la conversation n'en a pas (la détection vient plus tard).
 const DEFAULT_LOCALE: &str = "fr";
 
@@ -95,7 +98,13 @@ pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<Sm
     move |mailbox| {
         let name = SecretName::parse(&mailbox.secret_ref).map_err(|_| SendFailure::Tls)?;
         let secret = SecretRef::check(name, credentials_dir).and_then(|r| r.read()).map_err(|_| SendFailure::Tls)?;
-        let settings = SmtpSettings { host: mailbox.host.clone(), port: mailbox.port, user: mailbox.address.clone() };
+        let settings = SmtpSettings {
+            host: mailbox.host.clone(),
+            port: mailbox.port,
+            implicit_tls: mailbox.port == IMPLICIT_TLS_PORT,
+            user: mailbox.address.clone(),
+            hello_name: mailbox.reply_domain.clone(),
+        };
         SmtpSender::connect_tls(&settings, secret.expose(), &[])
     }
 }
