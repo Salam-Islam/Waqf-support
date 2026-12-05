@@ -217,6 +217,10 @@ pub const FORM_MAX_FIELDS: usize = 8;
 pub const REPLY_QUOTE_MAX_CHARS: usize = 2_000;
 /// `References` d'une réponse : au plus ce nombre d'identifiants, le premier et les derniers.
 pub const REPLY_REFERENCES_MAX: usize = 20;
+/// Renvois humains d'un même message au résultat inconnu (P1-T9c2) : au plus ce nombre.
+pub const REPLY_RESEND_MAX: u32 = 3;
+/// Formulaire de renvoi : un identifiant de message, rien d'autre.
+pub const RESEND_FORM_MAX_BYTES: usize = KIB;
 /// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
 /// Envoi SMTP (P1-T9b2) : délai de chaque échange avec le serveur, en secondes.

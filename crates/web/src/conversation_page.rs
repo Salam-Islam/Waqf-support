@@ -18,6 +18,8 @@ use crate::{AppState, assets, i18n, render, with_csrf};
 
 struct Message {
     id: String,
+    /// Bouton « renvoyer » : seulement pour un envoi au résultat inconnu, et pour qui peut répondre (P1-T9c2).
+    resend: bool,
     at: String,
     inbound: bool,
     author: String,
@@ -42,6 +44,7 @@ impl Message {
         ];
         Self {
             id: row.id,
+            resend: false,
             at: row.at,
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
@@ -118,7 +121,16 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
     };
     let (sensitive, email_verified) = (head.sensitive, head.contact_email_verified);
     let reply_version = can_reply(&principal).ok().map(|_| head.version);
-    let messages = page.messages.into_iter().map(Message::of).collect();
+    let can = reply_version.is_some();
+    let messages = page
+        .messages
+        .into_iter()
+        .map(|row| {
+            let mut message = Message::of(row);
+            message.resend = can && message.delivery == Some("reply-unknown");
+            message
+        })
+        .collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         let view = ConversationPage {
             tr,

@@ -3,11 +3,12 @@
 //! ici, seulement vérifié : un email du contact de la conversation, qui ne rebondit pas (jamais le `From` ni le
 //! `Reply-To` d'un message reçu). L'outbox ne porte que des identifiants : ni adresse, ni corps.
 
-use domain::audit::AuditActor;
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::CanReply;
 use domain::authz::ReadScope;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
-use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp};
+use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -91,4 +92,68 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .await?;
     tx.commit().await?;
     Ok(committed)
+}
+
+/// Renvoi humain d'une réponse dont le résultat d'envoi est inconnu (P1-T9c2, EMAIL §4.4). Réservé à ce seul cas : le
+/// message est en échec, sa dernière ligne d'outbox est terminée en `unknown_result`, et la limite de renvois n'est pas
+/// atteinte. Une nouvelle ligne d'outbox reprend la charge utile, donc le même `Message-ID` (le client ne verra qu'un
+/// message si le premier est arrivé). Le verrou de la conversation sérialise deux clics ; l'audit est dans la même
+/// transaction, sans contenu : l'agent et le message seulement.
+pub async fn resend_unknown(
+    pool: &PgPool,
+    cap: &CanReply,
+    conversation: &ConversationId,
+    message: &MessageId,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
+    let (conversation, message) = (conversation.to_string(), message.to_string());
+    let mut tx = pool.begin().await?;
+    let locked: Option<i32> = sqlx::query_scalar("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(&conversation)
+        .fetch_optional(&mut *tx)
+        .await?;
+    locked.ok_or(RepoError::NotFound)?;
+    let last: Option<(serde_json::Value, i64)> = sqlx::query_as(
+        "SELECT o.payload, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.payload->>'message_id' = m.id::text)
+         FROM messages m
+         JOIN LATERAL (SELECT payload, send_error, dead_at FROM outbox
+                       WHERE kind = 'send_email' AND payload->>'message_id' = m.id::text
+                       ORDER BY created_at DESC, id DESC LIMIT 1) o ON true
+         WHERE m.id = $1::uuid AND m.conversation_id = $2::uuid AND m.kind = 'public_reply' AND m.delivery = 'failed'
+           AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL",
+    )
+    .bind(&message)
+    .bind(&conversation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (payload, rows) = last.ok_or(RepoError::NotResendable)?;
+    if rows > i64::from(limits::REPLY_RESEND_MAX) {
+        return Err(RepoError::NotResendable);
+    }
+    let recipient = crate::recipient::primary(&mut tx, &conversation).await?;
+    if recipient.is_none_or(|r| EmailAddress::parse(&r.email).is_err()) {
+        return Err(RepoError::NoRecipient);
+    }
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
+         VALUES ('send_email', $1, $2, 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                 'epoch'::timestamptz + $3 * interval '1 microsecond')",
+    )
+    .bind(format!("send_email:{message}:{rows}"))
+    .bind(&payload)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE id = $1::uuid").bind(&message).execute(&mut *tx).await?;
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(cap.agent()),
+        action: AuditCode::from_static("reply.resent").map_err(|_| RepoError::Corrupt)?,
+        target: Some(target),
+        ip_hash: None,
+        details: AuditDetails::default(),
+    };
+    crate::audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(())
 }

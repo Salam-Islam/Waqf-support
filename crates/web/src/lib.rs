@@ -22,6 +22,7 @@ mod reauth;
 pub mod recovery_code;
 mod renew_codes;
 mod reply;
+mod resend;
 pub mod session;
 mod settings;
 
@@ -144,6 +145,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/inbox", get(inbox::page))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route("/c/{number}/resend", post(resend::post).layer(DefaultBodyLimit::max(limits::RESEND_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route("/passkeys", get(passkeys::page))
         .route("/passkeys/remove", post(passkeys::remove))
