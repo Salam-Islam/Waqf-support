@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # Étape 2 : exécution. distroless « cc » fournit la glibc, libgcc et les certificats racine ; rien d'autre.
 # Digest publié le 25 nov. 2026 (20 h 54 UTC) : libzstd1 1.5.7+dfsg-1+deb13u1, corrige CVE-2026-124851 (HIGH, bloquée par Trivy).
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 COPY --from=build /app /usr/local/bin/app
 # Utilisateur `nonroot` de distroless, en numérique (vérifiable sans lire /etc/passwd).
 USER 65532:65532
