@@ -90,31 +90,29 @@ fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
     Ok(())
 }
 
-/// Exception de sécurité datée (accord de Bello, 5 déc. 2026) : deux failles QUIC d'OpenSSL de l'image de base, pas encore corrigées
-/// en amont, et le code QUIC n'est pas utilisé. L'exception est nommée, expire au plus tard le 12 déc. 2026, et Trivy reste bloquant.
+/// L'exception Trivy datée (QUIC d'OpenSSL, 5-12 déc. 2026) est retirée : l'image de base est corrigée. Le scan bloquant ne lit
+/// plus aucun fichier d'exceptions, et la version d'OpenSSL de l'image de base est la version corrigée ou plus récente.
 #[test]
-fn ac_p0_t9c_trivy_exception_dated_and_named() -> TestResult {
+fn ac_p0_t9c_trivy_no_exception_left() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ignore = fs::read_to_string(root.join(".trivyignore.yaml"))?;
-    let ids: Vec<&str> = ignore.lines().filter_map(|l| l.trim().strip_prefix("- id: ")).collect();
-    assert_eq!(ids, ["CVE-2026-107494", "CVE-2026-124709"], "seules ces deux failles sont tolérées");
-    let expiries: Vec<&str> = ignore.lines().filter_map(|l| l.trim().strip_prefix("expired_at: ")).collect();
-    assert_eq!(expiries.len(), ids.len(), "chaque exception porte sa date d'expiration");
-    for date in &expiries {
-        assert!(*date <= "2026-12-12", "expiration trop lointaine : {date}");
-    }
-    assert!(
-        ignore.lines().filter(|l| l.trim().starts_with("statement: ")).count() == ids.len(),
-        "chaque exception est justifiée"
-    );
+    assert!(!root.join(".trivyignore.yaml").exists(), "plus aucune exception Trivy dans le dépôt");
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
     let publish = job(&ci, "publish").ok_or("job publish absent de ci.yml")?;
-    let scan = publish.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
-    assert!(scan.contains("--ignorefile /.trivyignore.yaml"), "le scan bloquant lit le fichier d'exceptions : {scan}");
-    assert!(scan.contains("--severity CRITICAL,HIGH --ignore-unfixed"), "gravités inchangées : {scan}");
     assert!(
-        publish.contains("-v \"$PWD/.trivyignore.yaml:/.trivyignore.yaml:ro\""),
-        "fichier monté en lecture seule, seul ajout au conteneur Trivy"
+        !publish.contains("ignorefile") && !publish.contains("trivyignore"),
+        "le scan ne lit aucun fichier d'exceptions"
+    );
+    let scan = publish.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
+    assert!(scan.contains("--severity CRITICAL,HIGH --ignore-unfixed"), "gravités inchangées : {scan}");
+    // Digest de l'image de base : celui qui porte libssl3t64 3.5.10 (correctif de CVE-2026-107494 et CVE-2026-124709).
+    let docker = fs::read_to_string(root.join("Dockerfile"))?;
+    let base = docker
+        .lines()
+        .find(|l| l.starts_with("FROM gcr.io/distroless/cc-debian13:nonroot@"))
+        .ok_or("image de base absente")?;
+    assert!(
+        base.ends_with("@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea"),
+        "image de base : {base}"
     );
     Ok(())
 }
