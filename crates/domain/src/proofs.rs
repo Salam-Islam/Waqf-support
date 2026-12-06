@@ -230,15 +230,22 @@ fn kani_pending_only_after_send() {
     }
 }
 
-/// K3, tags (ajout et retrait) : chaque emplacement est quelconque (vide ou n'importe quel tag, doublons compris).
+/// K3, ajout d'un tag : chaque emplacement est quelconque (vide ou n'importe quel tag, doublons compris).
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_tag() {
     let tags = core::array::from_fn(|_| if kani::any() { Some(assumed(TagId::from_uuid(any_uuid()))) } else { None });
     let tag = assumed(TagId::from_uuid(any_uuid()));
-    let command =
-        if kani::any() { Command::Tag { cap: any_handler(), tag } } else { Command::Untag { cap: any_handler(), tag } };
-    check_step(any_conversation(tags), command);
+    check_step(any_conversation(tags), Command::Tag { cap: any_handler(), tag });
+}
+
+/// K3, retrait d'un tag : même espace que l'ajout, dans un harnais à part (un seul à explorer à la fois).
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_version_monotonic_untag() {
+    let tags = core::array::from_fn(|_| if kani::any() { Some(assumed(TagId::from_uuid(any_uuid()))) } else { None });
+    let tag = assumed(TagId::from_uuid(any_uuid()));
+    check_step(any_conversation(tags), Command::Untag { cap: any_handler(), tag });
 }
 
 /// K6, aller-retour : l'écriture base 32 d'une conversation se relit à l'identique, et un MAC est égal à lui-même.
