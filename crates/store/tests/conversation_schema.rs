@@ -150,7 +150,12 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 12] = [
+    let more_objects: [(&str, &str, &str); 16] = [
+        // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
+        ("app_rw", "tags", "INSERT SELECT"),
+        ("app_ro", "tags", "SELECT"),
+        ("app_rw", "conversation_tags", "DELETE INSERT SELECT"),
+        ("app_ro", "conversation_tags", "SELECT"),
         // Registre de réception (P1-T2, 0013) : inscrire et lire, jamais modifier ni supprimer.
         ("app_rw", "inbound_emails", "SELECT"),
         // Email reçu et issue de son traitement (P1-T5b, 0015) : écrits une fois.
@@ -179,7 +184,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     let mailbox_settings = "reply_domain imap_host imap_port smtp_host smtp_port secret_ref enabled junk_folder sent_folder sent_copy \
         plus_addressing imap_auth authserv_id";
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 14] = [
+    let columns: [(&str, &str, &str, String); 15] = [
+        // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
+        ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "inbound_emails", "INSERT", inbound_insert.to_string()),
         // Rapports (P1-T5b) : issues et catégories, sans adresse, sujet ni Message-ID.
         ("app_ro", "inbound_outcomes", "SELECT", "inbound_id outcome refuse_reason decided_at".to_string()),

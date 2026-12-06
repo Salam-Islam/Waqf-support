@@ -298,10 +298,17 @@ CREATE INDEX ON conversation_events (conversation_id, at);
 -- [DB] app_rw n'a que INSERT et SELECT sur cette table (REVOKE UPDATE, DELETE).
 
 -- ===== Tags, macros, brouillons, présence =====
-CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9-]{1,40}$'),
-                   label jsonb NOT NULL, color text NOT NULL, description text, archived_at timestamptz);
-CREATE TABLE conversation_tags (conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
-                                tag_id uuid REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
+-- Migration 0019 (P1-T11b), telle que livrée. Les CHECK reprennent les types de `domain::tag` (un test compare les deux).
+CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
+                   slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
+                   label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
+                   color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
+                   created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                                tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
+-- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
+-- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue sera géré avec `CanAdmin` et audité (T11b1b).
+-- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
 CREATE TABLE macros (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),

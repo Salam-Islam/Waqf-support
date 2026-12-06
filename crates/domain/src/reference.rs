@@ -123,6 +123,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Assign { .. }
         | Command::Tag { .. }
         | Command::SetPriority { .. }
+        | Command::Untag { .. }
         | Command::SendPublicReply { .. } => None,
     }
 }

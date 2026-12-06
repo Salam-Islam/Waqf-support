@@ -107,6 +107,9 @@ impl fmt::Display for ContactId {
 }
 
 impl TagId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
     pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
         check(uuid).map(|u| Self(u.as_u128()))
     }

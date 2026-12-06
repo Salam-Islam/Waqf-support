@@ -23,23 +23,34 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// Reconstitue une conversation lue en base (`store`, P0-T5c), sans passer par `apply` : les tags arrivent avec leur
-    /// table (P1-T11). Le statut lu en base n'y est entré que par `decide` et `apply`.
+    /// Reconstitue une conversation lue en base (`store`, P0-T5c), sans passer par `apply`. Le statut lu en base n'y est
+    /// entré que par `decide` et `apply` ; plus de `MAX_TAGS_PER_CONVERSATION` tags est une base incohérente.
     pub fn restore(
         id: ConversationId,
         status: ConversationStatus,
         sensitivity: Sensitivity,
         assignee: Option<AgentId>,
         priority: Priority,
+        tags: &[TagId],
         version: Version,
-    ) -> Self {
-        Self { id, status, sensitivity, assignee, priority, tags: [None; limits::MAX_TAGS_PER_CONVERSATION], version }
+    ) -> Result<Self, DomainError> {
+        let mut slots = [None; limits::MAX_TAGS_PER_CONVERSATION];
+        if tags.len() > slots.len() {
+            return Err(DomainError::TooManyTags);
+        }
+        for (slot, tag) in slots.iter_mut().zip(tags) {
+            *slot = Some(*tag);
+        }
+        Ok(Self { id, status, sensitivity, assignee, priority, tags: slots, version })
     }
     pub fn assignee(&self) -> Option<AgentId> {
         self.assignee
     }
     pub fn priority(&self) -> Priority {
         self.priority
+    }
+    pub fn tags(&self) -> impl Iterator<Item = TagId> + '_ {
+        self.tags.iter().flatten().copied()
     }
     pub fn status(&self) -> ConversationStatus {
         self.status
@@ -78,6 +89,11 @@ pub enum Command {
         agent: AgentId,
     },
     Tag {
+        cap: CanAssign,
+        tag: TagId,
+    },
+    /// Retire un tag (P1-T11b) ; refusée sans effet si la conversation ne l'a pas.
+    Untag {
         cap: CanAssign,
         tag: TagId,
     },
@@ -130,6 +146,7 @@ pub enum Event {
     InternalNoteAdded { author: AgentId },
     Assigned { agent: AgentId },
     Tagged { tag: TagId },
+    Untagged { tag: TagId },
     PriorityChanged { to: Priority },
     StatusChanged { to: ConversationStatus },
     PublicReplyQueued { author: AgentId, message: MessageId },
@@ -174,6 +191,7 @@ fn command_actor(command: &Command) -> Actor {
         Command::Assign { cap, .. }
         | Command::Tag { cap, .. }
         | Command::SetPriority { cap, .. }
+        | Command::Untag { cap, .. }
         | Command::Snooze { cap, .. }
         | Command::Resolve { cap }
         | Command::Reopen { cap }
@@ -210,6 +228,8 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
+        Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
+        Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
         Command::SetPriority { priority, .. } if conversation.priority == priority => {
             return Err(DomainError::NoChange);
         }
@@ -304,6 +324,11 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {
                     *slot = Some(*tag);
+                }
+            }
+            Event::Untagged { tag } => {
+                if let Some(slot) = conversation.tags.iter_mut().find(|slot| **slot == Some(*tag)) {
+                    *slot = None;
                 }
             }
             Event::StatusChanged { to } => conversation.status = *to,

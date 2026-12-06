@@ -99,11 +99,11 @@ async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
     let note = decide(&version0, Command::AddNote { cap: noter(agent)? }, now(1)?)?;
     let stale = repo.commit(change(&note, now(1)?)).await;
     assert!(matches!(stale, Err(RepoError::StaleVersion)), "{stale:?}");
-    // Les tags n'ont pas encore de table (P1-T11) : refusés plutôt que perdus.
+    // Un tag absent du catalogue est refusé plutôt que perdu (le catalogue est testé dans `tags.rs`).
     let tag =
         decided(&repo, id, Command::Tag { cap: handler(agent)?, tag: TagId::from_uuid(agent.as_uuid())? }, now(1)?)
             .await?;
-    assert!(matches!(repo.commit(change(&tag, now(1)?)).await, Err(RepoError::Unsupported)));
+    assert!(matches!(repo.commit(change(&tag, now(1)?)).await, Err(RepoError::TagUnavailable)));
 
     // Un autre écrivain tient la ligne (verrou de ligne), la modifie et valide : la commande attend son verrou, puis trouve
     // la version 2 au lieu de 1 et est refusée. Sans `FOR UPDATE`, elle aurait lu la version 1 et écrasé l'autre écriture.
@@ -267,6 +267,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
         Event::InternalNoteAdded { author: agent },
         Event::Assigned { agent },
         Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
+        Event::Untagged { tag: TagId::from_uuid(agent.as_uuid())? },
     ];
     events.extend(statuses.map(|to| Event::StatusChanged { to }));
     let code = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
