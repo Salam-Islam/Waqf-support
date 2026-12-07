@@ -325,3 +325,13 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .palette-status:not(:empty) { padding: 1rem; color: var(--muted); font-size: 0.875rem; }
 
 [hidden] { display: none; }
+
+/* Page /admin/tags : tableau du catalogue, pastille de couleur (SVG en ligne), formulaire de création. */
+.tags { border-collapse: collapse; inline-size: 100%; }
+.tags caption { text-align: start; color: var(--muted); padding-block: 0.5rem; }
+.tags th, .tags td { padding: 0.5rem; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: middle; }
+.tags form { margin: 0; }
+.tag-dot { inline-size: 0.75rem; block-size: 0.75rem; vertical-align: middle; margin-inline-end: 0.25rem; }
+.tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
+.form-error { padding: 0.5rem 0.75rem; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
+.hint { margin-block: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }

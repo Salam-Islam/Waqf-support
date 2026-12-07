@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("admin-tags-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<h1>{{ tr.msg("admin-tags-title") }}</h1>
+<table class="tags">
+<caption>{{ tr.msg("admin-tags-caption") }}</caption>
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("admin-tags-slug") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-label-fr") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-label-ar") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-label-en") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-color") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-state") }}</th>
+<th scope="col">{{ tr.msg("admin-tags-action") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for r in rows %}
+<tr>
+<td id="tag-{{ r.slug }}"><bdi>{{ r.slug }}</bdi></td>
+<td><bdi>{{ r.fr }}</bdi></td>
+<td><bdi>{{ r.ar }}</bdi></td>
+<td><bdi>{{ r.en }}</bdi></td>
+<td><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ r.color }}"/></svg> <bdi>{{ r.color }}</bdi></td>
+<td>{% if r.archived %}{{ tr.msg("admin-tags-archived") }}{% else %}{{ tr.msg("admin-tags-active") }}{% endif %}</td>
+<td>
+{%- if r.archived %}
+<form hx-post="/admin/tags/{{ r.id }}/restore" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-restore") }}</button>
+</form>
+{%- else %}
+<form hx-post="/admin/tags/{{ r.id }}/archive" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<button class="button-neutral" aria-describedby="tag-{{ r.slug }}">{{ tr.msg("admin-tags-archive") }}</button>
+</form>
+{%- endif %}
+</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+<h2>{{ tr.msg("admin-tags-new") }}</h2>
+{%- if let Some(key) = error %}
+<p role="alert" class="form-error">{{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="tag-form" hx-post="/admin/tags" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("admin-tags-slug") }}
+<input name="slug" required maxlength="40" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" dir="ltr" autocomplete="off" aria-describedby="slug-help"></label>
+<p class="hint" id="slug-help">{{ tr.msg("admin-tags-slug-help") }}</p>
+<label>{{ tr.msg("admin-tags-label-fr") }}
+<input name="fr" required maxlength="60" lang="fr"></label>
+<label>{{ tr.msg("admin-tags-label-ar") }}
+<input name="ar" required maxlength="60" lang="ar" dir="rtl"></label>
+<label>{{ tr.msg("admin-tags-label-en") }}
+<input name="en" required maxlength="60" lang="en"></label>
+<label>{{ tr.msg("admin-tags-color") }}
+<input name="color" type="color" value="#2e7d32" required></label>
+<p><button class="button-dark">{{ tr.msg("admin-tags-create") }}</button></p>
+</form>
+</main>
+{% endblock %}

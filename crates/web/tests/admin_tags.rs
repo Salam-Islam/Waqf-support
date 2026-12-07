@@ -1,0 +1,261 @@
+//! P1-T11b1b : page `/admin/tags` (catalogue des tags, admin seulement). Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get(uri).header(header::COOKIE, &who.cookies).body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// POST tel que l'envoie htmx, avec ou sans jeton CSRF ; renvoie le code, l'en-tête `Location` et le corps.
+async fn post(app: &Router, uri: &str, who: &Agent, form: &str, csrf: bool) -> R<(StatusCode, Option<String>, String)> {
+    let mut req = Request::post(uri)
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(form.to_owned()))?).await?;
+    let status = res.status();
+    let location = res.headers().get("HX-Redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, location, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+const GOOD: &str = "slug=urgent&fr=Urgent&ar=%D8%B9%D8%A7%D8%AC%D9%84&en=Urgent&color=%232e7d32";
+
+async fn tag_count(pool: &PgPool) -> R<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM tags").fetch_one(pool).await?)
+}
+
+async fn audit_actions(pool: &PgPool) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT action FROM audit.audit_log ORDER BY seq").fetch_all(pool).await?)
+}
+
+async fn tag_id(pool: &PgPool, slug: &str) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT id::text FROM tags WHERE slug = $1").bind(slug).fetch_one(pool).await?)
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_page_lists_catalogue(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    sqlx::query("INSERT INTO tags (slug, label, color) VALUES ('urgent', '{\"fr\":\"Urgent\",\"ar\":\"عاجل\",\"en\":\"Urgent\"}', '#2e7d32')")
+        .execute(&pool)
+        .await?;
+    let (code, html) = get(&app, "/admin/tags", &admin).await?;
+    assert_eq!(code, StatusCode::OK);
+    for expected in [
+        "<h1>",
+        "<bdi>urgent</bdi>",
+        "<bdi>عاجل</bdi>",
+        r##"fill="#2e7d32""##,
+        r#"<th scope="col">"#,
+        r#"type="color""#,
+        r#"lang="ar""#,
+        r#"dir="rtl""#,
+    ] {
+        assert!(html.contains(expected), "{expected} absent : {html}");
+    }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_hidden_from_non_admin(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    sqlx::query("INSERT INTO tags (slug, label, color) VALUES ('urgent', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32')")
+        .execute(&pool)
+        .await?;
+    let id = tag_id(&pool, "urgent").await?;
+    for (n, role) in ["agent", "viewer", "kb_editor"].into_iter().enumerate() {
+        let who = signed_in(&app, &pool, &format!("u{n}@example.org"), role).await?;
+        assert_eq!(get(&app, "/admin/tags", &who).await?.0, StatusCode::NOT_FOUND, "{role}");
+        for uri in ["/admin/tags".to_owned(), format!("/admin/tags/{id}/archive"), format!("/admin/tags/{id}/restore")]
+        {
+            assert_eq!(post(&app, &uri, &who, GOOD, true).await?.0, StatusCode::NOT_FOUND, "{role} {uri}");
+        }
+    }
+    assert_eq!(tag_count(&pool).await?, 1);
+    let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM tags").fetch_one(&pool).await?;
+    assert!(!archived);
+    assert!(audit_actions(&pool).await?.is_empty());
+    // Non connecté : redirection vers la connexion, comme les autres pages.
+    let res = app.clone().oneshot(Request::get("/admin/tags").body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login"));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_create_then_listed(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    let (code, location, _) = post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/admin/tags")));
+    let (_, html) = get(&app, "/admin/tags", &admin).await?;
+    assert!(html.contains("<bdi>urgent</bdi>") && html.contains("<bdi>عاجل</bdi>"), "{html}");
+    assert_eq!(audit_actions(&pool).await?, ["tag.created"]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_invalid_input_422(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    for bad in [
+        "slug=Mauvais%20Slug&fr=Urgent&ar=x&en=Urgent&color=%232e7d32",
+        "slug=urgent&fr=&ar=x&en=Urgent&color=%232e7d32",
+        "slug=urgent&fr=Urgent&ar=x&en=Urgent&color=red",
+        "slug=urgent&fr=Urgent&ar=x&en=Urgent",
+        "slug=%3Cscript%3E&fr=Urgent&ar=x&en=Urgent&color=%232e7d32",
+    ] {
+        let (code, _, html) = post(&app, "/admin/tags", &admin, bad, true).await?;
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(html.contains("<h1>") && html.contains("role=\"alert\""), "page avec son message : {html}");
+        assert!(!html.contains("<script>") && !html.contains("Mauvais"), "la saisie n'est pas réaffichée : {html}");
+    }
+    assert_eq!(tag_count(&pool).await?, 0);
+    assert!(audit_actions(&pool).await?.is_empty());
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_slug_taken_409(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    assert_eq!(post(&app, "/admin/tags", &admin, GOOD, true).await?.0, StatusCode::OK);
+    let (code, _, html) = post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("<h1>") && html.contains("role=\"alert\""), "{html}");
+    assert_eq!(tag_count(&pool).await?, 1);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_archive_restore(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    let id = tag_id(&pool, "urgent").await?;
+    let archived = || async {
+        Ok::<bool, Box<dyn Error>>(
+            sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM tags").fetch_one(&pool).await?,
+        )
+    };
+    let (code, location, _) = post(&app, &format!("/admin/tags/{id}/archive"), &admin, "", true).await?;
+    assert_eq!((code, location.as_deref(), archived().await?), (StatusCode::OK, Some("/admin/tags"), true));
+    // Déjà archivé : même réponse, rien de plus à l'audit.
+    assert_eq!(post(&app, &format!("/admin/tags/{id}/archive"), &admin, "", true).await?.0, StatusCode::OK);
+    let (code, location, _) = post(&app, &format!("/admin/tags/{id}/restore"), &admin, "", true).await?;
+    assert_eq!((code, location.as_deref(), archived().await?), (StatusCode::OK, Some("/admin/tags"), false));
+    assert_eq!(audit_actions(&pool).await?, ["tag.created", "tag.archived", "tag.restored"]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_post_requires_csrf(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    assert_eq!(post(&app, "/admin/tags", &admin, GOOD, false).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(tag_count(&pool).await?, 0);
+    post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    let id = tag_id(&pool, "urgent").await?;
+    assert_eq!(post(&app, &format!("/admin/tags/{id}/archive"), &admin, "", false).await?.0, StatusCode::FORBIDDEN);
+    let archived: bool = sqlx::query_scalar("SELECT archived_at IS NOT NULL FROM tags").fetch_one(&pool).await?;
+    assert!(!archived);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_unknown_id_404(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    for id in ["pas-un-uuid", "0190a8f0-0000-7000-8000-0000000000ff"] {
+        for action in ["archive", "restore"] {
+            let (code, ..) = post(&app, &format!("/admin/tags/{id}/{action}"), &admin, "", true).await?;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{id} {action}");
+        }
+    }
+    assert!(audit_actions(&pool).await?.is_empty());
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_no_inline_style(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    let (_, html) = get(&app, "/admin/tags", &admin).await?;
+    let lower = html.to_lowercase();
+    assert!(lower.contains("<bdi>urgent</bdi>"));
+    assert!(!lower.contains("style=") && !lower.contains("<style"), "{html}");
+    let inline_script =
+        lower.split("<script").skip(1).any(|s| !s.trim_start().starts_with("src=") && !s.contains(" src="));
+    assert!(!inline_script, "{html}");
+    let handler = lower.split('<').skip(1).any(|tag| {
+        let tag = tag.split('>').next().unwrap_or("");
+        tag.split_whitespace().any(|w| w.starts_with("on") && w.contains('='))
+    });
+    assert!(!handler, "{html}");
+    Ok(())
+}

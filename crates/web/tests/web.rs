@@ -170,12 +170,14 @@ async fn ac_p0_t7_csrf_covers_every_route() -> R<()> {
     for mounted in [".route(", ".merge(", ".nest(", ".fallback", ".route_service("] {
         assert!(!after.contains(mounted), "{mounted} après la couche CSRF : non protégé");
     }
+    // Une route peut tenir sur plusieurs lignes (`.route(` puis le chemin à la ligne suivante) : aucune n'est sautée.
     let paths: Vec<String> = routes
-        .split(".route(\"")
+        .split(".route(")
         .skip(1)
-        .filter_map(|r| r.split('"').next())
+        .filter_map(|r| r.trim_start().strip_prefix('"')?.split('"').next())
         .map(|p| p.replace("{token}", "x"))
         .collect();
+    assert_eq!(paths.len(), routes.matches(".route(").count(), "une route n'a pas été lue : {paths:?}");
     assert!(paths.len() >= 20, "routes introuvables : {paths:?}");
     for uri in paths.iter().map(String::as_str).chain(["/absente"]) {
         for method in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
