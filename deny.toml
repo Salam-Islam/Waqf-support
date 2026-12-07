@@ -14,6 +14,14 @@ ignore = [
   # correctif de l'analyse de `PinnedDrop`, qui ne touche que le code écrivant ses propres macros pin-project : pas le nôtre.
   # La 0.2.19 n'a pas encore 7 jours. À retirer le 9 décembre 2026 : passer à 0.2.19 et supprimer cette exception.
   { crate = "pin-project-lite@0.2.18", reason = "Retirée le 2 décembre 2026 (correctif PinnedDrop sans effet ici) ; 0.2.19 trop récente. Retrait de l'exception le 9 décembre 2026." },
+  # Ajoutées le 7 décembre 2026 avec l'accord du propriétaire (carte « exception datée jusqu'au 14 déc. », 16 h 29 UTC).
+  # serde_json 1.0.154 : la version corrigée (1.0.157) date du 7 décembre, elle n'a pas 7 jours. À retirer le 14 décembre 2026 :
+  # passer serde_json à 1.0.157 ou plus récente (`cargo update -p serde_json`) et supprimer ces deux exceptions.
+  # 0649 : `RawValue` lu depuis une `Map` non fiable ; le code n'utilise pas `RawValue`.
+  # 0650 : pile épuisée par des JSON imbriqués via `RawValue`, taille exponentielle en nombre de niveaux : hors d'atteinte
+  # avec les limites de taille des requêtes (à confirmer à la montée de version).
+  { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.154, RawValue non utilisé ; corrigée en 1.0.157 (7 déc.), trop récente. Retrait le 14 décembre 2026." },
+  { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.154, attaque de taille exponentielle bornée par nos limites ; corrigée en 1.0.157 (7 déc.), trop récente. Retrait le 14 décembre 2026." },
 ]
 
 [licenses]
