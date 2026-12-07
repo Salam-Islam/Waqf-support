@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import AxeBuilder from "@axe-core/playwright";
 import path from "node:path";
-import { type CDPSession, type Page, expect, request, test } from "@playwright/test";
+import { type Browser, type CDPSession, type Page, type TestInfo, expect, request, test } from "@playwright/test";
 
 const root = path.resolve(__dirname, "../..");
 /** Requête SQL sur la base jetable des tests bout en bout (superutilisateur de dev), résultat brut. */
@@ -223,9 +223,42 @@ test("ac_p0_t8b_reauth_counter_regression_audited_e2e", async () => {
   problems.length = 0; // Le refus 401 est attendu (la console le signale).
 });
 
+let inboxSeeded = false;
+/** Données inventées (example.*), une seule fois : une conversation ouverte dont le contact a écrit en dernier, en français et en arabe. */
+function seedInbox() {
+  if (inboxSeeded) return;
+  inboxSeeded = true;
+  for (const [name, address, subject, body, priority] of [
+    ["Imam Youssef", "imam.youssef@example.org", "Horaires du vendredi décalés", "Salam aleykoum, la prière du vendredi s’affiche avec 10 minutes d’avance sur l’écran de la salle.", "high"],
+    ["أحمد", "ahmad@example.net", "لا يظهر الأذان على الشاشة", "السلام عليكم، الشاشة في المسجد لا تعرض وقت الأذان منذ يوم أمس.", "normal"],
+  ]) {
+    sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('${name}') RETURNING id),
+               e AS (INSERT INTO contact_emails (email, contact_id) SELECT '${address}', id FROM c),
+               v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, priority)
+                     SELECT id, 'email', '${subject}', 'open', now(), '${priority}' FROM c RETURNING id, contact_id)
+          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, '${body}' FROM v`);
+  }
+}
+
+/** Contexte neuf (axe en exige un) avec la session ouverte, dans la langue et le thème demandés. */
+async function signedInTab(browser: Browser, info: TestInfo, options: { language: string; colorScheme?: "light" | "dark"; width?: number }) {
+  const { language, colorScheme = "light", width = 1280 } = options;
+  const context = await browser.newContext({
+    baseURL: info.project.use.baseURL,
+    locale: language,
+    colorScheme,
+    viewport: { width, height: 900 },
+    extraHTTPHeaders: { "Accept-Language": language },
+  });
+  await context.addCookies(await page.context().cookies());
+  return { context, tab: await context.newPage() };
+}
+
 test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
-  // AC-INBOX-2 : aucune violation axe-core (WCAG 2.1 A et AA) sur l'inbox et la page d'une conversation, en français et
-  // en arabe (RTL), avec les bandeaux d'avertissement affichés. Données inventées, domaines example.*.
+  // AC-INBOX-2 : aucune violation axe-core (WCAG 2.2 AA : étiquettes wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa) sur
+  // l'inbox et la page d'une conversation, en français et en arabe (RTL), thème clair et sombre, avec les bandeaux
+  // d'avertissement affichés. Données inventées, domaines example.*.
+  seedInbox();
   sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c),
              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, sensitive)
@@ -236,22 +269,91 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
                                 sender_mismatch, category, from_junk)
         SELECT id, sha256('a11y-key'), sha256('a11y-raw'), 'inconnu@example.net', '{}', '{dmarc_not_pass}', true, 'human', true
         FROM m`);
-  const number = sql("SELECT number FROM conversations ORDER BY number DESC LIMIT 1");
-  // axe exige une page de `browser.newContext()` : nouveau contexte par langue, avec le cookie de la session ouverte.
-  const cookies = await page.context().cookies();
+  const number = sql("SELECT number FROM conversations WHERE sensitive ORDER BY number DESC LIMIT 1");
   for (const language of ["fr", "ar"]) {
-    const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: language, extraHTTPHeaders: { "Accept-Language": language } });
-    await context.addCookies(cookies);
-    const tab = await context.newPage();
-    for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
-      const response = await tab.goto(path);
-      expect(response?.status(), path).toBe(200);
-      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-      expect(results.violations.map((v) => `${language} ${path} : ${v.id} (${v.nodes.length})`)).toEqual([]);
-      expect(results.passes.length, "axe a bien analysé la page").toBeGreaterThan(10);
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
+        const response = await tab.goto(path);
+        expect(response?.status(), path).toBe(200);
+        const results = await new AxeBuilder({ page: tab })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+          .analyze();
+        expect(results.violations.map((v) => `${language} ${colorScheme} ${path} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+        expect(results.passes.length, "axe a bien analysé la page").toBeGreaterThan(10);
+      }
+      await context.close();
     }
+  }
+});
+
+test("ac_p1_t8d_row_fully_clickable", async () => {
+  // Lien étiré : un clic près du bord de fin de la ligne, loin du texte du lien, ouvre la conversation.
+  seedInbox();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/inbox?view=open");
+  const row = page.locator("li.conversation", { hasText: "Horaires du vendredi décalés" });
+  const box = await row.boundingBox();
+  expect(box).not.toBeNull();
+  const link = row.getByRole("link");
+  await expect(link).toHaveCount(1);
+  const linkBox = await link.boundingBox();
+  const x = (box?.x ?? 0) + (box?.width ?? 0) - 6;
+  const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
+  expect(x, "le clic tombe hors du texte du lien").toBeGreaterThan((linkBox?.x ?? 0) + (linkBox?.width ?? 0));
+  await page.mouse.click(x, y);
+  await page.waitForURL(/\/c\/WS-\d+$/);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Horaires du vendredi décalés");
+});
+
+test("ac_p1_t8d_cards_below_600px", async ({ browser }, info) => {
+  // Fenêtre de 390 px : aucune ligne ne déborde (pas de défilement horizontal), en français et en arabe.
+  seedInbox();
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language, width: 390 });
+    for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
+      await tab.goto(path);
+      const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+      expect(widths.scroll, `${language} ${path}`).toBeLessThanOrEqual(widths.client);
+    }
+    await tab.goto("/inbox?view=open");
+    const card = await tab.locator("li.conversation").first().evaluate((el) => getComputedStyle(el).borderTopWidth);
+    expect(card, "carte encadrée").toBe("1px");
     await context.close();
   }
+});
+
+test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
+  // La feuille de style est réellement appliquée sous la CSP stricte (pas de style en ligne) : aucune violation.
+  seedInbox();
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const problems: string[] = [];
+  tab.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
+  });
+  await tab.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) => console.error(`violation CSP : ${e.violatedDirective} (${e.blockedURI})`));
+  });
+  const sheet = tab.waitForResponse((r) => r.url().endsWith("/static/waqf.css"));
+  await tab.goto("/inbox?view=open");
+  expect((await sheet).status()).toBe(200);
+  const computed = await tab.evaluate(() => {
+    const row = document.querySelector("li.conversation") as HTMLElement;
+    const link = row.querySelector("a") as HTMLElement;
+    return {
+      position: getComputedStyle(row).position,
+      stretched: getComputedStyle(link, "::after").position,
+      display: getComputedStyle(row).display,
+      font: getComputedStyle(document.body).fontFamily,
+      badge: getComputedStyle(document.querySelector(".badge") as HTMLElement).borderTopLeftRadius,
+    };
+  });
+  expect(computed).toMatchObject({ position: "relative", stretched: "absolute", display: "grid" });
+  expect(computed.font).toContain("system-ui");
+  expect(computed.badge).not.toBe("0px");
+  expect(problems).toEqual([]);
+  await context.close();
 });
 
 test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {

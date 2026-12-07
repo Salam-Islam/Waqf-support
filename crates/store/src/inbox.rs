@@ -26,6 +26,13 @@ pub struct InboxRow {
     pub from_junk: bool,
     pub sender_mismatch: bool,
     pub suspicious: bool,
+    /// `conv_priority`, en texte.
+    pub priority: String,
+    /// Début du dernier message reçu ou de la dernière réponse publique (texte nouveau s'il est stocké). Toujours `None`
+    /// pour une conversation sensible : sa lecture est auditée, la liste ne la contourne pas. Jamais une note interne.
+    pub preview: Option<String>,
+    /// Conversation ouverte dont le dernier message vient du contact (il n'y a pas d'état lu/non lu par agent).
+    pub awaiting_reply: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,13 +58,18 @@ pub async fn list(
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated, c.sensitive,
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
-                coalesce(cardinality(e.suspicion) > 0, false) AS suspicious
+                coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
+                CASE WHEN c.sensitive THEN NULL ELSE left(coalesce(nullif(p.new_text, ''), p.body), $6) END AS preview,
+                coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply
          FROM conversations c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN LATERAL (SELECT em.from_junk, em.sender_mismatch, em.suspicion FROM messages m
                             JOIN email_meta em ON em.message_id_pk = m.id
                             WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) e ON true
+         LEFT JOIN LATERAL (SELECT m.kind::text AS kind, m.body_new_text AS new_text, m.body_text AS body FROM messages m
+                            WHERE m.conversation_id = c.id AND m.kind IN ('inbound', 'public_reply')
+                            ORDER BY m.created_at DESC, m.id DESC LIMIT 1) p ON true
          WHERE ($2 OR NOT c.sensitive)
            AND CASE $1
                  WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
@@ -79,6 +91,7 @@ pub async fn list(
     .bind(me.to_string())
     .bind(after)
     .bind(i64::from(limits::INBOX_PAGE_MAX) + 1)
+    .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

@@ -12,6 +12,7 @@ use domain::inbox::{InboxView, neutralize_bidi};
 use domain::{ConversationNumber, ConversationPrefix};
 use store::inbox::{self, InboxRow};
 
+use crate::conversation_page::priority_key;
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -23,7 +24,26 @@ struct Row {
     status: &'static str,
     assignee: String,
     updated: String,
+    /// Date au format ISO 8601 (UTC) pour l'attribut `datetime`.
+    datetime: Option<String>,
     marks: Vec<&'static str>,
+    /// Clé de traduction de la priorité, seulement si elle n'est pas « normale ».
+    priority: Option<&'static str>,
+    preview: Option<String>,
+    awaiting_reply: bool,
+}
+
+/// `AAAA-MM-JJ HH:MI` (UTC, tel que la base le fournit) en `AAAA-MM-JJTHH:MIZ` ; `None` pour toute autre forme.
+pub(crate) fn iso_minute(text: &str) -> Option<String> {
+    let (date, time) = text.split_once(' ')?;
+    let digits = |s: &str, sep: char| s.chars().all(|c| c.is_ascii_digit() || c == sep);
+    (date.len() == 10 && time.len() == 5 && digits(date, '-') && digits(time, ':')).then(|| format!("{date}T{time}Z"))
+}
+
+/// Aperçu affiché : sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
+fn preview_text(text: &str) -> Option<String> {
+    let line = neutralize_bidi(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then_some(line)
 }
 
 impl Row {
@@ -43,7 +63,14 @@ impl Row {
             email: neutralize_bidi(row.contact_email.as_deref().unwrap_or_default()),
             status: status_key(&row.status)?,
             assignee: neutralize_bidi(row.assignee.as_deref().unwrap_or_default()),
+            datetime: iso_minute(&row.updated),
             updated: row.updated,
+            priority: match priority_key(&row.priority)? {
+                "priority-normal" => None,
+                key => Some(key),
+            },
+            preview: row.preview.as_deref().and_then(preview_text),
+            awaiting_reply: row.awaiting_reply,
             marks: marks.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
         })
     }

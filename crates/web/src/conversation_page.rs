@@ -25,6 +25,8 @@ struct Message {
     cancel: Option<u64>,
     cancel_until_us: Option<i64>,
     at: String,
+    /// Date ISO 8601 (UTC) de l'attribut `datetime`.
+    datetime: Option<String>,
     inbound: bool,
     author: String,
     from_address: String,
@@ -52,6 +54,7 @@ impl Message {
             resend: false,
             cancel: None,
             cancel_until_us: row.cancel_until_us,
+            datetime: crate::inbox::iso_minute(&row.at),
             at: row.at,
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
@@ -115,7 +118,7 @@ fn status_actions(status: &str) -> Vec<(&'static str, &'static str)> {
     all.into_iter().filter(|(_, _, from)| from.contains(&status)).map(|(value, key, _)| (value, key)).collect()
 }
 
-fn priority_key(priority: &str) -> Option<&'static str> {
+pub(crate) fn priority_key(priority: &str) -> Option<&'static str> {
     Some(match priority {
         "low" => "priority-low",
         "normal" => "priority-normal",

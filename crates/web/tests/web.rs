@@ -352,3 +352,33 @@ async fn ac_p0_t9b_caddy_fallback_headers_match_app() -> R<()> {
     assert!(caddyfile.lines().any(|l| l.trim() == "-Server"), "Caddy ne s'annonce pas");
     Ok(())
 }
+
+/// Feuille de style servie par l'application, avec son empreinte SRI figée dans le lien de la page.
+#[tokio::test]
+async fn ac_p1_t8d_stylesheet_served_with_sri() -> R<()> {
+    let (_, _, html) = get("/", None).await?;
+    let (status, headers, css) = get("/static/waqf.css", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    let integrity = format!("sha384-{}", BASE64.encode(&Sha384::digest(css.as_bytes())));
+    let tag = format!(r#"<link rel="stylesheet" href="/static/waqf.css" integrity="{integrity}">"#);
+    assert!(html.contains(&tag), "balise attendue : {tag}");
+    Ok(())
+}
+
+/// Propriétés logiques seulement (la page arabe se retourne sans règle spéciale), aucune ressource externe.
+#[tokio::test]
+async fn ac_p1_t8d_stylesheet_has_no_physical_sides() -> R<()> {
+    let (_, _, css) = get("/static/waqf.css", None).await?;
+    assert!(css.len() > 1000, "feuille de style attendue");
+    let lower = css.to_lowercase();
+    for forbidden in ["left", "right", "!important", "url(", "@import", "http:", "https:"] {
+        assert!(!lower.contains(forbidden), "{forbidden} interdit dans waqf.css");
+    }
+    for required in
+        ["prefers-color-scheme: dark", "margin-inline", "text-align: start", ":focus-visible", "max-width: 37.5rem"]
+    {
+        assert!(css.contains(required), "{required} attendu");
+    }
+    Ok(())
+}

@@ -1,35 +1,38 @@
 {% extends "base.html" %}
+{% block title %}{{ tr.msg(title) }} · {% endblock %}
 {% block content %}
-<nav aria-label='{{ tr.msg("inbox-views") }}'>
+<nav class="views" aria-label='{{ tr.msg("inbox-views") }}'>
 <ul>
 {%- for (name, label) in views %}
 <li><a href="/inbox?view={{ name }}"{% if **name == *view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}</a></li>
 {%- endfor %}
 </ul>
 </nav>
-<main>
+<main id="main">
 <h1>{{ tr.msg(title) }}</h1>
 {%- if rows.is_empty() %}
 <p>{{ tr.msg("inbox-empty") }}</p>
 {%- else %}
-<table>
-<thead><tr><th scope="col">{{ tr.msg("inbox-number") }}</th><th scope="col">{{ tr.msg("inbox-subject") }}</th><th scope="col">{{ tr.msg("inbox-contact") }}</th><th scope="col">{{ tr.msg("inbox-status") }}</th><th scope="col">{{ tr.msg("inbox-assignee") }}</th><th scope="col">{{ tr.msg("inbox-updated") }}</th></tr></thead>
-<tbody>
+<ul class="conversations">
 {%- for row in rows %}
-<tr>
-<td><a href="/c/{{ row.number }}">{{ row.number }}</a></td>
-<td><bdi>{{ row.subject }}</bdi>{% for mark in row.marks %} <strong>{{ tr.msg(mark) }}</strong>{% endfor %}</td>
-<td><bdi>{{ row.contact }}</bdi> &lt;<bdi>{{ row.email }}</bdi>&gt;</td>
-<td>{{ tr.msg(row.status) }}</td>
-<td><bdi>{{ row.assignee }}</bdi></td>
-<td><time>{{ row.updated }}</time> UTC</td>
-</tr>
+<li class="conversation">
+<p class="conv-title"><a href="/c/{{ row.number }}"><span class="conv-number">{{ row.number }}</span> <bdi>{{ row.subject }}</bdi></a></p>
+<p class="badges"><span class="badge badge-status">{{ tr.msg(row.status) }}</span>
+{%- if let Some(key) = row.priority %} <span class="badge badge-priority">{{ tr.msg(key) }}</span>{% endif %}
+{%- if row.awaiting_reply %} <span class="badge badge-awaiting">{{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}
+{%- for mark in row.marks %} <span class="badge badge-warn">{{ tr.msg(mark) }}</span>{% endfor %}</p>
+{%- if let Some(preview) = row.preview %}
+<p class="preview"><bdi>{{ preview }}</bdi></p>
+{%- endif %}
+<p class="conv-meta"><span><bdi>{{ row.contact }}</bdi> &lt;<bdi dir="ltr">{{ row.email }}</bdi>&gt;</span>
+{%- if !row.assignee.is_empty() %} <span>{{ tr.msg("inbox-assignee") }} <bdi>{{ row.assignee }}</bdi></span>{% endif %}
+<span>{{ tr.msg("inbox-updated") }} <time dir="ltr"{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %}>{{ row.updated }}</time> UTC</span></p>
+</li>
 {%- endfor %}
-</tbody>
-</table>
+</ul>
 {%- endif %}
 {%- if let Some(next) = next %}
-<p><a href="/inbox?view={{ view }}&amp;after={{ next }}">{{ tr.msg("inbox-next") }}</a></p>
+<p><a class="button" href="/inbox?view={{ view }}&amp;after={{ next }}">{{ tr.msg("inbox-next") }}</a></p>
 {%- endif %}
 </main>
 {% endblock %}

@@ -189,6 +189,8 @@ pub const LOOP_MAX_PER_SENDER_PER_HOUR: u32 = 20;
 pub const DSN_MAX_BYTES: usize = 64 * KIB;
 /// Inbox (P1-T8a) : conversations par page.
 pub const INBOX_PAGE_MAX: u16 = 50;
+/// Inbox (P1-T8d) : caractères au plus de l'aperçu du dernier message d'une conversation.
+pub const INBOX_PREVIEW_CHARS: u16 = 140;
 /// Page d'une conversation (P1-T8b) : derniers messages affichés.
 pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;
 /// Texte nouveau (P1-T6a) : longueur au plus d'un en-tête de citation (« Le … a écrit : »), sur une ou deux lignes.

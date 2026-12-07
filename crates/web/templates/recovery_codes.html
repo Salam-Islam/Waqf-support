@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% block title %}{{ tr.msg("codes-renew-title") }} · {% endblock %}
 {% block content %}
-<main>
+<main id="main">
 <h1>{{ tr.msg("codes-renew-title") }}</h1>
 {% include "reauth_form.html" %}
 <form id="codes" hidden method="post" data-error='{{ tr.msg("codes-renew-error") }}'>

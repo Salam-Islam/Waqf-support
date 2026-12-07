@@ -1,0 +1,179 @@
+/* Interface Waqf Support (P1-T8d). Propriétés logiques seulement : la page arabe (dir="rtl") se retourne sans règle à part.
+   Polices du système, aucune image, aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --surface: #f3f5f8;
+  --text: #1b1f24;
+  --muted: #4b5563;
+  --line: #c4cad2;
+  --field: #6b7280;
+  --accent: #0b5cad;
+  --on-accent: #ffffff;
+  --focus: #0a4a8f;
+  --warn-bg: #fff4d6;
+  --warn-text: #5c3d00;
+  --warn-line: #b7791f;
+  --danger-bg: #fde8e8;
+  --danger-text: #8a1c1c;
+  --danger-line: #c53030;
+  --info-bg: #e1effe;
+  --info-text: #0a4a8f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --surface: #1d2229;
+    --text: #e8eaed;
+    --muted: #aab2bd;
+    --line: #3a424d;
+    --field: #8b95a1;
+    --accent: #6cb2ff;
+    --on-accent: #0b1320;
+    --focus: #ffd166;
+    --warn-bg: #3a2d0d;
+    --warn-text: #ffe3a3;
+    --warn-line: #d69e2e;
+    --danger-bg: #3d1717;
+    --danger-text: #ffc9c9;
+    --danger-line: #fc8181;
+    --info-bg: #12304f;
+    --info-text: #bcdcff;
+  }
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  line-height: 1.5;
+  text-align: start;
+}
+main, nav { max-inline-size: 64rem; margin-inline: auto; padding-inline: 1rem; box-sizing: border-box; }
+main { padding-block: 0.5rem 2rem; }
+h1 { font-size: 1.5rem; line-height: 1.3; margin-block: 0.75rem; overflow-wrap: anywhere; }
+h2 { font-size: 1.125rem; margin-block: 1rem 0.5rem; }
+a { color: var(--accent); }
+bdi { overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.skip-link {
+  position: absolute;
+  inset-inline-start: 0.5rem;
+  inset-block-start: -5rem;
+  z-index: 10;
+  padding: 0.625rem 1rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.skip-link:focus { inset-block-start: 0.5rem; }
+
+/* Navigation : vues de l'inbox et retour. */
+nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
+nav a { display: inline-flex; align-items: center; min-block-size: 2.5rem; padding-inline: 0.75rem; box-sizing: border-box; }
+nav a[aria-current="page"] { font-weight: 700; color: var(--text); border-block-end: 3px solid var(--accent); }
+
+/* Liste de l'inbox : une ligne dense, cliquable en entier (lien étiré sur le <li>). */
+.conversations { list-style: none; margin: 0; padding: 0; border-block-start: 1px solid var(--line); }
+.conversation {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 1rem;
+  padding: 0.625rem 0.5rem;
+  border-block-end: 1px solid var(--line);
+}
+.conversation:hover { background: var(--surface); }
+.conversation p { margin: 0; }
+.conv-title { font-weight: 600; overflow-wrap: anywhere; }
+.conv-title a { color: var(--text); text-decoration: none; }
+.conv-title a:hover { text-decoration: underline; }
+.conv-title a::after { content: ""; position: absolute; inset: 0; }
+.conv-title a:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -3px; }
+.conv-number { color: var(--muted); font-weight: 400; }
+.badges { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: flex-end; align-items: flex-start; }
+.preview { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.conv-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 1rem; color: var(--muted); font-size: 0.875rem; }
+.conv-meta { overflow-wrap: anywhere; }
+main > .conv-meta { margin-block: 0 0.75rem; }
+
+/* Badges : le texte reste toujours présent, la couleur n'est jamais le seul signal. */
+.badge {
+  display: inline-block;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.badge-priority { border-color: var(--text); background: var(--bg); }
+.badge-awaiting { border-color: var(--accent); background: var(--info-bg); color: var(--info-text); }
+.badge-warn, .badge-danger { border-radius: 0.375rem; }
+.badge-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
+.badge-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
+.badge-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.badge-danger::before { content: "✖"; content: "✖" / ""; margin-inline-end: 0.375em; }
+[role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: 400; }
+
+/* Conversation : messages reçus (bordure pleine) et réponses de l'agent (bordure en tirets, décalées). */
+.message {
+  max-inline-size: 75ch;
+  margin-block: 1rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--line);
+  border-inline-start-width: 5px;
+  border-radius: 0.375rem;
+  box-sizing: border-box;
+}
+.message-inbound { border-inline-start-color: var(--accent); background: var(--surface); }
+.message-outbound { border-inline-start-style: dashed; border-inline-start-color: var(--field); margin-inline-start: 1.5rem; }
+.message header { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; margin-block: 0.5rem; }
+iframe { inline-size: 100%; box-sizing: border-box; border: 1px solid var(--line); background: #ffffff; }
+summary { display: list-item; min-block-size: 2.5rem; padding-block: 0.5rem; box-sizing: border-box; cursor: pointer; }
+
+/* Formulaires. */
+label { display: block; margin-block: 0.5rem 0.25rem; }
+input:not([type="checkbox"]), select, textarea, button, .button {
+  min-block-size: 2.5rem;
+  box-sizing: border-box;
+  border: 1px solid var(--field);
+  border-radius: 0.25rem;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding-inline: 0.625rem;
+}
+input[type="checkbox"] { inline-size: 1.5rem; block-size: 1.5rem; vertical-align: middle; }
+label > input:not([type="checkbox"]) { display: block; margin-block-start: 0.25rem; inline-size: min(100%, 24rem); }
+textarea { display: block; inline-size: 100%; max-inline-size: 75ch; margin-block-end: 0.5rem; padding-block: 0.5rem; }
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+.inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; margin-inline-end: 0.75rem; }
+.inline-form label { display: inline; margin: 0; }
+.inline-form p { margin: 0; }
+form.reply { margin-block-start: 1.5rem; }
+
+/* Sous 600 px : chaque conversation est une carte empilée, sans défilement horizontal. */
+@media (max-width: 37.5rem) {
+  .conversation { grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: 0.5rem; margin-block-end: 0.75rem; }
+  .conversations { border-block-start: 0; }
+  .badges { justify-content: flex-start; margin-block: 0.25rem; }
+  .conv-meta { flex-direction: column; }
+  .message-outbound { margin-inline-start: 0.5rem; }
+}
+
+[hidden] { display: none; }
