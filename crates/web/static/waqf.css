@@ -125,6 +125,7 @@ bdi { overflow-wrap: anywhere; }
 .view-list a:hover, .admin-link a:hover { background: var(--hairline); }
 .zone-views .admin-link { margin: 0; }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
+.back a { display: inline-block; min-block-size: 1.5rem; }
 .view-list a[aria-current="page"] { background: var(--bg); font-weight: 600; }
 .count { color: var(--muted); font-weight: 400; }
 .agent-bar { display: flex; align-items: center; gap: 0.625rem; margin-block-start: auto; padding-inline: 0.75rem; font-weight: 600; }

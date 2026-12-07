@@ -172,7 +172,7 @@ async fn ac_p1_t11_admin_tags_invalid_input_422(pool: PgPool) -> R<()> {
         let (code, _, html) = post(&app, "/admin/tags", &admin, bad, true).await?;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
         assert!(html.contains("<h1>") && html.contains("role=\"alert\""), "page avec son message : {html}");
-        assert!(!html.contains("<script>") && !html.contains("Mauvais"), "la saisie n'est pas réaffichée : {html}");
+        assert!(!html.contains("<script>"), "la saisie n'est jamais recopiée sans échappement : {html}");
     }
     assert_eq!(tag_count(&pool).await?, 0);
     assert!(audit_actions(&pool).await?.is_empty());
@@ -284,5 +284,34 @@ async fn ac_p1_t11_admin_tags_back_to_inbox(pool: PgPool) -> R<()> {
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (_, html) = get(&app, "/admin/tags", &admin).await?;
     assert!(html.contains(r#"<a href="/inbox">Boîte de réception</a>"#), "{html}");
+    Ok(())
+}
+
+/// Après un refus, l'admin retrouve sa saisie (échappée) et le message reçoit le focus : rien à retaper.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_admin_tags_refusal_keeps_input(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
+    let (_, html) = get(&app, "/admin/tags", &admin).await?;
+    assert!(html.contains(r##"name="color" type="color" value="#2e7d32""##) && !html.contains("autofocus"), "{html}");
+    let bad = "slug=Mauvais%20Slug&fr=Horaires%20%22A%22&ar=%D8%B9%D8%A7%D8%AC%D9%84&en=%3Cb%3EUrgent&color=%23112233";
+    let (code, _, html) = post(&app, "/admin/tags", &admin, bad, true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"<p role="alert" class="form-error" tabindex="-1" autofocus>"#), "{html}");
+    assert!(html.contains(r#"value="Mauvais Slug""#) && html.contains(r#"value="عاجل""#), "{html}");
+    assert!(html.contains(r##"value="#112233""##), "{html}");
+    assert!(!html.contains("<b>Urgent") && !html.contains(r#""A""#), "saisie échappée : {html}");
+    // Une couleur invalide n'est jamais recopiée : la couleur par défaut revient.
+    let (_, _, html) =
+        post(&app, "/admin/tags", &admin, "slug=urgent&fr=U&ar=x&en=U&color=%22%3E%3Cb%3E", true).await?;
+    assert!(html.contains(r##"name="color" type="color" value="#2e7d32""##) && !html.contains("<b>"), "{html}");
+    // Identifiant déjà pris : même règle.
+    assert_eq!(post(&app, "/admin/tags", &admin, GOOD, true).await?.0, StatusCode::OK);
+    let (code, _, html) = post(&app, "/admin/tags", &admin, GOOD, true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(
+        html.contains(r#"value="urgent""#) && html.contains(r#"value="عاجل""#) && html.contains("autofocus"),
+        "{html}"
+    );
     Ok(())
 }

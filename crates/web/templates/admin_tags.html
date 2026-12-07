@@ -43,20 +43,20 @@
 </table>
 <h2>{{ tr.msg("admin-tags-new") }}</h2>
 {%- if let Some(key) = error %}
-<p role="alert" class="form-error">{{ tr.msg(key) }}</p>
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
 {%- endif %}
 <form class="tag-form" hx-post="/admin/tags" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <label>{{ tr.msg("admin-tags-slug") }}
-<input name="slug" required maxlength="40" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" dir="ltr" autocomplete="off" aria-describedby="slug-help"></label>
+<input name="slug" required maxlength="40" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" dir="ltr" autocomplete="off" aria-describedby="slug-help" value="{{ draft.slug }}"></label>
 <p class="hint" id="slug-help">{{ tr.msg("admin-tags-slug-help") }}</p>
 <label>{{ tr.msg("admin-tags-label-fr") }}
-<input name="fr" required maxlength="60" lang="fr"></label>
+<input name="fr" required maxlength="60" lang="fr" value="{{ draft.fr }}"></label>
 <label>{{ tr.msg("admin-tags-label-ar") }}
-<input name="ar" required maxlength="60" lang="ar" dir="rtl"></label>
+<input name="ar" required maxlength="60" lang="ar" dir="rtl" value="{{ draft.ar }}"></label>
 <label>{{ tr.msg("admin-tags-label-en") }}
-<input name="en" required maxlength="60" lang="en"></label>
+<input name="en" required maxlength="60" lang="en" value="{{ draft.en }}"></label>
 <label>{{ tr.msg("admin-tags-color") }}
-<input name="color" type="color" value="#2e7d32" required></label>
+<input name="color" type="color" value="{{ draft.color }}" required></label>
 <p><button class="button-dark">{{ tr.msg("admin-tags-create") }}</button></p>
 </form>
 </main>
