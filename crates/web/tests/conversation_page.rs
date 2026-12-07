@@ -239,6 +239,9 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     // Toute la page est vérifiée, sans segment ignoré : aucune requête d'écriture ni lien de réponse nulle part. La zone
     // des vues porte seulement les boutons de l'aide et de la palette (qui n'agissent pas sur la conversation).
     assert!(!body.contains("hx-post") && !body.contains("/reply"), "{body}");
+    for write in ["hx-put", "hx-patch", "hx-delete", "method=\"post\"", "method=\"POST\""] {
+        assert!(!body.contains(write), "{write} : {body}");
+    }
     assert!(!body.contains("<textarea") && !body.contains("<select"), "{body}");
     // La palette d'un `viewer` ne désigne aucune cible d'action.
     let (_, rest) = body.split_once("<dialog id=\"palette\"").ok_or("palette absente")?;

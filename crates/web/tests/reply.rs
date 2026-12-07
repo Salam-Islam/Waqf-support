@@ -606,7 +606,7 @@ async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// P1-T8d : l'annulation revient sur la vue de la liste ; une vue inconnue est ignorée.
+/// P1-T8d : l'annulation revient sur la vue de la liste.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_cancel_keeps_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;

@@ -90,7 +90,7 @@
 {%- if let Some(t) = triage %}
 <dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/assign" data-save-when-changed hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/assign" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-assignee" name="value">
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
@@ -110,7 +110,7 @@
 </dd>
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/priority" data-save-when-changed hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/priority" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-priority" name="value">
 {%- for (value, key) in t.priorities %}

@@ -733,6 +733,29 @@ test("ac_p1_t8d_select_does_not_submit_on_arrow", async () => {
   await expect.poll(priority).not.toBe("urgent");
 });
 
+test("ac_p1_t8d_save_button_follows_server_value", async ({ browser }, info) => {
+  // Un navigateur peut remettre une valeur non enregistrée dans une liste avant le chargement des scripts (rechargement
+  // dans Firefox, retour arrière). On le simule : la liste reçoit « basse » avant DOMContentLoaded. La valeur d'origine
+  // est celle que le serveur a marquée, donc « Enregistrer » est visible ; revenir à la valeur du serveur le masque.
+  const number = urgentConversation("Priorité remise par le navigateur");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.addInitScript(() => {
+    document.addEventListener("readystatechange", () => {
+      const select = document.getElementById("triage-priority");
+      if (document.readyState === "interactive" && select instanceof HTMLSelectElement) select.value = "low";
+    });
+  });
+  await tab.goto(`/c/WS-${number}`);
+  const select = tab.locator("#triage-priority");
+  const save = tab.locator("form[data-save-when-changed]", { has: select }).getByRole("button", { name: "Enregistrer" });
+  await expect(select).toHaveValue("low");
+  await expect(save).toBeVisible();
+  await select.selectOption("urgent");
+  await expect(save).toBeHidden();
+  expect(sql(`SELECT priority FROM conversations WHERE number = ${number}`)).toBe("urgent");
+  await context.close();
+});
+
 test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
   // P1-T6c : un HTML piégé écrit directement en base (sans passer par le nettoyage de la réception) est nettoyé de
   // nouveau par la route, puis affiché dans l'iframe isolée : aucun script, aucune boîte de dialogue, aucune requête

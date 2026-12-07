@@ -276,6 +276,9 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
         let form =
             aside.split(&format!("hx-post=\"/c/WS-{free}/{route}\"")).nth(1).ok_or(format!("formulaire {route}"))?;
         let form = form.split("</form>").next().ok_or("fin")?;
+        // Le navigateur ne remet pas une valeur non enregistrée après un rechargement (sinon la liste montrerait une
+        // valeur que la base n'a pas, sans bouton pour l'enregistrer).
+        assert!(form.contains("autocomplete=\"off\""), "{route} : {form}");
         assert!(
             form.contains("name=\"version\"") && form.contains("<select") && form.contains("data-save-when-changed"),
             "{route} : {form}"
