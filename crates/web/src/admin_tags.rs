@@ -36,6 +36,37 @@ struct TagsPage<'a> {
     rows: Vec<Row>,
     /// Clé de traduction du message d'erreur du formulaire.
     error: Option<&'static str>,
+    draft: Draft,
+}
+
+/// Couleur proposée dans un formulaire vide.
+const DEFAULT_COLOR: &str = "#2e7d32";
+
+/// Saisie du formulaire de création, réaffichée après un refus pour que l'admin n'ait rien à retaper. Le gabarit
+/// échappe les textes ; la couleur n'est recopiée que si elle est valide.
+struct Draft {
+    slug: String,
+    fr: String,
+    ar: String,
+    en: String,
+    color: String,
+}
+
+impl Draft {
+    fn empty() -> Self {
+        Self::read(&[])
+    }
+
+    fn read(form: &[u8]) -> Self {
+        let color = TagColor::parse(&field(form, "color")).map(|c| c.as_str().to_owned());
+        Self {
+            slug: field(form, "slug"),
+            fr: field(form, "fr"),
+            ar: field(form, "ar"),
+            en: field(form, "en"),
+            color: color.unwrap_or_else(|_| DEFAULT_COLOR.to_owned()),
+        }
+    }
 }
 
 fn row(tag: CatalogueTag) -> Row {
@@ -73,14 +104,20 @@ async fn admin(state: &AppState, headers: &HeaderMap) -> Result<CanAdmin, Box<Re
     }
 }
 
-/// La page avec le code `status` ; `error` est la clé du message à montrer au-dessus du formulaire.
-async fn show(state: &AppState, headers: &HeaderMap, status: StatusCode, error: Option<&'static str>) -> Response {
+/// La page avec le code `status` ; `error` est la clé du message à montrer au-dessus du formulaire, `draft` la saisie.
+async fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    status: StatusCode,
+    error: Option<&'static str>,
+    draft: Draft,
+) -> Response {
     let listed = async { tags::list(&mut *state.pool.acquire().await.map_err(TagCatalogueError::from)?).await };
     let rows = match listed.await {
         Ok(listed) => listed.into_iter().map(row).collect(),
         Err(error) => return internal(&error),
     };
-    let mut res = with_csrf(state, headers, |tr, csrf_token| render(&TagsPage { tr, csrf_token, rows, error }));
+    let mut res = with_csrf(state, headers, |tr, csrf_token| render(&TagsPage { tr, csrf_token, rows, error, draft }));
     if res.status().is_success() {
         *res.status_mut() = status;
     }
@@ -89,7 +126,7 @@ async fn show(state: &AppState, headers: &HeaderMap, status: StatusCode, error: 
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     match admin(&state, &headers).await {
-        Ok(_) => show(&state, &headers, StatusCode::OK, None).await,
+        Ok(_) => show(&state, &headers, StatusCode::OK, None, Draft::empty()).await,
         Err(res) => *res,
     }
 }
@@ -108,13 +145,14 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
         Ok(cap) => cap,
         Err(res) => return *res,
     };
+    let draft = Draft::read(&form);
     let parsed = (
-        TagSlug::parse(&field(&form, "slug")),
-        TagLabels::parse(&field(&form, "fr"), &field(&form, "ar"), &field(&form, "en")),
+        TagSlug::parse(&draft.slug),
+        TagLabels::parse(&draft.fr, &draft.ar, &draft.en),
         TagColor::parse(&field(&form, "color")),
     );
     let (Ok(slug), Ok(labels), Ok(color)) = parsed else {
-        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, Some("admin-tags-invalid")).await;
+        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, Some("admin-tags-invalid"), draft).await;
     };
     let created = async {
         tags::create(
@@ -130,10 +168,10 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
     match created.await {
         Ok(_) => to_list(),
         Err(TagCatalogueError::SlugTaken) => {
-            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-taken")).await
+            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-taken"), draft).await
         }
         Err(TagCatalogueError::CatalogueFull) => {
-            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-full")).await
+            show(&state, &headers, StatusCode::CONFLICT, Some("admin-tags-full"), draft).await
         }
         Err(error) => internal(&error),
     }
