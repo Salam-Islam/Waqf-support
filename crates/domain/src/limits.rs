@@ -264,5 +264,7 @@ pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 pub const SNOOZE_PRESET_SECS: u64 = 86_400;
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
+/// Page `/admin/tags` : formulaire de création (slug, trois libellés de 60 caractères au plus, couleur) ou corps vide.
+pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
