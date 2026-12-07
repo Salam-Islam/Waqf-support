@@ -256,6 +256,8 @@ pub const SETTLE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Catalogue de tags (P1-T11b) : longueur d'un slug et d'un libellé (en caractères).
 pub const TAG_SLUG_MAX_CHARS: usize = 40;
 pub const TAG_LABEL_MAX_CHARS: usize = 60;
+/// Catalogue de tags (P1-T11b1b) : nombre de tags au plus, archivés compris.
+pub const TAG_CATALOGUE_MAX: usize = 500;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
 /// Tri d'une conversation : durée du report proposé (« Reporter »), en secondes (24 h).
