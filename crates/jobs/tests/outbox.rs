@@ -189,6 +189,42 @@ async fn ac_p1_t9b_worker_transient_error_retried_with_same_message_id(pool: PgP
     Ok(())
 }
 
+/// AC-MAIL-OUT-2 : un SMTP qui échoue trois fois puis réussit livre exactement un email. Chaque essai attend l'échéance
+/// du barème (1 min, 5 min, 15 min), aucun essai avant elle, le même `Message-ID` à chaque essai (un doublon éventuel
+/// reste un seul message pour le client), et plus rien ne part une fois l'envoi accepté.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_smtp_retry_sends_once(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let failures = [SendFailure::Transient { code: Some(451) }, SendFailure::Network, SendFailure::Tls];
+    let fake = Fake::new(failures.into_iter().map(Err).collect());
+    const SECOND: i64 = 1_000_000;
+    let mut at = T0;
+    for wait in [60, 300, 900] {
+        assert_eq!(run(&app, &fake, at).await?, Outcome::Retry);
+        assert_eq!(
+            run(&app, &fake, at + (wait - 1) * SECOND).await?,
+            Outcome::Idle,
+            "essai avant l'échéance de {wait} s"
+        );
+        assert_eq!(state(&pool).await?.1, "queued");
+        at += (wait + 1) * SECOND;
+    }
+    assert_eq!(run(&app, &fake, at).await?, Outcome::Sent);
+    for later in [SECOND, 3_600 * SECOND, 30 * 86_400 * SECOND] {
+        assert_eq!(run(&app, &fake, at + later).await?, Outcome::Idle);
+    }
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 4, "trois échecs puis un seul envoi accepté");
+    let ids: Vec<Option<String>> = calls
+        .iter()
+        .map(|m| String::from_utf8_lossy(&m.raw).lines().find(|l| l.starts_with("Message-ID:")).map(str::to_owned))
+        .collect();
+    assert!(ids.iter().all(|id| id.is_some() && *id == ids[0]), "{ids:?}");
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
 /// Résultat inconnu (coupure après le contenu) : jamais relancé, même des jours plus tard ; le message est en échec
 /// `unknown_result` et la page dit de vérifier « Envoyés » avant de renvoyer.
 #[sqlx::test(migrations = "../store/migrations")]
