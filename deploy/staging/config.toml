@@ -10,3 +10,5 @@ client_ip = "proxy"
 database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"
 log_level = "info"
 conversation_prefix = "WS"
+# Brut des emails reçus : volume monté par compose.yaml (WAQF_BLOBS), à l'utilisateur 65532, en 0700 (OPERATIONS §3).
+blob_dir = "/var/lib/waqf/blobs"

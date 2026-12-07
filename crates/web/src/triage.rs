@@ -122,13 +122,6 @@ async fn run(
         if conversation.version() != expected {
             return Ok(Outcome::Refused("triage-stale"));
         }
-        if let Command::Assign { agent, .. } = &command {
-            let mut conn = state.pool.acquire().await?;
-            let agents = store::agents::assignable(&mut conn).await?;
-            if !agents.iter().any(|a| a.id == agent.to_string()) {
-                return Ok(Outcome::Refused("triage-unknown-agent"));
-            }
-        }
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
@@ -147,6 +140,8 @@ async fn run(
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(id)) => status(&state, &headers, StatusCode::CONFLICT, id),
         Err(RepoError::StaleVersion) => status(&state, &headers, StatusCode::CONFLICT, "triage-stale"),
+        // Vérifié dans la transaction d'écriture (`store::conversation::write_change`) : désactivé, `viewer` ou inconnu.
+        Err(RepoError::AssigneeUnavailable) => status(&state, &headers, StatusCode::CONFLICT, "triage-unknown-agent"),
         Err(error) => {
             tracing::error!(%error, "tri refusé par la base");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

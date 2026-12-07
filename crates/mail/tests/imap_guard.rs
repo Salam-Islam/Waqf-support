@@ -2,7 +2,7 @@
 //! async-imap réserverait la place d'un littéral `{N}` dès son annonce (jusqu'à 512 Mio) : la garde coupe avant.
 
 use domain::limits;
-use mail::imap::Guard;
+use mail::imap::{Guard, uid_window};
 use tokio::io::AsyncReadExt;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -54,4 +54,14 @@ async fn ac_p1_t1_imap_read_budget_per_command() -> TestResult {
     guard.reset();
     assert_eq!(sink.len(), budget);
     Ok(())
+}
+
+/// Audit du 7 déc. (S7) : la relève ne demande jamais `n:*` (toute la boîte) mais une fenêtre bornée d'UID, y compris
+/// tout en haut de l'espace des UID.
+#[test]
+fn ac_p1_t1_imap_uid_window_bounded() {
+    assert_eq!(uid_window(1), (1, limits::IMAP_UID_WINDOW));
+    assert_eq!(uid_window(4_000), (4_000, 3_999 + limits::IMAP_UID_WINDOW));
+    assert_eq!(uid_window(u32::MAX - 3), (u32::MAX - 3, u32::MAX));
+    assert_eq!(uid_window(u32::MAX), (u32::MAX, u32::MAX));
 }

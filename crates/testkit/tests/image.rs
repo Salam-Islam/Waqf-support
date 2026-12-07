@@ -168,7 +168,10 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     // L'image locale n'a pas de digest de registre : elle remplace celle de GHCR pour ce test seulement.
     let image = image();
     let services = APP_SERVICES_OVERRIDE.iter().map(|s| format!("  {s}:\n    image: {image}\n")).collect::<String>();
-    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}"))?;
+    // Le brut des emails : en production un dossier de l'hôte à l'utilisateur 65532 ; ici un volume en mémoire aux
+    // mêmes droits (le test ne peut pas changer le propriétaire d'un dossier de l'hôte).
+    let blobs = "volumes:\n  blobs_test:\n    driver_opts:\n      type: tmpfs\n      device: tmpfs\n      o: uid=65532,gid=65532,mode=0700\n";
+    std::fs::write(dir.join("override.yaml"), format!("services:\n{services}{blobs}"))?;
     let compose = concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/staging/compose.yaml");
     let https = free_port()?;
     let stack = Stack {
@@ -178,6 +181,7 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
             ("WAQF_APP_DIGEST".into(), format!("sha256:{}", "0".repeat(64))),
             ("WAQF_SECRETS".into(), secrets.display().to_string()),
             ("WAQF_DOMAIN".into(), "localhost".into()),
+            ("WAQF_BLOBS".into(), "blobs_test".into()),
             ("WAQF_HTTP_PORT".into(), free_port()?.to_string()),
             ("WAQF_HTTPS_PORT".into(), https.to_string()),
         ],
@@ -222,6 +226,9 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     assert!(!refused.status.success(), "connexion sans mot de passe acceptée");
     let in_caddy = stack.compose(&["exec", "-T", "caddy", "test", "-e", "/run/waqf-pg"])?;
     assert!(!in_caddy.status.success(), "le socket ne doit pas être visible de Caddy");
+    // Le dossier du brut des emails (`blob_dir` de config.toml, monté par compose.yaml) est accepté par l'application.
+    // Contrôle fait en dernier : la tâche de traitement, qui ouvre ce dossier, a démarré depuis plusieurs secondes.
+    assert!(!logs().contains("stockage des bruts illisible"), "blob_dir refusé ; journaux :\n{}", logs());
     drop(stack);
     std::fs::remove_dir_all(dir)?;
     Ok(())

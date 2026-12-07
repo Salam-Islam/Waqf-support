@@ -64,6 +64,9 @@ services:
     volumes:
       - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
       - pgsocket:/run/waqf-pg
+      # Brut des emails reçus (`blob_dir` de config.toml) : dossier de l'hôte à l'utilisateur 65532, en 0700, créé par
+      # setup-server.sh. Exigé : sans lui les emails iraient dans une couche jetable du conteneur, perdue au redémarrage.
+      - ${WAQF_BLOBS:?dossier du brut des emails exigé}:/var/lib/waqf/blobs
     secrets:
       - csrf_key
       - db_password

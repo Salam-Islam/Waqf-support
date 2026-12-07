@@ -288,3 +288,35 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
     }
     Ok(())
 }
+
+/// Audit du 7 déc. (S6) : l'assigné est vérifié dans la transaction qui écrit, pas avant sur une autre connexion.
+/// Un agent désactivé, un `viewer` ou un inconnu n'est jamais assigné, et rien n'est écrit ; un agent actif l'est.
+#[sqlx::test]
+async fn ac_p1_t11_assignee_checked_in_write_transaction(pool: PgPool) -> TestResult {
+    let (id, agent) = fixture(&pool, false).await?;
+    let repo = app_repo(&pool).await?;
+    let insert = "INSERT INTO agents (id, email, display_name, role, disabled_at) VALUES ($1::uuid, $2, 'X', $3::agent_role, CASE WHEN $4 THEN now() END)";
+    let disabled = "0190a8f0-0000-7000-8000-0000000000d1";
+    let viewer = "0190a8f0-0000-7000-8000-0000000000d2";
+    let unknown = "0190a8f0-0000-7000-8000-0000000000d3";
+    sqlx::query(insert).bind(disabled).bind("d@example.org").bind("agent").bind(true).execute(&pool).await?;
+    sqlx::query(insert).bind(viewer).bind("v@example.org").bind("viewer").bind(false).execute(&pool).await?;
+    for target in [disabled, viewer, unknown] {
+        let command = Command::Assign { cap: handler(agent)?, agent: AgentId::parse(target)? };
+        let refused = decided(&repo, id, command, now(1)?).await?;
+        let result = repo.commit(change(&refused, now(1)?)).await;
+        assert!(matches!(result, Err(RepoError::AssigneeUnavailable)), "{target} : {result:?}");
+    }
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM conversations WHERE assignee_id IS NOT NULL OR version <> 0").await?,
+        0
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events").await?, 0);
+    let accepted = decided(&repo, id, Command::Assign { cap: handler(agent)?, agent }, now(2)?).await?;
+    repo.commit(change(&accepted, now(2)?)).await?;
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM conversations WHERE assignee_id IS NOT NULL AND version = 1").await?,
+        1
+    );
+    Ok(())
+}

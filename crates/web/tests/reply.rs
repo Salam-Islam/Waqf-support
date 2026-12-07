@@ -494,6 +494,25 @@ async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
     Ok(())
 }
 
+/// Audit du 7 déc. (S5, F-MAIL-OUT-4 « l'agent peut annuler un envoi ») : seul l'auteur de la réponse l'annule. Un
+/// collègue ne voit pas le bouton et reçoit 409 ; l'auteur, lui, annule encore après ce refus.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_only_by_author(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let author = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let colleague = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = queued_reply(&app, &author, n, &pool).await?;
+    assert!(!get(&app, &format!("/c/WS-{n}"), &colleague).await?.1.contains("/cancel"), "bouton offert au collègue");
+    assert_eq!(cancel(&app, n, &colleague, &message, true).await?, StatusCode::CONFLICT);
+    let cancelled: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(cancelled, 0);
+    assert!(get(&app, &format!("/c/WS-{n}"), &author).await?.1.contains("/cancel"), "bouton retiré à l'auteur");
+    assert_eq!(cancel(&app, n, &author, &message, true).await?, StatusCode::OK);
+    Ok(())
+}
+
 /// Le bouton « Annuler l'envoi » n'est offert que dans la fenêtre de 10 s : il porte le temps restant (le script de la
 /// page le retire à l'échéance), et il n'est plus rendu une fois la fenêtre passée ni la ligne réservée.
 #[sqlx::test(migrations = "../store/migrations")]

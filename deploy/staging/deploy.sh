@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Livraison en staging (P0-T9b3, OPERATIONS §2). Lancé sur le serveur par l'utilisateur deploy, jamais par la CI.
 # Usage : deploy.sh sha256:<64 caractères hexadécimaux>   (un digest, jamais une étiquette)
-# Environnement : WAQF_STATE (dossier où est noté le digest en service), WAQF_DOMAIN, WAQF_SECRETS (compose.yaml),
+# Environnement : WAQF_STATE (dossier où est noté le digest en service), WAQF_DOMAIN, WAQF_SECRETS et WAQF_BLOBS (compose.yaml),
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; migrations (« expand » seulement, compatibles avec la version en service) ; démarrage ; tests de fumée
@@ -24,6 +24,8 @@ die() {
 readonly DIGEST=$1
 readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé}
 readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
+# Vérifié avant tout : sans ce dossier, compose refuserait la pile plus loin avec un message moins clair.
+[[ -d ${WAQF_BLOBS:?dossier WAQF_BLOBS exigé (brut des emails, voir docs/OPERATIONS.md)} ]] || die "WAQF_BLOBS : dossier absent"
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 ref="$IMAGE@$DIGEST"

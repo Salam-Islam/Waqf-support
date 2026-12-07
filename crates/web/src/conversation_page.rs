@@ -176,17 +176,20 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });
-    let reply_version = can_reply(&principal).ok().map(|_| head.version);
+    let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
+    let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
     let now = state.clock.now();
     let messages = page
         .messages
         .into_iter()
         .map(|row| {
+            // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
+            let own = me.is_some() && row.author_agent_id == me;
             let mut message = Message::of(row);
             message.resend = can && message.delivery == Some("reply-unknown");
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
-            message.cancel = left_us.filter(|left| can && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
+            message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message
         })
         .collect();

@@ -239,7 +239,7 @@ vérifié, arrêt propre (`INGEST_SHUTDOWN_GRACE`) ; verrou revérifié à chaqu
 Volume `blob_dir` du staging : avec la première vraie boîte. Test : `ac_p1_t1_ingests_only_checked_mailboxes`.
 Note (relecture de #63, avant de brancher une vraie boîte) : `UID FETCH first:* (UID RFC822.SIZE)` dépasse le budget de la garde au-delà d'environ
 500 000 emails à relever (première relève d'une grosse boîte, UIDVALIDITY changée) ; découper la liste (fenêtres d'UID bornées par `UIDNEXT`, ou
-`UID SEARCH` puis `UID FETCH` des seuls UID du lot), sans boucler sur une plage d'UID creuse.
+`UID SEARCH` puis `UID FETCH` des seuls UID du lot), sans boucler sur une plage d'UID creuse. **Fait le 7 déc. 2026** : fenêtre de `IMAP_UID_WINDOW` UID, puis `UID SEARCH` si elle est vide (`ac_p1_t1_imap_fetch_crosses_uid_gap`).
 **P1-T1c** (fondue dans P1-T2 par défaut, décision de l'architecte) : `store::mailboxes` (lecture typée, curseurs), `SecretRef::check` de chaque boîte au démarrage de `app`, boucle relever → COMMIT → `\Seen`,
 exception `disallowed-methods` relue pour la crate du job de réception. Tests : `ac_p1_t2_seen_only_after_commit`, AC-MAIL-IN-6 (indésirables, Dovecot).
 

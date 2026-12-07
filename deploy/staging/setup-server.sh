@@ -10,7 +10,7 @@
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
 #   5. cosign 3.1.5 (version de la CI), somme de contrôle vérifiée ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
-#   7. dossiers /srv/waqf/{state,secrets,backups}, les 5 secrets aléatoires (créés seulement s'ils manquent), et la sauvegarde
+#   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 5 secrets aléatoires (créés seulement s'ils manquent), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
 # Ce qu'il ne fait PAS : WireGuard (SSH reste ouvert sur 22 en attendant), jeton GHCR, premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -123,6 +123,8 @@ done
 ls -l /srv/waqf/secrets | awk 'NR>1{print $1, $3, $4, $NF}'
 # Sauvegardes (dossier 0700) et minuterie nocturne ; les fichiers viennent du dossier de ce script.
 install -d -m 700 -o deploy -g deploy /srv/waqf/backups
+# Brut des emails reçus : à l'utilisateur 65532 de l'image, rien pour le groupe ni les autres (sinon l'application refuse le dossier).
+install -d -m 700 -o 65532 -g 65532 /srv/waqf/blobs
 install -d -m 755 -o deploy -g deploy /srv/waqf/staging
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer)

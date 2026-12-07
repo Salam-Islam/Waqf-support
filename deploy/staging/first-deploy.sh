@@ -38,6 +38,7 @@ cat >"$DIR/staging.env" <<ENV
 WAQF_DOMAIN=$DOMAIN
 WAQF_SECRETS=$ROOT/secrets
 WAQF_STATE=$ROOT/state
+WAQF_BLOBS=$ROOT/blobs
 WAQF_CONFIG=$DIR/config.local.toml
 ENV
 set -a

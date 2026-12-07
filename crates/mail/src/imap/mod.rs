@@ -72,6 +72,11 @@ pub fn tls_with_roots(roots: rustls::RootCertStore) -> Result<Arc<ClientConfig>,
 }
 
 /// Toute commande a un délai : un serveur muet ne bloque jamais la relève.
+/// Fenêtre d'UID d'une commande de relève : `first` et le dernier UID demandé, au plus `IMAP_UID_WINDOW` numéros.
+pub fn uid_window(first: u32) -> (u32, u32) {
+    (first, first.saturating_add(limits::IMAP_UID_WINDOW - 1))
+}
+
 async fn bounded<T>(future: impl Future<Output = Result<T, ImapError>>) -> Result<T, SourceError> {
     match timeout(limits::IMAP_COMMAND_TIMEOUT, future).await {
         Ok(Ok(value)) => Ok(value),
@@ -123,16 +128,33 @@ impl ImapIdleSource {
         mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)
     }
 
-    /// UID et tailles annoncées des emails après `first`, par UID croissant, au plus un lot.
+    /// UID et tailles annoncées des emails à partir de `first`, par UID croissant, au plus un lot : une fenêtre d'UID,
+    /// puis, si elle est vide (rien de neuf, ou un trou laissé par des suppressions), une recherche qui désigne le
+    /// prochain email. La recherche ne rend que des numéros (environ 8 octets par email restant après le trou) ; comme
+    /// toute commande, sa réponse est coupée par la garde de taille : au-delà, la relève échoue sans rien perdre.
     async fn sizes(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, u64)>, SourceError> {
+        let found = Self::window_sizes(session, first).await?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
         session.get_mut().reset();
-        let fetches = bounded(session.uid_fetch(format!("{first}:*"), "(UID RFC822.SIZE)")).await?;
+        let later = bounded(session.uid_search(format!("UID {first}:*"))).await?;
+        // `n:*` désigne toujours le dernier email, même d'UID inférieur à n.
+        match later.into_iter().filter(|uid| *uid >= first).min() {
+            Some(next) => Self::window_sizes(session, next).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn window_sizes(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, u64)>, SourceError> {
+        let (first, last) = uid_window(first);
+        session.get_mut().reset();
+        let fetches = bounded(session.uid_fetch(format!("{first}:{last}"), "(UID RFC822.SIZE)")).await?;
         let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
         let mut found: Vec<(ImapUid, u64)> = fetches
             .iter()
             .filter_map(|f| Some((ImapUid::new(f.uid?)?, u64::from(f.size?))))
-            // `n:*` rend toujours le dernier email, même d'UID inférieur à n.
-            .filter(|(uid, _)| uid.get() >= first)
+            .filter(|(uid, _)| (first..=last).contains(&uid.get()))
             .collect();
         found.sort_by_key(|(uid, _)| *uid);
         found.truncate(limits::INGEST_BATCH_MAX_MESSAGES);

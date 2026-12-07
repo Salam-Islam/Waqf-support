@@ -45,6 +45,9 @@ pub enum RepoError {
     /// Tag (P1-T11b) inconnu ou archivé : il ne s'ajoute plus (il reste affiché là où il est déjà).
     #[error("tag inconnu ou archivé")]
     TagUnavailable,
+    /// L'agent à assigner est inconnu, désactivé ou `viewer` au moment de l'écriture : rien n'est écrit.
+    #[error("agent non assignable")]
+    AssigneeUnavailable,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
     Database { sqlstate: Option<String> },
@@ -290,6 +293,13 @@ pub(crate) async fn write_change(
     let State::Opened(next) = apply(&state, decided.events())? else {
         return Err(RepoError::Corrupt);
     };
+    for event in decided.events() {
+        if let Event::Assigned { agent } = event
+            && !crate::agents::lock_assignable(tx, &agent.to_string()).await?
+        {
+            return Err(RepoError::AssigneeUnavailable);
+        }
+    }
     let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "UPDATE conversations SET assignee_id = $2::uuid, priority = $4::conv_priority, version = $3, updated_at = now()

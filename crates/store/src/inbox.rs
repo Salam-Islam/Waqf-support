@@ -113,6 +113,8 @@ pub struct MessageRow {
     pub kind: String,
     pub body: String,
     pub author_name: Option<String>,
+    /// Agent auteur d'une réponse : lui seul peut l'annuler (F-MAIL-OUT-4).
+    pub author_agent_id: Option<String>,
     /// Adresse réelle de l'expéditeur d'un email reçu (`email_meta.from_address`).
     pub from_address: Option<String>,
     pub sender_mismatch: bool,
@@ -164,7 +166,7 @@ pub async fn conversation(
     }
     let mut messages: Vec<MessageRow> = sqlx::query_as(
         "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
-                m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
+                m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
