@@ -7,7 +7,7 @@
 //! 4. sinon, nouvelle conversation. Un fil `Closed` donne toujours une nouvelle conversation liée.
 
 use crate::EmailAddress;
-use crate::auth::{AuthResults, AuthVerdict};
+use crate::auth::{AuthResults, AuthVerdict, dmarc_aligned};
 use crate::conversation_number::{ConversationNumber, ConversationPrefix};
 use crate::ids::ConversationId;
 use crate::parsed::ParsedEmail;
@@ -88,6 +88,15 @@ pub fn claimed_sender(email: &ParsedEmail) -> Option<&EmailAddress> {
         AuthResults::Unknown => false,
     };
     if failed(&email.auth) { None } else { email.from.address.as_ref() }
+}
+
+/// Rattaché par les en-têtes ou le sujet sans DMARC `pass` du serveur de confiance pour le domaine exact du `From` :
+/// rien ne prouve que le message vient du contact (un `[WS-n]` ou un Message-ID se devine ou se recopie, relecture du
+/// 7 déc. 2026). Il reste dans le fil, mais l'agent en est averti. Le jeton signé prouve l'adresse de réponse : pas d'alerte.
+pub fn attached_unverified(decision: &ThreadDecision, auth: &AuthResults, from_domain: Option<&str>) -> bool {
+    let by_guessable_key =
+        matches!(decision, ThreadDecision::Attach { via: ThreadVia::Headers | ThreadVia::Subject, .. });
+    by_guessable_key && !dmarc_aligned(auth, from_domain)
 }
 
 pub fn resolve_thread(input: &ThreadInput, known: &[KnownConversation]) -> ThreadDecision {

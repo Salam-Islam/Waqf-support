@@ -41,6 +41,7 @@ impl Message {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
+            (row.attached_unverified, "warn-unverified-attach"),
             (suspicion("dmarc_not_pass"), "warn-dmarc"),
             (suspicion("ambiguous_from"), "warn-ambiguous-from"),
             (suspicion("display_name_impersonation"), "warn-impersonation"),

@@ -147,6 +147,21 @@ async fn ac_p1_t8b_warnings_shown(pool: PgPool) -> R<()> {
     Ok(())
 }
 
+/// Audit du 7 déc. (S1) : le message rattaché sans expéditeur prouvé porte son propre avertissement, une seule fois.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_unverified_attach_warning_shown(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Horaires", "open", None, false).await?;
+    inbound(&pool, n, "Premier", false, &[], false).await?;
+    let (_, before) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert_eq!(before.matches("est pas authentifié").count(), 0);
+    sqlx::query("UPDATE email_meta SET attached_unverified = true").execute(&pool).await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert_eq!(body.matches("est pas authentifié").count(), 1, "{body}");
+    Ok(())
+}
+
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8b_unknown_number_404(pool: PgPool) -> R<()> {
     let app = app(&pool)?;

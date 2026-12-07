@@ -78,6 +78,7 @@ conversation-show-html = عرض التنسيق (HTML)
 conversation-html-title = محتوى HTML للرسالة، معزول
 conversation-no-text = لا تحتوي هذه الرسالة على نص عادي: انظر تنسيقها أدناه.
 warn-sender-mismatch = المرسل ليس عنوانًا معروفًا لجهة الاتصال هذه. العنوان الحقيقي:
+warn-unverified-attach = هوية هذا المرسل غير مُوثَّقة: لا شيء يثبت أن الرسالة من جهة الاتصال. تحقّق قبل اتخاذ أي إجراء.
 warn-dmarc = فشل التحقق من المرسل (DMARC): لا تثق بالعنوان المعروض.
 warn-ambiguous-from = مرسل غير واضح (لا عنوان أو عدة عناوين).
 warn-impersonation = الاسم المعروض ينتحل اسم منظمتنا.

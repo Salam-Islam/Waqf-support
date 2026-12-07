@@ -13,7 +13,8 @@ use domain::parsed::{ParsedEmail, SuspicionReason};
 use domain::ports::RawSha256;
 use domain::quote::NewText;
 use domain::threading::{
-    ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, claimed_sender,
+    ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, attached_unverified,
+    claimed_sender,
 };
 use domain::{ConversationId, ConversationNumber, EmailAddress, MailboxId, Timestamp, limits};
 use serde_json::{Map, Value, json};
@@ -279,9 +280,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     sqlx::query(
         "INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, in_reply_to, references_ids,
                                  from_address, to_addresses, auth_results, suspicion, sender_mismatch, category, from_junk,
-                                 received_at)
+                                 received_at, attached_unverified)
          VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::citext[], $9::jsonb, $10, $11, $12, $13,
-                 'epoch'::timestamptz + $14 * interval '1 microsecond')",
+                 'epoch'::timestamptz + $14 * interval '1 microsecond', $15)",
     )
     .bind(&message)
     .bind(r.email.message_id.as_deref())
@@ -297,6 +298,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(category_name(r.category))
     .bind(r.pending.folder == MailFolder::Junk)
     .bind(r.now.as_unix_micros())
+    .bind(attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref()))
     .execute(&mut *tx)
     .await?;
     sqlx::query(

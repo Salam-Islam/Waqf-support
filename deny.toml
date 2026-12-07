@@ -8,13 +8,8 @@ all-features = true
 [advisories]
 # Toute vulnérabilité connue (RustSec) fait échouer la vérification ; une crate retirée de crates.io aussi.
 yanked = "deny"
-ignore = [
-  # Ajoutée le 2 décembre 2026 avec l'accord écrit du propriétaire (2 décembre 2026, 23 h 16 UTC).
-  # pin-project-lite 0.2.18 (tirée par tokio, hyper, tower, sqlx…) a été retirée de crates.io le 2 décembre 2026 pour un
-  # correctif de l'analyse de `PinnedDrop`, qui ne touche que le code écrivant ses propres macros pin-project : pas le nôtre.
-  # La 0.2.19 n'a pas encore 7 jours. À retirer le 9 décembre 2026 : passer à 0.2.19 et supprimer cette exception.
-  { crate = "pin-project-lite@0.2.18", reason = "Retirée le 2 décembre 2026 (correctif PinnedDrop sans effet ici) ; 0.2.19 trop récente. Retrait de l'exception le 9 décembre 2026." },
-]
+# Aucune exception en cours. L'exception pin-project-lite@0.2.18 (2 déc. 2026) a été retirée le 7 déc. 2026 avec le passage à 0.2.19.
+ignore = []
 
 [licenses]
 # 0BSD : quoted_printable 0.5.2, tirée par lettre (accord de Bello, 4 décembre 2026).

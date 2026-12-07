@@ -78,6 +78,9 @@ Règles de sécurité :
 - Étape 2 (Message-ID entrant ou sortant) sans jeton : rattachement **seulement** si l'expéditeur est le contact du fil (un fil cité dont il est le contact
   l'emporte). Sinon, nouvelle conversation liée à l'ancienne pour l'agent, marquée `sender_mismatch` : un Message-ID se devine ou se recopie (copie,
   transfert), et le message d'un tiers ne doit jamais entrer dans le fil, ni plus tard dans le widget, d'un autre client (décision D6 de P1-T5).
+- Rattaché par les en-têtes (étape 2) ou le sujet (étape 3) **sans DMARC `pass` du serveur de confiance pour le domaine exact du `From`** (ou sans serveur de
+  confiance réglé) : le message reste dans le fil, marqué `attached_unverified` (migration 0021), et l'agent voit « Cet expéditeur n'est pas authentifié ». Un `From`
+  usurpé peut en effet citer un `[WS-n]` ou un Message-ID. Le jeton signé n'est pas concerné. Décision de Bello du 7 déc. 2026 (relecture de sécurité).
 - Si la conversation trouvée est `Closed` : nouvelle conversation avec `previous_conversation_id`.
 - Si la conversation trouvée est `Spam` : message ajouté silencieusement, sans notification.
 

@@ -46,7 +46,7 @@ async fn ac_p1_t1_secret_name_matches_database(pool: PgPool) -> sqlx::Result<()>
 }
 
 /// Dossier « Envoyés » (0018) : nom borné et sans caractère de contrôle comme `junk_folder` ; absent par défaut
-/// (contrôle impossible) ; `app_rw` peut le régler.
+/// (contrôle impossible). Depuis 0020, seul le propriétaire du schéma le règle (voir le test des droits).
 #[sqlx::test]
 async fn ac_p1_t9c_sent_folder_checks(pool: PgPool) -> sqlx::Result<()> {
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
@@ -65,8 +65,35 @@ async fn ac_p1_t9c_sent_folder_checks(pool: PgPool) -> sqlx::Result<()> {
         let result = sqlx::query(set).bind(name).execute(&pool).await;
         assert_eq!(sqlstate(result)?, if accepted { None } else { check.clone() }, "{name:?}");
     }
+    Ok(())
+}
+
+/// Audit du 7 déc. (S3) : l'application web ne peut ni créer une boîte ni changer où elle se connecte, avec quel
+/// secret, ni à qui elle fait confiance pour l'authentification : sinon un web compromis redirige le mot de passe
+/// de la boîte vers son serveur. Elle n'écrit que les curseurs de relève.
+#[sqlx::test]
+async fn ac_p1_t1_mailbox_config_not_writable_by_app_rw(pool: PgPool) -> sqlx::Result<()> {
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let mut conn = pool.acquire().await?;
-    assert_eq!(as_role(&mut conn, "app_rw", "UPDATE mailboxes SET sent_folder = 'Sent'").await?, None);
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
+    let forbidden: [&'static str; 11] = [
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref) VALUES ('b@example.org', 'example.org', 'evil.example.net', 993, 'evil.example.net', 465, 'mailbox-support.imap')",
+        "UPDATE mailboxes SET imap_host = 'evil.example.net'",
+        "UPDATE mailboxes SET smtp_host = 'evil.example.net'",
+        "UPDATE mailboxes SET imap_port = 143",
+        "UPDATE mailboxes SET secret_ref = 'mailbox-other'",
+        "UPDATE mailboxes SET authserv_id = 'mx.example.net'",
+        "UPDATE mailboxes SET sent_folder = 'Sent'",
+        "UPDATE mailboxes SET enabled = false",
+        "UPDATE mailboxes SET reply_domain = 'example.net'",
+        "UPDATE mailboxes SET imap_auth = 'xoauth2'",
+        "UPDATE mailboxes SET sent_copy = 'append'",
+    ];
+    for sql in forbidden {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "{sql}");
+    }
+    let cursors = "UPDATE mailboxes SET uid_validity = 1, last_uid = 0, junk_uid_validity = 1, junk_last_uid = 0";
+    assert_eq!(as_role(&mut conn, "app_rw", cursors).await?, None);
     Ok(())
 }
 
@@ -101,16 +128,14 @@ async fn ac_p1_t1_mailbox_cursor_checks(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// `app_rw` règle une boîte et avance ses curseurs, mais ne change ni son identifiant ni son adresse,
-/// ne pose pas de curseur à la création et ne supprime rien.
+/// `app_rw` avance les curseurs de relève et lit les boîtes, rien d'autre (0020) : ni création, ni réglage, ni
+/// identifiant, ni adresse, ni suppression.
 #[sqlx::test]
 async fn ac_p1_t1_mailbox_app_rw_privileges(pool: PgPool) -> sqlx::Result<()> {
     let mut conn = pool.acquire().await?;
+    sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let allowed = [
-        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
-         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support.imap')",
         "UPDATE mailboxes SET uid_validity = 1, last_uid = 10, junk_uid_validity = 2, junk_last_uid = 0",
-        "UPDATE mailboxes SET enabled = false, junk_folder = 'Junk', secret_ref = 'mailbox-support.imap2'",
         "SELECT * FROM mailboxes",
     ];
     for sql in allowed {
@@ -118,6 +143,9 @@ async fn ac_p1_t1_mailbox_app_rw_privileges(pool: PgPool) -> sqlx::Result<()> {
     }
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
     for sql in [
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('c@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-c')",
+        "UPDATE mailboxes SET enabled = false, junk_folder = 'Junk', secret_ref = 'mailbox-support.imap2'",
         "UPDATE mailboxes SET address = 'other@example.org'",
         "UPDATE mailboxes SET id = uuidv7()",
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, last_uid, uid_validity)

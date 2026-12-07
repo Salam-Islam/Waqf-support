@@ -79,7 +79,7 @@ et que chaque test cité pour une tâche terminée existe dans le code.
 ## 6. CI (GitHub Actions)
 
 ```
-pr:        fmt → clippy → nextest (unit + intégration sur le PostgreSQL de `deploy/dev/compose.yaml`) → sqlx prepare --check → deny/audit → gitleaks
+pr:        fmt → clippy → nextest (unit + intégration sur le PostgreSQL de `deploy/dev/compose.yaml` : le SQL est vérifié par ces tests, pas à la compilation) → deny/audit → gitleaks
            → corpus email → sim (200 graines) → kani (job parallèle) → build widget (taille) → e2e (Playwright) → image + SBOM + Trivy
 main:      idem + signature cosign + déploiement automatique en staging
 nightly:   sim 10 000 graines (1 000 tant que le dépôt est privé) · fuzz 10 min/cible · mutants (domain, mail::thread, ai::verify) · eval IA complète (si budget) · ZAP baseline

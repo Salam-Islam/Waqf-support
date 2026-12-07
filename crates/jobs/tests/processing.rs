@@ -318,6 +318,27 @@ async fn ac_p1_t5_signed_reply_attaches_end_to_end(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Audit du 7 déc. (S1) : une réponse rattachée par `In-Reply-To` sans DMARC prouvé est marquée `attached_unverified` ;
+/// une réponse à l'adresse signée, un premier message et une nouvelle conversation ne le sont pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_unverified_attach_recorded(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "unverified").await?;
+    f.config.plus_addressing = true;
+    f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
+    f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
+    let by_header = email("nadia@example.net", "b@example.net", "In-Reply-To: <a@example.net>\r\n", "Suite");
+    f.receive(MailFolder::Inbox, by_header).await?;
+    let signed = signed_address(&f, KEY).await?;
+    f.receive(MailFolder::Inbox, to_address("nadia@example.net", "c@example.net", &signed)).await?;
+    let flags: Vec<bool> = sqlx::query_scalar(
+        "SELECT e.attached_unverified FROM email_meta e JOIN messages m ON m.id = e.message_id_pk ORDER BY m.created_at, m.id",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    assert_eq!(flags, [false, true, false]);
+    Ok(())
+}
+
 /// Sans `plus_addressing` sur la boîte, ou sans clé, l'adresse signée n'est pas lue : nouvelle conversation.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t5_token_ignored_without_plus_addressing(pool: PgPool) -> TestResult {

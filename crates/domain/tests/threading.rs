@@ -1,11 +1,12 @@
 //! P1-T5a : adresse de réponse signée et rattachement d'un email à une conversation (EMAIL §3, plan de P1-T5, D6 durci).
 
 use domain::ConversationId;
+use domain::auth::{AuthResults, AuthVerdict, Verified};
 use domain::limits;
 use domain::reply_token::{RecipientToken, ReplySigner, format_reply_tag, recipients_token, reply_conversation};
 use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, ThreadVia, TokenCheck,
-    resolve_thread,
+    attached_unverified, resolve_thread,
 };
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -265,5 +266,42 @@ fn ac_p1_t5_conflicting_tokens_ignored() -> TestResult {
     let mut many = vec!["autre@example.net".to_owned(); limits::REPLY_TOKEN_MAX_ADDRESSES];
     many.push(addr(&a));
     assert_eq!(token(&many), RecipientToken::Absent, "au-delà de la borne, rien n'est lu");
+    Ok(())
+}
+
+/// Audit du 7 déc. (S1) : un message rattaché par les en-têtes ou le sujet, sans DMARC `pass` pour le domaine exact du
+/// `From`, n'est pas prouvé venir du contact : l'agent en est averti. Le jeton signé, lui, prouve l'adresse de réponse.
+#[test]
+fn ac_p1_t5_unverified_attach_flagged() -> TestResult {
+    let a = conv(10)?;
+    let via = |via| ThreadDecision::Attach { conversation: a, via, sender: SenderCheck::Contact };
+    let aligned = AuthResults::Trusted(Verified {
+        dmarc: Some(AuthVerdict::Pass),
+        dmarc_from: Some("example.net".to_owned()),
+        ..Verified::default()
+    });
+    let other_domain = AuthResults::Trusted(Verified {
+        dmarc: Some(AuthVerdict::Pass),
+        dmarc_from: Some("example.org".to_owned()),
+        ..Verified::default()
+    });
+    let none = AuthResults::Trusted(Verified { dmarc: Some(AuthVerdict::None), ..Verified::default() });
+    let from = Some("example.net");
+    // (décision, authentification, attendu)
+    let cases = [
+        (via(ThreadVia::Headers), &AuthResults::Unknown, true),
+        (via(ThreadVia::Subject), &AuthResults::Unknown, true),
+        (via(ThreadVia::Subject), &none, true),
+        (via(ThreadVia::Headers), &other_domain, true),
+        (via(ThreadVia::Headers), &aligned, false),
+        (via(ThreadVia::Subject), &aligned, false),
+        (via(ThreadVia::Token), &AuthResults::Unknown, false),
+        (ThreadDecision::New, &AuthResults::Unknown, false),
+        (ThreadDecision::NewLinked { previous: a, sender: SenderCheck::Mismatch }, &AuthResults::Unknown, false),
+    ];
+    for (decision, auth, expected) in cases {
+        assert_eq!(attached_unverified(&decision, auth, from), expected, "{decision:?} {auth:?}");
+    }
+    assert!(attached_unverified(&via(ThreadVia::Headers), &aligned, None), "domaine inconnu : jamais prouvé");
     Ok(())
 }

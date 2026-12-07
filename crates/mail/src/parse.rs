@@ -191,7 +191,7 @@ fn dsn_report(message: &Message<'_>) -> Option<DsnReport> {
 
 /// Message-ID sans `<>` ni espaces ; partie droite en minuscules, partie gauche telle quelle (RFC 5322).
 fn normalize_message_id(id: &str) -> Option<String> {
-    let id: String = id.chars().filter(|c| !c.is_whitespace() && *c != '<' && *c != '>').collect();
+    let id: String = id.chars().filter(|c| !c.is_whitespace() && !matches!(c, '<' | '>' | '\0')).collect();
     if id.is_empty() || id.len() > limits::PARSED_MAX_MESSAGE_ID_BYTES {
         return None;
     }
@@ -223,7 +223,8 @@ fn raw_text(value: &[u8]) -> String {
     bounded(text.replace(['\r', '\n'], " ").trim(), limits::AUTH_RESULTS_MAX_HEADER_BYTES + 1)
 }
 
-/// Au plus `max` caractères.
+/// Au plus `max` caractères, sans octet NUL : PostgreSQL le refuse dans un `text`, et l'email d'un fidèle ne doit pas
+/// disparaître pour cela (audit du 7 déc., S4). Tout texte venu du dehors passe ici.
 fn bounded(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
+    text.chars().filter(|c| *c != '\0').take(max).collect()
 }

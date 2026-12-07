@@ -78,6 +78,7 @@ conversation-show-html = Show formatting (HTML)
 conversation-html-title = Email HTML content, isolated
 conversation-no-text = This message has no plain text: see its formatting below.
 warn-sender-mismatch = The sender is not a known address of this contact. Real address:
+warn-unverified-attach = This sender is not authenticated: nothing proves this message comes from the contact. Check before acting.
 warn-dmarc = Sender authentication failed (DMARC): do not trust the displayed address.
 warn-ambiguous-from = Ambiguous sender (zero or several addresses).
 warn-impersonation = The display name imitates our organisation.
