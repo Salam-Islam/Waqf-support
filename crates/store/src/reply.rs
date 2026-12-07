@@ -169,7 +169,7 @@ pub async fn resend_unknown(
     Ok(())
 }
 
-/// Annulation d'une réponse mise en file (P1-T9c3, F-MAIL-OUT-4) : seulement avant la fin du délai de 10 s et avant
+/// Annulation d'une réponse mise en file (P1-T9c3, F-MAIL-OUT-4) : seulement par son auteur, avant la fin du délai de 10 s et avant
 /// qu'un travailleur ait réservé la ligne (`attempts = 0`). Le verrou de ligne de PostgreSQL tranche la course : si le
 /// travailleur réserve en premier, cette mise à jour ne trouve plus la ligne ; sinon il l'ignore (`SKIP LOCKED`).
 /// L'audit est dans la même transaction, sans contenu.
@@ -186,7 +186,7 @@ pub async fn cancel_queued(
         "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'
          FROM messages m
          WHERE o.kind = 'send_email' AND o.payload->>'message_id' = $1 AND m.id = $1::uuid AND m.conversation_id = $2::uuid
-           AND m.kind = 'public_reply' AND m.delivery = 'queued'
+           AND m.kind = 'public_reply' AND m.delivery = 'queued' AND m.author_agent_id = $4::uuid
            AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.attempts = 0
            AND o.not_before > 'epoch'::timestamptz + $3 * interval '1 microsecond'
          RETURNING o.id::text",
@@ -194,6 +194,7 @@ pub async fn cancel_queued(
     .bind(message.to_string())
     .bind(conversation.to_string())
     .bind(now.as_unix_micros())
+    .bind(cap.agent().to_string())
     .fetch_optional(&mut *tx)
     .await?;
     done.ok_or(RepoError::NotCancellable)?;

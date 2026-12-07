@@ -75,3 +75,16 @@ pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx
     .fetch_all(conn)
     .await
 }
+
+/// Même règle que `assignable`, pour un seul agent, à appeler dans la transaction qui écrit l'assignation : la ligne
+/// est verrouillée en partage jusqu'au COMMIT, donc une désactivation concurrente attend et ne passe pas entre les deux.
+pub(crate) async fn lock_assignable(tx: &mut PgConnection, agent: &str) -> Result<bool, sqlx::Error> {
+    let found = sqlx::query(
+        "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('admin', 'agent', 'kb_editor')
+         FOR SHARE",
+    )
+    .bind(agent)
+    .fetch_optional(tx)
+    .await?;
+    Ok(found.is_some())
+}
