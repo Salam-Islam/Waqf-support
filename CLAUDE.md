@@ -51,7 +51,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 ## Interdits
 - `unsafe`, `#[allow(...)]` pour faire taire un lint, `#[ignore]` sur un test, baisser un seuil de test, de couverture ou de mutation.
 - Ajouter ou mettre à jour une dépendance sans accord explicite. Les crates de `docs/adr/0012-dependances-p0.md` (une fois l'ADR accepté) sont pré-approuvées à la version indiquée. Toute autre proposition donne : nom exact sur crates.io,
-  auteur, nombre de téléchargements, licence, date de la version (**au moins 7 jours** d'ancienneté), et pourquoi la bibliothèque standard ne suffit pas.
+  auteur, nombre de téléchargements, licence, date de la version (**au moins 7 jours** d'ancienneté, sauf correctif d'une alerte de sécurité publiée sur une version déjà utilisée : diff lu, auteur et publieur inchangés, accord de Bello, voir `docs/SECURITY.md` §9), et pourquoi la bibliothèque standard ne suffit pas.
 - Interpoler du SQL. Afficher du HTML d'email sans `ammonia` + iframe sandbox. Écrire dans les logs du contenu de message, un email, un IP en clair ou un secret.
 - Donner à un LLM un outil qui agit (envoyer, modifier, supprimer). Envoyer des tickets bruts dans le contexte d'un LLM. Laisser le bot donner un horaire de prière ou un avis religieux.
 - Modifier `.github/workflows/`, `deny.toml`, `docs/SECURITY.md`, `docs/adr/` ou `.claude/` sans demande explicite. Une tâche du PLAN qui cite un de ces fichiers vaut demande explicite **pour le créer ou le modifier comme elle le décrit**, pas au-delà.
