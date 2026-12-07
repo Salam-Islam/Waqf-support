@@ -13,7 +13,7 @@ domain = { path = "../domain", version = "0.0.0" }
 # Export d'audit : empreintes en hexadécimal, JSONL signé par HMAC-SHA-256 (ADR 0012).
 data-encoding = "2.11.1"
 hmac = "0.13.0"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 # Requêtes avec paramètres liés, jamais de SQL interpolé. Sans TLS : base sur la même machine, par socket Unix (P0-T9b).
 # `macros` et `migrate` : migrations embarquées dans le binaire (`app migrate`).

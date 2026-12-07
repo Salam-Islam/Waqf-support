@@ -19,7 +19,7 @@ fluent-bundle = "0.16.0"
 getrandom = "0.4.3"
 hmac = "0.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 store = { path = "../store", version = "0.0.0" }
 thiserror = "2.0.21"
@@ -35,7 +35,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 [dev-dependencies]
 # Tests des routes d'invitation sur une base jetable (`#[sqlx::test]`, migrations de `store`).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 testkit = { path = "../testkit", version = "0.0.0" }
 insta = { version = "1.49.0", default-features = false }
 tokio = { version = "1.54.1", features = ["macros", "rt"] }

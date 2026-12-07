@@ -4,7 +4,7 @@
 
 Règles :
 - **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; le plafond de 900 lignes au total est retiré le 7 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
-- **Ordre révisé le 7 déc. 2026** (revue des décisions) : P1-T8d (socle ergonomique), T11b, T10 (notes), T12 (macros), T7 (pièces jointes), puis P2-T5 (recherche) et P2-T10 (marche parallèle) **avant** P2-T1 à P2-T4. Le reste de P2, P4 (centre d'aide, bulletins) et P6/P7 (IA) viennent après la bascule, sauf décision contraire. Maintenance datée : le 9 déc., `pin-project-lite` 0.2.19.
+- **Ordre révisé le 7 déc. 2026** (revue des décisions) : P1-T8d (socle ergonomique), T11b, T10 (notes), T12 (macros), T7 (pièces jointes), puis P2-T5 (recherche) et P2-T10 (marche parallèle) **avant** P2-T1 à P2-T4. Le reste de P2, P4 (centre d'aide, bulletins) et P6/P7 (IA) viennent après la bascule, sauf décision contraire.
 - Ordre : on ne commence une phase que si la précédente est **verte** (CI) et validée par le propriétaire.
 - Pour chaque tâche : écrire d'abord les tests listés (« Tests d'abord »), montrer qu'ils échouent, puis implémenter.
 - Statut à tenir à jour dans ce fichier : `[ ]` à faire · `[~]` en cours · `[x]` fait (avec lien de PR).
@@ -29,7 +29,7 @@ Workspace (crates vides : `domain mail kb ai store web jobs app sim testkit`), `
 `.github/workflows/ci.yml` minimal (fmt, clippy, nextest, deny, gitleaks, **job Kani** sur les crates modifiées, **vérification de la matrice de traçabilité**), Actions épinglées par SHA.
 Tests d'abord : `ac_p0_t1_domain_has_no_io_deps` (vérifie via `cargo metadata` que `domain` ne dépend ni de tokio, ni de sqlx, ni de reqwest, ni d'axum),
 `ac_p0_t1_traceability_complete` (chaque `AC-…` de SPEC figure dans `TRACEABILITY.md` avec une tâche ; chaque test cité existe une fois la tâche faite).
-**[ ] Maintenance, le 9 décembre 2026** : passer `pin-project-lite` à 0.2.19 (`cargo update -p pin-project-lite --precise 0.2.19`) et supprimer son exception de `[advisories]` dans `deny.toml` (0.2.18 retirée de crates.io le 2 déc. ; exception datée, accord du propriétaire du 2 déc. 2026). Un fil la reprend ce jour-là, seulement avec l'accord de Bello.
+**[x] Maintenance** (faite le 7 déc. 2026 avec la règle des 3 jours, PR #36 : `pin-project-lite` 0.2.19 et exception retirée ; `serde_json` 1.0.157 pour RUSTSEC-2026-0649 et 0650). Texte d'origine : passer `pin-project-lite` à 0.2.19 (`cargo update -p pin-project-lite --precise 0.2.19`) et supprimer son exception de `[advisories]` dans `deny.toml` (0.2.18 retirée de crates.io le 2 déc. ; exception datée, accord du propriétaire du 2 déc. 2026). Un fil la reprend ce jour-là, seulement avec l'accord de Bello.
 
 **P0-T2 — Types de base du domaine** — découpée en trois PR (décision du propriétaire, 2 déc. 2026 : le total dépasserait 400 lignes).
 **[x] P0-T2a** (PR #5) : `EmailAddress` (strict, ASCII, minuscules ; voir EMAIL §2bis), `domain::limits` (une constante par limite, tailles en Kio/Mio), erreurs sans donnée personnelle.
