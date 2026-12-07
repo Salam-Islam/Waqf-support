@@ -20,6 +20,9 @@
 <div class="tools">
 <p class="palette-open"><button type="button" id="palette-open"><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
 {% include "shortcuts_help.html" %}
+{%- for (href, label) in screen.admin_links %}
+<p class="admin-link"><a href="{{ href }}">{{ tr.msg(label) }}</a></p>
+{%- endfor %}
 </div>
 {% include "palette.html" %}
 </div>
