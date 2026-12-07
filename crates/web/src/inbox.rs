@@ -18,22 +18,22 @@ use crate::{AppState, assets, i18n, render, with_csrf};
 
 pub(crate) struct Row {
     pub(crate) number: String,
-    subject: String,
-    contact: String,
+    pub(crate) subject: String,
+    pub(crate) contact: String,
     /// Premier caractère du nom du contact, sinon de son adresse.
-    initial: String,
+    pub(crate) initial: String,
     /// Texte de l'heure relative : le nombre éventuel, puis la clé de traduction de l'unité, ou la date `AAAA-MM-JJ`.
-    when_count: Option<u32>,
-    when_key: Option<&'static str>,
-    when_date: String,
+    pub(crate) when_count: Option<u32>,
+    pub(crate) when_key: Option<&'static str>,
+    pub(crate) when_date: String,
     /// Date et heure UTC complètes (infobulle), puis ISO 8601 pour l'attribut `datetime`.
-    updated: String,
-    datetime: Option<String>,
+    pub(crate) updated: String,
+    pub(crate) datetime: Option<String>,
     /// Marques d'exception seulement : (variante de style, clé de traduction).
-    marks: Vec<(&'static str, &'static str)>,
-    sensitive: bool,
-    preview: Option<String>,
-    awaiting_reply: bool,
+    pub(crate) marks: Vec<(&'static str, &'static str)>,
+    pub(crate) sensitive: bool,
+    pub(crate) preview: Option<String>,
+    pub(crate) awaiting_reply: bool,
     /// Conversation ouverte à côté de la liste (page d'une conversation).
     pub(crate) current: bool,
 }
@@ -122,16 +122,16 @@ type NavView = (&'static str, String, Option<String>);
 
 /// Zones communes à l'inbox et à la page d'une conversation : la zone des vues et la liste de la vue.
 pub(crate) struct Screen {
-    view: &'static str,
+    pub(crate) view: &'static str,
     /// Clé de traduction de la vue, titre de la liste.
-    title: String,
+    pub(crate) title: String,
     /// Premier groupe (Ma boîte, Non assignées, Toutes ouvertes), puis second groupe titré « Vues » ; seules les vues visibles.
-    primary: Vec<NavView>,
-    secondary: Vec<NavView>,
-    agent: String,
-    agent_initial: String,
-    rows: Vec<Row>,
-    next: Option<String>,
+    pub(crate) primary: Vec<NavView>,
+    pub(crate) secondary: Vec<NavView>,
+    pub(crate) agent: String,
+    pub(crate) agent_initial: String,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) next: Option<String>,
 }
 
 #[derive(Template)]

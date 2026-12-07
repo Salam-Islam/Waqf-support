@@ -149,6 +149,8 @@ pub struct ConversationHead {
     pub version: i64,
     /// Agent assigné (P1-T11a), et priorité (`conv_priority`).
     pub assignee_id: Option<String>,
+    /// Nom affiché de l'agent assigné (lecture seule d'un `viewer`).
+    pub assignee_name: Option<String>,
     pub priority: String,
 }
 
@@ -157,6 +159,8 @@ pub struct MessageRow {
     pub id: String,
     /// UTC, `AAAA-MM-JJ HH:MI`.
     pub at: String,
+    /// Même instant, en microsecondes UTC depuis l'epoch (« aujourd'hui » : l'heure seule suffit).
+    pub at_us: i64,
     pub kind: String,
     pub body: String,
     pub author_name: Option<String>,
@@ -198,8 +202,8 @@ pub async fn conversation(
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
-                c.assignee_id::text AS assignee_id, c.priority::text AS priority
-         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id
+                c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority
+         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          WHERE c.number = $1 AND ($2 OR NOT c.sensitive)",
     )
     .bind(number)
@@ -212,7 +216,8 @@ pub async fn conversation(
         (head.contact_email, head.contact_email_verified) = (Some(recipient.email), recipient.verified);
     }
     let mut messages: Vec<MessageRow> = sqlx::query_as(
-        "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
+        "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at,
+                (extract(epoch FROM m.created_at) * 1000000)::bigint AS at_us, m.kind::text AS kind,
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name, m.author_agent_id::text AS author_agent_id,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
@@ -242,6 +247,37 @@ pub async fn conversation(
         .await?;
     let older = total - i64::try_from(messages.len()).map_err(|_| RepoError::Corrupt)?;
     Ok(Some(ConversationPage { head, messages, older }))
+}
+
+/// Une autre demande du même contact (panneau de détails).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct RecentRequest {
+    pub number: i64,
+    /// Toujours `None` pour une conversation sensible : son sujet ne s'affiche qu'à l'ouverture de sa page, qui est auditée.
+    pub subject: Option<String>,
+    pub status: String,
+    pub sensitive: bool,
+}
+
+/// Les `RECENT_REQUESTS_MAX` autres conversations du contact de la conversation `id`, les plus récentes d'abord. Hors de
+/// `ReadScope::All`, une conversation sensible n'est jamais listée.
+pub async fn recent_requests(
+    conn: &mut PgConnection,
+    id: &str,
+    scope: ReadScope,
+) -> Result<Vec<RecentRequest>, RepoError> {
+    let rows = sqlx::query_as(
+        "SELECT c.number, CASE WHEN c.sensitive THEN NULL ELSE c.subject END AS subject, c.status::text AS status, c.sensitive
+         FROM conversations c JOIN conversations me ON me.contact_id = c.contact_id
+         WHERE me.id = $1::uuid AND c.id <> me.id AND ($2 OR NOT c.sensitive)
+         ORDER BY c.updated_at DESC, c.id DESC LIMIT $3",
+    )
+    .bind(id)
+    .bind(scope == ReadScope::All)
+    .bind(i64::from(limits::RECENT_REQUESTS_MAX))
+    .fetch_all(conn)
+    .await?;
+    Ok(rows)
 }
 
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.

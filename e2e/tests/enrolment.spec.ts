@@ -295,6 +295,45 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t8d_four_zones_side_by_side", async ({ browser }, info) => {
+  // Écran en quatre zones à 1440 px, sur la page d'une conversation : vues, liste, conversation, détails côte à côte
+  // dans cet ordre (inversé en arabe, RTL), sans défilement horizontal ; la page ne défile pas, chaque zone défile seule.
+  seedInbox();
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const boxes = await tab.evaluate(() => {
+      const box = (selector: string) => {
+        const r = (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
+        return { start: r.x, end: r.x + r.width, top: r.y, height: r.height };
+      };
+      const root = document.documentElement;
+      return {
+        views: box(".zone-views"),
+        list: box(".zone-list"),
+        main: box("main#main"),
+        details: box(".zone-details"),
+        scrollWidth: root.scrollWidth,
+        clientWidth: root.clientWidth,
+        scrollHeight: root.scrollHeight,
+        innerHeight: window.innerHeight,
+      };
+    });
+    const zones = [boxes.views, boxes.list, boxes.main, boxes.details];
+    for (const [a, b] of [[0, 1], [1, 2], [2, 3]]) {
+      const [first, second] = language === "ar" ? [zones[b], zones[a]] : [zones[a], zones[b]];
+      expect(first.end, `${language} : zone ${a} avant zone ${b}`).toBeLessThanOrEqual(second.start + 1);
+    }
+    for (const zone of zones) expect(zone.top, `${language} : même hauteur de départ`).toBeLessThanOrEqual(1);
+    expect(boxes.scrollWidth, language).toBeLessThanOrEqual(boxes.clientWidth);
+    expect(boxes.scrollHeight, `${language} : la page ne défile pas, les zones oui`).toBeLessThanOrEqual(boxes.innerHeight);
+    await expect(tab.locator("main#main h1")).toContainText("Imam Youssef");
+    await expect(tab.locator(".conversation[aria-current=true]")).toHaveCount(1);
+    await context.close();
+  }
+});
+
 test("ac_p1_t8d_row_fully_clickable", async () => {
   // Lien étiré : un clic près du bord de fin de la ligne, loin du texte du lien, ouvre la conversation.
   seedInbox();
@@ -311,7 +350,8 @@ test("ac_p1_t8d_row_fully_clickable", async () => {
   expect(x, "le clic tombe hors du texte du lien").toBeGreaterThan((linkBox?.x ?? 0) + (linkBox?.width ?? 0));
   await page.mouse.click(x, y);
   await page.waitForURL(/\/c\/WS-\d+(\?|$)/);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Horaires du vendredi décalés");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Imam Youssef");
+  await expect(page.locator("main#main")).toContainText("Horaires du vendredi décalés");
 });
 
 test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
@@ -475,6 +515,25 @@ test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
   await expect(dialog).toBeHidden();
 });
 
+test("ac_p1_t8d_select_does_not_submit_on_arrow", async () => {
+  // WCAG 3.2.2 : changer la valeur d'une liste au clavier n'envoie rien ; « Enregistrer » apparaît, Tab puis Entrée envoient.
+  const number = urgentConversation("Priorité au clavier");
+  const priority = () => sql(`SELECT priority FROM conversations WHERE number = ${number}`);
+  await page.goto(`/c/WS-${number}`);
+  const save = page.locator("form[data-save-when-changed]", { has: page.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" });
+  await expect(save).toBeHidden();
+  await page.locator("#triage-priority").focus();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(800);
+  expect(priority()).toBe("urgent");
+  await expect(save).toBeVisible();
+  await expect(page.locator("#triage-priority")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(priority).not.toBe("urgent");
+});
+
 test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
   // P1-T6c : un HTML piégé écrit directement en base (sans passer par le nettoyage de la réception) est nettoyé de
   // nouveau par la route, puis affiché dans l'iframe isolée : aucun script, aucune boîte de dialogue, aucune requête
@@ -550,7 +609,7 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   await page.goto(`/c/WS-${number}`);
   await page.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam,\n<b>c'est corrigé</b>.");
   const posted = page.waitForResponse((r) => r.url().endsWith("/reply"));
-  await page.getByRole("button", { name: "Envoyer la réponse" }).click();
+  await page.getByRole("button", { name: "Envoyer", exact: true }).click();
   expect((await posted).status()).toBe(200);
   await expect(page.getByText("en file d'envoi")).toBeVisible();
   await expect(page.locator("pre", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
@@ -574,7 +633,7 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   await tab.clock.install();
   await tab.goto(`/c/WS-${number}`);
   await tab.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam.");
-  await tab.getByRole("button", { name: "Envoyer la réponse" }).click();
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
   const form = tab.locator("form[data-hide-after-ms]");
   await expect(form).toBeVisible();
   const countdown = form.locator("[data-countdown]");

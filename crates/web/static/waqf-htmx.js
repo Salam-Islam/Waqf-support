@@ -16,6 +16,23 @@
       if (token) detail.ctx.request.headers["HX-CSRF"] = token;
     },
   });
+  // Listes « Assignée à » et « Priorité » : rien ne part au changement (WCAG 3.2.2, les flèches du clavier changent la
+  // valeur). Le bouton « Enregistrer » reste visible sans JavaScript ; ici il n'apparaît que si la valeur diffère de celle
+  // d'origine, et se remasque si on y revient.
+  document.addEventListener("DOMContentLoaded", () => {
+    for (const form of document.querySelectorAll("form[data-save-when-changed]")) {
+      const select = form.querySelector("select");
+      const save = form.querySelector("button[data-save]");
+      if (!select || !save) continue;
+      const original = select.value;
+      const sync = () => {
+        save.hidden = select.value === original;
+      };
+      select.addEventListener("change", sync);
+      select.addEventListener("input", sync);
+      sync();
+    }
+  });
   // Éléments à retirer à l'échéance (bouton « Annuler l'envoi » : fenêtre de 10 s, EMAIL §4). Le serveur refuse de toute
   // façon une annulation tardive ; ceci évite d'offrir un bouton qui ne marche plus. Délai borné à une minute.
   // Les secondes restantes s'écrivent dans `[data-countdown]` (masqué aux lecteurs d'écran, qui reçoivent une description

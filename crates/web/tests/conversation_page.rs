@@ -236,8 +236,11 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     inbound(&pool, n, "Salam", false, &[], false).await?;
     let (status, body) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
-    // L'aide des raccourcis (P1-T8d : bouton, dialogue, formulaire de fermeture) n'est pas une action sur la conversation.
-    let (page, _help) = body.split_once("<p class=\"shortcuts-open\">").ok_or("aide des raccourcis absente")?;
+    // La zone des vues porte le bouton et le dialogue de l'aide des raccourcis (P1-T8d) : ce n'est pas une action sur la
+    // conversation. Tout le reste de la page (liste, conversation, détails) n'a ni formulaire, ni bouton, ni lien de réponse.
+    let (before, rest) = body.split_once("<p class=\"shortcuts-open\">").ok_or("aide des raccourcis absente")?;
+    let (_help, page) = rest.split_once("</dialog>").ok_or("fin de l'aide")?;
+    let page = format!("{before}{page}");
     assert!(!page.contains("<form") && !page.contains("<button") && !page.contains("/reply"), "{body}");
     Ok(())
 }

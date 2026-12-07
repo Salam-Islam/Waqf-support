@@ -214,12 +214,19 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     for text in ["Expéditeur non vérifié", "Courrier indésirable"] {
         assert!(line.contains(&format!("<span class=\"mark mark-warn\">{text}</span>")), "{text} : {line}");
     }
-    // Page de la conversation : chaque avertissement dans son propre élément role="note" en badge d'avertissement.
+    // Page de la conversation : tous les avertissements d'un message dans un seul encadré role="note" (une ligne chacun),
+    // plus l'avertissement d'adresse de réponse non vérifiée.
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let notes = page.matches("role=\"note\"").count();
-    // Expéditeur différent, DMARC, imitation, indésirables, plus l'adresse de réponse non vérifiée.
-    assert_eq!(notes, 5, "{page}");
-    assert_eq!(page.matches("class=\"badge badge-warn\" role=\"note\"").count(), notes, "{page}");
+    assert_eq!(notes, 2, "{page}");
+    let group = page
+        .split("<div class=\"warnings\" role=\"note\">")
+        .nth(1)
+        .and_then(|g| g.split("</div>").next())
+        .ok_or("encadré")?;
+    // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
+    assert_eq!(group.matches("<p>").count(), 4, "{group}");
+    assert!(page.contains("<p class=\"badge badge-warn\" role=\"note\">"), "{page}");
     assert!(page.contains("<span class=\"badge badge-warn\">Sensible</span>"), "{page}");
     assert!(page.contains("class=\"message message-inbound\""), "{page}");
     Ok(())
