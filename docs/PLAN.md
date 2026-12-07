@@ -3,7 +3,8 @@
 > Les numéros de PR cités ci-dessous (PR #n) renvoient à l'historique de développement d'origine, non publié.
 
 Règles :
-- **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production et 900 lignes au total, tests et docs compris, hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
+- **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; le plafond de 900 lignes au total est retiré le 7 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
+- **Ordre révisé le 7 déc. 2026** (revue des décisions) : P1-T8d (socle ergonomique), T11b, T10 (notes), T12 (macros), T7 (pièces jointes), puis P2-T5 (recherche) et P2-T10 (marche parallèle) **avant** P2-T1 à P2-T4. Le reste de P2, P4 (centre d'aide, bulletins) et P6/P7 (IA) viennent après la bascule, sauf décision contraire. Maintenance datée : le 9 déc., `pin-project-lite` 0.2.19.
 - Ordre : on ne commence une phase que si la précédente est **verte** (CI) et validée par le propriétaire.
 - Pour chaque tâche : écrire d'abord les tests listés (« Tests d'abord »), montrer qu'ils échouent, puis implémenter.
 - Statut à tenir à jour dans ce fichier : `[ ]` à faire · `[~]` en cours · `[x]` fait (avec lien de PR).
@@ -68,7 +69,7 @@ Tests d'abord : `ac_p0_t5a_roles_least_privilege` (`app_rw` ne peut ni créer ni
 Migrations : `contacts`, `contact_emails`, `mailboxes`, `conversations` (contraintes `status_by_kind`), `messages`, `conversation_events`, `outbox`.
 Tests d'abord : `ac_p0_t5b_events_append_only` (UPDATE et DELETE refusés pour `app_rw`), `ac_p0_t5b_status_author_constraints` (CHECK de `status_by_kind`).
 
-**[~] P0-T5c — Persistance transactionnelle** (PR #29)
+**[x] P0-T5c — Persistance transactionnelle** (PR #29)
 `store::PgRepo` : charger une conversation `FOR UPDATE`, appliquer les événements, incrémenter la version, écrire les événements et l'outbox, `NOTIFY`, en une transaction.
 Fait : `decide` renvoie `Decided` (conversation, version sur laquelle la décision est prise, auteur tiré de la capacité de la commande, événements),
 à champs privés : seul `decide` en fabrique (exigence de l'architecte, relecture de sécurité de P0-T4, M3). `commit` ne reçoit pas d'auteur :
@@ -313,6 +314,8 @@ Le bandeau « N images distantes bloquées » attend P1-T6d (le nombre n'est pas
 Extraction (EMAIL §5), `ammonia` (liste blanche), rendu en `iframe sandbox` servie par sa propre route (plan D3), proxy d'images ; cibles de fuzzing (parseur, nettoyeur).
 Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Playwright : `<script>`, `onerror`, `javascript:`, SVG), corpus (texte nouveau attendu).
 
+**[ ] P1-T8d — Socle ergonomique** (ajoutée le 7 déc. 2026 après l'audit : l'interface n'a aucun CSS et ne tient pas 100 demandes par jour). Un fichier `waqf.css` unique (propriétés logiques, RTL, hachage SRI comme les scripts), ligne d'inbox entièrement cliquable avec aperçu, priorité et pastille de non-lu, vues avec compteurs, filtres (F-INBOX-2), mise en page en cartes sous 600 px, bandeaux d'avertissement colorés avec icône (chaque marque dans son propre badge lisible par les lecteurs d'écran), `<title>` par page, lien d'évitement, date et adresse en `dir="ltr"`, raccourcis `j/k/e/r` (F-INBOX-4), compte à rebours de l'annulation annoncé (`aria-live`). À découper en deux PR au plus de 400 lignes. Tests d'abord : AC-INBOX-2 (axe, WCAG 2.2 AA), `ac_p1_t8d_row_fully_clickable`, `ac_p1_t8d_shortcuts_do_not_fire_in_inputs`.
+
 **[ ] P1-T7 — Pièces jointes**
 Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine, URL signée de 5 min sur le domaine `files.`.
 Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_down_fails_closed`, `ac_p1_t7_signed_url_expires`.
@@ -336,7 +339,7 @@ car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base
 Vues de SPEC F-INBOX-1, filtres, chronologie, fiche contact, raccourcis.
 Tests d'abord : AC-INBOX-1 (2 navigateurs), AC-INBOX-2 (axe), `ac_p1_t8_viewer_cannot_see_reply_button`.
 
-**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (**[x] T9b1**, **[x] T9b2** (T9b2a transport, T9b2b worker), [ ] T9b3) · **[ ] P1-T9c — Annulation 10 s et résultat inconnu**
+**[x] P1-T9a — Réponse publique et outbox** (**[x] T9a1**, **[x] T9a2**) · **[~] P1-T9b — Envoi SMTP et en-têtes** (reste : les tests d'AC-MAIL-OUT-1 et AC-MAIL-OUT-2, cités par TRACEABILITY mais absents du code ; relevé le 7 déc. 2026, à écrire avant de cocher) (**[x] T9b1**, **[x] T9b2** (T9b2a transport, T9b2b worker), **[x] T9b3** (copie dans « Envoyés », réglée par T9c4b)) · **[x] P1-T9c — Annulation 10 s et résultat inconnu** (PR #24 à #32)
 Commande `SendPublicReply` (version attendue), outbox, worker `SKIP LOCKED`, `SmtpSender` (`lettre`), en-têtes EMAIL §4.1, signature par langue, copie dans « Envoyés » selon `sent_copy` (`IMAP APPEND` ou contrôle côté serveur, EMAIL §4.4).
 Tests d'abord : AC-MAIL-OUT-1 (snapshots FR/AR/EN), AC-MAIL-OUT-2, preuve **K4**, `prop_single_reply_per_version`, `ac_p1_t9c_status_pending_only_after_send` (le statut ne change pas pendant les 10 s d'annulation), E2E « le client reçoit, répond, même fil » (Stalwart).
 Notes de relecture (P0-T5b) : `outbox.last_error` peut contenir l'adresse du destinataire (réponse SMTP) : stocker un code d'erreur catégorisé
@@ -385,14 +388,14 @@ T9b3 : copie dans « Envoyés » (`sent_copy`).
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.
 Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_note_absent_from_tracking_page`.
 
-**[ ] P1-T11 — Assignation, tags, priorité, statut, présence et collision** (plan : T11-0 ✔ #32, **T11a** statut/assignation/priorité, T11b tags, T11c présence, T11d collision à l'envoi + E2E)
+**[~] P1-T11 — Assignation, tags, priorité, statut, présence et collision** (plan : T11-0 ✔ #32, **T11a** statut/assignation/priorité, T11b tags, T11c présence, T11d collision à l'envoi + E2E)
 **T11a** (sans migration) : `domain::conversation::Priority` (quatre valeurs exactes, `parse` strict), `Command::SetPriority` → `Event::PriorityChanged` (même valeur : `NoChange`) ; `Conversation::restore` reçoit la priorité ; `store` lit et écrit `priority` ;
 `web::triage` : `POST /c/WS-n/{assign,status,priority}` (champs `version` et `value`, `can_assign` sinon 403, version périmée 409, décision par `decide`, `PgRepo::commit`) ; actions de statut `resolve`, `reopen`, `snooze` (24 h), `unsnooze`, `spam` ;
 l'assignation n'accepte que les agents actifs de rôle admin, agent ou kb_editor (`store::agents::assignable`, au plus 200).
 **T11b1a** (migration 0019) : tables `tags` et `conversation_tags` (DATA_MODEL), `domain::tag` (`TagSlug`, `TagLabels`, `TagColor`), `Command::Untag` → `Event::Untagged` (absent : `NoChange`), `Conversation::restore` reçoit les tags (au plus 20), `PgRepo` lit et écrit `conversation_tags` (tag archivé ou inconnu : `RepoError::TagUnavailable`, rien n'est écrit). **T11b1b** : `store::tags` (catalogue réservé à `CanAdmin`, audit `tag.created|archived|restored`, au plus 500 tags) et page `/admin/tags` (admin seulement, fr/ar/en). Ensuite **T11b2** : pose et retrait sur la page d'une conversation et filtre de l'inbox ; description d'un tag et « proposer un tag » (SPEC F-COLLAB-3) ne sont pas livrés, à décider avant T11b2.
 Commandes et UI, table `presence`, battements htmx, bandeau « X écrit… », confirmation à l'envoi, avertissement de version périmée avec brouillon conservé.
 Tests d'abord : AC-COLLAB-1 (E2E deux agents), `ac_p1_t11_presence_expires_after_30s` (horloge simulée).
-Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL), lecture des tags dans `PgRepo` (`Conversation::restore`) et écriture de `Command::Tag`, qui renvoie `Unsupported` jusque-là.
+Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL), lecture des tags dans `PgRepo` (`Conversation::restore`) et écriture de `Command::Tag` (livrées par T11b1a ; le renvoi `Unsupported` a disparu).
 
 **[ ] P1-T12 — Macros et brouillons**
 CRUD, variables fermées, choix de langue avec repli, actions ; autosauvegarde des brouillons toutes les 5 s.
@@ -424,7 +427,7 @@ borne du nombre d'invitations en attente dans `domain::limits`, et durée de con
 **[ ] P2-T9 — Demandes sensibles** : vue, checklist, quatre yeux, audit. Tests : AC-SENSITIVE-1, preuve **K5**.
 `decide` refuse un `CanResolveSensitive` dont la conversation n'est pas celle de la commande (relecture de sécurité de la PR #26, M1).
 **[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts.
-**[ ] P2-T11 — (facultatif) Spécification Quint** du protocole de concurrence (VERIFICATION §5), vérifiée en CI.
+**[retirée] P2-T11 — Spécification Quint** (décision de Bello du 7 déc. 2026 : la valeur ne justifie pas le coût ; le protocole reste couvert par les preuves K4, les tests sur modèle et la simulation ciblée).
 **[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche, demande sensible ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`, `ac_p2_t12_sensitive_notifies_admins`.
 **[ ] P2-T13 — Export complet de portabilité** (F-GDPR-3) : base + fichiers, format documenté, réservé à l'admin avec ré-authentification. Tests : `ac_p2_t13_export_roundtrip` (export puis import sur une base vide : mêmes comptes).
 **[ ] P2-T14 — Export de l'audit en Object Lock** (F-ADMIN-2) : envoi quotidien du JSONL signé vers un stockage objet S3 compatible avec rétention verrouillée. Tests : `ac_p2_t14_daily_export_uploaded`, `ac_p2_t14_export_verifies_chain`.

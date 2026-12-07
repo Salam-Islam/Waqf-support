@@ -20,7 +20,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 - Crates : `domain` (pur, sans I/O) · `mail` · `kb` · `ai` · `store` · `web` · `jobs` · `app` (binaire) · `sim` (simulation) · `testkit`.
 
 ## Commandes (via `just`)
-- `just check` : fmt + clippy `-D warnings` + nextest + `sqlx prepare --check` + cargo-deny. **Doit être vert avant de déclarer fini.**
+- `just check` : fmt + clippy `-D warnings` + nextest (sur un vrai PostgreSQL : chaque requête SQL est exécutée par un test) + cargo-deny. Les requêtes ne sont pas vérifiées à la compilation (pas de macro `query!`). **Doit être vert avant de déclarer fini.**
 - `just test-crate <nom>` : tests d'une seule crate (à préférer pendant le travail, c'est plus rapide).
 - `just db-up` / `just db-reset` : PostgreSQL de dev (Docker).
 - `just mail-up` : serveur IMAP de test (Dovecot) ; `just mail-test` : contrat IMAP rejoué dessus.
@@ -29,7 +29,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 
 ## Méthode obligatoire
 1. Lis la tâche dans `docs/PLAN.md`. Résume-la en moins de 10 lignes, liste les tests d'acceptation que tu vas écrire,
-   puis **attends « OK »** si la tâche touche : sécurité, schéma de base, dépendances, CI, ou un fichier de `docs/`.
+   puis **attends « OK »** seulement si la tâche est irréversible ou publique (production, DNS, dépôt, envoi à de vraies personnes), coûte de l'argent, **affaiblit** une règle de sécurité, ajoute une dépendance directe ou change la CI. Un schéma de base, une règle de sécurité renforcée ou une mise à jour de `docs/` (dont `TRACEABILITY.md`, obligatoire) ne demandent pas d'attendre : décris-les dans la PR.
 2. Écris d'abord les tests `ac_<phase>_<tache>_<cas>` (ex. `ac_p0_t5c_stale_version_rejected`, seul format admis) et les propriétés ou preuves demandées. Lance-les et montre qu'ils échouent. Mets à jour `docs/TRACEABILITY.md`.
 3. Implémente le minimum pour les faire passer. Pas de fonctionnalité non demandée.
 4. `just check` vert. Mets à jour `docs/` si le comportement a changé.
@@ -59,7 +59,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 
 ## Définition de « terminé »
 Tests d'acceptation présents et verts · `just check` vert · aucun `TODO` ni `FIXME` ajouté · docs à jour ·
-au plus 400 lignes de code de production (tout ce qui n'est pas test, fixture ou doc) et au plus 900 lignes au total, tests et docs compris, hors `Cargo.lock` (sinon découper la tâche ; les deux chiffres figurent dans la description de la PR) · explication non technique fournie · aucun interdit enfreint.
+au plus 400 lignes de code de production (tout ce qui n'est pas test, fixture ou doc), hors `Cargo.lock` (sinon découper la tâche ; le chiffre figure dans la description de la PR, avec le total à titre d'information) · explication non technique fournie · aucun interdit enfreint.
 
 ## En cas de doute
 Pose une question courte plutôt que de deviner. Si une exigence te paraît fausse ou dangereuse, dis-le et propose mieux.

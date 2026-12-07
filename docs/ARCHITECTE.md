@@ -55,7 +55,7 @@ En cas de doute : la solution réversible et la plus simple, écrite dans un ADR
 
 ## 4. Relire une PR (méthode suivie pour les PR 1 à 33)
 
-1. Description : vérifier les deux tailles (au plus 400 lignes de production, 900 au total hors Cargo.lock) et répondre explicitement à chaque point de « Décisions à valider ».
+1. Description : vérifier la taille (au plus 400 lignes de production hors Cargo.lock ; le total n'est plus plafonné depuis le 7 déc. 2026) et répondre explicitement à chaque point de « Décisions à valider ».
 2. Lire le vrai code, fichier par fichier, pas seulement le résumé.
 3. CI : les 3 jobs au vert sur l'état fusionné avec le main actuel (si d'autres PR ont été fusionnées entre-temps, le fil met d'abord sa branche à jour). Ouvrir les journaux et vérifier que les nouveaux tests ont vraiment tourné : tests sqlx sur le vrai PostgreSQL, preuves Kani avec « VERIFICATION:- SUCCESSFUL ». Un job vert qui n'a rien exécuté ne prouve rien. Aujourd'hui le job kani passe en quelques secondes parce qu'aucune preuve n'existe ; après P0-T3, il doit durer et lister K1 et K3.
 4. Tests : nommés d'après les critères d'acceptation (ac_...), présents dans docs/TRACEABILITY.md, et capables d'échouer : le fil montre qu'en cassant la règle, le test casse (mutation à la main ou cargo-mutants).

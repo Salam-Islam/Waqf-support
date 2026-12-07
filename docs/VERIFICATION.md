@@ -47,7 +47,7 @@ Une preuve qui ne termine pas dans le délai est **reportée et signalée** (mod
 - Après **chaque pas**, on vérifie les invariants de DATA_MODEL.md déjà implémentés (ajoutés au fil des tâches : INV-7 en P2-T8b, INV-10 en P5-T1) et ceux de l'outbox (pas d'email envoyé deux fois avec la même clé, pas d'email perdu sans état `dead` et alerte).
 - `just sim SEED=12345` rejoue exactement un scénario. Toute graine qui a trouvé un bug est ajoutée à `sim/regressions.txt` et rejouée en CI à vie.
 
-## 5. Spécification TLA+ ou Quint (facultatif, recommandé avant la bascule)
+## 5. Spécification TLA+ ou Quint — **retirée le 7 déc. 2026** (décision de Bello, revue des décisions : coût trop élevé pour 3 000 demandes par mois ; le protocole reste couvert par K4, les tests sur modèle et la simulation ciblée). Texte gardé pour mémoire.
 - Fichier `spec/Concurrency.qnt` (Quint, syntaxe proche du code, vérifiable avec Apalache ou TLC) modélisant : N agents, M emails entrants, le verrou optimiste `version`, le soft-lock, l'outbox avec relances et résultats inconnus.
 - Propriétés : *Safety* « jamais deux réponses publiques pour la même version » ; « tout message reçu est soit stocké, soit rejeté avec événement » ; *Liveness* (sous équité) « tout élément de l'outbox finit `sent`, `cancelled` ou `dead` ».
 - Ce modèle sert aussi de **documentation exécutable** du protocole.
