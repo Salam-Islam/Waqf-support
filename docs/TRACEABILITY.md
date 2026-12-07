@@ -93,6 +93,7 @@ Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche
 | `domain` ne dépend d'aucune crate d'I/O (tokio, sqlx, reqwest, axum) | P0-T1a | `ac_p0_t1_domain_has_no_io_deps` |
 | Dépendances directes limitées aux ADR 0012 et 0015 (même série de version) | P0-T1a | `ac_p0_t1_direct_deps_in_adr_0012` |
 | La matrice de traçabilité est complète | P0-T1b | `ac_p0_t1_traceability_complete` |
+| Délai de 3 jours avant d'adopter une version : Cargo l'applique lui-même (`.cargo/config.toml`), avec la même durée que Renovate | P0-T1b | `ac_p0_t1_publish_age_three_days` |
 | `EmailAddress` strict : adresses tordues refusées, aller-retour sans perte, aucune donnée personnelle dans les erreurs | P0-T2a | `prop_email_parse_roundtrip`, `ac_p0_t2_rejects_invalid_emails`, `ac_p0_t2_email_errors_and_debug_never_echo_input` |
 | Les constantes de `domain::limits` valent les valeurs des docs | P0-T2a | `ac_p0_t2_limits_match_docs` |
 | Numéro `<préfixe>-n` : une seule écriture, aller-retour sans perte avec tout préfixe valide, tout le reste refusé | P0-T2b, P0-T2d | `prop_conversation_number_roundtrip`, `ac_p0_t2_rejects_invalid_conversation_numbers` |

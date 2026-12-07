@@ -20,6 +20,7 @@ Préalable : **ADR 0012 (dépendances P0) validé** par le propriétaire. La tâ
 **P0-T1 — Dépôt et outillage** — découpée en deux PR (décision du propriétaire, 2 déc. 2026 : le total dépassait 400 lignes).
 **[x] P0-T1a** (PR #3) : workspace, `rust-toolchain.toml`, `[workspace.lints]`, `justfile`, `tools.toml`, `rustfmt.toml`, `clippy.toml`, `.editorconfig`, `deny.toml`. Tests : `ac_p0_t1_domain_has_no_io_deps`, `ac_p0_t1_direct_deps_in_adr_0012` (les dépendances directes de chaque crate figurent dans l'ADR 0012, dans la même série de version).
 **[x] P0-T1b** (PR #4) : `.github/workflows/ci.yml` (dont job Kani), `renovate.json`, `.gitleaks.toml`, `.gitignore` (secrets), `[advisories]` de `deny.toml`. Test : `ac_p0_t1_traceability_complete`.
+Ajout du 7 déc. 2026 (veille de décembre, accord du propriétaire) : `.cargo/config.toml` fait appliquer le délai de 3 jours par Cargo lui-même (`global-min-publish-age`, Cargo 1.100). Test : `ac_p0_t1_publish_age_three_days`.
 Description commune :
 Workspace (crates vides : `domain mail kb ai store web jobs app sim testkit`), `rust-toolchain.toml` (stable épinglée), `justfile`,
 `rustfmt.toml`, `clippy.toml`, `deny.toml` (SECURITY §9, liste blanche = ADR 0012), `.editorconfig`, `renovate.json` (quarantaine de 3 jours), `.gitleaks.toml`,

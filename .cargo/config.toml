@@ -1,0 +1,6 @@
+# Délai de publication (docs/SECURITY.md §9) : Cargo ignore toute version publiée depuis moins de 3 jours
+# quand il choisit une version (`cargo update`, `cargo add`). Les versions déjà dans `Cargo.lock` sont gardées.
+# Même durée que `minimumReleaseAge` dans `renovate.json` (test `ac_p0_t1_publish_age_three_days`).
+# Correctif de sécurité urgent : voir docs/OPERATIONS.md §5. Ne pas compter dessus pour `cargo install` (outils de `tools.toml`).
+[registry]
+global-min-publish-age = "3 days"

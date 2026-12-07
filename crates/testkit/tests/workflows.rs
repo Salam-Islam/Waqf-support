@@ -54,6 +54,34 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
     Ok(())
 }
 
+/// Délai de 3 jours avant d'adopter une version (SECURITY §9) : Cargo l'applique lui-même, avec la même durée que Renovate.
+/// Les lignes utiles de `.cargo/config.toml` sont comparées en entier : y ajouter une exception fait échouer ce test.
+#[test]
+fn ac_p0_t1_publish_age_three_days() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cargo = fs::read_to_string(root.join(".cargo/config.toml"))?;
+    let rules: Vec<&str> = cargo.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    assert_eq!(rules, ["[registry]", "global-min-publish-age = \"3 days\""], "réglage Cargo inattendu");
+    let renovate: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("renovate.json"))?)?;
+    let quarantine = renovate.get("minimumReleaseAge").and_then(serde_json::Value::as_str);
+    assert_eq!(quarantine, Some("3 days"), "Renovate et Cargo doivent attendre la même durée");
+    // Aucun autre réglage Cargo dans le dépôt, et aucune commande de la CI, du justfile ou de l'image ne lève le délai.
+    let names: Vec<_> =
+        fs::read_dir(root.join(".cargo"))?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>()?;
+    assert_eq!(names, ["config.toml"], "un seul fichier dans .cargo/");
+    for entry in fs::read_dir(root.join("crates"))? {
+        let nested = entry?.path().join(".cargo");
+        assert!(!nested.exists(), "{} : réglage Cargo propre à une crate interdit", nested.display());
+    }
+    for file in [".github/workflows/ci.yml", "justfile", "Dockerfile"] {
+        let text = fs::read_to_string(root.join(file))?;
+        for word in ["PUBLISH_AGE", "publish-age", "CARGO_RESOLVER"] {
+            assert!(!text.contains(word), "{file} : {word} lèverait le délai de publication");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
     let ci = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"))?;
