@@ -28,8 +28,9 @@ pub struct InboxRow {
     pub suspicious: bool,
     /// `conv_priority`, en texte.
     pub priority: String,
-    /// Début du dernier message reçu ou de la dernière réponse publique (texte nouveau s'il est stocké). Toujours `None`
-    /// pour une conversation sensible : sa lecture est auditée, la liste ne la contourne pas. Jamais une note interne.
+    /// Début du dernier message reçu ou de la dernière réponse publique en file ou envoyée (texte nouveau s'il est
+    /// stocké et non vide). Toujours `None` pour une conversation sensible : sa lecture est auditée, la liste ne la
+    /// contourne pas. Jamais une note interne, ni une réponse annulée ou en échec (elle n'a pas atteint le contact).
     pub preview: Option<String>,
     /// Conversation ouverte dont le dernier message vient du contact (il n'y a pas d'état lu/non lu par agent).
     pub awaiting_reply: bool,
@@ -59,7 +60,7 @@ pub async fn list(
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated, c.sensitive,
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
-                CASE WHEN c.sensitive THEN NULL ELSE left(coalesce(nullif(p.new_text, ''), p.body), $6) END AS preview,
+                CASE WHEN c.sensitive THEN NULL ELSE left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $6) END AS preview,
                 coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply
          FROM conversations c
          JOIN contacts ct ON ct.id = c.contact_id
@@ -68,7 +69,8 @@ pub async fn list(
                             JOIN email_meta em ON em.message_id_pk = m.id
                             WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) e ON true
          LEFT JOIN LATERAL (SELECT m.kind::text AS kind, m.body_new_text AS new_text, m.body_text AS body FROM messages m
-                            WHERE m.conversation_id = c.id AND m.kind IN ('inbound', 'public_reply')
+                            WHERE m.conversation_id = c.id
+                              AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
                             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) p ON true
          WHERE ($2 OR NOT c.sensitive)
            AND CASE $1

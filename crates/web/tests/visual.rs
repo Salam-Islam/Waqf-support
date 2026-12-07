@@ -78,9 +78,10 @@ async fn conversation(pool: &PgPool, subject: &str, priority: &str, sensitive: b
 /// Un message de type `kind` (`inbound`, `public_reply` ou `internal_note`) dans la conversation `number`.
 async fn message(pool: &PgPool, number: i64, kind: &str, body: &str, new_text: Option<&str>) -> R<()> {
     sqlx::query(
-        "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, body_new_text)
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, body_new_text, delivery)
          SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
-                CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents LIMIT 1) END, $3, $4
+                CASE WHEN $2 <> 'inbound' THEN (SELECT id FROM agents LIMIT 1) END, $3, $4,
+                CASE WHEN $2 = 'public_reply' THEN 'sent' ELSE 'none' END::message_delivery
          FROM conversations c WHERE c.number = $1",
     )
     .bind(number)
@@ -125,6 +126,7 @@ async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "normal", false).await?;
+    let s = conversation(&pool, "sujet-confidentiel", "normal", true).await?;
     let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
     let (_, conversation) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let (_, login) = get(&app, "/login", "").await?;
@@ -136,6 +138,13 @@ async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
     assert_ne!(titles[0], titles[2]);
     assert_ne!(titles[1], titles[2]);
     assert!(titles[1].is_some_and(|t| t.contains("WS-") && t.contains("Horaires")), "{:?}", titles[1]);
+    // Conversation sensible : le numéro seul, pour que le sujet ne parte pas dans l'historique du navigateur.
+    let (_, admin) = signed_in(&pool, "admin@example.org", "admin").await?;
+    let (status, sensitive) = get(&app, &format!("/c/WS-{s}"), &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    let shown = title(&sensitive);
+    assert!(shown.is_some_and(|t| t.contains(&format!("WS-{s}")) && !t.contains("confidentiel")), "{shown:?}");
+    assert!(sensitive.contains("sujet-confidentiel"), "le sujet reste dans la page elle-même");
     Ok(())
 }
 
@@ -260,9 +269,25 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     message(&pool, f, "inbound", "corps-seulement-cité", Some("")).await?;
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(row(&html, "sujet-f")?.contains("corps-seulement-cité"), "aperçu vide malgré un corps");
+    // Une réponse annulée ou en échec n'a jamais atteint le contact : elle ne sert pas d'aperçu et la réponse reste
+    // attendue (relecture de la PR : la liste ne doit pas dire « répondu » à tort).
+    for (subject, delivery) in [("sujet-g", "cancelled"), ("sujet-h", "failed")] {
+        let n = conversation(&pool, subject, "normal", false).await?;
+        message(&pool, n, "inbound", &format!("question-{delivery}"), Some(" \n ")).await?;
+        message(&pool, n, "public_reply", &format!("jamais-partie-{delivery}"), None).await?;
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery WHERE body_text = $2")
+            .bind(delivery)
+            .bind(format!("jamais-partie-{delivery}"))
+            .execute(&pool)
+            .await?;
+        let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
+        let line = row(&html, subject)?;
+        assert!(line.contains(&format!("question-{delivery}")) && line.contains(awaiting), "{delivery} : {line}");
+        assert!(!html.contains("jamais-partie"), "{delivery} : texte jamais envoyé dans la liste");
+    }
     let le = row(&html, "sujet-e")?;
     assert!(!le.contains("badge-awaiting") && !le.contains("class=\"preview\""), "{le} ({e})");
-    // Une conversation résolue n'attend plus rien, même si le contact a écrit en dernier.
+    // Une conversation en attente du contact n'attend plus de réponse de notre part, même s'il a écrit en dernier.
     sqlx::query("UPDATE conversations SET status = 'pending' WHERE number = $1").bind(a).execute(&pool).await?;
     let (_, html) = get(&app, "/inbox?view=pending", &cookie).await?;
     assert!(!row(&html, "sujet-a")?.contains("badge-awaiting"));

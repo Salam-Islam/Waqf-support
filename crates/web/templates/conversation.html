@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ number }} · {{ subject }} · {% endblock %}
+{% block title %}{{ number }} · {% if !sensitive %}{{ subject }} · {% endif %}{% endblock %}
 {% block content %}
 <nav class="back"><a href="/inbox">{{ tr.msg("inbox-back") }}</a></nav>
 <main id="main">
