@@ -123,6 +123,7 @@ details-unverified = عنوان غير موثّق
 details-recent = طلبات حديثة
 triage-assign-me = أسندها إليّ
 triage-priority = الأولوية
+triage-save = حفظ
 priority-low = منخفضة
 priority-normal = عادية
 priority-high = عالية

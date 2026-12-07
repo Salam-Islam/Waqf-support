@@ -90,7 +90,7 @@
 {%- if let Some(t) = triage %}
 <dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/assign" hx-trigger="change delay:500ms" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/assign" data-save-when-changed hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-assignee" name="value">
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
@@ -98,6 +98,7 @@
 <option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}
 </select>
+<button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
 </form>
 {%- if t.assignee.is_none() %}
 <form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
@@ -109,13 +110,14 @@
 </dd>
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/priority" hx-trigger="change delay:500ms" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/priority" data-save-when-changed hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-priority" name="value">
 {%- for (value, key) in t.priorities %}
 <option value="{{ value }}"{% if t.priority == *value %} selected{% endif %}>{{ tr.msg(key) }}</option>
 {%- endfor %}
 </select>
+<button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
 </form>
 </dd>
 {%- else %}

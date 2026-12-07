@@ -253,17 +253,20 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
         );
     }
     assert!(aside.contains("<dl"), "liste de définitions : {aside}");
-    // Assignation et priorité : mêmes routes, envoyées au changement de la liste déroulante, sans bouton à côté.
+    // Assignation et priorité : mêmes routes, envoyées seulement à l'envoi du formulaire (bouton « Enregistrer » à la
+    // suite de la liste) : aucun envoi au changement de valeur (WCAG 3.2.2).
     for route in ["assign", "priority"] {
         let form =
             aside.split(&format!("hx-post=\"/c/WS-{free}/{route}\"")).nth(1).ok_or(format!("formulaire {route}"))?;
         let form = form.split("</form>").next().ok_or("fin")?;
-        assert!(form.contains("hx-trigger=\"change"), "{route} : {form}");
         assert!(
-            form.contains("name=\"version\"") && form.contains("<select") && !form.contains("<button"),
+            form.contains("name=\"version\"") && form.contains("<select") && form.contains("data-save-when-changed"),
             "{route} : {form}"
         );
+        let (_, after_select) = form.split_once("</select>").ok_or("liste")?;
+        assert!(after_select.contains("<button") && after_select.contains(">Enregistrer</button>"), "{route} : {form}");
     }
+    assert!(!html.contains("hx-trigger=\"change") && !html.contains("delay:"), "aucun envoi au changement");
     assert!(aside.contains("role=\"status\""), "zone d'annonce du résultat");
     // « Me l'assigner » : sans assigné, avec sa propre identité ; absent si quelqu'un est assigné.
     assert!(aside.contains("Me l&#39;assigner") || aside.contains("Me l'assigner"), "{aside}");

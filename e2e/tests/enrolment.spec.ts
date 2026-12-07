@@ -515,6 +515,25 @@ test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
   await expect(dialog).toBeHidden();
 });
 
+test("ac_p1_t8d_select_does_not_submit_on_arrow", async () => {
+  // WCAG 3.2.2 : changer la valeur d'une liste au clavier n'envoie rien ; « Enregistrer » apparaît, Tab puis Entrée envoient.
+  const number = urgentConversation("Priorité au clavier");
+  const priority = () => sql(`SELECT priority FROM conversations WHERE number = ${number}`);
+  await page.goto(`/c/WS-${number}`);
+  const save = page.locator("form[data-save-when-changed]", { has: page.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" });
+  await expect(save).toBeHidden();
+  await page.locator("#triage-priority").focus();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(800);
+  expect(priority()).toBe("urgent");
+  await expect(save).toBeVisible();
+  await expect(page.locator("#triage-priority")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(priority).not.toBe("urgent");
+});
+
 test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
   // P1-T6c : un HTML piégé écrit directement en base (sans passer par le nettoyage de la réception) est nettoyé de
   // nouveau par la route, puis affiché dans l'iframe isolée : aucun script, aucune boîte de dialogue, aucune requête

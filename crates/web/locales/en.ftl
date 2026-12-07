@@ -123,6 +123,7 @@ details-unverified = Unverified address
 details-recent = Recent requests
 triage-assign-me = Assign to me
 triage-priority = Priority
+triage-save = Save
 priority-low = low
 priority-normal = normal
 priority-high = high

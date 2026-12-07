@@ -232,7 +232,9 @@ bdi { overflow-wrap: anywhere; }
 .facts dt, .facts label { display: inline; margin: 0; color: var(--muted); }
 .facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-inline-size: 0; }
 #triage-status:not(:empty) { margin-block-start: 0.75rem; }
-.zone-details select { inline-size: 100%; min-inline-size: 0; }
+.zone-details select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
+.facts form { display: flex; flex-direction: column; gap: 0.25rem; inline-size: 100%; }
+.facts form > button[data-save][hidden] { display: none; }
 .contact-name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .zone-details bdi { overflow-wrap: anywhere; }
 .verified { color: var(--ok); font-weight: 600; }
