@@ -94,6 +94,9 @@ Mise en place du serveur (une fois) :
 - `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
 - Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
   `curl -sI https://ghcr.io/v2/salam-islam/waqf-support/manifests/<digest>` doit répondre 401.
+- Dossier `WAQF_BLOBS` (`/srv/waqf/blobs`, brut des emails reçus) : à l'utilisateur 65532 de l'image, en 0700, créé par `setup-server.sh` et monté dans `app` seulement
+  (`blob_dir = "/var/lib/waqf/blobs"`). `compose.yaml` l'exige : sans lui, les emails iraient dans une couche jetable du conteneur. Sur un serveur installé avant le
+  7 déc. 2026 : `install -d -m 700 -o 65532 -g 65532 /srv/waqf/blobs` et ajouter `WAQF_BLOBS=/srv/waqf/blobs` à `staging.env`.
 - Dossiers `WAQF_STATE` (digest en service, à l'utilisateur deploy) et `WAQF_SECRETS` (fichiers générés par
   `openssl rand -hex 32`, sans espace final). Dossier `root:waqf-secrets` en 0750, fichiers en 0440 ; le groupe est créé avec un GID fixe
   (`groupadd --gid 10999 waqf-secrets`, refusé si ce GID est déjà pris) plutôt que de dépendre du GID 999, dont le nom sur l'hôte
@@ -153,7 +156,9 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   **Limite** : cette copie est sur le même disque que la base ; elle protège d'une erreur, pas de la perte du serveur. La copie hors serveur chiffrée
   (restic, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
   `docker exec -i <conteneur postgres> sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec createdb -h /run/waqf-pg -U postgres essai'`, puis le même `exec` avec
-  `pg_restore -h /run/waqf-pg -U postgres -d essai --no-owner < waqf-<date>.dump`, et `dropdb essai` ensuite. Le brut des emails (`blob_dir`) n'est pas dans cet export.
+  `pg_restore -h /run/waqf-pg -U postgres -d essai --no-owner < waqf-<date>.dump`, et `dropdb essai` ensuite. Le brut des emails (`blob_dir`, `/srv/waqf/blobs`) n'est pas dans cet export, et il n'a **pas de copie locale** : une copie sur le même disque ne protégerait de rien,
+  et la boîte mail garde les originaux (voir « Reprise des emails après sinistre » : curseur remis à zéro, tout est relu). La vraie protection est la copie hors serveur chiffrée
+  (restic, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
 - **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
   « autres » (sinon démarrage refusé). Il contient des données personnelles : copie restic quotidienne, et **rétention de 90 jours** (SECURITY §6). La purge
