@@ -180,11 +180,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         assignee_id team_id language product topic attributes sensitive bot_path first_response_due_at resolution_due_at \
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
-    // Boîtes mail (P1-T1, 0012) : ni l'identifiant ni l'adresse ne changent ; curseurs écrits à la relève seulement.
-    let mailbox_settings = "reply_domain imap_host imap_port smtp_host smtp_port secret_ref enabled junk_folder sent_folder sent_copy \
-        plus_addressing imap_auth authserv_id";
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 15] = [
+    let columns: [(&str, &str, &str, String); 14] = [
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "inbound_emails", "INSERT", inbound_insert.to_string()),
@@ -198,13 +195,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
             "SELECT",
             "mailbox_id folder status reject_reason size_bytes received_at".to_string(),
         ),
-        ("app_rw", "mailboxes", "INSERT", format!("address {mailbox_settings}")),
-        (
-            "app_rw",
-            "mailboxes",
-            "UPDATE",
-            format!("{mailbox_settings} last_uid uid_validity junk_last_uid junk_uid_validity"),
-        ),
+        // Depuis 0020, l'application n'écrit que les curseurs de relève : la configuration est au propriétaire.
+        ("app_rw", "mailboxes", "UPDATE", "last_uid uid_validity junk_last_uid junk_uid_validity".to_string()),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
         ("app_rw", "conversations", "UPDATE", mutable.to_string()),

@@ -51,6 +51,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   Le mot de passe d'une boîte mail est un fichier `mailbox-…` du même dossier (`mailbox-support`, par exemple), mêmes droits : une boîte ne peut
   désigner que ces fichiers, jamais un secret du serveur (P1-T1a). Une boîte dont le secret est refusé n'est pas relevée : après rotation ou
   correction d'un secret, redémarrer app. Une boîte ajoutée ou activée est relevée elle aussi au redémarrage d'app.
+  La configuration d'une boîte (serveurs, secret, `authserv_id`, dossiers, activation) se règle avec le rôle propriétaire du schéma, jamais avec celui de l'application (migration 0020) :
+  un web compromis ne peut ni créer une boîte ni rediriger sa connexion. L'interface d'administration (P2-T8a) accordera de nouveau ces droits, colonne par colonne.
   Mise en service d'une boîte : régler `authserv_id` (l'identifiant en tête de l'`Authentication-Results` écrit par le fournisseur), puis envoyer un email
   qui contient un `Authentication-Results` forgé portant cet identifiant et `dmarc=pass` : le fournisseur doit le supprimer, ou le laisser sous le sien.
   Sinon, ne pas régler `authserv_id` (tout reste « inconnu »). Noter le résultat ici, avec la date (P1-T3, décision D3).

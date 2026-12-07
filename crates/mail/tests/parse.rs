@@ -233,3 +233,28 @@ fn ac_p1_t5_spoofed_first_copy_never_hides_real() -> TestResult {
     assert!(real.material(&[0; 32]).ends_with(b"\0dmarc"));
     Ok(())
 }
+
+/// Relecture de l'audit du 7 déc. (S4) : PostgreSQL refuse l'octet NUL dans un `text` ; il ne doit jamais survivre
+/// à la frontière, quel que soit l'endroit où il se cache (en-tête brut, mot encodé, corps encodé, nom de pièce jointe).
+#[test]
+fn ac_p1_t3_nul_removed_from_every_text_field() -> TestResult {
+    let mut raw = b"From: Al\x00ice <a@example.net>\r\nMessage-ID: <nul\x00@example.net>\r\n".to_vec();
+    raw.extend_from_slice(b"Subject: =?utf-8?Q?bon=00jour?= la\x00fin\r\n");
+    raw.extend_from_slice(b"Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\n");
+    raw.extend_from_slice(b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nun=00deux\x00trois\r\n");
+    raw.extend_from_slice(b"--b\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>un=00deux</p>\r\n");
+    raw.extend_from_slice(b"--b\r\nContent-Type: image/png; name=\"a=?utf-8?Q?=00?=b.png\"\r\nContent-Disposition: attachment; filename=\"c\x00d.png\"\r\n\r\nx\r\n--b--\r\n");
+    let email = parsed(&raw)?;
+    let mut texts: Vec<&str> = vec![email.subject.as_str()];
+    texts.extend(email.text.as_deref());
+    texts.extend(email.html.as_deref());
+    texts.extend(email.message_id.as_deref());
+    texts.extend(email.from.raw.as_deref());
+    texts.extend(email.from.display_name.as_deref());
+    texts.extend(email.recipients.iter().map(String::as_str));
+    texts.extend(email.attachments.iter().filter_map(|a| a.name.as_deref()));
+    texts.extend(email.classification_headers.iter().flat_map(|(n, v)| [n.as_str(), v.as_str()]));
+    let with_nul: Vec<&&str> = texts.iter().filter(|t| t.contains('\0')).collect();
+    assert!(with_nul.is_empty(), "octet NUL conservé : {with_nul:?}");
+    Ok(())
+}
