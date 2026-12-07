@@ -54,6 +54,20 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
     Ok(())
 }
 
+/// Délai de 3 jours avant d'adopter une version (SECURITY §9) : Cargo l'applique lui-même, avec la même durée que Renovate.
+/// Les lignes utiles de `.cargo/config.toml` sont comparées en entier : y ajouter une exception fait échouer ce test.
+#[test]
+fn ac_p0_t1_publish_age_three_days() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cargo = fs::read_to_string(root.join(".cargo/config.toml"))?;
+    let rules: Vec<&str> = cargo.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    assert_eq!(rules, ["[registry]", "global-min-publish-age = \"3 days\""], "réglage Cargo inattendu");
+    let renovate: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("renovate.json"))?)?;
+    let quarantine = renovate.get("minimumReleaseAge").and_then(serde_json::Value::as_str);
+    assert_eq!(quarantine, Some("3 days"), "Renovate et Cargo doivent attendre la même durée");
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
     let ci = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"))?;
