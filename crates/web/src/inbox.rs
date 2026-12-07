@@ -147,6 +147,8 @@ pub(crate) struct Screen {
     pub(crate) next: Option<String>,
     /// Commandes de la palette autres que les vues : seulement sur la page d'une conversation.
     pub(crate) actions: Vec<PaletteAction>,
+    /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
+    pub(crate) admin_links: Vec<(&'static str, &'static str)>,
 }
 
 #[derive(Template)]
@@ -226,6 +228,10 @@ pub(crate) async fn load_screen(
         rows,
         next,
         actions: Vec::new(),
+        admin_links: match domain::authz::can_admin(principal) {
+            Ok(_) => vec![("/admin/tags", "admin-tags-title")],
+            Err(_) => Vec::new(),
+        },
     })
 }
 

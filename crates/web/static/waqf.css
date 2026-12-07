@@ -111,7 +111,7 @@ bdi { overflow-wrap: anywhere; }
 .screen-title { margin-block-end: 0.75rem; padding-inline: 0.75rem; font-size: 1rem; font-weight: 700; }
 .group-title { margin-block-start: 1rem; padding: 0 0.75rem 0.25rem; color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .view-list { list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.view-list a {
+.view-list a, .admin-link a {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -122,7 +122,9 @@ bdi { overflow-wrap: anywhere; }
   color: var(--text);
   text-decoration: none;
 }
-.view-list a:hover { background: var(--hairline); }
+.view-list a:hover, .admin-link a:hover { background: var(--hairline); }
+.zone-views .admin-link { margin: 0; }
+.back { margin-block: 0 0.5rem; font-size: 0.875rem; }
 .view-list a[aria-current="page"] { background: var(--bg); font-weight: 600; }
 .count { color: var(--muted); font-weight: 400; }
 .agent-bar { display: flex; align-items: center; gap: 0.625rem; margin-block-start: auto; padding-inline: 0.75rem; font-weight: 600; }
