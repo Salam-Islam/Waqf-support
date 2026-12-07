@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% block title %}{{ tr.msg("invitation-title") }} · {% endblock %}
 {% block content %}
-<main>
+<main id="main">
 <h1>{{ tr.msg("invitation-title") }}</h1>
 <p>{{ tr.msg("invitation-for") }} <strong>{{ email }}</strong></p>
 <form id="enrol" method="post" data-done='{{ tr.msg("invitation-done") }}' data-error='{{ tr.msg("invitation-error") }}'>

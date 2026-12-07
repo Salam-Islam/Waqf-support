@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% block title %}{{ tr.msg("passkeys-title") }} · {% endblock %}
 {% block content %}
-<main>
+<main id="main">
 <h1>{{ tr.msg("passkeys-title") }}</h1>
 {% include "reauth_form.html" %}
 <ul id="passkeys" data-error='{{ tr.msg("passkeys-remove-error") }}'>

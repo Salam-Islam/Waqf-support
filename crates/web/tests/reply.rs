@@ -140,7 +140,7 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     assert_eq!(queued(&pool).await?, (1, 1));
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains("<pre dir=\"auto\">Wa alaykum salam,\nC&#39;est corrigé.</pre>"), "{html}");
-    assert!(html.contains("<strong>en file d&#39;envoi</strong>"), "{html}");
+    assert!(html.contains("badge-delivery\">en file d&#39;envoi</span>"), "{html}");
     assert_eq!(post(&app, 999_999, &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
@@ -228,12 +228,18 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
     let n = conversation(&pool, false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
-    assert!(form_html.contains("<bdi>nadia@example.net</bdi>"), "{form_html}");
-    assert!(form_html.contains(r#"<p role="note">"#) && form_html.contains("pas vérifiée"), "{form_html}");
+    assert!(form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"), "{form_html}");
+    assert!(
+        form_html.contains(r#"<p class="badge badge-warn" role="note">"#) && form_html.contains("pas vérifiée"),
+        "{form_html}"
+    );
     sqlx::query("UPDATE contact_emails SET status = 'verified'").execute(&pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
-    assert!(form_html.contains("<bdi>nadia@example.net</bdi>") && !form_html.contains("pas vérifiée"), "{form_html}");
+    assert!(
+        form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !form_html.contains("pas vérifiée"),
+        "{form_html}"
+    );
     Ok(())
 }
 
@@ -253,7 +259,7 @@ async fn ac_p1_t9b_page_shows_delivery_state(pool: PgPool) -> R<()> {
             .execute(&pool)
             .await?;
         let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-        assert!(html.contains(&format!("<strong>{shown}</strong>")), "{delivery} : {html}");
+        assert!(html.contains(&format!("{shown}</span>")), "{delivery} : {html}");
     }
     Ok(())
 }
@@ -446,7 +452,7 @@ async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
         .await?;
     assert_eq!(audit.len(), 1);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains("<strong>annulée</strong>") && !html.contains("/cancel"), "{html}");
+    assert!(html.contains("badge-delivery\">annulée</span>") && !html.contains("/cancel"), "{html}");
     assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
     Ok(())
 }

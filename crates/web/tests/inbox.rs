@@ -193,6 +193,6 @@ async fn ac_p1_t8a_bidi_controls_neutralized(pool: PgPool) -> R<()> {
     let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(!body.contains(controls), "aucun contrôle bidirectionnel affiché");
     assert!(body.contains("<bdi>bidi-xxxxxxxxx</bdi>"), "{body}");
-    assert!(body.contains("<bdi>Nadiagpj.exe</bdi> &lt;<bdi>nadia"), "nom puis adresse, chacun isolé");
+    assert!(body.contains("<bdi>Nadiagpj.exe</bdi> &lt;<bdi dir=\"ltr\">nadia"), "nom puis adresse, chacun isolé");
     Ok(())
 }

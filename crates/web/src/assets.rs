@@ -37,7 +37,18 @@ pub(crate) const SCRIPTS: [Asset; 4] = [
     },
 ];
 
+/// Feuille de style unique de l'interface (P1-T8d) : propriétés logiques seulement (le RTL n'a pas de règle à part),
+/// polices du système, aucune ressource externe. Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
+pub(crate) const STYLESHEET: Asset = Asset {
+    name: "waqf.css",
+    integrity: "sha384-S5HwuB158prQQauNuvHv5mF0X/AQmokQMs8gHiSrC6bMRPj+agivEBsAObwWwysS",
+    body: include_bytes!("../static/waqf.css"),
+};
+
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
+    if file == STYLESHEET.name {
+        return ([(CONTENT_TYPE, "text/css; charset=utf-8")], STYLESHEET.body).into_response();
+    }
     match SCRIPTS.iter().find(|asset| asset.name == file) {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),

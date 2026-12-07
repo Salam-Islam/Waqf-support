@@ -140,7 +140,7 @@ async fn ac_p1_t8b_warnings_shown(pool: PgPool) -> R<()> {
     inbound(&pool, n, "un", true, &["dmarc_not_pass", "display_name_impersonation"], true).await?;
     inbound(&pool, n, "deux", false, &[], false).await?;
     let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert!(body.contains("Adresse réelle :</strong> <bdi>intrus@example.com</bdi>"), "{body}");
+    assert!(body.contains("Adresse réelle : <bdi dir=\"ltr\">intrus@example.com</bdi>"), "{body}");
     for warning in ["(DMARC)", "imite notre organisation", "dossier des indésirables"] {
         assert_eq!(body.matches(warning).count(), 1, "{warning}");
     }
@@ -221,7 +221,7 @@ async fn ac_p1_t8b_message_bounded(pool: PgPool) -> R<()> {
     .execute(&pool)
     .await?;
     let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert_eq!(body.matches("<article>").count(), 200);
+    assert_eq!(body.matches("<article class=\"message ").count(), 200);
     assert!(!body.contains("message-001<") && body.contains("message-002<") && body.contains("message-201<"));
     assert!(body.contains("non affichés : 1"), "{body}");
     Ok(())
