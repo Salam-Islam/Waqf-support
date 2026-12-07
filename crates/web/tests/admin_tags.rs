@@ -301,9 +301,14 @@ async fn ac_p1_t11_admin_tags_refusal_keeps_input(pool: PgPool) -> R<()> {
     assert!(html.contains(r#"value="Mauvais Slug""#) && html.contains(r#"value="عاجل""#), "{html}");
     assert!(html.contains(r##"value="#112233""##), "{html}");
     assert!(!html.contains("<b>Urgent") && !html.contains(r#""A""#), "saisie échappée : {html}");
+    assert!(
+        html.contains(r#"value="Horaires &#34;A&#34;""#) && html.contains(r#"value="&#60;b&#62;Urgent""#),
+        "{html}"
+    );
     // Une couleur invalide n'est jamais recopiée : la couleur par défaut revient.
-    let (_, _, html) =
+    let (code, _, html) =
         post(&app, "/admin/tags", &admin, "slug=urgent&fr=U&ar=x&en=U&color=%22%3E%3Cb%3E", true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains(r##"name="color" type="color" value="#2e7d32""##) && !html.contains("<b>"), "{html}");
     // Identifiant déjà pris : même règle.
     assert_eq!(post(&app, "/admin/tags", &admin, GOOD, true).await?.0, StatusCode::OK);
