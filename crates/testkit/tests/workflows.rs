@@ -36,8 +36,16 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
     for (path, text) in &files {
         let trigger = text.lines().any(|l| l.trim_start().trim_start_matches("- ").starts_with("pull_request_target"));
         assert!(!trigger, "{} : déclencheur pull_request_target interdit", path.display());
-        // Toute ligne hors commentaire qui contient « uses » : une autre écriture YAML de la clé ne passe pas à côté.
-        for line in text.lines().filter(|l| !l.trim_start().starts_with('#') && l.contains("uses")) {
+        // Lecture ligne par ligne : on refuse d'abord ce qui laisserait YAML lire une clé `uses` qu'aucune ligne ne montre.
+        assert!(!text.contains('\r'), "{} : retour chariot interdit", path.display());
+        for escape in ["\\x", "\\u", "\\U"] {
+            assert!(!text.contains(escape), "{} : lettre échappée ({escape}) interdite", path.display());
+        }
+        let glued = text.lines().any(|l| l.ends_with('\\') && !l.ends_with(" \\"));
+        assert!(!glued, "{} : barre oblique inverse collée en fin de ligne interdite", path.display());
+        // Puis toute ligne hors commentaire qui contient « uses », quelle que soit la casse, doit avoir la forme exacte.
+        let mentions = |l: &&str| !l.trim_start().starts_with('#') && l.to_ascii_lowercase().contains("uses");
+        for line in text.lines().filter(mentions) {
             let head = line.split("uses:").next().unwrap_or(line).trim_start_matches(' ');
             assert!(head.is_empty() || head == "- ", "{} : écriture de `uses:` non admise : {line}", path.display());
             let reference = line.split("uses:").nth(1).unwrap_or("").trim();
@@ -101,7 +109,8 @@ fn ac_p0_t9a_actions_origin_checked() -> TestResult {
 }
 
 /// La recette refuse, avant tout accès au réseau, toute écriture de `uses` autre que `action@SHA # vX.Y.Z`.
-/// Chaque cas ci-dessous est une étape valide pour YAML que la recette ne saurait pas vérifier.
+/// Chaque cas ci-dessous est une étape que YAML lit comme `uses` et que la recette ne saurait pas vérifier
+/// (trouvés par deux relectures indépendantes : autre écriture de la clé, lettre échappée, mot coupé, retour chariot).
 #[test]
 fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -120,6 +129,11 @@ fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
         "      - uses: evil/x@main\n",
         "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v*\n",
         "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\r\n",
+        "      - Uses: evil/x@main\n",
+        "      - \"\\x75ses\": evil/x@main\n",
+        "      - \"\\u0075ses\": evil/x@main\n",
+        "      - ? \"us\\\n          es\"\n        : evil/x@main\n",
+        "      # note\r      - uses: evil/x@main\n",
     ];
     for (i, case) in odd.iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-{i}", std::process::id()));
@@ -130,7 +144,7 @@ fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
         fs::remove_dir_all(&dir)?;
         let stderr = String::from_utf8_lossy(&run.stderr);
         assert!(!run.status.success(), "cas {i} accepté à tort : {case}");
-        assert!(stderr.contains("n'a pas la forme attendue"), "cas {i} refusé pour une autre raison : {stderr}");
+        assert!(stderr.starts_with("actions-origin : "), "cas {i} refusé pour une autre raison : {stderr}");
     }
     Ok(())
 }

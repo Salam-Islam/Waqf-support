@@ -40,8 +40,10 @@ deny:
 
 # Origine des actions de la CI : chaque SHA épinglé doit être le commit de la version écrite en commentaire, dans le dépôt
 # officiel de l'action. Un SHA qui n'existe que dans un fork est donc refusé. Lecture par git, sans jeton.
-# Toute ligne hors commentaire qui contient « uses » doit avoir la forme exacte `uses: action@SHA # vX.Y.Z` : aucune autre
-# écriture YAML de la clé n'est admise, sinon elle échapperait au contrôle (test `ac_p0_t9a_actions_origin_rejects_odd_uses`).
+# Le contrôle lit les workflows ligne par ligne. Il refuse donc d'abord tout ce qui permettrait à YAML de lire une clé `uses`
+# qu'une ligne ne montre pas : retour chariot, lettre échappée (`\x`, `\u`, `\U`), mot coupé par un `\` collé en fin de ligne.
+# Ensuite, toute ligne hors commentaire qui contient « uses » (sans tenir compte de la casse) doit avoir la forme exacte
+# `uses: action@SHA # vX.Y.Z`. Mêmes règles dans les tests `ac_p0_t9a_actions_pinned_by_sha` et `…_origin_rejects_odd_uses`.
 actions-origin:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -49,8 +51,10 @@ actions-origin:
     shopt -s nullglob
     files=(.github/workflows/*.yml .github/workflows/*.yaml)
     if [ "${#files[@]}" -eq 0 ]; then echo "actions-origin : aucun workflow trouvé" >&2; exit 1; fi
+    if grep -q $'\r' "${files[@]}"; then echo "actions-origin : retour chariot interdit dans un workflow" >&2; exit 1; fi
+    if grep -qE '\\[xuU]|(^|[^ ])\\$' "${files[@]}"; then echo "actions-origin : échappement de lettre ou barre oblique inverse collée en fin de ligne interdits dans un workflow" >&2; exit 1; fi
     pins=$(sed -n -E 's|^ *(- )?uses: ([A-Za-z0-9._/-]+)@([0-9a-f]{40}) # (v[0-9]+(\.[0-9]+)*)$|\2 \3 \4|p' "${files[@]}")
-    total=$(cat "${files[@]}" | grep -vE '^[[:space:]]*#' | grep -c uses || true)
+    total=$(cat "${files[@]}" | grep -vE '^[[:space:]]*#' | grep -ci uses || true)
     if [ -z "$pins" ] || [ "$(wc -l <<<"$pins")" != "$total" ]; then echo "actions-origin : une ligne uses n'a pas la forme attendue (uses: action@SHA # vX.Y.Z)" >&2; exit 1; fi
     status=0
     while read -r action sha tag; do
