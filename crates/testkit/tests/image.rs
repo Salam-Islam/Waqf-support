@@ -203,8 +203,6 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     }
     let logs = || stack.ok(&["logs", "--no-color"]).unwrap_or_default();
     assert_eq!(ready, "ready", "/readyz sur le réseau interne ; journaux :\n{}", logs());
-    // Le dossier du brut des emails (`blob_dir` de config.toml, monté par compose.yaml) est accepté par l'application.
-    assert!(!logs().contains("stockage des bruts illisible"), "blob_dir refusé ; journaux :\n{}", logs());
     // À travers Caddy (`--insecure` : autorité interne de Caddy, propre à cette pile jetable) : `/healthz` répond,
     // `/readyz` jamais (404), et TLS 1.2 est refusé (B3).
     let curl = |extra: &[&str], path: &str| -> Result<String, Box<dyn Error>> {
@@ -228,6 +226,9 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     assert!(!refused.status.success(), "connexion sans mot de passe acceptée");
     let in_caddy = stack.compose(&["exec", "-T", "caddy", "test", "-e", "/run/waqf-pg"])?;
     assert!(!in_caddy.status.success(), "le socket ne doit pas être visible de Caddy");
+    // Le dossier du brut des emails (`blob_dir` de config.toml, monté par compose.yaml) est accepté par l'application.
+    // Contrôle fait en dernier : la tâche de traitement, qui ouvre ce dossier, a démarré depuis plusieurs secondes.
+    assert!(!logs().contains("stockage des bruts illisible"), "blob_dir refusé ; journaux :\n{}", logs());
     drop(stack);
     std::fs::remove_dir_all(dir)?;
     Ok(())

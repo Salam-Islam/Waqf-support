@@ -17,7 +17,7 @@ fn digest(c: char) -> String {
     format!("sha256:{}", c.to_string().repeat(64))
 }
 
-/// Dossier jetable : `bin/` (outils simulés), `state/` (digest en service), `calls.log` (appels notés).
+/// Dossier jetable : `bin/` (outils simulés), `state/` (digest en service), `blobs/` (brut des emails), `calls.log` (appels notés).
 struct Sandbox(PathBuf);
 
 impl Sandbox {
@@ -26,6 +26,7 @@ impl Sandbox {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("bin"))?;
         fs::create_dir_all(dir.join("state"))?;
+        fs::create_dir_all(dir.join("blobs"))?;
         // Chaque outil note son nom, le digest exporté et ses arguments. `cosign` échoue sur la sous-commande
         // nommée par FAKE_COSIGN_FAIL ; `docker … exec` répond « ready » et `curl` « ok » seulement pour le digest FAKE_HEALTHY.
         let log = dir.join("calls.log");
@@ -59,6 +60,7 @@ impl Sandbox {
             .env("PATH", path)
             .env("WAQF_STATE", self.0.join("state"))
             .env("WAQF_DOMAIN", "staging.example.org")
+            .env("WAQF_BLOBS", self.0.join("blobs"))
             .envs(env.iter().copied())
             .output()?;
         Ok(out)
@@ -112,6 +114,22 @@ fn ac_p0_t9b_deploy_refuses_unsigned_image() -> TestResult {
         calls.contains(&format!("cosign digest= verify-attestation --type cyclonedx {reference} {tail}")),
         "{calls:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_refuses_without_blobs() -> TestResult {
+    // Audit du 7 déc. 2026 (O1) : sans le dossier du brut des emails, arrêt avant toute vérification et toute commande Docker.
+    let sandbox = Sandbox::new("blobs")?;
+    let missing = sandbox.0.join("absent");
+    let missing = missing.to_str().ok_or("chemin non UTF-8")?;
+    for blobs in [missing, ""] {
+        let out = sandbox.run(&digest('d'), &[("WAQF_BLOBS", blobs), ("FAKE_HEALTHY", &digest('d'))])?;
+        assert!(!out.status.success(), "déploiement accepté sans dossier du brut : {blobs:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("WAQF_BLOBS"), "message sans le nom de la variable");
+    }
+    assert!(sandbox.calls().is_empty(), "aucun outil appelé : {:?}", sandbox.calls());
+    assert_eq!(sandbox.current(), None);
     Ok(())
 }
 

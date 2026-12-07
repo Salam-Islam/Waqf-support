@@ -24,6 +24,8 @@ die() {
 readonly DIGEST=$1
 readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé}
 readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
+# Vérifié avant tout : sans ce dossier, compose refuserait la pile plus loin avec un message moins clair.
+[[ -d ${WAQF_BLOBS:?dossier WAQF_BLOBS exigé (brut des emails, voir docs/OPERATIONS.md)} ]] || die "WAQF_BLOBS : dossier absent"
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 ref="$IMAGE@$DIGEST"

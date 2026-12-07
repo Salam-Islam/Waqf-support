@@ -128,9 +128,10 @@ impl ImapIdleSource {
         mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)
     }
 
-    /// UID et tailles annoncées des emails à partir de `first`, par UID croissant, au plus un lot. La réponse reste
-    /// bornée quelle que soit la taille de la boîte : une fenêtre d'UID, puis, si elle est vide (rien de neuf, ou un
-    /// trou laissé par des suppressions), une recherche qui ne rend que des numéros et désigne le prochain email.
+    /// UID et tailles annoncées des emails à partir de `first`, par UID croissant, au plus un lot : une fenêtre d'UID,
+    /// puis, si elle est vide (rien de neuf, ou un trou laissé par des suppressions), une recherche qui désigne le
+    /// prochain email. La recherche ne rend que des numéros (environ 8 octets par email restant après le trou) ; comme
+    /// toute commande, sa réponse est coupée par la garde de taille : au-delà, la relève échoue sans rien perdre.
     async fn sizes(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, u64)>, SourceError> {
         let found = Self::window_sizes(session, first).await?;
         if !found.is_empty() {
