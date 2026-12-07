@@ -21,7 +21,7 @@ Préalable : **ADR 0012 (dépendances P0) validé** par le propriétaire. La tâ
 **[x] P0-T1b** (PR #4) : `.github/workflows/ci.yml` (dont job Kani), `renovate.json`, `.gitleaks.toml`, `.gitignore` (secrets), `[advisories]` de `deny.toml`. Test : `ac_p0_t1_traceability_complete`.
 Description commune :
 Workspace (crates vides : `domain mail kb ai store web jobs app sim testkit`), `rust-toolchain.toml` (stable épinglée), `justfile`,
-`rustfmt.toml`, `clippy.toml`, `deny.toml` (SECURITY §9, liste blanche = ADR 0012), `.editorconfig`, `renovate.json` (quarantaine de 7 jours), `.gitleaks.toml`,
+`rustfmt.toml`, `clippy.toml`, `deny.toml` (SECURITY §9, liste blanche = ADR 0012), `.editorconfig`, `renovate.json` (quarantaine de 3 jours), `.gitleaks.toml`,
 `[workspace.lints]` dans `Cargo.toml` (`unsafe_code = "forbid"` ; `clippy::unwrap_used`, `expect_used`, `panic`, `indexing_slicing` en `deny` hors tests ;
 `clippy::pedantic` sur `domain` avec ses exceptions décidées une fois ici, jamais par `#[allow]` local ;
 `debug_assert!` autorisé pour les invariants en debug, la même vérification en production renvoyant une erreur et une alerte, jamais une panique),

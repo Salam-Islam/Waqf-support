@@ -179,7 +179,7 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   même règle de refus quand elle est pleine). Un agent bloqué après 5 essais attend une heure, ou un admin l'aide.
 
 ## 5. Mises à jour régulières (sans souci)
-- **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 7 jours de quarantaine) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.
+- **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 3 jours de quarantaine ; les correctifs de sécurité arrivent tout de suite, dans leur propre PR) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.
 - **Mensuelle** : images de base, Postgres mineur, Caddy, ClamAV. Restauration de test.
 - **Annuelle** : Postgres majeur (`pg_upgrade` testé d'abord sur une copie restaurée, puis `REINDEX` des index sur `lower()`, `casefold()` ou `citext` : ADR 0013), revue des ADR, rotation DKIM.
 - Toujours : un changement = une PR = un déploiement réversible.

@@ -1,4 +1,4 @@
-# Versions exactes (publiées depuis au moins 7 jours) pour `just install-tools` et la CI.
+# Versions exactes (publiées depuis au moins 3 jours) pour `just install-tools` et la CI.
 just = "1.59.0"
 cargo-nextest = "0.9.152"
 cargo-deny = "0.22.1"
