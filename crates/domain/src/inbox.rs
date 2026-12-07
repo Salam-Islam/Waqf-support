@@ -49,3 +49,42 @@ pub fn neutralize_bidi(text: &str) -> String {
     let text = text.chars().filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'));
     text.map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
+
+/// Âge d'une dernière activité tel qu'affiché dans la liste : le nombre ou la date sont ajoutés par l'affichage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelativeTime {
+    Now,
+    Minutes(u32),
+    Hours(u32),
+    /// Plus de 24 h, le jour UTC précédent.
+    Yesterday,
+    /// Plus ancien : la date `AAAA-MM-JJ` (UTC) est affichée.
+    Date,
+}
+
+const MICROS_PER_SECOND: i64 = 1_000_000;
+const MICROS_PER_DAY: i64 = 86_400 * MICROS_PER_SECOND;
+
+/// Numéro du jour UTC (jours entiers depuis l'epoch ; arrondi vers le bas avant 1970).
+#[must_use]
+pub fn utc_day(unix_micros: i64) -> i64 {
+    unix_micros.div_euclid(MICROS_PER_DAY)
+}
+
+/// Âge de `updated` à `now` (microsecondes UTC) : moins d'une minute « à l'instant », puis minutes, puis heures
+/// (moins de 24 h), puis « hier » (jour UTC précédent), sinon la date. Un instant futur vaut « à l'instant ».
+#[must_use]
+pub fn relative_time(updated: i64, now: i64) -> RelativeTime {
+    let Some(age) = now.checked_sub(updated).filter(|age| *age >= 0) else {
+        return if updated > now { RelativeTime::Now } else { RelativeTime::Date };
+    };
+    let seconds = age / MICROS_PER_SECOND;
+    let count = |unit: i64| u32::try_from(seconds / unit).unwrap_or(u32::MAX);
+    match seconds {
+        0..60 => RelativeTime::Now,
+        60..3_600 => RelativeTime::Minutes(count(60)),
+        3_600..86_400 => RelativeTime::Hours(count(3_600)),
+        _ if utc_day(updated).checked_add(1) == Some(utc_day(now)) => RelativeTime::Yesterday,
+        _ => RelativeTime::Date,
+    }
+}

@@ -8,7 +8,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{ReadScope, read_scope};
-use domain::inbox::{InboxView, neutralize_bidi};
+use domain::inbox::{InboxView, RelativeTime, neutralize_bidi, relative_time};
 use domain::{ConversationNumber, ConversationPrefix};
 use store::inbox::{self, InboxRow};
 
@@ -16,21 +16,26 @@ use crate::conversation_page::priority_key;
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
-struct Row {
-    number: String,
+pub(crate) struct Row {
+    pub(crate) number: String,
     subject: String,
     contact: String,
-    email: String,
-    status: &'static str,
-    assignee: String,
+    /// Premier caractère du nom du contact, sinon de son adresse.
+    initial: String,
+    /// Texte de l'heure relative : le nombre éventuel, puis la clé de traduction de l'unité, ou la date `AAAA-MM-JJ`.
+    when_count: Option<u32>,
+    when_key: Option<&'static str>,
+    when_date: String,
+    /// Date et heure UTC complètes (infobulle), puis ISO 8601 pour l'attribut `datetime`.
     updated: String,
-    /// Date au format ISO 8601 (UTC) pour l'attribut `datetime`.
     datetime: Option<String>,
-    marks: Vec<&'static str>,
-    /// Clé de traduction de la priorité, seulement si elle n'est pas « normale ».
-    priority: Option<&'static str>,
+    /// Marques d'exception seulement : (variante de style, clé de traduction).
+    marks: Vec<(&'static str, &'static str)>,
+    sensitive: bool,
     preview: Option<String>,
     awaiting_reply: bool,
+    /// Conversation ouverte à côté de la liste (page d'une conversation).
+    pub(crate) current: bool,
 }
 
 /// `AAAA-MM-JJ HH:MI` (UTC, tel que la base le fournit) en `AAAA-MM-JJTHH:MIZ` ; `None` pour toute autre forme.
@@ -48,30 +53,53 @@ fn preview_text(text: &str) -> Option<String> {
 
 impl Row {
     /// `None` : numéro ou statut incohérent en base.
-    fn of(row: InboxRow, prefix: &ConversationPrefix) -> Option<Self> {
+    fn of(row: InboxRow, prefix: &ConversationPrefix, now: i64) -> Option<Self> {
         let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?;
+        let status = status_key(&row.status)?;
+        let priority = match priority_key(&row.priority)? {
+            "priority-high" => Some(("priority", "mark-priority-high")),
+            "priority-urgent" => Some(("priority", "mark-priority-urgent")),
+            _ => None,
+        };
         let marks = [
-            (row.sensitive, "mark-sensitive"),
-            (row.suspicious, "mark-suspicious"),
-            (row.sender_mismatch, "mark-sender-mismatch"),
-            (row.from_junk, "mark-from-junk"),
+            priority,
+            (row.status != "open").then_some(("status", status)),
+            (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
+            row.from_junk.then_some(("warn", "mark-from-junk")),
         ];
+        let name = neutralize_bidi(row.contact_name.as_deref().unwrap_or_default());
+        let contact = if name.trim().is_empty() {
+            neutralize_bidi(row.contact_email.as_deref().unwrap_or_default())
+        } else {
+            name
+        };
+        let (when_count, when_key) = match relative_time(row.updated_us, now) {
+            RelativeTime::Now => (None, Some("time-now")),
+            RelativeTime::Minutes(n) => (Some(n), Some("time-minutes")),
+            RelativeTime::Hours(n) => (Some(n), Some("time-hours")),
+            RelativeTime::Yesterday => (None, Some("time-yesterday")),
+            RelativeTime::Date => (None, None),
+        };
         Some(Self {
             number: number.to_text(prefix),
             subject: neutralize_bidi(&row.subject),
-            contact: neutralize_bidi(row.contact_name.as_deref().unwrap_or_default()),
-            email: neutralize_bidi(row.contact_email.as_deref().unwrap_or_default()),
-            status: status_key(&row.status)?,
-            assignee: neutralize_bidi(row.assignee.as_deref().unwrap_or_default()),
+            initial: contact
+                .trim()
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect())
+                .unwrap_or_else(|| "?".to_owned()),
+            contact,
+            when_count,
+            when_key,
+            when_date: row.updated.get(..10).unwrap_or_default().to_owned(),
             datetime: iso_minute(&row.updated),
             updated: row.updated,
-            priority: match priority_key(&row.priority)? {
-                "priority-normal" => None,
-                key => Some(key),
-            },
+            marks: marks.into_iter().flatten().collect(),
+            sensitive: row.sensitive,
             preview: row.preview.as_deref().and_then(preview_text),
             awaiting_reply: row.awaiting_reply,
-            marks: marks.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
+            current: false,
         })
     }
 }
@@ -89,19 +117,100 @@ pub(crate) fn status_key(status: &str) -> Option<&'static str> {
     }
 }
 
+/// Un lien de la zone des vues : nom dans l'URL, clé de traduction, compteur (aucun pour *Résolues* et *Spam*).
+type NavView = (&'static str, String, Option<String>);
+
+/// Zones communes à l'inbox et à la page d'une conversation : la zone des vues et la liste de la vue.
+pub(crate) struct Screen {
+    view: &'static str,
+    /// Clé de traduction de la vue, titre de la liste.
+    title: String,
+    /// Premier groupe (Ma boîte, Non assignées, Toutes ouvertes), puis second groupe titré « Vues » ; seules les vues visibles.
+    primary: Vec<NavView>,
+    secondary: Vec<NavView>,
+    agent: String,
+    agent_initial: String,
+    rows: Vec<Row>,
+    next: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "inbox.html")]
 struct InboxPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
-    view: &'static str,
-    title: String,
-    /// Nom dans l'URL, clé de traduction et compteur affiché (aucun pour *Résolues* et *Spam*) de chaque vue visible.
-    views: Vec<(&'static str, String, Option<String>)>,
+    screen: Screen,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
     shortcuts: Vec<(&'static str, &'static str)>,
-    rows: Vec<Row>,
-    next: Option<String>,
+}
+
+/// Vues que `scope` peut lire : *Sensibles* est réservée aux rôles qui lisent les conversations sensibles.
+pub(crate) fn view_visible(scope: ReadScope, view: &InboxView) -> bool {
+    scope == ReadScope::All || *view != InboxView::Sensitive
+}
+
+/// Charge la zone des vues et la liste de `view`, avec les mêmes règles de lecture pour l'inbox et pour la page d'une
+/// conversation. `current` : numéro de la conversation ouverte à côté de la liste. L'erreur est déjà journalisée.
+pub(crate) async fn load_screen(
+    state: &AppState,
+    principal: &domain::authz::Principal,
+    view: InboxView,
+    after: Option<ConversationNumber>,
+    current: Option<&str>,
+) -> Result<Screen, StatusCode> {
+    let prefix = &state.settings.conversation_prefix;
+    let scope = read_scope(principal);
+    let loaded = async {
+        let mut conn = state.pool.acquire().await?;
+        let page = inbox::list(&mut conn, view, scope, principal.agent(), after).await?;
+        let counts = inbox::counts(&mut conn, scope, principal.agent()).await?;
+        let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
+        Ok::<_, store::conversation::RepoError>((page, counts, agent))
+    };
+    let (page, counts, agent) = loaded.await.map_err(|error| {
+        tracing::error!(%error, "inbox illisible");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
+    let now = state.clock.now().as_unix_micros();
+    let rows = page.rows.into_iter().map(|row| Row::of(row, prefix, now)).collect::<Option<Vec<_>>>();
+    let Some(mut rows) = rows else {
+        tracing::error!("inbox : conversation incohérente en base");
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    for row in &mut rows {
+        row.current = current == Some(row.number.as_str());
+    }
+    let count = |v: &InboxView| match v {
+        InboxView::Unassigned => Some(counts.unassigned),
+        InboxView::Mine => Some(counts.mine),
+        InboxView::Pending => Some(counts.pending),
+        InboxView::Open => Some(counts.open),
+        InboxView::Sensitive => Some(counts.sensitive),
+        InboxView::Resolved | InboxView::Spam => None,
+    };
+    let group = |views: [InboxView; 3]| {
+        views.iter().filter(|v| view_visible(scope, v)).map(|v| nav_view(*v, count(v))).collect::<Vec<_>>()
+    };
+    let primary = group([InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
+    let secondary = [InboxView::Pending, InboxView::Sensitive, InboxView::Resolved, InboxView::Spam];
+    let secondary = secondary.iter().filter(|v| view_visible(scope, v)).map(|v| nav_view(*v, count(v))).collect();
+    let agent = neutralize_bidi(&agent.unwrap_or_default());
+    let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    Ok(Screen {
+        view: view.as_str(),
+        title: format!("view-{}", view.as_str()),
+        primary,
+        secondary,
+        agent,
+        agent_initial,
+        rows,
+        next,
+    })
+}
+
+fn nav_view(view: InboxView, count: Option<i64>) -> NavView {
+    (view.as_str(), format!("view-{}", view.as_str()), count.map(domain::inbox::count_label))
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
@@ -123,43 +232,15 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         }
     };
     let scope = read_scope(&principal);
-    let visible = |v: &InboxView| scope == ReadScope::All || *v != InboxView::Sensitive;
-    let (Some(view), Some(after)) = (view.filter(visible), after.map_or(Some(None), |a| a.map(Some))) else {
+    let (Some(view), Some(after)) =
+        (view.filter(|v| view_visible(scope, v)), after.map_or(Some(None), |a| a.map(Some)))
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let listed = async {
-        let mut conn = state.pool.acquire().await?;
-        let page = inbox::list(&mut conn, view, scope, principal.agent(), after).await?;
-        Ok::<_, store::conversation::RepoError>((page, inbox::counts(&mut conn, scope, principal.agent()).await?))
+    let screen = match load_screen(&state, &principal, view, after, None).await {
+        Ok(screen) => screen,
+        Err(code) => return code.into_response(),
     };
-    let (page, counts) = match listed.await {
-        Ok(found) => found,
-        Err(error) => {
-            tracing::error!(%error, "inbox illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
-    let Some(rows) = page.rows.into_iter().map(|row| Row::of(row, prefix)).collect::<Option<Vec<_>>>() else {
-        tracing::error!("inbox : conversation incohérente en base");
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let key = |v: InboxView| (v.as_str(), format!("view-{}", v.as_str()));
-    let count = |v: InboxView| match v {
-        InboxView::Unassigned => Some(counts.unassigned),
-        InboxView::Mine => Some(counts.mine),
-        InboxView::Pending => Some(counts.pending),
-        InboxView::Open => Some(counts.open),
-        InboxView::Sensitive => Some(counts.sensitive),
-        InboxView::Resolved | InboxView::Spam => None,
-    };
-    let views = InboxView::ALL
-        .into_iter()
-        .filter(visible)
-        .map(|v| (key(v).0, key(v).1, count(v).map(domain::inbox::count_label)))
-        .collect();
     let shortcuts = vec![("j", "shortcut-next"), ("k", "shortcut-previous"), ("?", "shortcut-help")];
-    with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&InboxPage { tr, csrf_token, view: view.as_str(), title: key(view).1, views, shortcuts, rows, next })
-    })
+    with_csrf(&state, &headers, |tr, csrf_token| render(&InboxPage { tr, csrf_token, screen, shortcuts }))
 }

@@ -21,6 +21,8 @@ pub struct InboxRow {
     pub assignee: Option<String>,
     /// UTC, `AAAA-MM-JJ HH:MI`.
     pub updated: String,
+    /// Même instant, en microsecondes UTC depuis l'epoch (heure relative de la liste).
+    pub updated_us: i64,
     pub sensitive: bool,
     /// Marques du dernier email reçu.
     pub from_junk: bool,
@@ -57,7 +59,8 @@ pub async fn list(
                 (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
                  ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
-                to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated, c.sensitive,
+                to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
+                (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us, c.sensitive,
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
                 CASE WHEN c.sensitive THEN NULL ELSE left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $6) END AS preview,
