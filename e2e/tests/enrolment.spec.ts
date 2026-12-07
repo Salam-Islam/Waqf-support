@@ -285,6 +285,14 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
       await context.close();
     }
   }
+  // Aide des raccourcis ouverte (dialogue modal) : une langue et un thème suffisent.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/inbox?view=open");
+  await tab.getByRole("button", { name: "Raccourcis clavier" }).click();
+  await expect(tab.locator("#shortcuts-help")).toBeVisible();
+  const open = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(open.violations.map((v) => `aide ouverte : ${v.id} (${v.nodes.length})`)).toEqual([]);
+  await context.close();
 });
 
 test("ac_p1_t8d_row_fully_clickable", async () => {
@@ -354,6 +362,114 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
   expect(computed.badge).not.toBe("0px");
   expect(problems).toEqual([]);
   await context.close();
+});
+
+/** Une conversation ouverte et urgente (donc en tête de l'inbox) ; renvoie son numéro. Données inventées. */
+function urgentConversation(subject: string) {
+  return sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Karim') RETURNING id),
+                   e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'karim.' || gen_random_uuid() || '@example.net', id FROM c),
+                   v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, priority)
+                         SELECT id, 'email', '${subject}', 'open', now(), 'urgent' FROM c RETURNING id, contact_id, number),
+                   m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                         SELECT id, 'inbound', contact_id, 'Bonjour, une question.' FROM v)
+              SELECT number FROM v`);
+}
+
+/** `href` du lien qui a le focus, ou « - » si le focus n'est pas sur un lien. */
+const focusedHref = () => page.evaluate(() => document.activeElement?.getAttribute("href") ?? "-");
+
+test("ac_p1_t8d_shortcuts_move_and_act", async () => {
+  // F-INBOX-4 : j/k déplacent le focus entre les lignes, Entrée ouvre, r va dans la réponse (sans y écrire « r »),
+  // a va au choix de l'agent, e résout la conversation.
+  seedInbox();
+  const number = urgentConversation("Raccourcis : à résoudre");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/inbox?view=open");
+  const hrefs = await page.locator(".conversation a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+  expect(hrefs.length).toBeGreaterThanOrEqual(3);
+  expect(hrefs[0]).toBe(`/c/WS-${number}`);
+  await page.keyboard.press("j");
+  expect(await focusedHref(), "j sans focus : première ligne").toBe(hrefs[0]);
+  await page.keyboard.press("j");
+  expect(await focusedHref()).toBe(hrefs[1]);
+  await page.keyboard.press("k");
+  expect(await focusedHref()).toBe(hrefs[0]);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(`**/c/WS-${number}`);
+  await page.keyboard.press("r");
+  await expect(page.locator("#reply-body")).toBeFocused();
+  await expect(page.locator("#reply-body")).toHaveValue("");
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("a");
+  await expect(page.locator("#triage-assignee")).toBeFocused();
+  await page.getByRole("heading", { level: 1 }).click();
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  await page.keyboard.press("e");
+  await page.waitForURL(`**/c/WS-${number}`);
+  await expect(page.locator(".badge-status")).toHaveText("Résolue");
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
+  // Sur la liste : k sans focus prend la dernière ligne.
+  await page.goto("/inbox?view=open");
+  const last = await page.locator(".conversation a").last().getAttribute("href");
+  await page.keyboard.press("k");
+  expect(await focusedHref()).toBe(last);
+});
+
+test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
+  // Une touche tapée dans un champ reste du texte ; Ctrl, Alt ou Méta ne déclenchent rien.
+  const number = urgentConversation("Raccourcis : champs de saisie");
+  await page.goto(`/c/WS-${number}`);
+  await page.locator("#reply-body").click();
+  await page.keyboard.type("jerk? a");
+  await expect(page.locator("#reply-body")).toHaveValue("jerk? a");
+  await expect(page.locator("#shortcuts-help[open]")).toHaveCount(0);
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Alt+r");
+  await page.keyboard.press("Control+?");
+  await expect(page.locator("#reply-body")).not.toBeFocused();
+  await expect(page.locator("#shortcuts-help[open]")).toHaveCount(0);
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  // Dans un menu déroulant : « e » choisit une option, il ne résout pas.
+  await page.locator("#triage-priority").focus();
+  await page.keyboard.press("e");
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+});
+
+test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
+  // WCAG 2.1.4 : un bouton visible ouvre l'aide, qui permet de tout désactiver ; le choix survit au rechargement.
+  seedInbox();
+  await page.goto("/inbox?view=open");
+  const open = page.getByRole("button", { name: "Raccourcis clavier" });
+  const dialog = page.locator("#shortcuts-help");
+  const toggle = page.getByLabel("Activer les raccourcis clavier");
+  await expect(open).toBeVisible();
+  await open.click();
+  await expect(dialog).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await page.getByRole("button", { name: "Fermer" }).click();
+  await expect(dialog).toBeHidden();
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await page.keyboard.press("j");
+    expect(await focusedHref(), "j n'agit plus").toBe("-");
+    await page.keyboard.press("?");
+    await expect(dialog, "? n'agit plus").toBeHidden();
+  }
+  await open.click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press("j");
+  expect(await focusedHref()).not.toBe("-");
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("?");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 });
 
 test("ac_p1_t6_script_never_executes", async ({ browser }, info) => {
@@ -437,4 +553,45 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   await expect(page.locator("pre", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
   expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
   expect(problems).toEqual([]);
+});
+
+test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
+  // Compte à rebours de « Annuler l'envoi » : le nombre décroît (masqué aux lecteurs d'écran, qui reçoivent une
+  // description fixe) ; à l'échéance le bouton disparaît et une zone role="status" déjà présente l'annonce.
+  // L'horloge de la page est simulée (page.clock) : l'échéance côté page ne dépend que de data-hide-after-ms.
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-bis@example.org', 'reply-bis.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support-bis', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Samia') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'samia@example.net', id FROM c)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Compte à rebours', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Compte à rebours'");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.clock.install();
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam.");
+  await tab.getByRole("button", { name: "Envoyer la réponse" }).click();
+  const form = tab.locator("form[data-hide-after-ms]");
+  await expect(form).toBeVisible();
+  const countdown = form.locator("[data-countdown]");
+  await expect(countdown).toHaveAttribute("aria-hidden", "true");
+  const first = Number(await countdown.textContent());
+  expect(first).toBeGreaterThanOrEqual(8);
+  expect(first).toBeLessThanOrEqual(10);
+  const button = form.getByRole("button");
+  await expect(button).toHaveAccessibleName("Annuler l'envoi");
+  await expect(button).toHaveAccessibleDescription("possible pendant 10 secondes après l'envoi");
+  const status = tab.locator("#cancel-expired[role=status]");
+  await expect(status).toHaveCount(1);
+  await expect(status).toHaveText("");
+  await tab.clock.runFor(3000);
+  const later = Number(await countdown.textContent());
+  expect(later).toBeLessThan(first);
+  expect(later).toBeLessThanOrEqual(first - 2);
+  await expect(form).toBeVisible();
+  await tab.clock.runFor(8000);
+  await expect(form).toHaveCount(0);
+  await expect(status).toHaveText("Délai d'annulation écoulé : la réponse est partie en file d'envoi");
+  await context.close();
 });

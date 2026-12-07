@@ -1,0 +1,12 @@
+<p class="shortcuts-open"><button type="button" id="shortcuts-open">{{ tr.msg("shortcuts-open") }}</button></p>
+<dialog id="shortcuts-help" aria-labelledby="shortcuts-help-title">
+<h2 id="shortcuts-help-title">{{ tr.msg("shortcuts-open") }}</h2>
+<dl>
+{%- for (key, label) in shortcuts %}
+<dt><kbd>{{ key }}</kbd></dt>
+<dd>{{ tr.msg(label) }}</dd>
+{%- endfor %}
+</dl>
+<p><label for="shortcuts-enabled"><input type="checkbox" id="shortcuts-enabled" checked> {{ tr.msg("shortcuts-enable") }}</label></p>
+<form method="dialog"><button>{{ tr.msg("shortcuts-close") }}</button></form>
+</dialog>

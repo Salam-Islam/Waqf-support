@@ -102,6 +102,35 @@ pub async fn list(
     Ok(InboxPage { rows, next })
 }
 
+/// Nombre de conversations de chaque vue comptée. Pas de compteur pour *Résolues* ni *Spam* : elles grossissent sans borne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct ViewCounts {
+    pub unassigned: i64,
+    pub mine: i64,
+    pub pending: i64,
+    pub open: i64,
+    pub sensitive: i64,
+}
+
+/// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement. Mêmes
+/// conditions que `list` (un test les compare) ; hors de `ReadScope::All`, une conversation sensible n'est jamais comptée.
+pub async fn counts(conn: &mut PgConnection, scope: ReadScope, me: AgentId) -> Result<ViewCounts, RepoError> {
+    let counts = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
+                count(*) FILTER (WHERE c.assignee_id = $2::uuid) AS mine,
+                count(*) FILTER (WHERE c.status = 'pending') AS pending,
+                count(*) FILTER (WHERE c.status = 'open') AS open,
+                count(*) FILTER (WHERE c.sensitive) AS sensitive
+         FROM conversations c
+         WHERE c.status IN ('open', 'pending', 'snoozed') AND ($1 OR NOT c.sensitive)",
+    )
+    .bind(scope == ReadScope::All)
+    .bind(me.to_string())
+    .fetch_one(conn)
+    .await?;
+    Ok(counts)
+}
+
 /// Une conversation et ses derniers messages (P1-T8b), textes tels qu'en base.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ConversationHead {

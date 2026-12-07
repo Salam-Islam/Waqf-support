@@ -13,8 +13,8 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion.
-pub(crate) const SCRIPTS: [Asset; 4] = [
+/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion.
+pub(crate) const SCRIPTS: [Asset; 5] = [
     Asset {
         name: "htmx-4.0.2.min.js",
         integrity: "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy",
@@ -22,8 +22,13 @@ pub(crate) const SCRIPTS: [Asset; 4] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-BHMZKMRBdIQ/IgLUPjo0jK34adv4ASu8WKMYu8BuV2FiDG1W++Ws0EMYbPps8kP+",
+        integrity: "sha384-YhCBln1jrxz/B42Zbk22I5qvyjGivmJsvKJiLU2rwAMhWIjAjPfrzeN7krGUL7bL",
         body: include_bytes!("../static/waqf-htmx.js"),
+    },
+    Asset {
+        name: "waqf-keys.js",
+        integrity: "sha384-PMVGj1qaQ3jl4cG2gx70IUQpX8+3Djvq7KVV/zuInX223yVAnJgLvRpeb+JiJIG7",
+        body: include_bytes!("../static/waqf-keys.js"),
     },
     Asset {
         name: "waqf-passkey.js",
@@ -41,7 +46,7 @@ pub(crate) const SCRIPTS: [Asset; 4] = [
 /// polices du système, aucune ressource externe. Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-S5HwuB158prQQauNuvHv5mF0X/AQmokQMs8gHiSrC6bMRPj+agivEBsAObwWwysS",
+    integrity: "sha384-3dT0PZsNEeY5LLBushDNfPBQAb+f+0dAz4FQme5HZ4JlFsQRa6y0WIQqDNVaYfAu",
     body: include_bytes!("../static/waqf.css"),
 };
 

@@ -239,7 +239,7 @@ async fn ac_p0_t7_ltr_for_fr_en_and_default() -> R<()> {
 #[tokio::test]
 async fn ac_p0_t7_htmx_served_with_sri() -> R<()> {
     let (_, _, html) = get("/", None).await?;
-    for path in ["/static/htmx-4.0.2.min.js", "/static/waqf-htmx.js", "/static/waqf-login.js"] {
+    for path in ["/static/htmx-4.0.2.min.js", "/static/waqf-htmx.js", "/static/waqf-keys.js", "/static/waqf-login.js"] {
         let (status, headers, body) = get(path, None).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");

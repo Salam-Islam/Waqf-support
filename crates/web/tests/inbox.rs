@@ -69,8 +69,8 @@ async fn conversation(
     let number: i64 = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia' || gen_random_uuid() || '@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, assignee_id, sensitive)
-         SELECT id, 'email', $1, $2::conv_status, now(), CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END, $3::uuid, $4
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since, snoozed_until, status_by_kind, assignee_id, sensitive)
+         SELECT id, 'email', $1, $2::conv_status, now(), CASE WHEN $2 = 'snoozed' THEN now() + interval '1 day' END, CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END, $3::uuid, $4
          FROM c RETURNING number",
     )
     .bind(subject)
@@ -194,5 +194,117 @@ async fn ac_p1_t8a_bidi_controls_neutralized(pool: PgPool) -> R<()> {
     assert!(!body.contains(controls), "aucun contrôle bidirectionnel affiché");
     assert!(body.contains("<bdi>bidi-xxxxxxxxx</bdi>"), "{body}");
     assert!(body.contains("<bdi>Nadiagpj.exe</bdi> &lt;<bdi dir=\"ltr\">nadia"), "nom puis adresse, chacun isolé");
+    Ok(())
+}
+
+/// Le compteur affiché dans le lien de la vue `view` ; `None` si le lien n'a pas de compteur, `Err` s'il est absent.
+fn shown_count(body: &str, view: &str) -> Result<Option<String>, String> {
+    let start = body.find(&format!("href=\"/inbox?view={view}\"")).ok_or_else(|| format!("lien de {view} absent"))?;
+    let link = body.get(start..).and_then(|rest| rest.split("</a>").next()).ok_or("lien tronqué")?;
+    Ok(link.split("<span class=\"count\">").nth(1).and_then(|rest| rest.split("</span>").next()).map(str::to_owned))
+}
+
+fn listed(body: &str) -> usize {
+    body.matches("<li class=\"conversation\"").count()
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_view_counts_match_lists(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
+    for (subject, status, who, sensitive) in [
+        ("libre-1", "open", None, false),
+        ("libre-2", "open", None, false),
+        ("libre-sensible", "open", None, true),
+        ("mien-ouvert", "open", Some(me), false),
+        ("mien-attente", "pending", Some(me), false),
+        ("mien-reporte", "snoozed", Some(me), false),
+        ("mien-resolu", "resolved", Some(me), false),
+        ("autre-ouvert", "open", Some(other), false),
+        ("autre-sensible", "pending", Some(other), true),
+        ("attente-libre", "pending", None, false),
+        ("reporte-libre", "snoozed", None, false),
+        ("resolu-1", "resolved", None, false),
+        ("resolu-2", "resolved", None, false),
+        ("spam-1", "spam", None, false),
+    ] {
+        conversation(&pool, subject, status, who, sensitive).await?;
+    }
+    let (_, home) = get(&app, "/inbox?view=open", &cookie).await?;
+    let mut total = 0;
+    for view in ["unassigned", "mine", "pending", "open", "sensitive"] {
+        let (status, list) = get(&app, &format!("/inbox?view={view}"), &cookie).await?;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        let shown = shown_count(&home, view)?.ok_or_else(|| format!("compteur absent pour {view}"))?;
+        assert_eq!(shown, listed(&list).to_string(), "compteur de la vue {view}");
+        total += listed(&list);
+    }
+    assert!(total >= 10, "le jeu de données couvre bien plusieurs vues : {total}");
+    for view in ["resolved", "spam"] {
+        assert_eq!(shown_count(&home, view)?, None, "pas de compteur pour {view} (croissance sans borne)");
+    }
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_counts_hide_sensitive_from_viewer(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    for (subject, status, who, sensitive) in [
+        ("libre", "open", None, false),
+        ("libre-sensible-1", "open", None, true),
+        ("libre-sensible-2", "open", None, true),
+        ("mien-sensible", "open", Some(me), true),
+        ("attente-sensible", "pending", None, true),
+    ] {
+        conversation(&pool, subject, status, who, sensitive).await?;
+    }
+    let (_, page) = get(&app, "/inbox?view=open", &viewer).await?;
+    assert!(!page.contains("view=sensitive"), "pas de vue Sensibles pour un viewer");
+    for (view, expected) in [("unassigned", "1"), ("mine", "0"), ("pending", "0"), ("open", "1")] {
+        assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "viewer, vue {view}");
+    }
+    let (_, page) = get(&app, "/inbox?view=open", &agent).await?;
+    for (view, expected) in [("unassigned", "3"), ("mine", "1"), ("pending", "1"), ("open", "4"), ("sensitive", "4")] {
+        assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "agent, vue {view}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t8d_count_capped() {
+    for (count, label) in [(0, "0"), (12, "12"), (999, "999"), (1000, "999+"), (250_000, "999+"), (-1, "0")] {
+        assert_eq!(domain::inbox::count_label(count), label, "{count}");
+    }
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let number = conversation(&pool, "ouverte", "open", None, false).await?;
+    let resolved = conversation(&pool, "close", "resolved", None, false).await?;
+    let dialog = "<dialog id=\"shortcuts-help\"";
+    for path in ["/inbox?view=open".to_owned(), format!("/c/WS-{number}")] {
+        let (_, body) = get(&app, &path, &agent).await?;
+        assert!(body.contains(dialog), "{path} : dialogue d'aide");
+        assert!(body.contains("id=\"shortcuts-enabled\""), "{path} : case à cocher");
+        assert!(body.contains("id=\"shortcuts-open\""), "{path} : bouton visible (WCAG 2.1.4)");
+        assert!(body.contains("<form method=\"dialog\">"), "{path} : fermeture du dialogue");
+    }
+    let (_, login) = get(&app, "/login", "").await?;
+    assert!(!login.contains("shortcuts-"), "pas d'aide sur /login");
+    // `data-shortcut="e"` : seulement sur « Résoudre », donc seulement quand il est proposé.
+    let (_, open) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    assert_eq!(open.matches("data-shortcut=\"e\"").count(), 1);
+    let button = open.split("data-shortcut=\"e\">").nth(1).and_then(|rest| rest.split("</button>").next());
+    assert_eq!(button, Some("Résoudre"));
+    let (_, closed) = get(&app, &format!("/c/WS-{resolved}"), &agent).await?;
+    assert!(!closed.contains("data-shortcut"), "rien à résoudre sur une conversation résolue");
+    let (_, read_only) = get(&app, &format!("/c/WS-{number}"), &viewer).await?;
+    assert!(!read_only.contains("data-shortcut"), "un viewer ne résout rien");
     Ok(())
 }

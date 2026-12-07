@@ -57,7 +57,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-AUTH-1 à F-AUTH-6 | P0-T8a, P0-T8b, P0-T8c (premier admin) |
 | F-MAIL-IN-1 à F-MAIL-IN-9 | P1-T1a à P1-T7 |
 | F-MAIL-OUT-1 à F-MAIL-OUT-6 | P1-T9a, P1-T9b, P1-T9c, P1-T10 |
-| F-INBOX-1 à F-INBOX-5 | P1-T8a, P1-T8b, P1-T8c |
+| F-INBOX-1 à F-INBOX-5 | P1-T8a, P1-T8b, P1-T8c, P1-T8d (raccourcis `j/k/r/a/e/?` de F-INBOX-4 ; filtres de F-INBOX-2 reportés, voir le PLAN) |
 | F-CONV-1, F-CONV-2, F-CONV-3 | P0-T3, P1-T8b, P1-T11 |
 | F-CONV-4 | P2-T4 |
 | F-CONV-5 | **Après la bascule** (non planifié) |
@@ -211,5 +211,8 @@ Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche
 | Dates (`<time dir="ltr" datetime>`) et adresses (`<bdi dir="ltr">`) lues de gauche à droite ; chaque marque et chaque avertissement dans son propre badge | P1-T8d | `ac_p1_t8d_dates_and_addresses_ltr`, `ac_p1_t8d_marks_are_separate_badges` |
 | Inbox : aperçu du dernier message (reçu, ou réponse publique en file ou envoyée ; jamais une note, ni une réponse annulée ou en échec, qui laisse la réponse attendue), badge de priorité hors « normale », « réponse attendue » (ouverte, dernier message du contact) ; aucun aperçu pour une conversation sensible (la liste ne contourne pas l'audit) | P1-T8d | `ac_p1_t8d_inbox_shows_preview_priority_awaiting`, `ac_p1_t8d_no_preview_for_sensitive` |
 | Ligne d'inbox cliquable en entier (lien étiré), cartes sans défilement horizontal à 390 px (FR et AR), feuille de style appliquée sous la CSP sans violation (Chromium) | P1-T8d | `ac_p1_t8d_row_fully_clickable`, `ac_p1_t8d_cards_below_600px`, `ac_p1_t8d_stylesheet_applies_under_csp` |
+| Compteurs des vues de l'inbox (non assignées, mes conversations, en attente, ouvertes, sensibles ; une seule requête, jamais pour Résolues ni Spam), égaux au nombre de lignes de chaque liste, affichés « 999+ » au-delà de 999 ; un `viewer` ne voit ni la vue Sensibles ni aucune conversation sensible dans les compteurs | P1-T8d | `ac_p1_t8d_view_counts_match_lists`, `ac_p1_t8d_counts_hide_sensitive_from_viewer`, `ac_p1_t8d_count_capped` |
+| Raccourcis clavier (F-INBOX-4 : `j/k` sur l'inbox, `r/a/e` sur une conversation, `?` aide) : aide en dialogue natif avec case « Activer les raccourcis clavier » et bouton visible (WCAG 2.1.4), choix gardé dans `localStorage` ; aucun raccourci dans un champ de saisie, avec Ctrl, Alt ou Méta, ni raccourcis désactivés ; script servi avec SRI | P1-T8d | `ac_p1_t8d_shortcut_help_present`, `ac_p1_t8d_shortcuts_move_and_act`, `ac_p1_t8d_shortcuts_do_not_fire_in_inputs`, `ac_p1_t8d_shortcuts_can_be_turned_off` |
+| Compte à rebours de « Annuler l'envoi » masqué aux lecteurs d'écran (description fixe), expiration annoncée dans une zone `role="status"` présente dès le chargement | P1-T8d | `ac_p1_t8d_cancel_countdown_announced` |
 | Jeu de démonstration inventé (`just demo-seed`) : refusé sans le réglage explicite `waqf.demo_seed=on`, sans rien écrire | P1-T8b | `ac_p1_t8_demo_seed_refuses_without_explicit_flag` |
 | Jeu de démonstration inventé (`just demo-seed`) : refusé hors de la base de dev `waqf`, sans rien écrire | P1-T8b | `ac_p1_t8_demo_seed_refuses_other_database` |

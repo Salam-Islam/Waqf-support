@@ -96,8 +96,10 @@ struct InboxPage<'a> {
     csrf_token: String,
     view: &'static str,
     title: String,
-    /// Nom dans l'URL et clé de traduction de chaque vue visible.
-    views: Vec<(&'static str, String)>,
+    /// Nom dans l'URL, clé de traduction et compteur affiché (aucun pour *Résolues* et *Spam*) de chaque vue visible.
+    views: Vec<(&'static str, String, Option<String>)>,
+    /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
+    shortcuts: Vec<(&'static str, &'static str)>,
     rows: Vec<Row>,
     next: Option<String>,
 }
@@ -125,9 +127,13 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     let (Some(view), Some(after)) = (view.filter(visible), after.map_or(Some(None), |a| a.map(Some))) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let listed = async { inbox::list(&mut *state.pool.acquire().await?, view, scope, principal.agent(), after).await };
-    let page = match listed.await {
-        Ok(page) => page,
+    let listed = async {
+        let mut conn = state.pool.acquire().await?;
+        let page = inbox::list(&mut conn, view, scope, principal.agent(), after).await?;
+        Ok::<_, store::conversation::RepoError>((page, inbox::counts(&mut conn, scope, principal.agent()).await?))
+    };
+    let (page, counts) = match listed.await {
+        Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "inbox illisible");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -139,8 +145,21 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let key = |v: InboxView| (v.as_str(), format!("view-{}", v.as_str()));
-    let views = InboxView::ALL.into_iter().filter(visible).map(key).collect();
+    let count = |v: InboxView| match v {
+        InboxView::Unassigned => Some(counts.unassigned),
+        InboxView::Mine => Some(counts.mine),
+        InboxView::Pending => Some(counts.pending),
+        InboxView::Open => Some(counts.open),
+        InboxView::Sensitive => Some(counts.sensitive),
+        InboxView::Resolved | InboxView::Spam => None,
+    };
+    let views = InboxView::ALL
+        .into_iter()
+        .filter(visible)
+        .map(|v| (key(v).0, key(v).1, count(v).map(domain::inbox::count_label)))
+        .collect();
+    let shortcuts = vec![("j", "shortcut-next"), ("k", "shortcut-previous"), ("?", "shortcut-help")];
     with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&InboxPage { tr, csrf_token, view: view.as_str(), title: key(view).1, views, rows, next })
+        render(&InboxPage { tr, csrf_token, view: view.as_str(), title: key(view).1, views, shortcuts, rows, next })
     })
 }
