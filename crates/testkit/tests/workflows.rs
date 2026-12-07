@@ -82,6 +82,22 @@ fn ac_p0_t1_publish_age_three_days() -> TestResult {
     Ok(())
 }
 
+/// Un SHA peut n'exister que dans un fork de l'action : la CI vérifie donc que chaque SHA épinglé est le commit de la
+/// version écrite en commentaire, dans le dépôt officiel (`just actions-origin`), avant tout autre contrôle.
+#[test]
+fn ac_p0_t9a_actions_origin_checked() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let check = job(&ci, "check").ok_or("job check absent de ci.yml")?;
+    let origin = check.find("      - run: just actions-origin\n").ok_or("la CI ne lance pas just actions-origin")?;
+    let first = check.find("      - run: just fmt-check\n").ok_or("étape fmt-check absente")?;
+    assert!(origin < first, "l'origine des actions se vérifie avant les autres contrôles");
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    assert!(justfile.contains("\nactions-origin:\n"), "recette actions-origin absente du justfile");
+    assert!(justfile.contains("git ls-remote \"https://github.com/$repo\""), "la recette doit lire le dépôt officiel");
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9a_publish_only_on_main_by_digest() -> TestResult {
     let ci = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"))?;

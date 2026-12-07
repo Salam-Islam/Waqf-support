@@ -160,6 +160,7 @@ Découpage (architecte, 2 déc. 2026), en deux PR :
   passe Trivy (bloquant sur CRITICAL et HIGH corrigeables), signe avec cosign sans clé par digest, attache le SBOM CycloneDX et la provenance de build.
   Décision du propriétaire (2 déc. 2026) : GHCR privé et cosign, nom du dépôt accepté dans le journal public Sigstore.
   Tests : `ac_p0_t9a_actions_pinned_by_sha`, `ac_p0_t9a_publish_only_on_main_by_digest`.
+  Ajout du 8 déc. 2026 (veille de décembre, choix du propriétaire : garder les SHA plutôt que le fichier `actions.lock` de GitHub, dont l'outil remplace les SHA par des étiquettes) : la CI lance `just actions-origin`, qui vérifie par `git ls-remote` que chaque SHA épinglé est le commit de la version en commentaire dans le dépôt officiel de l'action (un SHA de fork est refusé). Test : `ac_p0_t9a_actions_origin_checked`.
 
 **[x] P0-T9b — Staging et déploiement** (PR #35, PR #36, PR #37)
 `deploy/staging/compose.yaml` (caddy, app, postgres), Caddyfile, script `deploy.sh` (vérification de signature, migrate, up, tests de fumée, retour arrière).

@@ -38,6 +38,28 @@ test-crate name:
 deny:
     cargo deny --locked check
 
+# Origine des actions de la CI : chaque SHA épinglé doit être le commit de la version écrite en commentaire, dans le dépôt
+# officiel de l'action. Un SHA qui n'existe que dans un fork est donc refusé. Lecture par git, sans jeton.
+actions-origin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    files=(.github/workflows/*.yml .github/workflows/*.yaml)
+    pins=$(sed -n -E 's|^ *(- )?uses: ([A-Za-z0-9._/-]+)@([0-9a-f]{40}) # (v[0-9]+(\.[0-9]+)*)$|\2 \3 \4|p' "${files[@]}")
+    total=$(cat "${files[@]}" | grep -cE '^ *(- )?uses:')
+    if [ -z "$pins" ] || [ "$(wc -l <<<"$pins")" != "$total" ]; then echo "actions-origin : une ligne uses: n'a pas la forme attendue (action@SHA # vX.Y.Z)" >&2; exit 1; fi
+    status=0
+    while read -r action sha tag; do
+        repo=$(cut -d/ -f1,2 <<<"$action")
+        if git ls-remote "https://github.com/$repo" "refs/tags/$tag" "refs/tags/$tag^{}" | cut -f1 | grep -qx "$sha"; then
+            echo "origine vérifiée : $action $tag"
+        else
+            echo "ORIGINE NON VÉRIFIÉE : $action@$sha n'est pas le commit de $tag dans github.com/$repo" >&2
+            status=1
+        fi
+    done < <(sort -u <<<"$pins")
+    exit "$status"
+
 # Ignorée tant qu'aucune requête n'est vérifiée à la compilation (macros `query!`, attendues en P0-T5c).
 sqlx-check:
     if grep -rqE 'query(_[a-z_]+)?!\(' crates; then cargo sqlx prepare --workspace --check; else echo "sqlx-check ignoré : aucune macro query! pour l'instant"; fi
