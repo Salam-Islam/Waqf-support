@@ -293,6 +293,23 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   const open = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   expect(open.violations.map((v) => `aide ouverte : ${v.id} (${v.nodes.length})`)).toEqual([]);
   await context.close();
+  // Palette de commandes ouverte (Ctrl K), puis filtrée : français et arabe, thème clair et sombre.
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.keyboard.press("Control+k");
+      await expect(tab.locator("#palette")).toBeVisible();
+      for (const typed of ["", "p"]) {
+        if (typed) await tab.locator("#palette-input").fill(typed);
+        const palette = await new AxeBuilder({ page: tab })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+          .analyze();
+        expect(palette.violations.map((v) => `palette ${language} ${colorScheme} « ${typed} » : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      }
+      await context.close();
+    }
+  }
 });
 
 test("ac_p1_t8d_four_zones_side_by_side", async ({ browser }, info) => {
@@ -513,6 +530,188 @@ test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("ac_p1_t8d_thread_opens_at_latest_message", async ({ browser }, info) => {
+  // À l'ouverture d'une conversation longue, le fil défile jusqu'au dernier message (sans animation) et la ligne
+  // courante de la liste est dans la zone visible, même si elle est loin dans la liste.
+  const number = urgentConversation("Fil long : dernier message");
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+       SELECT v.id, 'inbound', v.contact_id, 'Message ' || g || E' du fil.\nLigne deux.\nLigne trois.\nLigne quatre.'
+       FROM conversations v, generate_series(1, 30) g WHERE v.number = ${number}`);
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+       SELECT v.id, 'inbound', v.contact_id, 'DERNIER-MESSAGE-DU-FIL' FROM conversations v WHERE v.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1440 });
+  await tab.setViewportSize({ width: 1440, height: 700 });
+  await tab.goto(`/c/WS-${number}?view=open`);
+  const last = tab.locator(".thread .message").last();
+  await expect(last).toContainText("DERNIER-MESSAGE-DU-FIL");
+  const inside = (selector: string, container: string) =>
+    tab.evaluate(
+      ([item, box]) => {
+        const a = (document.querySelector(item) as HTMLElement).getBoundingClientRect();
+        const b = (document.querySelector(box) as HTMLElement).getBoundingClientRect();
+        return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+      },
+      [selector, container],
+    );
+  expect(await inside(".thread .message:last-child", ".thread")).toBe(true);
+  expect(await tab.evaluate(() => document.querySelectorAll(".thread .message").length)).toBeGreaterThan(30);
+  expect(await tab.evaluate(() => (document.querySelector(".thread") as HTMLElement).scrollTop)).toBeGreaterThan(0);
+  const list = await tab.evaluate(() => {
+    const row = document.querySelector('.conversation[aria-current="true"]') as HTMLElement;
+    const zone = document.querySelector(".zone-list") as HTMLElement;
+    const a = row.getBoundingClientRect();
+    const b = zone.getBoundingClientRect();
+    return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+  });
+  expect(list).toBe(true);
+  await context.close();
+});
+
+/** Libellés des options visibles de la palette, dans l'ordre. */
+const visibleOptions = () =>
+  page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
+
+test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
+  // Ctrl K depuis le champ de réponse ouvre la palette (sans y écrire), la saisie filtre sans tenir compte des accents,
+  // Entrée exécute l'option active : « reso » trouve « Résoudre » et la conversation est résolue en base.
+  const number = urgentConversation("Palette : à résoudre");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/c/WS-${number}`);
+  const dialog = page.locator("#palette");
+  const input = page.locator("#palette-input");
+  await expect(dialog).toBeHidden();
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(dialog).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(page.locator("#reply-body")).toHaveValue("");
+  const all = await visibleOptions();
+  expect(all).toContain("Résoudre");
+  expect(all).toContain("Ma boîte");
+  expect(all.length).toBeGreaterThanOrEqual(10);
+  const selected = page.locator('#palette [role="option"][aria-selected="true"]');
+  await expect(selected).toHaveCount(1);
+  await expect(selected.locator(".palette-label")).toHaveText("Répondre");
+  await page.keyboard.type("reso");
+  expect(await visibleOptions()).toEqual(["Résoudre", "Résolues"]);
+  // Masquées pour de bon (et pas seulement marquées `hidden`) : la feuille de style ne les réaffiche pas.
+  await expect(page.locator("#palette-action-reply")).not.toBeVisible();
+  await expect(page.locator("#palette-action-resolve")).toBeVisible();
+  await expect(page.locator("#palette-status")).toHaveText("");
+  await input.fill("RÉSOU");
+  expect(await visibleOptions()).toEqual(["Résoudre"]);
+  await input.fill("zzz");
+  expect(await visibleOptions()).toEqual([]);
+  await expect(page.locator("#palette-status")).toHaveText("Aucun résultat");
+  await expect(page.locator('#palette [role="group"]:not([hidden])')).toHaveCount(0);
+  await input.fill("reso");
+  await expect(page.locator("#palette-status")).toHaveText("");
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await page.waitForURL(new RegExp(`/c/WS-${number}(\\?|$)`));
+  await expect(page.locator(".badge-status")).toHaveText("Résolue");
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
+  // Un clic exécute aussi : « Toutes ouvertes » mène à la vue.
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette-input").fill("toutes");
+  await page.locator('#palette [role="option"]:not([hidden])').click();
+  await page.waitForURL(/\/inbox\?view=open/);
+});
+
+test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
+  // Flèches (avec bouclage), aria-activedescendant à jour, Échap ferme et rend le focus au champ d'origine.
+  const number = urgentConversation("Palette : clavier");
+  await page.goto(`/c/WS-${number}`);
+  const input = page.locator("#palette-input");
+  const options = page.locator('#palette [role="option"]');
+  const count = await options.count();
+  const check = async (index: number) => {
+    const id = await options.nth(index).getAttribute("id");
+    await expect(options.nth(index)).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('#palette [aria-selected="true"]')).toHaveCount(1);
+    await expect(input).toHaveAttribute("aria-activedescendant", id ?? "-");
+  };
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await check(0);
+  await page.keyboard.press("ArrowDown");
+  await check(1);
+  await page.keyboard.press("ArrowDown");
+  await check(2);
+  await page.keyboard.press("ArrowUp");
+  await check(1);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await check(count - 1);
+  await page.keyboard.press("ArrowDown");
+  await check(0);
+  // Les options masquées par le filtre sont sautées.
+  await page.keyboard.type("prio");
+  expect(await visibleOptions()).toEqual(["Priorité"]);
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('#palette [aria-selected="true"] .palette-label')).toHaveText("Priorité");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#palette")).toBeHidden();
+  await expect(page.locator("#reply-body")).toBeFocused();
+  // Entrée sur « Priorité » met le focus sur le choix de la priorité.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("prio");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#palette")).toBeHidden();
+  await expect(page.locator("#triage-priority")).toBeFocused();
+  // Cmd K (Méta) ouvre aussi, depuis un élément quelconque ; le bouton visible de la zone des vues aussi.
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("Meta+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Rechercher/ }).click();
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
+test("ac_p1_t8d_palette_layout_and_empty_filter", async () => {
+  // Ctrl K : la lettre produite prime sur la position physique (Dvorak : la touche K physique porte une autre lettre) ;
+  // une lettre non latine (clavier arabe) retombe sur la position. Sans résultat, `aria-activedescendant` est retiré.
+  const number = urgentConversation("Palette : dispositions de clavier");
+  await page.goto(`/c/WS-${number}`);
+  const press = (key: string) =>
+    page.evaluate((k) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: "KeyK", ctrlKey: true, cancelable: true })), key);
+  await press("j");
+  await expect(page.locator("#palette")).toBeHidden();
+  await press("ك");
+  await expect(page.locator("#palette")).toBeVisible();
+  await expect(page.locator("#palette-input")).toHaveAttribute("aria-activedescendant", /.+/);
+  await page.keyboard.type("zzzzzz");
+  await expect(page.locator("#palette-input")).not.toHaveAttribute("aria-activedescendant", /.*/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#palette")).toBeHidden();
+});
+
+test("ac_p1_t8d_shortcuts_z_and_p", async () => {
+  // z reporte (puis réveille) la conversation, p va au choix de la priorité ; jamais dans un champ de saisie.
+  const number = urgentConversation("Raccourcis : reporter");
+  await page.goto(`/c/WS-${number}`);
+  const status = () => sql(`SELECT status FROM conversations WHERE number = ${number}`);
+  await page.locator("#reply-body").click();
+  await page.keyboard.type("zp");
+  await expect(page.locator("#reply-body")).toHaveValue("zp");
+  expect(status()).toBe("open");
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("p");
+  await expect(page.locator("#triage-priority")).toBeFocused();
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("z");
+  await expect(page.locator(".badge-status")).toHaveText("En pause");
+  expect(status()).toBe("snoozed");
+  await page.getByRole("heading", { level: 1 }).click();
+  await page.keyboard.press("z");
+  await expect(page.locator(".badge-status")).toHaveCount(0);
+  expect(status()).toBe("open");
 });
 
 test("ac_p1_t8d_select_does_not_submit_on_arrow", async () => {

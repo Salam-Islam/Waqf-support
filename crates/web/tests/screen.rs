@@ -167,7 +167,8 @@ async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
         "texte pour lecteur d'écran : {line}"
     );
     assert!(line.contains("<span class=\"avatar\" aria-hidden=\"true\">N</span>"), "initiale du contact : {line}");
-    assert!(line.contains(">12 min</time>") && line.contains("dir=\"ltr\""), "heure relative : {line}");
+    assert!(line.contains(">12 min</time>"), "heure relative : {line}");
+    assert!(!line.contains("<time dir="), "une durée n'est pas une date : pas de dir : {line}");
     assert!(line.contains("title=\"") && line.contains(" UTC\""), "date complète en infobulle : {line}");
     assert!(!open.contains("Réponse attendue</span></p>"), "plus de badge « Réponse attendue »");
 
@@ -246,7 +247,10 @@ async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre des vues : {positions:?}");
     assert!(html.contains("Boîte de réception"), "titre de la zone");
     assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante");
-    assert!(html.contains("<a href=\"/inbox?view=pending\" aria-current=\"page\">"), "vue courante : {html}");
+    assert!(
+        html.contains("<a id=\"view-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
+        "vue courante : {html}"
+    );
     assert!(html.contains("Ma boîte") && html.contains("En attente du contact") && html.contains("Toutes ouvertes"));
     assert!(html.contains("<span class=\"count\">1</span>"), "compteur : {html}");
     assert!(html.contains("Aïcha"), "nom de l'agent connecté en bas de la zone");
@@ -283,5 +287,24 @@ async fn ac_p1_t8d_row_links_keep_view(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(row(&html, "ouverte")?.contains(&format!("href=\"/c/WS-{o}?view=open\"")), "{html}");
     assert_eq!(row(&html, "ouverte")?.matches("<a ").count(), 1, "un seul lien par ligne (lien étiré)");
+    Ok(())
+}
+
+/// Heure relative en arabe (« 4 س ») : pas de `dir="ltr"` (le texte s'afficherait à l'envers) ; une date, elle, reste en `ltr`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_relative_time_has_no_ltr_in_arabic(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    for (subject, ago) in [("t-hours", 4 * 3600 + 5), ("t-old", 40 * 86_400)] {
+        let n = conversation(&pool, "Nadia", subject, "open", "normal", false).await?;
+        touched(&pool, n, ago).await?;
+    }
+    let req = Request::get("/inbox?view=open").header(header::COOKIE, &cookie).header(header::ACCEPT_LANGUAGE, "ar");
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let html = String::from_utf8_lossy(&to_bytes(res.into_body(), 1 << 22).await?).into_owned();
+    let hours = row(&html, "t-hours")?;
+    assert!(hours.contains(">4 س</time>") && !hours.contains("<time dir="), "{hours}");
+    let old = row(&html, "t-old")?;
+    assert!(old.contains("<time dir=\"ltr\" datetime=") && old.contains(">2026-10-21</time>"), "{old}");
     Ok(())
 }

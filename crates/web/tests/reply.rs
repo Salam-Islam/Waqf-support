@@ -548,3 +548,73 @@ async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
     assert!(!get(&app, &url, &agent).await?.1.contains("/cancel"));
     Ok(())
 }
+
+/// P1-T8d : la réponse envoyée depuis `/c/WS-n?view=pending` revient sur la même vue ; la valeur reçue n'est jamais recopiée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_reply_keeps_view(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    for (from, expected) in [
+        (format!("{ORIGIN}/c/WS-{n}?view=pending"), format!("/c/WS-{n}?view=pending")),
+        (format!("{ORIGIN}/c/WS-{n}?view=nimporte.quoi"), format!("/c/WS-{n}")),
+    ] {
+        let version = form_version(&app, n, &agent).await?;
+        let req = Request::post(format!("/c/WS-{n}/reply"))
+            .header(header::COOKIE, &agent.cookies)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+            .header("HX-CSRF", &agent.token)
+            .header("HX-Current-URL", &from)
+            .body(Body::from(form(&version, "Salam")))?;
+        let res = app.clone().oneshot(req).await?;
+        let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok());
+        assert_eq!((res.status(), redirect), (StatusCode::OK, Some(expected.as_str())), "{from}");
+    }
+    Ok(())
+}
+
+/// POST de `route` (renvoi ou annulation) depuis la page `from` ; renvoie le statut et l'en-tête `HX-Redirect`.
+async fn act_from(
+    app: &Router,
+    who: &Agent,
+    (n, route, message): (i64, &str, &str),
+    from: &str,
+) -> R<(StatusCode, Option<String>)> {
+    let req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Current-URL", from)
+        .body(Body::from(format!("message={message}")))?;
+    let res = app.clone().oneshot(req).await?;
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((res.status(), redirect))
+}
+
+/// P1-T8d : le renvoi revient sur la vue de la liste (`HX-Current-URL`), jamais sur une valeur recopiée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let (status, redirect) = act_from(&app, &agent, (n, "resend", &message), &from).await?;
+    assert_eq!((status, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=pending"))));
+    Ok(())
+}
+
+/// P1-T8d : l'annulation revient sur la vue de la liste ; une vue inconnue est ignorée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_cancel_keeps_view(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let (status, redirect) = act_from(&app, &agent, (n, "cancel", &message), &from).await?;
+    assert_eq!((status, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=pending"))));
+    Ok(())
+}

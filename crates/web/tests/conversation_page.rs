@@ -227,7 +227,7 @@ async fn ac_p1_t8b_message_bounded(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// AC-RBAC-1-1, côté page : un `viewer` ne voit ni formulaire ni bouton d'action (aucun n'existe avant P1-T9 et P1-T11).
+/// AC-RBAC-1-1, côté page : un `viewer` ne voit aucune action sur la page entière.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -236,11 +236,18 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     inbound(&pool, n, "Salam", false, &[], false).await?;
     let (status, body) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
-    // La zone des vues porte le bouton et le dialogue de l'aide des raccourcis (P1-T8d) : ce n'est pas une action sur la
-    // conversation. Tout le reste de la page (liste, conversation, détails) n'a ni formulaire, ni bouton, ni lien de réponse.
-    let (before, rest) = body.split_once("<p class=\"shortcuts-open\">").ok_or("aide des raccourcis absente")?;
-    let (_help, page) = rest.split_once("</dialog>").ok_or("fin de l'aide")?;
-    let page = format!("{before}{page}");
-    assert!(!page.contains("<form") && !page.contains("<button") && !page.contains("/reply"), "{body}");
+    // Toute la page est vérifiée, sans segment ignoré : aucune requête d'écriture ni lien de réponse nulle part. La zone
+    // des vues porte seulement les boutons de l'aide et de la palette (qui n'agissent pas sur la conversation).
+    assert!(!body.contains("hx-post") && !body.contains("/reply"), "{body}");
+    assert!(!body.contains("<textarea") && !body.contains("<select"), "{body}");
+    // La palette d'un `viewer` ne désigne aucune cible d'action.
+    let (_, rest) = body.split_once("<dialog id=\"palette\"").ok_or("palette absente")?;
+    let (palette, _) = rest.split_once("</dialog>").ok_or("fin de la palette")?;
+    for target in ["#assign-me", "#triage-assignee", "#triage-priority", "#reply-body", "#status-"] {
+        assert!(!palette.contains(target), "{target} : {palette}");
+    }
+    assert!(
+        !body.contains("id=\"assign-me\"") && !body.contains("id=\"reply-body\"") && !body.contains("id=\"status-")
+    );
     Ok(())
 }

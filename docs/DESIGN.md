@@ -1,0 +1,135 @@
+# DESIGN — règles de l'interface des agents
+
+Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de référence à toute tâche qui touche
+`crates/web/templates/` ou `crates/web/static/`. Il ne remplace pas `docs/SPEC.md` (ce que le produit fait) ni
+`docs/SECURITY.md` (ce qui est interdit). En cas de conflit, la sécurité gagne.
+
+## 1. But
+
+Un agent bénévole traite une demande en peu de gestes, sans chercher où regarder, sur un ordinateur portable.
+L'écran reprend l'organisation des outils de support connus (Intercom, Help Scout, Front) : un agent qui en a
+utilisé un s'y retrouve tout de suite (loi de Jakob). On reprend **l'organisation et les gestes**, jamais le
+graphisme, les icônes ni les textes d'un autre produit.
+
+Ordre des priorités : lisible, puis rapide, puis joli. La version mobile vient après ; l'écran doit seulement
+rester utilisable et ne jamais déborder sur un téléphone.
+
+## 2. L'écran : quatre zones, toujours les mêmes
+
+| Zone | Contenu | Largeur |
+|---|---|---|
+| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 14 rem |
+| Liste | Les demandes de la vue choisie | 21,25 rem |
+| Conversation | Nom du contact, deux actions, le fil en bulles, la réponse en bas | le reste |
+| Détails | Assignation, priorité, statut, contact, demandes récentes | 18 rem |
+
+- L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
+- Sous 60 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
+- La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
+- Chaque chose a une seule place. Une action ne figure pas à deux endroits de l'écran.
+
+## 3. Densité et typographie
+
+| Usage | Taille |
+|---|---|
+| Texte des messages et champ de réponse | 15 px (0,9375 rem) |
+| Vues, liste, panneau de détails | 14 px (0,875 rem) |
+| Heures, marques, libellés, légendes | 13 px (0,8125 rem), jamais moins de 12 px |
+| Titres de zone et nom du contact (en-tête de la conversation) | 16 px, gras |
+| Nom du contact dans les détails | 15 px, 600 |
+
+- Polices du système seulement (aucune police téléchargée : rapidité, vie privée, CSP).
+- Trois graisses au plus : normal, 600, 700. Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
+- Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
+  ligne n'apparaît que pour une exception (voir §5).
+- Les bulles ne dépassent pas 70 % de la largeur du fil (90 % sous 600 px, où le fil est étroit) : des lignes courtes se lisent mieux (Dyson et Haselgrove, 2001).
+- Espacements pris dans une seule échelle : 2, 4, 6, 8, 10, 12, 14, 16, 20, 24 px. Pas de valeur hors échelle, sauf le
+  trait de 1 px (filets, intervalle entre deux lignes de liste) et 32 px (avatar, espace avant le pied de la zone des vues).
+- Séparations par un **trait de 1 px** ou par un fond légèrement différent, jamais les deux, jamais d'ombre portée
+  décorative, jamais de cadre dans un cadre.
+- Cibles cliquables : 36 px de haut au moins pour les boutons, les listes de choix, les vues et les options de la palette ;
+  24 px au strict minimum pour un lien (WCAG 2.2, critère 2.5.8). « Me l'assigner » est un lien de 32 px.
+
+## 4. Couleurs
+
+Palette neutre, une seule couleur d'accent. Les valeurs vivent dans les variables de `waqf.css` (thème clair et
+thème sombre, choisis par le système de l'agent).
+
+| Rôle | Règle |
+|---|---|
+| Fond, surfaces, traits | Blanc et gris. La zone des vues a un fond légèrement gris. |
+| Accent (bleu) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
+| Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. Toutes les autres actions (« Reporter », « Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
+| Message du contact | Bulle grise, au début de la ligne. |
+| Réponse publique | Bulle bleutée, à la fin de la ligne. |
+| Note interne (P1-T10) | Fond **ambré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
+| Avertissement | Ambre, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
+| Erreur, danger | Rouge, avec une icône et un texte. |
+
+- La couleur n'est **jamais le seul signal** : il y a toujours un texte, et une icône pour les avertissements.
+- Contrastes : texte 4,5:1 au moins, bordures de champs et focus 3:1 au moins (WCAG 2.2 AA), vérifiés par axe
+  dans les tests de bout en bout, en clair et en sombre, en français et en arabe.
+- Pas de dégradé, pas de texte gris sur fond coloré, pas de couleur vive sur une grande surface.
+
+## 5. Ne montrer que l'exception
+
+L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980), à condition que le reste soit calme.
+
+- Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent : priorité haute ou urgente,
+  expéditeur non vérifié, courrier indésirable, statut autre que « ouverte », « Sensible, aperçu masqué ».
+- Le nom est en gras quand une réponse est attendue de notre part (avec un texte caché pour les lecteurs d'écran).
+- Les heures sont relatives (« 3 min », « 4 h ») ; l'heure exacte en UTC est dans l'infobulle.
+- Les avertissements d'un message sont regroupés dans **un seul encadré**, au-dessus du message concerné.
+- Pas plus de quatre groupes d'information par zone (Cowan, 2001). Ce qui sert rarement va dans la palette (§6).
+
+## 6. Clavier
+
+- Les gestes courants ont une touche, comme dans Intercom : `j` / `k` (demande suivante, précédente), `r`
+  (répondre), `a` (assigner), `e` (résoudre), `z` (reporter ou réveiller), `p` (priorité), `?` (aide). Pas de touche
+  directe pour le spam (trop facile à déclencher par erreur). Les raccourcis se désactivent (WCAG 2.1.4) et ne se
+  déclenchent jamais dans un champ de saisie.
+- **Ctrl K** (ou Cmd K) ouvre la palette de commandes, même depuis le champ de réponse et même si les raccourcis sont
+  désactivés (un raccourci avec modificateur n'est pas concerné par WCAG 2.1.4) : on tape quelques lettres (sans
+  tenir compte de la casse ni des accents) pour trouver une action peu fréquente (priorité, spam, autres actions) ou une vue. Chaque
+  ligne rappelle sa touche directe. **La palette ne crée aucune action** : chaque commande clique ou focalise un
+  élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Les macros
+  et les étiquettes y entreront avec P1-T12 et P1-T11b2.
+- « Reporter » et « Résoudre » sont dans l'en-tête de la conversation : ce ne sont pas des actions rares. La palette
+  ne fait que les rappeler, avec leur touche directe.
+- Une liste de choix (« Assignée à », « Priorité ») n'envoie **rien** au changement de sa valeur : au clavier, chaque
+  flèche la change (WCAG 3.2.2). Le bouton neutre « Enregistrer » envoie ; avec JavaScript il n'apparaît que si la valeur
+  diffère de celle d'origine, juste après la liste dans l'ordre du focus.
+- Tout se fait aussi à la souris. Le clavier est un accélérateur, pas une obligation (Nielsen : reconnaître
+  plutôt que se souvenir).
+- L'ordre du focus suit l'ordre de lecture ; le focus est toujours visible (contour de 3 px).
+
+## 7. Règles de construction (liées à la sécurité)
+
+- Une seule feuille de style écrite à la main, `waqf.css`, servie par l'application avec une empreinte SRI.
+  **Aucun framework, aucune ressource externe, aucun style ni script dans la page** (CSP `style-src 'self'`,
+  `script-src 'self'`, Trusted Types). Pas d'attribut `style` ni `on…`. Jamais `innerHTML`.
+- Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.
+  Un texte de contact est toujours dans un `<bdi>` ; une date ou une adresse est en `dir="ltr"`.
+- Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
+- Aperçu d'une conversation sensible : **jamais** affiché (décidé en SQL). Titre d'onglet d'une conversation
+  sensible : son numéro seul.
+- HTML sémantique d'abord (`nav`, `main`, `section`, `h1` à `h3`, `dialog`), ARIA seulement en complément.
+
+## 8. À ne pas faire
+
+Cartes dans des cartes · badges sur chaque ligne · deux boutons pleins côte à côte · icônes sans texte ·
+pastilles de couleur sans libellé · texte centré dans une liste · fenêtre modale pour une action courante ·
+message de succès qui reste à l'écran · police ou image venue d'un autre site · effet qui bouge pour faire joli.
+
+## 9. Sources
+
+- Hick (1952) : plus il y a de choix visibles, plus la décision est lente. D'où les vues groupées et la palette.
+- Fitts (1954) : une cible grande et proche est plus rapide à atteindre. D'où « Envoyer » sous le texte.
+- Treisman et Gelade (1980) : un élément qui diffère par un seul trait saute aux yeux. D'où « ne montrer que l'exception ».
+- Cowan (2001) : la mémoire de travail tient environ quatre éléments. D'où quatre zones et peu de groupes.
+- Dyson et Haselgrove (2001) : les lignes de longueur moyenne se lisent le mieux. D'où la largeur des bulles.
+- Tuch et al. (2012) : une interface visuellement simple et familière est jugée plus fiable dès le premier regard.
+- Nielsen, heuristiques d'utilisabilité : reconnaître plutôt que se souvenir, cohérence, sobriété.
+- Documentation publique d'Intercom (« The help desk explained », « How to use Command K ») et de Help Scout,
+  lue pour l'organisation de l'écran et les gestes.
+- WCAG 2.2, niveau AA.

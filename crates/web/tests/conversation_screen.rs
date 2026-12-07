@@ -120,6 +120,17 @@ async fn msg(pool: &PgPool, number: i64, kind: &str, body: &str, age_secs: i64, 
     Ok(())
 }
 
+/// La page sans la palette de commandes (qui cite des libellés d'action sans qu'ils soient affichés).
+fn without_palette(html: &str) -> String {
+    match html
+        .split_once("<dialog id=\"palette\"")
+        .and_then(|(before, rest)| Some((before, rest.split_once("</dialog>")?.1)))
+    {
+        Some((before, after)) => format!("{before}{after}"),
+        None => html.to_owned(),
+    }
+}
+
 /// Les lignes `<li class="conversation"…>` de la page, dans l'ordre.
 fn rows(html: &str) -> Vec<&str> {
     html.split("<li class=\"conversation\"").skip(1).filter_map(|f| f.split("</li>").next()).collect()
@@ -140,13 +151,19 @@ async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
     let lines = rows(&html);
     assert_eq!(lines.len(), 1, "la vue « en attente » n'a qu'une demande : {html}");
     assert!(html.contains("<li class=\"conversation\" aria-current=\"true\">"), "{html}");
-    assert!(html.contains("<a href=\"/inbox?view=pending\" aria-current=\"page\">"), "vue courante : {html}");
+    assert!(
+        html.contains("<a id=\"view-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
+        "vue courante : {html}"
+    );
     assert_eq!(html.matches("aria-current=\"true\"").count(), 1);
     // Vue absente ou invalide : « Toutes ouvertes » ; la ligne de la conversation ouverte y est marquée.
     for uri in [format!("/c/WS-{open}"), format!("/c/WS-{open}?view=zzz"), format!("/c/WS-{open}?view=")] {
         let (status, html) = get(&app, &uri, &agent).await?;
         assert_eq!(status, StatusCode::OK, "{uri}");
-        assert!(html.contains("<a href=\"/inbox?view=open\" aria-current=\"page\">"), "{uri} : {html}");
+        assert!(
+            html.contains("<a id=\"view-open\" href=\"/inbox?view=open\" aria-current=\"page\">"),
+            "{uri} : {html}"
+        );
         let marked: Vec<_> = html
             .split("<li class=\"conversation\"")
             .skip(1)
@@ -283,7 +300,8 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
     // Actions : « Reporter » (neutre) et « Résoudre » (sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
     assert!(html.contains(">Reporter</button>") && html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
-    let (head, side) = html.split_once("<aside ").ok_or("aside")?;
+    let page = without_palette(&html);
+    let (head, side) = page.split_once("<aside ").ok_or("aside")?;
     assert!(head.contains("Reporter") && head.contains("Résoudre") && !head.contains("Classer en spam"), "en-tête");
     assert!(side.contains("Autres actions") && side.contains("Classer en spam"), "{side}");
     assert!(head.matches("/status\"").count() == 2, "au plus deux actions de statut en en-tête");
@@ -319,8 +337,9 @@ async fn ac_p1_t8d_recent_requests_respect_sensitivity(pool: PgPool) -> R<()> {
     assert_eq!(listed, 5, "au plus 5 : {aside}");
     assert!(!aside.contains(&format!("href=\"/c/WS-{current}\"")), "pas la conversation courante");
     assert!(!aside.contains("autre-contact"), "pas un autre contact");
+    assert_eq!(aside.matches("?view=open\"").count(), listed, "chaque lien garde la vue de la liste : {aside}");
     // Les plus récentes d'abord : la sensible (500 s), puis ancienne-0 (1 000 s), 1, 2, 3.
-    assert!(aside.contains(&format!("WS-{secret}\"")) && aside.contains("Sensible"), "{aside}");
+    assert!(aside.contains(&format!("WS-{secret}?view=open\"")) && aside.contains("Sensible"), "{aside}");
     assert!(!aside.contains("sujet-confidentiel"), "jamais le sujet d'une sensible : {aside}");
     let positions: Vec<_> =
         ["ancienne-0", "ancienne-1", "ancienne-2", "ancienne-3"].iter().filter_map(|s| aside.find(s)).collect();
@@ -354,12 +373,32 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
     msg(&pool, n, "inbound", "Salam", 60, "none", false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
-    for fake in ["Note interne", "Ctrl K", "Ctrl+K", "Étiquettes", "Ajouter"] {
+    for fake in ["Note interne", "Ctrl+K", "Étiquettes", "Ajouter", "Macros"] {
         assert!(!html.contains(fake), "{fake} n'existe pas encore : {html}");
     }
     // Zone de réponse : étiquette masquée mais présente, indication « Répondre à <adresse> », bouton « Envoyer ».
     assert!(html.contains("<label class=\"visually-hidden\" for=\"reply-body\">"), "{html}");
     assert!(html.contains("placeholder=\"Répondre à nadia@example.net…\""), "{html}");
     assert!(html.contains(">Envoyer</button>"), "{html}");
+    Ok(())
+}
+
+/// Un `viewer` qui demande `?view=sensitive` sur la page d'une conversation retombe sur « Toutes ouvertes » : la vue
+/// Sensibles n'est ni proposée ni affichée, et aucune conversation sensible n'est listée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_viewer_sensitive_view_falls_back_to_open(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let contact = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let open = conv(&pool, &contact, "sujet-ouvert", "open", false, 10).await?;
+    conv(&pool, &contact, "sujet-secret", "open", true, 20).await?;
+    let (status, html) = get(&app, &format!("/c/WS-{open}?view=sensitive"), &viewer).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("id=\"view-open\" href=\"/inbox?view=open\" aria-current=\"page\""), "{html}");
+    assert!(
+        !html.contains("view=sensitive") && !html.contains("sujet-secret") && !html.contains("aria-current=\"page\"><"),
+        "{html}"
+    );
+    assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante : {html}");
     Ok(())
 }

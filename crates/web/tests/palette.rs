@@ -1,0 +1,249 @@
+//! P1-T8d : palette de commandes (Ctrl K). Elle ne crée aucune action : chaque option désigne un élément déjà présent dans la page.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::{AgentId, Timestamp};
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+async fn signed_in(pool: &PgPool, email: &str, role: &str) -> R<(AgentId, String)> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let agent = AgentId::parse(&id)?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, agent, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok((agent, format!("__Host-sid={}", token.as_str())))
+}
+
+async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, String)> {
+    let req = Request::get(uri).header(header::COOKIE, cookie).body(Body::empty())?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    let body = to_bytes(res.into_body(), 1 << 22).await?;
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Une conversation du contact `contact` (créé au besoin par `new_contact`), `age_secs` avant `NOW` ; renvoie son numéro.
+async fn conv(pool: &PgPool, contact: &str, subject: &str, status: &str, sensitive: bool, age_secs: i64) -> R<i64> {
+    let number: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, sensitive, updated_at)
+         SELECT $1::uuid, 'email', $2, $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END, $4,
+                to_timestamp($5::float8)
+         RETURNING number",
+    )
+    .bind(contact)
+    .bind(subject)
+    .bind(status)
+    .bind(sensitive)
+    .bind((NOW / 1_000_000 - age_secs) as f64)
+    .fetch_one(pool)
+    .await?;
+    Ok(number)
+}
+
+/// Un contact `name`, de l'adresse `address` (vérifiée ou non) ; renvoie son identifiant.
+async fn new_contact(pool: &PgPool, name: &str, address: &str, verified: bool) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ($1) RETURNING id),
+              e AS (INSERT INTO contact_emails (email, contact_id, status) SELECT $2, id, CASE WHEN $3 THEN 'verified' ELSE 'unverified' END::email_status FROM c)
+         SELECT id::text FROM c",
+    )
+    .bind(name)
+    .bind(address)
+    .bind(verified)
+    .fetch_one(pool)
+    .await?;
+    Ok(id)
+}
+
+/// La palette de la page : du `<dialog id="palette">` à sa fermeture.
+fn palette(html: &str) -> Option<&str> {
+    html.split("<dialog id=\"palette\"").nth(1)?.split("</dialog>").next()
+}
+
+/// Les options de la palette : (libellé, attributs de l'option, touche directe).
+fn options(palette: &str) -> Vec<(String, String, Option<String>)> {
+    palette
+        .split("<div role=\"option\"")
+        .skip(1)
+        .filter_map(|part| {
+            let (attrs, rest) = part.split_once('>')?;
+            let label =
+                rest.split("<span class=\"palette-label\">").nth(1)?.split("</span>").next()?.replace("&#39;", "'");
+            let key = rest.split("<kbd>").nth(1).and_then(|k| k.split("</kbd>").next()).map(str::to_owned);
+            Some((label, attrs.to_owned(), key))
+        })
+        .collect()
+}
+
+/// Valeur de l'attribut `name` dans `attrs`.
+fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
+    attrs.split(&format!(" {name}=\"")).nth(1)?.split('"').next()
+}
+
+/// L'agent sur une conversation ouverte : les actions permises, puis les sept vues, chacune avec une cible présente dans la page.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
+    let (status, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+    assert_eq!(status, StatusCode::OK);
+    let p = palette(&html).ok_or("pas de palette")?;
+    for needed in [
+        "role=\"combobox\"",
+        "aria-expanded=\"true\"",
+        "aria-controls=\"palette-list\"",
+        "aria-activedescendant=",
+        "aria-autocomplete=\"list\"",
+        "role=\"listbox\"",
+        "role=\"status\"",
+    ] {
+        assert!(p.contains(needed), "{needed} : {p}");
+    }
+    assert!(html.contains("id=\"palette-open\"") && html.contains("Rechercher une action"), "bouton d'ouverture");
+    let all = options(p);
+    let labels: Vec<_> = all.iter().map(|(label, ..)| label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Répondre",
+            "Assigner",
+            "Me l'assigner",
+            "Reporter",
+            "Résoudre",
+            "Priorité",
+            "Classer en spam",
+            "Raccourcis clavier",
+            "Ma boîte",
+            "Non assignées",
+            "Toutes ouvertes",
+            "En attente du contact",
+            "Sensibles",
+            "Résolues",
+            "Spam",
+        ],
+        "{p}"
+    );
+    assert!(p.contains("Aller à") && p.contains(">Actions<"), "deux groupes titrés : {p}");
+    // Chaque option porte une action connue, un id, et une cible qui existe dans la page (hors de la palette).
+    let outside = html.replace(p, "");
+    let mut ids = std::collections::HashSet::new();
+    for (label, attrs, _) in &all {
+        assert!(ids.insert(attr(attrs, "id").ok_or("option sans id")?.to_owned()), "id en double : {label}");
+        assert!(matches!(attr(attrs, "data-run"), Some("click" | "focus")), "{label} : {attrs}");
+        let target = attr(attrs, "data-target").ok_or("option sans cible")?;
+        let id = target.strip_prefix('#').ok_or("cible hors id")?;
+        assert!(outside.contains(&format!(" id=\"{id}\"")), "{label} : la cible {target} n'est pas dans la page");
+    }
+    let key = |wanted: &str| all.iter().find(|(label, ..)| label == wanted).and_then(|(.., key)| key.as_deref());
+    assert_eq!(
+        [
+            key("Répondre"),
+            key("Assigner"),
+            key("Reporter"),
+            key("Résoudre"),
+            key("Priorité"),
+            key("Raccourcis clavier")
+        ],
+        [Some("r"), Some("a"), Some("z"), Some("e"), Some("p"), Some("?")]
+    );
+    assert_eq!((key("Me l'assigner"), key("Classer en spam"), key("Spam")), (None, None, None));
+    for fake in ["Macros", "Étiquette"] {
+        assert!(!p.contains(fake), "{fake} n'existe pas encore : {p}");
+    }
+    // Une conversation résolue : « Rouvrir » à la place de « Résoudre » et de « Reporter » ; assignée : plus de « Me l'assigner ».
+    let done = conv(&pool, &c, "Fini", "resolved", false, 60).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = (SELECT id FROM agents LIMIT 1) WHERE number = $1")
+        .bind(done)
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, &format!("/c/WS-{done}"), &agent).await?;
+    let labels: Vec<_> =
+        options(palette(&html).ok_or("pas de palette")?).into_iter().map(|(label, ..)| label).collect();
+    assert!(labels.contains(&"Rouvrir".to_owned()), "{labels:?}");
+    for gone in ["Résoudre", "Reporter", "Me l'assigner", "Classer en spam"] {
+        assert!(!labels.contains(&gone.to_owned()), "{gone} : {labels:?}");
+    }
+    Ok(())
+}
+
+/// Un `viewer` : aucune action de tri ni de réponse, et pas la vue Sensibles ; seule l'aide des raccourcis reste.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
+    let p = palette(&html).ok_or("pas de palette")?;
+    let labels: Vec<_> = options(p).into_iter().map(|(label, ..)| label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Raccourcis clavier",
+            "Ma boîte",
+            "Non assignées",
+            "Toutes ouvertes",
+            "En attente du contact",
+            "Résolues",
+            "Spam"
+        ],
+        "{p}"
+    );
+    assert!(!p.contains("palette-view-sensitive") && !p.contains("#view-sensitive"), "{p}");
+    for forbidden in ["#reply-body", "#triage-", "#status-", "#assign-me"] {
+        assert!(!p.contains(forbidden), "{forbidden} : {p}");
+    }
+    Ok(())
+}
+
+/// Sur la liste de l'inbox, la palette ne propose que de naviguer entre les vues.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_palette_on_inbox_has_only_navigation(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, html) = get(&app, "/inbox?view=open", &agent).await?;
+    let p = palette(&html).ok_or("pas de palette")?;
+    let all = options(p);
+    assert_eq!(all.len(), 7, "{p}");
+    assert!(all.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
+    assert!(all.iter().all(|(_, attrs, _)| attr(attrs, "data-target").is_some_and(|t| t.starts_with("#view-"))), "{p}");
+    assert!(p.contains("Aller à") && !p.contains(">Actions<"), "{p}");
+    Ok(())
+}

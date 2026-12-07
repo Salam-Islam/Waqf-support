@@ -14,7 +14,7 @@ use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
 
-use crate::inbox::{Screen, load_screen, view_visible};
+use crate::inbox::{PaletteAction, Screen, load_screen, view_visible};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -248,13 +248,41 @@ pub(crate) async fn page(
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
+    // Une action de statut est offerte (en-tête ou « Autres actions ») : la commande de la palette en dépend.
+    let offers = |value: &str| {
+        triage
+            .as_ref()
+            .is_some_and(|t| t.head.iter().any(|(v, ..)| *v == value) || t.more.iter().any(|(v, _)| *v == value))
+    };
+    let snoozable = offers("snooze") || offers("unsnooze");
     let shortcuts = [
         (can, "r", "shortcut-reply"),
         (triage.is_some(), "a", "shortcut-assign"),
         (resolvable, "e", "shortcut-resolve"),
+        (snoozable, "z", "shortcut-snooze"),
+        (triage.is_some(), "p", "shortcut-priority"),
+        (true, "Ctrl K", "shortcut-palette"),
         (true, "?", "shortcut-help"),
     ];
     let shortcuts = shortcuts.into_iter().filter(|(on, ..)| *on).map(|(_, key, label)| (key, label)).collect();
+    let assignable = triage.as_ref().is_some_and(|t| t.assignee.is_none());
+    let actions = [
+        (can, "reply", "palette-reply", "focus", "#reply-body", Some("r")),
+        (triage.is_some(), "assign", "palette-assign", "focus", "#triage-assignee", Some("a")),
+        (assignable, "assign-me", "triage-assign-me", "click", "#assign-me", None),
+        (offers("snooze"), "snooze", "action-snooze", "click", "#status-snooze", Some("z")),
+        (offers("unsnooze"), "unsnooze", "action-unsnooze", "click", "#status-unsnooze", Some("z")),
+        (offers("resolve"), "resolve", "action-resolve", "click", "#status-resolve", Some("e")),
+        (offers("reopen"), "reopen", "action-reopen", "click", "#status-reopen", None),
+        (triage.is_some(), "priority", "triage-priority", "focus", "#triage-priority", Some("p")),
+        (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
+        (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
+    ];
+    let actions: Vec<_> = actions
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, id, label, run, target, key)| PaletteAction { id, label, run, target, key })
+        .collect();
     let now = state.clock.now();
     let today = utc_day(now.as_unix_micros());
     let messages = page
@@ -270,11 +298,12 @@ pub(crate) async fn page(
             message
         })
         .collect();
-    let screen =
+    let mut screen =
         match load_screen(&state, &principal, list_view(&uri, read_scope(&principal)), None, Some(&number)).await {
             Ok(screen) => screen,
             Err(code) => return code.into_response(),
         };
+    screen.actions = actions;
     let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         let view = ConversationPage {

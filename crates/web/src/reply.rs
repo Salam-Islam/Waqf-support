@@ -15,6 +15,7 @@ use domain::{ConversationNumber, Version, limits};
 use store::conversation::{PgRepo, RepoError};
 use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
+use crate::inbox::conversation_location;
 use crate::session::signed_in;
 use crate::{AppState, no_store};
 
@@ -92,13 +93,10 @@ pub(crate) async fn post(
     };
     let refused = |code, id| status(&state, &headers, code, id);
     match queued.await {
-        Ok(Outcome::Queued) => {
-            let to = HeaderValue::from_str(&format!("/c/{}", number.to_text(prefix)));
-            match to {
-                Ok(to) => no_store([("HX-Redirect", to)].into_response()),
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            }
-        }
+        Ok(Outcome::Queued) => match conversation_location(&headers, read_scope(&principal), &number.to_text(prefix)) {
+            Some(to) => no_store([("HX-Redirect", to)].into_response()),
+            None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Err(RepoError::StaleVersion) => refused(StatusCode::CONFLICT, "reply-stale"),
