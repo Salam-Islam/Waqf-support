@@ -2,6 +2,7 @@
 // - Trusted Types : politique « htmx ». Le HTML vient du serveur (askama échappe tout) ; un script reçu n'est jamais exécuté.
 // - Aucune évaluation de code (hx-on, valeurs « js: ») : équivalent de `allowEval=false`, réglage absent de htmx 4.
 // - Le jeton CSRF de la page part avec chaque requête htmx (en-tête HX-CSRF).
+// Puis deux comportements de page : l'ouverture d'une conversation et le retrait des éléments à échéance.
 "use strict";
 (() => {
   function refuse() {
@@ -16,15 +17,23 @@
       if (token) detail.ctx.request.headers["HX-CSRF"] = token;
     },
   });
+  // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
+  // liste est amenée dans la zone visible.
+  document.addEventListener("DOMContentLoaded", () => {
+    const thread = document.querySelector(".thread");
+    if (thread) thread.scrollTop = thread.scrollHeight;
+    document.querySelector('.conversation[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  });
   // Listes « Assignée à » et « Priorité » : rien ne part au changement (WCAG 3.2.2, les flèches du clavier changent la
-  // valeur). Le bouton « Enregistrer » reste visible sans JavaScript ; ici il n'apparaît que si la valeur diffère de celle
-  // d'origine, et se remasque si on y revient.
+  // valeur). Le bouton « Enregistrer » n'apparaît que si la valeur diffère de celle d'origine, et se remasque si on y
+  // revient. L'origine est l'option marquée par le serveur (`defaultSelected`), pas la valeur courante : un navigateur
+  // peut remettre une valeur non enregistrée avant ce script (rechargement, retour arrière).
   document.addEventListener("DOMContentLoaded", () => {
     for (const form of document.querySelectorAll("form[data-save-when-changed]")) {
       const select = form.querySelector("select");
       const save = form.querySelector("button[data-save]");
       if (!select || !save) continue;
-      const original = select.value;
+      const original = Array.from(select.options).find((option) => option.defaultSelected)?.value ?? "";
       const sync = () => {
         save.hidden = select.value === original;
       };

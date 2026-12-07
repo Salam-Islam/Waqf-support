@@ -184,7 +184,11 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
         let (_, html) = get(&app, &uri, &cookie).await?;
         let times = html.matches("<time").count();
         assert!(times >= 1, "{uri} : une date au moins");
-        assert_eq!(html.matches("<time dir=\"ltr\" datetime=\"20").count(), times, "{uri} : {html}");
+        // Une date (message, ou liste au-delà d'un jour) est en `ltr` ; une durée relative (« 3 min ») n'a pas de `dir`.
+        let dated = html.matches("<time dir=\"ltr\" datetime=\"20").count();
+        let relative = html.matches("<time datetime=\"20").count();
+        assert_eq!(dated + relative, times, "{uri} : {html}");
+        assert!(if uri.starts_with("/inbox") { relative >= 1 } else { dated >= 1 }, "{uri} : {html}");
         let iso = html.split("datetime=\"").nth(1).and_then(|rest| rest.split('"').next()).ok_or("datetime")?;
         let valid = iso.len() == 17 && iso.ends_with('Z') && iso.as_bytes().get(10) == Some(&b'T');
         assert!(valid, "date ISO attendue : {iso}");

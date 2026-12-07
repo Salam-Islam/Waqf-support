@@ -120,6 +120,19 @@ pub(crate) fn status_key(status: &str) -> Option<&'static str> {
 /// Un lien de la zone des vues : nom dans l'URL, clé de traduction, compteur (aucun pour *Résolues* et *Spam*).
 type NavView = (&'static str, String, Option<String>);
 
+/// Commande de la palette (Ctrl K). Elle ne crée aucune action : `target` désigne un élément déjà présent dans la page
+/// (`run` : « click » ou « focus »), et la commande n'existe que si cet élément est affiché pour ce rôle et ce statut.
+pub(crate) struct PaletteAction {
+    pub(crate) id: &'static str,
+    /// Clé de traduction du libellé.
+    pub(crate) label: &'static str,
+    pub(crate) run: &'static str,
+    /// Sélecteur de l'élément, toujours un `#identifiant`.
+    pub(crate) target: &'static str,
+    /// Touche directe rappelée à la fin de la ligne.
+    pub(crate) key: Option<&'static str>,
+}
+
 /// Zones communes à l'inbox et à la page d'une conversation : la zone des vues et la liste de la vue.
 pub(crate) struct Screen {
     pub(crate) view: &'static str,
@@ -132,6 +145,8 @@ pub(crate) struct Screen {
     pub(crate) agent_initial: String,
     pub(crate) rows: Vec<Row>,
     pub(crate) next: Option<String>,
+    /// Commandes de la palette autres que les vues : seulement sur la page d'une conversation.
+    pub(crate) actions: Vec<PaletteAction>,
 }
 
 #[derive(Template)]
@@ -160,6 +175,10 @@ pub(crate) async fn load_screen(
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
     let scope = read_scope(principal);
+    // Défense en profondeur : les appelants filtrent déjà la vue, cette fonction ne s'en remet pas à eux.
+    if !view_visible(scope, &view) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
         let page = inbox::list(&mut conn, view, scope, principal.agent(), after).await?;
@@ -206,11 +225,30 @@ pub(crate) async fn load_screen(
         agent_initial,
         rows,
         next,
+        actions: Vec::new(),
     })
 }
 
 fn nav_view(view: InboxView, count: Option<i64>) -> NavView {
     (view.as_str(), format!("view-{}", view.as_str()), count.map(domain::inbox::count_label))
+}
+
+/// Adresse où renvoyer après une action sur la conversation `number` (déjà au format `WS-12`) : la même page, avec la
+/// vue de la liste que l'agent regardait (`HX-Current-URL`, envoyé par htmx) si elle est connue et visible pour lui.
+/// La valeur reçue n'est jamais recopiée : seule la forme canonique de l'énumération (`as_str`) entre dans l'adresse.
+pub(crate) fn conversation_location(headers: &HeaderMap, scope: ReadScope, number: &str) -> Option<HeaderValue> {
+    let current =
+        headers.get("HX-Current-URL").and_then(|value| value.to_str().ok()).and_then(|text| url::Url::parse(text).ok());
+    let view = current
+        .iter()
+        .flat_map(|url| url.query_pairs())
+        .find(|(key, _)| key == "view")
+        .and_then(|(_, value)| InboxView::parse(&value))
+        .filter(|view| view_visible(scope, view));
+    match view {
+        Some(view) => HeaderValue::from_str(&format!("/c/{number}?view={}", view.as_str())).ok(),
+        None => HeaderValue::from_str(&format!("/c/{number}")).ok(),
+    }
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
@@ -241,6 +279,36 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         Ok(screen) => screen,
         Err(code) => return code.into_response(),
     };
-    let shortcuts = vec![("j", "shortcut-next"), ("k", "shortcut-previous"), ("?", "shortcut-help")];
+    let shortcuts = vec![
+        ("j", "shortcut-next"),
+        ("k", "shortcut-previous"),
+        ("Ctrl K", "shortcut-palette"),
+        ("?", "shortcut-help"),
+    ];
     with_csrf(&state, &headers, |tr, csrf_token| render(&InboxPage { tr, csrf_token, screen, shortcuts }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn from(url: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Ok(value) = HeaderValue::from_str(url) {
+            headers.insert("HX-Current-URL", value);
+        }
+        headers
+    }
+
+    fn location(url: &str, scope: ReadScope) -> Option<String> {
+        conversation_location(&from(url), scope, "WS-7").and_then(|v| v.to_str().ok().map(str::to_owned))
+    }
+
+    /// Une vue réservée (Sensibles) n'est pas gardée pour un rôle qui ne lit pas les sensibles.
+    #[test]
+    fn ac_p1_t8d_action_view_hidden_from_scope_is_dropped() {
+        let url = "https://support.example.org/c/WS-7?view=sensitive";
+        assert_eq!(location(url, ReadScope::All).as_deref(), Some("/c/WS-7?view=sensitive"));
+        assert_eq!(location(url, ReadScope::NonSensitive).as_deref(), Some("/c/WS-7"));
+    }
 }

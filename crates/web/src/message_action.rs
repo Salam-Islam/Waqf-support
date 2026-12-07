@@ -13,6 +13,7 @@ use domain::{ConversationNumber, MessageId, limits};
 use store::conversation::RepoError;
 use store::reply::{cancel_queued, find, resend_unknown};
 
+use crate::inbox::conversation_location;
 use crate::session::signed_in;
 use crate::{AppState, no_store};
 
@@ -75,9 +76,9 @@ async fn run(
         }
     };
     match resent.await {
-        Ok(()) => match HeaderValue::from_str(&format!("/c/{}", number.to_text(prefix))) {
-            Ok(to) => no_store([("HX-Redirect", to)].into_response()),
-            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Ok(()) => match conversation_location(&headers, read_scope(&principal), &number.to_text(prefix)) {
+            Some(to) => no_store([("HX-Redirect", to)].into_response()),
+            None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(RepoError::NotResendable) => status(&state, &headers, StatusCode::CONFLICT, "resend-refused"),

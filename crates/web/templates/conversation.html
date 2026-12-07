@@ -14,7 +14,7 @@
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ value }}">
-<button class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% endif %}>{{ tr.msg(key) }}</button>
+<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}>{{ tr.msg(key) }}</button>
 </form>
 {%- endfor %}
 </div>
@@ -78,19 +78,19 @@
 {%- endif %}
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
 <textarea id="reply-body" name="body" dir="auto" rows="3" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
-<div class="reply-bar"><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
+<div class="reply-bar"><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
 </form>
 {%- endif %}
 {% endblock %}
 {% block details %}
-<aside class="zone zone-details" aria-label='{{ tr.msg("details-title") }}'>
-<h2>{{ tr.msg("details-title") }}</h2>
+<aside class="zone zone-details" aria-labelledby="details-title">
+<h2 id="details-title">{{ tr.msg("details-title") }}</h2>
 <div>
 <dl class="facts">
 {%- if let Some(t) = triage %}
 <dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/assign" data-save-when-changed hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/assign" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-assignee" name="value">
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
@@ -104,13 +104,13 @@
 <form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ t.me }}">
-<button class="button-link">{{ tr.msg("triage-assign-me") }}</button>
+<button id="assign-me" class="button-link">{{ tr.msg("triage-assign-me") }}</button>
 </form>
 {%- endif %}
 </dd>
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/priority" data-save-when-changed hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/priority" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <select id="triage-priority" name="value">
 {%- for (value, key) in t.priorities %}
@@ -141,7 +141,7 @@
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ value }}">
-<button class="button-neutral">{{ tr.msg(key) }}</button>
+<button id="status-{{ value }}" class="button-neutral">{{ tr.msg(key) }}</button>
 </form>
 {%- endfor %}
 </section>
@@ -158,7 +158,7 @@
 <h3 id="recent-title">{{ tr.msg("details-recent") }}</h3>
 <ul class="recent">
 {%- for r in recent %}
-<li><a href="/c/{{ r.number }}">{% if let Some(subject) = r.subject %}<bdi>{{ subject }}</bdi>{% else %}{{ r.number }} · {{ tr.msg("mark-sensitive") }}{% endif %}</a> · {{ tr.msg(r.status) }}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}">{% if let Some(subject) = r.subject %}<bdi>{{ subject }}</bdi>{% else %}{{ r.number }} · {{ tr.msg("mark-sensitive") }}{% endif %}</a> · {{ tr.msg(r.status) }}</li>
 {%- endfor %}
 </ul>
 </section>

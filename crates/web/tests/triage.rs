@@ -315,3 +315,70 @@ async fn ac_p1_t11_viewer_cannot_change_status(pool: PgPool) -> R<()> {
     assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/priority"));
     Ok(())
 }
+
+/// POST comme `post`, depuis la page `current` (htmx envoie son adresse dans `HX-Current-URL`) ; renvoie (statut, `HX-Redirect`, corps).
+async fn post_from(
+    app: &Router,
+    n: i64,
+    route: &str,
+    who: &Agent,
+    form: String,
+    current: &str,
+) -> R<(StatusCode, Option<String>, String)> {
+    let req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Current-URL", current)
+        .body(Body::from(form))?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// P1-T8d : une action faite depuis `/c/WS-n?view=pending` revient sur la même vue (statut, assignation, priorité).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_action_keeps_view(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let expected = format!("/c/WS-{n}?view=pending");
+    for (route, value) in [("priority", "high".to_owned()), ("assign", other), ("status", "snooze".to_owned())] {
+        let version = form_version(&app, n, &agent).await?;
+        let (code, redirect, _) = post_from(&app, n, route, &agent, form(&version, &value), &from).await?;
+        assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(expected.as_str())), "{route}");
+    }
+    Ok(())
+}
+
+/// Une vue inconnue, ou réservée à un rôle qui ne la lit pas, n'est jamais recopiée : pas de `view`, rien dans la réponse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let plain = format!("/c/WS-{n}");
+    let unknown = [
+        format!("{ORIGIN}/c/WS-{n}?view=evil.example.com"),
+        format!("{ORIGIN}/c/WS-{n}?view=%2F%2Fevil.example.com%0d%0aX-Injected%3A1"),
+        "pas une adresse".to_owned(),
+        String::new(),
+    ];
+    for from in unknown {
+        let version = form_version(&app, n, &agent).await?;
+        let value = if row(&pool, n).await?.1 == "high" { "normal" } else { "high" };
+        let (code, redirect, body) = post_from(&app, n, "priority", &agent, form(&version, value), &from).await?;
+        assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(plain.as_str())), "{from}");
+        assert!(!body.contains("evil") && !body.contains("Injected"), "{body}");
+    }
+    // Un agent lit les sensibles : cette vue, connue et visible pour lui, est gardée (valeur réécrite par l'énumération).
+    let version = form_version(&app, n, &agent).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=sensitive");
+    let (_, redirect, _) = post_from(&app, n, "priority", &agent, form(&version, "urgent"), &from).await?;
+    assert_eq!(redirect, Some(format!("/c/WS-{n}?view=sensitive")));
+    Ok(())
+}

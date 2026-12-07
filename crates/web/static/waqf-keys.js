@@ -52,8 +52,9 @@
       element?.focus();
       return element !== null;
     };
-    function resolve(event) {
-      const button = document.querySelector('button[data-shortcut="e"]');
+    // Clique le bouton de la page qui porte cette touche (e : résoudre, z : reporter ou réveiller), sans répétition.
+    function press(event, key) {
+      const button = document.querySelector(`button[data-shortcut="${key}"]`);
       if (event.repeat || !button) return false;
       button.click();
       return true;
@@ -79,7 +80,13 @@
           acted = focusById("triage-assignee");
           break;
         case "e":
-          acted = resolve(event);
+          acted = press(event, "e");
+          break;
+        case "z":
+          acted = press(event, "z");
+          break;
+        case "p":
+          acted = focusById("triage-priority");
           break;
         case "?":
           openHelp();

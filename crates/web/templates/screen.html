@@ -6,18 +6,22 @@
 <p class="screen-title">{{ tr.msg("inbox-title") }}</p>
 <ul class="view-list">
 {%- for (name, label, count) in screen.primary %}
-<li><a href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
 <p class="group-title" id="views-group">{{ tr.msg("inbox-views-group") }}</p>
 <ul class="view-list" aria-labelledby="views-group">
 {%- for (name, label, count) in screen.secondary %}
-<li><a href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
 </nav>
 <div class="agent-bar"><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><p><bdi>{{ screen.agent }}</bdi></p></div>
+<div class="tools">
+<p class="palette-open"><button type="button" id="palette-open"><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
 {% include "shortcuts_help.html" %}
+</div>
+{% include "palette.html" %}
 </div>
 <section class="zone zone-list" aria-labelledby="list-title">
 <h2 id="list-title">{{ tr.msg(screen.title) }}</h2>
@@ -30,8 +34,8 @@
 <span class="avatar" aria-hidden="true">{{ row.initial }}</span>
 <div class="conv-body">
 <p class="conv-head"><a class="conv-name{% if row.awaiting_reply %} is-awaiting{% endif %}" href="/c/{{ row.number }}?view={{ screen.view }}"><bdi>{{ row.contact }}</bdi>{% if row.awaiting_reply %}<span class="visually-hidden"> {{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}</a>
-<time dir="ltr"{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ row.when_date }}{% endif %}</time></p>
-<p class="conv-text"><bdi>{{ row.subject }}</bdi>{% if let Some(preview) = row.preview %} <span class="preview"><bdi>{{ preview }}</bdi></span>{% endif %}</p>
+<time{% if row.when_key.is_none() %} dir="ltr"{% endif %}{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ row.when_date }}{% endif %}</time></p>
+<p class="conv-subject"><bdi>{{ row.subject }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
 {%- if row.sensitive %}
 <p class="conv-note">{{ tr.msg("mark-sensitive-hidden") }}</p>
 {%- endif %}
