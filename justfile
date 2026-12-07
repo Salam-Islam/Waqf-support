@@ -40,18 +40,22 @@ deny:
 
 # Origine des actions de la CI : chaque SHA épinglé doit être le commit de la version écrite en commentaire, dans le dépôt
 # officiel de l'action. Un SHA qui n'existe que dans un fork est donc refusé. Lecture par git, sans jeton.
+# Toute ligne hors commentaire qui contient « uses » doit avoir la forme exacte `uses: action@SHA # vX.Y.Z` : aucune autre
+# écriture YAML de la clé n'est admise, sinon elle échapperait au contrôle (test `ac_p0_t9a_actions_origin_rejects_odd_uses`).
 actions-origin:
     #!/usr/bin/env bash
     set -euo pipefail
+    export GIT_TERMINAL_PROMPT=0
     shopt -s nullglob
     files=(.github/workflows/*.yml .github/workflows/*.yaml)
+    if [ "${#files[@]}" -eq 0 ]; then echo "actions-origin : aucun workflow trouvé" >&2; exit 1; fi
     pins=$(sed -n -E 's|^ *(- )?uses: ([A-Za-z0-9._/-]+)@([0-9a-f]{40}) # (v[0-9]+(\.[0-9]+)*)$|\2 \3 \4|p' "${files[@]}")
-    total=$(cat "${files[@]}" | grep -cE '^ *(- )?uses:')
-    if [ -z "$pins" ] || [ "$(wc -l <<<"$pins")" != "$total" ]; then echo "actions-origin : une ligne uses: n'a pas la forme attendue (action@SHA # vX.Y.Z)" >&2; exit 1; fi
+    total=$(cat "${files[@]}" | grep -vE '^[[:space:]]*#' | grep -c uses || true)
+    if [ -z "$pins" ] || [ "$(wc -l <<<"$pins")" != "$total" ]; then echo "actions-origin : une ligne uses n'a pas la forme attendue (uses: action@SHA # vX.Y.Z)" >&2; exit 1; fi
     status=0
     while read -r action sha tag; do
         repo=$(cut -d/ -f1,2 <<<"$action")
-        if git ls-remote "https://github.com/$repo" "refs/tags/$tag" "refs/tags/$tag^{}" | cut -f1 | grep -qx "$sha"; then
+        if timeout 60 git ls-remote "https://github.com/$repo" "refs/tags/$tag" "refs/tags/$tag^{}" | awk -v t="refs/tags/$tag" -v s="$sha" '($2 == t || $2 == t "^{}") && $1 == s { found = 1 } END { exit !found }'; then
             echo "origine vérifiée : $action $tag"
         else
             echo "ORIGINE NON VÉRIFIÉE : $action@$sha n'est pas le commit de $tag dans github.com/$repo" >&2

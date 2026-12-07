@@ -36,9 +36,10 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
     for (path, text) in &files {
         let trigger = text.lines().any(|l| l.trim_start().trim_start_matches("- ").starts_with("pull_request_target"));
         assert!(!trigger, "{} : déclencheur pull_request_target interdit", path.display());
-        for line in
-            text.lines().filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:"))
-        {
+        // Toute ligne hors commentaire qui contient « uses » : une autre écriture YAML de la clé ne passe pas à côté.
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#') && l.contains("uses")) {
+            let head = line.split("uses:").next().unwrap_or(line).trim_start_matches(' ');
+            assert!(head.is_empty() || head == "- ", "{} : écriture de `uses:` non admise : {line}", path.display());
             let reference = line.split("uses:").nth(1).unwrap_or("").trim();
             let (action, rest) = reference.split_once('@').unwrap_or((reference, ""));
             let sha = rest.get(..40).unwrap_or("");
@@ -89,12 +90,48 @@ fn ac_p0_t9a_actions_origin_checked() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
     let check = job(&ci, "check").ok_or("job check absent de ci.yml")?;
-    let origin = check.find("      - run: just actions-origin\n").ok_or("la CI ne lance pas just actions-origin")?;
-    let first = check.find("      - run: just fmt-check\n").ok_or("étape fmt-check absente")?;
-    assert!(origin < first, "l'origine des actions se vérifie avant les autres contrôles");
+    // L'étape tient sur une ligne, suivie aussitôt de l'étape suivante : ni `if:`, ni `continue-on-error`, ni commentaire.
+    let step = "\n      - run: just actions-origin\n      - run: just fmt-check\n";
+    assert!(check.contains(step), "la CI ne lance pas just actions-origin juste avant fmt-check");
+    assert!(!check.contains("continue-on-error"), "le job check ne tolère aucun échec");
     let justfile = fs::read_to_string(root.join("justfile"))?;
     assert!(justfile.contains("\nactions-origin:\n"), "recette actions-origin absente du justfile");
     assert!(justfile.contains("git ls-remote \"https://github.com/$repo\""), "la recette doit lire le dépôt officiel");
+    Ok(())
+}
+
+/// La recette refuse, avant tout accès au réseau, toute écriture de `uses` autre que `action@SHA # vX.Y.Z`.
+/// Chaque cas ci-dessous est une étape valide pour YAML que la recette ne saurait pas vérifier.
+#[test]
+fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    let body = justfile.split("\nactions-origin:\n").nth(1).ok_or("recette actions-origin absente")?;
+    let script: Vec<&str> =
+        body.lines().take_while(|l| l.starts_with("    ")).map(|l| l.get(4..).unwrap_or("")).collect();
+    let good = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n";
+    let odd = [
+        "      -  uses: actions/checkout@0000000000000000000000000000000000000001 # v7.0.1\n",
+        "      - uses : evil/x@main\n",
+        "      - {uses: evil/x@main}\n",
+        "      - \"uses\": evil/x@main\n",
+        "      - 'uses': evil/x@main\n",
+        "      - ? uses\n        : evil/x@main\n",
+        "      - uses: evil/x@main\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v*\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\r\n",
+    ];
+    for (i, case) in odd.iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-{i}", std::process::id()));
+        fs::create_dir_all(dir.join(".github/workflows"))?;
+        fs::write(dir.join(".github/workflows/ci.yml"), format!("jobs:\n  check:\n    steps:\n{good}{case}"))?;
+        fs::write(dir.join("recette.sh"), script.join("\n"))?;
+        let run = std::process::Command::new("bash").arg("recette.sh").current_dir(&dir).output()?;
+        fs::remove_dir_all(&dir)?;
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success(), "cas {i} accepté à tort : {case}");
+        assert!(stderr.contains("n'a pas la forme attendue"), "cas {i} refusé pour une autre raison : {stderr}");
+    }
     Ok(())
 }
 
