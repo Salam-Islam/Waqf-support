@@ -307,7 +307,7 @@ CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                                 tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
 -- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
--- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue sera géré avec `CanAdmin` et audité (T11b1b).
+-- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanAdmin` et audité par `store::tags` (T11b1b).
 -- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
 CREATE TABLE macros (

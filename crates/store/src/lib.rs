@@ -16,3 +16,4 @@ pub mod reply;
 pub mod send;
 pub mod sessions;
 pub mod setup;
+pub mod tags;
