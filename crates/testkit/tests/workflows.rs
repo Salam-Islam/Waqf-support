@@ -65,6 +65,20 @@ fn ac_p0_t1_publish_age_three_days() -> TestResult {
     let renovate: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("renovate.json"))?)?;
     let quarantine = renovate.get("minimumReleaseAge").and_then(serde_json::Value::as_str);
     assert_eq!(quarantine, Some("3 days"), "Renovate et Cargo doivent attendre la même durée");
+    // Aucun autre réglage Cargo dans le dépôt, et aucune commande de la CI, du justfile ou de l'image ne lève le délai.
+    let names: Vec<_> =
+        fs::read_dir(root.join(".cargo"))?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>()?;
+    assert_eq!(names, ["config.toml"], "un seul fichier dans .cargo/");
+    for entry in fs::read_dir(root.join("crates"))? {
+        let nested = entry?.path().join(".cargo");
+        assert!(!nested.exists(), "{} : réglage Cargo propre à une crate interdit", nested.display());
+    }
+    for file in [".github/workflows/ci.yml", "justfile", "Dockerfile"] {
+        let text = fs::read_to_string(root.join(file))?;
+        for word in ["PUBLISH_AGE", "publish-age", "CARGO_RESOLVER"] {
+            assert!(!text.contains(word), "{file} : {word} lèverait le délai de publication");
+        }
+    }
     Ok(())
 }
 
