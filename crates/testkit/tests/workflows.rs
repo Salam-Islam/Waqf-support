@@ -37,14 +37,19 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
         let trigger = text.lines().any(|l| l.trim_start().trim_start_matches("- ").starts_with("pull_request_target"));
         assert!(!trigger, "{} : déclencheur pull_request_target interdit", path.display());
         // Lecture ligne par ligne : on refuse d'abord ce qui laisserait YAML lire une clé `uses` qu'aucune ligne ne montre.
-        assert!(!text.contains('\r'), "{} : retour chariot interdit", path.display());
+        // Seul LF coupe une ligne : ni CR, ni fin de ligne Unicode (NEL, LS, PS), que YAML lirait comme une coupure.
+        let plain = |c: char| c == '\n' || (' '..='~').contains(&c) || c.is_alphabetic() || "→«»’…".contains(c);
+        let odd = text.chars().find(|c| !plain(*c));
+        assert!(odd.is_none(), "{} : caractère non admis dans un workflow : {odd:?}", path.display());
+        assert!(text.ends_with('\n'), "{} : le fichier doit finir par un retour à la ligne", path.display());
         for escape in ["\\x", "\\u", "\\U"] {
             assert!(!text.contains(escape), "{} : lettre échappée ({escape}) interdite", path.display());
         }
         let glued = text.lines().any(|l| l.ends_with('\\') && !l.ends_with(" \\"));
         assert!(!glued, "{} : barre oblique inverse collée en fin de ligne interdite", path.display());
         // Puis toute ligne hors commentaire qui contient « uses », quelle que soit la casse, doit avoir la forme exacte.
-        let mentions = |l: &&str| !l.trim_start().starts_with('#') && l.to_ascii_lowercase().contains("uses");
+        let mentions =
+            |l: &&str| !l.trim_start_matches(' ').starts_with('#') && l.to_ascii_lowercase().contains("uses");
         for line in text.lines().filter(mentions) {
             let head = line.split("uses:").next().unwrap_or(line).trim_start_matches(' ');
             assert!(head.is_empty() || head == "- ", "{} : écriture de `uses:` non admise : {line}", path.display());
@@ -134,6 +139,10 @@ fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
         "      - \"\\u0075ses\": evil/x@main\n",
         "      - ? \"us\\\n          es\"\n        : evil/x@main\n",
         "      # note\r      - uses: evil/x@main\n",
+        "      # note\u{85}      - uses: evil/x@main\n",
+        "      # note\u{2028}      - uses: evil/x@main\n",
+        "      # note\u{2029}      - uses: evil/x@main\n",
+        "\t# note\n\t- uses: evil/x@main\n",
     ];
     for (i, case) in odd.iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-{i}", std::process::id()));
@@ -146,6 +155,16 @@ fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
         assert!(!run.status.success(), "cas {i} accepté à tort : {case}");
         assert!(stderr.starts_with("actions-origin : "), "cas {i} refusé pour une autre raison : {stderr}");
     }
+    // Deux fichiers : la dernière ligne du premier, sans retour à la ligne, ne doit pas avaler la première du second.
+    let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-deux", std::process::id()));
+    fs::create_dir_all(dir.join(".github/workflows"))?;
+    fs::write(dir.join(".github/workflows/a.yml"), format!("jobs:\n  check:\n    steps:\n{good}# fin"))?;
+    fs::write(dir.join(".github/workflows/b.yml"), "{jobs: {x: {steps: [{uses: evil/x@main}]}}}\n")?;
+    fs::write(dir.join("recette.sh"), script.join("\n"))?;
+    let run = std::process::Command::new("bash").arg("recette.sh").current_dir(&dir).output()?;
+    fs::remove_dir_all(&dir)?;
+    assert!(!run.status.success(), "étape du second fichier acceptée à tort");
+    assert!(String::from_utf8_lossy(&run.stderr).starts_with("actions-origin : "));
     Ok(())
 }
 
