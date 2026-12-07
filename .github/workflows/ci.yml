@@ -51,6 +51,8 @@ jobs:
           PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
           just install-tools
+      # Chaque SHA d'action est le commit de sa version dans le dépôt officiel (pas un commit de fork).
+      - run: just actions-origin
       - run: just fmt-check
       - run: just clippy
       - run: just test

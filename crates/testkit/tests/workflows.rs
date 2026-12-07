@@ -36,9 +36,23 @@ fn ac_p0_t9a_actions_pinned_by_sha() -> TestResult {
     for (path, text) in &files {
         let trigger = text.lines().any(|l| l.trim_start().trim_start_matches("- ").starts_with("pull_request_target"));
         assert!(!trigger, "{} : déclencheur pull_request_target interdit", path.display());
-        for line in
-            text.lines().filter(|l| l.trim_start().starts_with("- uses:") || l.trim_start().starts_with("uses:"))
-        {
+        // Lecture ligne par ligne : on refuse d'abord ce qui laisserait YAML lire une clé `uses` qu'aucune ligne ne montre.
+        // Seul LF coupe une ligne : ni CR, ni fin de ligne Unicode (NEL, LS, PS), que YAML lirait comme une coupure.
+        let plain = |c: char| c == '\n' || (' '..='~').contains(&c) || c.is_alphabetic() || "→«»’…".contains(c);
+        let odd = text.chars().find(|c| !plain(*c));
+        assert!(odd.is_none(), "{} : caractère non admis dans un workflow : {odd:?}", path.display());
+        assert!(text.ends_with('\n'), "{} : le fichier doit finir par un retour à la ligne", path.display());
+        for escape in ["\\x", "\\u", "\\U"] {
+            assert!(!text.contains(escape), "{} : lettre échappée ({escape}) interdite", path.display());
+        }
+        let glued = text.lines().any(|l| l.ends_with('\\') && !l.ends_with(" \\"));
+        assert!(!glued, "{} : barre oblique inverse collée en fin de ligne interdite", path.display());
+        // Puis toute ligne hors commentaire qui contient « uses », quelle que soit la casse, doit avoir la forme exacte.
+        let mentions =
+            |l: &&str| !l.trim_start_matches(' ').starts_with('#') && l.to_ascii_lowercase().contains("uses");
+        for line in text.lines().filter(mentions) {
+            let head = line.split("uses:").next().unwrap_or(line).trim_start_matches(' ');
+            assert!(head.is_empty() || head == "- ", "{} : écriture de `uses:` non admise : {line}", path.display());
             let reference = line.split("uses:").nth(1).unwrap_or("").trim();
             let (action, rest) = reference.split_once('@').unwrap_or((reference, ""));
             let sha = rest.get(..40).unwrap_or("");
@@ -79,6 +93,78 @@ fn ac_p0_t1_publish_age_three_days() -> TestResult {
             assert!(!text.contains(word), "{file} : {word} lèverait le délai de publication");
         }
     }
+    Ok(())
+}
+
+/// Un SHA peut n'exister que dans un fork de l'action : la CI vérifie donc que chaque SHA épinglé est le commit de la
+/// version écrite en commentaire, dans le dépôt officiel (`just actions-origin`), avant tout autre contrôle.
+#[test]
+fn ac_p0_t9a_actions_origin_checked() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let check = job(&ci, "check").ok_or("job check absent de ci.yml")?;
+    // L'étape tient sur une ligne, suivie aussitôt de l'étape suivante : ni `if:`, ni `continue-on-error`, ni commentaire.
+    let step = "\n      - run: just actions-origin\n      - run: just fmt-check\n";
+    assert!(check.contains(step), "la CI ne lance pas just actions-origin juste avant fmt-check");
+    assert!(!check.contains("continue-on-error"), "le job check ne tolère aucun échec");
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    assert!(justfile.contains("\nactions-origin:\n"), "recette actions-origin absente du justfile");
+    assert!(justfile.contains("git ls-remote \"https://github.com/$repo\""), "la recette doit lire le dépôt officiel");
+    Ok(())
+}
+
+/// La recette refuse, avant tout accès au réseau, toute écriture de `uses` autre que `action@SHA # vX.Y.Z`.
+/// Chaque cas ci-dessous est une étape que YAML lit comme `uses` et que la recette ne saurait pas vérifier
+/// (trouvés par deux relectures indépendantes : autre écriture de la clé, lettre échappée, mot coupé, retour chariot).
+#[test]
+fn ac_p0_t9a_actions_origin_rejects_odd_uses() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    let body = justfile.split("\nactions-origin:\n").nth(1).ok_or("recette actions-origin absente")?;
+    let script: Vec<&str> =
+        body.lines().take_while(|l| l.starts_with("    ")).map(|l| l.get(4..).unwrap_or("")).collect();
+    let good = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n";
+    let odd = [
+        "      -  uses: actions/checkout@0000000000000000000000000000000000000001 # v7.0.1\n",
+        "      - uses : evil/x@main\n",
+        "      - {uses: evil/x@main}\n",
+        "      - \"uses\": evil/x@main\n",
+        "      - 'uses': evil/x@main\n",
+        "      - ? uses\n        : evil/x@main\n",
+        "      - uses: evil/x@main\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v*\n",
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\r\n",
+        "      - Uses: evil/x@main\n",
+        "      - \"\\x75ses\": evil/x@main\n",
+        "      - \"\\u0075ses\": evil/x@main\n",
+        "      - ? \"us\\\n          es\"\n        : evil/x@main\n",
+        "      # note\r      - uses: evil/x@main\n",
+        "      # note\u{85}      - uses: evil/x@main\n",
+        "      # note\u{2028}      - uses: evil/x@main\n",
+        "      # note\u{2029}      - uses: evil/x@main\n",
+        "\t# note\n\t- uses: evil/x@main\n",
+    ];
+    for (i, case) in odd.iter().enumerate() {
+        let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-{i}", std::process::id()));
+        fs::create_dir_all(dir.join(".github/workflows"))?;
+        fs::write(dir.join(".github/workflows/ci.yml"), format!("jobs:\n  check:\n    steps:\n{good}{case}"))?;
+        fs::write(dir.join("recette.sh"), script.join("\n"))?;
+        let run = std::process::Command::new("bash").arg("recette.sh").current_dir(&dir).output()?;
+        fs::remove_dir_all(&dir)?;
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success(), "cas {i} accepté à tort : {case}");
+        assert!(stderr.starts_with("actions-origin : "), "cas {i} refusé pour une autre raison : {stderr}");
+    }
+    // Deux fichiers : la dernière ligne du premier, sans retour à la ligne, ne doit pas avaler la première du second.
+    let dir = std::env::temp_dir().join(format!("waqf-actions-origin-{}-deux", std::process::id()));
+    fs::create_dir_all(dir.join(".github/workflows"))?;
+    fs::write(dir.join(".github/workflows/a.yml"), format!("jobs:\n  check:\n    steps:\n{good}# fin"))?;
+    fs::write(dir.join(".github/workflows/b.yml"), "{jobs: {x: {steps: [{uses: evil/x@main}]}}}\n")?;
+    fs::write(dir.join("recette.sh"), script.join("\n"))?;
+    let run = std::process::Command::new("bash").arg("recette.sh").current_dir(&dir).output()?;
+    fs::remove_dir_all(&dir)?;
+    assert!(!run.status.success(), "étape du second fichier acceptée à tort");
+    assert!(String::from_utf8_lossy(&run.stderr).starts_with("actions-origin : "));
     Ok(())
 }
 
