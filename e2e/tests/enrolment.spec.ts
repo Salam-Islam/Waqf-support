@@ -310,12 +310,12 @@ test("ac_p1_t8d_row_fully_clickable", async () => {
   const y = (box?.y ?? 0) + (box?.height ?? 0) / 2;
   expect(x, "le clic tombe hors du texte du lien").toBeGreaterThan((linkBox?.x ?? 0) + (linkBox?.width ?? 0));
   await page.mouse.click(x, y);
-  await page.waitForURL(/\/c\/WS-\d+$/);
+  await page.waitForURL(/\/c\/WS-\d+(\?|$)/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Horaires du vendredi décalés");
 });
 
-test("ac_p1_t8d_cards_below_600px", async ({ browser }, info) => {
-  // Fenêtre de 390 px : aucune ligne ne déborde (pas de défilement horizontal), en français et en arabe.
+test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
+  // Fenêtre de 390 px : les zones s'empilent et rien ne déborde (pas de défilement horizontal), en français et en arabe.
   seedInbox();
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
   for (const language of ["fr", "ar"]) {
@@ -326,8 +326,11 @@ test("ac_p1_t8d_cards_below_600px", async ({ browser }, info) => {
       expect(widths.scroll, `${language} ${path}`).toBeLessThanOrEqual(widths.client);
     }
     await tab.goto("/inbox?view=open");
-    const card = await tab.locator("li.conversation").first().evaluate((el) => getComputedStyle(el).borderTopWidth);
-    expect(card, "carte encadrée").toBe("1px");
+    const stacked = await tab.evaluate(() => {
+      const [views, list] = ["zone-views", "zone-list"].map((name) => (document.querySelector(`.${name}`) as HTMLElement).getBoundingClientRect());
+      return list.top >= views.bottom - 1;
+    });
+    expect(stacked, "la liste passe sous la zone des vues").toBe(true);
     await context.close();
   }
 });
@@ -352,14 +355,14 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
     return {
       position: getComputedStyle(row).position,
       stretched: getComputedStyle(link, "::after").position,
-      display: getComputedStyle(row).display,
+      screen: getComputedStyle(document.querySelector(".screen") as HTMLElement).display,
       font: getComputedStyle(document.body).fontFamily,
-      badge: getComputedStyle(document.querySelector(".badge") as HTMLElement).borderTopLeftRadius,
+      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).borderTopLeftRadius,
     };
   });
-  expect(computed).toMatchObject({ position: "relative", stretched: "absolute", display: "grid" });
+  expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
   expect(computed.font).toContain("system-ui");
-  expect(computed.badge).not.toBe("0px");
+  expect(computed.avatar).not.toBe("0px");
   expect(problems).toEqual([]);
   await context.close();
 });
@@ -387,7 +390,7 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   await page.goto("/inbox?view=open");
   const hrefs = await page.locator(".conversation a").evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
   expect(hrefs.length).toBeGreaterThanOrEqual(3);
-  expect(hrefs[0]).toBe(`/c/WS-${number}`);
+  expect(hrefs[0]).toBe(`/c/WS-${number}?view=open`);
   await page.keyboard.press("j");
   expect(await focusedHref(), "j sans focus : première ligne").toBe(hrefs[0]);
   await page.keyboard.press("j");
@@ -395,7 +398,7 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   await page.keyboard.press("k");
   expect(await focusedHref()).toBe(hrefs[0]);
   await page.keyboard.press("Enter");
-  await page.waitForURL(`**/c/WS-${number}`);
+  await page.waitForURL(new RegExp(`/c/WS-${number}(\\?|$)`));
   await page.keyboard.press("r");
   await expect(page.locator("#reply-body")).toBeFocused();
   await expect(page.locator("#reply-body")).toHaveValue("");
@@ -405,7 +408,7 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   await page.getByRole("heading", { level: 1 }).click();
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
   await page.keyboard.press("e");
-  await page.waitForURL(`**/c/WS-${number}`);
+  await page.waitForURL(new RegExp(`/c/WS-${number}(\\?|$)`));
   await expect(page.locator(".badge-status")).toHaveText("Résolue");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Sur la liste : k sans focus prend la dernière ligne.
@@ -465,7 +468,7 @@ test("ac_p1_t8d_shortcuts_can_be_turned_off", async () => {
   await expect(dialog).toBeHidden();
   await page.keyboard.press("j");
   expect(await focusedHref()).not.toBe("-");
-  await page.getByRole("heading", { level: 1 }).click();
+  await page.locator("main").click();
   await page.keyboard.press("?");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");

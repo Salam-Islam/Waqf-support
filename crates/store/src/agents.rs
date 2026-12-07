@@ -76,6 +76,14 @@ pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx
     .await
 }
 
+/// Nom affiché d'un agent (pied de la zone des vues) ; `None` si le compte n'existe plus.
+pub async fn display_name(conn: &mut PgConnection, agent: AgentId) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT display_name FROM agents WHERE id = $1::uuid")
+        .bind(agent.to_string())
+        .fetch_optional(conn)
+        .await
+}
+
 /// Même règle que `assignable`, pour un seul agent, à appeler dans la transaction qui écrit l'assignation : la ligne
 /// est verrouillée en partage jusqu'au COMMIT, donc une désactivation concurrente attend et ne passe pas entre les deux.
 pub(crate) async fn lock_assignable(tx: &mut PgConnection, agent: &str) -> Result<bool, sqlx::Error> {

@@ -1,39 +1,6 @@
-{% extends "base.html" %}
-{% block title %}{{ tr.msg(title) }} · {% endblock %}
-{% block content %}
-<nav class="views" aria-label='{{ tr.msg("inbox-views") }}'>
-<ul>
-{%- for (name, label, count) in views %}
-<li><a href="/inbox?view={{ name }}"{% if **name == *view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
-{%- endfor %}
-</ul>
-</nav>
-<main id="main">
-<h1>{{ tr.msg(title) }}</h1>
-{%- if rows.is_empty() %}
-<p>{{ tr.msg("inbox-empty") }}</p>
-{%- else %}
-<ul class="conversations">
-{%- for row in rows %}
-<li class="conversation">
-<p class="conv-title"><a href="/c/{{ row.number }}"><span class="conv-number">{{ row.number }}</span> <bdi>{{ row.subject }}</bdi></a></p>
-<p class="badges"><span class="badge badge-status">{{ tr.msg(row.status) }}</span>
-{%- if let Some(key) = row.priority %} <span class="badge badge-priority">{{ tr.msg(key) }}</span>{% endif %}
-{%- if row.awaiting_reply %} <span class="badge badge-awaiting">{{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}
-{%- for mark in row.marks %} <span class="badge badge-warn">{{ tr.msg(mark) }}</span>{% endfor %}</p>
-{%- if let Some(preview) = row.preview %}
-<p class="preview"><bdi>{{ preview }}</bdi></p>
-{%- endif %}
-<p class="conv-meta"><span><bdi>{{ row.contact }}</bdi> &lt;<bdi dir="ltr">{{ row.email }}</bdi>&gt;</span>
-{%- if !row.assignee.is_empty() %} <span>{{ tr.msg("inbox-assignee") }} <bdi>{{ row.assignee }}</bdi></span>{% endif %}
-<span>{{ tr.msg("inbox-updated") }} <time dir="ltr"{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %}>{{ row.updated }}</time> UTC</span></p>
-</li>
-{%- endfor %}
-</ul>
-{%- endif %}
-{%- if let Some(next) = next %}
-<p><a class="button" href="/inbox?view={{ view }}&amp;after={{ next }}">{{ tr.msg("inbox-next") }}</a></p>
-{%- endif %}
-{% include "shortcuts_help.html" %}
-</main>
+{% extends "screen.html" %}
+{% block title %}{{ tr.msg(screen.title) }} · {% endblock %}
+{% block main %}
+<h1 class="visually-hidden">{{ tr.msg("inbox-title") }}</h1>
+<p class="empty-hint">{{ tr.msg("inbox-choose") }}</p>
 {% endblock %}

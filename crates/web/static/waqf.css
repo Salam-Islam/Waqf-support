@@ -19,6 +19,10 @@
   --danger-line: #c53030;
   --info-bg: #e1effe;
   --info-text: #0a4a8f;
+  --hairline: #e3e6ea;
+  --tint: #e2ecf8;
+  --tint-strong: #c9d6e6;
+  --avatar: #e3e6ea;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -39,6 +43,10 @@
     --danger-line: #fc8181;
     --info-bg: #12304f;
     --info-text: #bcdcff;
+    --hairline: #2b323b;
+    --tint: #1b3350;
+    --tint-strong: #2d4a6e;
+    --avatar: #2b323b;
   }
 }
 body {
@@ -49,7 +57,7 @@ body {
   line-height: 1.5;
   text-align: start;
 }
-main, nav { max-inline-size: 64rem; margin-inline: auto; padding-inline: 1rem; box-sizing: border-box; }
+main, nav.back { max-inline-size: 64rem; margin-inline: auto; padding-inline: 1rem; box-sizing: border-box; }
 main { padding-block: 0.5rem 2rem; }
 h1 { font-size: 1.5rem; line-height: 1.3; margin-block: 0.75rem; overflow-wrap: anywhere; }
 h2 { font-size: 1.125rem; margin-block: 1rem 0.5rem; }
@@ -69,48 +77,96 @@ bdi { overflow-wrap: anywhere; }
 }
 .skip-link:focus { inset-block-start: 0.5rem; }
 
-/* Navigation : vues de l'inbox et retour. */
-nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
-nav a { display: inline-flex; align-items: center; min-block-size: 2.5rem; padding-inline: 0.75rem; box-sizing: border-box; }
-nav a[aria-current="page"] { font-weight: 700; color: var(--text); border-block-end: 3px solid var(--accent); }
-
-.count {
-  display: inline-block;
-  min-inline-size: 1.5em;
-  margin-inline-start: 0.375rem;
-  padding-inline: 0.375rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--text);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  text-align: center;
+/* Écran en quatre zones (maquette du 7 déc. 2026) : vues, liste, conversation, détails. Chaque zone défile seule
+   sur ordinateur ; sous 60rem elles s'empilent. */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-
-/* Liste de l'inbox : une ligne dense, cliquable en entier (lien étiré sur le <li>). */
-.conversations { list-style: none; margin: 0; padding: 0; border-block-start: 1px solid var(--line); }
-.conversation {
-  position: relative;
+.screen {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 1rem;
-  padding: 0.625rem 0.5rem;
-  border-block-end: 1px solid var(--line);
+  grid-template-columns: 14rem 21.25rem minmax(0, 1fr);
+  block-size: 100vh;
+  block-size: 100dvh;
+  font-size: 0.9375rem;
+  line-height: 1.45;
 }
+.zone { min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; }
+.screen > main { max-inline-size: none; margin: 0; padding: 0; min-inline-size: 0; min-block-size: 0; overflow-y: auto; }
+.zone-views { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.25rem 0.75rem; background: var(--surface); }
+/* Sans spécificité (:where) : les règles de classe qui suivent gardent leurs marges. */
+:where(.zone-views, .zone-list) :where(p, ul, h2) { margin: 0; }
+:where(.zone-views, .zone-list) ul { padding: 0; }
+.screen-title { margin-block-end: 1.25rem; padding-inline: 0.75rem; font-size: 1.125rem; font-weight: 700; }
+.group-title { margin-block-start: 1.25rem; padding: 0 0.75rem 0.25rem; color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.view-list { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.view-list a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: 0.75rem;
+  border-radius: 0.5rem;
+  box-sizing: border-box;
+  color: var(--text);
+  text-decoration: none;
+}
+.view-list a:hover { background: var(--hairline); }
+.view-list a[aria-current="page"] { background: var(--bg); font-weight: 600; box-shadow: 0 1px 2px rgb(27 31 36 / 12%); }
+.count { color: var(--muted); font-weight: 400; }
+.agent-bar { display: flex; align-items: center; gap: 0.625rem; margin-block-start: auto; padding-inline: 0.75rem; font-weight: 600; }
+.zone-views .shortcuts-open { margin: 0; padding-inline: 0.75rem; }
+.avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 50%;
+  background: var(--avatar);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.avatar-agent { background: var(--accent); color: var(--on-accent); }
+
+/* Liste : une ligne par demande, cliquable en entier (lien étiré sur le <li>). */
+.zone-list { border-inline: 1px solid var(--hairline); padding-block-end: 1rem; }
+.zone-list h2 { margin: 0; padding: 1.25rem 1rem 0.75rem; font-size: 1.125rem; }
+.list-empty, .list-more { padding-inline: 1rem; }
+.conversations { list-style: none; display: flex; flex-direction: column; gap: 2px; padding-inline: 0.5rem; }
+.conversation { position: relative; display: flex; gap: 0.625rem; padding: 0.625rem; border-radius: 0.625rem; }
 .conversation:hover { background: var(--surface); }
-.conversation p { margin: 0; }
-.conv-title { font-weight: 600; overflow-wrap: anywhere; }
-.conv-title a { color: var(--text); text-decoration: none; }
-.conv-title a:hover { text-decoration: underline; }
-.conv-title a::after { content: ""; position: absolute; inset: 0; }
-.conv-title a:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -3px; }
-.conv-number { color: var(--muted); font-weight: 400; }
-.badges { display: flex; flex-wrap: wrap; gap: 0.375rem; justify-content: flex-end; align-items: flex-start; }
-.preview { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
-.conv-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 1rem; color: var(--muted); font-size: 0.875rem; }
-.conv-meta { overflow-wrap: anywhere; }
-main > .conv-meta { margin-block: 0 0.75rem; }
+.conversation[aria-current="true"] { background: var(--tint); }
+.conversation[aria-current="true"] .avatar { background: var(--tint-strong); }
+.conv-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; }
+.conv-head { display: flex; justify-content: space-between; gap: 0.5rem; }
+.conv-name { color: var(--text); font-weight: 400; overflow-wrap: anywhere; text-decoration: none; }
+.conv-name.is-awaiting { font-weight: 700; }
+.conv-name::after { content: ""; position: absolute; inset: 0; }
+.conv-name:focus-visible { outline: none; }
+.conv-name:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 0.625rem; }
+.conv-head time { flex: none; color: var(--muted); font-size: 0.8125rem; }
+.conv-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted); overflow-wrap: anywhere; }
+.conv-note, .conv-marks { color: var(--muted); font-size: 0.8125rem; }
+.conv-marks { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-weight: 600; }
+.mark-priority, .mark-warn { color: var(--warn-text); }
+.mark-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.zone .button, .shortcuts-open button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
+.conv-meta { display: flex; flex-wrap: wrap; gap: 0 1rem; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.empty-hint { display: flex; align-items: center; justify-content: center; block-size: 100%; margin: 0; padding: 1rem; color: var(--muted); text-align: center; }
+
+/* Sous 60rem, les zones s'empilent et la page défile d'un bloc ; rien ne déborde. */
+@media (max-width: 60rem) {
+  .screen { display: block; block-size: auto; }
+  .zone, .screen > main { overflow-y: visible; }
+  .zone-list { border-inline: 0; border-block: 1px solid var(--hairline); }
+  .empty-hint { block-size: auto; }
+}
 
 /* Badges : le texte reste toujours présent, la couleur n'est jamais le seul signal. */
 .badge {
@@ -125,8 +181,6 @@ main > .conv-meta { margin-block: 0 0.75rem; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.badge-priority { border-color: var(--text); background: var(--bg); }
-.badge-awaiting { border-color: var(--accent); background: var(--info-bg); color: var(--info-text); }
 .badge-warn, .badge-danger { border-radius: 0.375rem; }
 .badge-warn { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .badge-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
@@ -183,12 +237,9 @@ button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form p { margin: 0; }
 form.reply { margin-block-start: 1.5rem; }
 
-/* Sous 600 px : chaque conversation est une carte empilée, sans défilement horizontal. */
+/* Sous 600 px : marges réduites. */
 @media (max-width: 37.5rem) {
-  .conversation { grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: 0.5rem; margin-block-end: 0.75rem; }
-  .conversations { border-block-start: 0; }
-  .badges { justify-content: flex-start; margin-block: 0.25rem; }
-  .conv-meta { flex-direction: column; }
+  .zone-views, .zone-list h2 { padding-inline: 0.5rem; }
   .message-outbound { margin-inline-start: 0.5rem; }
 }
 

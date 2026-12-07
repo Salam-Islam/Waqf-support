@@ -188,9 +188,9 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
         let iso = html.split("datetime=\"").nth(1).and_then(|rest| rest.split('"').next()).ok_or("datetime")?;
         let valid = iso.len() == 17 && iso.ends_with('Z') && iso.as_bytes().get(10) == Some(&b'T');
         assert!(valid, "date ISO attendue : {iso}");
-        // Toute adresse affichée est isolée et lue de gauche à droite.
-        assert!(html.contains("<bdi dir=\"ltr\">nadia"), "{uri} : {html}");
+        // Toute adresse affichée est isolée et lue de gauche à droite (la liste n'en montre plus : le nom seul).
         assert!(!html.contains("<bdi>nadia"), "{uri}");
+        assert!(uri.starts_with("/inbox") || html.contains("<bdi dir=\"ltr\">nadia"), "{uri} : {html}");
     }
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert!(html.contains("<bdi dir=\"ltr\">intrus@example.com</bdi>"), "{html}");
@@ -208,10 +208,11 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
     let line = row(&inbox, "Compte")?;
     assert!(!line.contains("<strong>"), "plus de <strong> collés : {line}");
-    // Sensible, suspect, expéditeur différent, indésirables : quatre badges, chacun avec son texte.
-    assert_eq!(line.matches("<span class=\"badge badge-warn\">").count(), 4, "{line}");
-    for text in ["Sensible", "Suspect", "Expéditeur différent du contact", "Venu des indésirables"] {
-        assert!(line.contains(&format!("<span class=\"badge badge-warn\">{text}</span>")), "{text} : {line}");
+    // Sensible (mention, aperçu masqué), expéditeur non vérifié (une seule marque pour suspect + différent), indésirable.
+    assert!(line.contains("<p class=\"conv-note\">Sensible, aperçu masqué</p>"), "{line}");
+    assert_eq!(line.matches("<span class=\"mark mark-warn\">").count(), 2, "{line}");
+    for text in ["Expéditeur non vérifié", "Courrier indésirable"] {
+        assert!(line.contains(&format!("<span class=\"mark mark-warn\">{text}</span>")), "{text} : {line}");
     }
     // Page de la conversation : chaque avertissement dans son propre élément role="note" en badge d'avertissement.
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
@@ -254,14 +255,14 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     assert!(lb.contains("réponse-publique"), "{lb}");
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");
     assert!(ld.contains(&"x".repeat(140)) && !ld.contains(&"x".repeat(141)), "{ld}");
-    // Priorité : un badge seulement si elle n'est pas normale.
-    assert!(la.contains("<span class=\"badge badge-priority\">haute</span>"), "{la}");
-    assert!(lc.contains("<span class=\"badge badge-priority\">urgente</span>"), "{lc}");
-    assert!(!lb.contains("badge-priority") && !ld.contains("badge-priority"));
+    // Priorité : une marque seulement si elle est haute ou urgente.
+    assert!(la.contains("<span class=\"mark mark-priority\">Priorité haute</span>"), "{la}");
+    assert!(lc.contains("<span class=\"mark mark-priority\">Priorité urgente</span>"), "{lc}");
+    assert!(!lb.contains("Priorité") && !ld.contains("Priorité"));
     // Réponse attendue : ouverte et dernier message du contact.
-    let awaiting = "<span class=\"badge badge-awaiting\">Réponse attendue</span>";
+    let awaiting = "is-awaiting";
     assert!(la.contains(awaiting) && lc.contains(awaiting) && ld.contains(awaiting));
-    assert!(!lb.contains("badge-awaiting"), "{lb}");
+    assert!(!lb.contains("is-awaiting"), "{lb}");
     // Une conversation sans message n'a ni aperçu ni attente ; un texte nouveau vide (réponse faite de la seule
     // citation) laisse la place au corps.
     let e = conversation(&pool, "sujet-e", "normal", false).await?;
@@ -286,11 +287,11 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
         assert!(!html.contains("jamais-partie"), "{delivery} : texte jamais envoyé dans la liste");
     }
     let le = row(&html, "sujet-e")?;
-    assert!(!le.contains("badge-awaiting") && !le.contains("class=\"preview\""), "{le} ({e})");
+    assert!(!le.contains("is-awaiting") && !le.contains("class=\"preview\""), "{le} ({e})");
     // Une conversation en attente du contact n'attend plus de réponse de notre part, même s'il a écrit en dernier.
     sqlx::query("UPDATE conversations SET status = 'pending' WHERE number = $1").bind(a).execute(&pool).await?;
     let (_, html) = get(&app, "/inbox?view=pending", &cookie).await?;
-    assert!(!row(&html, "sujet-a")?.contains("badge-awaiting"));
+    assert!(!row(&html, "sujet-a")?.contains("is-awaiting"));
     Ok(())
 }
 
