@@ -258,6 +258,8 @@ async fn ac_p1_t8d_counts_hide_sensitive_from_viewer(pool: PgPool) -> R<()> {
         ("libre-sensible-2", "open", None, true),
         ("mien-sensible", "open", Some(me), true),
         ("attente-sensible", "pending", None, true),
+        ("reporte-sensible", "snoozed", None, true),
+        ("resolu-sensible", "resolved", None, true),
     ] {
         conversation(&pool, subject, status, who, sensitive).await?;
     }
@@ -265,10 +267,19 @@ async fn ac_p1_t8d_counts_hide_sensitive_from_viewer(pool: PgPool) -> R<()> {
     assert!(!page.contains("view=sensitive"), "pas de vue Sensibles pour un viewer");
     for (view, expected) in [("unassigned", "1"), ("mine", "0"), ("pending", "0"), ("open", "1")] {
         assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "viewer, vue {view}");
+        // Chaque compteur est égal à la longueur de la liste de la même vue, pour le même viewer.
+        let (_, list) = get(&app, &format!("/inbox?view={view}"), &viewer).await?;
+        assert_eq!(listed(&list).to_string(), expected, "viewer, liste de la vue {view}");
+        assert!(!list.contains("sensible"), "viewer, vue {view} : aucune conversation sensible listée");
     }
+    // Une sensible reportée ou résolue n'est comptée nulle part pour lui, ni listée dans Résolues.
+    let (_, resolved) = get(&app, "/inbox?view=resolved", &viewer).await?;
+    assert_eq!(listed(&resolved), 0, "{resolved}");
     let (_, page) = get(&app, "/inbox?view=open", &agent).await?;
-    for (view, expected) in [("unassigned", "3"), ("mine", "1"), ("pending", "1"), ("open", "4"), ("sensitive", "4")] {
+    for (view, expected) in [("unassigned", "3"), ("mine", "1"), ("pending", "1"), ("open", "4"), ("sensitive", "5")] {
         assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "agent, vue {view}");
+        let (_, list) = get(&app, &format!("/inbox?view={view}"), &agent).await?;
+        assert_eq!(listed(&list).to_string(), expected, "agent, liste de la vue {view}");
     }
     Ok(())
 }
