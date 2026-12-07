@@ -124,6 +124,31 @@ async fn ac_p1_t1_imap_fetch_batch_bounded() -> TestResult {
     contract::fetch_batch_bounded_by_source(&mut Dovecot::open("bounded").await?).await
 }
 
+/// Audit du 7 déc. (S7) : un trou d'UID plus large que la fenêtre de relève (emails supprimés de la boîte) ne bloque
+/// pas la relève. Sans email dans la fenêtre, une recherche (réponse compacte) trouve le suivant.
+#[tokio::test]
+async fn ac_p1_t1_imap_fetch_crosses_uid_gap() -> TestResult {
+    let mut boxes = Dovecot::open("gap").await?;
+    let deleted = limits::IMAP_UID_WINDOW + 2;
+    for _ in 0..deleted {
+        boxes.admin.append("INBOX", None, None, b"Subject: x\r\n\r\nx".to_vec()).await?;
+    }
+    boxes.admin.select("INBOX").await?;
+    let stored = boxes.admin.uid_store(format!("1:{deleted}"), "+FLAGS.SILENT (\\Deleted)").await?;
+    stored.try_collect::<Vec<_>>().await?;
+    boxes.admin.expunge().await?.try_collect::<Vec<_>>().await?;
+    let kept = boxes.deposit(MailFolder::Inbox, b"Subject: garde\r\n\r\nx".to_vec()).await?;
+    assert_eq!(kept.get(), deleted + 1);
+    assert_eq!(uids(boxes.source.fetch(MailFolder::Inbox, None).await?.items()), [kept.get()]);
+    // Rien de neuf après le curseur : lot vide, pas d'erreur.
+    let cursor = MailCursor {
+        uid_validity: boxes.source.fetch(MailFolder::Inbox, None).await?.uid_validity(),
+        last_uid: kept.get(),
+    };
+    assert!(boxes.source.fetch(MailFolder::Inbox, Some(cursor)).await?.items().is_empty());
+    Ok(())
+}
+
 /// Redémarrage du service entre deux relèves : une nouvelle connexion reprend au curseur, sans perte ni doublon.
 #[tokio::test]
 async fn ac_p1_t1_resume_after_restart_no_loss() -> TestResult {

@@ -36,6 +36,8 @@ pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// UID demandés par commande de relève : jamais `n:*`, dont la réponse grandit avec la boîte (audit du 7 déc., S7).
+pub const IMAP_UID_WINDOW: u32 = 200;
 /// Octets lus par commande au-delà de l'email lui-même (en-têtes de réponse IMAP).
 pub const IMAP_RESPONSE_SLACK_BYTES: usize = 64 * KIB;
 /// Nom d'un secret (`mailboxes.secret_ref`, même borne en SQL).
