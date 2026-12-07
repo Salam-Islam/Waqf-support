@@ -78,6 +78,7 @@ conversation-show-html = Afficher la mise en forme (HTML)
 conversation-html-title = Contenu HTML de l'email, isolé
 conversation-no-text = Ce message n'a pas de texte brut : voir sa mise en forme ci-dessous.
 warn-sender-mismatch = L'expéditeur n'est pas une adresse connue de ce contact. Adresse réelle :
+warn-unverified-attach = Cet expéditeur n'est pas authentifié : rien ne prouve que ce message vient du contact. Vérifier avant d'agir.
 warn-dmarc = Authentification de l'expéditeur échouée (DMARC) : ne pas se fier à l'adresse affichée.
 warn-ambiguous-from = Expéditeur ambigu (zéro ou plusieurs adresses).
 warn-impersonation = Le nom affiché imite notre organisation.

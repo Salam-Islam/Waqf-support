@@ -116,6 +116,8 @@ pub struct MessageRow {
     /// Adresse réelle de l'expéditeur d'un email reçu (`email_meta.from_address`).
     pub from_address: Option<String>,
     pub sender_mismatch: bool,
+    /// Rattaché par les en-têtes ou le sujet sans DMARC prouvé pour l'expéditeur (relecture du 7 déc., S1).
+    pub attached_unverified: bool,
     pub suspicion: Vec<String>,
     pub from_junk: bool,
     /// Texte nouveau (P1-T6a), s'il diffère du corps complet.
@@ -164,7 +166,7 @@ pub async fn conversation(
         "SELECT m.id::text AS id, to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at, m.kind::text AS kind,
                 m.body_text AS body, coalesce(a.display_name, ct.display_name) AS author_name,
                 e.from_address::text AS from_address, coalesce(e.sender_mismatch, false) AS sender_mismatch,
-                coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
+                coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
                 CASE WHEN m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
                          WHERE o.payload->>'message_id' = m.id::text AND o.send_error = 'unknown_result')
