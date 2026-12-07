@@ -1,53 +1,40 @@
-{% extends "base.html" %}
+{% extends "screen.html" %}
 {% block title %}{{ number }} · {% if !sensitive %}{{ subject }} · {% endif %}{% endblock %}
-{% block content %}
-<nav class="back"><a href="/inbox">{{ tr.msg("inbox-back") }}</a></nav>
-<main id="main">
-<h1>{{ number }} · <bdi>{{ subject }}</bdi></h1>
-<p class="conv-meta"><span><bdi>{{ contact }}</bdi> &lt;<bdi dir="ltr">{{ email }}</bdi>&gt;</span> <span class="badge badge-status">{{ tr.msg(status) }}</span>{% if sensitive %} <span class="badge badge-warn">{{ tr.msg("mark-sensitive") }}</span>{% endif %}</p>
+{% block screen_class %} has-details{% endblock %}
+{% block main %}
+<header class="conv-header">
+<div class="conv-title">
+<h1><bdi>{{ contact }}</bdi></h1>
+<p class="conv-sub"><bdi>{{ subject }}</bdi> · {{ number }}{% if sensitive %} <span class="badge badge-warn">{{ tr.msg("mark-sensitive") }}</span>{% endif %}{% if !open %} <span class="badge badge-status">{{ tr.msg(status) }}</span>{% endif %}</p>
+</div>
 {%- if let Some(t) = triage %}
-<section aria-labelledby="triage-title">
-<h2 id="triage-title">{{ tr.msg("triage-title") }}</h2>
-{%- for (value, key) in t.actions %}
-<form class="inline-form" hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+{%- if !t.head.is_empty() %}
+<div class="conv-actions">
+{%- for (value, key, class) in t.head %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ value }}">
-<button{% if *value == "resolve" %} data-shortcut="e"{% endif %}>{{ tr.msg(key) }}</button>
+<button class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% endif %}>{{ tr.msg(key) }}</button>
 </form>
 {%- endfor %}
-<form class="inline-form" hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
-<label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label>
-<select id="triage-assignee" name="value">
-<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
-{%- for (id, name) in t.agents %}
-<option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
-{%- endfor %}
-</select>
-<button>{{ tr.msg("triage-assign") }}</button>
-</form>
-<form class="inline-form" hx-post="/c/{{ number }}/priority" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
-<label for="triage-priority">{{ tr.msg("triage-priority") }}</label>
-<select id="triage-priority" name="value">
-{%- for (value, key) in t.priorities %}
-<option value="{{ value }}"{% if t.priority == *value %} selected{% endif %}>{{ tr.msg(key) }}</option>
-{%- endfor %}
-</select>
-<button>{{ tr.msg("triage-set-priority") }}</button>
-</form>
-<p id="triage-status" role="status"></p>
-</section>
+</div>
 {%- endif %}
+{%- endif %}
+</header>
+<div class="thread">
 {%- if older > 0 %}
-<p>{{ tr.msg("conversation-older") }} {{ older }}</p>
+<p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}
 {%- for m in messages %}
 <article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}">
-<header><bdi>{{ m.author }}</bdi>{% if m.inbound %} &lt;<bdi dir="ltr">{{ m.from_address }}</bdi>&gt;{% endif %} · <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %}>{{ m.at }}</time> UTC{% if let Some(key) = m.delivery %} <span class="badge {% if *key == "reply-failed" || *key == "reply-unknown" %}badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</header>
+{%- if !m.warnings.is_empty() %}
+<div class="warnings" role="note">
 {%- for w in m.warnings %}
-<p class="badge badge-warn" role="note">{{ tr.msg(w) }}{% if *w == "warn-sender-mismatch" %} <bdi dir="ltr">{{ m.from_address }}</bdi>{% endif %}</p>
+<p>{{ tr.msg(w) }}{% if *w == "warn-sender-mismatch" %} <bdi dir="ltr">{{ m.from_address }}</bdi>{% endif %}</p>
 {%- endfor %}
+</div>
+{%- endif %}
+<div class="bubble">
 {%- if let Some(new_text) = m.new_text %}
 <pre dir="auto">{{ new_text }}</pre>
 <details><summary>{{ tr.msg("conversation-show-all") }}</summary><pre dir="auto">{{ m.body }}</pre></details>
@@ -61,6 +48,9 @@
 <iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="480"></iframe>
 </details>
 {%- endif %}
+</div>
+<p class="message-meta"><bdi>{{ m.author }}</bdi> · <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+{%- if let Some(key) = m.delivery %} · <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if m.resend %}
 <form class="inline-form" hx-post="/c/{{ number }}/resend" hx-target="#resend-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
@@ -78,20 +68,98 @@
 {%- endif %}
 </article>
 {%- endfor %}
+</div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" role="status"></p>
 <form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status">
 <input type="hidden" name="version" value="{{ version }}">
-<p>{{ tr.msg("reply-to") }} <bdi dir="ltr">{{ email }}</bdi></p>
 {%- if !email_verified %}
 <p class="badge badge-warn" role="note">{{ tr.msg("reply-unverified") }}</p>
 {%- endif %}
-<label for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body" name="body" dir="auto" rows="8" required maxlength="20000"></textarea>
-<button>{{ tr.msg("reply-send") }}</button>
-<p id="reply-status" role="status"></p>
+<label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
+<textarea id="reply-body" name="body" dir="auto" rows="3" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
+<div class="reply-bar"><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
 </form>
 {%- endif %}
-{% include "shortcuts_help.html" %}
-</main>
+{% endblock %}
+{% block details %}
+<aside class="zone zone-details" aria-label='{{ tr.msg("details-title") }}'>
+<h2>{{ tr.msg("details-title") }}</h2>
+<div>
+<dl class="facts">
+{%- if let Some(t) = triage %}
+<dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
+<dd>
+<form hx-post="/c/{{ number }}/assign" hx-trigger="change delay:500ms" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<select id="triage-assignee" name="value">
+<option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
+{%- for (id, name) in t.agents %}
+<option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
+{%- endfor %}
+</select>
+</form>
+{%- if t.assignee.is_none() %}
+<form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="value" value="{{ t.me }}">
+<button class="button-link">{{ tr.msg("triage-assign-me") }}</button>
+</form>
+{%- endif %}
+</dd>
+<dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
+<dd>
+<form hx-post="/c/{{ number }}/priority" hx-trigger="change delay:500ms" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<select id="triage-priority" name="value">
+{%- for (value, key) in t.priorities %}
+<option value="{{ value }}"{% if t.priority == *value %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select>
+</form>
+</dd>
+{%- else %}
+<dt>{{ tr.msg("triage-assignee") }}</dt>
+<dd>{% if assignee_name.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</dd>
+<dt>{{ tr.msg("triage-priority") }}</dt>
+<dd>{{ tr.msg(priority) }}</dd>
+{%- endif %}
+<dt>{{ tr.msg("details-status") }}</dt>
+<dd>{{ tr.msg(status) }}</dd>
+</dl>
+{%- if triage.is_some() %}
+<p id="triage-status" role="status"></p>
+{%- endif %}
+</div>
+{%- if let Some(t) = triage %}
+{%- if !t.more.is_empty() %}
+<section aria-labelledby="more-title">
+<h3 id="more-title">{{ tr.msg("details-more-actions") }}</h3>
+{%- for (value, key) in t.more %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="value" value="{{ value }}">
+<button class="button-neutral">{{ tr.msg(key) }}</button>
+</form>
+{%- endfor %}
+</section>
+{%- endif %}
+{%- endif %}
+<section aria-labelledby="contact-title">
+<h3 id="contact-title">{{ tr.msg("details-contact") }}</h3>
+<p class="contact-name"><bdi>{{ contact }}</bdi></p>
+<p><bdi dir="ltr">{{ email }}</bdi></p>
+<p class="{% if email_verified %}verified{% else %}unverified{% endif %}">{% if email_verified %}{{ tr.msg("details-verified") }}{% else %}{{ tr.msg("details-unverified") }}{% endif %}</p>
+</section>
+{%- if !recent.is_empty() %}
+<section aria-labelledby="recent-title">
+<h3 id="recent-title">{{ tr.msg("details-recent") }}</h3>
+<ul class="recent">
+{%- for r in recent %}
+<li><a href="/c/{{ r.number }}">{% if let Some(subject) = r.subject %}<bdi>{{ subject }}</bdi>{% else %}{{ r.number }} · {{ tr.msg("mark-sensitive") }}{% endif %}</a> · {{ tr.msg(r.status) }}</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
+</aside>
 {% endblock %}

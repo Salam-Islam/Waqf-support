@@ -182,7 +182,7 @@ async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, false).await?;
     let version = form_version(&app, n, &agent).await?;
-    let viewer = other_agent(&pool, "v@example.org", "Vue", "viewer", false).await?;
+    let viewer = other_agent(&pool, "v@example.org", "Lecteur", "viewer", false).await?;
     let gone = other_agent(&pool, "g@example.org", "Parti", "agent", true).await?;
     for target in [viewer.as_str(), gone.as_str(), "0190a8f0-0000-7000-8000-0000000000ff"] {
         let (code, _, body) = post(&app, n, "assign", &agent, form(&version, target), true).await?;
@@ -198,7 +198,7 @@ async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
     }
     assert_eq!(row(&pool, n).await?.2, None);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(!html.contains("Vue") && !html.contains("Parti"), "{html}");
+    assert!(!html.contains("Lecteur") && !html.contains("Parti"), "{html}");
     assert!(events(&pool, "Assigned").await?.is_empty());
     Ok(())
 }

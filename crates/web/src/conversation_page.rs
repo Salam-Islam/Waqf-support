@@ -4,15 +4,17 @@
 
 use askama::Template;
 use axum::extract::{Path, State};
+use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
 use domain::authz::{can_assign, can_reply, read_scope};
-use domain::inbox::neutralize_bidi;
+use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use store::conversation::RepoError;
-use store::inbox::{self, MessageRow};
+use store::inbox::{self, MessageRow, RecentRequest};
 
+use crate::inbox::{Screen, load_screen, view_visible};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -24,6 +26,8 @@ struct Message {
     /// 10 s (P1-T9c3) ; la valeur est le temps restant en millisecondes, que le script de la page utilise pour le retirer.
     cancel: Option<u64>,
     cancel_until_us: Option<i64>,
+    /// Heure seule si le message date d'aujourd'hui (UTC), sinon date et heure ; `at` (infobulle) est complet.
+    shown: String,
     at: String,
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     datetime: Option<String>,
@@ -35,11 +39,13 @@ struct Message {
     has_html: bool,
     /// Clé du libellé d'une réponse de l'agent : en file, envoyée ou en échec.
     delivery: Option<&'static str>,
+    /// Échec ou résultat inconnu : style de danger.
+    delivery_failed: bool,
     warnings: Vec<&'static str>,
 }
 
 impl Message {
-    fn of(row: MessageRow) -> Self {
+    fn of(row: MessageRow, today: i64) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -55,7 +61,13 @@ impl Message {
             cancel: None,
             cancel_until_us: row.cancel_until_us,
             datetime: crate::inbox::iso_minute(&row.at),
+            shown: if utc_day(row.at_us) == today {
+                row.at.get(11..).unwrap_or_default().to_owned()
+            } else {
+                row.at.clone()
+            },
             at: row.at,
+            delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             inbound: row.kind == "inbound",
             author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
@@ -80,12 +92,18 @@ impl Message {
 struct ConversationPage<'a> {
     tr: i18n::Tr<'a>,
     csrf_token: String,
+    screen: Screen,
     number: String,
     subject: String,
     contact: String,
     email: String,
     status: &'static str,
+    /// Le statut n'est affiché en en-tête que s'il n'est pas « ouverte ».
+    open: bool,
     sensitive: bool,
+    /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
+    assignee_name: String,
+    priority: &'static str,
     messages: Vec<Message>,
     older: i64,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -94,17 +112,30 @@ struct ConversationPage<'a> {
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
+    /// Autres demandes du même contact (panneau de détails).
+    recent: Vec<Recent>,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
     shortcuts: Vec<(&'static str, &'static str)>,
 }
 
+/// Autre demande du contact : le sujet est absent pour une conversation sensible (« Sensible » est affiché à la place).
+struct Recent {
+    number: String,
+    subject: Option<String>,
+    status: &'static str,
+}
+
 struct Triage {
     version: i64,
-    /// Actions de statut possibles depuis le statut actuel : (valeur du formulaire, libellé).
-    actions: Vec<(&'static str, &'static str)>,
+    /// Actions de statut de l'en-tête : (valeur du formulaire, libellé, classe du bouton), au plus deux.
+    head: Vec<(&'static str, &'static str, &'static str)>,
+    /// Les autres actions de statut possibles, sous « Autres actions ».
+    more: Vec<(&'static str, &'static str)>,
     priority: String,
     priorities: [(&'static str, &'static str); 4],
     assignee: Option<String>,
+    /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
+    me: String,
     agents: Vec<(String, String)>,
 }
 
@@ -130,7 +161,21 @@ pub(crate) fn priority_key(priority: &str) -> Option<&'static str> {
     })
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
+/// Vue de la liste affichée à côté de la conversation : `?view=`, sinon « Toutes ouvertes » (valeur absente, inconnue ou
+/// réservée à un rôle qui ne la lit pas).
+fn list_view(uri: &Uri, scope: domain::authz::ReadScope) -> InboxView {
+    let asked = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "view")
+        .and_then(|(_, value)| InboxView::parse(&value));
+    asked.filter(|view| view_visible(scope, view)).unwrap_or(InboxView::Open)
+}
+
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+    uri: Uri,
+) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
     let principal = match signed_in(&state, &headers).await {
@@ -149,9 +194,13 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         }
         let agents =
             if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        Ok::<_, RepoError>(page.map(|page| (page, agents)))
+        let recent = match page.as_ref() {
+            Some(page) => inbox::recent_requests(&mut conn, &page.head.id, read_scope(&principal)).await?,
+            None => Vec::new(),
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent)))
     };
-    let (page, agents) = match found.await {
+    let (page, agents, recent) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -162,8 +211,9 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
-    let contact = neutralize_bidi(head.contact_name.as_deref().unwrap_or_default());
     let email = neutralize_bidi(head.contact_email.as_deref().unwrap_or_default());
+    let name = neutralize_bidi(head.contact_name.as_deref().unwrap_or_default());
+    let contact = if name.trim().is_empty() { email.clone() } else { name };
     let Some(status) = crate::inbox::status_key(&head.status) else {
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -172,16 +222,29 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
     let triage = can_assign(&principal).ok().and_then(|_| {
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
+        // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
+        let actions = status_actions(&head.status);
+        let class_of = |value: &str| match value {
+            "snooze" | "unsnooze" => Some((0, "button-neutral")),
+            "resolve" | "reopen" => Some((1, "button-dark")),
+            _ => None,
+        };
+        let mut top: Vec<_> =
+            actions.iter().filter_map(|(v, k)| class_of(v).map(|(order, class)| (order, *v, *k, class))).collect();
+        top.sort_by_key(|(order, ..)| *order);
+        let top: Vec<_> = top.into_iter().map(|(_, value, key, class)| (value, key, class)).collect();
         Some(Triage {
             version: head.version,
-            actions: status_actions(&head.status),
+            more: actions.iter().filter(|(value, _)| !top.iter().any(|(shown, ..)| shown == value)).copied().collect(),
+            head: top,
+            me: principal.agent().to_string(),
             priority: head.priority.clone(),
             priorities,
             assignee: head.assignee_id.clone(),
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });
-    let resolvable = triage.as_ref().is_some_and(|t| t.actions.iter().any(|(value, _)| *value == "resolve"));
+    let resolvable = triage.as_ref().is_some_and(|t| t.head.iter().any(|(value, ..)| *value == "resolve"));
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
@@ -193,23 +256,35 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
     ];
     let shortcuts = shortcuts.into_iter().filter(|(on, ..)| *on).map(|(_, key, label)| (key, label)).collect();
     let now = state.clock.now();
+    let today = utc_day(now.as_unix_micros());
     let messages = page
         .messages
         .into_iter()
         .map(|row| {
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
-            let mut message = Message::of(row);
+            let mut message = Message::of(row, today);
             message.resend = can && message.delivery == Some("reply-unknown");
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message
         })
         .collect();
+    let screen =
+        match load_screen(&state, &principal, list_view(&uri, read_scope(&principal)), None, Some(&number)).await {
+            Ok(screen) => screen,
+            Err(code) => return code.into_response(),
+        };
+    let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         let view = ConversationPage {
             tr,
             csrf_token,
+            screen,
+            assignee_name: neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default()),
+            priority: priority_key(&head.priority).unwrap_or("priority-normal"),
+            open: head.status == "open",
+            recent,
             number,
             subject,
             contact,
@@ -225,4 +300,10 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         };
         render(&view)
     })
+}
+
+fn recent_request(row: RecentRequest, prefix: &domain::ConversationPrefix) -> Option<Recent> {
+    let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?.to_text(prefix);
+    let subject = row.subject.filter(|_| !row.sensitive).map(|s| neutralize_bidi(&s));
+    Some(Recent { number, subject, status: crate::inbox::status_key(&row.status)? })
 }
