@@ -12,7 +12,7 @@
 <form class="inline-form" hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ value }}">
-<button>{{ tr.msg(key) }}</button>
+<button{% if *value == "resolve" %} data-shortcut="e"{% endif %}>{{ tr.msg(key) }}</button>
 </form>
 {%- endfor %}
 <form class="inline-form" hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
@@ -69,15 +69,17 @@
 </form>
 {%- endif %}
 {%- if let Some(ms) = m.cancel %}
-<form class="inline-form" data-hide-after-ms="{{ ms }}" hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
-<button>{{ tr.msg("cancel-send") }}</button>
+<button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
+<span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
 <p id="cancel-status-{{ m.id }}" role="status"></p>
 </form>
 {%- endif %}
 </article>
 {%- endfor %}
 {%- if let Some(version) = reply_version %}
+<p id="cancel-expired" role="status"></p>
 <form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status">
 <input type="hidden" name="version" value="{{ version }}">
 <p>{{ tr.msg("reply-to") }} <bdi dir="ltr">{{ email }}</bdi></p>
@@ -90,5 +92,6 @@
 <p id="reply-status" role="status"></p>
 </form>
 {%- endif %}
+{% include "shortcuts_help.html" %}
 </main>
 {% endblock %}

@@ -94,6 +94,8 @@ struct ConversationPage<'a> {
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
+    /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
+    shortcuts: Vec<(&'static str, &'static str)>,
 }
 
 struct Triage {
@@ -179,9 +181,17 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });
+    let resolvable = triage.as_ref().is_some_and(|t| t.actions.iter().any(|(value, _)| *value == "resolve"));
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
+    let shortcuts = [
+        (can, "r", "shortcut-reply"),
+        (triage.is_some(), "a", "shortcut-assign"),
+        (resolvable, "e", "shortcut-resolve"),
+        (true, "?", "shortcut-help"),
+    ];
+    let shortcuts = shortcuts.into_iter().filter(|(on, ..)| *on).map(|(_, key, label)| (key, label)).collect();
     let now = state.clock.now();
     let messages = page
         .messages
@@ -211,6 +221,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
             reply_version,
             email_verified,
             triage,
+            shortcuts,
         };
         render(&view)
     })

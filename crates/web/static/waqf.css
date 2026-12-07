@@ -74,6 +74,20 @@ nav ul { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin:
 nav a { display: inline-flex; align-items: center; min-block-size: 2.5rem; padding-inline: 0.75rem; box-sizing: border-box; }
 nav a[aria-current="page"] { font-weight: 700; color: var(--text); border-block-end: 3px solid var(--accent); }
 
+.count {
+  display: inline-block;
+  min-inline-size: 1.5em;
+  margin-inline-start: 0.375rem;
+  padding-inline: 0.375rem;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: center;
+}
+
 /* Liste de l'inbox : une ligne dense, cliquable en entier (lien étiré sur le <li>). */
 .conversations { list-style: none; margin: 0; padding: 0; border-block-start: 1px solid var(--line); }
 .conversation {
@@ -162,6 +176,8 @@ button, .button {
   cursor: pointer;
   text-decoration: none;
 }
+/* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */
+button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; margin-inline-end: 0.75rem; }
 .inline-form label { display: inline; margin: 0; }
 .inline-form p { margin: 0; }
@@ -175,5 +191,14 @@ form.reply { margin-block-start: 1.5rem; }
   .conv-meta { flex-direction: column; }
   .message-outbound { margin-inline-start: 0.5rem; }
 }
+
+/* Aide des raccourcis clavier (dialogue natif) et bouton qui l'ouvre. */
+.shortcuts-open { margin-block: 2rem 0; }
+dialog { max-inline-size: min(32rem, 92vw); border: 1px solid var(--field); border-radius: 0.5rem; background: var(--bg); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 55%); }
+dialog h2 { margin-block-start: 0; }
+dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 0.375rem 1rem; margin: 0; }
+dialog dt, dialog dd { margin: 0; }
+kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 0.25rem; background: var(--surface); font: inherit; font-weight: 600; }
 
 [hidden] { display: none; }

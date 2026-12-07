@@ -18,10 +18,26 @@
   });
   // Éléments à retirer à l'échéance (bouton « Annuler l'envoi » : fenêtre de 10 s, EMAIL §4). Le serveur refuse de toute
   // façon une annulation tardive ; ceci évite d'offrir un bouton qui ne marche plus. Délai borné à une minute.
+  // Les secondes restantes s'écrivent dans `[data-countdown]` (masqué aux lecteurs d'écran, qui reçoivent une description
+  // fixe) ; à l'échéance, `data-expired-text` est annoncé dans la zone `#cancel-expired` (role="status") déjà présente.
+  // Un seul minuteur par élément, toujours borné par l'échéance.
   document.addEventListener("DOMContentLoaded", () => {
     for (const element of document.querySelectorAll("[data-hide-after-ms]")) {
       const delay = Math.min(Math.max(Number(element.dataset.hideAfterMs) || 0, 0), 60000);
-      setTimeout(() => element.remove(), delay);
+      const deadline = Date.now() + delay;
+      const counter = element.querySelector("[data-countdown]");
+      const tick = () => {
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          const announce = document.getElementById("cancel-expired");
+          if (announce && element.dataset.expiredText) announce.textContent = element.dataset.expiredText;
+          element.remove();
+          return;
+        }
+        if (counter) counter.textContent = String(Math.ceil(left / 1000));
+        setTimeout(tick, Math.min(left, 1000));
+      };
+      tick();
     }
   });
 })();

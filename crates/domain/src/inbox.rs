@@ -35,6 +35,13 @@ impl InboxView {
     }
 }
 
+/// Compteur d'une vue tel qu'affiché : le nombre, ou « 999+ » au-delà de `INBOX_COUNT_DISPLAY_MAX` ; un nombre négatif (impossible) donne 0.
+#[must_use]
+pub fn count_label(count: i64) -> String {
+    let max = i64::from(crate::limits::INBOX_COUNT_DISPLAY_MAX);
+    if count > max { format!("{max}+") } else { count.max(0).to_string() }
+}
+
 /// Retire les contrôles bidirectionnels (U+202A à U+202E, U+2066 à U+2069) d'un texte reçu (sujet, nom, adresse) :
 /// il ne peut plus retourner l'affichage de ce qui l'entoure. Les autres caractères de contrôle deviennent des espaces.
 #[must_use]
