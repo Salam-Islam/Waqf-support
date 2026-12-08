@@ -230,3 +230,48 @@ fn ac_p0_t9c_trivy_no_exception_left() -> TestResult {
     );
     Ok(())
 }
+
+/// Veille quotidienne (SECURITY §9) : un workflow planifié relit chaque jour les alertes RustSec (cargo-deny, mêmes
+/// exceptions que `deny.toml`) et rescanne l'image publiée de main avec le Trivy du job `publish`. Il ne fait que lire.
+#[test]
+fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let watch = fs::read_to_string(root.join(".github/workflows/veille.yml"))?;
+    let triggers =
+        "on:\n  schedule:\n    - cron: \"17 5 * * *\"\n  workflow_dispatch:\n\npermissions:\n  contents: read\n";
+    assert!(watch.contains(triggers), "déclencheurs : planifié chaque jour et lancement à la main, rien d'autre");
+    let rights: Vec<&str> =
+        watch.lines().map(str::trim).filter(|l| l.ends_with(": read") || l.contains(": read #")).collect();
+    let expected = ["contents: read", "contents: read", "packages: read # tirer l'image publiée (GHCR privé)"];
+    assert_eq!(rights, expected, "droits du workflow de veille");
+    // Alertes RustSec : l'outil vient du cache du job `check`, qu'on relit sans jamais l'écrire (pas de cache appauvri).
+    let crates = job(&watch, "crates").ok_or("job crates absent de veille.yml")?;
+    assert!(crates.contains("uses: actions/cache/restore@"), "le cache des outils est seulement relu");
+    assert!(!watch.contains("uses: actions/cache@"), "la veille n'écrit aucun cache");
+    assert!(crates.contains("cargo deny --locked check advisories"), "contrôle RustSec attendu");
+    // Image : le runner tire l'image et se déconnecte ; Trivy ne voit qu'une archive, comme dans `publish`.
+    let image = job(&watch, "image").ok_or("job image absent de veille.yml")?;
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let pin = ci.lines().find(|l| l.contains("TRIVY_IMAGE: ")).ok_or("Trivy absent de ci.yml")?;
+    assert!(watch.lines().any(|l| l.trim() == pin.trim()), "même Trivy épinglé que le job publish : {pin}");
+    assert!(image.contains("IMAGE=\"ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA\""), "image publiée du commit de main");
+    let scan = image.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
+    assert!(scan.contains("--input /out/image.tar"), "Trivy lit une archive : {scan}");
+    // Images tierces (lues dans le fichier compose, pas recopiées) et paquets npm : même Trivy, mêmes gravités bloquantes.
+    let others = job(&watch, "tiers").ok_or("job tiers absent de veille.yml")?;
+    assert!(others.contains("deploy/staging/compose.yaml | sort -u"), "images lues dans le fichier compose");
+    assert!(others.contains("fs --no-progress --scanners vuln --exit-code 1 /src"), "paquets npm contrôlés");
+    for line in watch.lines().filter(|l| l.contains("\"$TRIVY_IMAGE\" image")) {
+        assert!(
+            line.contains("--exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed"),
+            "gravités de publish : {line}"
+        );
+    }
+    for line in watch.lines().filter(|l| l.to_ascii_lowercase().contains("trivy")) {
+        let leaks = ["PASSWORD", "TOKEN", "docker.sock", " -e ", "--env"].iter().any(|w| line.contains(w));
+        assert!(!leaks, "Trivy ne doit recevoir aucun identifiant : {line}");
+    }
+    let logout = image.find("docker logout ghcr.io").ok_or("déconnexion du registre absente")?;
+    assert!(logout < image.find("--exit-code 1").unwrap_or(0), "déconnexion du registre avant Trivy");
+    Ok(())
+}

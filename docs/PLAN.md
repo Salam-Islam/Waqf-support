@@ -151,6 +151,7 @@ Invitation sans créateur (migration 0005 : `created_by` facultatif, seulement p
 Tests d'abord : `ac_p0_t8c_bootstrap_only_when_empty` (refus dès qu'un agent existe), `ac_p0_t8c_bootstrap_audited`, `ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent`, `ac_p0_t8c_bootstrap_accepts_serialised`, `ac_p0_t8c_bootstrap_single_admin_under_repeatable_read`, `ac_p0_t8c_command_line`.
 
 **[x] P0-T9a — Image Docker** (PR #23, PR #28)
+Ajout du 8 déc. 2026 (accord du propriétaire) : `.github/workflows/veille.yml`, veille quotidienne en lecture seule (RustSec, Trivy sur l'image publiée, les images tierces et les paquets npm), et inventaire des actifs dans OPERATIONS §5. Test : `ac_p0_t9a_daily_watch_read_only`.
 `Dockerfile` multi-étapes (image finale distroless ou slim, non-root ; dépendance OpenSSL de `webauthn-rs` à intégrer), CI : build, SBOM (CycloneDX), Trivy, signature cosign, push GHCR.
 Tests d'abord : `ac_p0_t9a_image_runs_as_non_root`, `ac_p0_t9a_image_under_100mib`.
 Découpage (architecte, 2 déc. 2026), en deux PR :
