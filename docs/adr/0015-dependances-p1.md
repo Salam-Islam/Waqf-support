@@ -100,3 +100,13 @@ Autres options :
 - Vérification de P1-T1b (IMAP et TLS seulement) : 45 crates nouvelles dans `Cargo.lock`, toutes publiées au plus tard le 27 novembre 2026 ;
   `cargo deny` vert (avis, licences, sources, doublons avec les exceptions du §2).
 - Je n'ai pas vérifié chaque version de chaque transitive contre la liste des propriétaires (seulement les crates directes et la pile TLS).
+
+## 6. Ajout du 8 décembre 2026 : image (P1-T7b)
+
+Bello a validé l'option « Oui : image, 4 formats » sur la carte du 8 décembre 2026 (14 h 51 UTC). Elle ne sert qu'à décoder puis réencoder une image reçue (JPEG, PNG, GIF, WebP) pour en montrer une copie reconstruite, jamais l'original. HEIC n'est pas pris en charge (bibliothèque C) : téléchargement seulement. Elle est confinée à la crate `render`, qui tournera dans un processus isolé sans réseau (T7b2).
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `image` | 0.25.10 | 2026-03-10 | MIT OR Apache-2.0 | 285 M | theotherphil, fintelia, 197g, image-rs (publication automatique) | Décodage et réencodage des images, fonctionnalités `jpeg png gif webp` seulement (ni rayon, ni AVIF, ni TIFF) |
+
+Transitives nouvelles (14, Rust pur) : bytemuck, byteorder-lite, color_quant, fdeflate, gif, image-webp, miniz_oxide (0.8), moxcms, png, pxfm, quick-error, weezl, zune-core, zune-jpeg ; flate2 et miniz_oxide 0.9 étaient déjà dans `Cargo.lock`. Un doublon, `miniz_oxide` 0.8 et 0.9 (png et flate2), devient une exception nommée de `deny.toml`. `cargo deny` n'a pas pu être lancé dans le conteneur du fil (outil absent) : la CI le vérifie.

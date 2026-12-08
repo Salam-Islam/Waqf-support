@@ -60,6 +60,12 @@ pub const ATTACHMENT_RETENTION: Duration = Duration::from_hours(90 * 24);
 /// Pièces jointes purgées par passage, et pause entre deux passages.
 pub const ATTACHMENT_PURGE_BATCH_MAX: u16 = 100;
 pub const ATTACHMENT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
+/// Copie reconstruite d'une image (P1-T7b) : pixels décodés au plus (une photo de 48 Mpx tient), côté d'entrée au plus,
+/// côté de la copie, et mémoire de décodage. Une bombe de décompression est refusée avant le décodage.
+pub const RENDER_MAX_PIXELS: u64 = 50_000_000;
+pub const RENDER_MAX_INPUT_SIDE: u32 = 16_384;
+pub const RENDER_MAX_SIDE: u32 = 1600;
+pub const RENDER_MAX_ALLOC_BYTES: u64 = 400 * 1024 * 1024;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
