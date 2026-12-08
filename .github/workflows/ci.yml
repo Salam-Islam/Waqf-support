@@ -196,7 +196,7 @@ jobs:
           persist-credentials: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: v3.1.5
+          cosign-release: v3.1.6
       - name: Construire en archive locale, sans aucun identifiant (BuildKit épinglé)
         run: |
           # Nom tiré du dépôt, en minuscules : une autre association qui reprend le code publie chez elle (ADR 0014).
