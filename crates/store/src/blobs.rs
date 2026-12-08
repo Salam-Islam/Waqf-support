@@ -110,4 +110,13 @@ impl BlobStore for FsBlobStore {
         }
         Ok(Some(raw))
     }
+
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError> {
+        let (folder, path) = self.locate(key);
+        match fs::remove_file(&path) {
+            Ok(()) => File::open(&folder).and_then(|dir| dir.sync_all()).map_err(unavailable),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(unavailable(e)),
+        }
+    }
 }

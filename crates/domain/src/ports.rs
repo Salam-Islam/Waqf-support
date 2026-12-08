@@ -101,6 +101,9 @@ pub enum BlobError {
 pub trait BlobStore {
     fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError>;
     fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError>;
+    /// Supprime le contenu ; sans effet s'il est déjà absent (la purge peut être rejouée). Réservé à la purge des pièces
+    /// jointes : la copie brute d'un email n'est jamais supprimée par ce chemin.
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError>;
 }
 
 /// Un message prêt à partir (P1-T9b2) : l'enveloppe, puis le brut MIME composé par `mail::compose`.

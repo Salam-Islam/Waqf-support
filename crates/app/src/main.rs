@@ -331,7 +331,12 @@ async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: Conversa
         tracing::error!(error = %format!("{error:#}"), "jetons de réponse ignorés");
         None
     });
-    jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause).await;
+    // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt.
+    let mut purge_pause = pause.clone();
+    tokio::join!(
+        jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
+        jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
+    );
 }
 
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,

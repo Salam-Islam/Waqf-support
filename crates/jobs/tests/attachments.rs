@@ -1,0 +1,232 @@
+//! P1-T7a (partie 2) : rangement des pièces jointes à la réception et purge 90 jours après. Emails et fichiers
+//! synthétiques, vrai stockage disque, base jetable.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use domain::ConversationPrefix;
+use domain::ids::MailboxId;
+use domain::mailbox::{MailFolder, UidValidity};
+use domain::ports::{BlobStore, RawSha256};
+use domain::timestamp::Timestamp;
+use jobs::attachments::purge_batch;
+use jobs::processing::process_batch;
+use jobs::reception::ingest_once;
+use mail::MemorySource;
+use sqlx::PgPool;
+use store::blobs::FsBlobStore;
+use store::mailboxes::MailboxConfig;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+const DAY: Duration = Duration::from_hours(24);
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-synthetic";
+const PDF: &[u8] = b"%PDF-1.4\n% synthetic test file\n";
+const EXE: &[u8] = b"MZ\x90\x00synthetic-program";
+const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUi1zeW50aGV0aWM=";
+const PDF_B64: &str = "JVBERi0xLjQKJSBzeW50aGV0aWMgdGVzdCBmaWxlCg==";
+const EXE_B64: &str = "TVqQAHN5bnRoZXRpYy1wcm9ncmFt";
+
+fn now() -> Result<Timestamp, Error> {
+    let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_micros();
+    Ok(Timestamp::from_unix_micros(i64::try_from(micros)?)?)
+}
+
+struct Fixture {
+    pool: PgPool,
+    id: MailboxId,
+    config: MailboxConfig,
+    source: MemorySource,
+    blobs: FsBlobStore,
+}
+
+impl Fixture {
+    async fn new(pool: PgPool, test: &str) -> Result<Self, Error> {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+             VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support') RETURNING id::text",
+        )
+        .fetch_one(&pool)
+        .await?;
+        let id = MailboxId::parse(&id)?;
+        let config = MailboxConfig {
+            id,
+            secret_ref: domain::mailbox::SecretName::parse("mailbox-support")?,
+            junk_folder: None,
+            sent_folder: None,
+            imap_host: "imap".into(),
+            imap_port: 993,
+            login: "support@example.org".into(),
+            authserv_id: None,
+            reply_domain: "example.org".into(),
+            plus_addressing: false,
+        };
+        let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join("attachments").join(test);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let blobs = FsBlobStore::open(&dir)?;
+        let source = MemorySource::new(UidValidity::new(7).ok_or("UIDVALIDITY nulle")?);
+        Ok(Self { pool, id, config, source, blobs })
+    }
+
+    async fn receive(&mut self, raw: String) -> Result<(), Error> {
+        self.source.deliver(MailFolder::Inbox, raw.into_bytes())?;
+        ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, MailFolder::Inbox).await?;
+        let prefix = ConversationPrefix::parse("WS")?;
+        process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, None, now()?).await?;
+        Ok(())
+    }
+
+    async fn purge(&self, after: Duration) -> Result<usize, Error> {
+        Ok(purge_batch(&self.pool, &self.blobs, now()?.checked_add(after)?).await?)
+    }
+
+    fn present(&self, content: &[u8]) -> Result<bool, Error> {
+        use sha2::{Digest, Sha256};
+        Ok(self.blobs.get(RawSha256::from_bytes(Sha256::digest(content).into()))?.is_some())
+    }
+}
+
+fn with_files(id: &str, files: &[(&str, &str, &str)]) -> String {
+    let mut raw = format!(
+        "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: Photo de l'écran\r\nMessage-ID: <{id}>\r\n\
+         Date: Fri, 04 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nVoici.\r\n"
+    );
+    for (name, mime, b64) in files {
+        raw.push_str(&format!(
+            "--b\r\nContent-Type: {mime}; name=\"{name}\"\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\n{b64}\r\n"
+        ));
+    }
+    raw.push_str("--b--\r\n");
+    raw
+}
+
+type Row = (String, String, i64, String, bool);
+
+async fn rows(pool: &PgPool) -> Result<Vec<Row>, Error> {
+    Ok(sqlx::query_as(
+        "SELECT filename, sniffed_mime, size_bytes, scan::text, purged_at IS NOT NULL FROM attachments ORDER BY filename",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Chaque fichier est rangé (contenu relisible par son empreinte), typé par son contenu et non par le type annoncé ;
+/// un format hors liste est marqué refusé ; la date de purge est la réception plus 90 jours.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_files_stored_typed_and_dated(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "stored").await?;
+    f.receive(with_files(
+        "a@example.net",
+        &[
+            ("ecran.png", "image/jpeg", PNG_B64),
+            ("recu.pdf", "application/pdf", PDF_B64),
+            ("x.pdf", "application/pdf", EXE_B64),
+        ],
+    ))
+    .await?;
+    let png_len = i64::try_from(PNG.len())?;
+    assert_eq!(
+        rows(&f.pool).await?,
+        vec![
+            ("ecran.png".into(), "image/png".into(), png_len, "pending".into(), false),
+            ("recu.pdf".into(), "application/pdf".into(), i64::try_from(PDF.len())?, "pending".into(), false),
+            ("x.pdf".into(), "application/octet-stream".into(), i64::try_from(EXE.len())?, "rejected".into(), false),
+        ]
+    );
+    assert!(f.present(PNG)? && f.present(PDF)? && f.present(EXE)?);
+    let days: i64 = sqlx::query_scalar(
+        "SELECT min(round(extract(epoch FROM a.expires_at - e.received_at) / 86400)::bigint)
+         FROM attachments a JOIN email_meta e ON e.message_id_pk = a.message_id",
+    )
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(days, 90);
+    Ok(())
+}
+
+/// Un doublon d'email (même identifiant de message) ne range aucune pièce de plus.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_duplicate_email_adds_no_file(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "duplicate").await?;
+    f.receive(with_files("d@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    f.receive(with_files("d@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    assert_eq!(rows(&f.pool).await?.len(), 1);
+    Ok(())
+}
+
+/// Avant 90 jours rien n'est purgé ; après, le fichier disparaît du disque, la ligne garde nom et taille, le message
+/// et sa copie brute restent.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_purge_after_90_days_keeps_message_and_raw(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "purge").await?;
+    f.receive(with_files("p@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    assert_eq!(f.purge(89 * DAY).await?, 0);
+    assert!(f.present(PNG)?);
+    assert_eq!(f.purge(91 * DAY).await?, 1);
+    assert!(!f.present(PNG)?);
+    assert_eq!(f.purge(92 * DAY).await?, 0, "déjà purgé : rien à refaire");
+    let row = &rows(&f.pool).await?[0];
+    assert_eq!((row.0.as_str(), row.2, row.4), ("ecran.png", i64::try_from(PNG.len())?, true));
+    let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT raw_blob_sha256 FROM messages").fetch_one(&f.pool).await?;
+    let raw = RawSha256::from_bytes(raw.ok_or("brut absent")?.try_into().map_err(|_| "empreinte")?);
+    assert!(f.blobs.get(raw)?.is_some(), "la copie brute n'est jamais purgée");
+    Ok(())
+}
+
+/// Le même fichier reçu dans deux messages : le contenu reste tant que l'un des deux n'a pas expiré.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_shared_file_kept_until_last_expiry(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "shared").await?;
+    f.receive(with_files("s1@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
+    f.receive(with_files("s2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
+    sqlx::query("UPDATE attachments SET expires_at = expires_at + interval '60 days' WHERE filename = 'b.png'")
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(f.purge(91 * DAY).await?, 1);
+    assert!(f.present(PNG)?, "b.png n'a pas expiré");
+    assert_eq!(f.purge(151 * DAY).await?, 1);
+    assert!(!f.present(PNG)?);
+    Ok(())
+}
+
+/// Un fichier dont le contenu est celui d'une copie brute ne la supprime jamais.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_purge_never_removes_a_raw_copy(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "rawguard").await?;
+    f.receive(with_files("r@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    sqlx::query("UPDATE attachments SET blob_sha256 = (SELECT raw_blob_sha256 FROM messages LIMIT 1)")
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(f.purge(91 * DAY).await?, 1);
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT raw_blob_sha256 FROM messages").fetch_one(&f.pool).await?;
+    assert!(f.blobs.get(RawSha256::from_bytes(raw.try_into().map_err(|_| "empreinte")?))?.is_some());
+    Ok(())
+}
+
+/// Droits SQL : l'application range et marque la purge, sans rien modifier d'autre ni supprimer ; l'ancre en lecture
+/// ne voit pas les noms de fichier.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_attachment_rights(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "rights").await?;
+    f.receive(with_files("g@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let mut conn = f.pool.acquire().await?;
+    for (role, sql, denied) in [
+        ("app_rw", "UPDATE attachments SET purged_at = now()", false),
+        ("app_rw", "UPDATE attachments SET filename = 'autre'", true),
+        ("app_rw", "UPDATE attachments SET expires_at = now()", true),
+        ("app_rw", "DELETE FROM attachments", true),
+        ("app_ro", "SELECT filename FROM attachments", true),
+    ] {
+        let state = sqlx::query("SELECT set_config('role', $1, false)").bind(role).execute(&mut *conn).await;
+        state?;
+        let result = sqlx::query(sql).execute(&mut *conn).await;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        assert_eq!(result.is_err(), denied, "{role} : {sql}");
+    }
+    Ok(())
+}

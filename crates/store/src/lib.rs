@@ -1,6 +1,7 @@
 //! Persistance PostgreSQL.
 
 pub mod agents;
+pub mod attachments;
 pub mod audit;
 pub mod blobs;
 pub mod conversation;

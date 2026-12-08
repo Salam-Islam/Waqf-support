@@ -16,6 +16,7 @@ use domain::threading::{claimed_sender, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
 use mail::html::Sanitized;
 use mail::reply::ReplyKeys;
+use store::attachments::StoredFile;
 use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
@@ -151,7 +152,18 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),
         Some(Sanitized::TooLarge) | None => None,
     };
-    let received = Received { pending, email: &email, category, thread, now: batch.now, html_clean: html.as_deref() };
+    // Pièces jointes rangées avant l'écriture en base (comme le brut) ; un doublon d'email laisse au pire un contenu
+    // identique déjà présent, jamais une ligne de plus.
+    let files = store_files(blobs, &raw).await?;
+    let received = Received {
+        pending,
+        email: &email,
+        category,
+        thread,
+        now: batch.now,
+        html_clean: html.as_deref(),
+        files: &files,
+    };
     Ok((Some(ingest::commit_inbound(pool, received, caps).await?), token))
 }
 
@@ -191,6 +203,31 @@ pub async fn run<B, C, P>(
             return;
         }
     }
+}
+
+/// Range le contenu de chaque pièce jointe du brut, hors de la boucle asynchrone (P1-T7a).
+async fn store_files<B: BlobStore + Clone + Send + 'static>(
+    blobs: &B,
+    raw: &[u8],
+) -> Result<Vec<StoredFile>, BlobError> {
+    let (blobs, raw) = (blobs.clone(), raw.to_vec());
+    tokio::task::spawn_blocking(move || {
+        mail::parse::attachment_files(&raw)
+            .into_iter()
+            .map(|file| {
+                let sha = blobs.put(&file.content)?;
+                Ok(StoredFile {
+                    name: file.name,
+                    kind: file.kind,
+                    declared_mime: file.declared_mime,
+                    size: file.content.len(),
+                    sha,
+                })
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or(Err(BlobError::Unavailable))
 }
 
 /// Lit le brut hors de la boucle asynchrone (le stockage est bloquant).

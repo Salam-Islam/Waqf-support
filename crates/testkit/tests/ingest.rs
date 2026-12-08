@@ -102,7 +102,8 @@ async fn ingest(
     thread: ThreadDecision,
 ) -> Result<Ingested, RepoError> {
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
-    commit_inbound(app, Received { pending: p, email, category, thread, now, html_clean: None }, caps()).await
+    commit_inbound(app, Received { pending: p, email, category, thread, now, html_clean: None, files: &[] }, caps())
+        .await
 }
 
 fn opened(result: Ingested) -> TestResult<ConversationId> {

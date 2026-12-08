@@ -281,8 +281,11 @@ CREATE TABLE attachments (
   sniffed_mime    text NOT NULL,
   size_bytes      bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 26214400),  -- limits::MAX_RAW_EMAIL_BYTES = 25 Mio
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
-  scan            scan_status NOT NULL DEFAULT 'pending'
+  scan            scan_status NOT NULL DEFAULT 'pending',  -- `rejected` : format hors de la liste fermée (P1-T7a)
+  expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
+  purged_at       timestamptz                              -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
 );
+-- Migration 0022 (P1-T7a). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at` seulement ; app_ro : rien.
 
 CREATE TABLE conversation_events (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
