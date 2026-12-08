@@ -15,7 +15,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS, 3);
     assert_eq!(limits::WIDGET_MAX_ATTACHMENTS_BYTES, 10 * limits::MIB);
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
-    assert_eq!(limits::ATTACHMENT_NAME_MAX_CHARS, 120); // P1-T7
+    assert_eq!(limits::ATTACHMENT_NAME_MAX_BYTES, 200); // P1-T7
     assert_eq!(limits::ATTACHMENT_SNIFF_BYTES, 64);
     assert_eq!(limits::MESSAGE_BODY_MAX_CHARS, 200_000);
     assert_eq!(limits::EMAIL_MAX_BYTES, 254);

@@ -54,6 +54,9 @@ fn ac_p1_t7_everything_else_is_quarantined() {
         mkv,
         isobmff(*b"xxxx"),
         b"%PD".to_vec(),
+        // Un programme dont l'en-tête contient « ftypisom », et un Matroska qui cite « webm » après son `DocType`.
+        b"MZ\x90\x00ftypisom\x00\x00\x00\x00".to_vec(),
+        [&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x88][..], b"matroskawebm"].concat(),
         Vec::new(),
     ];
     for content in others {
@@ -81,26 +84,55 @@ fn ac_p1_t7_filename_cleaned() {
     assert_eq!(clean(None, FileKind::Webm), "piece-jointe.webm");
     assert_eq!(clean(Some("outil.exe"), FileKind::Other), "outil.exe");
     assert_eq!(clean(None, FileKind::Other), "piece-jointe");
+    // Invisibles, séparateurs de ligne et sosies du point ou de la barre dans d'autres écritures : retirés.
+    assert_eq!(
+        clean(Some("fac\u{200b}tu\u{feff}re\u{2028}\u{ff0e}exe\u{ff0f}x.pdf"), FileKind::Pdf),
+        "factureexex.pdf"
+    );
+    assert_eq!(clean(Some("a';%22\u{00ad}.png"), FileKind::Png), "a22.png");
+    assert_eq!(clean(Some(&format!("facture.pdf{}.exe", " ".repeat(40))), FileKind::Other), "facture.pdf .exe");
+    // Noms réservés par Windows.
+    assert_eq!(clean(Some("CON.pdf"), FileKind::Pdf), "_CON.pdf");
+    assert_eq!(clean(Some("nul"), FileKind::Png), "_nul.png");
+    assert_eq!(clean(Some("com1.txt"), FileKind::Other), "_com1.txt");
+    assert_eq!(clean(Some("contrat.pdf"), FileKind::Pdf), "contrat.pdf");
+    assert_eq!(clean(Some("mon_fichier (2).pdf"), FileKind::Pdf), "mon_fichier (2).pdf");
+    // Borne en octets : 97 « é » (194 octets) puis « .pdf ».
     let long = clean(Some(&"é".repeat(500)), FileKind::Pdf);
-    assert_eq!(long.chars().count(), limits::ATTACHMENT_NAME_MAX_CHARS - 1); // 115 gardés, « .pdf » ajouté
+    assert_eq!((long.len(), long.chars().count()), (198, 101));
     assert_eq!(long.rsplit_once('.').map(|(_, e)| e), Some("pdf"));
+}
+
+/// Débuts de contenu de chaque type accepté, pour que la propriété exerce aussi l'extension imposée.
+fn heads() -> Vec<Vec<u8>> {
+    vec![
+        b"%PDF-1.7".to_vec(),
+        vec![0xFF, 0xD8, 0xFF, 0xE0],
+        b"GIF89a".to_vec(),
+        vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+        isobmff(*b"heic"),
+        isobmff(*b"mp42"),
+        isobmff(*b"qt  "),
+        Vec::new(),
+    ]
 }
 
 proptest! {
     /// Aucune entrée ne fait paniquer la lecture du type ni le nettoyage du nom, et le nom reste sûr et borné.
     #[test]
-    fn prop_p1_t7_sniff_and_clean_total(content in proptest::collection::vec(any::<u8>(), 0..96), raw in ".{0,300}") {
-        let kind = FileKind::sniff(&content);
+    fn prop_p1_t7_sniff_and_clean_total(
+        head in proptest::sample::select(heads()),
+        noise in proptest::collection::vec(any::<u8>(), 0..96),
+        raw in "\\PC{0,300}",
+    ) {
+        let kind = FileKind::sniff(&[head.clone(), noise].concat());
+        prop_assert!(head.is_empty() || kind != FileKind::Other);
         let name = FileName::clean(Some(&raw), kind);
         let text = name.as_str();
-        prop_assert!(!text.is_empty() && text.chars().count() <= limits::ATTACHMENT_NAME_MAX_CHARS);
-        let forbidden = |c: char| c.is_control() || "/\\\"<>:|?*".contains(c);
-        let bidi = |c: char| {
-            matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        };
-        let unsafe_chars = text.chars().filter(|c| forbidden(*c) || bidi(*c)).count();
-        prop_assert_eq!(unsafe_chars, 0);
-        prop_assert!(!text.starts_with('.') && !text.ends_with('.') && text.trim() == text);
+        prop_assert!(!text.is_empty() && text.len() <= limits::ATTACHMENT_NAME_MAX_BYTES);
+        let refused = text.chars().filter(|c| !(c.is_alphanumeric() || " ._-()+,@&_".contains(*c))).count();
+        prop_assert_eq!(refused, 0);
+        prop_assert!(!text.starts_with(['.', ' ']) && !text.ends_with(['.', ' ']) && !text.contains("  "));
         if kind != FileKind::Other {
             let extension = text.rsplit_once('.').map_or_else(String::new, |(_, e)| e.to_lowercase());
             prop_assert!(kind.extensions().contains(&extension.as_str()));

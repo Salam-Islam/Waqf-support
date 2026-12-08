@@ -75,6 +75,19 @@ fn ac_p1_t7_attachment_files_typed_by_content() -> Result<(), Error> {
         ]
     );
     assert_eq!(parsed(raw.as_bytes())?.attachments.len(), files.len());
+    // Photo « en ligne » (téléphone), sans nom ni disposition de pièce jointe : elle sort aussi. Un message imbriqué
+    // compte pour un seul fichier, en quarantaine ; la pièce qu'il contient ne sort pas.
+    let raw = "From: a@example.net\r\nMessage-ID: <t7b@example.net>\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSalam\r\n\
+        --b\r\nContent-Type: image/jpeg\r\nContent-Disposition: inline\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQSkZJRg==\r\n\
+        --b\r\nContent-Type: message/rfc822\r\n\r\nFrom: b@example.net\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n--c\r\nContent-Type: application/pdf\r\n\
+        Content-Disposition: attachment; filename=\"dedans.pdf\"\r\n\r\n%PDF-1.7\r\n--c--\r\n--b--\r\n";
+    let files = attachment_files(raw.as_bytes());
+    let seen: Vec<_> = files.iter().map(|f| (f.name.as_str(), f.kind)).collect();
+    assert_eq!(seen, [("piece-jointe.jpg", FileKind::Jpeg), ("piece-jointe", FileKind::Other)]);
+    assert_eq!(parsed(raw.as_bytes())?.attachments.len(), files.len());
     // Un brut que l'analyse refuse (trop de parties) ne donne aucune pièce.
     assert!(attachment_files(&wide(limits::MAX_MIME_PARTS + 1)).is_empty());
     Ok(())

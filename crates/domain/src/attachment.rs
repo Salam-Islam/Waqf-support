@@ -41,6 +41,13 @@ impl FileKind {
         let head = content.get(..limits::ATTACHMENT_SNIFF_BYTES).unwrap_or(content);
         let at = |from: usize, len: usize| head.get(from..from.saturating_add(len)).unwrap_or_default();
         let brand = at(8, 4);
+        // Un vrai conteneur ISO commence par la taille de sa boîte `ftyp`, petite et multiple de 4 : un programme dont
+        // l'en-tête contiendrait « ftyp » plus loin ne passe pas.
+        let ftyp_size =
+            u32::from_be_bytes([at(0, 1), at(1, 1), at(2, 1), at(3, 1)].map(|b| b.first().copied().unwrap_or(0)));
+        let iso = at(4, 4) == b"ftyp" && (16..=256).contains(&ftyp_size) && ftyp_size % 4 == 0;
+        // Élément `DocType` (0x4282) de l'en-tête EBML, de longueur 4 et de valeur « webm » : Matroska est refusé.
+        let webm_doctype = [0x42, 0x82, 0x84, b'w', b'e', b'b', b'm'];
         if head.starts_with(b"%PDF-") {
             FileKind::Pdf
         } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -51,13 +58,13 @@ impl FileKind {
             FileKind::Gif
         } else if head.starts_with(b"RIFF") && brand == b"WEBP" {
             FileKind::Webp
-        } else if at(4, 4) == b"ftyp" && HEIC_BRANDS.contains(&brand) {
+        } else if iso && HEIC_BRANDS.contains(&brand) {
             FileKind::Heic
-        } else if at(4, 4) == b"ftyp" && MP4_BRANDS.contains(&brand) {
+        } else if iso && MP4_BRANDS.contains(&brand) {
             FileKind::Mp4
-        } else if at(4, 4) == b"ftyp" && brand == b"qt  " {
+        } else if iso && brand == b"qt  " {
             FileKind::Mov
-        } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) && head.windows(4).any(|w| w == b"webm") {
+        } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) && head.windows(7).any(|w| w == webm_doctype) {
             FileKind::Webm
         } else {
             FileKind::Other
@@ -113,29 +120,42 @@ pub struct FileName(String);
 const DEFAULT_NAME: &str = "piece-jointe";
 /// Place gardée pour l'extension ajoutée (un point et au plus quatre lettres).
 const EXTENSION_ROOM: usize = 5;
-
-/// Caractères invisibles qui changent le sens d'écriture : ils servent à déguiser une extension.
-fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
+/// Ponctuation gardée dans un nom, en plus des lettres et des chiffres de toutes les écritures.
+const KEPT_PUNCTUATION: &str = " ._-()+,@&_";
+/// Noms que Windows réserve à des périphériques, quelle que soit l'extension.
+const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
 
 fn trimmed(name: &str) -> &str {
-    name.trim_matches(|c: char| c.is_whitespace() || c == '.')
+    name.trim_matches(|c: char| c == ' ' || c == '.')
+}
+
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().to_lowercase();
+    let numbered = |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && n != "0");
+    RESERVED.contains(&stem.as_str()) || numbered("com") || numbered("lpt")
 }
 
 impl FileName {
-    /// Garde le dernier élément du chemin, retire les caractères de contrôle, d'inversion du sens d'écriture et ceux
-    /// qu'un système de fichiers ou un en-tête HTTP interprète, borne la longueur, puis impose une extension du
-    /// type réel `kind` (ajoutée à la fin si le nom en porte une autre).
+    /// Liste blanche : du dernier élément du chemin, on ne garde que les lettres et chiffres (toutes écritures) et
+    /// `KEPT_PUNCTUATION`. Tout le reste disparaît : caractères de contrôle, invisibles ou d'inversion du sens
+    /// d'écriture, guillemets, points et barres d'autres écritures. Les espaces répétés sont réduits, la longueur
+    /// est bornée en octets, puis une extension du type réel `kind` est imposée (ajoutée si le nom en porte une autre).
     pub fn clean(raw: Option<&str>, kind: FileKind) -> FileName {
         let last = raw.unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
-        let kept: String =
-            last.chars().filter(|c| !c.is_control() && !is_bidi_control(*c) && !"\"<>:|?*".contains(*c)).collect();
-        let room = limits::ATTACHMENT_NAME_MAX_CHARS.saturating_sub(EXTENSION_ROOM);
-        let bounded: String = trimmed(&kept).chars().take(room).collect();
-        let mut name = trimmed(&bounded).to_owned();
+        let room = limits::ATTACHMENT_NAME_MAX_BYTES.saturating_sub(EXTENSION_ROOM);
+        let mut kept = String::new();
+        for c in last.chars().filter(|c| c.is_alphanumeric() || KEPT_PUNCTUATION.contains(*c)) {
+            let repeated_space = c == ' ' && kept.ends_with(' ');
+            if !repeated_space && kept.len().saturating_add(c.len_utf8()) <= room {
+                kept.push(c);
+            }
+        }
+        let mut name = trimmed(&kept).to_owned();
         if name.is_empty() {
             DEFAULT_NAME.clone_into(&mut name);
+        }
+        if reserved(&name) {
+            name.insert(0, '_');
         }
         if let Some(wanted) = kind.extensions().first() {
             let current = name.rsplit_once('.').map(|(_, extension)| extension.to_lowercase());

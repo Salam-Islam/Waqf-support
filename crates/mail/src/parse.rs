@@ -10,7 +10,7 @@ use domain::limits;
 use domain::parsed::{
     Attachment, DsnReport, IdempotenceKey, KeyAuth, ParseOutcome, ParseRefusal, ParsedEmail, Sender, SuspicionReason,
 };
-use mail_parser::{AddressList, Message, MessageParser, PartFlags, TextList};
+use mail_parser::{AddressList, Message, MessageParser, PartFlags, PartRole, TextList};
 
 /// En-têtes lus pour la classification (P1-T4).
 const CLASSIFICATION_HEADERS: [&str; 8] = [
@@ -35,6 +35,19 @@ fn declared_mime(part: &mail_parser::MessagePart<'_>) -> String {
     )
 }
 
+/// Les fichiers d'un message : ses pièces jointes, et aussi les images et vidéos « en ligne » que le logiciel de
+/// l'expéditeur place dans le corps (cas des photos envoyées d'un téléphone). Un message imbriqué compte pour un seul
+/// fichier ; ses propres pièces ne sortent pas.
+fn file_parts<'m>(message: &'m Message<'_>) -> impl Iterator<Item = mail_parser::MessagePart<'m>> {
+    message
+        .messages()
+        .next()
+        .into_iter()
+        .flat_map(|root| root.parts())
+        .filter(|part| matches!(part.role(), PartRole::Attachment | PartRole::MediaBody))
+        .take(limits::MAX_MIME_PARTS)
+}
+
 /// Une pièce jointe sortie du brut, prête à être rangée : type lu dans le contenu, nom nettoyé (P1-T7a).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentFile {
@@ -45,16 +58,14 @@ pub struct AttachmentFile {
 }
 
 /// Les pièces jointes de `raw`, dans l'ordre du message et le même que `ParsedEmail::attachments`. Mêmes bornes que
-/// `parse` (profondeur, nombre de parties) : un brut que `parse` refuse ne donne aucune pièce.
+/// `parse` pour la profondeur et le nombre de parties : au-delà, aucune pièce.
 pub fn attachment_files(raw: &[u8]) -> Vec<AttachmentFile> {
     let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
     let Some(message) = parser.parse(raw) else { return Vec::new() };
     if message.parts().any(|part| part.flags().contains(PartFlags::LIMIT_REACHED)) {
         return Vec::new();
     }
-    message
-        .attachments()
-        .take(limits::MAX_MIME_PARTS)
+    file_parts(&message)
         .map(|part| {
             let content = part.decoded().into_owned();
             let kind = FileKind::sniff(&content);
@@ -139,9 +150,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         text.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
         html.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
     );
-    let attachments = message
-        .attachments()
-        .take(limits::MAX_MIME_PARTS)
+    let attachments = file_parts(&message)
         .map(|part| Attachment {
             name: part.attachment_name().map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS)),
             declared_mime: declared_mime(&part),
