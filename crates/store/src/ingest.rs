@@ -113,9 +113,19 @@ pub async fn thread_index(
 ) -> Result<ThreadLookup, RepoError> {
     let ids: Vec<&str> = header_ids.iter().take(limits::PARSED_MAX_REFERENCES + 1).map(String::as_str).collect();
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT m.conversation_id::text FROM unnest($1::text[]) WITH ORDINALITY AS h(mid, ord)
-         JOIN email_meta e ON e.rfc_message_id = h.mid JOIN messages m ON m.id = e.message_id_pk
-         ORDER BY h.ord, m.created_at, m.id LIMIT $2",
+        // Deuxième branche : nos `Message-ID` sortants, `<id de la réponse>@<reply_domain>` (EMAIL §4.1). Le `CASE`
+        // garantit qu'aucun texte qui n'est pas un UUID n'est converti.
+        "SELECT x.conversation_id::text FROM (
+           SELECT h.ord, m.created_at, m.id, m.conversation_id FROM unnest($1::text[]) WITH ORDINALITY AS h(mid, ord)
+           JOIN email_meta e ON e.rfc_message_id = h.mid JOIN messages m ON m.id = e.message_id_pk
+           UNION ALL
+           SELECT h.ord, m.created_at, m.id, m.conversation_id FROM unnest($1::text[]) WITH ORDINALITY AS h(mid, ord)
+           JOIN messages m ON m.kind = 'public_reply' AND m.id = CASE
+             WHEN h.mid ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@[^@]+$'
+             THEN split_part(h.mid, '@', 1)::uuid END
+           JOIN conversations c ON c.id = m.conversation_id
+           JOIN mailboxes b ON b.id = c.mailbox_id AND lower(b.reply_domain) = lower(split_part(h.mid, '@', 2))
+         ) x ORDER BY x.ord, x.created_at, x.id LIMIT $2",
     )
     .bind(&ids)
     .bind(i64::try_from(ids.len()).map_err(|_| RepoError::Corrupt)?)

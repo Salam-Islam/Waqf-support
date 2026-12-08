@@ -64,7 +64,7 @@ d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublo
 
 Ordre de priorité, le premier qui réussit gagne :
 
-1. **Adresse de réponse signée** (seulement si `plus_addressing` est activé pour la boîte ; sinon l'étape est sautée et le `Reply-To` reste l'adresse support) dans `To`/`Cc`/`Delivered-To` : `support+r.<conv_b32>.<mac>@<reply_domain>`,
+1. **Adresse de réponse signée** (seulement si `plus_addressing` est activé pour la boîte ; sinon l'étape est sautée et la réponse sort sans `Reply-To` : le contact répond à l'adresse de la boîte, §4.1) dans `To`/`Cc`/`Delivered-To` : `support+r.<conv_b32>.<mac>@<reply_domain>`,
    avec `mac` = 10 premiers caractères base32 de `HMAC-SHA256(clé_réponse, conv_id)`. Adresses lues dans l'ordre `Delivered-To` (posé par notre
    serveur), `To`, `Cc`, 50 au plus. Si le MAC est invalide, on passe à l'étape suivante : seul un compteur l'enregistre, jamais le jeton ni l'adresse.
    Deux jetons valides pour deux conversations différentes sont ignorés (étape suivante), avec une alerte qui ne cite que l'identifiant du registre.
