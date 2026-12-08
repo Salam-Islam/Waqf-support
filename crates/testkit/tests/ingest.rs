@@ -276,6 +276,44 @@ async fn ac_p1_t5_effects_applied_by_decide(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// EMAIL §3, étape 2 : le `Message-ID` d'une réponse que nous avons envoyée (`<id du message>@<reply_domain>`)
+/// rattache la réponse du contact, même sans adresse signée ni numéro dans le sujet. Un autre domaine, un identifiant
+/// inconnu ou mal formé ne rattachent rien et ne font pas échouer la lecture.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_thread_index_knows_our_sent_message_ids(pool: PgPool) -> TestResult {
+    const REPLY: &str = "0190a8f0-0000-7000-8000-0000000000e1";
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 1).await?;
+    let p = inbound.first().ok_or("email stocké")?;
+    let first = opened(ingest(&app, p, &email("orig@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'Aïcha', 'agent') RETURNING id)
+         INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT $1::uuid, $2::uuid, 'public_reply', a.id, 'Salam', 'sent' FROM a",
+    )
+    .bind(REPLY)
+    .bind(first.to_string())
+    .execute(&pool)
+    .await?;
+    let domain: String = sqlx::query_scalar("SELECT reply_domain FROM mailboxes").fetch_one(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let contact = EmailAddress::parse(FROM)?;
+    let mut matches = Vec::new();
+    for header in [
+        format!("{REPLY}@{domain}"),
+        format!("{}@{domain}", REPLY.to_ascii_uppercase()),
+        format!("{REPLY}@autre.example.com"),
+        format!("0190a8f0-0000-7000-8000-00000000ffff@{domain}"),
+        format!("pas-un-uuid@{domain}"),
+        REPLY.to_owned(),
+    ] {
+        let lookup = thread_index(&mut conn, TokenCheck::Absent, &[header], None, Some(&contact)).await?;
+        matches.push(lookup.input.header_matches);
+    }
+    assert_eq!(matches, vec![vec![first], vec![first], vec![], vec![], vec![], vec![]]);
+    Ok(())
+}
+
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t5_thread_index_reads_known(pool: PgPool) -> TestResult {
     let app = app_pool(&pool).await?;

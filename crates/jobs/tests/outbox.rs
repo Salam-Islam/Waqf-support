@@ -133,6 +133,7 @@ async fn state(pool: &PgPool) -> Result<(Option<String>, String), Error> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
     fixture(&pool, &[("ancienne@example.net", "bouncing"), ("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE mailboxes SET plus_addressing = true").execute(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![]);
     assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
@@ -153,6 +154,21 @@ async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
     let conversation = reply_conversation(&reply_to, "reply.example.org", &[keys()?.signer()]);
     assert_eq!(conversation.map(|c| c.to_string()).as_deref(), Some(CONVERSATION));
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
+/// Boîte sans adresses « + » (réglage par défaut, EMAIL §3) : la réponse part sans `Reply-To` signé, le contact
+/// répond donc à l'adresse de la boîte. Le réglage lu est celui de la base au moment de l'envoi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_worker_no_signed_reply_to_without_plus_addressing(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    let raw = String::from_utf8(mail.raw)?;
+    assert!(!raw.lines().any(|l| l.to_ascii_lowercase().starts_with("reply-to:")) && !raw.contains("+r."), "{raw}");
+    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
     Ok(())
 }
 
@@ -320,6 +336,7 @@ fn ac_p1_t9b_opener_refuses_non_mailbox_secret() -> TestResult {
         host: "smtp.example.org".to_owned(),
         port: 587,
         secret_ref: secret.to_owned(),
+        plus_addressing: false,
     };
     for refused in ["db_password", "csrf_key", "reply_key", "../db_password", "mailbox-absent", "mailbox-"] {
         assert!(open(&mailbox(refused)).is_err(), "{refused}");
