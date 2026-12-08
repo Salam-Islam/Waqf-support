@@ -34,6 +34,11 @@ cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issue
 cosign verify-attestation --type cyclonedx "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
 	die "attestation SBOM absente ou invalide : $ref"
 
+# Sortie de l'application limitée au courrier (waqf-egress.service, posé par setup-server.sh) : sans ce filtre, le
+# réseau `mail` de compose.yaml donnerait à l'application tout Internet. Vérifié avant toute commande Docker.
+systemctl is-active --quiet waqf-egress.service ||
+	die "filtre de sortie inactif (waqf-egress.service) : relancer setup-server.sh, voir docs/OPERATIONS.md"
+
 previous=""
 if [[ -f $STATE/current-digest ]]; then
 	previous=$(<"$STATE/current-digest")

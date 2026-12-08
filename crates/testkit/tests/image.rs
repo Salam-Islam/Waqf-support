@@ -162,6 +162,9 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
         ("db_password", format!("app-{}", std::process::id())),
         ("migrator_password", format!("migrator-{}", std::process::id())),
         ("superuser_password", format!("superuser-{}", std::process::id())),
+        // Courrier (P0-T9c4) : les deux fichiers doivent exister pour que compose démarre `app` ; aucune boîte ne les désigne ici.
+        ("reply_key", "12".repeat(32)),
+        ("mailbox-support", String::new()),
     ] {
         std::fs::write(secrets.join(name), format!("{value}\n"))?;
     }

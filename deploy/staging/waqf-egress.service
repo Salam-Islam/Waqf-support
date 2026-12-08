@@ -1,0 +1,12 @@
+[Unit]
+Description=Filtre de sortie du réseau « courrier » du staging Waqf (ports 465, 587, 993 et DNS seulement)
+# Avant Docker, et exigé par lui : si le filtre ne se pose pas, aucun conteneur ne démarre (jamais de sortie sans filtre).
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/waqf-egress.sh
+
+[Install]
+RequiredBy=docker.service
