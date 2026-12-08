@@ -1,6 +1,7 @@
 //! Sortie « courrier » du staging (P0-T9c4), lue sans Docker ni droits root. L'application reste coupée d'Internet,
 //! sauf vers les serveurs de courrier : un réseau à part (`mail`, pont `waqf-mail`) que seul `app` rejoint, filtré sur
-//! l'hôte par `waqf-egress.sh` (ports 465, 587 et 993, plus le DNS ; tout le reste est jeté). Le filtre est exigé avant
+//! l'hôte par `waqf-egress.sh` (ports 465, 587 et 993, plus le DNS ; tout le reste est jeté, y compris ce qui vise
+//! l'hôte lui-même et tout IPv6). Le filtre est exigé avant
 //! Docker au démarrage, et `deploy.sh` refuse de livrer s'il n'est pas actif. `iptables` et `systemctl` sont simulés.
 
 use std::error::Error;
@@ -61,7 +62,7 @@ fn ac_p0_t9c_mail_network_for_app_only() -> TestResult {
     let networks = compose.split("\nnetworks:\n").nth(1).ok_or("clé networks absente")?;
     let mail = block(networks, "mail")?;
     assert!(has_line(&mail, "com.docker.network.bridge.name: waqf-mail"), "pont nommé waqf-mail");
-    assert!(!mail.contains("enable_ipv6"), "pas d'IPv6 sur le réseau du courrier");
+    assert!(has_line(&mail, "enable_ipv6: false"), "pas d'IPv6 sur le réseau du courrier");
     assert!(has_line(&block(networks, "internal")?, "internal: true"), "le réseau interne reste sans sortie");
     Ok(())
 }
@@ -70,8 +71,8 @@ fn ac_p0_t9c_mail_network_for_app_only() -> TestResult {
 fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
     // `iptables -C` répond « absent » : le saut n'est pas encore posé.
     let absent = "case \"$*\" in *' -C '*) exit 1;; esac";
-    let dir =
-        sandbox("filter", &[("iptables", absent), ("iptables-restore", "cat >> \"$(dirname \"$0\")/../rules\"")])?;
+    let restore = "cat >> \"$(dirname \"$0\")/../rules\"";
+    let dir = sandbox("filter", &[("iptables", absent), ("ip6tables", absent), ("iptables-restore", restore)])?;
     let out = Command::new("bash")
         .arg(staging().join("waqf-egress.sh"))
         .env_clear()
@@ -98,6 +99,27 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
     // (DOCKER-USER n'est jamais vidée) restent en place.
     assert!(has_line(&calls, "iptables -w -I DOCKER-USER -i waqf-mail -j WAQF-MAIL"), "{calls}");
     assert!(!calls.contains("-F DOCKER-USER") && !rules.contains(":DOCKER-USER"), "DOCKER-USER jamais vidée");
+    // DOCKER-USER ne voit pas ce qui vise l'hôte lui-même (SSH, passerelle du pont) : jeté dans INPUT. Et aucun IPv6.
+    for rule in [
+        "iptables -w -I INPUT -i waqf-mail -j DROP",
+        "ip6tables -w -I DOCKER-USER -i waqf-mail -j DROP",
+        "ip6tables -w -I INPUT -i waqf-mail -j DROP",
+    ] {
+        assert!(has_line(&calls, rule), "{rule} attendu : {calls}");
+    }
+
+    // Deuxième passage, sauts déjà posés (`-C` répond « présent ») : aucun doublon.
+    let again =
+        sandbox("again", &[("iptables", "true"), ("ip6tables", "true"), ("iptables-restore", "cat >/dev/null")])?;
+    let out = Command::new("bash")
+        .arg(staging().join("waqf-egress.sh"))
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", again.join("bin").display()))
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!fs::read_to_string(again.join("calls.log"))?.contains(" -I "), "saut posé deux fois");
+    let _ = fs::remove_dir_all(again);
     let _ = fs::remove_dir_all(dir);
     Ok(())
 }
@@ -105,7 +127,7 @@ fn ac_p0_t9c_egress_filter_allows_mail_ports_only() -> TestResult {
 #[test]
 fn ac_p0_t9c_egress_filter_fails_closed() -> TestResult {
     // Règles refusées par le noyau : le script échoue, donc l'unité aussi, et Docker (qui l'exige) ne démarre pas.
-    let dir = sandbox("closed", &[("iptables", "true"), ("iptables-restore", "exit 1")])?;
+    let dir = sandbox("closed", &[("iptables", "true"), ("ip6tables", "true"), ("iptables-restore", "exit 1")])?;
     let out = Command::new("bash")
         .arg(staging().join("waqf-egress.sh"))
         .env_clear()
@@ -129,6 +151,7 @@ fn ac_p0_t9c_egress_filter_fails_closed() -> TestResult {
     for line in [
         "install -m 755 -o root -g root \"$here/waqf-egress.sh\" /usr/local/sbin/waqf-egress.sh",
         "install -m 644 -o root -g root \"$here/waqf-egress.service\" /etc/systemd/system/waqf-egress.service",
+        "/usr/local/sbin/waqf-egress.sh",
         "systemctl enable --now waqf-egress.service >/dev/null",
     ] {
         assert!(has_line(&setup, line), "setup-server.sh : {line} attendu");

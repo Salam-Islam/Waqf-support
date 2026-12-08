@@ -136,6 +136,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 install -m 755 -o root -g root "$here/waqf-egress.sh" /usr/local/sbin/waqf-egress.sh
 install -m 644 -o root -g root "$here/waqf-egress.service" /etc/systemd/system/waqf-egress.service
 systemctl daemon-reload
+# Lancé ici à chaque passage : une unité déjà active ne rejouerait pas un script mis à jour (et la redémarrer
+# redémarrerait Docker). Le script remplace ses règles d'un seul coup et ne pose chaque saut qu'une fois.
+/usr/local/sbin/waqf-egress.sh
 systemctl enable --now waqf-egress.service >/dev/null
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer)
 missing=0

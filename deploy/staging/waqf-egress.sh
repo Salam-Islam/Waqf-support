@@ -5,7 +5,9 @@
 # est permis pour résoudre le nom du serveur de courrier. Tout le reste est jeté : ni web, ni SSH, ni port 25.
 # La chaîne WAQF-MAIL est remplacée d'un seul coup (iptables-restore) : jamais d'instant sans filtre. DOCKER-USER, que
 # Docker consulte avant ses propres règles et ne vide jamais, n'est ni vidée ni réécrite : on y ajoute un seul saut.
-# IPv4 seulement : le réseau `mail` n'a pas d'IPv6. Une erreur arrête le script, donc l'unité, donc Docker.
+# DOCKER-USER ne voit que ce qui traverse l'hôte : ce qui vise l'hôte lui-même (SSH, passerelle du pont) passe par INPUT,
+# où tout ce qui entre par ce pont est jeté. Le réseau `mail` n'a pas d'IPv6 ; par précaution, tout IPv6 venu de ce pont
+# est jeté aussi. Une erreur arrête le script, donc l'unité, donc Docker.
 set -euo pipefail
 
 iptables-restore -w --noflush <<'RULES'
@@ -20,3 +22,7 @@ RULES
 # Au tout premier démarrage, Docker n'a pas encore créé DOCKER-USER : la créer ici ne le gêne pas (il la réutilise).
 iptables -w -N DOCKER-USER 2>/dev/null || true
 iptables -w -C DOCKER-USER -i waqf-mail -j WAQF-MAIL 2>/dev/null || iptables -w -I DOCKER-USER -i waqf-mail -j WAQF-MAIL
+iptables -w -C INPUT -i waqf-mail -j DROP 2>/dev/null || iptables -w -I INPUT -i waqf-mail -j DROP
+ip6tables -w -N DOCKER-USER 2>/dev/null || true
+ip6tables -w -C DOCKER-USER -i waqf-mail -j DROP 2>/dev/null || ip6tables -w -I DOCKER-USER -i waqf-mail -j DROP
+ip6tables -w -C INPUT -i waqf-mail -j DROP 2>/dev/null || ip6tables -w -I INPUT -i waqf-mail -j DROP

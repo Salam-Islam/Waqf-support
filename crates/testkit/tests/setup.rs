@@ -58,8 +58,8 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
         assert!(has_line(&script, line), "setup-server.sh : {line} attendu");
     }
     assert_eq!(script.matches("ufw allow ").count(), 3, "seuls 22, 80 et 443 sont ouverts");
-    // Les cinq secrets de compose.yaml, générés au hasard et jamais affichés.
-    for secret in ["csrf_key", "db_password", "ip_hash_key", "migrator_password", "superuser_password"] {
+    // Les six secrets aléatoires de compose.yaml, générés au hasard et jamais affichés.
+    for secret in ["csrf_key", "db_password", "ip_hash_key", "migrator_password", "superuser_password", "reply_key"] {
         assert!(script.contains(secret), "secret {secret}");
     }
     assert!(script.contains("openssl rand -hex 32"), "secrets aléatoires");

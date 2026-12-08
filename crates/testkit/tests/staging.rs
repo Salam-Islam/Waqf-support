@@ -124,7 +124,7 @@ fn ac_p0_t9b_staging_containers_hardened() -> TestResult {
     }
     // Chaque conteneur ne reçoit que ses secrets : l'application jamais ceux de migrator ou du superutilisateur.
     let expected = [
-        ("app", &["csrf_key", "db_password", "ip_hash_key"][..]),
+        ("app", &["csrf_key", "db_password", "ip_hash_key", "reply_key", "mailbox-support"][..]),
         ("migrate", &["migrator_password"]),
         ("bootstrap", &["superuser_password"]),
         ("postgres", &["superuser_password", "migrator_password", "db_password"]),
@@ -136,7 +136,9 @@ fn ac_p0_t9b_staging_containers_hardened() -> TestResult {
             .split_once("    secrets:\n")
             .map_or("", |(_, rest)| rest)
             .lines()
-            .take_while(|l| l.starts_with("      - "))
+            // Un commentaire au milieu de la liste ne la termine pas : toute la liste est comparée.
+            .take_while(|l| l.starts_with("      - ") || l.starts_with("      #"))
+            .filter(|l| l.starts_with("      - "))
             .map(|l| l.trim_start_matches("      - "))
             .collect();
         assert_eq!(listed, secrets, "{name} : secrets reçus");

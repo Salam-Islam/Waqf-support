@@ -5,7 +5,8 @@
 # Variables (environnement du déploiement, voir OPERATIONS §2) :
 #   WAQF_APP_DIGEST  digest `sha256:…` de l'image signée (jamais une étiquette)
 #   WAQF_DOMAIN      domaine public servi par Caddy (certificat automatique)
-#   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, ip_hash_key, migrator_password, superuser_password
+#   WAQF_SECRETS     dossier des secrets : csrf_key, db_password, ip_hash_key, migrator_password, superuser_password,
+#                       reply_key et mailbox-support (mot de passe de la boîte mail, écrit par le propriétaire)
 #                       (root:waqf-secrets, GID 10999, en 0440)
 #   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
 # Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
@@ -184,8 +185,9 @@ networks:
   internal:
     internal: true
   # Sortie de l'application vers les serveurs de courrier, et rien d'autre : le pont a un nom fixe, que désigne le
-  # filtre de l'hôte (waqf-egress.sh : ports 465, 587 et 993, DNS ; le reste est jeté). IPv4 seulement, comme le filtre.
+  # filtre de l'hôte (waqf-egress.sh : ports 465, 587 et 993, DNS ; le reste est jeté, IPv6 compris).
   mail:
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.name: waqf-mail
 
