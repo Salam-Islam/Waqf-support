@@ -8,11 +8,13 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ConversationNumber;
 use domain::authz::{can_assign, can_reply, read_scope};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
+use domain::{ConversationId, ConversationNumber};
+use store::conversation::PgRepo;
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
+use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{PaletteAction, Screen, load_screen, view_visible};
 use crate::session::signed_in;
@@ -112,10 +114,30 @@ struct ConversationPage<'a> {
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
+    /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
+    tags: Vec<TagChip>,
+    addable: Vec<TagChip>,
     /// Autres demandes du même contact (panneau de détails).
     recent: Vec<Recent>,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
     shortcuts: Vec<(&'static str, &'static str)>,
+}
+
+/// Étiquette affichée : libellé dans la langue de l'agent et couleur du catalogue.
+struct TagChip {
+    id: String,
+    label: String,
+    color: String,
+}
+
+/// Libellé dans la langue de la page (fr, ar ou en ; toute autre langue donne le français).
+fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
+    let label = match lang {
+        "ar" => tag.labels.ar(),
+        "en" => tag.labels.en(),
+        _ => tag.labels.fr(),
+    };
+    TagChip { id: tag.id.as_uuid().to_string(), label: label.to_owned(), color: tag.color.as_str().to_owned() }
 }
 
 /// Autre demande du contact : le sujet est absent pour une conversation sensible (« Sensible » est affiché à la place).
@@ -198,9 +220,20 @@ pub(crate) async fn page(
             Some(page) => inbox::recent_requests(&mut conn, &page.head.id, read_scope(&principal)).await?,
             None => Vec::new(),
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent)))
+        let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
+            tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
+            RepoError::Corrupt
+        })?;
+        let posed = match page.as_ref().map(|p| ConversationId::parse(&p.head.id)) {
+            Some(Ok(id)) => {
+                PgRepo::new(state.pool.clone()).load(id).await?.map(|c| c.tags().collect()).unwrap_or_default()
+            }
+            Some(Err(_)) => return Err(RepoError::Corrupt),
+            None => Vec::new(),
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed)))
     };
-    let (page, agents, recent) = match found.await {
+    let (page, agents, recent, catalogue, posed) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -244,6 +277,7 @@ pub(crate) async fn page(
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });
+    let can_triage = triage.is_some();
     let resolvable = triage.as_ref().is_some_and(|t| t.head.iter().any(|(value, ..)| *value == "resolve"));
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
@@ -306,8 +340,17 @@ pub(crate) async fn page(
     screen.actions = actions;
     let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
+        let lang = tr.lang().to_owned();
+        let tags = catalogue.iter().filter(|t| posed.contains(&t.id)).map(|t| tag_chip(t, &lang)).collect();
+        let addable = catalogue
+            .iter()
+            .filter(|t| t.state == TagState::Active && !posed.contains(&t.id))
+            .map(|t| tag_chip(t, &lang))
+            .collect();
         let view = ConversationPage {
             tr,
+            tags,
+            addable: if can_triage { addable } else { Vec::new() },
             csrf_token,
             screen,
             assignee_name: neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default()),
