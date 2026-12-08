@@ -289,6 +289,17 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert_eq!(count("  - id: CVE-"), 33, "33 exceptions accordées le 8 déc. 2026");
     assert_eq!(count("    expired_at: 2026-12-22"), 33, "chaque exception finit le 22 déc. 2026");
     assert_eq!(count("    statement: "), 33, "chaque exception est justifiée");
+    assert_eq!(count("      - usr/"), 27, "exceptions des binaires Go limitées à leur fichier");
+    // Rien d'autre dans le fichier : une entrée d'une autre forme ou une autre section change ce compte.
+    let data: Vec<&str> = exceptions.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(data.first(), Some(&"vulnerabilities:"), "une seule section : vulnerabilities");
+    assert_eq!(data.len(), 1 + 33 * 3 + 27 * 2, "lignes du fichier d'exceptions");
+    // Aucun autre moyen de taire un constat, dans aucun job : ni autre fichier, ni politique, ni VEX, ni fichier sauté.
+    let quiet = |l: &&str| !l.trim_start().starts_with('#') && l.replace("--ignore-unfixed", "").contains("ignore");
+    assert_eq!(watch.lines().filter(quiet).count(), 1, "une seule ligne lit des exceptions");
+    for word in ["--vex", "--skip-", "--ignore-policy", "--ignore-status"] {
+        assert!(!watch.contains(word), "interdit dans la veille : {word}");
+    }
     let logout = image.find("docker logout ghcr.io").ok_or("déconnexion du registre absente")?;
     assert!(logout < image.find("--exit-code 1").unwrap_or(0), "déconnexion du registre avant Trivy");
     Ok(())

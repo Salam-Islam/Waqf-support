@@ -5,7 +5,7 @@
 vulnerabilities:
   - id: CVE-2026-140044
     expired_at: 2026-12-22
-    statement: Caddy, BusyBox d'Alpine. Aucun service de BusyBox ne tourne dans le conteneur.
+    statement: Caddy, BusyBox d'Alpine. Seul son wget sert, au déploiement, vers l'application sur le réseau interne.
   - id: CVE-2026-107494
     expired_at: 2026-12-22
     statement: Caddy, OpenSSL d'Alpine (QUIC). Caddy est écrit en Go et n'emploie pas cette bibliothèque pour TLS.
@@ -19,13 +19,13 @@ vulnerabilities:
     statement: Caddy, golang.org/x/net/html (déni de service). Notre Caddyfile ne fait analyser aucun HTML par Caddy.
   - id: CVE-2025-6020
     expired_at: 2026-12-22
-    statement: PostgreSQL, linux-pam de Debian 12. Aucune connexion PAM, conteneur joignable par le réseau interne seulement.
+    statement: PostgreSQL, linux-pam de Debian 12. Authentification scram-sha-256, pas PAM ; conteneur sans réseau, socket Unix seulement.
   - id: CVE-2026-124851
     expired_at: 2026-12-22
-    statement: PostgreSQL, zstd de Debian 12. Conteneur joignable par le réseau interne seulement.
+    statement: PostgreSQL, zstd de Debian 12. Conteneur sans réseau, socket Unix seulement.
   - id: CVE-2026-85091
     expired_at: 2026-12-22
-    statement: PostgreSQL, zlib de Debian 12. Conteneur joignable par le réseau interne seulement.
+    statement: PostgreSQL, zlib de Debian 12. Conteneur sans réseau, socket Unix seulement.
   - id: CVE-2025-68121
     paths:
       - usr/local/bin/gosu
