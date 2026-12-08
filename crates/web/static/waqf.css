@@ -338,3 +338,11 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 .form-error { padding: 0.5rem 0.75rem; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .hint { margin-block: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
+
+/* Étiquettes du panneau de détails (P1-T11b2) : liste verticale, retrait à côté de chaque étiquette. */
+.tag-list { display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; list-style: none; inline-size: 100%; }
+.tag-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.tag-list form { flex-direction: row; inline-size: auto; }
+.facts .facts-wide { grid-column: 1 / -1; }
+.facts .tag-add { flex-direction: row; align-items: center; gap: 0.5rem; margin-block-start: 0.25rem; }
+.facts .tag-add select { flex: 1; }

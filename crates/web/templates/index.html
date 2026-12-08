@@ -4,6 +4,9 @@
 <main id="main">
 <h1>{{ tr.msg("app-name") }}</h1>
 <p>{{ tr.msg("home-intro") }}</p>
+{%- if signed_in %}
+<p><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+{%- endif %}
 <button type="button" hx-post="/ping" hx-target="#pong">{{ tr.msg("ping-button") }}</button>
 <p id="pong" aria-live="polite"></p>
 {%- if signed_in %}

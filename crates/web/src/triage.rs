@@ -1,4 +1,4 @@
-//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation et priorité. Un formulaire de deux champs,
+//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité et étiquettes (P1-T11b2). Un formulaire de deux champs,
 //! `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
 //! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide` : les règles des
 //! demandes sensibles (pas de résolution sans les quatre yeux) restent celles du domaine.
@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::{CanAssign, can_assign, read_scope};
 use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
-use domain::{AgentId, ConversationNumber, Timestamp, Version, limits};
+use domain::{AgentId, ConversationNumber, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
@@ -26,6 +26,8 @@ pub(crate) enum Kind {
     Assign,
     Status,
     Priority,
+    Tag,
+    Untag,
 }
 
 /// Champs `version` et `value`, chacun présent une seule fois, et rien d'autre.
@@ -84,6 +86,14 @@ pub(crate) async fn set_priority(
     run(Kind::Priority, state, headers, number, form).await
 }
 
+pub(crate) async fn tag(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
+    run(Kind::Tag, state, headers, number, form).await
+}
+
+pub(crate) async fn untag(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
+    run(Kind::Untag, state, headers, number, form).await
+}
+
 enum Outcome {
     Done,
     NotFound,
@@ -114,6 +124,8 @@ async fn run(
         Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
         Kind::Status => status_command(cap, &value, now),
         Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),
+        Kind::Tag => TagId::parse(&value).ok().map(|tag| Command::Tag { cap, tag }),
+        Kind::Untag => TagId::parse(&value).ok().map(|tag| Command::Untag { cap, tag }),
     };
     let Some(command) = command else { return StatusCode::BAD_REQUEST.into_response() };
     let done = async {
@@ -128,6 +140,7 @@ async fn run(
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
             Err(DomainError::SensitiveRequiresFourEyes) => return Ok(Outcome::Refused("triage-sensitive")),
             Err(DomainError::InvalidTransition) => return Ok(Outcome::Refused("triage-invalid")),
+            Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
         repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
@@ -143,6 +156,8 @@ async fn run(
         Err(RepoError::StaleVersion) => status(&state, &headers, StatusCode::CONFLICT, "triage-stale"),
         // Vérifié dans la transaction d'écriture (`store::conversation::write_change`) : désactivé, `viewer` ou inconnu.
         Err(RepoError::AssigneeUnavailable) => status(&state, &headers, StatusCode::CONFLICT, "triage-unknown-agent"),
+        // Tag archivé ou inconnu : vérifié dans la même transaction d'écriture, rien n'est écrit.
+        Err(RepoError::TagUnavailable) => status(&state, &headers, StatusCode::CONFLICT, "triage-tag-unavailable"),
         Err(error) => {
             tracing::error!(%error, "tri refusé par la base");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

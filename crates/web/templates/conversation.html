@@ -128,6 +128,41 @@
 {%- endif %}
 <dt>{{ tr.msg("details-status") }}</dt>
 <dd>{{ tr.msg(status) }}</dd>
+<dt class="facts-wide">{{ tr.msg("details-tags") }}</dt>
+<dd class="facts-wide">
+{%- if tags.is_empty() %}
+{{ tr.msg("details-no-tags") }}
+{%- else %}
+<ul class="tag-list">
+{%- for tg in tags %}
+<li><span class="tag-name"><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
+{%- if let Some(t) = triage %}
+<form hx-post="/c/{{ number }}/untag" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="value" value="{{ tg.id }}">
+<button class="button-link">{{ tr.msg("triage-tag-remove") }}<span class="visually-hidden"> <bdi>{{ tg.label }}</bdi></span></button>
+</form>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if let Some(t) = triage %}
+{%- if !addable.is_empty() %}
+<form class="tag-add" hx-post="/c/{{ number }}/tag" autocomplete="off" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}">
+<label class="visually-hidden" for="triage-tag">{{ tr.msg("triage-tag-choose") }}</label>
+<select id="triage-tag" name="value" required>
+<option value="" disabled selected>{{ tr.msg("triage-tag-choose") }}</option>
+{%- for tg in addable %}
+<option value="{{ tg.id }}">{{ tg.label }}</option>
+{%- endfor %}
+</select>
+<button class="button-neutral">{{ tr.msg("triage-tag-add") }}</button>
+</form>
+{%- endif %}
+{%- endif %}
+</dd>
 </dl>
 {%- if triage.is_some() %}
 <p id="triage-status" role="status"></p>
