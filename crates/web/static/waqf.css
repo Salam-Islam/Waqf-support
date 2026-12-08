@@ -1,65 +1,70 @@
 /* Interface Waqf Support (P1-T8d). Propriétés logiques seulement : la page arabe (dir="rtl") se retourne sans règle à part.
-   Polices du système, aucune image, aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+   Palette « Manuscrit » (docs/DESIGN.md §4). Police IBM Plex (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
-  --surface: #f3f5f8;
-  --text: #1b1f24;
-  --muted: #4b5563;
-  --line: #c4cad2;
-  --field: #6b7280;
-  --accent: #0b5cad;
+  --ground: #efede8;
+  --surface: #f5f4f1;
+  --text: #1b1a17;
+  --muted: #5c5a54;
+  --line: #cfccc4;
+  --field: #8a877f;
+  --accent: #2a3c9c;
   --on-accent: #ffffff;
-  --focus: #0a4a8f;
-  --warn-bg: #fff4d6;
-  --warn-text: #5c3d00;
-  --warn-line: #b7791f;
-  --danger-bg: #fde8e8;
-  --danger-text: #8a1c1c;
-  --danger-line: #c53030;
-  --info-bg: #e1effe;
-  --info-text: #0a4a8f;
-  --hairline: #e3e6ea;
-  --tint: #e2ecf8;
-  --tint-strong: #c9d6e6;
-  --avatar: #e3e6ea;
-  --solid: #1b1f24;
+  --focus: #2a3c9c;
+  --gold: #a8780a;
+  --warn-bg: #fbf3dc;
+  --warn-text: #6b4a00;
+  --warn-line: #a8780a;
+  --danger-bg: #fbe9e7;
+  --danger-text: #8a1f18;
+  --danger-line: #a3271f;
+  --info-bg: #e9ecf8;
+  --info-text: #2a3c9c;
+  --hairline: #e5e3dd;
+  --tint: #e9ecf8;
+  --tint-strong: #d5dbf2;
+  --avatar: #eceae4;
+  --solid: #1b1a17;
   --on-solid: #ffffff;
-  --ok: #1a6b3c;
+  --ok: #1f6b45;
 }
+/* Thème sombre : gris nuit à peine teinté, texte blanc cassé (jamais de blanc pur), couleurs d'accent peu saturées. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171c;
-    --surface: #1d2229;
-    --text: #e8eaed;
-    --muted: #aab2bd;
-    --line: #3a424d;
-    --field: #8b95a1;
-    --accent: #6cb2ff;
-    --on-accent: #0b1320;
-    --focus: #ffd166;
-    --warn-bg: #3a2d0d;
-    --warn-text: #ffe3a3;
-    --warn-line: #d69e2e;
-    --danger-bg: #3d1717;
-    --danger-text: #ffc9c9;
-    --danger-line: #fc8181;
-    --info-bg: #12304f;
-    --info-text: #bcdcff;
-    --hairline: #2b323b;
-    --tint: #1b3350;
-    --tint-strong: #2d4a6e;
-    --avatar: #2b323b;
-    --solid: #e8eaed;
-    --on-solid: #14171c;
-    --ok: #7ee2a8;
+    --bg: #1d1f28;
+    --ground: #14151b;
+    --surface: #272a35;
+    --text: #dedcd6;
+    --muted: #a3a3b0;
+    --line: #3a3d4b;
+    --field: #6f7285;
+    --accent: #aab4ec;
+    --on-accent: #14162a;
+    --focus: #e2c98c;
+    --gold: #cfa95a;
+    --warn-bg: #35301f;
+    --warn-text: #e2c98c;
+    --warn-line: #cfa95a;
+    --danger-bg: #3a2220;
+    --danger-text: #f3b5ad;
+    --danger-line: #efa39a;
+    --info-bg: #2c3250;
+    --info-text: #c9d0f5;
+    --hairline: #30333f;
+    --tint: #2c3250;
+    --tint-strong: #3b4268;
+    --avatar: #30333f;
+    --solid: #dedcd6;
+    --on-solid: #1d1f28;
+    --ok: #8ccfa6;
   }
 }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-family: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
   line-height: 1.5;
   text-align: start;
 }

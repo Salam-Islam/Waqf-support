@@ -6,7 +6,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use data_encoding::BASE64;
-use sha2::{Digest, Sha384};
+use sha2::{Digest, Sha256, Sha384};
 use tower::ServiceExt;
 use web::client_ip::ClientIpSource;
 use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
@@ -382,5 +382,55 @@ async fn ac_p1_t8d_stylesheet_has_no_physical_sides() -> R<()> {
     {
         assert!(css.contains(required), "{required} attendu");
     }
+    Ok(())
+}
+
+/// Polices de l'interface (P1-T8e) : IBM Plex Sans et IBM Plex Sans Arabic, servies par l'application elle-même.
+/// L'empreinte de chaque fichier est figée ici : un fichier remplacé sans que ce test change le fait échouer.
+#[tokio::test]
+async fn ac_p1_t8e_fonts_served_with_fixed_hash() -> R<()> {
+    let fonts = [
+        ("plex-sans-400.woff2", "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f"),
+        ("plex-sans-500.woff2", "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a"),
+        ("plex-sans-600.woff2", "8251b7fc61b580c2f52550fa69b3c49fb94fc333815ad301ca6b1f6d15420f85"),
+        ("plex-sans-arabic-400.woff2", "74112e1b7bf2e2c547989a4e947a60cba6cd1f9156e0065670134636e717199d"),
+        ("plex-sans-arabic-500.woff2", "c72f6986f50ded745d06e71e508096209c52a55a6b3a81029954e33c52ba1dd2"),
+        ("plex-sans-arabic-600.woff2", "869b2acd0a9660607a2025f0fe1c640110bf23d33417509328f07722922b8063"),
+    ];
+    for (name, expected) in fonts {
+        let response = app()?.oneshot(Request::get(format!("/static/{name}")).body(Body::empty())?).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "font/woff2", "{name}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable", "{name}");
+        let bytes = to_bytes(response.into_body(), 1 << 20).await?;
+        assert_eq!(bytes.get(..4), Some(b"wOF2".as_slice()), "{name} : signature woff2");
+        assert_eq!(data_encoding::HEXLOWER.encode(&Sha256::digest(&bytes)), expected, "{name}");
+    }
+    let (status, headers, licence) = get("/static/OFL.txt", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert!(licence.contains("SIL Open Font License, Version 1.1"), "licence des polices servie avec elles");
+    Ok(())
+}
+
+/// La feuille des polices est servie avec son empreinte SRI et ne nomme que des fichiers de l'application :
+/// chaque `url(` pointe vers `/static/`, aucune adresse externe, et `waqf.css` reste sans `url(`.
+#[tokio::test]
+async fn ac_p1_t8e_fonts_stylesheet_only_local_urls() -> R<()> {
+    let (_, _, html) = get("/", None).await?;
+    let (status, headers, css) = get("/static/waqf-fonts.css", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    let integrity = format!("sha384-{}", BASE64.encode(&Sha384::digest(css.as_bytes())));
+    let tag = format!(r#"<link rel="stylesheet" href="/static/waqf-fonts.css" integrity="{integrity}">"#);
+    assert!(html.contains(&tag), "balise attendue : {tag}");
+    assert_eq!(css.matches("@font-face").count(), 6, "trois graisses, latin et arabe");
+    assert_eq!(css.matches("url(").count(), css.matches("url(\"/static/plex-sans-").count(), "url locales seulement");
+    assert_eq!(css.matches("font-display: swap").count(), 6);
+    for forbidden in ["http:", "https:", "//", "@import", "data:"] {
+        assert!(!css.contains(forbidden), "{forbidden} interdit dans waqf-fonts.css");
+    }
+    let (_, _, main) = get("/static/waqf.css", None).await?;
+    assert!(main.contains(r#""IBM Plex Sans", "IBM Plex Sans Arabic", system-ui"#), "police puis repli sur le système");
     Ok(())
 }

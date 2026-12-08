@@ -3,7 +3,7 @@
 
 use axum::extract::Path;
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 
 pub(crate) struct Asset {
@@ -48,16 +48,46 @@ pub(crate) const SCRIPTS: [Asset; 6] = [
 ];
 
 /// Feuille de style unique de l'interface (P1-T8d) : propriétés logiques seulement (le RTL n'a pas de règle à part),
-/// polices du système, aucune ressource externe. Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
+/// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-ZeYsN1Evm5gneMJke/FGs8ehz2/q32I0nGua3DlUYYek+L4n/Ov3ZNzm332ORQDC",
+    integrity: "sha384-aBHeQgG6xvjVIqQcAiTeVcSjIKPeDmFErmiU7bxafxBZGVo0cWJsYbTIyUnFK+7b",
     body: include_bytes!("../static/waqf.css"),
 };
 
+/// Polices de l'interface (P1-T8e) : `@font-face` d'IBM Plex Sans et IBM Plex Sans Arabic. Feuille à part, car c'est la
+/// seule qui a le droit de contenir `url(` (vers `/static/` seulement, test `ac_p1_t8e_fonts_stylesheet_only_local_urls`).
+pub(crate) const FONT_STYLESHEET: Asset = Asset {
+    name: "waqf-fonts.css",
+    integrity: "sha384-J4UqH6g7RIb8dRNg/z4QbQzmxSFFaWqKoBGhJ5KMtA7VOOjFg4L6F4cZYML5OzHJ",
+    body: include_bytes!("../static/waqf-fonts.css"),
+};
+
+/// Fichiers de police (paquets npm officiels `@ibm/plex-sans` 2.0.0, jeu « Latin1 », et `@ibm/plex-sans-arabic` 1.1.0),
+/// non modifiés. Une feuille de style ne peut pas porter d'empreinte SRI pour ses `url(` : l'empreinte de chaque fichier
+/// est figée dans le test `ac_p1_t8e_fonts_served_with_fixed_hash`.
+const FONTS: [(&str, &[u8]); 6] = [
+    ("plex-sans-400.woff2", include_bytes!("../static/fonts/plex-sans-400.woff2")),
+    ("plex-sans-500.woff2", include_bytes!("../static/fonts/plex-sans-500.woff2")),
+    ("plex-sans-600.woff2", include_bytes!("../static/fonts/plex-sans-600.woff2")),
+    ("plex-sans-arabic-400.woff2", include_bytes!("../static/fonts/plex-sans-arabic-400.woff2")),
+    ("plex-sans-arabic-500.woff2", include_bytes!("../static/fonts/plex-sans-arabic-500.woff2")),
+    ("plex-sans-arabic-600.woff2", include_bytes!("../static/fonts/plex-sans-arabic-600.woff2")),
+];
+/// Licence des polices (SIL OFL 1.1), servie avec elles.
+const FONT_LICENCE: (&str, &[u8]) = ("OFL.txt", include_bytes!("../static/fonts/OFL.txt"));
+/// Un fichier de police ne change jamais sous le même nom : le navigateur peut le garder un an.
+const FONT_CACHE: &str = "public, max-age=31536000, immutable";
+
 pub(crate) async fn serve(Path(file): Path<String>) -> Response {
-    if file == STYLESHEET.name {
-        return ([(CONTENT_TYPE, "text/css; charset=utf-8")], STYLESHEET.body).into_response();
+    if let Some(sheet) = [&STYLESHEET, &FONT_STYLESHEET].into_iter().find(|sheet| sheet.name == file) {
+        return ([(CONTENT_TYPE, "text/css; charset=utf-8")], sheet.body).into_response();
+    }
+    if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {
+        return ([(CONTENT_TYPE, "font/woff2"), (CACHE_CONTROL, FONT_CACHE)], *body).into_response();
+    }
+    if file == FONT_LICENCE.0 {
+        return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();
     }
     match SCRIPTS.iter().find(|asset| asset.name == file) {
         Some(asset) => ([(CONTENT_TYPE, "text/javascript; charset=utf-8")], asset.body).into_response(),

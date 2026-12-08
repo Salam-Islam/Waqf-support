@@ -7,6 +7,7 @@
 <meta name="csrf-token" content="{{ csrf_token }}">
 <link rel="icon" href="data:,">
 <title>{% block title %}{% endblock %}{{ tr.msg("app-name") }}</title>
+<link rel="stylesheet" href="/static/{{ assets::FONT_STYLESHEET.name }}" integrity="{{ assets::FONT_STYLESHEET.integrity }}">
 <link rel="stylesheet" href="/static/{{ assets::STYLESHEET.name }}" integrity="{{ assets::STYLESHEET.integrity }}">
 {%- for asset in assets::SCRIPTS %}
 <script src="/static/{{ asset.name }}" integrity="{{ asset.integrity }}"></script>

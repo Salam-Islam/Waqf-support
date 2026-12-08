@@ -418,10 +418,45 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
+  expect(computed.font).toContain("IBM Plex Sans");
   expect(computed.font).toContain("system-ui");
   expect(computed.avatar).not.toBe("0px");
   expect(problems).toEqual([]);
   await context.close();
+});
+
+test("ac_p1_t8e_plex_applied_without_external_request", async ({ browser }, info) => {
+  // P1-T8e : la police IBM Plex est réellement chargée (latin et arabe) depuis l'application, sous la CSP stricte,
+  // et la page ne demande rien à un autre site.
+  seedInbox();
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const origin = new URL(info.project.use.baseURL as string).origin;
+    const foreign: string[] = [];
+    const problems: string[] = [];
+    tab.on("request", (r) => {
+      if (!r.url().startsWith(origin) && !r.url().startsWith("data:")) foreign.push(r.url());
+    });
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
+    });
+    await tab.goto("/inbox?view=open");
+    const loaded = await tab.evaluate(async () => {
+      await document.fonts.ready;
+      return {
+        family: getComputedStyle(document.body).fontFamily,
+        latin: document.fonts.check('600 14px "IBM Plex Sans"', "Boîte"),
+        arabic: document.fonts.check('400 14px "IBM Plex Sans Arabic"', "الطلبات"),
+        faces: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replaceAll('"', "")),
+      };
+    });
+    expect(loaded.family, language).toContain("IBM Plex Sans");
+    expect(loaded.faces, language).toContain(language === "ar" ? "IBM Plex Sans Arabic" : "IBM Plex Sans");
+    expect(loaded.latin || loaded.arabic, language).toBe(true);
+    expect(foreign, language).toEqual([]);
+    expect(problems, language).toEqual([]);
+    await context.close();
+  }
 });
 
 /** Une conversation ouverte et urgente (donc en tête de l'inbox) ; renvoie son numéro. Données inventées. */

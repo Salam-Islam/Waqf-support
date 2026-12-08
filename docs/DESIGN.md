@@ -38,7 +38,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Titres de zone et nom du contact (en-tête de la conversation) | 16 px, gras |
 | Nom du contact dans les détails | 15 px, 600 |
 
-- Polices du système seulement (aucune police téléchargée : rapidité, vie privée, CSP).
+- Police **IBM Plex Sans** et **IBM Plex Sans Arabic** (une même famille dessinée pour le latin et l'arabe, licence SIL OFL 1.1),
+  servies par l'application elle-même (`/static/plex-sans-*.woff2`, environ 290 Kio en tout, chaque jeu n'est téléchargé
+  que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP. Repli sur les polices du système
+  si le fichier ne se charge pas. Choix validé par le propriétaire le 8 déc. 2026, après un essai comparé en français et en arabe.
 - Trois graisses au plus : normal, 600, 700. Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
 - Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
   ligne n'apparaît que pour une exception (voir §5).
@@ -52,18 +55,22 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 ## 4. Couleurs
 
-Palette neutre, une seule couleur d'accent. Les valeurs vivent dans les variables de `waqf.css` (thème clair et
-thème sombre, choisis par le système de l'agent).
+Palette « Manuscrit » (validée par le propriétaire le 8 déc. 2026) : les couleurs des manuscrits enluminés, chacune avec
+un seul rôle. Encre pour le texte, papier pour les surfaces, **bleu lapis** pour l'action et « à nous de répondre »,
+**or** pour la prudence et la note interne, **rouge de rubrique** pour l'urgent et le danger, vert pour ce qui est fait.
+Les valeurs vivent dans les variables de `waqf.css` (thème clair et thème sombre, choisis par le système de l'agent).
+Le thème sombre est un gris nuit à peine teinté, avec un texte blanc cassé et des accents peu saturés : jamais de blanc
+pur ni de couleur vive sur fond sombre (éblouissement).
 
 | Rôle | Règle |
 |---|---|
-| Fond, surfaces, traits | Blanc et gris. La zone des vues a un fond légèrement gris. |
-| Accent (bleu) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
+| Fond, surfaces, traits | Blanc et gris chauds. La zone des vues a un fond légèrement gris. |
+| Accent (bleu lapis) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
 | Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. Toutes les autres actions (« Reporter », « Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
 | Message du contact | Bulle grise, au début de la ligne. |
 | Réponse publique | Bulle bleutée, à la fin de la ligne. |
-| Note interne (P1-T10) | Fond **ambré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
-| Avertissement | Ambre, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
+| Note interne (P1-T10) | Fond **doré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
+| Avertissement | Or, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
 | Erreur, danger | Rouge, avec une icône et un texte. |
 
 - La couleur n'est **jamais le seul signal** : il y a toujours un texte, et une icône pour les avertissements.
@@ -133,3 +140,5 @@ message de succès qui reste à l'écran · police ou image venue d'un autre sit
 - Documentation publique d'Intercom (« The help desk explained », « How to use Command K ») et de Help Scout,
   lue pour l'organisation de l'écran et les gestes.
 - WCAG 2.2, niveau AA.
+- Linear, « Behind the latest design refresh » (mars 2026) : gris plus chauds, navigation en retrait, moins de traits.
+- Dobres et al. (2016) : un texte sombre sur fond clair se lit plus vite, surtout en petit corps. D'où le thème clair de référence.
