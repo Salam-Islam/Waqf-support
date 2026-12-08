@@ -413,6 +413,19 @@ Note (P0-T5c) : migration des tables `tags` et `conversation_tags` (DATA_MODEL),
 CRUD, variables fermées, choix de langue avec repli, actions ; autosauvegarde des brouillons toutes les 5 s.
 Tests d'abord : `prop_macro_render_no_placeholders`, `ac_p1_t12_unknown_variable_rejected_on_save`.
 
+**[ ] P1-T13 — Répartition des demandes entre agents** (ajoutée le 8 déc. 2026 à la demande de Bello ; une issue GitHub par sous-tâche, avec critères d'acceptation) :
+- **T13a** (#56) disponibilité « absent / away » : réutilise la colonne `agents.available` (déjà au schéma, inutilisée), interrupteur, audit.
+- **T13b** (#57) langues parlées par agent (table `agent_languages`) ; distinct de `agents.locale` (langue de l'interface).
+- **T13c** (#58) langue de la demande : choisie, ou détectée dans l'email (fonction pure `domain::language::detect`, dépendance à faire accepter) ; remplit `conversations.language`.
+- **T13d** (#59, après a, b, c) round robin optionnel : agent disponible parlant la langue, sinon repli sur les autres disponibles, sinon non assignée ; `domain::routing::pick_assignee` pure ; verrou contre les ingestions simultanées.
+Tests d'abord : `prop_pick_assignee_is_deterministic_and_fair`, `ac_p1_t13d_falls_back_when_no_speaker_available`, `ac_p1_t13d_away_agent_never_picked`, `ac_p1_t13c_detects_ar_fr_en_it_on_corpus`.
+
+**[ ] P1-T14 — Filtres de l'inbox** (#60, F-INBOX-2) : priorité, ancienneté, agent, statut, canal, langue (après T13c), tri par priorité puis ancienneté, pastilles de filtres retirables. Lève le report décidé en P1-T8d pour les colonnes déjà remplies. Le filtre par étiquette est livré (T11b2).
+Tests d'abord : `ac_p1_t14_filter_by_priority`, `ac_p1_t14_filters_combine_with_and`, `ac_p1_t14_sensitive_conversations_still_hidden_for_viewer`.
+
+**[ ] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
+Tests d'abord : `ac_p1_t15_same_address_lists_other_requests_across_contacts`, `ac_p1_t15_unverified_contact_sees_count_only`.
+
 **[ ] P1-T13 — Contacts et accusé de réception**
 Fiche, historique, fusion ; accusé automatique (EMAIL §4.2).
 Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t13_no_ack_to_autoreply_or_noreply`, `ac_p1_t13_one_ack_per_24h`.
