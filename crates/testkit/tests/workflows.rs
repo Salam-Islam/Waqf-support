@@ -104,11 +104,14 @@ fn ac_p0_t1_renovate_majors_need_approval() -> TestResult {
     let renovate: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("renovate.json"))?)?;
     assert_eq!(renovate.get("automerge"), Some(&serde_json::json!(false)), "aucune fusion automatique");
     let rules = renovate.get("packageRules").and_then(serde_json::Value::as_array).ok_or("packageRules absent")?;
+    let root_major = renovate.pointer("/major/dependencyDashboardApproval");
+    assert_ne!(root_major, Some(&serde_json::json!(false)), "le bloc « major » ne lève pas l'accord préalable");
     let mut majors_gated = false;
     for rule in rules {
         let rule = rule.as_object().ok_or("règle Renovate mal formée")?;
         let approval = rule.get("dependencyDashboardApproval");
         assert_ne!(approval, Some(&serde_json::json!(false)), "aucune règle ne lève l'accord préalable");
+        assert_ne!(rule.get("automerge"), Some(&serde_json::json!(true)), "aucune règle ne fusionne seule");
         let mut keys: Vec<&str> = rule.keys().map(String::as_str).filter(|k| *k != "description").collect();
         keys.sort_unstable();
         let unrestricted = keys == ["dependencyDashboardApproval", "matchUpdateTypes"];
