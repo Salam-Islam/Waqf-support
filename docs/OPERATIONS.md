@@ -188,9 +188,30 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 - **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 3 jours de quarantaine ; les correctifs de sécurité arrivent tout de suite, dans leur propre PR) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.
 - **À la main** : Cargo applique le même délai de 3 jours (`.cargo/config.toml`, Cargo 1.100 ou plus). Un `cargo update` ne prend donc jamais une version publiée depuis moins de 3 jours. Dans les 3 jours qui suivent un correctif de sécurité, un `cargo update` général échoue (dépendance directe trop récente) ou redescend une dépendance indirecte : ne pas en lancer, ou vérifier ensuite que `cargo deny` reste vert. Pour un correctif de sécurité vérifié (SECURITY §9), l'exception vaut pour une seule commande : `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`. Cette commande peut aussi faire entrer des dépendances indirectes trop récentes : relire ensuite le diff de `Cargo.lock`, qui ne doit changer que cette crate ; toute autre crate ajoutée ou montée suit SECURITY §9, sinon on annule. Ne pas compter sur ce délai pour `cargo install` : les outils de `tools.toml` restent vérifiés à la main.
 - **Actions de la CI** : on change le SHA et la version en commentaire sur la même ligne. `just actions-origin` (lancé aussi par la CI) refuse un SHA qui n'est pas le commit de cette version dans le dépôt officiel de l'action. À lancer avant de pousser.
-- **Mensuelle** : images de base, Postgres mineur, Caddy, ClamAV. Restauration de test.
+- **Chaque jour** (05 h 17 UTC, workflow `veille.yml`, lecture seule) : alertes RustSec sur `Cargo.lock` (`cargo deny check advisories`), Trivy sur l'image publiée du dernier commit de main, Trivy sur les images tierces de `deploy/staging/compose.yaml` et sur `e2e/package-lock.json`. Un job rouge = une faille connue et corrigeable (CRITICAL ou HIGH pour les images) : la correction passe par une PR normale. GitHub n'envoie le courriel d'échec qu'au dernier auteur de la ligne `cron` et suspend un workflow planifié après 60 jours sans activité du dépôt : regarder l'onglet Actions lors de la revue mensuelle. Lancement à la main : onglet Actions, « veille », « Run workflow ».
+- **Mensuelle** : images de base, Postgres mineur, Caddy, ClamAV (quand il sera installé). Restauration de test. Relire l'inventaire en fin de chapitre, surtout les lignes « à la main ».
+
 - **Annuelle** : Postgres majeur (`pg_upgrade` testé d'abord sur une copie restaurée, puis `REINDEX` des index sur `lower()`, `casefold()` ou `citext` : ADR 0013), revue des ADR, rotation DKIM.
 - Toujours : un changement = une PR = un déploiement réversible.
+
+### Inventaire des actifs et moyen de savoir s'ils sont vulnérables
+Tout ce qui est installé, compilé ou exécuté figure ici. Un actif ajouté sans ligne dans ce tableau est un défaut de relecture.
+
+| Actif | Où est fixée la version | Nouvelles versions | Failles connues |
+|---|---|---|---|
+| Crates Rust (directes et indirectes) | `Cargo.lock` | Renovate | cargo-deny à chaque PR et poussée, veille quotidienne (job `crates`), alertes OSV de Renovate |
+| Compilateur Rust | `rust-toolchain.toml`, `Dockerfile` | Renovate (image `rust` du `Dockerfile`) ; `rust-toolchain.toml` suit à la main | à la main (annonces de sécurité de Rust) |
+| Image de l'application (base distroless, bibliothèques système) | `Dockerfile` (digest) | Renovate | Trivy bloquant à la publication, veille quotidienne (job `image`) |
+| Caddy, PostgreSQL (images du déploiement) | `deploy/staging/compose.yaml` (digest) | Renovate | veille quotidienne (job `tiers`) |
+| PostgreSQL et Dovecot de test | `deploy/dev/*.yaml` (digest) | Renovate | non scannés : jamais exposés, données de test seulement |
+| Paquets npm des tests de navigateur, et le Chromium que Playwright télécharge | `e2e/package-lock.json` | Renovate | veille quotidienne (job `tiers`), alertes OSV de Renovate |
+| htmx (fichier embarqué) | `crates/web/static/htmx-*.min.js` (empreinte SRI) | à la main | à la main (avis de sécurité du dépôt htmx) |
+| Actions GitHub | `.github/workflows/*.yml` (SHA) | Renovate | `just actions-origin` ; avis de sécurité : à la main |
+| Outils de la CI (just, nextest, cargo-deny, Kani, gitleaks, cosign, BuildKit, Trivy, Node) | `tools.toml`, `ci.yml` | à la main, sauf ce que le tableau de bord de Renovate propose | à la main ; ils ne tournent qu'en CI, sans secret de production |
+| Serveur (Debian, noyau, Docker Engine et plugin Compose, SSH, cosign) | sur le serveur | mises à jour de sécurité automatiques de Debian, à contrôler chaque mois | à la main : `apt list --upgradable`, version de Docker |
+| Comptes et services (GitHub, hébergeur, DNS, boîtes mail) | hors dépôt | sans objet | aucun scanner : double authentification, à la main |
+
+Limites connues : la veille scanne l'image du dernier commit de main, pas celle qui tourne sur le serveur (garder le serveur à jour de main, ou relire le `Cargo.lock` et relancer Trivy sur son digest). Les crates Rust ne figurent pas dans le SBOM de l'image (Trivy n'y voit que les paquets système). L'inventaire des crates d'une version publiée est le `Cargo.lock` de son commit, dont le SHA est l'étiquette de l'image.
 
 ## 6. Runbooks (procédures d'urgence)
 

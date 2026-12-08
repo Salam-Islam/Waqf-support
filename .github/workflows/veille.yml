@@ -1,0 +1,86 @@
+# Veille de sécurité quotidienne (SECURITY, chapitre 9 ; inventaire : OPERATIONS, chapitre 5). Elle ne fait que lire : aucun droit
+# d'écriture, aucun cache écrit, aucun déclencheur de PR. Trois contrôles indépendants ; un échec est signalé par GitHub
+# (courriel « run failed »). Trivy, outil tiers, ne reçoit jamais d'identifiant : même règle que le job publish de ci.yml.
+name: veille
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INSTALL_ROOT: /home/runner/.tools
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+jobs:
+  # Crates Rust : alertes RustSec sur Cargo.lock, avec les exceptions de deny.toml (une seule liste d'exceptions).
+  # cargo-deny vient du cache du job check, relu sans être réécrit ; s'il manque, on le compile (plus lent, même résultat).
+  crates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - name: Alertes RustSec sur Cargo.lock
+        run: |
+          PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          command -v cargo-deny > /dev/null || cargo install --locked "cargo-deny@$(sed -n 's/^cargo-deny = "\(.*\)"$/\1/p' tools.toml)"
+          cargo deny --locked check advisories
+
+  # Image publiée du dernier commit de main : le runner la tire et quitte le registre, Trivy ne lit qu'une archive.
+  # Rouge aussi quand la publication de ce commit a échoué ou n'est pas finie : c'est un signal, pas une fausse alerte.
+  image:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read # tirer l'image publiée (GHCR privé)
+    steps:
+      - name: Tirer l'image publiée, puis quitter le registre
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          mkdir scan
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$IMAGE"
+          docker logout ghcr.io
+          docker save --output scan/image.tar "$IMAGE"
+      - name: Trivy sur l'archive (mêmes règles que le job publish)
+        run: docker run --rm -v "$PWD/scan:/out" "$TRIVY_IMAGE" image --no-progress --input /out/image.tar --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+
+  # Ce qui tourne à côté de l'application : images publiques du déploiement (Caddy, PostgreSQL), lues dans le fichier
+  # compose pour ne pas tenir deux listes, et paquets npm des tests de navigateur.
+  tiers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Images tierces de deploy/staging/compose.yaml
+        run: |
+          refs="$(sed -n -E 's|^ +image: ([a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64})$|\1|p' deploy/staging/compose.yaml | sort -u)"
+          total="$(grep -cE '^ +image: [^$]*$' deploy/staging/compose.yaml)"
+          if [ -z "$refs" ] || [ "$(wc -l <<<"$refs")" != "$total" ]; then echo "une image tierce du fichier compose n'est pas épinglée par digest"; exit 1; fi
+          status=0
+          for ref in $refs; do
+            echo "::group::$ref"
+            docker run --rm "$TRIVY_IMAGE" image --no-progress --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed -- "$ref" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Paquets npm de e2e/package-lock.json
+        if: always()
+        run: docker run --rm -v "$PWD/e2e:/src:ro" "$TRIVY_IMAGE" fs --no-progress --scanners vuln --include-dev-deps --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed /src
