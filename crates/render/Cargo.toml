@@ -1,0 +1,14 @@
+[package]
+name = "render"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../domain", version = "0.0.0" }
+# Décodage puis réencodage des images (ADR 0015 §6, P1-T7b) : Rust pur, quatre formats, sans rayon ni format inutile.
+thiserror = "2.0.21"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }

@@ -41,6 +41,9 @@ skip = [
   { crate = "event-listener@2", reason = "Interne à stop-token 0.7 (async-imap 0.12, ADR 0015) ; le reste utilise event-listener 5." },
   { crate = "getrandom@0.2", reason = "Interne à ring 0.17 (TLS de l'IMAP, ADR 0015) ; le reste utilise getrandom 0.4." },
   { crate = "windows-sys@0.52", reason = "Interne à ring 0.17 (ADR 0015) ; jamais compilée sous Linux, comptée par cargo-deny." },
+  # Ajoutée le 8 décembre 2026 (P1-T7b, ADR 0015 §6, accord de Bello) : doublon interne à `image` 0.25.10 (png 0.18 garde miniz_oxide 0.8,
+  # flate2 1.1.11 prend 0.9). À retirer quand png passe à miniz_oxide 0.9 (Renovate).
+  { crate = "miniz_oxide@0.8", reason = "Interne à png 0.18.1 (image 0.25.10, ADR 0015 §6) ; flate2 utilise miniz_oxide 0.9." },
   { crate = "nom@7", reason = "Interne à webauthn-rs 0.6.2 (ADR 0012) ; imap-proto 0.17 (async-imap, ADR 0015) utilise nom 8." },
 ]
 
