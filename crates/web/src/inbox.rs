@@ -150,13 +150,13 @@ pub(crate) struct Screen {
     pub(crate) next: Option<String>,
     /// Commandes de la palette autres que les vues : seulement sur la page d'une conversation.
     pub(crate) actions: Vec<PaletteAction>,
-    /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
-    /// Étiquette qui filtre la liste (identifiant déjà validé), reprise dans l'adresse de la page suivante.
+    /// Étiquette qui filtre la liste (identifiant court, `slug`, déjà validé), reprise dans l'adresse de la page suivante.
     pub(crate) tag: Option<String>,
     /// Catalogue lu pour le choix du filtre (la liste de l'inbox seulement) ; les libellés sont choisis à l'affichage.
     pub(crate) tag_catalogue: Option<Vec<CatalogueTag>>,
-    /// Choix du filtre : (identifiant, libellé, choisi). Vide : pas de barre de filtre.
+    /// Choix du filtre : (slug, libellé, choisi). Vide : pas de barre de filtre.
     pub(crate) tag_options: Vec<(String, String, bool)>,
+    /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
     pub(crate) admin_links: Vec<(&'static str, &'static str)>,
 }
 

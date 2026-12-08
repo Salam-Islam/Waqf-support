@@ -32,7 +32,7 @@
 <form class="tag-filter" method="get" action="/inbox">
 <input type="hidden" name="view" value="{{ screen.view }}">
 <label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
-<select id="tag-filter" name="tag">
+<select id="tag-filter" name="tag" autocomplete="off">
 <option value="">{{ tr.msg("filter-tag-all") }}</option>
 {%- for (slug, label, selected) in screen.tag_options %}
 <option value="{{ slug }}"{% if *selected %} selected{% endif %}>{{ label }}</option>

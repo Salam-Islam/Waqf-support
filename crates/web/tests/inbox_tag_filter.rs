@@ -53,8 +53,6 @@ async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Ag
     let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
     let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
-    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
-    drop(html);
     Ok(Agent { cookies: format!("{csrf}; {session}") })
 }
 

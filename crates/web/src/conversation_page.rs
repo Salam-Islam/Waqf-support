@@ -129,7 +129,6 @@ struct TagChip {
     color: String,
 }
 
-/// Libellé dans la langue de la page (fr, ar ou en ; toute autre langue donne le français).
 /// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
 pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
     match lang {
