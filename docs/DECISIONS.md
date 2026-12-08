@@ -75,6 +75,7 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | 2026-12-07 | Socle ergonomique avant les preuves formelles ; plan réordonné | L'interface ne tenait pas la charge réelle | propriétaire | `docs/PLAN.md`, `audit/` |
 | 2026-12-04 | Dépenses de CI réduites : vérifier en local, regrouper les poussées, ne relancer qu'avec une cause | Économie | propriétaire | `CLAUDE.md` |
 | 2026-12-07 | Convention htmx : après une écriture réussie, réponse 200 avec `HX-Redirect`, jamais un 303 | Redirection cassée par la CSP | architecte | `docs/DESIGN.md` |
+| 2026-12-08 | Toute version majeure attend l'accord du propriétaire dans le tableau de bord de Renovate, quel que soit le type de dépendance (crate, paquet npm, image Docker, action, Node) ; aucune fusion automatique | La règle ne visait que cargo et npm : PostgreSQL 19, Node 26 et Ubuntu 26 allaient s'ouvrir en PR sans accord | architecte | ADR 0012, PR #72, `renovate.json` |
 
 ## Hébergement
 
