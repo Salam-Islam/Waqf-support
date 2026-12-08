@@ -18,11 +18,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 14 rem |
-| Liste | Les demandes de la vue choisie | 21,25 rem |
+| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 12,75 rem |
+| Liste | Les demandes de la vue choisie | 19,75 rem |
 | Conversation | Nom du contact, deux actions, le fil en bulles, la réponse en bas | le reste |
 | Détails | Assignation, priorité, statut, contact, demandes récentes | 18 rem |
 
+- La liste, la conversation et les détails sont des **panneaux de papier arrondis** (12 px) posés sur un fond gris
+  chaud, avec 8 px entre eux ; la colonne des vues reste à même le fond. Chaque panneau a un en-tête de 48 px.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
 - Sous 60 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
 - La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
@@ -66,7 +68,7 @@ pur ni de couleur vive sur fond sombre (éblouissement).
 |---|---|
 | Fond, surfaces, traits | Blanc et gris chauds. La zone des vues a un fond légèrement gris. |
 | Accent (bleu lapis) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
-| Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. Toutes les autres actions (« Reporter », « Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
+| Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. « Reporter » (ou « Réveiller ») est un bouton-icône nommé, à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
 | Message du contact | Bulle grise, au début de la ligne. |
 | Réponse publique | Bulle bleutée, à la fin de la ligne. |
 | Note interne (P1-T10) | Fond **doré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
@@ -120,11 +122,14 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
 - Aperçu d'une conversation sensible : **jamais** affiché (décidé en SQL). Titre d'onglet d'une conversation
   sensible : son numéro seul.
+- Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
+  fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
+  icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.
 - HTML sémantique d'abord (`nav`, `main`, `section`, `h1` à `h3`, `dialog`), ARIA seulement en complément.
 
 ## 8. À ne pas faire
 
-Cartes dans des cartes · badges sur chaque ligne · deux boutons pleins côte à côte · icônes sans texte ·
+Cartes dans des cartes · badges sur chaque ligne · deux boutons pleins côte à côte · icônes sans texte ni nom accessible ·
 pastilles de couleur sans libellé · texte centré dans une liste · fenêtre modale pour une action courante ·
 message de succès qui reste à l'écran · police ou image venue d'un autre site · effet qui bouge pour faire joli.
 

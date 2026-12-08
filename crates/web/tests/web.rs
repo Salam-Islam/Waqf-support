@@ -413,6 +413,37 @@ async fn ac_p1_t8e_fonts_served_with_fixed_hash() -> R<()> {
     Ok(())
 }
 
+/// Icônes de l'interface (P1-T8e) : un seul fichier SVG servi par l'application, sans script, sans style et sans
+/// adresse externe. Chaque icône nommée dans un gabarit existe dans le fichier, et chaque vue a la sienne.
+#[tokio::test]
+async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
+    let (status, headers, sprite) = get("/static/waqf-icons.svg", None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    for forbidden in ["<script", "style", "href", "https:", "<foreignObject", " on", "<!"] {
+        assert!(!sprite.contains(forbidden), "{forbidden} interdit dans waqf-icons.svg");
+    }
+    assert_eq!(sprite.matches("http").count(), 1, "seule adresse : l'espace de noms SVG de la racine");
+    // Noms calculés par un gabarit (une icône par vue, reporter ou réveiller) : listés ici.
+    let views = ["mine", "unassigned", "open", "pending", "sensitive", "resolved", "spam"].map(|v| format!("view-{v}"));
+    let mut wanted: Vec<String> = views.into_iter().chain(["snooze", "wake"].map(String::from)).collect();
+    let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    for entry in std::fs::read_dir(templates)? {
+        let text = std::fs::read_to_string(entry?.path())?;
+        for part in text.split("waqf-icons.svg#").skip(1) {
+            let id: String = part.chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
+            if !part.starts_with("view-{{") && !part.starts_with("{%") {
+                wanted.push(id);
+            }
+        }
+    }
+    assert!(wanted.len() > 9, "les gabarits utilisent des icônes : {wanted:?}");
+    for id in wanted {
+        assert!(sprite.contains(&format!(r#"<symbol id="{id}" viewBox="0 0 16 16">"#)), "icône absente : {id}");
+    }
+    Ok(())
+}
+
 /// La feuille des polices est servie avec son empreinte SRI et ne nomme que des fichiers de l'application :
 /// chaque `url(` pointe vers `/static/`, aucune adresse externe, et `waqf.css` reste sans `url(`.
 #[tokio::test]

@@ -301,8 +301,10 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     assert!(html.contains("Adresse vérifiée") && !html.contains("Adresse non vérifiée"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
-    // Actions : « Reporter » (neutre) et « Résoudre » (sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
-    assert!(html.contains(">Reporter</button>") && html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
+    // Actions : « Reporter » (bouton-icône nommé, raccourci z) et « Résoudre » (pastille sombre, raccourci e) en
+    // en-tête ; le reste dans « Autres actions ».
+    let snooze = r#"<button id="status-snooze" class="icon-button" data-shortcut="z" aria-label="Reporter" title="Reporter (Z)">"#;
+    assert!(html.contains(snooze) && html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
     let page = without_palette(&html);
     let (head, side) = page.split_once("<aside ").ok_or("aside")?;
     assert!(head.contains("Reporter") && head.contains("Résoudre") && !head.contains("Classer en spam"), "en-tête");
@@ -399,7 +401,9 @@ async fn ac_p1_t8d_viewer_sensitive_view_falls_back_to_open(pool: PgPool) -> R<(
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("id=\"view-open\" href=\"/inbox?view=open\" aria-current=\"page\""), "{html}");
     assert!(
-        !html.contains("view=sensitive") && !html.contains("sujet-secret") && !html.contains("aria-current=\"page\"><"),
+        !html.contains("view=sensitive")
+            && !html.contains("sujet-secret")
+            && html.matches("aria-current=\"page\"").count() == 1,
         "{html}"
     );
     assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante : {html}");

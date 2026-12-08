@@ -342,7 +342,8 @@ test("ac_p1_t8d_four_zones_side_by_side", async ({ browser }, info) => {
       const [first, second] = language === "ar" ? [zones[b], zones[a]] : [zones[a], zones[b]];
       expect(first.end, `${language} : zone ${a} avant zone ${b}`).toBeLessThanOrEqual(second.start + 1);
     }
-    for (const zone of zones) expect(zone.top, `${language} : même hauteur de départ`).toBeLessThanOrEqual(1);
+    // Les zones partent de la même hauteur, sous la marge de 8 px du fond (P1-T8e).
+    for (const zone of zones) expect(Math.abs(zone.top - 8), `${language} : même hauteur de départ`).toBeLessThanOrEqual(1);
     expect(boxes.scrollWidth, language).toBeLessThanOrEqual(boxes.clientWidth);
     expect(boxes.scrollHeight, `${language} : la page ne défile pas, les zones oui`).toBeLessThanOrEqual(boxes.innerHeight);
     await expect(tab.locator("main#main h1")).toContainText("Imam Youssef");
@@ -460,6 +461,74 @@ test("ac_p1_t8e_plex_applied_without_external_request", async ({ browser }, info
 });
 
 /** Une conversation ouverte et urgente (donc en tête de l'inbox) ; renvoie son numéro. Données inventées. */
+test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
+  // P1-T8e : un bouton réduit à une icône garde un nom lisible par un lecteur d'écran et une infobulle ; chaque
+  // icône de la page est réellement dessinée (le fichier d'icônes est chargé, le symbole existe).
+  seedInbox();
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const sprite = tab.waitForResponse((r) => r.url().endsWith("/static/waqf-icons.svg"));
+    await tab.goto("/inbox?view=open");
+    expect((await sprite).status(), language).toBe(200);
+    await tab.locator("li.conversation a").first().click();
+    await tab.locator(".conv-header h1").waitFor();
+    const found = await tab.evaluate(async () => {
+      const text = await (await fetch("/static/waqf-icons.svg")).text();
+      const uses = [...document.querySelectorAll("use")].map((u) => u.getAttribute("href") ?? "");
+      return {
+        buttons: [...document.querySelectorAll(".icon-button")].map((b) => ({
+          id: b.id,
+          name: (b.getAttribute("aria-label") ?? b.textContent ?? "").trim(),
+          title: b.getAttribute("title") ?? "",
+        })),
+        uses: uses.length,
+        missing: uses.filter((href) => !href.startsWith("/static/waqf-icons.svg#") || !text.includes(`id="${href.split("#")[1]}"`)),
+        decorative: [...document.querySelectorAll("svg.icon")].every((s) => s.getAttribute("aria-hidden") === "true"),
+        drawn: [...document.querySelectorAll("svg.icon")].every((s) => (s as SVGSVGElement).getBBox().width > 0),
+      };
+    });
+    expect(found.buttons.length, language).toBeGreaterThanOrEqual(2);
+    for (const button of found.buttons) {
+      expect(button.name, `${language} ${button.id}`).not.toBe("");
+      expect(button.title, `${language} ${button.id}`).not.toBe("");
+    }
+    expect(found.uses, language).toBeGreaterThanOrEqual(8);
+    expect(found.missing, language).toEqual([]);
+    expect(found.decorative, language).toBe(true);
+    expect(found.drawn, language).toBe(true);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8e_targets_at_least_24px", async ({ browser }, info) => {
+  // WCAG 2.2, critère 2.5.8 : toute cible de l'écran (bouton, lien de vue, liste, case) mesure au moins 24 px de côté.
+  // Les liens dans une phrase sont exemptés par le critère : on ne mesure que les commandes de l'écran.
+  seedInbox();
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/inbox?view=open");
+  await tab.locator("li.conversation a").first().click();
+  await tab.locator(".conv-header h1").waitFor();
+  const small = await tab.evaluate(() =>
+    [...document.querySelectorAll(".screen :is(button, select, textarea, input:not([type=hidden]), .view-list a, .admin-link a, summary)")]
+      .map((e) => ({ e, box: e.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0 && (box.width < 24 || box.height < 24))
+      .map(({ e, box }) => `${e.tagName} ${e.id || e.className} ${Math.round(box.width)}x${Math.round(box.height)}`),
+  );
+  expect(small).toEqual([]);
+  const sizes = await tab.evaluate(() => ({
+    icon: (document.querySelector(".conv-header .icon-button") as HTMLElement).getBoundingClientRect().height,
+    header: (document.querySelector(".conv-header") as HTMLElement).getBoundingClientRect().height,
+    ground: getComputedStyle(document.querySelector(".screen") as HTMLElement).backgroundColor,
+    panel: getComputedStyle(document.querySelector(".zone-list") as HTMLElement).backgroundColor,
+    radius: getComputedStyle(document.querySelector(".zone-list") as HTMLElement).borderStartStartRadius,
+  }));
+  expect(sizes.icon).toBe(28);
+  expect(Math.round(sizes.header)).toBe(48);
+  expect(sizes.ground).not.toBe(sizes.panel);
+  expect(sizes.radius).toBe("12px");
+  await context.close();
+});
+
 function urgentConversation(subject: string) {
   return sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Karim') RETURNING id),
                    e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'karim.' || gen_random_uuid() || '@example.net', id FROM c),

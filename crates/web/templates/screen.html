@@ -3,26 +3,27 @@
 <div class="screen{% block screen_class %}{% endblock %}">
 <div class="zone zone-views">
 <nav aria-label='{{ tr.msg("inbox-views") }}'>
-<p class="screen-title">{{ tr.msg("inbox-title") }}</p>
+<p class="screen-title"><svg class="brand" viewBox="0 0 22 22" aria-hidden="true"><rect class="brand-line" x="4" y="4" width="14" height="14"/><rect class="brand-line" x="4" y="4" width="14" height="14" transform="rotate(45 11 11)"/><circle class="brand-dot" cx="11" cy="11" r="2"/></svg>{{ tr.msg("inbox-title") }}</p>
 <ul class="view-list">
 {%- for (name, label, count) in screen.primary %}
-<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ name }}"/></svg>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
 <p class="group-title" id="views-group">{{ tr.msg("inbox-views-group") }}</p>
 <ul class="view-list" aria-labelledby="views-group">
 {%- for (name, label, count) in screen.secondary %}
-<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ name }}"/></svg>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
 </nav>
-<div class="agent-bar"><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><p><bdi>{{ screen.agent }}</bdi></p></div>
 <div class="tools">
-<p class="palette-open"><button type="button" id="palette-open"><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
-{% include "shortcuts_help.html" %}
 {%- for (href, label) in screen.admin_links %}
-<p class="admin-link"><a href="{{ href }}">{{ tr.msg(label) }}</a></p>
+<p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#tag"/></svg>{{ tr.msg(label) }}</a></p>
 {%- endfor %}
+<p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
+</div>
+<div class="agent-bar"><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><p><bdi>{{ screen.agent }}</bdi></p>
+{% include "shortcuts_help.html" %}
 </div>
 {% include "palette.html" %}
 </div>

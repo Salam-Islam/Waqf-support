@@ -267,7 +267,7 @@ async fn ac_p1_t11_admin_tags_link_for_admin_only(pool: PgPool) -> R<()> {
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (status, html) = get(&app, "/inbox", &admin).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<a href="/admin/tags">Étiquettes</a>"#), "{html}");
+    assert!(html.contains(r#"<a href="/admin/tags">"#) && html.contains("</svg>Étiquettes</a>"), "{html}");
     for (email, role) in [("b@example.org", "agent"), ("c@example.org", "viewer"), ("d@example.org", "kb_editor")] {
         let other = signed_in(&app, &pool, email, role).await?;
         let (status, html) = get(&app, "/inbox", &other).await?;

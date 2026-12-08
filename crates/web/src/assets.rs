@@ -51,7 +51,7 @@ pub(crate) const SCRIPTS: [Asset; 6] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-aBHeQgG6xvjVIqQcAiTeVcSjIKPeDmFErmiU7bxafxBZGVo0cWJsYbTIyUnFK+7b",
+    integrity: "sha384-E/Oc192xebRP1ZcHQUMlvif7BqYMS0ZKM+MDQiY+xlqkAJGbWPaPzDUa2kZJQg7I",
     body: include_bytes!("../static/waqf.css"),
 };
 
@@ -76,6 +76,9 @@ const FONTS: [(&str, &[u8]); 6] = [
 ];
 /// Licence des polices (SIL OFL 1.1), servie avec elles.
 const FONT_LICENCE: (&str, &[u8]) = ("OFL.txt", include_bytes!("../static/fonts/OFL.txt"));
+/// Icônes au trait de l'interface (P1-T8e) : un seul fichier, appelé par `<use href>` depuis les gabarits. Sans script,
+/// sans style et sans adresse externe (test `ac_p1_t8e_icon_sprite_served_and_complete`).
+const ICONS: (&str, &[u8]) = ("waqf-icons.svg", include_bytes!("../static/waqf-icons.svg"));
 /// Un fichier de police ne change jamais sous le même nom : le navigateur peut le garder un an.
 const FONT_CACHE: &str = "public, max-age=31536000, immutable";
 
@@ -85,6 +88,9 @@ pub(crate) async fn serve(Path(file): Path<String>) -> Response {
     }
     if let Some((_, body)) = FONTS.iter().find(|(name, _)| *name == file) {
         return ([(CONTENT_TYPE, "font/woff2"), (CACHE_CONTROL, FONT_CACHE)], *body).into_response();
+    }
+    if file == ICONS.0 {
+        return ([(CONTENT_TYPE, "image/svg+xml")], ICONS.1).into_response();
     }
     if file == FONT_LICENCE.0 {
         return ([(CONTENT_TYPE, "text/plain; charset=utf-8")], FONT_LICENCE.1).into_response();

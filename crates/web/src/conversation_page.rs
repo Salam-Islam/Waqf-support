@@ -261,7 +261,7 @@ pub(crate) async fn page(
         // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
         let actions = status_actions(&head.status);
         let class_of = |value: &str| match value {
-            "snooze" | "unsnooze" => Some((0, "button-neutral")),
+            "snooze" | "unsnooze" => Some((0, "icon-button")),
             "resolve" | "reopen" => Some((1, "button-dark")),
             _ => None,
         };
