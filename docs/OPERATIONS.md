@@ -254,5 +254,6 @@ Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le pos
 ## 7. Mode dégradé
 - LLM indisponible ⇒ l'IA se masque, tout le reste fonctionne.
 - clamd indisponible ⇒ pièces jointes en `pending`, non téléchargeables ; la réception continue.
+- Purge des pièces jointes (P1-T7a) : tâche de fond de `app`, un passage par heure. Chaque contenu est purgé sous un verrou PostgreSQL par empreinte, le même que celui de l'insertion des lignes : une réception du même fichier ne peut pas se faire supprimer son contenu. Le contenu est rangé après le COMMIT du message ; s'il échoue, une erreur est journalisée et le contenu se reconstruit du brut gardé. Une pièce en erreur n'arrête pas la purge des autres. Limite connue : un fichier dont le contenu serait identique à celui d'une copie brute d'email (impossible à fabriquer en pratique) est protégé par la garde de la purge, pas par le verrou de la relève.
 - IMAP indisponible ⇒ alerte ; reprise automatique à `last_uid` ; aucune perte, les emails restent sur le serveur mail.
 - Base indisponible ⇒ l'application refuse les écritures proprement (`/readyz` rouge) ; les emails restent sur le serveur mail.

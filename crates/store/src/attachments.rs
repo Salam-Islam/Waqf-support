@@ -1,0 +1,131 @@
+//! Pièces jointes des emails reçus (P1-T7a, EMAIL §2 étape 8). `insert` s'exécute dans la transaction de
+//! `commit_inbound` ; le contenu est déjà rangé dans le stockage des blobs. La purge (`due`, `needed`, `mark_purged`)
+//! garde la ligne (nom, taille) et ne concerne jamais la copie brute de l'email. Rôle `app_rw`.
+
+use domain::attachment::{FileKind, FileName};
+use domain::limits;
+use domain::ports::RawSha256;
+use domain::timestamp::Timestamp;
+use sqlx::{PgConnection, PgPool};
+
+use crate::conversation::RepoError;
+
+/// Une pièce jointe dont le contenu est rangé.
+#[derive(Debug, Clone)]
+pub struct StoredFile {
+    pub name: FileName,
+    pub kind: FileKind,
+    /// Type annoncé par l'expéditeur : gardé pour mémoire, jamais servi.
+    pub declared_mime: String,
+    pub size: usize,
+    pub sha: RawSha256,
+}
+
+/// Une pièce jointe dont la garde est finie.
+#[derive(Debug, Clone)]
+pub struct Expired {
+    pub id: String,
+    pub sha: RawSha256,
+}
+
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    message: &str,
+    files: &[StoredFile],
+    received: Timestamp,
+) -> Result<(), RepoError> {
+    // Verrou par contenu, pris dans l'ordre des empreintes (pas d'interblocage), tenu jusqu'au COMMIT : la purge
+    // (`purge_one`) prend le même verrou, donc ne peut pas supprimer un contenu entre sa vérification et notre ligne.
+    let mut shas: Vec<[u8; 32]> = files.iter().map(|f| *f.sha.as_bytes()).collect();
+    shas.sort_unstable();
+    shas.dedup();
+    for sha in &shas {
+        lock(&mut *tx, sha).await?;
+    }
+    let expires = received.checked_add(limits::ATTACHMENT_RETENTION).map_err(|_| RepoError::Corrupt)?;
+    for file in files.iter().take(limits::MAX_MIME_PARTS) {
+        let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
+        // Un format hors de la liste fermée n'ira jamais à l'écran : refusé d'emblée (quarantaine).
+        let scan = if file.kind == FileKind::Other { "rejected" } else { "pending" };
+        sqlx::query(
+            "INSERT INTO attachments (message_id, blob_sha256, filename, declared_mime, sniffed_mime, size_bytes, scan,
+                                      expires_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::scan_status, 'epoch'::timestamptz + $8 * interval '1 microsecond')",
+        )
+        .bind(message)
+        .bind(&file.sha.as_bytes()[..])
+        .bind(file.name.as_str())
+        .bind(file.declared_mime.chars().take(255).collect::<String>())
+        .bind(file.kind.mime())
+        .bind(size)
+        .bind(scan)
+        .bind(expires.as_unix_micros())
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Les plus anciennes pièces jointes expirées à `now` et pas encore purgées, au plus `limit`.
+pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expired>, RepoError> {
+    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT id::text, blob_sha256 FROM attachments
+         WHERE purged_at IS NULL AND expires_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+         ORDER BY expires_at, id LIMIT $2",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|(id, sha)| {
+            Ok(Expired { id, sha: RawSha256::from_bytes(sha.try_into().map_err(|_| RepoError::Corrupt)?) })
+        })
+        .collect()
+}
+
+async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
+        .bind(&sha[..])
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
+/// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
+/// Un contenu est nécessaire tant qu'une autre pièce non expirée le référence, ou si c'est la copie brute d'un email.
+pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    lock(&mut tx, file.sha.as_bytes()).await?;
+    let needed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
+                        AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
+             OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
+    )
+    .bind(&file.sha.as_bytes()[..])
+    .bind(&file.id)
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    if !needed {
+        remove().await?;
+    }
+    sqlx::query(
+        "UPDATE attachments SET purged_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         WHERE id = $1::uuid AND purged_at IS NULL",
+    )
+    .bind(&file.id)
+    .bind(now.as_unix_micros())
+    .execute(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    tx.commit().await.map_err(RepoError::from)?;
+    Ok(())
+}

@@ -16,6 +16,7 @@ use domain::threading::{claimed_sender, resolve_thread, subject_number};
 use domain::timestamp::Timestamp;
 use mail::html::Sanitized;
 use mail::reply::ReplyKeys;
+use store::attachments::StoredFile;
 use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
@@ -151,8 +152,37 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),
         Some(Sanitized::TooLarge) | None => None,
     };
-    let received = Received { pending, email: &email, category, thread, now: batch.now, html_clean: html.as_deref() };
-    Ok((Some(ingest::commit_inbound(pool, received, caps).await?), token))
+    // Pièces jointes : empreintes inscrites dans la transaction, contenus rangés APRÈS le COMMIT (donc jamais pour un
+    // doublon ni après un échec). La purge tient le verrou de chaque contenu : voir `store::attachments`.
+    let files = mail::parse::attachment_files(&raw);
+    let stored: Vec<StoredFile> = files
+        .iter()
+        .map(|f| StoredFile {
+            name: f.name.clone(),
+            kind: f.kind,
+            declared_mime: f.declared_mime.clone(),
+            size: f.content.len(),
+            sha: store::blobs::sha256(&f.content),
+        })
+        .collect();
+    let received = Received {
+        pending,
+        email: &email,
+        category,
+        thread,
+        now: batch.now,
+        html_clean: html.as_deref(),
+        files: &stored,
+    };
+    let ingested = ingest::commit_inbound(pool, received, caps).await?;
+    if matches!(ingested, Ingested::Message { .. }) {
+        let contents: Vec<Vec<u8>> = files.into_iter().map(|f| f.content).collect();
+        // Le message est déjà enregistré et son brut gardé : un échec ici est journalisé, le contenu se reconstruira du brut.
+        if let Err(error) = put_all(blobs, contents).await {
+            tracing::error!(%error, inbound = pending.id(), "pièces jointes non rangées : brut gardé");
+        }
+    }
+    Ok((Some(ingested), token))
 }
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
@@ -191,6 +221,14 @@ pub async fn run<B, C, P>(
             return;
         }
     }
+}
+
+/// Range le contenu de chaque pièce jointe, hors de la boucle asynchrone (P1-T7a).
+async fn put_all<B: BlobStore + Clone + Send + 'static>(blobs: &B, contents: Vec<Vec<u8>>) -> Result<(), BlobError> {
+    let blobs = blobs.clone();
+    tokio::task::spawn_blocking(move || contents.iter().try_for_each(|content| blobs.put(content).map(drop)))
+        .await
+        .unwrap_or(Err(BlobError::Unavailable))
 }
 
 /// Lit le brut hors de la boucle asynchrone (le stockage est bloquant).

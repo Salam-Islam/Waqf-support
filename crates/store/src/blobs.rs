@@ -39,7 +39,8 @@ fn unavailable(_: std::io::Error) -> BlobError {
     BlobError::Unavailable
 }
 
-fn sha256(raw: &[u8]) -> RawSha256 {
+/// Empreinte d'un contenu, celle sous laquelle `put` le range.
+pub fn sha256(raw: &[u8]) -> RawSha256 {
     RawSha256::from_bytes(Sha256::digest(raw).into())
 }
 
@@ -109,5 +110,14 @@ impl BlobStore for FsBlobStore {
             return Err(BlobError::Corrupted);
         }
         Ok(Some(raw))
+    }
+
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError> {
+        let (folder, path) = self.locate(key);
+        match fs::remove_file(&path) {
+            Ok(()) => File::open(&folder).and_then(|dir| dir.sync_all()).map_err(unavailable),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(unavailable(e)),
+        }
     }
 }

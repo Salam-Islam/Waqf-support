@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 
+use crate::attachments::{self, StoredFile};
 use crate::conversation::{Change, RepoError, insert_events, read, write_change};
 use domain::audit::AuditActor;
 
@@ -191,6 +192,8 @@ pub struct Received<'a> {
     pub now: Timestamp,
     /// HTML de l'email nettoyé par `mail::html::sanitize` (P1-T6b), jamais le brut ; nettoyé de nouveau à l'affichage.
     pub html_clean: Option<&'a str>,
+    /// Pièces jointes déjà rangées dans le stockage (P1-T7a), dans l'ordre du message.
+    pub files: &'a [StoredFile],
 }
 
 /// Capacités du job de réception : une pour ouvrir la conversation, une pour son statut (spam système ou réouverture).
@@ -311,6 +314,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref()))
     .execute(&mut *tx)
     .await?;
+    attachments::insert(&mut tx, &message, r.files, r.now).await?;
     sqlx::query(
         "INSERT INTO inbound_outcomes (inbound_id, outcome, message_id) VALUES ($1::uuid, 'ingested', $2::uuid)",
     )

@@ -55,6 +55,11 @@ pub const EVENT_PAYLOAD_MAX_BYTES: usize = 16 * KIB;
 pub const ATTACHMENT_NAME_MAX_BYTES: usize = 200;
 /// Octets lus au début d'une pièce jointe pour reconnaître son type (P1-T7).
 pub const ATTACHMENT_SNIFF_BYTES: usize = 64;
+/// Durée de garde du contenu d'une pièce jointe après la réception du message (décision de Bello du 8 déc. 2026).
+pub const ATTACHMENT_RETENTION: Duration = Duration::from_hours(90 * 24);
+/// Pièces jointes purgées par passage, et pause entre deux passages.
+pub const ATTACHMENT_PURGE_BATCH_MAX: u16 = 100;
+pub const ATTACHMENT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
