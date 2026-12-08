@@ -17,7 +17,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 rustls-native-certs = "=0.8.5"
 tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "io-util"] }
 # Analyse MIME (ADR 0015, P1-T3b) : jeux de caractères complets (Windows-1256, ISO-8859-6) ; les versions suivantes ont moins de 7 jours.
-mail-parser = { version = "=1.0.2", features = ["full_encoding"] }
+mail-parser = { version = "=1.0.4", features = ["full_encoding"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 # Port `InboundMailSource`, types de la relève, `SecretName` et limites.
 # Nettoyage du HTML reçu (ADR 0015, P1-T6b) : liste blanche sur un vrai parseur HTML5.
