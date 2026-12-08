@@ -63,7 +63,7 @@ jobs:
   # Ce qui tourne à côté de l'application : images publiques du déploiement (Caddy, PostgreSQL), lues dans le fichier
   # compose pour ne pas tenir deux listes, et paquets npm des tests de navigateur.
   # Failles seulement (pas la recherche de secrets) : l'image PostgreSQL contient la clé d'exemple de Debian
-  # (ssl-cert-snakeoil), publique et inutilisée ici. Notre propre image, elle, garde la recherche de secrets.
+  # (ssl-cert-snakeoil), publique et inutilisée ici. Notre propre image, elle, garde cette recherche.
   # Seul ce job lit des exceptions (.github/veille-exceptions.yaml) : datées, justifiées, accordées par le propriétaire.
   tiers:
     runs-on: ubuntu-24.04
