@@ -8,7 +8,7 @@
 #   2. SSH : clé seulement, root refusé, seuls `debian` et `deploy` admis ;
 #   3. pare-feu : tout refusé en entrée sauf 22/tcp (provisoire), 80/tcp, 443/tcp ;
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
-#   5. cosign 3.1.5 (version de la CI), somme de contrôle vérifiée ;
+#   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle vérifiée ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 6 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
@@ -19,7 +19,7 @@ set -euo pipefail
 . /etc/os-release
 [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
 
-readonly COSIGN_VERSION=3.1.5
+readonly COSIGN_VERSION=3.1.6
 readonly DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 export DEBIAN_FRONTEND=noninteractive
 

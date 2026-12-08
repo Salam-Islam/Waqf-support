@@ -99,7 +99,7 @@ Mise en place du serveur (une fois) :
   Ensuite, copier le contenu de `deploy/staging/` dans `/srv/waqf/staging` (propriétaire `deploy`), puis, en `deploy` : `docker login ghcr.io` (jeton `read:packages`), et
   `WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<digest>` (vérifie la signature, écrit `staging.env` et `config.local.toml`, amorce PostgreSQL, passe la main à `deploy.sh`).
   Livraisons suivantes : `set -a; . ./staging.env; set +a; ./deploy.sh sha256:<digest>`.
-- cosign 3.1.5, la version de la CI, installé depuis la release GitHub et vérifié par sa somme de contrôle.
+- cosign, à la version de la CI (`COSIGN_VERSION` de `setup-server.sh`, tenu égal à `ci.yml` par le test `ac_p0_t9c_server_cosign_matches_ci`), installé depuis la release GitHub et vérifié par sa somme de contrôle. Quand la CI change de version, relancer `setup-server.sh` sur le serveur : il réinstalle cosign si la version diffère.
 - `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
 - Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
   `curl -sI https://ghcr.io/v2/salam-islam/waqf-support/manifests/<digest>` doit répondre 401.
