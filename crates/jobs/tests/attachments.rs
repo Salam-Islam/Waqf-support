@@ -279,6 +279,8 @@ fn responder(dir: &Path, answer: fn(&str, &Path), requests: usize) -> std::threa
     })
 }
 
+type Answerer = fn(&str, &Path);
+
 fn answer_copy(id: &str, dir: &Path) {
     let _ = std::fs::write(dir.join(format!("{id}.png")), COPY);
 }
@@ -289,6 +291,21 @@ fn answer_corrupt(id: &str, dir: &Path) {
 
 fn answer_not_a_png(id: &str, dir: &Path) {
     let _ = std::fs::write(dir.join(format!("{id}.png")), b"<html>pas une image</html>");
+}
+
+fn answer_fifo(id: &str, dir: &Path) {
+    let _ = std::process::Command::new("mkfifo").arg(dir.join(format!("{id}.png"))).status();
+}
+
+fn answer_directory(id: &str, dir: &Path) {
+    let _ = std::fs::create_dir(dir.join(format!("{id}.png")));
+}
+
+fn answer_huge(id: &str, dir: &Path) {
+    if let Ok(file) = std::fs::File::create(dir.join(format!("{id}.png"))) {
+        let _ = std::io::Write::write_all(&mut &file, b"\x89PNG\r\n\x1a\n");
+        let _ = file.set_len(domain::limits::RENDER_ANSWER_MAX_BYTES as u64 + 1);
+    }
 }
 
 fn answer_symlink(id: &str, dir: &Path) {
@@ -334,36 +351,47 @@ async fn ac_p1_t7_render_job_unreadable_image_marked_error(pool: PgPool) -> Test
     Ok(())
 }
 
+/// Service muet : la requête est retirée (il ne la traitera pas plus tard) et l'image est retentée ; après trois essais,
+/// `error` définitif (une image qui échoue toujours ne bloque pas la file).
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_silent_service_fails_closed(pool: PgPool) -> TestResult {
+async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed(pool: PgPool) -> TestResult {
     let mut f = Fixture::new(pool, "render-silent").await?;
     f.receive(with_files("r3@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("silent")?;
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(300)).await?, 1);
-    assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, ("error".into(), None));
-    assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée : le service ne la traitera pas plus tard");
+    for attempt in 1..=3 {
+        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 1);
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée");
+        let expected = if attempt < 3 { "pending" } else { "error" };
+        assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, (expected.into(), None), "essai {attempt}");
+    }
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 0);
     Ok(())
 }
 
-/// `render` compromis : une réponse qui n'est pas un PNG ordinaire (lien vers un autre fichier, contenu quelconque) n'est
-/// jamais rangée ni montrée.
+/// `render` compromis : une réponse qui n'est pas un PNG ordinaire (lien vers un autre fichier, tube nommé qui bloquerait
+/// la lecture, dossier, réponse démesurée, contenu quelconque) n'est jamais rangée ni montrée, et n'attend pas le délai.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t7_render_job_hostile_answers_refused(pool: PgPool) -> TestResult {
     let mut f = Fixture::new(pool, "render-hostile").await?;
-    f.receive(with_files("r4@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
-    let dir = exchange_dir("hostile")?;
-    let service = responder(&dir, answer_symlink, 1);
-    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
-    service.join().map_err(|_| "responder")?;
-    assert_eq!(scan_and_copy(&f.pool, "a.png").await?, ("error".into(), None), "lien jamais suivi");
-    assert!(!f.present(b"\x89PNG\r\n\x1a\nSECRET-OUTSIDE-THE-EXCHANGE")?);
-    // Contenu qui n'est pas un PNG.
-    sqlx::query("UPDATE attachments SET scan = 'pending'").execute(&f.pool).await?;
-    let dir = exchange_dir("hostile2")?;
-    let service = responder(&dir, answer_not_a_png, 1);
-    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
-    service.join().map_err(|_| "responder")?;
-    assert_eq!(scan_and_copy(&f.pool, "a.png").await?, ("error".into(), None));
+    let cases: [(&str, Answerer); 5] = [
+        ("h0", answer_symlink),
+        ("h1", answer_not_a_png),
+        ("h2", answer_fifo),
+        ("h3", answer_directory),
+        ("h4", answer_huge),
+    ];
+    for (name, answer) in cases {
+        f.receive(with_files(&format!("{name}@example.net"), &[(&format!("{name}.png"), "image/png", PNG_B64)]))
+            .await?;
+        let dir = exchange_dir(&format!("hostile-{name}"))?;
+        let service = responder(&dir, answer, 1);
+        let started = std::time::Instant::now();
+        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+        service.join().map_err(|_| "responder")?;
+        assert!(started.elapsed() < Duration::from_secs(4), "{name} : la boucle n'a pas attendu le délai");
+        assert_eq!(scan_and_copy(&f.pool, &format!("{name}.png")).await?, ("error".into(), None), "{name}");
+    }
+    assert!(!f.present(b"\x89PNG\r\n\x1a\nSECRET-OUTSIDE-THE-EXCHANGE")?, "contenu d'un lien jamais rangé");
     Ok(())
 }
 
@@ -404,5 +432,31 @@ async fn ac_p1_t7_purge_removes_rendered_copy_with_original(pool: PgPool) -> Tes
     assert_eq!(f.purge(151 * DAY).await?, 1);
     assert!(!f.present(COPY)? && !f.present(PNG)?);
     assert_eq!(scan_and_copy(&f.pool, "b.png").await?.1, None);
+    Ok(())
+}
+
+/// Une image expirée encore en attente n'est plus demandée (la purge la prend) ; le droit de modifier `scan` ne permet
+/// que `pending` → `clean` ou `error`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-expired").await?;
+    f.receive(with_files("r6@example.net", &[("a.png", "image/png", PNG_B64), ("x.pdf", "application/pdf", EXE_B64)]))
+        .await?;
+    sqlx::query("UPDATE attachments SET expires_at = now() - interval '1 day' WHERE filename = 'a.png'")
+        .execute(&f.pool)
+        .await?;
+    let dir = exchange_dir("expired")?;
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 0);
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
+    for update in [
+        "UPDATE attachments SET scan = 'clean' WHERE filename = 'x.pdf'",
+        "UPDATE attachments SET scan = 'infected' WHERE filename = 'a.png'",
+    ] {
+        assert!(sqlx::query(update).execute(&f.pool).await.is_err(), "{update}");
+    }
+    sqlx::query("UPDATE attachments SET scan = 'error' WHERE filename = 'a.png'").execute(&f.pool).await?;
+    assert!(
+        sqlx::query("UPDATE attachments SET scan = 'clean' WHERE filename = 'a.png'").execute(&f.pool).await.is_err()
+    );
     Ok(())
 }

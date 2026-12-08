@@ -97,49 +97,74 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
 
 /// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
 /// `limit`, les plus anciennes d'abord.
-pub async fn pending_images(pool: &PgPool, limit: u16) -> Result<Vec<PendingImage>, RepoError> {
+pub async fn pending_images(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<PendingImage>, RepoError> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT id::text, blob_sha256 FROM attachments
          WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
+           AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'
          ORDER BY id LIMIT $1",
     )
     .bind(i64::from(limit))
+    .bind(now.as_unix_micros())
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()
 }
 
-/// Marque la pièce `clean` avec sa copie, sous le verrou de l'empreinte de la copie : `put` range le contenu pendant que
-/// le verrou est tenu, donc une purge de la même copie (autre message) ne peut pas la supprimer entre le rangement et la
-/// ligne. Sans effet (faux) si la pièce n'est plus `pending` (déjà traitée, purgée).
-pub async fn set_rendered<F, E>(pool: &PgPool, id: &str, copy: RawSha256, put: F) -> Result<bool, E>
+/// Marque la pièce `clean` avec sa copie. Ordre des verrous (le même que `purge_rendered_one`) : la ligne, puis
+/// l'empreinte de la copie ; `put` range le contenu pendant que ce verrou est tenu, donc une purge de la même copie
+/// (autre message) ne peut pas la supprimer entre le rangement et la ligne. Rien n'est rangé (faux) si la pièce n'est
+/// plus `pending` ou a expiré : aucune copie orpheline.
+pub async fn set_rendered<F, E>(pool: &PgPool, id: &str, copy: RawSha256, now: Timestamp, put: F) -> Result<bool, E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
-    lock(&mut tx, copy.as_bytes()).await?;
-    put().await?;
-    let changed = sqlx::query(
-        "UPDATE attachments SET scan = 'clean', rendered_sha256 = $2
-         WHERE id = $1::uuid AND scan = 'pending' AND purged_at IS NULL",
+    let open: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM attachments WHERE id = $1::uuid AND scan = 'pending' AND purged_at IS NULL
+           AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' FOR UPDATE",
     )
     .bind(id)
-    .bind(&copy.as_bytes()[..])
-    .execute(&mut *tx)
+    .bind(now.as_unix_micros())
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(RepoError::from)?
-    .rows_affected();
+    .map_err(RepoError::from)?;
+    if open.is_none() {
+        return Ok(false);
+    }
+    lock(&mut tx, copy.as_bytes()).await?;
+    put().await?;
+    sqlx::query("UPDATE attachments SET scan = 'clean', rendered_sha256 = $2 WHERE id = $1::uuid")
+        .bind(id)
+        .bind(&copy.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .map_err(RepoError::from)?;
     tx.commit().await.map_err(RepoError::from)?;
-    Ok(changed > 0)
+    Ok(true)
 }
 
-/// Image illisible ou service muet : `error`, définitif (aucune relance).
+/// Image illisible ou réponse suspecte : `error`, définitif (aucune relance).
 pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     sqlx::query("UPDATE attachments SET scan = 'error' WHERE id = $1::uuid AND scan = 'pending'")
         .bind(id)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Service muet, dépôt impossible ou stockage en panne : un essai de plus ; `error` à `RENDER_MAX_ATTEMPTS`.
+pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE attachments SET render_attempts = render_attempts + 1,
+                scan = CASE WHEN render_attempts + 1 >= $2 THEN 'error'::scan_status ELSE scan END
+         WHERE id = $1::uuid AND scan = 'pending'",
+    )
+    .bind(id)
+    .bind(limits::RENDER_MAX_ATTEMPTS)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -150,8 +175,15 @@ where
     F: AsyncFnOnce() -> Result<(), E>,
     E: From<RepoError>,
 {
-    let Some(copy) = file.rendered else { return Ok(()) };
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    // Relue sous le verrou de la ligne (pas l'instantané de `due`) : une copie rangée entre-temps est vue.
+    let current: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
+            .bind(&file.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(RepoError::from)?;
+    let Some(copy) = current.flatten().map(sha_of).transpose()? else { return Ok(()) };
     lock(&mut tx, copy.as_bytes()).await?;
     let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
@@ -195,9 +227,21 @@ where
 {
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
     lock(&mut tx, file.sha.as_bytes()).await?;
+    // Une copie rangée depuis la lecture de `due` n'est pas encore supprimée : la pièce est reprise au passage suivant
+    // (`purge_rendered_one` d'abord), jamais purgée avec une copie orpheline.
+    let rendered: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid FOR UPDATE")
+            .bind(&file.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(RepoError::from)?;
+    if rendered.flatten().is_some() {
+        return Ok(());
+    }
     let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
+             OR EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND purged_at IS NULL)
              OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
              OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
     )

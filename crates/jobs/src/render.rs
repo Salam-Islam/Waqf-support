@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -28,24 +28,37 @@ pub enum RenderJobError {
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+/// `O_NONBLOCK` (Linux, x86_64 et aarch64) : l'ouverture d'un tube nommé que le service aurait déposé ne bloque jamais.
+const O_NONBLOCK: i32 = 0o4000;
+
 enum Answer {
     Copy(Vec<u8>),
-    Failed,
+    /// Réponse d'erreur ou suspecte : définitif.
+    Refused,
+    /// Aucune réponse à temps, ou requête non déposée : l'image sera retentée (`RENDER_MAX_ATTEMPTS`).
+    Silent,
 }
 
 /// Lit une réponse du service : fichier ordinaire (même inode que `symlink_metadata`), borné, qui est un PNG.
 fn read_png(path: &Path) -> Answer {
-    let Ok(mut file) = fs::File::open(path) else { return Answer::Failed };
-    let (Ok(on_disk), Ok(opened)) = (fs::symlink_metadata(path), file.metadata()) else { return Answer::Failed };
-    if !on_disk.is_file() || !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
-        return Answer::Failed;
+    // Type contrôlé avant l'ouverture (jamais un tube, un lien ou un dossier), puis l'inode ouvert est comparé.
+    let Ok(on_disk) = fs::symlink_metadata(path) else { return Answer::Refused };
+    if !on_disk.is_file() {
+        return Answer::Refused;
+    }
+    let Ok(mut file) = fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path) else {
+        return Answer::Refused;
+    };
+    let Ok(opened) = file.metadata() else { return Answer::Refused };
+    if !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
+        return Answer::Refused;
     }
     let limit = limits::RENDER_ANSWER_MAX_BYTES as u64;
     let mut content = Vec::new();
     if (&mut file).take(limit + 1).read_to_end(&mut content).is_err() || content.len() as u64 > limit {
-        return Answer::Failed;
+        return Answer::Refused;
     }
-    if content.starts_with(PNG_SIGNATURE) { Answer::Copy(content) } else { Answer::Failed }
+    if content.starts_with(PNG_SIGNATURE) { Answer::Copy(content) } else { Answer::Refused }
 }
 
 /// Retire un fichier (ou un lien, jamais sa cible) : sans effet sur un dossier.
@@ -73,29 +86,24 @@ fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer 
         fs::OpenOptions::new().write(true).create_new(true).open(&part).and_then(|mut f| f.write_all(content));
     if written.and_then(|()| fs::rename(&part, &request)).is_err() {
         remove(&part);
-        return Answer::Failed;
+        return Answer::Silent;
     }
+    let (png, err) = (dir.join(format!("{id}.png")), dir.join(format!("{id}.err")));
     let start = Instant::now();
     loop {
-        match read_png(&dir.join(format!("{id}.png"))) {
-            Answer::Copy(png) => {
-                remove(&dir.join(format!("{id}.png")));
-                return Answer::Copy(png);
-            }
-            Answer::Failed if fs::symlink_metadata(dir.join(format!("{id}.png"))).is_ok() => {
-                remove(&dir.join(format!("{id}.png")));
-                return Answer::Failed;
-            }
-            Answer::Failed => {}
+        if fs::symlink_metadata(&png).is_ok() {
+            let answer = read_png(&png);
+            remove(&png);
+            return answer;
         }
-        if fs::symlink_metadata(dir.join(format!("{id}.err"))).is_ok() {
-            remove(&dir.join(format!("{id}.err")));
-            return Answer::Failed;
+        if fs::symlink_metadata(&err).is_ok() {
+            remove(&err);
+            return Answer::Refused;
         }
         if start.elapsed() >= deadline {
             // Plus personne n'attend : la requête ne doit pas être traitée plus tard.
             remove(&request);
-            return Answer::Failed;
+            return Answer::Silent;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -121,13 +129,15 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
     // Un identifiant par tentative : le service jette toute demande dont l'identifiant a déjà servi.
     let id = format!("{}-{:x}", image.id, now.as_unix_micros().unsigned_abs());
     let dir: PathBuf = dir.to_path_buf();
-    let answer = blocking(move || exchange(&dir, &id, &content, deadline)).await.unwrap_or(Answer::Failed);
-    let Answer::Copy(png) = answer else {
-        return Ok(attachments::set_error(pool, &image.id).await?);
+    let answer = blocking(move || exchange(&dir, &id, &content, deadline)).await.unwrap_or(Answer::Silent);
+    let png = match answer {
+        Answer::Copy(png) => png,
+        Answer::Refused => return Ok(attachments::set_error(pool, &image.id).await?),
+        Answer::Silent => return Ok(attachments::note_attempt(pool, &image.id).await?),
     };
     let copy = store::blobs::sha256(&png);
     let store = blobs.clone();
-    attachments::set_rendered(pool, &image.id, copy, async || {
+    attachments::set_rendered(pool, &image.id, copy, now, async || {
         match blocking(move || store.put(&png)).await.unwrap_or(Err(BlobError::Unavailable))? {
             stored if stored == copy => Ok(()),
             _ => Err(RenderJobError::Blob(BlobError::Unavailable)),
@@ -146,18 +156,20 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     now: Timestamp,
     deadline: Duration,
 ) -> Result<usize, RenderJobError> {
-    let images = attachments::pending_images(pool, limits::RENDER_BATCH_MAX).await?;
-    if images.is_empty() {
-        return Ok(0);
-    }
+    // Avant tout : rien n'est en cours, les réponses arrivées trop tard (ou laissées par un plantage) sont retirées.
     let swept = dir.to_path_buf();
     blocking(move || sweep(&swept)).await;
+    let images = attachments::pending_images(pool, now, limits::RENDER_BATCH_MAX).await?;
     let mut handled = 0;
     for image in &images {
         match render_one(pool, blobs, dir, image, now, deadline).await {
             Ok(()) => handled += 1,
             Err(RenderJobError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
-            Err(error) => tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage"),
+            Err(error) => {
+                // Stockage en panne : compté comme un essai, pour qu'une image qui échoue toujours ne bloque pas la file.
+                tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage");
+                attachments::note_attempt(pool, &image.id).await?;
+            }
         }
     }
     Ok(handled)
