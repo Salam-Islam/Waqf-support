@@ -12,6 +12,7 @@ use domain::timestamp::Timestamp;
 use jobs::attachments::purge_batch;
 use jobs::processing::process_batch;
 use jobs::reception::ingest_once;
+use jobs::render::render_batch;
 use mail::MemorySource;
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
@@ -240,5 +241,168 @@ async fn ac_p1_t7_duplicate_email_leaves_no_orphan_content(pool: PgPool) -> Test
     f.receive(with_files("o@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     f.receive(with_files("o@example.net", &[("recu.pdf", "application/pdf", PDF_B64)])).await?;
     assert!(f.present(PNG)? && !f.present(PDF)?);
+    Ok(())
+}
+
+// ---- P1-T7b2b : copie reconstruite (appel du service `render`, migration 0023, purge de la copie) ----
+
+const COPY: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic-rendered-copy";
+
+fn exchange_dir(test: &str) -> Result<PathBuf, Error> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("render-exchange").join(test);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Le service `render`, simulé : répond à chaque requête par ce que fait `answer(id, dossier)`.
+fn responder(dir: &Path, answer: fn(&str, &Path), requests: usize) -> std::thread::JoinHandle<()> {
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mut left = requests;
+        for _ in 0..200 {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if let Some(id) = name.strip_suffix(".req") {
+                        let _ = std::fs::remove_file(entry.path());
+                        answer(id, &dir);
+                        left -= 1;
+                        if left == 0 {
+                            return;
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    })
+}
+
+fn answer_copy(id: &str, dir: &Path) {
+    let _ = std::fs::write(dir.join(format!("{id}.png")), COPY);
+}
+
+fn answer_corrupt(id: &str, dir: &Path) {
+    let _ = std::fs::write(dir.join(format!("{id}.err")), "corrupt");
+}
+
+fn answer_not_a_png(id: &str, dir: &Path) {
+    let _ = std::fs::write(dir.join(format!("{id}.png")), b"<html>pas une image</html>");
+}
+
+fn answer_symlink(id: &str, dir: &Path) {
+    let target = dir.join("secret.txt");
+    let _ = std::fs::write(&target, b"\x89PNG\r\n\x1a\nSECRET-OUTSIDE-THE-EXCHANGE");
+    let _ = std::os::unix::fs::symlink(&target, dir.join(format!("{id}.png")));
+}
+
+async fn scan_and_copy(pool: &PgPool, name: &str) -> Result<(String, Option<Vec<u8>>), Error> {
+    Ok(sqlx::query_as("SELECT scan::text, rendered_sha256 FROM attachments WHERE filename = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await?)
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_stores_copy_and_marks_clean(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-ok").await?;
+    f.receive(with_files("r1@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("ok")?;
+    let service = responder(&dir, answer_copy, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+    service.join().map_err(|_| "responder")?;
+    let (scan, copy) = scan_and_copy(&f.pool, "ecran.png").await?;
+    assert_eq!(scan, "clean");
+    assert!(copy.is_some() && f.present(COPY)?, "copie rangée et rattachée");
+    assert!(f.present(PNG)?, "l'original reste rangé");
+    let left: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name()).collect();
+    assert!(left.is_empty(), "réponse et requête supprimées : {left:?}");
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1)).await?, 0, "rien à refaire");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_unreadable_image_marked_error(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-corrupt").await?;
+    f.receive(with_files("r2@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("corrupt")?;
+    let service = responder(&dir, answer_corrupt, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, ("error".into(), None));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_silent_service_fails_closed(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-silent").await?;
+    f.receive(with_files("r3@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("silent")?;
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(300)).await?, 1);
+    assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, ("error".into(), None));
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée : le service ne la traitera pas plus tard");
+    Ok(())
+}
+
+/// `render` compromis : une réponse qui n'est pas un PNG ordinaire (lien vers un autre fichier, contenu quelconque) n'est
+/// jamais rangée ni montrée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_hostile_answers_refused(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-hostile").await?;
+    f.receive(with_files("r4@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("hostile")?;
+    let service = responder(&dir, answer_symlink, 1);
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(scan_and_copy(&f.pool, "a.png").await?, ("error".into(), None), "lien jamais suivi");
+    assert!(!f.present(b"\x89PNG\r\n\x1a\nSECRET-OUTSIDE-THE-EXCHANGE")?);
+    // Contenu qui n'est pas un PNG.
+    sqlx::query("UPDATE attachments SET scan = 'pending'").execute(&f.pool).await?;
+    let dir = exchange_dir("hostile2")?;
+    let service = responder(&dir, answer_not_a_png, 1);
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(scan_and_copy(&f.pool, "a.png").await?, ("error".into(), None));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_render_job_sends_images_only(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-kinds").await?;
+    f.receive(with_files(
+        "r5@example.net",
+        &[("recu.pdf", "application/pdf", PDF_B64), ("x.pdf", "application/pdf", EXE_B64)],
+    ))
+    .await?;
+    let dir = exchange_dir("kinds")?;
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200)).await?, 0);
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un PDF ou un format refusé");
+    assert_eq!(scan_and_copy(&f.pool, "recu.pdf").await?.0, "pending");
+    assert_eq!(scan_and_copy(&f.pool, "x.pdf").await?.0, "rejected");
+    Ok(())
+}
+
+/// La copie part avec l'original (90 jours) ; partagée par deux messages, elle reste jusqu'au dernier.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_purge_removes_rendered_copy_with_original(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-purge").await?;
+    f.receive(with_files("q1@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
+    f.receive(with_files("q2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("purge")?;
+    let service = responder(&dir, answer_copy, 2);
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(scan_and_copy(&f.pool, "a.png").await?.0, "clean");
+    assert_eq!(scan_and_copy(&f.pool, "b.png").await?.0, "clean");
+    sqlx::query("UPDATE attachments SET expires_at = expires_at + interval '60 days' WHERE filename = 'b.png'")
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(f.purge(91 * DAY).await?, 1);
+    assert!(f.present(COPY)?, "b.png n'a pas expiré : la copie reste");
+    assert_eq!(scan_and_copy(&f.pool, "a.png").await?.1, None, "la copie de a.png est détachée");
+    assert_eq!(f.purge(151 * DAY).await?, 1);
+    assert!(!f.present(COPY)? && !f.present(PNG)?);
+    assert_eq!(scan_and_copy(&f.pool, "b.png").await?.1, None);
     Ok(())
 }

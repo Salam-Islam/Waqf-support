@@ -1,0 +1,186 @@
+//! Copie reconstruite des images reçues (P1-T7b2b) : pour chaque image rangée, `app` dépose une requête dans le dossier
+//! d'échange du service `render` (sans réseau, T7b2a), attend sa réponse, range la copie PNG et marque la pièce `clean`.
+//! Image illisible, service muet ou réponse suspecte : `error`, sans relance. Le service est tenu pour hostile : sa réponse
+//! n'est lue que si c'est un fichier ordinaire (jamais un lien) de taille bornée qui commence comme un PNG. Les journaux
+//! ne citent ni nom de fichier ni contenu.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use domain::limits;
+use domain::ports::{BlobError, BlobStore, Clock};
+use domain::timestamp::Timestamp;
+use store::attachments::{self, PendingImage};
+use store::conversation::RepoError;
+
+use crate::reception::Pause;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderJobError {
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    #[error(transparent)]
+    Store(#[from] RepoError),
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+enum Answer {
+    Copy(Vec<u8>),
+    Failed,
+}
+
+/// Lit une réponse du service : fichier ordinaire (même inode que `symlink_metadata`), borné, qui est un PNG.
+fn read_png(path: &Path) -> Answer {
+    let Ok(mut file) = fs::File::open(path) else { return Answer::Failed };
+    let (Ok(on_disk), Ok(opened)) = (fs::symlink_metadata(path), file.metadata()) else { return Answer::Failed };
+    if !on_disk.is_file() || !opened.is_file() || on_disk.ino() != opened.ino() || on_disk.dev() != opened.dev() {
+        return Answer::Failed;
+    }
+    let limit = limits::RENDER_ANSWER_MAX_BYTES as u64;
+    let mut content = Vec::new();
+    if (&mut file).take(limit + 1).read_to_end(&mut content).is_err() || content.len() as u64 > limit {
+        return Answer::Failed;
+    }
+    if content.starts_with(PNG_SIGNATURE) { Answer::Copy(content) } else { Answer::Failed }
+}
+
+/// Retire un fichier (ou un lien, jamais sa cible) : sans effet sur un dossier.
+fn remove(path: &Path) {
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir()) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Réponses restées dans le dossier (arrivées après l'attente) : retirées avant chaque passage, où rien n'est en cours.
+fn sweep(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten().take(limits::RENDER_EXCHANGE_MAX_SCAN) {
+        let name = entry.file_name();
+        if matches!(name.to_str().and_then(|n| n.rsplit_once('.')), Some((_, "png" | "err" | "part"))) {
+            remove(&entry.path());
+        }
+    }
+}
+
+/// Dépose la requête (écrite sous un nom que le service ignore, puis renommée) et attend la réponse.
+fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer {
+    let (part, request) = (dir.join(format!("{id}.part")), dir.join(format!("{id}.req")));
+    let written =
+        fs::OpenOptions::new().write(true).create_new(true).open(&part).and_then(|mut f| f.write_all(content));
+    if written.and_then(|()| fs::rename(&part, &request)).is_err() {
+        remove(&part);
+        return Answer::Failed;
+    }
+    let start = Instant::now();
+    loop {
+        match read_png(&dir.join(format!("{id}.png"))) {
+            Answer::Copy(png) => {
+                remove(&dir.join(format!("{id}.png")));
+                return Answer::Copy(png);
+            }
+            Answer::Failed if fs::symlink_metadata(dir.join(format!("{id}.png"))).is_ok() => {
+                remove(&dir.join(format!("{id}.png")));
+                return Answer::Failed;
+            }
+            Answer::Failed => {}
+        }
+        if fs::symlink_metadata(dir.join(format!("{id}.err"))).is_ok() {
+            remove(&dir.join(format!("{id}.err")));
+            return Answer::Failed;
+        }
+        if start.elapsed() >= deadline {
+            // Plus personne n'attend : la requête ne doit pas être traitée plus tard.
+            remove(&request);
+            return Answer::Failed;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+async fn render_one<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    dir: &Path,
+    image: &PendingImage,
+    now: Timestamp,
+    deadline: Duration,
+) -> Result<(), RenderJobError> {
+    let (store, sha) = (blobs.clone(), image.sha);
+    let content = blocking(move || store.get(sha)).await.unwrap_or(Err(BlobError::Unavailable))?;
+    let Some(content) = content else {
+        return Ok(attachments::set_error(pool, &image.id).await?);
+    };
+    // Un identifiant par tentative : le service jette toute demande dont l'identifiant a déjà servi.
+    let id = format!("{}-{:x}", image.id, now.as_unix_micros().unsigned_abs());
+    let dir: PathBuf = dir.to_path_buf();
+    let answer = blocking(move || exchange(&dir, &id, &content, deadline)).await.unwrap_or(Answer::Failed);
+    let Answer::Copy(png) = answer else {
+        return Ok(attachments::set_error(pool, &image.id).await?);
+    };
+    let copy = store::blobs::sha256(&png);
+    let store = blobs.clone();
+    attachments::set_rendered(pool, &image.id, copy, async || {
+        match blocking(move || store.put(&png)).await.unwrap_or(Err(BlobError::Unavailable))? {
+            stored if stored == copy => Ok(()),
+            _ => Err(RenderJobError::Blob(BlobError::Unavailable)),
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+/// Traite au plus `RENDER_BATCH_MAX` images en attente, une à la fois, et renvoie leur nombre. Une image en erreur
+/// d'écriture est journalisée et laissée en attente ; la suivante est tentée.
+pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    dir: &Path,
+    now: Timestamp,
+    deadline: Duration,
+) -> Result<usize, RenderJobError> {
+    let images = attachments::pending_images(pool, limits::RENDER_BATCH_MAX).await?;
+    if images.is_empty() {
+        return Ok(0);
+    }
+    let swept = dir.to_path_buf();
+    blocking(move || sweep(&swept)).await;
+    let mut handled = 0;
+    for image in &images {
+        match render_one(pool, blobs, dir, image, now, deadline).await {
+            Ok(()) => handled += 1,
+            Err(RenderJobError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
+            Err(error) => tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage"),
+        }
+    }
+    Ok(handled)
+}
+
+/// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que le lot est plein), jusqu'à l'arrêt.
+pub async fn run<B, C, P>(pool: &sqlx::PgPool, blobs: &B, dir: &Path, clock: &C, pause: &mut P)
+where
+    B: BlobStore + Clone + Send + 'static,
+    C: Clock,
+    P: Pause,
+{
+    loop {
+        let full = match render_batch(pool, blobs, dir, clock.now(), limits::RENDER_REQUEST_DEADLINE).await {
+            Ok(count) => count >= usize::from(limits::RENDER_BATCH_MAX),
+            Err(error) => {
+                tracing::warn!(%error, "copie des images interrompue, nouvel essai");
+                false
+            }
+        };
+        let delay = if full { Duration::ZERO } else { limits::RENDER_JOB_INTERVAL };
+        if !pause.pause(delay).await {
+            return;
+        }
+    }
+}

@@ -4,3 +4,4 @@ pub mod attachments;
 pub mod outbox;
 pub mod processing;
 pub mod reception;
+pub mod render;

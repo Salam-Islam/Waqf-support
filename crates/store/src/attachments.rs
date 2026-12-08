@@ -26,6 +26,19 @@ pub struct StoredFile {
 pub struct Expired {
     pub id: String,
     pub sha: RawSha256,
+    /// Copie reconstruite (P1-T7b2b), supprimée avec l'original.
+    pub rendered: Option<RawSha256>,
+}
+
+/// Une image reçue dont la copie reconstruite reste à demander.
+#[derive(Debug, Clone)]
+pub struct PendingImage {
+    pub id: String,
+    pub sha: RawSha256,
+}
+
+fn sha_of(bytes: Vec<u8>) -> Result<RawSha256, RepoError> {
+    Ok(RawSha256::from_bytes(bytes.try_into().map_err(|_| RepoError::Corrupt)?))
 }
 
 pub(crate) async fn insert(
@@ -68,8 +81,8 @@ pub(crate) async fn insert(
 
 /// Les plus anciennes pièces jointes expirées à `now` et pas encore purgées, au plus `limit`.
 pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expired>, RepoError> {
-    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT id::text, blob_sha256 FROM attachments
+    let rows: Vec<(String, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT id::text, blob_sha256, rendered_sha256 FROM attachments
          WHERE purged_at IS NULL AND expires_at <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
          ORDER BY expires_at, id LIMIT $2",
     )
@@ -78,10 +91,90 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
     .fetch_all(pool)
     .await?;
     rows.into_iter()
-        .map(|(id, sha)| {
-            Ok(Expired { id, sha: RawSha256::from_bytes(sha.try_into().map_err(|_| RepoError::Corrupt)?) })
-        })
+        .map(|(id, sha, rendered)| Ok(Expired { id, sha: sha_of(sha)?, rendered: rendered.map(sha_of).transpose()? }))
         .collect()
+}
+
+/// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
+/// `limit`, les plus anciennes d'abord.
+pub async fn pending_images(pool: &PgPool, limit: u16) -> Result<Vec<PendingImage>, RepoError> {
+    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+        "SELECT id::text, blob_sha256 FROM attachments
+         WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
+         ORDER BY id LIMIT $1",
+    )
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()
+}
+
+/// Marque la pièce `clean` avec sa copie, sous le verrou de l'empreinte de la copie : `put` range le contenu pendant que
+/// le verrou est tenu, donc une purge de la même copie (autre message) ne peut pas la supprimer entre le rangement et la
+/// ligne. Sans effet (faux) si la pièce n'est plus `pending` (déjà traitée, purgée).
+pub async fn set_rendered<F, E>(pool: &PgPool, id: &str, copy: RawSha256, put: F) -> Result<bool, E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    lock(&mut tx, copy.as_bytes()).await?;
+    put().await?;
+    let changed = sqlx::query(
+        "UPDATE attachments SET scan = 'clean', rendered_sha256 = $2
+         WHERE id = $1::uuid AND scan = 'pending' AND purged_at IS NULL",
+    )
+    .bind(id)
+    .bind(&copy.as_bytes()[..])
+    .execute(&mut *tx)
+    .await
+    .map_err(RepoError::from)?
+    .rows_affected();
+    tx.commit().await.map_err(RepoError::from)?;
+    Ok(changed > 0)
+}
+
+/// Image illisible ou service muet : `error`, définitif (aucune relance).
+pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
+    sqlx::query("UPDATE attachments SET scan = 'error' WHERE id = $1::uuid AND scan = 'pending'")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne. Le
+/// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
+pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
+    let Some(copy) = file.rendered else { return Ok(()) };
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    lock(&mut tx, copy.as_bytes()).await?;
+    let needed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
+                        AND rendered_sha256 IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND purged_at IS NULL)
+             OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
+    )
+    .bind(&copy.as_bytes()[..])
+    .bind(&file.id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    if !needed {
+        remove().await?;
+    }
+    sqlx::query("UPDATE attachments SET rendered_sha256 = NULL WHERE id = $1::uuid")
+        .bind(&file.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(RepoError::from)?;
+    tx.commit().await.map_err(RepoError::from)?;
+    Ok(())
 }
 
 async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {

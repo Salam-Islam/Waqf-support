@@ -4,7 +4,7 @@
 
 use domain::limits;
 use domain::ports::Clock;
-use domain::ports::{BlobError, BlobStore};
+use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
 use store::attachments::{self, Expired};
 use store::conversation::RepoError;
@@ -30,6 +30,17 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
 ) -> Result<usize, PurgeError> {
     let mut purged = 0;
     for file in attachments::due(pool, now, limits::ATTACHMENT_PURGE_BATCH_MAX).await? {
+        // La copie reconstruite part d'abord (sous son propre verrou) ; si l'original échoue ensuite, la ligne reste à purger.
+        if let Some(copy) = file.rendered {
+            let removed = attachments::purge_rendered_one(pool, &file, async || {
+                remove_sha(blobs, copy).await.map_err(PurgeError::from)
+            })
+            .await;
+            if let Err(error) = removed {
+                tracing::warn!(%error, "copie d'une pièce expirée non purgée, nouvel essai au prochain passage");
+                continue;
+            }
+        }
         match attachments::purge_one(pool, &file, now, async || remove(blobs, &file).await.map_err(PurgeError::from))
             .await
         {
@@ -42,7 +53,11 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
 }
 
 async fn remove<B: BlobStore + Clone + Send + 'static>(blobs: &B, file: &Expired) -> Result<(), BlobError> {
-    let (blobs, sha) = (blobs.clone(), file.sha);
+    remove_sha(blobs, file.sha).await
+}
+
+async fn remove_sha<B: BlobStore + Clone + Send + 'static>(blobs: &B, sha: RawSha256) -> Result<(), BlobError> {
+    let blobs = blobs.clone();
     tokio::task::spawn_blocking(move || blobs.delete(sha)).await.unwrap_or(Err(BlobError::Unavailable))
 }
 

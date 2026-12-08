@@ -45,6 +45,10 @@ struct Config {
     conversation_prefix: String,
     /// Dossier du brut des emails (P1-T2) : exigé dès qu'une boîte est activée.
     blob_dir: Option<PathBuf>,
+    /// Dossier d'échange avec le service `render` (copie reconstruite des images, P1-T7b2) : sans lui, les images restent
+    /// sans copie (aucun aperçu), rien n'est jamais affiché en original.
+    #[serde(default)]
+    render_dir: Option<PathBuf>,
     /// Envoi des réponses des agents (P1-T9b) : éteint par défaut. Exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`.
     #[serde(default)]
     send_replies: bool,
@@ -319,7 +323,13 @@ async fn send_replies(
 
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
 /// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus).
-async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: ConversationPrefix, mut pause: StopPause) {
+async fn process(
+    pool: sqlx::PgPool,
+    blob_dir: Option<PathBuf>,
+    render_dir: Option<PathBuf>,
+    prefix: ConversationPrefix,
+    mut pause: StopPause,
+) {
     let Some(dir) = blob_dir else { return };
     let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
         // Sans le chemin : il ne doit pas fuiter dans les journaux.
@@ -333,9 +343,17 @@ async fn process(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, prefix: Conversa
     });
     // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt.
     let mut purge_pause = pause.clone();
+    // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
+    let mut render_pause = pause.clone();
+    let rendering = async {
+        if let Some(dir) = &render_dir {
+            jobs::render::run(&pool, &blobs, dir, &web::SystemClock, &mut render_pause).await;
+        }
+    };
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
+        rendering,
     );
 }
 
@@ -477,6 +495,7 @@ async fn main() -> Result<()> {
     let processing = tokio::spawn(process(
         pool.clone(),
         config.blob_dir.clone(),
+        config.render_dir.clone(),
         settings.conversation_prefix.clone(),
         StopPause(stopped),
     ));

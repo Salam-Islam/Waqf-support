@@ -75,6 +75,12 @@ pub const RENDER_EXCHANGE_MAX_ENTRIES: usize = 256;
 pub const RENDER_EXCHANGE_MAX_SCAN: usize = 4096;
 pub const RENDER_WORKER_STACK_BYTES: usize = 16 * MIB;
 pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
+/// Appel du service par `app` (P1-T7b2b) : images demandées par passage, pause entre deux passages, attente maximale
+/// d'une réponse (le délai du service plus une marge) et taille maximale d'une copie lue.
+pub const RENDER_BATCH_MAX: u16 = 20;
+pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
+pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
+pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;

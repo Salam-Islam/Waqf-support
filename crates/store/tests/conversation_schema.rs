@@ -186,7 +186,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     let columns: [(&str, &str, &str, String); 16] = [
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
-        ("app_rw", "attachments", "UPDATE", "purged_at".to_string()),
+        ("app_rw", "attachments", "UPDATE", "purged_at rendered_sha256 scan".to_string()),
         (
             "app_rw",
             "attachments",
