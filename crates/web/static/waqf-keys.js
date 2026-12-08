@@ -88,6 +88,9 @@
         case "p":
           acted = focusById("triage-priority");
           break;
+        case "t":
+          acted = focusById("triage-tag");
+          break;
         case "?":
           openHelp();
           acted = true;

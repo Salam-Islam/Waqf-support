@@ -8,10 +8,9 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::ConversationNumber;
 use domain::authz::{can_assign, can_reply, read_scope};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
-use domain::{ConversationId, ConversationNumber};
-use store::conversation::PgRepo;
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
 use store::tags::{CatalogueTag, TagState};
@@ -130,14 +129,18 @@ struct TagChip {
     color: String,
 }
 
-/// Libellé dans la langue de la page (fr, ar ou en ; toute autre langue donne le français).
-fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
-    let label = match lang {
+/// Libellé de l'étiquette dans la langue de l'agent (français par défaut).
+pub(crate) fn tag_label(tag: &CatalogueTag, lang: &str) -> String {
+    match lang {
         "ar" => tag.labels.ar(),
         "en" => tag.labels.en(),
         _ => tag.labels.fr(),
-    };
-    TagChip { id: tag.id.as_uuid().to_string(), label: label.to_owned(), color: tag.color.as_str().to_owned() }
+    }
+    .to_owned()
+}
+
+fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
+    TagChip { id: tag.id.as_uuid().to_string(), label: tag_label(tag, lang), color: tag.color.as_str().to_owned() }
 }
 
 /// Autre demande du contact : le sujet est absent pour une conversation sensible (« Sensible » est affiché à la place).
@@ -221,16 +224,14 @@ pub(crate) async fn page(
             None => Vec::new(),
         };
         // Catalogue et étiquettes posées : lus seulement pour une demande trouvée dans le périmètre de lecture.
-        let (catalogue, posed) = match page.as_ref().map(|p| ConversationId::parse(&p.head.id)) {
-            Some(Ok(id)) => {
+        let (catalogue, posed) = match page.as_ref() {
+            Some(page) => {
                 let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
                     tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
                     RepoError::Corrupt
                 })?;
-                let loaded = PgRepo::new(state.pool.clone()).load(id).await?;
-                (catalogue, loaded.map(|c| c.tags().collect()).unwrap_or_default())
+                (catalogue, inbox::conversation_tags(&mut conn, &page.head.id).await?)
             }
-            Some(Err(_)) => return Err(RepoError::Corrupt),
             None => (Vec::new(), Vec::new()),
         };
         Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed)))
@@ -291,12 +292,15 @@ pub(crate) async fn page(
             .is_some_and(|t| t.head.iter().any(|(v, ..)| *v == value) || t.more.iter().any(|(v, _)| *v == value))
     };
     let snoozable = offers("snooze") || offers("unsnooze");
+    // Le sélecteur d'ajout n'existe que s'il reste une étiquette active à poser : la commande en dépend.
+    let can_tag = can_triage && catalogue.iter().any(|t| t.state == TagState::Active && !posed.contains(&t.id));
     let shortcuts = [
         (can, "r", "shortcut-reply"),
         (triage.is_some(), "a", "shortcut-assign"),
         (resolvable, "e", "shortcut-resolve"),
         (snoozable, "z", "shortcut-snooze"),
         (triage.is_some(), "p", "shortcut-priority"),
+        (can_tag, "t", "shortcut-tag"),
         (true, "Ctrl K", "shortcut-palette"),
         (true, "?", "shortcut-help"),
     ];
@@ -311,6 +315,7 @@ pub(crate) async fn page(
         (offers("resolve"), "resolve", "action-resolve", "click", "#status-resolve", Some("e")),
         (offers("reopen"), "reopen", "action-reopen", "click", "#status-reopen", None),
         (triage.is_some(), "priority", "triage-priority", "focus", "#triage-priority", Some("p")),
+        (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
     ];
@@ -335,7 +340,8 @@ pub(crate) async fn page(
         })
         .collect();
     let mut screen =
-        match load_screen(&state, &principal, list_view(&uri, read_scope(&principal)), None, Some(&number)).await {
+        match load_screen(&state, &principal, list_view(&uri, read_scope(&principal)), None, None, Some(&number)).await
+        {
             Ok(screen) => screen,
             Err(code) => return code.into_response(),
         };

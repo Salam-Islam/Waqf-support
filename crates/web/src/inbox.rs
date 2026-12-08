@@ -9,10 +9,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{ReadScope, read_scope};
 use domain::inbox::{InboxView, RelativeTime, neutralize_bidi, relative_time};
+use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
+use store::conversation::RepoError;
 use store::inbox::{self, InboxRow};
+use store::tags::{CatalogueTag, TagState};
 
-use crate::conversation_page::priority_key;
+use crate::conversation_page::{priority_key, tag_label};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -147,6 +150,12 @@ pub(crate) struct Screen {
     pub(crate) next: Option<String>,
     /// Commandes de la palette autres que les vues : seulement sur la page d'une conversation.
     pub(crate) actions: Vec<PaletteAction>,
+    /// Étiquette qui filtre la liste (identifiant court, `slug`, déjà validé), reprise dans l'adresse de la page suivante.
+    pub(crate) tag: Option<String>,
+    /// Catalogue lu pour le choix du filtre (la liste de l'inbox seulement) ; les libellés sont choisis à l'affichage.
+    pub(crate) tag_catalogue: Option<Vec<CatalogueTag>>,
+    /// Choix du filtre : (slug, libellé, choisi). Vide : pas de barre de filtre.
+    pub(crate) tag_options: Vec<(String, String, bool)>,
     /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
     pub(crate) admin_links: Vec<(&'static str, &'static str)>,
 }
@@ -173,6 +182,7 @@ pub(crate) async fn load_screen(
     principal: &domain::authz::Principal,
     view: InboxView,
     after: Option<ConversationNumber>,
+    tag: Option<&TagSlug>,
     current: Option<&str>,
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
@@ -183,15 +193,31 @@ pub(crate) async fn load_screen(
     }
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
-        let page = inbox::list(&mut conn, view, scope, principal.agent(), after).await?;
+        let tag_id = match tag {
+            Some(slug) => match store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)? {
+                Some(id) => Some(id),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        let page = inbox::list(&mut conn, view, scope, principal.agent(), after, tag_id).await?;
         let counts = inbox::counts(&mut conn, scope, principal.agent()).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
-        Ok::<_, store::conversation::RepoError>((page, counts, agent))
+        // Le choix du filtre n'est offert que sur la liste de l'inbox, pas à côté d'une conversation.
+        let catalogue = if current.is_none() {
+            Some(store::tags::list(&mut conn).await.map_err(|_| RepoError::Corrupt)?)
+        } else {
+            None
+        };
+        Ok::<_, RepoError>(Some((page, counts, agent, catalogue)))
     };
-    let (page, counts, agent) = loaded.await.map_err(|error| {
+    let Some((page, counts, agent, catalogue)) = loaded.await.map_err(|error| {
         tracing::error!(%error, "inbox illisible");
         StatusCode::INTERNAL_SERVER_ERROR
-    })?;
+    })?
+    else {
+        return Err(StatusCode::NOT_FOUND);
+    };
     let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
     let now = state.clock.now().as_unix_micros();
     let rows = page.rows.into_iter().map(|row| Row::of(row, prefix, now)).collect::<Option<Vec<_>>>();
@@ -228,6 +254,9 @@ pub(crate) async fn load_screen(
         rows,
         next,
         actions: Vec::new(),
+        tag: tag.map(|slug| slug.as_str().to_owned()),
+        tag_catalogue: catalogue,
+        tag_options: Vec::new(),
         admin_links: match domain::authz::can_admin(principal) {
             Ok(_) => vec![("/admin/tags", "admin-tags-title")],
             Err(_) => Vec::new(),
@@ -259,11 +288,13 @@ pub(crate) fn conversation_location(headers: &HeaderMap, scope: ReadScope, numbe
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let prefix = &state.settings.conversation_prefix;
-    let (mut view, mut after) = (Some(InboxView::Unassigned), None);
+    let (mut view, mut after, mut tag) = (Some(InboxView::Unassigned), None, Some(None));
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         match key.as_ref() {
             "view" => view = InboxView::parse(&value),
             "after" => after = Some(ConversationNumber::parse(&value, prefix).ok()),
+            // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
+            "tag" => tag = if value.is_empty() { Some(None) } else { TagSlug::parse(&value).ok().map(Some) },
             _ => {}
         }
     }
@@ -276,12 +307,12 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         }
     };
     let scope = read_scope(&principal);
-    let (Some(view), Some(after)) =
-        (view.filter(|v| view_visible(scope, v)), after.map_or(Some(None), |a| a.map(Some)))
+    let (Some(view), Some(after), Some(tag)) =
+        (view.filter(|v| view_visible(scope, v)), after.map_or(Some(None), |a| a.map(Some)), tag)
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let screen = match load_screen(&state, &principal, view, after, None).await {
+    let screen = match load_screen(&state, &principal, view, after, tag.as_ref(), None).await {
         Ok(screen) => screen,
         Err(code) => return code.into_response(),
     };
@@ -291,7 +322,19 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         ("Ctrl K", "shortcut-palette"),
         ("?", "shortcut-help"),
     ];
-    with_csrf(&state, &headers, |tr, csrf_token| render(&InboxPage { tr, csrf_token, screen, shortcuts }))
+    with_csrf(&state, &headers, |tr, csrf_token| {
+        let mut screen = screen;
+        // Les étiquettes actives, plus celle du filtre en cours même archivée (ses demandes restent à retrouver).
+        let catalogue = screen.tag_catalogue.take().unwrap_or_default();
+        screen.tag_options = catalogue
+            .iter()
+            .filter(|t| t.state == TagState::Active || screen.tag.as_deref() == Some(t.slug.as_str()))
+            .map(|t| {
+                (t.slug.as_str().to_owned(), tag_label(t, tr.lang()), screen.tag.as_deref() == Some(t.slug.as_str()))
+            })
+            .collect();
+        render(&InboxPage { tr, csrf_token, screen, shortcuts })
+    })
 }
 
 #[cfg(test)]

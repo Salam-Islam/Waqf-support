@@ -27,7 +27,7 @@ pub(crate) const SCRIPTS: [Asset; 6] = [
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-a9ruakBVIUTSjuY9Y6hohB6ZQlkppjv60WnJL1mWEOHC6c2m9RbJOscfCRHGrsBO",
+        integrity: "sha384-cV2cFnzpdbuJ055z5VysnMVFO+WgcYsKu5QpmqtnKpfczsM0qQUBKIAzJM2WiPir",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     Asset {
@@ -51,7 +51,7 @@ pub(crate) const SCRIPTS: [Asset; 6] = [
 /// polices du système, aucune ressource externe. Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-WlJV7HBxmetiGPlGNn6IxixnUjVCs+/VYk9GtqYrWIkVupqazJDd9I4zIWa82n6q",
+    integrity: "sha384-ZeYsN1Evm5gneMJke/FGs8ehz2/q32I0nGua3DlUYYek+L4n/Ov3ZNzm332ORQDC",
     body: include_bytes!("../static/waqf.css"),
 };
 

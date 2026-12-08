@@ -85,7 +85,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 ## 6. Clavier
 
 - Les gestes courants ont une touche, comme dans Intercom : `j` / `k` (demande suivante, précédente), `r`
-  (répondre), `a` (assigner), `e` (résoudre), `z` (reporter ou réveiller), `p` (priorité), `?` (aide). Pas de touche
+  (répondre), `a` (assigner), `e` (résoudre), `z` (reporter ou réveiller), `p` (priorité), `t` (étiquette), `?` (aide). Pas de touche
   directe pour le spam (trop facile à déclencher par erreur). Les raccourcis se désactivent (WCAG 2.1.4) et ne se
   déclenchent jamais dans un champ de saisie.
 - **Ctrl K** (ou Cmd K) ouvre la palette de commandes, même depuis le champ de réponse et même si les raccourcis sont

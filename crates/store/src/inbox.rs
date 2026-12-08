@@ -5,7 +5,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::ReadScope;
 use domain::inbox::InboxView;
-use domain::{AgentId, ConversationNumber, limits};
+use domain::{AgentId, ConversationNumber, TagId, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::RepoError;
@@ -51,6 +51,7 @@ pub async fn list(
     scope: ReadScope,
     me: AgentId,
     after: Option<ConversationNumber>,
+    tag: Option<TagId>,
 ) -> Result<InboxPage, RepoError> {
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     let mut rows: Vec<InboxRow> = sqlx::query_as(
@@ -86,6 +87,7 @@ pub async fn list(
                  WHEN 'sensitive' THEN c.sensitive AND c.status IN ('open', 'pending', 'snoozed')
                  ELSE false
                END
+           AND ($7::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $7::uuid))
            AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
                 OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))))
          ORDER BY c.priority DESC, c.updated_at, c.id
@@ -97,12 +99,25 @@ pub async fn list(
     .bind(after)
     .bind(i64::from(limits::INBOX_PAGE_MAX) + 1)
     .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
+    .bind(tag.map(|t| t.as_uuid().to_string()))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
     rows.truncate(usize::from(limits::INBOX_PAGE_MAX));
     let next = if full { rows.last().map(|r| r.number) } else { None };
     Ok(InboxPage { rows, next })
+}
+
+/// Étiquettes posées sur une conversation (au plus `limits::MAX_TAGS_PER_CONVERSATION`), lues sur la connexion de la page.
+pub async fn conversation_tags(conn: &mut PgConnection, conversation_id: &str) -> Result<Vec<TagId>, RepoError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT tag_id::text FROM conversation_tags WHERE conversation_id = $1::uuid ORDER BY tag_id LIMIT $2",
+    )
+    .bind(conversation_id)
+    .bind(i64::try_from(limits::MAX_TAGS_PER_CONVERSATION).map_err(|_| RepoError::Corrupt)?)
+    .fetch_all(conn)
+    .await?;
+    ids.iter().map(|id| TagId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
 }
 
 /// Nombre de conversations de chaque vue comptée. Pas de compteur pour *Résolues* ni *Spam* : elles grossissent sans borne.

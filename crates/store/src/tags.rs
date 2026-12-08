@@ -213,3 +213,12 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<CatalogueTag>, TagCatal
         })
         .collect()
 }
+
+/// Identifiant du tag de ce slug, archivé ou non ; `None` s'il n'existe pas.
+pub async fn id_of(conn: &mut PgConnection, slug: &TagSlug) -> Result<Option<TagId>, TagCatalogueError> {
+    let id: Option<String> = sqlx::query_scalar("SELECT id::text FROM tags WHERE slug = $1")
+        .bind(slug.as_str())
+        .fetch_optional(conn)
+        .await?;
+    Ok(id.map(|id| TagId::parse(&id)).transpose()?)
+}
