@@ -7,7 +7,7 @@ use std::path::Path;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, reply_conversation};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
-use mail::compose::{ComposedEmail, OutgoingReply, compose};
+use mail::compose::{ComposedEmail, OutgoingReply, ReplyAddress, compose};
 use mail_parser::MessageParser;
 
 type R<T> = Result<T, Box<dyn Error>>;
@@ -67,6 +67,7 @@ fn build<'a>(f: &'a Fixture, edit: impl FnOnce(&mut OutgoingReply<'a>)) -> R<Com
         locale: &f.locale,
         body: &f.body,
         quoted: Some("Bonjour,\nl'écran reste noir."),
+        reply_address: ReplyAddress::Signed,
         now: Timestamp::from_unix_micros(NOW)?,
     };
     edit(&mut reply);
@@ -198,6 +199,21 @@ fn ac_p1_t9b_reply_to_token_verifies() -> R<()> {
         }
     }
     assert_eq!(reply_conversation(&address, "reply.example.org", &[&Other]), None);
+    Ok(())
+}
+
+/// Boîte sans adresses « + » (EMAIL §3) : aucun `Reply-To`, donc la réponse du contact revient à l'adresse de la
+/// boîte (`From`), jamais à une adresse `+r.…` que le fournisseur pourrait refuser. Le reste du message est inchangé.
+#[test]
+fn ac_p1_t9b_no_signed_reply_to_without_plus_addressing() -> R<()> {
+    let f = fixture("fr", "Salam")?;
+    let email = build(&f, |r| r.reply_address = ReplyAddress::Mailbox)?;
+    assert_eq!(header(&email, "Reply-To")?, None);
+    assert!(!text(&email)?.contains("+r."), "aucune adresse signée dans le message");
+    assert!(header(&email, "From")?.ok_or("pas de From")?.ends_with("<support@example.org>"));
+    assert_eq!(header(&email, "In-Reply-To")?.as_deref(), Some("<client-1@example.net>"));
+    // Le domaine du `Message-ID` reste contrôlé.
+    assert!(build(&f, |r| (r.reply_address, r.reply_domain) = (ReplyAddress::Mailbox, "domaine invalide")).is_err());
     Ok(())
 }
 

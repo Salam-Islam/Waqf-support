@@ -17,7 +17,7 @@ use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, ConversationNumber, EmailAddress, Locale, MessageId};
 use mail::SecretRef;
-use mail::compose::{OutgoingReply, compose};
+use mail::compose::{OutgoingReply, ReplyAddress, compose};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
@@ -165,6 +165,7 @@ fn prepare(
         locale: &locale,
         body: &body,
         quoted: context.quoted.as_deref(),
+        reply_address: if context.mailbox.plus_addressing { ReplyAddress::Signed } else { ReplyAddress::Mailbox },
         now,
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;

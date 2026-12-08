@@ -25,6 +25,15 @@ pub enum ComposeError {
     Build,
 }
 
+/// Où le contact répond (EMAIL §3 et §4.1), d'après le réglage `plus_addressing` de la boîte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyAddress {
+    /// `Reply-To: <boîte>+r.<conv>.<mac>@<reply_domain>` : la boîte accepte les adresses « + ».
+    Signed,
+    /// Aucun `Reply-To` : le contact répond à l'adresse de la boîte (`From`).
+    Mailbox,
+}
+
 pub struct OutgoingReply<'a> {
     /// Adresse de la boîte : `From`, et partie locale de l'adresse de réponse.
     pub mailbox: &'a EmailAddress,
@@ -46,6 +55,7 @@ pub struct OutgoingReply<'a> {
     pub body: &'a ReplyBody,
     /// Texte nouveau du dernier message du client.
     pub quoted: Option<&'a str>,
+    pub reply_address: ReplyAddress,
     pub now: Timestamp,
 }
 
@@ -173,8 +183,17 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
     let (local, _) = reply.mailbox.as_str().split_once('@').ok_or(ComposeError::Address)?;
     let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
     let from = Mailbox::new(Some(format!("{agent} — {BRAND}")), address(reply.mailbox.as_str())?);
-    let tag = format_reply_tag(reply.conversation, signer);
-    let reply_to = Mailbox::new(None, address(&format!("{local}+{tag}@{}", reply.reply_domain))?);
+    let reply_to = match reply.reply_address {
+        ReplyAddress::Signed => {
+            let tag = format_reply_tag(reply.conversation, signer);
+            Some(Mailbox::new(None, address(&format!("{local}+{tag}@{}", reply.reply_domain))?))
+        }
+        ReplyAddress::Mailbox => {
+            // Le domaine sert encore au `Message-ID` : un domaine invalide reste refusé, comme avec l'adresse signée.
+            address(&format!("{local}@{}", reply.reply_domain))?;
+            None
+        }
+    };
     let to = Mailbox::new(None, address(reply.to.as_str())?);
     let message_id = reply.message_id.to_string();
     let mac = signer.mac(format!("loop:{message_id}").as_bytes());
@@ -197,10 +216,11 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         t.lang
     );
 
-    let mut builder = Message::builder()
-        .date(date)
-        .from(from)
-        .reply_to(reply_to)
+    let mut builder = Message::builder().date(date).from(from);
+    if let Some(reply_to) = reply_to {
+        builder = builder.reply_to(reply_to);
+    }
+    builder = builder
         .to(to)
         .subject(subject_of(reply.subject, &number))
         .message_id(Some(format!("<{message_id}@{}>", reply.reply_domain)))

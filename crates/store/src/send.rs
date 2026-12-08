@@ -158,6 +158,8 @@ pub struct MailboxSmtp {
     pub host: String,
     pub port: u16,
     pub secret_ref: String,
+    /// La boîte accepte les adresses « + » : seule condition d'un `Reply-To` signé (EMAIL §3).
+    pub plus_addressing: bool,
 }
 
 /// Tout ce qu'il faut pour composer et envoyer une réponse, lu au moment de l'envoi.
@@ -183,13 +185,13 @@ pub struct SendContext {
 /// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet.
 type LastInbound = (Option<String>, Vec<String>, Option<String>, String);
 
-type ContextRow = (String, i64, String, Option<String>, String, String, String, String, String, i32, String);
+type ContextRow = (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool);
 
 /// `None` : le message n'existe plus, n'est plus en file ou n'a pas de boîte.
 pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
         "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
-                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref
+                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          JOIN agents a ON a.id = m.author_agent_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery = 'queued'",
@@ -209,6 +211,7 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         host,
         port,
         secret_ref,
+        plus_addressing,
     )) = row
     else {
         return Ok(None);
@@ -237,6 +240,7 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
             host,
             port: u16::try_from(port).map_err(|_| RepoError::Corrupt)?,
             secret_ref,
+            plus_addressing,
         },
         recipient,
         in_reply_to: rfc_id.as_deref().map(angle),
