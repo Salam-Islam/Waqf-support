@@ -28,7 +28,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
    cosign verify-attestation --type cyclonedx …                           (même identité ; refus sans SBOM signé)
    docker compose pull app
    docker compose run --rm migrate       # en `migrator` ; migrations « expand » uniquement, compatibles avec l'ancienne version
-   docker compose up --detach --wait app caddy
+   docker compose up --detach --wait app caddy render
    tests de fumée (30 essais) : /readyz lu dans le conteneur Caddy sur le réseau interne (jamais public : Caddy répond 404),
    puis /healthz par le Caddy local en TLS ; digest noté ensuite dans $WAQF_STATE/current-digest
    Une étiquette (`latest`, `:<sha>`) est refusée : seul un digest sha256 est accepté.
