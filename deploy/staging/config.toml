@@ -12,3 +12,5 @@ log_level = "info"
 conversation_prefix = "WS"
 # Brut des emails reçus : volume monté par compose.yaml (WAQF_BLOBS), à l'utilisateur 65532, en 0700 (OPERATIONS §3).
 blob_dir = "/var/lib/waqf/blobs"
+# Dossier d'échange avec le service `render` (copie reconstruite des images, P1-T7b2) : volume en mémoire partagé par compose.yaml.
+render_dir = "/var/lib/waqf/render"

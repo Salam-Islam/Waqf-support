@@ -283,9 +283,12 @@ CREATE TABLE attachments (
   -- blob_sha256 n'est pas unique : un même fichier peut être partagé par deux messages. Le blob n'est supprimé que si plus aucune ligne ne le référence.
   scan            scan_status NOT NULL DEFAULT 'pending',  -- `rejected` : format hors de la liste fermée (P1-T7a)
   expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
-  purged_at       timestamptz                              -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
+  purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
+  rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
+  render_attempts smallint NOT NULL DEFAULT 0                  -- essais sans réponse du service ; `error` à limits::RENDER_MAX_ATTEMPTS
 );
--- Migration 0022 (P1-T7a). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at` seulement ; app_ro : rien.
+-- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
+-- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
 
 CREATE TABLE conversation_events (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
