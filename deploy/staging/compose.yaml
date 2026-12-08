@@ -69,6 +69,8 @@ services:
       # Brut des emails reçus (`blob_dir` de config.toml) : dossier de l'hôte à l'utilisateur 65532, en 0700, créé par
       # setup-server.sh. Exigé : sans lui les emails iraient dans une couche jetable du conteneur, perdue au redémarrage.
       - ${WAQF_BLOBS:?dossier du brut des emails exigé}:/var/lib/waqf/blobs
+      # Dossier d'échange avec `render` (copie reconstruite des images, P1-T7b2).
+      - render_exchange:/var/lib/waqf/render
     secrets:
       - csrf_key
       - db_password
@@ -79,6 +81,25 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Copie reconstruite des images reçues (P1-T7b2, SECURITY §10) : même image que l'application, autre programme. Aucun
+  # réseau, aucun secret, aucun accès à la base ni aux emails ; seul le dossier d'échange (en mémoire) est partagé avec
+  # `app`. Plafond de mémoire d'au moins 1,5 Gio (OPERATIONS §7) : un arrêt du processus rend « image illisible ».
+  render:
+    logging: *logging
+    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    entrypoint: ["/usr/local/bin/render"]
+    command: ["/var/lib/waqf/render"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    restart: unless-stopped
+    volumes:
+      - render_exchange:/var/lib/waqf/render
+    mem_limit: 1536m
+    pids_limit: 64
 
   # Commandes ponctuelles (`docker compose run --rm …`), même image, chacune avec son seul secret.
   migrate:
@@ -201,6 +222,12 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: uid=999,gid=999,mode=0770,size=1m
+  # Dossier d'échange `app` ↔ `render` : en mémoire, à l'utilisateur 65532 des deux conteneurs (même image), jamais sur disque.
+  render_exchange:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=65532,gid=65532,mode=0700,size=96m
 
 secrets:
   csrf_key:

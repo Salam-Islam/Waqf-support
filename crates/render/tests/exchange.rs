@@ -1,0 +1,138 @@
+//! P1-T7b2a : protocole du dossier d'échange entre `app` et le service `render` (sans réseau). Une requête est un
+//! fichier `<id>.req`, la réponse est `<id>.png` (copie) ou `<id>.err` (`unsupported`, `too_large` ou `corrupt`).
+//! Un processus mort en plein travail laisse `<id>.processing` : au redémarrage, la réponse est `corrupt`.
+
+use std::fs;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use render::exchange::{self, ExchangeError};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn scratch(name: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("waqf-render-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn png() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(RgbaImage::from_fn(8, 8, |x, y| image::Rgba([x as u8 * 30, y as u8 * 30, 7, 255])))
+        .write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_answers_with_png() -> TestResult {
+    let dir = scratch("png")?;
+    fs::write(dir.join("aa11.req"), png()?)?;
+    assert_eq!(exchange::serve_pending(&dir)?, 1);
+    let copy = fs::read(dir.join("aa11.png"))?;
+    assert_eq!(copy.get(..4), Some(&[0x89, b'P', b'N', b'G'][..]));
+    assert!(!dir.join("aa11.req").exists() && !dir.join("aa11.processing").exists(), "requête consommée");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_refusals_are_codes_not_content() -> TestResult {
+    let dir = scratch("refusals")?;
+    fs::write(dir.join("b1.req"), b"%PDF-1.7 not an image")?;
+    fs::write(dir.join("b2.req"), [&b"\x89PNG\r\n\x1a\n"[..], &[0u8; 40]].concat())?;
+    fs::write(dir.join("b3.req"), b"")?;
+    assert_eq!(exchange::serve_pending(&dir)?, 3);
+    assert_eq!(fs::read_to_string(dir.join("b1.err"))?, "unsupported");
+    assert_eq!(fs::read_to_string(dir.join("b2.err"))?, "corrupt");
+    assert_eq!(fs::read_to_string(dir.join("b3.err"))?, "unsupported");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_dead_process_means_unreadable_image() -> TestResult {
+    let dir = scratch("dead")?;
+    // Le processus est mort (mémoire, plantage) pendant ce traitement : la requête ne sera jamais rejouée.
+    fs::write(dir.join("c1.processing"), png()?)?;
+    fs::write(dir.join("c2.req"), png()?)?;
+    exchange::recover(&dir)?;
+    assert_eq!(fs::read_to_string(dir.join("c1.err"))?, "corrupt");
+    assert!(!dir.join("c1.processing").exists());
+    assert!(dir.join("c2.req").exists(), "une requête en attente n'est pas touchée");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_rejects_odd_names_and_non_files() -> TestResult {
+    let dir = scratch("names")?;
+    fs::write(dir.join("..evil.req"), png()?)?;
+    fs::write(dir.join("UPPER.req"), png()?)?;
+    fs::write(dir.join(format!("{}.req", "a".repeat(65))), png()?)?;
+    fs::create_dir(dir.join("d1.req"))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc/hostname", dir.join("e1.req"))?;
+    // Seul le lien est répondu (et jamais suivi) ; le dossier, le nom en majuscules et le nom trop long sont ignorés.
+    assert_eq!(exchange::serve_pending(&dir)?, usize::from(cfg!(unix)));
+    assert!(!dir.join("d1.png").exists() && !dir.join("UPPER.png").exists());
+    #[cfg(unix)]
+    {
+        assert_eq!(fs::read_to_string(dir.join("e1.err"))?, "corrupt", "un lien n'est jamais suivi");
+    }
+    assert!(exchange::is_valid_id("a1-b2") && !exchange::is_valid_id("") && !exchange::is_valid_id("a/b"));
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_request_too_large_refused() -> TestResult {
+    let dir = scratch("big")?;
+    let file = fs::File::create(dir.join("f1.req"))?;
+    file.set_len(domain::limits::MAX_RAW_EMAIL_BYTES as u64 + 1)?;
+    assert_eq!(exchange::serve_pending(&dir)?, 1);
+    assert_eq!(fs::read_to_string(dir.join("f1.err"))?, "too_large");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_timeout_fails_closed() {
+    let slow = exchange::with_deadline(Duration::from_millis(50), || {
+        std::thread::sleep(Duration::from_secs(5));
+        1
+    });
+    assert_eq!(slow, Err(ExchangeError::TimedOut));
+    assert_eq!(exchange::with_deadline(Duration::from_secs(5), || 7), Ok(7));
+}
+
+#[test]
+fn ac_p1_t7_render_daemon_serves_and_recovers_after_restart() -> TestResult {
+    let dir = scratch("daemon")?;
+    fs::write(dir.join("g1.processing"), png()?)?;
+    fs::write(dir.join("g2.req"), png()?)?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_render"))
+        .arg(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    while !(dir.join("g2.png").exists() && dir.join("g1.err").exists()) {
+        assert!(start.elapsed() < Duration::from_secs(20), "le démon n'a pas répondu");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill()?;
+    child.wait()?;
+    assert_eq!(fs::read_to_string(dir.join("g1.err"))?, "corrupt");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_daemon_refuses_missing_exchange_dir() -> TestResult {
+    let status = Command::new(env!("CARGO_BIN_EXE_render"))
+        .arg(std::env::temp_dir().join("waqf-render-absent-dir"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    assert!(!status.success());
+    Ok(())
+}

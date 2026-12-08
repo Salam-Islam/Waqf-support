@@ -19,7 +19,7 @@ const IMAGE_MAX_BYTES: usize = 100 * MIB;
 /// Attente maximale du démarrage : 50 essais espacés de 200 ms.
 const HEALTH_ATTEMPTS: u32 = 50;
 /// Services de `deploy/staging/compose.yaml` qui exécutent l'image de l'application.
-const APP_SERVICES_OVERRIDE: [&str; 3] = ["app", "migrate", "bootstrap"];
+const APP_SERVICES_OVERRIDE: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
 
 fn image() -> String {
     std::env::var("WAQF_IMAGE").unwrap_or_else(|_| "waqf-app:test".to_owned())
@@ -234,5 +234,55 @@ fn ac_p0_t9b_readyz_after_boot() -> TestResult {
     assert!(!logs().contains("stockage des bruts illisible"), "blob_dir refusé ; journaux :\n{}", logs());
     drop(stack);
     std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// P1-T7b2a : le service `render` de l'image, comme en production (sans réseau, système de fichiers en lecture seule,
+/// aucune capacité, non-root), répond à une requête déposée dans son dossier d'échange et ne peut rien joindre.
+/// Le dossier d'échange est un dossier de l'hôte ouvert à tous (0777, sans bit collant) : en production c'est un volume
+/// en mémoire à l'utilisateur 65532, que ce test ne peut pas créer.
+#[test]
+fn ac_p1_t7_render_image_answers_without_network() -> TestResult {
+    let image = image();
+    let name = format!("waqf-render-test-{}", std::process::id());
+    let dir = std::env::temp_dir().join(format!("waqf-render-image-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o777))?;
+    let mount = format!("{}:/x", dir.display());
+    let id = docker(&[
+        "create",
+        "--name",
+        &name,
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--memory",
+        "1536m",
+        "-v",
+        &mount,
+        "--entrypoint",
+        "/usr/local/bin/render",
+        &image,
+        "/x",
+    ])?;
+    let _container = Container(id);
+    // Un contenu qui n'est pas une image reçoit le code `unsupported` : le service tourne isolé et répond.
+    std::fs::write(dir.join("h1.req"), b"ceci n'est pas une image")?;
+    docker(&["start", &name])?;
+    let target = dir.join("h1.err");
+    for _ in 0..HEALTH_ATTEMPTS {
+        if target.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(200));
+    }
+    assert!(target.exists(), "render n'a pas répondu : {}", docker(&["logs", &name]).unwrap_or_default());
+    assert_eq!(std::fs::read_to_string(&target)?, "unsupported");
+    let state = docker(&["inspect", "--format", "{{.State.Running}} {{.HostConfig.NetworkMode}}", &name])?;
+    assert_eq!(state, "true none", "le service tourne, sans réseau");
     Ok(())
 }
