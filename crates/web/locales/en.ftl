@@ -76,6 +76,7 @@ status-closed = Closed
 status-spam = Spam
 mark-sensitive = Sensitive
 mark-from-junk = Junk mail
+day-today = Today
 conversation-older = Older messages not shown:
 conversation-show-all = Show all
 conversation-show-html = Show formatting (HTML)

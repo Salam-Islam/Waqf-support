@@ -1,65 +1,70 @@
 /* Interface Waqf Support (P1-T8d). Propriétés logiques seulement : la page arabe (dir="rtl") se retourne sans règle à part.
-   Polices du système, aucune image, aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+   Palette « Manuscrit » (docs/DESIGN.md §4). Police IBM Plex (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
 :root {
   color-scheme: light dark;
   --bg: #ffffff;
-  --surface: #f3f5f8;
-  --text: #1b1f24;
-  --muted: #4b5563;
-  --line: #c4cad2;
-  --field: #6b7280;
-  --accent: #0b5cad;
+  --ground: #efede8;
+  --surface: #f5f4f1;
+  --text: #1b1a17;
+  --muted: #5c5a54;
+  --line: #cfccc4;
+  --field: #8a877f;
+  --accent: #2a3c9c;
   --on-accent: #ffffff;
-  --focus: #0a4a8f;
-  --warn-bg: #fff4d6;
-  --warn-text: #5c3d00;
-  --warn-line: #b7791f;
-  --danger-bg: #fde8e8;
-  --danger-text: #8a1c1c;
-  --danger-line: #c53030;
-  --info-bg: #e1effe;
-  --info-text: #0a4a8f;
-  --hairline: #e3e6ea;
-  --tint: #e2ecf8;
-  --tint-strong: #c9d6e6;
-  --avatar: #e3e6ea;
-  --solid: #1b1f24;
+  --focus: #2a3c9c;
+  --gold: #a8780a;
+  --warn-bg: #fbf3dc;
+  --warn-text: #6b4a00;
+  --warn-line: #a8780a;
+  --danger-bg: #fbe9e7;
+  --danger-text: #8a1f18;
+  --danger-line: #a3271f;
+  --info-bg: #e9ecf8;
+  --info-text: #2a3c9c;
+  --hairline: #e5e3dd;
+  --tint: #e9ecf8;
+  --tint-strong: #d5dbf2;
+  --avatar: #eceae4;
+  --solid: #1b1a17;
   --on-solid: #ffffff;
-  --ok: #1a6b3c;
+  --ok: #1f6b45;
 }
+/* Thème sombre : gris nuit à peine teinté, texte blanc cassé (jamais de blanc pur), couleurs d'accent peu saturées. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171c;
-    --surface: #1d2229;
-    --text: #e8eaed;
-    --muted: #aab2bd;
-    --line: #3a424d;
-    --field: #8b95a1;
-    --accent: #6cb2ff;
-    --on-accent: #0b1320;
-    --focus: #ffd166;
-    --warn-bg: #3a2d0d;
-    --warn-text: #ffe3a3;
-    --warn-line: #d69e2e;
-    --danger-bg: #3d1717;
-    --danger-text: #ffc9c9;
-    --danger-line: #fc8181;
-    --info-bg: #12304f;
-    --info-text: #bcdcff;
-    --hairline: #2b323b;
-    --tint: #1b3350;
-    --tint-strong: #2d4a6e;
-    --avatar: #2b323b;
-    --solid: #e8eaed;
-    --on-solid: #14171c;
-    --ok: #7ee2a8;
+    --bg: #1d1f28;
+    --ground: #14151b;
+    --surface: #272a35;
+    --text: #dedcd6;
+    --muted: #a3a3b0;
+    --line: #3a3d4b;
+    --field: #6f7285;
+    --accent: #aab4ec;
+    --on-accent: #14162a;
+    --focus: #e2c98c;
+    --gold: #cfa95a;
+    --warn-bg: #35301f;
+    --warn-text: #e2c98c;
+    --warn-line: #cfa95a;
+    --danger-bg: #3a2220;
+    --danger-text: #f3b5ad;
+    --danger-line: #efa39a;
+    --info-bg: #2c3250;
+    --info-text: #c9d0f5;
+    --hairline: #30333f;
+    --tint: #2c3250;
+    --tint-strong: #3b4268;
+    --avatar: #30333f;
+    --solid: #dedcd6;
+    --on-solid: #1d1f28;
+    --ok: #8ccfa6;
   }
 }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-family: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
   line-height: 1.5;
   text-align: start;
 }
@@ -95,48 +100,78 @@ bdi { overflow-wrap: anywhere; }
 }
 .screen {
   display: grid;
-  grid-template-columns: 14rem 21.25rem minmax(0, 1fr);
+  grid-template-columns: 12.75rem 19.75rem minmax(0, 1fr);
+  gap: 0.5rem;
   block-size: 100vh;
   block-size: 100dvh;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  background: var(--ground);
   font-size: 0.9375rem;
   line-height: 1.45;
 }
-.screen.has-details { grid-template-columns: 14rem 21.25rem minmax(0, 1fr) 18rem; }
+.screen.has-details { grid-template-columns: 12.75rem 19.75rem minmax(0, 1fr) 18rem; }
+/* Habillage « Manuscrit » (P1-T8e) : la liste, la conversation et les détails sont des panneaux de papier arrondis
+   posés sur un fond gris chaud ; la colonne des vues reste à même le fond. */
+.zone-list, .screen > main, .zone-details { border-radius: 0.75rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline); }
+/* Icônes au trait (fichier waqf-icons.svg) : elles prennent la couleur du texte qui les porte. */
+.icon { flex: none; inline-size: 1rem; block-size: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Bouton réduit à une icône : 28 px de côté, toujours avec un nom accessible et une infobulle. */
+.icon-button { flex: none; justify-content: center; inline-size: 1.75rem; block-size: 1.75rem; min-block-size: 0; padding: 0; border: 0; border-radius: 0.5rem; background: none; color: var(--muted); }
+.icon-button:hover { background: var(--surface); color: var(--text); }
+/* Ornements géométriques (étoile à huit branches, jamais de calligraphie) : décoratifs, cachés aux lecteurs d'écran,
+   sans prise sur la souris. Treillis au pied de la colonne des vues, arche de l'écran vide, étoile des jours. */
+.lattice, .arch { position: absolute; inset-block-end: 0; pointer-events: none; }
+.lattice { inset-inline-start: 0; inline-size: 100%; block-size: 18.75rem; }
+.zone-views > :is(nav, .tools, .agent-bar), .empty-hint { position: relative; }
+.lattice-line { fill: none; stroke: var(--field); stroke-width: 0.8; }
+.arch-dot { fill: var(--gold); }
+.screen > main { position: relative; }
+.arch { inset-inline: 0; margin-inline: auto; inline-size: min(22.5rem, 80%); block-size: min(36.25rem, 88%); }
+.arch-line { fill: none; stroke: var(--accent); stroke-width: 0.9; opacity: 0.4; }
+.arch-paper { stop-color: var(--bg); }
+.arch-clear { stop-opacity: 0; }
+.arch-outer, .arch-inner { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.55; }
+.arch-inner { stroke: var(--gold); stroke-width: 1; }
+.khatim { inline-size: 0.75rem; block-size: 0.75rem; color: var(--gold); stroke-width: 1.4; }
+.brand { flex: none; inline-size: 1.375rem; block-size: 1.375rem; }
+.brand-line { fill: none; stroke: var(--accent); stroke-width: 1.3; }
+.brand-dot { fill: var(--gold); }
 .zone { min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; }
 .screen > main { display: flex; flex-direction: column; max-inline-size: none; margin: 0; padding: 0; min-inline-size: 0; min-block-size: 0; overflow: hidden; }
-.zone-views { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 0.5rem; background: var(--surface); font-size: 0.875rem; }
+.zone-views { position: relative; display: flex; flex-direction: column; gap: 0.625rem; padding: 0.375rem 0.125rem 0.125rem; font-size: 0.875rem; }
 /* Sans spécificité (:where) : les règles de classe qui suivent gardent leurs marges. */
 :where(.zone-views, .zone-list) :where(p, ul, h2) { margin: 0; }
 :where(.zone-views, .zone-list) ul { padding: 0; }
-.screen-title { margin-block-end: 0.75rem; padding-inline: 0.75rem; font-size: 1rem; font-weight: 700; }
-.group-title { margin-block-start: 1rem; padding: 0 0.75rem 0.25rem; color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.screen-title { display: flex; align-items: center; gap: 0.625rem; margin-block-end: 0.75rem; padding: 0.125rem 0.625rem 0; font-size: 0.9375rem; font-weight: 600; }
+.group-title { margin-block-start: 1rem; padding: 0 0.625rem 0.25rem; color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .view-list { list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .view-list a, .admin-link a {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  min-block-size: 2.25rem;
-  padding-inline: 0.75rem;
-  border-radius: 0.375rem;
+  gap: 0.625rem;
+  min-block-size: 2rem;
+  padding-inline: 0.625rem;
+  border-radius: 0.5rem;
   box-sizing: border-box;
-  color: var(--text);
+  color: var(--muted);
   text-decoration: none;
 }
-.view-list a:hover, .admin-link a:hover { background: var(--hairline); }
+.view-list a:hover, .admin-link a:hover { background: var(--hairline); color: var(--text); }
 .zone-views .admin-link { margin: 0; }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
 .back a { display: inline-block; min-block-size: 1.5rem; }
-.view-list a[aria-current="page"] { background: var(--bg); font-weight: 600; }
-.count { color: var(--muted); font-weight: 400; }
-.agent-bar { display: flex; align-items: center; gap: 0.625rem; margin-block-start: auto; padding-inline: 0.75rem; font-weight: 600; }
-.tools { display: flex; flex-direction: column; gap: 0.5rem; }
-/* Les deux outils du pied de zone ont la même largeur, le même retrait et la même taille de texte. */
-.zone-views .shortcuts-open { margin: 0; padding-inline: 0; }
-.tools button { inline-size: 100%; min-block-size: 2.25rem; padding-inline: 0.5rem; font-size: 0.8125rem; }
-.palette-open span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.view-list a[aria-current="page"] { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(27 26 23 / 8%); }
+.count { margin-inline-start: auto; font-size: 0.8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+/* Pied de la colonne : liens d'administration, recherche (Ctrl K), puis l'agent et l'aide des raccourcis. */
+.tools { display: flex; flex-direction: column; gap: 0.5rem; margin-block-start: auto; }
+.agent-bar { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.375rem 0.125rem; font-weight: 500; }
+.agent-bar p { flex: 1; min-inline-size: 0; }
+.agent-bar .avatar { inline-size: 1.75rem; block-size: 1.75rem; font-size: 0.8125rem; }
+.palette-open span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .zone-views .palette-open { margin: 0; padding-inline: 0; }
-.palette-open button { display: flex; justify-content: space-between; align-items: center; gap: 0.25rem; border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; white-space: nowrap; }
-.palette-open kbd { font-size: 0.75rem; white-space: nowrap; }
+.palette-open button { display: flex; align-items: center; gap: 0.5rem; inline-size: 100%; min-block-size: 2rem; padding-inline: 0.625rem; border-color: var(--line); border-radius: 0.5rem; background: var(--bg); color: var(--muted); font-size: 0.8125rem; font-weight: 400; white-space: nowrap; }
+.palette-open kbd { padding-inline: 0.375rem; border-color: var(--line); background: none; font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
 .avatar {
   flex: none;
   display: flex;
@@ -144,7 +179,8 @@ bdi { overflow-wrap: anywhere; }
   justify-content: center;
   inline-size: 2rem;
   block-size: 2rem;
-  border-radius: 50%;
+  /* Carreau à huit côtés. */
+  clip-path: polygon(29% 0, 71% 0, 100% 29%, 100% 71%, 71% 100%, 29% 100%, 0 71%, 0 29%);
   background: var(--avatar);
   font-size: 0.875rem;
   font-weight: 600;
@@ -152,18 +188,20 @@ bdi { overflow-wrap: anywhere; }
 .avatar-agent { background: var(--accent); color: var(--on-accent); }
 
 /* Liste : une ligne par demande, cliquable en entier (lien étiré sur le <li>). */
-.zone-list { border-inline: 1px solid var(--hairline); padding-block-end: 1rem; font-size: 0.875rem; line-height: 1.4; }
-.zone-list h2 { margin: 0; padding: 1rem 1rem 0.5rem; font-size: 1rem; }
+.zone-list { padding-block-end: 1rem; font-size: 0.875rem; line-height: 1.4; }
+.zone-list h2 { display: flex; align-items: center; min-block-size: 3rem; margin: 0; padding-inline: 0.875rem; font-size: 0.9375rem; font-weight: 600; }
 .list-empty, .list-more { padding-inline: 1rem; }
-.conversations { list-style: none; display: flex; flex-direction: column; gap: 1px; padding-inline: 0.5rem; }
-.conversation { position: relative; display: flex; gap: 0.625rem; padding: 0.5rem 0.625rem; border-radius: 0.5rem; }
+.conversations { list-style: none; display: flex; flex-direction: column; gap: 1px; padding-inline: 0.375rem; }
+.conversation { position: relative; display: flex; gap: 0.625rem; padding-block: 0.625rem; padding-inline: 1.375rem 0.75rem; border-radius: 0.625rem; }
 .conversation:hover { background: var(--surface); }
 .conversation[aria-current="true"] { background: var(--tint); }
 .conversation[aria-current="true"] .avatar { background: var(--tint-strong); }
 .conv-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 1px; }
 .conv-head { display: flex; justify-content: space-between; gap: 0.5rem; }
 .conv-name { color: var(--text); font-weight: 400; overflow-wrap: anywhere; text-decoration: none; }
-.conv-name.is-awaiting { font-weight: 700; }
+.conv-name.is-awaiting { font-weight: 600; }
+/* « À nous de répondre » : nom en gras et point lapis devant l'avatar ; le texte reste écrit pour les lecteurs d'écran. */
+.conv-name.is-awaiting::before { content: ""; position: absolute; inset-inline-start: 0.375rem; inset-block-start: 1.375rem; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--accent); }
 .conv-name::after { content: ""; position: absolute; inset: 0; }
 .conv-name:focus-visible { outline: none; }
 .conv-name:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 0.5rem; }
@@ -174,17 +212,20 @@ bdi { overflow-wrap: anywhere; }
 :is(.conv-subject, .preview) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .preview { color: var(--muted); }
 .conv-note, .conv-marks { color: var(--muted); font-size: 0.8125rem; }
-.conv-marks { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-weight: 600; }
-.mark-priority, .mark-warn { color: var(--warn-text); }
-.mark-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
-.zone .button, .shortcuts-open button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
-.empty-hint { flex: 1; display: flex; align-items: center; justify-content: center; margin: 0; padding: 1rem; color: var(--muted); text-align: center; }
+.conv-marks { display: flex; flex-direction: column; gap: 2px; margin-block-start: 0.125rem; font-weight: 500; }
+.mark, .conv-note { display: flex; align-items: center; gap: 0.375rem; }
+.mark-priority { color: var(--danger-text); }
+.mark-warn { color: var(--warn-text); }
+.zone .button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
+/* Écran vide : la phrase est posée dans l'arche, sous le treillis qui s'efface. */
+.empty-hint { flex: 1; display: flex; align-items: flex-end; justify-content: center; box-sizing: border-box; inline-size: min(17rem, 70%); margin: 0 auto; padding-block: 1rem min(9.5rem, 22vh); color: var(--text); font-weight: 500; text-align: center; }
 
 /* Sous 60rem, les zones s'empilent et la page défile d'un bloc ; rien ne déborde. */
 @media (max-width: 60rem) {
-  .screen { display: block; block-size: auto; }
+  .screen { display: flex; flex-direction: column; block-size: auto; }
   .zone, .screen > main, .thread { overflow: visible; }
-  .zone-list { border-inline: 0; border-block: 1px solid var(--hairline); }
+  .conv-header { flex-wrap: wrap; padding-block: 0.5rem; }
+  .lattice, .arch { display: none; }
   .empty-hint { padding-block: 2rem; }
 }
 
@@ -209,25 +250,34 @@ bdi { overflow-wrap: anywhere; }
 [role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: 400; }
 
 /* Conversation (maquette) : en-tête, fil de bulles (reçu au début, réponse à la fin), zone de réponse. */
-.conv-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.625rem 1.5rem; border-block-end: 1px solid var(--hairline); }
-.conv-title { min-inline-size: 0; }
-.conv-header h1 { margin: 0; font-size: 1rem; }
-.conv-sub { margin: 0; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.conv-actions { display: flex; gap: 0.5rem; }
+/* En-tête de 48 px sur une ligne : qui, le sujet (coupé au besoin), le numéro, puis une icône et une seule pastille pleine. */
+.conv-header { position: relative; flex: none; display: flex; align-items: center; gap: 0.5rem; min-block-size: 3rem; box-sizing: border-box; padding-inline: 1rem 0.625rem; border-block-end: 1px solid var(--hairline); }
+/* Double filet des manuscrits : le trait de l'en-tête, puis un filet d'or à 4 px. */
+.conv-header::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: -4px; block-size: 1px; background: var(--gold); opacity: 0.45; }
+.conv-title { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; }
+.conv-header h1 { flex: none; max-inline-size: 45%; margin: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.conv-sub { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; margin: 0; color: var(--muted); font-size: 0.8125rem; white-space: nowrap; }
+.conv-sub > bdi { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.conv-number { flex: none; margin-inline-start: auto; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.conv-sub .badge { flex: none; }
+.conv-actions { flex: none; display: flex; align-items: center; gap: 0.25rem; }
 .conv-actions form, .zone-details form { margin: 0; }
 .thread { flex: 1; min-block-size: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.25rem 1.5rem; }
 .thread-note { align-self: center; margin: 0; color: var(--muted); font-size: 0.8125rem; }
+.day { display: flex; align-items: center; gap: 0.625rem; margin: 0; color: var(--muted); font-size: 0.8125rem; }
+.day::before, .day::after { content: ""; flex: 1; block-size: 1px; background: var(--hairline); }
 .message { display: flex; flex-direction: column; gap: 0.25rem; max-inline-size: 70%; }
 .message-inbound { align-self: flex-start; }
 .message-outbound { align-self: flex-end; align-items: flex-end; }
-.bubble { box-sizing: border-box; max-inline-size: 100%; padding: 0.625rem 0.875rem; border-radius: 0.75rem; background: var(--surface); overflow-wrap: anywhere; }
+.bubble { box-sizing: border-box; max-inline-size: 100%; padding: 0.625rem 0.875rem; border-radius: 0.875rem; background: var(--surface); overflow-wrap: anywhere; }
 .message-outbound .bubble { background: var(--tint); }
 .bubble pre { margin: 0; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .warnings p::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
-.message-meta { margin: 0; padding-inline: 0.25rem; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.reply { display: flex; flex-direction: column; margin: 0 1.5rem 1.25rem; border: 1px solid var(--field); border-radius: 0.75rem; }
+.badge-delivery { color: var(--ok); font-weight: 500; }
+.message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; margin: 0; padding-inline: 0.25rem; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.reply { display: flex; flex-direction: column; margin: 0 0.875rem 0.875rem; padding: 0.25rem; border: 1px solid var(--field); border-radius: 0.75rem; box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px color-mix(in srgb, var(--gold) 50%, transparent); }
 .reply:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .reply textarea { max-inline-size: none; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.625rem 1rem; }
 .reply [role="note"] { margin: 0.5rem 1rem 0; }
@@ -238,9 +288,9 @@ bdi { overflow-wrap: anywhere; }
 #cancel-expired { margin: 0 1.5rem; }
 
 /* Panneau de détails. */
-.zone-details { display: flex; flex-direction: column; gap: 1rem; padding: 1rem; border-inline-start: 1px solid var(--hairline); font-size: 0.875rem; }
+.zone-details { display: flex; flex-direction: column; gap: 1rem; padding: 0 1rem 1rem; font-size: 0.875rem; }
 .zone-details :is(h2, h3, p, ul, dl, dd) { margin: 0; }
-.zone-details h2 { font-size: 1rem; }
+.zone-details h2 { display: flex; align-items: center; min-block-size: 3rem; margin-block-end: -1rem; font-size: 0.9375rem; font-weight: 600; }
 .zone-details h3 { margin-block-end: 0.375rem; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
 .zone-details section { display: flex; flex-direction: column; gap: 0.375rem; padding-block-start: 1rem; border-block-start: 1px solid var(--hairline); }
 .zone-details section > :is(h3, p, form, ul) { margin: 0; }
@@ -290,7 +340,8 @@ button, .button {
 .button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
 .button-dark { border-color: var(--solid); background: var(--solid); color: var(--on-solid); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: 400; text-decoration: underline; }
-.conv-actions button, .reply-bar button { min-block-size: 2.25rem; padding-inline: 1rem; }
+.reply-bar button { min-block-size: 2.25rem; padding-inline: 1rem; }
+.conv-actions .button-dark { min-block-size: 1.75rem; padding-inline: 0.75rem; border-radius: 999px; font-size: 0.8125rem; }
 /* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */
 button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; margin-inline-end: 0.75rem; }
@@ -299,14 +350,12 @@ button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 
 /* Sous 600 px : marges réduites. */
 @media (max-width: 37.5rem) {
-  .zone-views, .zone-list h2 { padding-inline: 0.5rem; }
   .message { max-inline-size: 90%; }
   .thread, .conv-header { padding-inline: 1rem; }
   .reply { margin-inline: 1rem; }
 }
 
 /* Aide des raccourcis clavier (dialogue natif) et bouton qui l'ouvre. */
-.shortcuts-open { margin-block: 2rem 0; }
 dialog { max-inline-size: min(32rem, 92vw); border: 1px solid var(--field); border-radius: 0.5rem; background: var(--bg); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / 55%); }
 dialog h2 { margin-block-start: 0; }

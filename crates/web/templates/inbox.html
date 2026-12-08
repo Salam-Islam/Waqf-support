@@ -2,5 +2,6 @@
 {% block title %}{{ tr.msg(screen.title) }} · {% endblock %}
 {% block main %}
 <h1 class="visually-hidden">{{ tr.msg("inbox-title") }}</h1>
+<svg class="arch" viewBox="250 40 360 580" aria-hidden="true"><defs><pattern id="arch-tile" width="60" height="60" patternUnits="userSpaceOnUse" x="10" y="20"><rect class="arch-line" x="8.8" y="8.8" width="42.4" height="42.4"/><rect class="arch-line" x="8.8" y="8.8" width="42.4" height="42.4" transform="rotate(45 30 30)"/><circle class="arch-dot" cx="30" cy="30" r="1.6"/></pattern><clipPath id="arch-clip"><path d="M250 620V300C250 190 340 140 430 50C520 140 610 190 610 300V620z"/></clipPath><linearGradient id="arch-fade" x1="0" y1="0" x2="0" y2="1"><stop class="arch-paper arch-clear" offset="0.1"/><stop class="arch-paper" offset="0.55"/></linearGradient></defs><g clip-path="url(#arch-clip)"><rect x="250" y="40" width="360" height="580" fill="url(#arch-tile)"/><rect x="250" y="40" width="360" height="580" fill="url(#arch-fade)"/></g><path class="arch-outer" d="M250 620V300C250 190 340 140 430 50C520 140 610 190 610 300V620"/><path class="arch-inner" d="M258 620V302C258 198 344 150 430 62C516 150 602 198 602 302V620"/></svg>
 <p class="empty-hint">{{ tr.msg("inbox-choose") }}</p>
 {% endblock %}

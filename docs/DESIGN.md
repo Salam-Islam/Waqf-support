@@ -18,11 +18,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 14 rem |
-| Liste | Les demandes de la vue choisie | 21,25 rem |
+| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 12,75 rem |
+| Liste | Les demandes de la vue choisie | 19,75 rem |
 | Conversation | Nom du contact, deux actions, le fil en bulles, la réponse en bas | le reste |
 | Détails | Assignation, priorité, statut, contact, demandes récentes | 18 rem |
 
+- La liste, la conversation et les détails sont des **panneaux de papier arrondis** (12 px) posés sur un fond gris
+  chaud, avec 8 px entre eux ; la colonne des vues reste à même le fond. Chaque panneau a un en-tête de 48 px.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
 - Sous 60 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
 - La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
@@ -38,7 +40,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Titres de zone et nom du contact (en-tête de la conversation) | 16 px, gras |
 | Nom du contact dans les détails | 15 px, 600 |
 
-- Polices du système seulement (aucune police téléchargée : rapidité, vie privée, CSP).
+- Police **IBM Plex Sans** et **IBM Plex Sans Arabic** (une même famille dessinée pour le latin et l'arabe, licence SIL OFL 1.1),
+  servies par l'application elle-même (`/static/plex-sans-*.woff2`, environ 290 Kio en tout, chaque jeu n'est téléchargé
+  que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP. Repli sur les polices du système
+  si le fichier ne se charge pas. Choix validé par le propriétaire le 8 déc. 2026, après un essai comparé en français et en arabe.
 - Trois graisses au plus : normal, 600, 700. Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
 - Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
   ligne n'apparaît que pour une exception (voir §5).
@@ -52,18 +57,22 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 ## 4. Couleurs
 
-Palette neutre, une seule couleur d'accent. Les valeurs vivent dans les variables de `waqf.css` (thème clair et
-thème sombre, choisis par le système de l'agent).
+Palette « Manuscrit » (validée par le propriétaire le 8 déc. 2026) : les couleurs des manuscrits enluminés, chacune avec
+un seul rôle. Encre pour le texte, papier pour les surfaces, **bleu lapis** pour l'action et « à nous de répondre »,
+**or** pour la prudence et la note interne, **rouge de rubrique** pour l'urgent et le danger, vert pour ce qui est fait.
+Les valeurs vivent dans les variables de `waqf.css` (thème clair et thème sombre, choisis par le système de l'agent).
+Le thème sombre est un gris nuit à peine teinté, avec un texte blanc cassé et des accents peu saturés : jamais de blanc
+pur ni de couleur vive sur fond sombre (éblouissement).
 
 | Rôle | Règle |
 |---|---|
-| Fond, surfaces, traits | Blanc et gris. La zone des vues a un fond légèrement gris. |
-| Accent (bleu) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
-| Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. Toutes les autres actions (« Reporter », « Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
+| Fond, surfaces, traits | Blanc et gris chauds. La zone des vues a un fond légèrement gris. |
+| Accent (bleu lapis) | **Un seul bouton bleu d'accent par écran** : l'action principale (« Envoyer »). Aussi pour les liens. |
+| Actions de l'en-tête | L'action de statut principale (« Résoudre », « Rouvrir ») est un bouton plein **sombre**. « Reporter » (ou « Réveiller ») est un bouton-icône nommé, à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
 | Message du contact | Bulle grise, au début de la ligne. |
 | Réponse publique | Bulle bleutée, à la fin de la ligne. |
-| Note interne (P1-T10) | Fond **ambré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
-| Avertissement | Ambre, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
+| Note interne (P1-T10) | Fond **doré clair**, avec le mot « Note interne » écrit : jamais confondue avec une réponse. |
+| Avertissement | Or, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
 | Erreur, danger | Rouge, avec une icône et un texte. |
 
 - La couleur n'est **jamais le seul signal** : il y a toujours un texte, et une icône pour les avertissements.
@@ -113,11 +122,20 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
 - Aperçu d'une conversation sensible : **jamais** affiché (décidé en SQL). Titre d'onglet d'une conversation
   sensible : son numéro seul.
+- Ornements : géométrie seulement (étoile à huit branches, treillis, arche), jamais de calligraphie ni de texte
+  sacré. Ils sont décoratifs : `aria-hidden`, sans prise sur la souris, dessinés en SVG dans la page (pas d'image
+  externe), discrets en clair comme en sombre. Avatars en carreau à huit côtés ; double filet (trait puis or) sous
+  l'en-tête de la conversation et autour du champ de réponse ; une étoile de chaque côté des séparateurs de jour.
+- Conversation : un séparateur par jour (UTC, « Aujourd'hui » pour le jour courant) ; sous chaque message, l'auteur,
+  l'heure seule et l'état d'envoi, sans point médian.
+- Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
+  fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
+  icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.
 - HTML sémantique d'abord (`nav`, `main`, `section`, `h1` à `h3`, `dialog`), ARIA seulement en complément.
 
 ## 8. À ne pas faire
 
-Cartes dans des cartes · badges sur chaque ligne · deux boutons pleins côte à côte · icônes sans texte ·
+Cartes dans des cartes · badges sur chaque ligne · deux boutons pleins côte à côte · icônes sans texte ni nom accessible ·
 pastilles de couleur sans libellé · texte centré dans une liste · fenêtre modale pour une action courante ·
 message de succès qui reste à l'écran · police ou image venue d'un autre site · effet qui bouge pour faire joli.
 
@@ -133,3 +151,5 @@ message de succès qui reste à l'écran · police ou image venue d'un autre sit
 - Documentation publique d'Intercom (« The help desk explained », « How to use Command K ») et de Help Scout,
   lue pour l'organisation de l'écran et les gestes.
 - WCAG 2.2, niveau AA.
+- Linear, « Behind the latest design refresh » (mars 2026) : gris plus chauds, navigation en retrait, moins de traits.
+- Dobres et al. (2016) : un texte sombre sur fond clair se lit plus vite, surtout en petit corps. D'où le thème clair de référence.
