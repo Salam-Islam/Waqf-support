@@ -57,6 +57,15 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   qui contient un `Authentication-Results` forgé portant cet identifiant et `dmarc=pass` : le fournisseur doit le supprimer, ou le laisser sous le sien.
   Sinon, ne pas régler `authserv_id` (tout reste « inconnu »). Attention : sans `authserv_id`, toute réponse rattachée par ses en-têtes ou son sujet affiche le bandeau
   « expéditeur non authentifié » (EMAIL §3) ; le régler dès que le contrôle ci-dessus passe, sinon les agents s'habituent au bandeau et ne le lisent plus. Noter le résultat ici, avec la date (P1-T3, décision D3).
+- **Sortie vers le courrier** (P0-T9c4) : l'application n'a aucune sortie vers Internet, sauf par le réseau `mail` de `compose.yaml` (pont `waqf-mail`, IPv4, rejoint par `app` seul),
+  filtré sur l'hôte par `waqf-egress.sh` : ports 465 et 587 (SMTP chiffré), 993 (IMAP chiffré) et 53 (DNS), tout le reste est jeté (ni web, ni SSH, ni port 25).
+  Le script est installé par `setup-server.sh` dans `/usr/local/sbin` (à root, hors du dossier de la pile) avec `waqf-egress.service`, lancé avant Docker et exigé par lui :
+  si le filtre ne se pose pas, Docker ne démarre pas, et `deploy.sh` refuse de livrer tant que l'unité n'est pas active. Contrôle : `sudo iptables -S WAQF-MAIL` (5 règles, la dernière `DROP`)
+  et `sudo iptables -S DOCKER-USER` (saut `-i waqf-mail -j WAQF-MAIL`). Limites connues : le DNS reste un canal de sortie possible ; le filtre porte sur les ports, pas sur les adresses
+  (un serveur qui écoute sur 465, 587 ou 993 est joignable) ; il suppose le pare-feu `iptables` de Docker (défaut), pas son mode `nftables` ; une règle retirée à la main après le démarrage n'est pas détectée.
+  Les secrets `reply_key` (aléatoire, créé par `setup-server.sh`) et `mailbox-support` (fichier **vide** créé par le script ; le propriétaire y écrit lui-même le mot de passe de la boîte :
+  `sudo sh -c 'umask 077; read -rs p && printf %s "$p" > /srv/waqf/secrets/mailbox-support'` puis `chown root:waqf-secrets` et `chmod 0440`, jamais par un chat ni un fichier intermédiaire) sont déclarés pour `app` seul.
+  Sur un serveur installé avant cette tâche : copier `deploy/staging/`, relancer `sudo bash setup-server.sh`, puis livrer.
 - Premier déploiement : `docker compose up -d --wait postgres`, puis `docker compose run --rm bootstrap`, puis `docker compose run --rm migrate`
   et `docker compose up -d`. Livraisons suivantes : `run --rm migrate` puis `up -d` (automatisé par `deploy.sh`, P0-T9b3).
 - Le script d'initialisation de PostgreSQL ne tourne qu'à la création du volume `pgdata` : changer un mot de passe ensuite se fait par `ALTER ROLE`.

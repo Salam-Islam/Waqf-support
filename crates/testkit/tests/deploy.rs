@@ -39,6 +39,8 @@ impl Sandbox {
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
+            // Filtre de sortie du courrier (P0-T9c4) : actif ici ; son absence est testée dans `egress.rs`.
+            ("systemctl", "true"),
         ];
         for (tool, body) in tools {
             let script =

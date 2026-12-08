@@ -56,7 +56,8 @@ services:
     group_add: ["999", "10999"]
     environment:
       CREDENTIALS_DIRECTORY: /run/secrets
-    networks: [internal]
+    # `mail` : seule sortie vers Internet, filtrée sur l'hôte par waqf-egress.sh (ports du courrier et DNS seulement).
+    networks: [internal, mail]
     mem_limit: 1g
     pids_limit: 256
     restart: unless-stopped
@@ -71,6 +72,9 @@ services:
       - csrf_key
       - db_password
       - ip_hash_key
+      # Adresses de réponse signées et mot de passe de la boîte (OPERATIONS §2) : lus par l'application seule.
+      - reply_key
+      - mailbox-support
     depends_on:
       postgres:
         condition: service_healthy
@@ -179,6 +183,11 @@ networks:
   # Sans sortie vers Internet : Caddy et l'application seulement.
   internal:
     internal: true
+  # Sortie de l'application vers les serveurs de courrier, et rien d'autre : le pont a un nom fixe, que désigne le
+  # filtre de l'hôte (waqf-egress.sh : ports 465, 587 et 993, DNS ; le reste est jeté). IPv4 seulement, comme le filtre.
+  mail:
+    driver_opts:
+      com.docker.network.bridge.name: waqf-mail
 
 volumes:
   pgdata: {}
@@ -202,3 +211,7 @@ secrets:
     file: ${WAQF_SECRETS:?dossier des secrets exigé}/migrator_password
   superuser_password:
     file: ${WAQF_SECRETS:?dossier des secrets exigé}/superuser_password
+  reply_key:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/reply_key
+  mailbox-support:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/mailbox-support

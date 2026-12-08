@@ -10,7 +10,7 @@
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
 #   5. cosign 3.1.5 (version de la CI), somme de contrôle vérifiée ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
-#   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 5 secrets aléatoires (créés seulement s'ils manquent), et la sauvegarde
+#   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 6 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
 # Ce qu'il ne fait PAS : WireGuard (SSH reste ouvert sur 22 en attendant), jeton GHCR, premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -111,7 +111,7 @@ if ! getent group waqf-secrets >/dev/null; then
 fi
 [[ $(getent group waqf-secrets | cut -d: -f3) == 10999 ]] || { echo "waqf-secrets n'a pas le GID 10999" >&2; exit 1; }
 install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets
-for name in csrf_key db_password ip_hash_key migrator_password superuser_password; do
+for name in csrf_key db_password ip_hash_key migrator_password superuser_password reply_key; do
 	f=/srv/waqf/secrets/$name
 	if [[ ! -e $f ]]; then
 		( umask 077; printf '%s' "$(openssl rand -hex 32)" >"$f" )
@@ -120,6 +120,9 @@ for name in csrf_key db_password ip_hash_key migrator_password superuser_passwor
 	chown root:waqf-secrets "$f"
 	chmod 0440 "$f"
 done
+# Mot de passe de la boîte mail : fichier vide, que le propriétaire remplit lui-même (jamais généré ni affiché ici).
+# Tant qu'il est vide ou qu'aucune boîte ne le désigne, rien n'est relevé ni envoyé.
+[[ -e /srv/waqf/secrets/mailbox-support ]] || install -m 0440 -o root -g waqf-secrets /dev/null /srv/waqf/secrets/mailbox-support
 ls -l /srv/waqf/secrets | awk 'NR>1{print $1, $3, $4, $NF}'
 # Sauvegardes (dossier 0700) et minuterie nocturne ; les fichiers viennent du dossier de ce script.
 install -d -m 700 -o deploy -g deploy /srv/waqf/backups
@@ -127,6 +130,13 @@ install -d -m 700 -o deploy -g deploy /srv/waqf/backups
 install -d -m 700 -o 65532 -g 65532 /srv/waqf/blobs
 install -d -m 755 -o deploy -g deploy /srv/waqf/staging
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Filtre de sortie du réseau « courrier » (ports 465, 587, 993 et DNS) : script à root hors du dossier de la pile, unité
+# exigée par Docker. Sans les deux fichiers à côté de ce script, arrêt : deploy.sh refuserait de livrer.
+[[ -f $here/waqf-egress.sh && -f $here/waqf-egress.service ]] || { echo "waqf-egress.sh ou waqf-egress.service absent à côté du script" >&2; exit 1; }
+install -m 755 -o root -g root "$here/waqf-egress.sh" /usr/local/sbin/waqf-egress.sh
+install -m 644 -o root -g root "$here/waqf-egress.service" /etc/systemd/system/waqf-egress.service
+systemctl daemon-reload
+systemctl enable --now waqf-egress.service >/dev/null
 units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer)
 missing=0
 for u in "${units[@]}"; do [[ -f $here/$u ]] || missing=1; done

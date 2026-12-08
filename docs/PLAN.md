@@ -209,6 +209,9 @@ Tests : `ac_p0_t9c_scripts_parse_and_use_waqf_names`, `ac_p0_t9c_setup_server_ha
 T9c3 (5-6 déc. 2026) : exception Trivy **datée** (accord de Bello) pour CVE-2026-107494 et CVE-2026-124709 (QUIC d'OpenSSL, libssl3t64 3.5.9 de l'image de base), posée par la PR #29 pour débloquer la publication,
 puis **retirée** : le digest distroless `cc-debian13:nonroot` passe à `46bae195…47ea` (libssl3t64 3.5.10, correctif) ; plus aucun fichier d'exceptions, le scan reste bloquant sur CRITICAL et HIGH corrigeables.
 Test : `ac_p0_t9c_trivy_no_exception_left`.
+T9c4 (8 déc. 2026, accord de Bello « sortie limitée au courrier ») : la pile de staging ne pouvait joindre aucun serveur de courrier (réseau `internal` seul). Réseau `mail` (pont `waqf-mail`) pour `app` seul,
+filtré sur l'hôte par `deploy/staging/waqf-egress.sh` et `waqf-egress.service` (ports 465, 587, 993 et DNS ; le reste jeté ; exigé avant Docker ; `deploy.sh` refuse sans lui) ; secrets `reply_key` et `mailbox-support` pour `app` seul.
+Tests : `ac_p0_t9c_mail_network_for_app_only`, `ac_p0_t9c_egress_filter_allows_mail_ports_only`, `ac_p0_t9c_egress_filter_fails_closed`, `ac_p0_t9c_deploy_refuses_without_egress_filter`, `ac_p0_t9c_mail_secrets_for_app_only`.
 
 **[x] Relecture de sécurité de la phase P0** (3 déc. 2026, rapport dans `/mnt/project-files/p0-fin/`) : corrections en PR #53, PR #54, PR #55, PR #56 ; B4 et B5 (CI) attendent l'accord du propriétaire.
 ---
