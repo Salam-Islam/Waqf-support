@@ -1,5 +1,6 @@
 //! Cœur pur du produit : règles, états et décisions. Aucune I/O, aucune horloge, aucun aléa.
 
+pub mod attachment;
 pub mod audit;
 pub mod auth;
 pub mod authz;

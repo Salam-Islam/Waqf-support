@@ -3,6 +3,7 @@
 //! aucun journal, aucune I/O. Ni le contenu ni les adresses ne sortent d'ici autrement que dans `ParsedEmail`.
 
 use domain::EmailAddress;
+use domain::attachment::{FileKind, FileName};
 use domain::auth::{AuthResults, AuthservId, dmarc_aligned, impersonates, parse_trusted, suspicious};
 use domain::classify::ReportKind;
 use domain::limits;
@@ -22,6 +23,50 @@ const CLASSIFICATION_HEADERS: [&str; 8] = [
     "x-spam-status",
     "x-waqf-loop",
 ];
+
+/// Type annoncé par l'expéditeur : gardé pour information, jamais utilisé pour décider (P1-T7).
+fn declared_mime(part: &mail_parser::MessagePart<'_>) -> String {
+    part.content_type().map_or_else(
+        || "application/octet-stream".to_owned(),
+        |ct| {
+            bounded(&format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or_default()), limits::PARSED_MAX_NAME_CHARS)
+                .to_ascii_lowercase()
+        },
+    )
+}
+
+/// Une pièce jointe sortie du brut, prête à être rangée : type lu dans le contenu, nom nettoyé (P1-T7a).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentFile {
+    pub name: FileName,
+    pub kind: FileKind,
+    pub declared_mime: String,
+    pub content: Vec<u8>,
+}
+
+/// Les pièces jointes de `raw`, dans l'ordre du message et le même que `ParsedEmail::attachments`. Mêmes bornes que
+/// `parse` (profondeur, nombre de parties) : un brut que `parse` refuse ne donne aucune pièce.
+pub fn attachment_files(raw: &[u8]) -> Vec<AttachmentFile> {
+    let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
+    let Some(message) = parser.parse(raw) else { return Vec::new() };
+    if message.parts().any(|part| part.flags().contains(PartFlags::LIMIT_REACHED)) {
+        return Vec::new();
+    }
+    message
+        .attachments()
+        .take(limits::MAX_MIME_PARTS)
+        .map(|part| {
+            let content = part.decoded().into_owned();
+            let kind = FileKind::sniff(&content);
+            AttachmentFile {
+                name: FileName::clean(part.attachment_name(), kind),
+                kind,
+                declared_mime: declared_mime(&part),
+                content,
+            }
+        })
+        .collect()
+}
 
 /// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
 pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
@@ -99,16 +144,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         .take(limits::MAX_MIME_PARTS)
         .map(|part| Attachment {
             name: part.attachment_name().map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS)),
-            declared_mime: part.content_type().map_or_else(
-                || "application/octet-stream".to_owned(),
-                |ct| {
-                    bounded(
-                        &format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or_default()),
-                        limits::PARSED_MAX_NAME_CHARS,
-                    )
-                    .to_ascii_lowercase()
-                },
-            ),
+            declared_mime: declared_mime(&part),
             size_bytes: part.decoded_len(),
         })
         .collect();
