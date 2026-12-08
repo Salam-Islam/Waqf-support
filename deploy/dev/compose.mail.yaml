@@ -5,7 +5,7 @@ name: waqf-mail
 
 services:
   dovecot:
-    image: dovecot/dovecot:2.4.4@sha256:723e3392fe16c6fad8ddc605ea767cc01b4bad9cd9f13eb1dbac15e79c89b2d4
+    image: dovecot/dovecot:2.4.5@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5
     environment:
       # Valeur de test sans secret, aussi écrite par les tests (crates/mail/tests/imap_dovecot.rs).
       USER_PASSWORD: "aaaa-bbbb"
