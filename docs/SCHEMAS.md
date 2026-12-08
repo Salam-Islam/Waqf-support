@@ -275,18 +275,22 @@ Source : `crates/store/src/conversation.rs` (`PgRepo::commit`), `crates/store/mi
 
 ```mermaid
 flowchart LR
-  cmd["Commande + capacité typée"] --> lock["BEGIN<br/>verrou de la ligne, version comparée"]
-  lock --> decide["domain::decide<br/>pur : ni horloge, ni I/O"]
-  decide --> state["conversations<br/>version + 1"]
+  load["Lire la conversation<br/>et sa version"] --> decide["capacité typée, puis domain::decide<br/>pur : ni horloge, ni I/O<br/>hors transaction"]
+  decide --> lock["BEGIN<br/>verrou de la ligne<br/>version revérifiée"]
+  lock --> state["conversations<br/>version + 1"]
   state --> events["conversation_events<br/>ajout seul, aucune donnée personnelle"]
   events --> outbox["outbox<br/>si effet externe, clé d'idempotence unique"]
   outbox --> notify["NOTIFY conv_changed"]
   notify --> audit["audit_append()<br/>si l'action est auditée : chaîne de hachage"]
   audit --> commit["COMMIT"]
-  lock -. "version périmée" .-> conflict["409, rien n'est écrit"]
+  load -. "version différente de celle du formulaire" .-> conflict["409, rien n'est écrit"]
+  lock -. "version changée depuis la lecture" .-> conflict
 ```
 
-État, événement, outbox et, quand l'action est auditée, audit sont dans **la même transaction** : tout est écrit, ou rien.
+La décision se prend **avant** la transaction, sur l'état lu (`crates/web/src/triage.rs`). La transaction ne refait pas le calcul : elle
+verrouille la ligne, vérifie que la version est toujours celle sur laquelle la décision a été prise, puis écrit. Le store n'accepte
+qu'un `Decided`, que seul `decide` fabrique. État, événement, outbox et, quand l'action est auditée, audit sont dans **la même
+transaction** : tout est écrit, ou rien.
 
 ## 8. Modèle de données
 
@@ -493,6 +497,13 @@ flowchart LR
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), IA (`ai`),
 simulation (`sim`), antivirus (`clamd`), stockage objet, flux SSE vers le navigateur (le `NOTIFY` est émis, rien ne l'écoute encore),
 tâches `Timer`, `AutoResolve` et `AutoClose`.
+
+Présent en partie seulement :
+
+- **Notes internes** : `domain` sait décider `AddNote` (événement `InternalNoteAdded`) et la base a le type `internal_note`, mais aucune route ni aucun écran n'en écrit.
+- **Double validation des demandes sensibles** : la capacité `CanResolveSensitive` existe dans `domain::authz`, mais rien ne la demande ; `Resolve` est refusé pour une conversation sensible.
+- **Recherche** : aucune colonne ni requête de recherche plein texte ; la liste se filtre par vue et par étiquette.
+- **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at` existe, aucun code ne la renseigne.
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
 
