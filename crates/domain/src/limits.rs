@@ -50,6 +50,11 @@ pub const OUTBOX_MAX_ATTEMPTS: u32 = 5;
 pub const EVENT_PAYLOAD_MAX_BYTES: usize = 16 * KIB;
 
 // Formulaire de contact (SPEC F-WIDGET-3).
+/// Nom d'une pièce jointe après nettoyage, extension comprise, en octets UTF-8 (P1-T7) : sous les 255 octets
+/// qu'accepte un système de fichiers.
+pub const ATTACHMENT_NAME_MAX_BYTES: usize = 200;
+/// Octets lus au début d'une pièce jointe pour reconnaître son type (P1-T7).
+pub const ATTACHMENT_SNIFF_BYTES: usize = 64;
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;

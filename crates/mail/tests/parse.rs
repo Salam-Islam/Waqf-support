@@ -3,10 +3,11 @@
 
 use std::path::Path;
 
+use domain::attachment::FileKind;
 use domain::auth::{AuthResults, AuthVerdict, AuthservId};
 use domain::limits;
 use domain::parsed::{IdempotenceKey, KeyAuth, ParseOutcome, ParseRefusal, ParsedEmail};
-use mail::parse::parse;
+use mail::parse::{attachment_files, parse};
 use proptest::prelude::*;
 
 type Error = Box<dyn std::error::Error>;
@@ -46,6 +47,49 @@ fn ac_p1_t3_iso_8859_6_and_encoded_words() -> TestResult {
     let attached = parsed(&fixture("05-attachment-2231.eml")?)?;
     let names: Vec<Option<&str>> = attached.attachments.iter().map(|a| a.name.as_deref()).collect();
     assert_eq!(names, [Some("صورة.png")]);
+    Ok(())
+}
+
+/// P1-T7a : chaque pièce jointe sort avec son contenu décodé, un type lu dans ce contenu (jamais dans le nom ni dans
+/// le type annoncé) et un nom nettoyé. Un programme annoncé comme PDF est reconnu « autre » ; une photo annoncée
+/// comme programme, avec un chemin dans son nom, reste une photo au nom sûr.
+#[test]
+fn ac_p1_t7_attachment_files_typed_by_content() -> Result<(), Error> {
+    let files = attachment_files(&fixture("05-attachment-2231.eml")?);
+    let seen: Vec<_> =
+        files.iter().map(|f| (f.name.as_str(), f.kind, f.declared_mime.as_str(), &f.content[..])).collect();
+    assert_eq!(seen, [("صورة.png", FileKind::Png, "image/png", &b"\x89PNG\r\n\x1a\n"[..])]);
+    let raw = "From: a@example.net\r\nMessage-ID: <t7@example.net>\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSalam\r\n\
+        --b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"facture.pdf\"\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nTVqQAAMAAAA=\r\n\
+        --b\r\nContent-Type: application/x-msdownload\r\nContent-Disposition: attachment; filename=\"../../x.exe\"\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQSkZJRg==\r\n--b--\r\n";
+    let files = attachment_files(raw.as_bytes());
+    let seen: Vec<_> = files.iter().map(|f| (f.name.as_str(), f.kind, f.declared_mime.as_str())).collect();
+    assert_eq!(
+        seen,
+        [
+            ("facture.pdf", FileKind::Other, "application/pdf"),
+            ("x.exe.jpg", FileKind::Jpeg, "application/x-msdownload")
+        ]
+    );
+    assert_eq!(parsed(raw.as_bytes())?.attachments.len(), files.len());
+    // Photo « en ligne » (téléphone), sans nom ni disposition de pièce jointe : elle sort aussi. Un message imbriqué
+    // compte pour un seul fichier, en quarantaine ; la pièce qu'il contient ne sort pas.
+    let raw = "From: a@example.net\r\nMessage-ID: <t7b@example.net>\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSalam\r\n\
+        --b\r\nContent-Type: image/jpeg\r\nContent-Disposition: inline\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQSkZJRg==\r\n\
+        --b\r\nContent-Type: message/rfc822\r\n\r\nFrom: b@example.net\r\nMIME-Version: 1.0\r\n\
+        Content-Type: multipart/mixed; boundary=\"c\"\r\n\r\n--c\r\nContent-Type: application/pdf\r\n\
+        Content-Disposition: attachment; filename=\"dedans.pdf\"\r\n\r\n%PDF-1.7\r\n--c--\r\n--b--\r\n";
+    let files = attachment_files(raw.as_bytes());
+    let seen: Vec<_> = files.iter().map(|f| (f.name.as_str(), f.kind)).collect();
+    assert_eq!(seen, [("piece-jointe.jpg", FileKind::Jpeg), ("piece-jointe", FileKind::Other)]);
+    assert_eq!(parsed(raw.as_bytes())?.attachments.len(), files.len());
+    // Un brut que l'analyse refuse (trop de parties) ne donne aucune pièce.
+    assert!(attachment_files(&wide(limits::MAX_MIME_PARTS + 1)).is_empty());
     Ok(())
 }
 
@@ -196,7 +240,11 @@ proptest! {
         parts in 0..(limits::MAX_MIME_PARTS + 3),
     ) {
         for raw in [noise, nested(depth), wide(parts)] {
+            let files = attachment_files(&raw);
+            prop_assert!(files.len() <= limits::MAX_MIME_PARTS);
+            prop_assert!(files.iter().all(|f| f.content.len() <= raw.len()));
             if let ParseOutcome::Parsed(email) = parse(&raw, None, &["example.org".to_owned()]) {
+                prop_assert_eq!(email.attachments.len(), files.len());
                 prop_assert!(email.recipients.len() <= limits::PARSED_MAX_RECIPIENTS);
                 prop_assert!(email.references.len() <= limits::PARSED_MAX_REFERENCES);
                 prop_assert!(email.attachments.len() <= limits::MAX_MIME_PARTS);
