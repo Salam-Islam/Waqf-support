@@ -2,6 +2,8 @@
 
 ## 1. Vue d'ensemble
 
+Ce schéma montre la **cible**. Ce qui est construit aujourd'hui, brique par brique, est dessiné dans `SCHEMAS.md` (tenu à jour avec le code).
+
 ```mermaid
 flowchart LR
   subgraph Utilisateurs
@@ -58,6 +60,8 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 | Ports et adaptateurs | Alistair Cockburn | §3 |
 
 ## 3. Crates et sens des dépendances
+
+Dépendances visées ci-dessous ; les dépendances réelles, contrôlées par un test, sont dans `SCHEMAS.md` §3 (crate `render` comprise).
 
 ```
 app ──► web ──► (domain, store, authn, mail, kb, ai, jobs)
