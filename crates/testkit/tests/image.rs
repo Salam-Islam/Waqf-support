@@ -43,6 +43,15 @@ impl Drop for Container {
     }
 }
 
+/// Dossier de test supprimé à la fin, même en cas d'échec.
+struct DirGuard(std::path::PathBuf);
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Réponse brute de `GET /healthz`, ou `None` si le serveur ne répond pas encore.
 fn get_healthz(addr: SocketAddr) -> Option<String> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).ok()?;
@@ -270,6 +279,7 @@ fn ac_p1_t7_render_image_answers_without_network() -> TestResult {
         "/x",
     ])?;
     let _container = Container(id);
+    let _cleanup = DirGuard(dir.clone());
     // Un contenu qui n'est pas une image reçoit le code `unsupported` : le service tourne isolé et répond.
     std::fs::write(dir.join("h1.req"), b"ceci n'est pas une image")?;
     docker(&["start", &name])?;

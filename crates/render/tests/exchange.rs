@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use render::exchange::{self, ExchangeError};
+use render::{RenderError, Rendered};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -134,5 +135,81 @@ fn ac_p1_t7_render_daemon_refuses_missing_exchange_dir() -> TestResult {
         .stderr(Stdio::null())
         .status()?;
     assert!(!status.success());
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_recovery_survives_hostile_entries() -> TestResult {
+    let dir = scratch("hostile")?;
+    // Dossiers à la place de fichiers : la reprise ne doit ni échouer ni boucler (sinon le service redémarre sans fin).
+    fs::create_dir(dir.join("h1.tmp"))?;
+    fs::create_dir(dir.join("h2.processing"))?;
+    fs::write(dir.join("h3.processing"), png()?)?;
+    exchange::recover(&dir)?;
+    exchange::recover(&dir)?;
+    assert!(!dir.join("h1.tmp").exists() && !dir.join("h2.processing").exists());
+    assert_eq!(fs::read_to_string(dir.join("h3.err"))?, "corrupt");
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_many_leftovers_do_not_hide_requests() -> TestResult {
+    let dir = scratch("many")?;
+    for n in 0..300 {
+        fs::write(dir.join(format!("a{n:03}.err")), "corrupt")?;
+    }
+    fs::write(dir.join("zz.req"), png()?)?;
+    assert_eq!(exchange::serve_pending(&dir)?, 1);
+    assert!(dir.join("zz.png").exists());
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_reused_id_gets_no_second_answer() -> TestResult {
+    let dir = scratch("reuse")?;
+    fs::write(dir.join("k1.err"), "unsupported")?;
+    fs::write(dir.join("k1.req"), png()?)?;
+    exchange::serve_pending(&dir)?;
+    assert_eq!(fs::read_to_string(dir.join("k1.err"))?, "unsupported", "ancienne réponse intacte");
+    assert!(!dir.join("k1.png").exists() && !dir.join("k1.req").exists(), "demande jetée, jamais rejouée");
+    Ok(())
+}
+
+fn slow(_: Vec<u8>) -> Result<Rendered, RenderError> {
+    std::thread::sleep(Duration::from_secs(3));
+    Err(RenderError::Corrupt)
+}
+
+#[cfg(test)]
+mod crash {
+    use render::{RenderError, Rendered};
+
+    pub fn crashing(_: Vec<u8>) -> Result<Rendered, RenderError> {
+        // Plantage du décodeur : le fil meurt sans répondre.
+        panic!("plantage simulé")
+    }
+}
+use crash::crashing;
+
+#[test]
+fn ac_p1_t7_render_exchange_timeout_stops_process_and_restart_answers_corrupt() -> TestResult {
+    let dir = scratch("deadline")?;
+    fs::write(dir.join("m1.req"), png()?)?;
+    let result = exchange::serve_pending_with(&dir, Duration::from_millis(100), slow);
+    assert_eq!(result, Err(ExchangeError::TimedOut), "le processus doit s'arrêter");
+    assert!(dir.join("m1.processing").exists() && !dir.join("m1.req").exists());
+    // Redémarrage : image illisible, jamais rejouée.
+    exchange::recover(&dir)?;
+    assert_eq!(fs::read_to_string(dir.join("m1.err"))?, "corrupt");
+    assert_eq!(exchange::serve_pending(&dir)?, 0);
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_exchange_decoder_crash_is_unreadable_image() -> TestResult {
+    let dir = scratch("crash")?;
+    fs::write(dir.join("n1.req"), png()?)?;
+    assert_eq!(exchange::serve_pending_with(&dir, Duration::from_secs(5), crashing)?, 1);
+    assert_eq!(fs::read_to_string(dir.join("n1.err"))?, "corrupt");
     Ok(())
 }

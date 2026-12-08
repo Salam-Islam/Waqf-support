@@ -246,6 +246,14 @@ fn ac_p1_t7_render_service_isolated() -> TestResult {
     let exchange = block(volumes, "render_exchange").ok_or("volume render_exchange absent")?;
     assert!(has_line(&exchange, "type: tmpfs"), "dossier d'échange en mémoire");
     assert!(exchange.contains("mode=0700") && exchange.contains("uid=65532,gid=65532"));
+    for option in ["size=96m", "noexec", "nosuid", "nodev"] {
+        assert!(exchange.contains(option), "dossier d'échange : {option}");
+    }
+    assert!(has_line(&render, "memswap_limit: 1536m") && render.contains("cpus: "), "pas de swap, CPU limité");
+    assert!(has_line(&render, "entrypoint: [\"/usr/local/bin/render\"]"));
+    for forbidden in ["env_file:", "cap_add:", "privileged:", "pid:", "ipc:", "devices:", "extra_hosts:"] {
+        assert!(!render.contains(forbidden), "render : {forbidden} interdit");
+    }
     for other in ["caddy", "postgres", "migrate", "bootstrap"] {
         assert!(!service(&compose, other)?.contains("render_exchange"), "{other} ne voit pas le dossier d'échange");
     }

@@ -99,6 +99,8 @@ services:
     volumes:
       - render_exchange:/var/lib/waqf/render
     mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.0
     pids_limit: 64
 
   # Commandes ponctuelles (`docker compose run --rm …`), même image, chacune avec son seul secret.
@@ -227,7 +229,7 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: uid=65532,gid=65532,mode=0700,size=96m
+      o: uid=65532,gid=65532,mode=0700,size=96m,noexec,nosuid,nodev
 
 secrets:
   csrf_key:
