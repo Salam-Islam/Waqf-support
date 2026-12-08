@@ -220,16 +220,18 @@ pub(crate) async fn page(
             Some(page) => inbox::recent_requests(&mut conn, &page.head.id, read_scope(&principal)).await?,
             None => Vec::new(),
         };
-        let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
-            tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
-            RepoError::Corrupt
-        })?;
-        let posed = match page.as_ref().map(|p| ConversationId::parse(&p.head.id)) {
+        // Catalogue et étiquettes posées : lus seulement pour une demande trouvée dans le périmètre de lecture.
+        let (catalogue, posed) = match page.as_ref().map(|p| ConversationId::parse(&p.head.id)) {
             Some(Ok(id)) => {
-                PgRepo::new(state.pool.clone()).load(id).await?.map(|c| c.tags().collect()).unwrap_or_default()
+                let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
+                    tracing::error!(%error, "conversation : catalogue des étiquettes illisible");
+                    RepoError::Corrupt
+                })?;
+                let loaded = PgRepo::new(state.pool.clone()).load(id).await?;
+                (catalogue, loaded.map(|c| c.tags().collect()).unwrap_or_default())
             }
             Some(Err(_)) => return Err(RepoError::Corrupt),
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
         Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed)))
     };

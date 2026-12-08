@@ -344,6 +344,5 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .tag-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .tag-list form { flex-direction: row; inline-size: auto; }
 .facts .facts-wide { grid-column: 1 / -1; }
-.facts dd.facts-wide { margin-block-start: -0.5rem; }
 .facts .tag-add { flex-direction: row; align-items: center; gap: 0.5rem; margin-block-start: 0.25rem; }
 .facts .tag-add select { flex: 1; }

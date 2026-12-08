@@ -153,7 +153,7 @@
 <input type="hidden" name="version" value="{{ t.version }}">
 <label class="visually-hidden" for="triage-tag">{{ tr.msg("triage-tag-choose") }}</label>
 <select id="triage-tag" name="value" required>
-<option value="" disabled selected>—</option>
+<option value="" disabled selected>{{ tr.msg("triage-tag-choose") }}</option>
 {%- for tg in addable %}
 <option value="{{ tg.id }}">{{ tg.label }}</option>
 {%- endfor %}
