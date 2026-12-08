@@ -1,4 +1,4 @@
-# Serveur IMAP de test (P1-T1b, jamais en production) : contrat d'`InboundMailSource` rejoué sur Dovecot 2.4.4 (épinglé).
+# Serveur IMAP de test (P1-T1b, jamais en production) : contrat d'`InboundMailSource` rejoué sur Dovecot (version et digest épinglés plus bas).
 # TLS par l'autorité de test de `just mail-up` (target/, jamais commitée). Tout nom d'utilisateur est admis avec le mot
 # de passe de test : une boîte vide par test. Port publié sur 127.0.0.1 seulement.
 name: waqf-mail

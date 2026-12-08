@@ -76,6 +76,8 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | 2026-12-04 | Dépenses de CI réduites : vérifier en local, regrouper les poussées, ne relancer qu'avec une cause | Économie | propriétaire | `CLAUDE.md` |
 | 2026-12-07 | Convention htmx : après une écriture réussie, réponse 200 avec `HX-Redirect`, jamais un 303 | Redirection cassée par la CSP | architecte | `docs/DESIGN.md` |
 | 2026-12-08 | Toute version majeure attend l'accord du propriétaire dans le tableau de bord de Renovate, quel que soit le type de dépendance (crate, paquet npm, image Docker, action, Node) ; aucune fusion automatique | La règle ne visait que cargo et npm : PostgreSQL 19, Node 26 et Ubuntu 26 allaient s'ouvrir en PR sans accord | architecte | ADR 0012, PR #72, `renovate.json` |
+| 2026-12-08 | Tant que le projet est en staging, l'architecte lit, décide et fusionne lui-même les mises à jour proposées par Renovate (âge de 3 jours, somme et publieur comparés au registre, CI verte) ; les versions majeures restent soumises à l'accord du propriétaire | Avancer sans bloquer ; à revoir au passage en production | propriétaire | `renovate.json`, PR #72 |
+| 2026-12-08 | Le serveur de staging garde la même version de cosign que la CI ; un test le vérifie | Vérifier les signatures avec l'outil qui les produit, et ne pas oublier le serveur quand Renovate met à jour la CI | architecte | `deploy/staging/setup-server.sh`, `ac_p0_t9c_server_cosign_matches_ci` |
 
 ## Hébergement
 

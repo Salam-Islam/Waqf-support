@@ -115,6 +115,21 @@ impl Drop for Sandbox {
     }
 }
 
+/// Le serveur vérifie les signatures avec la même version de cosign que la CI qui les produit : quand la CI change de
+/// version (mise à jour proposée par Renovate), ce test échoue tant que `setup-server.sh` n'a pas suivi.
+#[test]
+fn ac_p0_t9c_server_cosign_matches_ci() -> TestResult {
+    let ci = fs::read_to_string(staging().join("../../.github/workflows/ci.yml"))?;
+    let releases: Vec<&str> = ci.lines().filter_map(|l| l.trim().strip_prefix("cosign-release: v")).collect();
+    let [release] = releases.as_slice() else {
+        return Err(format!("une seule ligne cosign-release attendue dans ci.yml, trouvé {}", releases.len()).into());
+    };
+    let script = read("setup-server.sh")?;
+    let wanted = format!("readonly COSIGN_VERSION={release}");
+    assert!(has_line(&script, &wanted), "setup-server.sh : {wanted} attendu (version de la CI)");
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9c_first_deploy_verifies_before_docker() -> TestResult {
     for failing in ["verify", "verify-attestation"] {
