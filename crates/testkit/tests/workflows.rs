@@ -244,6 +244,12 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
         watch.lines().map(str::trim).filter(|l| l.ends_with(": read") || l.contains(": read #")).collect();
     let expected = ["contents: read", "contents: read", "packages: read # tirer l'image publiée (GHCR privé)"];
     assert_eq!(rights, expected, "droits du workflow de veille");
+    // Lecture seule et jamais muette : aucun droit d'écriture, un seul secret (le jeton du job image), aucun échec avalé.
+    for word in ["write", "continue-on-error", "|| true", "cache/save", "pull_request", "push:"] {
+        assert!(!watch.contains(word), "interdit dans la veille : {word}");
+    }
+    assert_eq!(watch.matches("secrets.").count(), 1, "un seul secret : le jeton du job image");
+    assert_eq!(watch.matches("permissions:").count(), 2, "permissions : en tête et sur le job image seulement");
     // Alertes RustSec : l'outil vient du cache du job `check`, qu'on relit sans jamais l'écrire (pas de cache appauvri).
     let crates = job(&watch, "crates").ok_or("job crates absent de veille.yml")?;
     assert!(crates.contains("uses: actions/cache/restore@"), "le cache des outils est seulement relu");
@@ -260,8 +266,11 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     // Images tierces (lues dans le fichier compose, pas recopiées) et paquets npm : même Trivy, mêmes gravités bloquantes.
     let others = job(&watch, "tiers").ok_or("job tiers absent de veille.yml")?;
     assert!(others.contains("deploy/staging/compose.yaml | sort -u"), "images lues dans le fichier compose");
-    assert!(others.contains("fs --no-progress --scanners vuln --exit-code 1 /src"), "paquets npm contrôlés");
-    for line in watch.lines().filter(|l| l.contains("\"$TRIVY_IMAGE\" image")) {
+    assert!(
+        others.contains("fs --no-progress --scanners vuln --include-dev-deps --exit-code 1 "),
+        "paquets npm contrôlés"
+    );
+    for line in watch.lines().filter(|l| l.contains("\"$TRIVY_IMAGE\" ")) {
         assert!(
             line.contains("--exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed"),
             "gravités de publish : {line}"

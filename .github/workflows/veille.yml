@@ -38,7 +38,9 @@ jobs:
           cargo deny --locked check advisories
 
   # Image publiée du dernier commit de main : le runner la tire et quitte le registre, Trivy ne lit qu'une archive.
+  # Rouge aussi quand la publication de ce commit a échoué ou n'est pas finie : c'est un signal, pas une fausse alerte.
   image:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -70,14 +72,15 @@ jobs:
       - name: Images tierces de deploy/staging/compose.yaml
         run: |
           refs="$(sed -n -E 's|^ +image: ([a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64})$|\1|p' deploy/staging/compose.yaml | sort -u)"
-          [ -n "$refs" ] || { echo "aucune image tierce trouvée dans le fichier compose"; exit 1; }
+          total="$(grep -cE '^ +image: [^$]*$' deploy/staging/compose.yaml)"
+          if [ -z "$refs" ] || [ "$(wc -l <<<"$refs")" != "$total" ]; then echo "une image tierce du fichier compose n'est pas épinglée par digest"; exit 1; fi
           status=0
           for ref in $refs; do
             echo "::group::$ref"
-            docker run --rm "$TRIVY_IMAGE" image --no-progress --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "$ref" || status=1
+            docker run --rm "$TRIVY_IMAGE" image --no-progress --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed -- "$ref" || status=1
             echo "::endgroup::"
           done
           exit "$status"
       - name: Paquets npm de e2e/package-lock.json
         if: always()
-        run: docker run --rm -v "$PWD/e2e:/src:ro" "$TRIVY_IMAGE" fs --no-progress --scanners vuln --exit-code 1 /src
+        run: docker run --rm -v "$PWD/e2e:/src:ro" "$TRIVY_IMAGE" fs --no-progress --scanners vuln --include-dev-deps --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed /src
