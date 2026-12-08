@@ -1,0 +1,158 @@
+# Exceptions de la veille quotidienne pour les images tierces (Caddy, PostgreSQL) : accord du propriétaire, 8 déc. 2026.
+# Lu seulement par le job tiers de veille.yml, jamais par le scan de notre image. Chaque exception est datée : passé
+# le 22 déc. 2026, Trivy ne la lit plus et la veille redevient rouge. Prolonger ou retirer demande un nouvel accord.
+# Raison commune : au 8 déc. 2026 les digests épinglés sont les derniers publiés, aucun correctif n'existe en amont.
+vulnerabilities:
+  - id: CVE-2026-140044
+    expired_at: 2026-12-22
+    statement: Caddy, BusyBox d'Alpine. Seul son wget sert, au déploiement, vers l'application sur le réseau interne.
+  - id: CVE-2026-107494
+    expired_at: 2026-12-22
+    statement: Caddy, OpenSSL d'Alpine (QUIC). Caddy est écrit en Go et n'emploie pas cette bibliothèque pour TLS.
+  - id: CVE-2026-124709
+    expired_at: 2026-12-22
+    statement: Caddy, OpenSSL d'Alpine (QUIC). Caddy est écrit en Go et n'emploie pas cette bibliothèque pour TLS.
+  - id: CVE-2026-78661
+    paths:
+      - usr/bin/caddy
+    expired_at: 2026-12-22
+    statement: Caddy, golang.org/x/net/html (déni de service). Notre Caddyfile ne fait analyser aucun HTML par Caddy.
+  - id: CVE-2025-6020
+    expired_at: 2026-12-22
+    statement: PostgreSQL, linux-pam de Debian 12. Authentification scram-sha-256, pas PAM ; conteneur sans réseau, socket Unix seulement.
+  - id: CVE-2026-124851
+    expired_at: 2026-12-22
+    statement: PostgreSQL, zstd de Debian 12. Conteneur sans réseau, socket Unix seulement.
+  - id: CVE-2026-85091
+    expired_at: 2026-12-22
+    statement: PostgreSQL, zlib de Debian 12. Conteneur sans réseau, socket Unix seulement.
+  - id: CVE-2025-68121
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2025-61726
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2025-61729
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-111943
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-25679
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-27145
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-32280
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-32281
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-32283
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-33811
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-33814
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-33818
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-39820
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-39821
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-39822
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-39836
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-42499
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-42504
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-56853
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-56858
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-56859
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-56860
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-56862
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-78667
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-78669
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
+  - id: CVE-2026-97031
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-22
+    statement: PostgreSQL, binaire gosu (Go 1.24.6). Il change seulement d'utilisateur au démarrage, sans réseau ni TLS.
