@@ -219,6 +219,8 @@ async fn ac_p1_t7_attachment_rights(pool: PgPool) -> TestResult {
         ("app_rw", "UPDATE attachments SET purged_at = now()", false),
         ("app_rw", "UPDATE attachments SET filename = 'autre'", true),
         ("app_rw", "UPDATE attachments SET expires_at = now()", true),
+        ("app_rw", "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at, purged_at)
+                    SELECT message_id, blob_sha256, 'x', 'image/png', 1, now(), now() FROM attachments", true),
         ("app_rw", "DELETE FROM attachments", true),
         ("app_ro", "SELECT filename FROM attachments", true),
     ] {
@@ -228,5 +230,15 @@ async fn ac_p1_t7_attachment_rights(pool: PgPool) -> TestResult {
         sqlx::query("RESET ROLE").execute(&mut *conn).await?;
         assert_eq!(result.is_err(), denied, "{role} : {sql}");
     }
+    Ok(())
+}
+
+/// Un doublon d'email (même identifiant) dont la pièce diffère ne laisse aucun contenu orphelin sur le disque.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_duplicate_email_leaves_no_orphan_content(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "orphan").await?;
+    f.receive(with_files("o@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    f.receive(with_files("o@example.net", &[("recu.pdf", "application/pdf", PDF_B64)])).await?;
+    assert!(f.present(PNG)? && !f.present(PDF)?);
     Ok(())
 }

@@ -152,9 +152,19 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),
         Some(Sanitized::TooLarge) | None => None,
     };
-    // Pièces jointes rangées avant l'écriture en base (comme le brut) ; un doublon d'email laisse au pire un contenu
-    // identique déjà présent, jamais une ligne de plus.
-    let files = store_files(blobs, &raw).await?;
+    // Pièces jointes : empreintes inscrites dans la transaction, contenus rangés APRÈS le COMMIT (donc jamais pour un
+    // doublon ni après un échec). La purge tient le verrou de chaque contenu : voir `store::attachments`.
+    let files = mail::parse::attachment_files(&raw);
+    let stored: Vec<StoredFile> = files
+        .iter()
+        .map(|f| StoredFile {
+            name: f.name.clone(),
+            kind: f.kind,
+            declared_mime: f.declared_mime.clone(),
+            size: f.content.len(),
+            sha: store::blobs::sha256(&f.content),
+        })
+        .collect();
     let received = Received {
         pending,
         email: &email,
@@ -162,9 +172,17 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         thread,
         now: batch.now,
         html_clean: html.as_deref(),
-        files: &files,
+        files: &stored,
     };
-    Ok((Some(ingest::commit_inbound(pool, received, caps).await?), token))
+    let ingested = ingest::commit_inbound(pool, received, caps).await?;
+    if matches!(ingested, Ingested::Message { .. }) {
+        let contents: Vec<Vec<u8>> = files.into_iter().map(|f| f.content).collect();
+        // Le message est déjà enregistré et son brut gardé : un échec ici est journalisé, le contenu se reconstruira du brut.
+        if let Err(error) = put_all(blobs, contents).await {
+            tracing::error!(%error, inbound = pending.id(), "pièces jointes non rangées : brut gardé");
+        }
+    }
+    Ok((Some(ingested), token))
 }
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
@@ -205,29 +223,12 @@ pub async fn run<B, C, P>(
     }
 }
 
-/// Range le contenu de chaque pièce jointe du brut, hors de la boucle asynchrone (P1-T7a).
-async fn store_files<B: BlobStore + Clone + Send + 'static>(
-    blobs: &B,
-    raw: &[u8],
-) -> Result<Vec<StoredFile>, BlobError> {
-    let (blobs, raw) = (blobs.clone(), raw.to_vec());
-    tokio::task::spawn_blocking(move || {
-        mail::parse::attachment_files(&raw)
-            .into_iter()
-            .map(|file| {
-                let sha = blobs.put(&file.content)?;
-                Ok(StoredFile {
-                    name: file.name,
-                    kind: file.kind,
-                    declared_mime: file.declared_mime,
-                    size: file.content.len(),
-                    sha,
-                })
-            })
-            .collect()
-    })
-    .await
-    .unwrap_or(Err(BlobError::Unavailable))
+/// Range le contenu de chaque pièce jointe, hors de la boucle asynchrone (P1-T7a).
+async fn put_all<B: BlobStore + Clone + Send + 'static>(blobs: &B, contents: Vec<Vec<u8>>) -> Result<(), BlobError> {
+    let blobs = blobs.clone();
+    tokio::task::spawn_blocking(move || contents.iter().try_for_each(|content| blobs.put(content).map(drop)))
+        .await
+        .unwrap_or(Err(BlobError::Unavailable))
 }
 
 /// Lit le brut hors de la boucle asynchrone (le stockage est bloquant).

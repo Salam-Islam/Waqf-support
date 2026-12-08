@@ -19,9 +19,10 @@ pub enum PurgeError {
     Store(#[from] RepoError),
 }
 
-/// Purge au plus `ATTACHMENT_PURGE_BATCH_MAX` pièces expirées à `now` et renvoie leur nombre. Le contenu est supprimé
-/// avant que la ligne soit marquée : un arrêt entre les deux fait rejouer la suppression (sans effet), jamais l'inverse.
-/// Un contenu encore référencé par une pièce non expirée, ou copie brute d'un email, reste sur le disque.
+/// Purge au plus `ATTACHMENT_PURGE_BATCH_MAX` pièces expirées à `now` et renvoie leur nombre. Chaque pièce est traitée
+/// sous le verrou de son contenu (`store::attachments::purge_one`) : le contenu est supprimé avant que la ligne soit
+/// marquée, dans une transaction. Un contenu encore référencé par une pièce non expirée, ou copie brute d'un email, reste
+/// sur le disque. Une pièce en erreur est journalisée et la suivante est tentée : la purge ne se bloque pas sur elle.
 pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -29,11 +30,13 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
 ) -> Result<usize, PurgeError> {
     let mut purged = 0;
     for file in attachments::due(pool, now, limits::ATTACHMENT_PURGE_BATCH_MAX).await? {
-        if !attachments::needed(pool, &file, now).await? {
-            remove(blobs, &file).await?;
+        match attachments::purge_one(pool, &file, now, async || remove(blobs, &file).await.map_err(PurgeError::from))
+            .await
+        {
+            Ok(()) => purged += 1,
+            Err(PurgeError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
+            Err(error) => tracing::warn!(%error, "pièce jointe expirée non purgée, nouvel essai au prochain passage"),
         }
-        attachments::mark_purged(pool, &file, now).await?;
-        purged += 1;
     }
     Ok(purged)
 }

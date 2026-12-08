@@ -26,5 +26,7 @@ ALTER TABLE public.attachments OWNER TO migrator;
 
 -- app_rw : range (INSERT), lit, et marque la purge ; ni autre modification ni suppression (l'effacement RGPD de P2 passe
 -- par sa propre migration). app_ro : rien (les noms de fichier sont des données de l'email).
-GRANT SELECT, INSERT ON public.attachments TO app_rw;
+GRANT SELECT ON public.attachments TO app_rw;
+GRANT INSERT (message_id, blob_sha256, filename, declared_mime, sniffed_mime, size_bytes, scan, expires_at)
+  ON public.attachments TO app_rw;
 GRANT UPDATE (purged_at) ON public.attachments TO app_rw;

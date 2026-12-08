@@ -34,6 +34,14 @@ pub(crate) async fn insert(
     files: &[StoredFile],
     received: Timestamp,
 ) -> Result<(), RepoError> {
+    // Verrou par contenu, pris dans l'ordre des empreintes (pas d'interblocage), tenu jusqu'au COMMIT : la purge
+    // (`purge_one`) prend le même verrou, donc ne peut pas supprimer un contenu entre sa vérification et notre ligne.
+    let mut shas: Vec<[u8; 32]> = files.iter().map(|f| *f.sha.as_bytes()).collect();
+    shas.sort_unstable();
+    shas.dedup();
+    for sha in &shas {
+        lock(&mut *tx, sha).await?;
+    }
     let expires = received.checked_add(limits::ATTACHMENT_RETENTION).map_err(|_| RepoError::Corrupt)?;
     for file in files.iter().take(limits::MAX_MIME_PARTS) {
         let size = i64::try_from(file.size).map_err(|_| RepoError::Corrupt)?;
@@ -76,10 +84,25 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
         .collect()
 }
 
-/// Le contenu de `file` doit-il rester sur le disque ? Oui si une autre pièce non expirée le référence, ou si c'est
-/// la copie brute d'un email (jamais supprimée ici).
-pub async fn needed(pool: &PgPool, file: &Expired, now: Timestamp) -> Result<bool, RepoError> {
-    Ok(sqlx::query_scalar(
+async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
+        .bind(&sha[..])
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
+/// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
+/// Un contenu est nécessaire tant qu'une autre pièce non expirée le référence, ou si c'est la copie brute d'un email.
+pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
+where
+    F: AsyncFnOnce() -> Result<(), E>,
+    E: From<RepoError>,
+{
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    lock(&mut tx, file.sha.as_bytes()).await?;
+    let needed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
              OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
@@ -88,18 +111,21 @@ pub async fn needed(pool: &PgPool, file: &Expired, now: Timestamp) -> Result<boo
     .bind(&file.sha.as_bytes()[..])
     .bind(&file.id)
     .bind(now.as_unix_micros())
-    .fetch_one(pool)
-    .await?)
-}
-
-pub async fn mark_purged(pool: &PgPool, file: &Expired, now: Timestamp) -> Result<(), RepoError> {
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    if !needed {
+        remove().await?;
+    }
     sqlx::query(
         "UPDATE attachments SET purged_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
          WHERE id = $1::uuid AND purged_at IS NULL",
     )
     .bind(&file.id)
     .bind(now.as_unix_micros())
-    .execute(pool)
-    .await?;
+    .execute(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    tx.commit().await.map_err(RepoError::from)?;
     Ok(())
 }

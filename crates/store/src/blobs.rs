@@ -39,7 +39,8 @@ fn unavailable(_: std::io::Error) -> BlobError {
     BlobError::Unavailable
 }
 
-fn sha256(raw: &[u8]) -> RawSha256 {
+/// Empreinte d'un contenu, celle sous laquelle `put` le range.
+pub fn sha256(raw: &[u8]) -> RawSha256 {
     RawSha256::from_bytes(Sha256::digest(raw).into())
 }
 
