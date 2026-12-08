@@ -46,6 +46,9 @@ pub fn render_image(content: &[u8], kind: FileKind) -> Result<Rendered, RenderEr
     if content.len() > limits::MAX_RAW_EMAIL_BYTES {
         return Err(RenderError::TooLarge);
     }
+    if kind == FileKind::Webp {
+        check_webp(content)?;
+    }
     let mut decoding = Limits::default();
     decoding.max_image_width = Some(limits::RENDER_MAX_INPUT_SIDE);
     decoding.max_image_height = Some(limits::RENDER_MAX_INPUT_SIDE);
@@ -57,12 +60,17 @@ pub fn render_image(content: &[u8], kind: FileKind) -> Result<Rendered, RenderEr
     if u64::from(width) * u64::from(height) > limits::RENDER_MAX_PIXELS {
         return Err(RenderError::TooLarge);
     }
+    // Les décodeurs n'appliquent pas tous `max_alloc` à leur sortie : le tampon décodé est borné ici.
+    if decoder.total_bytes() > limits::RENDER_MAX_ALLOC_BYTES {
+        return Err(RenderError::TooLarge);
+    }
     let orientation = decoder.orientation().map_err(|e| classify(&e))?;
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| classify(&e))?;
-    picture.apply_orientation(orientation);
+    // Réduit avant d'orienter : la rotation ne copie jamais l'image en taille pleine.
     if picture.width() > limits::RENDER_MAX_SIDE || picture.height() > limits::RENDER_MAX_SIDE {
         picture = picture.thumbnail(limits::RENDER_MAX_SIDE, limits::RENDER_MAX_SIDE);
     }
+    picture.apply_orientation(orientation);
     // Pixels seuls : le réencodage RGBA n'emporte ni profil de couleur, ni EXIF, ni commentaire de l'original.
     let picture = DynamicImage::ImageRgba8(picture.to_rgba8());
     let mut png = Cursor::new(Vec::new());
@@ -76,4 +84,46 @@ fn classify(error: &image::ImageError) -> RenderError {
         image::ImageError::Unsupported(_) => RenderError::Unsupported,
         _ => RenderError::Corrupt,
     }
+}
+
+/// Le décodeur WebP ne reçoit ni `max_alloc` ni borne sur les blocs : un bloc annonçant 4 Gio, ou un VP8 dont les
+/// dimensions internes dépassent le canevas, alloue avant tout contrôle. Le conteneur RIFF est donc parcouru ici :
+/// tout bloc plus grand que le reste du fichier est refusé, comme tout bloc d'image (`VP8 `, `VP8L`) ou canevas
+/// (`VP8X`) de plus de `RENDER_MAX_PIXELS`. Un WebP animé n'est pas pris en charge.
+pub fn check_webp(content: &[u8]) -> Result<(), RenderError> {
+    if content.get(..4) != Some(b"RIFF") || content.get(8..12) != Some(b"WEBP") {
+        return Err(RenderError::Corrupt);
+    }
+    let mut position = 12usize;
+    while let Some(header) = content.get(position..position.saturating_add(8)) {
+        let (fourcc, size) = header.split_at(4);
+        let size = u32::from_le_bytes(size.try_into().map_err(|_| RenderError::Corrupt)?);
+        let start = position.saturating_add(8);
+        let size = usize::try_from(size).map_err(|_| RenderError::Corrupt)?;
+        let body = content.get(start..start.saturating_add(size)).ok_or(RenderError::Corrupt)?;
+        let byte = |i: usize| u32::from(body.get(i).copied().unwrap_or(0));
+        let pixels = match fourcc {
+            b"VP8X" if size >= 10 => {
+                if byte(0) & 0x02 != 0 {
+                    return Err(RenderError::Unsupported);
+                }
+                let side = |i: usize| (byte(i) | byte(i + 1) << 8 | byte(i + 2) << 16) + 1;
+                u64::from(side(4)) * u64::from(side(7))
+            }
+            b"VP8 " if size >= 10 => {
+                let side = |i: usize| (byte(i) | byte(i + 1) << 8) & 0x3FFF;
+                u64::from(side(6)) * u64::from(side(8))
+            }
+            b"VP8L" if size >= 5 => {
+                let bits = byte(1) | byte(2) << 8 | byte(3) << 16 | byte(4) << 24;
+                u64::from((bits & 0x3FFF) + 1) * u64::from(((bits >> 14) & 0x3FFF) + 1)
+            }
+            _ => 0,
+        };
+        if pixels > limits::RENDER_MAX_PIXELS {
+            return Err(RenderError::TooLarge);
+        }
+        position = start.saturating_add(size).saturating_add(size & 1);
+    }
+    Ok(())
 }

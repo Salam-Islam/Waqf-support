@@ -159,3 +159,72 @@ fn ac_p1_t7_render_refuses_other_kinds() {
         assert_eq!(render_image(b"anything", kind), Err(RenderError::Unsupported), "{kind:?}");
     }
 }
+
+fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = [b"WEBP".to_vec(), chunks.concat()].concat();
+    [b"RIFF".to_vec(), u32::try_from(body.len()).unwrap_or(0).to_le_bytes().to_vec(), body].concat()
+}
+
+fn riff_chunk(fourcc: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = fourcc.to_vec();
+    out.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+/// Bloc `EXIF` de 4 Gio annoncé dans un fichier de quelques octets : refusé sans allouer (le décodeur WebP le ferait).
+#[test]
+fn ac_p1_t7_render_webp_huge_chunk_refused_before_decoding() -> TestResult {
+    let mut vp8x = vec![0x08, 0, 0, 0];
+    vp8x.extend_from_slice(&[3, 0, 0, 3, 0, 0]);
+    let mut evil = riff(&[riff_chunk(b"VP8X", &vp8x), riff_chunk(b"VP8L", &[0x2F, 3, 0, 0, 0])]);
+    evil.extend_from_slice(b"EXIF");
+    evil.extend_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+    assert_eq!(render::check_webp(&evil), Err(RenderError::Corrupt));
+    assert_eq!(render_image(&evil, FileKind::Webp), Err(RenderError::Corrupt));
+    Ok(())
+}
+
+/// Canevas minuscule mais image interne énorme (VP8L 16383 x 16383) : refusée avant le décodage.
+#[test]
+fn ac_p1_t7_render_webp_inner_size_over_canvas_refused() -> TestResult {
+    let mut vp8x = vec![0, 0, 0, 0];
+    vp8x.extend_from_slice(&[9, 0, 0, 9, 0, 0]);
+    let bits: u32 = 16_382 | (16_382 << 14);
+    let mut vp8l = vec![0x2F];
+    vp8l.extend_from_slice(&bits.to_le_bytes());
+    let evil = riff(&[riff_chunk(b"VP8X", &vp8x), riff_chunk(b"VP8L", &vp8l)]);
+    assert_eq!(render_image(&evil, FileKind::Webp), Err(RenderError::TooLarge));
+    // Un vrai WebP passe le même contrôle.
+    assert_eq!(render::check_webp(&sample(8, 8, ImageFormat::WebP)?), Ok(()));
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t7_render_animated_webp_unsupported() {
+    let mut vp8x = vec![0x02, 0, 0, 0];
+    vp8x.extend_from_slice(&[3, 0, 0, 3, 0, 0]);
+    assert_eq!(render_image(&riff(&[riff_chunk(b"VP8X", &vp8x)]), FileKind::Webp), Err(RenderError::Unsupported));
+}
+
+/// JPEG et GIF qui annoncent des dimensions énormes dans leur en-tête : refusés avant le décodage.
+#[test]
+fn ac_p1_t7_render_jpeg_and_gif_bombs_refused() -> TestResult {
+    let mut jpeg = sample(8, 8, ImageFormat::Jpeg)?;
+    let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).ok_or("SOF0 absent")?;
+    for (height, width) in [(9_000u16, 9_000u16), (20_000, 20_000)] {
+        let dims = [height.to_be_bytes(), width.to_be_bytes()].concat();
+        jpeg.splice(sof + 5..sof + 9, dims);
+        assert_eq!(render_image(&jpeg, FileKind::Jpeg), Err(RenderError::TooLarge), "jpeg {width}x{height}");
+    }
+    let mut gif = sample(8, 8, ImageFormat::Gif)?;
+    for side in [9_000u16, 20_000] {
+        let dims = [side.to_le_bytes(), side.to_le_bytes()].concat();
+        gif.splice(6..10, dims);
+        assert_eq!(render_image(&gif, FileKind::Gif), Err(RenderError::TooLarge), "gif {side}");
+    }
+    Ok(())
+}
