@@ -76,6 +76,7 @@ status-closed = مغلقة
 status-spam = رسالة مزعجة
 mark-sensitive = حساسة
 mark-from-junk = بريد غير مرغوب فيه
+day-today = اليوم
 conversation-older = رسائل أقدم غير معروضة:
 conversation-show-all = عرض الكل
 conversation-show-html = عرض التنسيق (HTML)

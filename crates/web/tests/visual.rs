@@ -202,6 +202,42 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
     Ok(())
 }
 
+/// P1-T8e : la couleur ou l'icône n'est jamais le seul signal d'une ligne de la liste. Chaque marque porte une icône
+/// décorative (cachée aux lecteurs d'écran) suivie de son texte ; « réponse attendue » reste écrit pour eux.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Compte", "urgent", true).await?;
+    message(&pool, n, "inbound", "un", None).await?;
+    flag_last(&pool, n).await?;
+    let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
+    let line = row(&inbox, "Compte")?;
+    let icon = |name: &str| {
+        format!(r#"<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{name}"/></svg>"#)
+    };
+    for (class, name, text) in [
+        ("mark mark-priority", "mark-priority", "Priorité urgente"),
+        ("mark mark-warn", "mark-warn", "Expéditeur non vérifié"),
+        ("mark mark-warn", "mark-warn", "Courrier indésirable"),
+    ] {
+        assert!(line.contains(&format!(r#"<span class="{class}">{}{text}</span>"#, icon(name))), "{text} : {line}");
+    }
+    assert!(
+        line.contains(&format!(r#"<p class="conv-note">{}Sensible, aperçu masqué</p>"#, icon("view-sensitive"))),
+        "{line}"
+    );
+    assert!(line.contains(r#"<span class="visually-hidden"> Réponse attendue</span>"#), "{line}");
+    let item = line.split("</li>").next().unwrap_or_default();
+    assert_eq!(item.matches("<svg").count(), 4, "{item}");
+    assert_eq!(
+        item.matches(r#"aria-hidden="true"><use"#).count(),
+        4,
+        "toute icône de la ligne est décorative : {item}"
+    );
+    Ok(())
+}
+
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -213,10 +249,10 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     let line = row(&inbox, "Compte")?;
     assert!(!line.contains("<strong>"), "plus de <strong> collés : {line}");
     // Sensible (mention, aperçu masqué), expéditeur non vérifié (une seule marque pour suspect + différent), indésirable.
-    assert!(line.contains("<p class=\"conv-note\">Sensible, aperçu masqué</p>"), "{line}");
+    assert!(line.contains("</svg>Sensible, aperçu masqué</p>"), "{line}");
     assert_eq!(line.matches("<span class=\"mark mark-warn\">").count(), 2, "{line}");
     for text in ["Expéditeur non vérifié", "Courrier indésirable"] {
-        assert!(line.contains(&format!("<span class=\"mark mark-warn\">{text}</span>")), "{text} : {line}");
+        assert!(line.contains(&format!("</svg>{text}</span>")), "{text} : {line}");
     }
     // Page de la conversation : tous les avertissements d'un message dans un seul encadré role="note" (une ligne chacun),
     // plus l'avertissement d'adresse de réponse non vérifiée.
@@ -267,8 +303,8 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");
     assert!(ld.contains(&"x".repeat(140)) && !ld.contains(&"x".repeat(141)), "{ld}");
     // Priorité : une marque seulement si elle est haute ou urgente.
-    assert!(la.contains("<span class=\"mark mark-priority\">Priorité haute</span>"), "{la}");
-    assert!(lc.contains("<span class=\"mark mark-priority\">Priorité urgente</span>"), "{lc}");
+    assert!(la.contains("</svg>Priorité haute</span>"), "{la}");
+    assert!(lc.contains("</svg>Priorité urgente</span>"), "{lc}");
     assert!(!lb.contains("Priorité") && !ld.contains("Priorité"));
     // Réponse attendue : ouverte et dernier message du contact.
     let awaiting = "is-awaiting";

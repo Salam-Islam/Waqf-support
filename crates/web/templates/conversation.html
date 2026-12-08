@@ -26,6 +26,9 @@
 <p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}
 {%- for m in messages %}
+{%- if let Some(day) = m.day %}
+<p class="day"><svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg></p>
+{%- endif %}
 <article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}">
 {%- if !m.warnings.is_empty() %}
 <div class="warnings" role="note">
@@ -49,8 +52,8 @@
 </details>
 {%- endif %}
 </div>
-<p class="message-meta"><bdi>{{ m.author }}</bdi> · <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
-{%- if let Some(key) = m.delivery %} · <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
+<p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+{%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if m.resend %}
 <form class="inline-form" hx-post="/c/{{ number }}/resend" hx-target="#resend-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">

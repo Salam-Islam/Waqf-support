@@ -27,8 +27,11 @@ struct Message {
     /// 10 s (P1-T9c3) ; la valeur est le temps restant en millisecondes, que le script de la page utilise pour le retirer.
     cancel: Option<u64>,
     cancel_until_us: Option<i64>,
-    /// Heure seule si le message date d'aujourd'hui (UTC), sinon date et heure ; `at` (infobulle) est complet.
+    /// Heure seule (UTC) : le jour est porté par le séparateur de jour ; `at` (infobulle) est complet.
     shown: String,
+    /// Séparateur de jour à afficher avant ce message, s'il est le premier de son jour (UTC) : chaîne vide pour
+    /// aujourd'hui (le gabarit écrit « Aujourd'hui »), sinon la date ISO.
+    day: Option<String>,
     at: String,
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     datetime: Option<String>,
@@ -46,7 +49,7 @@ struct Message {
 }
 
 impl Message {
-    fn of(row: MessageRow, today: i64) -> Self {
+    fn of(row: MessageRow) -> Self {
         let suspicion = |reason: &str| row.suspicion.iter().any(|s| s == reason);
         let warnings = [
             (row.sender_mismatch, "warn-sender-mismatch"),
@@ -62,11 +65,8 @@ impl Message {
             cancel: None,
             cancel_until_us: row.cancel_until_us,
             datetime: crate::inbox::iso_minute(&row.at),
-            shown: if utc_day(row.at_us) == today {
-                row.at.get(11..).unwrap_or_default().to_owned()
-            } else {
-                row.at.clone()
-            },
+            shown: row.at.get(11..).unwrap_or_default().to_owned(),
+            day: None,
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             inbound: row.kind == "inbound",
@@ -326,13 +326,18 @@ pub(crate) async fn page(
         .collect();
     let now = state.clock.now();
     let today = utc_day(now.as_unix_micros());
+    let mut previous_day = None;
     let messages = page
         .messages
         .into_iter()
         .map(|row| {
+            let day = utc_day(row.at_us);
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
-            let mut message = Message::of(row, today);
+            let mut message = Message::of(row);
+            let date = || message.at.get(..10).unwrap_or_default().to_owned();
+            message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
+            previous_day = Some(day);
             message.resend = can && message.delivery == Some("reply-unknown");
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());

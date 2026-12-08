@@ -415,13 +415,13 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
       stretched: getComputedStyle(link, "::after").position,
       screen: getComputedStyle(document.querySelector(".screen") as HTMLElement).display,
       font: getComputedStyle(document.body).fontFamily,
-      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).borderTopLeftRadius,
+      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).clipPath,
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
   expect(computed.font).toContain("IBM Plex Sans");
   expect(computed.font).toContain("system-ui");
-  expect(computed.avatar).not.toBe("0px");
+  expect(computed.avatar).toContain("polygon(");
   expect(problems).toEqual([]);
   await context.close();
 });
@@ -496,6 +496,52 @@ test("ac_p1_t8e_icon_buttons_have_names", async ({ browser }, info) => {
     expect(found.missing, language).toEqual([]);
     expect(found.decorative, language).toBe(true);
     expect(found.drawn, language).toBe(true);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
+  // P1-T8e : les ornements (treillis au pied des vues, arche de l'écran vide, étoiles des séparateurs de jour) sont
+  // cachés aux lecteurs d'écran, ne prennent jamais un clic et se dessinent sous la CSP stricte, dans les deux sens.
+  seedInbox();
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const problems: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
+    });
+    await tab.goto("/inbox?view=open");
+    const empty = await tab.evaluate(() =>
+      [".lattice", ".arch"].map((selector) => {
+        const svg = document.querySelector(selector) as SVGSVGElement | null;
+        const box = svg?.getBoundingClientRect();
+        return {
+          selector,
+          hidden: svg?.getAttribute("aria-hidden"),
+          clicks: svg ? getComputedStyle(svg).pointerEvents : "",
+          drawn: (box?.width ?? 0) > 100 && (box?.height ?? 0) > 100,
+          inside: (box?.right ?? 9999) <= window.innerWidth && (box?.left ?? -1) >= 0,
+        };
+      }),
+    );
+    for (const ornament of empty) expect(ornament, language).toMatchObject({ hidden: "true", clicks: "none", drawn: true, inside: true });
+    // Le lien du pied de colonne, posé sur le treillis, reçoit bien le clic.
+    await tab.locator("#palette-open").click();
+    await expect(tab.locator("#palette")).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await tab.locator("li.conversation a").first().click();
+    await tab.locator(".conv-header h1").waitFor();
+    const thread = await tab.evaluate(() => ({
+      days: document.querySelectorAll(".thread .day").length,
+      stars: [...document.querySelectorAll(".day svg")].every((s) => s.getAttribute("aria-hidden") === "true" && s.getBoundingClientRect().width > 0),
+      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).clipPath,
+      reply: getComputedStyle(document.querySelector(".reply") as HTMLElement).boxShadow,
+    }));
+    expect(thread.days, language).toBeGreaterThanOrEqual(1);
+    expect(thread.stars, language).toBe(true);
+    expect(thread.avatar, language).toContain("polygon(");
+    expect(thread.reply, language).not.toBe("none");
+    expect(problems, language).toEqual([]);
     await context.close();
   }
 });

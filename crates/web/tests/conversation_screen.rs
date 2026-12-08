@@ -222,8 +222,9 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     for a in &articles {
         assert!(a.contains("<div class=\"bubble\">") && a.contains("<p class=\"message-meta\">"), "{a}");
     }
-    // Ligne d'auteur : auteur · heure (heure seule aujourd'hui, date et heure sinon) · état d'envoi.
-    assert!(articles[0].contains(">2026-10-21 00:53 UTC</time>"), "{}", articles[0]);
+    // Ligne d'auteur : auteur, heure seule (le jour est porté par le séparateur de jour), état d'envoi.
+    assert!(articles[0].contains(">00:53 UTC</time>"), "{}", articles[0]);
+    assert!(articles.iter().all(|a| !a.contains(" · ")), "plus de point médian entre auteur, heure et état");
     assert!(articles[1].contains("<bdi>Aïcha</bdi>") && articles[1].contains(">00:43 UTC</time>"), "{}", articles[1]);
     assert!(articles[1].contains("<span class=\"badge-delivery\">envoyée</span>"), "{}", articles[1]);
     assert!(
@@ -243,6 +244,31 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     }
     assert!(!bubble.contains("role=\"note\"") && bubble.contains("dernier-message"));
     assert!(!articles[0].contains("role=\"note\"") && !articles[1].contains("role=\"note\""));
+    Ok(())
+}
+
+/// P1-T8e : un séparateur par jour (UTC) avant le premier message de ce jour, « Aujourd'hui » pour le jour courant,
+/// une étoile décorative de chaque côté.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", false, 100).await?;
+    msg(&pool, n, "inbound", "premier-message", 40 * 86_400, "none", false).await?;
+    msg(&pool, n, "public_reply", "réponse-envoyée", 600, "sent", false).await?;
+    msg(&pool, n, "inbound", "dernier-message", 120, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+    let html = page.split_once("<main id=\"main\">").map(|(_, main)| main).ok_or("zone principale")?;
+    let at = |needle: &str| html.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
+    let days: Vec<&str> = html.split("<p class=\"day\">").skip(1).filter_map(|d| d.split("</p>").next()).collect();
+    assert_eq!(days.len(), 2, "trois messages sur deux jours : {days:?}");
+    assert!(days[0].contains(r#"<time dir="ltr" datetime="2026-10-21">2026-10-21</time>"#), "{days:?}");
+    assert!(days[1].contains("Aujourd'hui") || days[1].contains("Aujourd&#39;hui"), "{days:?}");
+    let star = r#"<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>"#;
+    assert!(days.iter().all(|d| d.matches(star).count() == 2), "{days:?}");
+    let (first, today, second) = (at("premier-message")?, at("Aujourd")?, at("réponse-envoyée")?);
+    assert!(at("<p class=\"day\">")? < first && first < today && today < second && second < at("dernier-message")?);
     Ok(())
 }
 

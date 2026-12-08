@@ -119,12 +119,27 @@ bdi { overflow-wrap: anywhere; }
 /* Bouton réduit à une icône : 28 px de côté, toujours avec un nom accessible et une infobulle. */
 .icon-button { flex: none; justify-content: center; inline-size: 1.75rem; block-size: 1.75rem; min-block-size: 0; padding: 0; border: 0; border-radius: 0.5rem; background: none; color: var(--muted); }
 .icon-button:hover { background: var(--surface); color: var(--text); }
+/* Ornements géométriques (étoile à huit branches, jamais de calligraphie) : décoratifs, cachés aux lecteurs d'écran,
+   sans prise sur la souris. Treillis au pied de la colonne des vues, arche de l'écran vide, étoile des jours. */
+.lattice, .arch { position: absolute; inset-block-end: 0; pointer-events: none; }
+.lattice { inset-inline-start: 0; inline-size: 100%; block-size: 18.75rem; }
+.zone-views > :is(nav, .tools, .agent-bar), .empty-hint { position: relative; }
+.lattice-line { fill: none; stroke: var(--field); stroke-width: 0.8; }
+.arch-dot { fill: var(--gold); }
+.screen > main { position: relative; }
+.arch { inset-inline: 0; margin-inline: auto; inline-size: min(22.5rem, 80%); block-size: min(36.25rem, 88%); }
+.arch-line { fill: none; stroke: var(--accent); stroke-width: 0.9; opacity: 0.4; }
+.arch-paper { stop-color: var(--bg); }
+.arch-clear { stop-opacity: 0; }
+.arch-outer, .arch-inner { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.55; }
+.arch-inner { stroke: var(--gold); stroke-width: 1; }
+.khatim { inline-size: 0.75rem; block-size: 0.75rem; color: var(--gold); stroke-width: 1.4; }
 .brand { flex: none; inline-size: 1.375rem; block-size: 1.375rem; }
 .brand-line { fill: none; stroke: var(--accent); stroke-width: 1.3; }
 .brand-dot { fill: var(--gold); }
 .zone { min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; }
 .screen > main { display: flex; flex-direction: column; max-inline-size: none; margin: 0; padding: 0; min-inline-size: 0; min-block-size: 0; overflow: hidden; }
-.zone-views { display: flex; flex-direction: column; gap: 0.625rem; padding: 0.375rem 0.125rem 0.125rem; font-size: 0.875rem; }
+.zone-views { position: relative; display: flex; flex-direction: column; gap: 0.625rem; padding: 0.375rem 0.125rem 0.125rem; font-size: 0.875rem; }
 /* Sans spécificité (:where) : les règles de classe qui suivent gardent leurs marges. */
 :where(.zone-views, .zone-list) :where(p, ul, h2) { margin: 0; }
 :where(.zone-views, .zone-list) ul { padding: 0; }
@@ -164,7 +179,8 @@ bdi { overflow-wrap: anywhere; }
   justify-content: center;
   inline-size: 2rem;
   block-size: 2rem;
-  border-radius: 50%;
+  /* Carreau à huit côtés. */
+  clip-path: polygon(29% 0, 71% 0, 100% 29%, 100% 71%, 71% 100%, 29% 100%, 0 71%, 0 29%);
   background: var(--avatar);
   font-size: 0.875rem;
   font-weight: 600;
@@ -176,14 +192,16 @@ bdi { overflow-wrap: anywhere; }
 .zone-list h2 { display: flex; align-items: center; min-block-size: 3rem; margin: 0; padding-inline: 0.875rem; font-size: 0.9375rem; font-weight: 600; }
 .list-empty, .list-more { padding-inline: 1rem; }
 .conversations { list-style: none; display: flex; flex-direction: column; gap: 1px; padding-inline: 0.375rem; }
-.conversation { position: relative; display: flex; gap: 0.625rem; padding: 0.5rem 0.625rem; border-radius: 0.5rem; }
+.conversation { position: relative; display: flex; gap: 0.625rem; padding-block: 0.625rem; padding-inline: 1.375rem 0.75rem; border-radius: 0.625rem; }
 .conversation:hover { background: var(--surface); }
 .conversation[aria-current="true"] { background: var(--tint); }
 .conversation[aria-current="true"] .avatar { background: var(--tint-strong); }
 .conv-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 1px; }
 .conv-head { display: flex; justify-content: space-between; gap: 0.5rem; }
 .conv-name { color: var(--text); font-weight: 400; overflow-wrap: anywhere; text-decoration: none; }
-.conv-name.is-awaiting { font-weight: 700; }
+.conv-name.is-awaiting { font-weight: 600; }
+/* « À nous de répondre » : nom en gras et point lapis devant l'avatar ; le texte reste écrit pour les lecteurs d'écran. */
+.conv-name.is-awaiting::before { content: ""; position: absolute; inset-inline-start: 0.375rem; inset-block-start: 1.375rem; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--accent); }
 .conv-name::after { content: ""; position: absolute; inset: 0; }
 .conv-name:focus-visible { outline: none; }
 .conv-name:focus-visible::after { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 0.5rem; }
@@ -194,17 +212,20 @@ bdi { overflow-wrap: anywhere; }
 :is(.conv-subject, .preview) bdi { display: inline-block; max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
 .preview { color: var(--muted); }
 .conv-note, .conv-marks { color: var(--muted); font-size: 0.8125rem; }
-.conv-marks { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-weight: 600; }
-.mark-priority, .mark-warn { color: var(--warn-text); }
-.mark-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.conv-marks { display: flex; flex-direction: column; gap: 2px; margin-block-start: 0.125rem; font-weight: 500; }
+.mark, .conv-note { display: flex; align-items: center; gap: 0.375rem; }
+.mark-priority { color: var(--danger-text); }
+.mark-warn { color: var(--warn-text); }
 .zone .button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
-.empty-hint { flex: 1; display: flex; align-items: center; justify-content: center; margin: 0; padding: 1rem; color: var(--muted); text-align: center; }
+/* Écran vide : la phrase est posée dans l'arche, sous le treillis qui s'efface. */
+.empty-hint { flex: 1; display: flex; align-items: flex-end; justify-content: center; box-sizing: border-box; inline-size: min(17rem, 70%); margin: 0 auto; padding-block: 1rem min(9.5rem, 22vh); color: var(--text); font-weight: 500; text-align: center; }
 
 /* Sous 60rem, les zones s'empilent et la page défile d'un bloc ; rien ne déborde. */
 @media (max-width: 60rem) {
   .screen { display: flex; flex-direction: column; block-size: auto; }
   .zone, .screen > main, .thread { overflow: visible; }
   .conv-header { flex-wrap: wrap; padding-block: 0.5rem; }
+  .lattice, .arch { display: none; }
   .empty-hint { padding-block: 2rem; }
 }
 
@@ -230,7 +251,9 @@ bdi { overflow-wrap: anywhere; }
 
 /* Conversation (maquette) : en-tête, fil de bulles (reçu au début, réponse à la fin), zone de réponse. */
 /* En-tête de 48 px sur une ligne : qui, le sujet (coupé au besoin), le numéro, puis une icône et une seule pastille pleine. */
-.conv-header { flex: none; display: flex; align-items: center; gap: 0.5rem; min-block-size: 3rem; box-sizing: border-box; padding-inline: 1rem 0.625rem; border-block-end: 1px solid var(--hairline); }
+.conv-header { position: relative; flex: none; display: flex; align-items: center; gap: 0.5rem; min-block-size: 3rem; box-sizing: border-box; padding-inline: 1rem 0.625rem; border-block-end: 1px solid var(--hairline); }
+/* Double filet des manuscrits : le trait de l'en-tête, puis un filet d'or à 4 px. */
+.conv-header::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: -4px; block-size: 1px; background: var(--gold); opacity: 0.45; }
 .conv-title { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; }
 .conv-header h1 { flex: none; max-inline-size: 45%; margin: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .conv-sub { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; margin: 0; color: var(--muted); font-size: 0.8125rem; white-space: nowrap; }
@@ -241,17 +264,20 @@ bdi { overflow-wrap: anywhere; }
 .conv-actions form, .zone-details form { margin: 0; }
 .thread { flex: 1; min-block-size: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.25rem 1.5rem; }
 .thread-note { align-self: center; margin: 0; color: var(--muted); font-size: 0.8125rem; }
+.day { display: flex; align-items: center; gap: 0.625rem; margin: 0; color: var(--muted); font-size: 0.8125rem; }
+.day::before, .day::after { content: ""; flex: 1; block-size: 1px; background: var(--hairline); }
 .message { display: flex; flex-direction: column; gap: 0.25rem; max-inline-size: 70%; }
 .message-inbound { align-self: flex-start; }
 .message-outbound { align-self: flex-end; align-items: flex-end; }
-.bubble { box-sizing: border-box; max-inline-size: 100%; padding: 0.625rem 0.875rem; border-radius: 0.75rem; background: var(--surface); overflow-wrap: anywhere; }
+.bubble { box-sizing: border-box; max-inline-size: 100%; padding: 0.625rem 0.875rem; border-radius: 0.875rem; background: var(--surface); overflow-wrap: anywhere; }
 .message-outbound .bubble { background: var(--tint); }
 .bubble pre { margin: 0; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .warnings p::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
-.message-meta { margin: 0; padding-inline: 0.25rem; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.reply { display: flex; flex-direction: column; margin: 0 1.5rem 1.25rem; border: 1px solid var(--field); border-radius: 0.75rem; }
+.badge-delivery { color: var(--ok); font-weight: 500; }
+.message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; margin: 0; padding-inline: 0.25rem; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.reply { display: flex; flex-direction: column; margin: 0 0.875rem 0.875rem; padding: 0.25rem; border: 1px solid var(--field); border-radius: 0.75rem; box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px color-mix(in srgb, var(--gold) 50%, transparent); }
 .reply:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .reply textarea { max-inline-size: none; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.625rem 1rem; }
 .reply [role="note"] { margin: 0.5rem 1rem 0; }

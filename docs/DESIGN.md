@@ -122,6 +122,12 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
 - Aperçu d'une conversation sensible : **jamais** affiché (décidé en SQL). Titre d'onglet d'une conversation
   sensible : son numéro seul.
+- Ornements : géométrie seulement (étoile à huit branches, treillis, arche), jamais de calligraphie ni de texte
+  sacré. Ils sont décoratifs : `aria-hidden`, sans prise sur la souris, dessinés en SVG dans la page (pas d'image
+  externe), discrets en clair comme en sombre. Avatars en carreau à huit côtés ; double filet (trait puis or) sous
+  l'en-tête de la conversation et autour du champ de réponse ; une étoile de chaque côté des séparateurs de jour.
+- Conversation : un séparateur par jour (UTC, « Aujourd'hui » pour le jour courant) ; sous chaque message, l'auteur,
+  l'heure seule et l'état d'envoi, sans point médian.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

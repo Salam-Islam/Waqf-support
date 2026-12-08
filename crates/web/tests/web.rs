@@ -424,15 +424,16 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
         assert!(!sprite.contains(forbidden), "{forbidden} interdit dans waqf-icons.svg");
     }
     assert_eq!(sprite.matches("http").count(), 1, "seule adresse : l'espace de noms SVG de la racine");
-    // Noms calculés par un gabarit (une icône par vue, reporter ou réveiller) : listés ici.
+    // Noms calculés par un gabarit (une icône par vue, par marque de la liste, reporter ou réveiller) : listés ici.
     let views = ["mine", "unassigned", "open", "pending", "sensitive", "resolved", "spam"].map(|v| format!("view-{v}"));
-    let mut wanted: Vec<String> = views.into_iter().chain(["snooze", "wake"].map(String::from)).collect();
+    let mut wanted: Vec<String> =
+        views.into_iter().chain(["snooze", "wake", "mark-priority", "mark-warn"].map(String::from)).collect();
     let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
     for entry in std::fs::read_dir(templates)? {
         let text = std::fs::read_to_string(entry?.path())?;
         for part in text.split("waqf-icons.svg#").skip(1) {
             let id: String = part.chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
-            if !part.starts_with("view-{{") && !part.starts_with("{%") {
+            if !id.is_empty() && !id.ends_with('-') {
                 wanted.push(id);
             }
         }
