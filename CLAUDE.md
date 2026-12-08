@@ -11,6 +11,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 - `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` : comment c'est construit.
 - Selon le sujet : `docs/EMAIL.md`, `docs/AI.md`, `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/TRACEABILITY.md` : quelle tâche et quel test couvrent chaque critère `AC-…`.
+- `docs/DECISIONS.md` : journal de toutes les décisions (une ligne chacune : date, décision, raison, qui, référence). Le lire avant de proposer un changement de direction.
 - `docs/adr/` : décisions déjà prises. Ne les contredis pas sans proposer un nouvel ADR.
 - `docs/ARCHITECTE.md` : rôle de l'architecte, règles de décision (qui décide quoi) et méthode de relecture et de fusion des PR. À suivre pour tout découpage, relecture ou fusion.
 
@@ -33,6 +34,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 2. Écris d'abord les tests `ac_<phase>_<tache>_<cas>` (ex. `ac_p0_t5c_stale_version_rejected`, seul format admis) et les propriétés ou preuves demandées. Lance-les et montre qu'ils échouent. Mets à jour `docs/TRACEABILITY.md`.
 3. Implémente le minimum pour les faire passer. Pas de fonctionnalité non demandée.
 4. `just check` vert. Mets à jour `docs/` si le comportement a changé.
+   **Ajoute une ligne à `docs/DECISIONS.md` pour chaque nouvelle décision** prise pendant la tâche (choix de conception, de méthode, de sécurité, de dépendance, décision du propriétaire) : date, décision, raison, qui a décidé, lien vers l'ADR, la PR ou l'issue. Jamais de donnée personnelle, de nom de serveur, d'IP ni de secret.
 5. Commit conventionnel (`feat(mail): …`). Résumé final : ce qui a changé, comment le vérifier, les risques, en langage simple.
 
 ## Règles de conception (non négociables)
