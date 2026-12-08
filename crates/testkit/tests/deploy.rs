@@ -188,3 +188,21 @@ fn ac_p0_t9b_deploy_rolls_back_on_failed_smoke() -> TestResult {
     assert_eq!(first.current(), None);
     Ok(())
 }
+
+/// P1-T7b2 : le service `render` tourne avec l'image de `app`. Une livraison qui ne le démarre pas le laisse absent
+/// (première fois) ou sur l'ancienne image ; un retour arrière aussi. Les deux démarrages le nomment donc.
+#[test]
+fn ac_p1_t7_deploy_starts_render_with_app() -> TestResult {
+    let sandbox = Sandbox::new("render")?;
+    let (previous, new) = (digest('a'), digest('b'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &previous)])?;
+    assert!(!out.status.success(), "tests de fumée en échec : retour arrière attendu");
+    let ups: Vec<String> = sandbox.calls().into_iter().filter(|c| c.contains(" up ")).collect();
+    assert_eq!(ups.len(), 2, "démarrage puis retour arrière : {ups:?}");
+    for (up, digest) in ups.iter().zip([&new, &previous]) {
+        assert!(up.contains(&format!("digest={digest}")), "{up}");
+        assert!(up.ends_with("up --detach --wait app caddy render"), "render absent du démarrage : {up}");
+    }
+    Ok(())
+}

@@ -67,7 +67,8 @@ smoke() {
 export WAQF_APP_DIGEST=$DIGEST
 compose pull app || die "image non tirée, version en service inchangée"
 compose run --rm migrate || die "migrations en échec, version en service inchangée"
-if compose up --detach --wait app caddy && smoke; then
+# `render` (copie reconstruite des images, P1-T7b2) tourne avec la même image que `app` : démarré et rétabli avec elle.
+if compose up --detach --wait app caddy render && smoke; then
 	printf '%s\n' "$DIGEST" >"$STATE/current-digest.tmp"
 	mv "$STATE/current-digest.tmp" "$STATE/current-digest"
 	echo "déployé : $DIGEST"
@@ -77,5 +78,5 @@ fi
 [[ -n $previous ]] || die "tests de fumée en échec, et aucune version précédente à rétablir"
 echo "deploy.sh : tests de fumée en échec, retour à $previous" >&2
 export WAQF_APP_DIGEST=$previous
-compose up --detach --wait app caddy && smoke || die "retour arrière en échec : intervention manuelle (OPERATIONS §2)"
+compose up --detach --wait app caddy render && smoke || die "retour arrière en échec : intervention manuelle (OPERATIONS §2)"
 die "déploiement refusé, version précédente rétablie : $previous"
