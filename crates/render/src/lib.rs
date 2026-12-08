@@ -2,6 +2,8 @@
 //! contenu est décodé puis réencodé en PNG, sans aucune métadonnée (EXIF, profil, commentaires), orienté, borné en taille.
 //! Ce code tourne dans un processus isolé sans réseau (T7b2) ; ici, une fonction pure sur des octets.
 
+pub mod exchange;
+
 use std::io::Cursor;
 
 use domain::attachment::FileKind;

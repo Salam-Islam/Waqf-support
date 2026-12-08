@@ -12,8 +12,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// Image de l'application : toujours par digest, jamais par étiquette.
 const APP_IMAGE: &str = "image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?";
 /// Services qui exécutent l'image de l'application (le service et ses commandes ponctuelles).
-const APP_SERVICES: [&str; 3] = ["app", "migrate", "bootstrap"];
-const ALL_SERVICES: [&str; 5] = ["caddy", "postgres", "app", "migrate", "bootstrap"];
+const APP_SERVICES: [&str; 4] = ["app", "migrate", "bootstrap", "render"];
+const ALL_SERVICES: [&str; 6] = ["caddy", "postgres", "app", "migrate", "bootstrap", "render"];
 
 fn staging() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging")
@@ -93,7 +93,7 @@ fn ac_p0_t9b_staging_socket_volume_restricted() -> TestResult {
         let app = block.lines().any(|l| l.trim_start().starts_with(APP_IMAGE));
         assert_eq!(
             mounted,
-            name == "postgres" || app,
+            name == "postgres" || (app && name != "render"),
             "{name} : socket monté seulement pour l'application et PostgreSQL"
         );
         assert_eq!(app, APP_SERVICES.contains(&name), "{name} : image de l'application par digest");
@@ -129,6 +129,7 @@ fn ac_p0_t9b_staging_containers_hardened() -> TestResult {
         ("bootstrap", &["superuser_password"]),
         ("postgres", &["superuser_password", "migrator_password", "db_password"]),
         ("caddy", &[]),
+        ("render", &[]),
     ];
     for (name, secrets) in expected {
         let block = service(&compose, name)?;
@@ -197,6 +198,7 @@ fn ac_p0_t9b_staging_ipv6_and_secrets_group() -> TestResult {
         assert!(groups.contains("\"10999\""), "{name} : groupe waqf-secrets : {groups}");
     }
     assert!(!service(&compose, "caddy")?.contains("group_add"), "Caddy ne lit aucun secret");
+    assert!(!service(&compose, "render")?.contains("group_add"), "render ne lit aucun secret");
     Ok(())
 }
 
@@ -216,6 +218,44 @@ fn ac_p0_t9c_staging_logs_rotated() -> TestResult {
     }
     for name in ALL_SERVICES {
         assert!(has_line(&service(&compose, name)?, "logging: *logging"), "{name} : journaux bornés");
+    }
+    Ok(())
+}
+
+/// P1-T7b2a : le service `render` n'a aucun réseau, aucun secret, ni le socket de la base ni les emails ; son seul volume
+/// est le dossier d'échange en mémoire, partagé avec `app` ; plafond de mémoire d'au moins 1,5 Gio.
+#[test]
+fn ac_p1_t7_render_service_isolated() -> TestResult {
+    let compose = read("compose.yaml")?;
+    let render = service(&compose, "render")?;
+    assert!(has_line(&render, "network_mode: none"), "render sans aucun réseau");
+    assert!(!render.contains("networks:") && !render.contains("ports:") && !render.contains("secrets:"));
+    assert!(!render.contains("environment:"), "render ne reçoit aucune variable (ni identifiants)");
+    let mounts: Vec<&str> = render
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("- ") && l.contains(':') && !l.contains("no-new-privileges"))
+        .collect();
+    assert_eq!(mounts, ["- render_exchange:/var/lib/waqf/render"], "render : le dossier d'échange seul");
+    let app = service(&compose, "app")?;
+    assert!(app.lines().any(|l| l.trim() == "- render_exchange:/var/lib/waqf/render"), "app partage le dossier");
+    let memory = render.lines().map(str::trim).find_map(|l| l.strip_prefix("mem_limit: ")).ok_or("mem_limit")?;
+    let mib: u64 = memory.trim_end_matches('m').parse()?;
+    assert!(memory.ends_with('m') && mib >= 1536, "au moins 1,5 Gio : {memory}");
+    let volumes = compose.split_once("\nvolumes:\n").map(|(_, v)| v).ok_or("volumes absents")?;
+    let exchange = block(volumes, "render_exchange").ok_or("volume render_exchange absent")?;
+    assert!(has_line(&exchange, "type: tmpfs"), "dossier d'échange en mémoire");
+    assert!(exchange.contains("mode=0700") && exchange.contains("uid=65532,gid=65532"));
+    for option in ["size=96m", "noexec", "nosuid", "nodev"] {
+        assert!(exchange.contains(option), "dossier d'échange : {option}");
+    }
+    assert!(has_line(&render, "memswap_limit: 1536m") && render.contains("cpus: "), "pas de swap, CPU limité");
+    assert!(has_line(&render, "entrypoint: [\"/usr/local/bin/render\"]"));
+    for forbidden in ["env_file:", "cap_add:", "privileged:", "pid:", "ipc:", "devices:", "extra_hosts:"] {
+        assert!(!render.contains(forbidden), "render : {forbidden} interdit");
+    }
+    for other in ["caddy", "postgres", "migrate", "bootstrap"] {
+        assert!(!service(&compose, other)?.contains("render_exchange"), "{other} ne voit pas le dossier d'échange");
     }
     Ok(())
 }

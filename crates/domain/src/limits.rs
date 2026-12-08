@@ -66,6 +66,15 @@ pub const RENDER_MAX_PIXELS: u64 = 50_000_000;
 pub const RENDER_MAX_INPUT_SIDE: u32 = 16_384;
 pub const RENDER_MAX_SIDE: u32 = 1600;
 pub const RENDER_MAX_ALLOC_BYTES: u64 = 400 * 1024 * 1024;
+/// Service `render` (P1-T7b2) : durée maximale d'une image (au-delà, le processus s'arrête et redémarre : image
+/// illisible), identifiants du dossier d'échange (longueur) et fichiers examinés par passage.
+pub const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+pub const RENDER_ID_MAX_CHARS: usize = 64;
+pub const RENDER_EXCHANGE_MAX_ENTRIES: usize = 256;
+/// Entrées du dossier d'échange parcourues par passage (au plus `RENDER_EXCHANGE_MAX_ENTRIES` requêtes retenues).
+pub const RENDER_EXCHANGE_MAX_SCAN: usize = 4096;
+pub const RENDER_WORKER_STACK_BYTES: usize = 16 * MIB;
+pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub const WIDGET_MAX_ATTACHMENTS: usize = 3;
 pub const WIDGET_MAX_ATTACHMENTS_BYTES: usize = 10 * MIB;
 pub const WIDGET_MAX_MESSAGE_CHARS: usize = 5000;
