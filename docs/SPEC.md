@@ -136,7 +136,8 @@ procédure et une documentation publiques pour ces demandes ; toute l'équipe le
 - **F-SENSITIVE-3** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'**orientation vers la procédure
   officielle** (lien vers la documentation publique).
 - **AC-SENSITIVE-1** : un `viewer`, un agent et un admin voient les mêmes demandes et les mêmes compteurs, filtre par étiquette
-  compris ; un agent classe en spam et réassigne toute demande ; aucune vue *Sensibles* (404).
+  compris ; un agent classe en spam et réassigne toute demande ; aucune vue *Sensibles* (404). « Pas un spam » (sortir une
+  demande du spam) reste réservé à l'admin et audité, pour toutes les demandes.
 
 ---
 

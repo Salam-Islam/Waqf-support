@@ -45,7 +45,7 @@ pub(crate) async fn html(
         inbox::message_html(&mut conn, number, &message.to_string()).await
     };
     let html = match found.await {
-        Ok(Some(found)) => found.html,
+        Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
             tracing::error!(%error, "html d'un message illisible");

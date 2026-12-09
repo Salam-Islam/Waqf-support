@@ -452,7 +452,8 @@ borne du nombre d'invitations en attente dans `domain::limits`, et durée de con
 **[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
 **P2-T9 — Demandes sensibles : retirée le 9 déc. 2026** (décision du propriétaire) : ces demandes sont traitées par toute
 l'équipe comme les autres, une étiquette ordinaire suffit (SPEC §9). Le dispositif déjà codé (visibilité réservée, audit des
-lectures, refus de résolution, `CanResolveSensitive`, colonne `sensitive`) est retiré ; seul l'interdit pour le bot et l'IA reste.
+lectures, refus de résolution, `CanResolveSensitive`) est retiré ; la colonne `sensitive`, plus lue, est supprimée par
+une migration à la version suivante (OPERATIONS §2) ; seul l'interdit pour le bot et l'IA reste.
 **[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts.
 **[retirée] P2-T11 — Spécification Quint** (décision de Bello du 7 déc. 2026 : la valeur ne justifie pas le coût ; le protocole reste couvert par les preuves K4, les tests sur modèle et la simulation ciblée).
 **[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`.

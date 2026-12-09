@@ -274,22 +274,16 @@ pub async fn recent_requests(conn: &mut PgConnection, id: &str) -> Result<Vec<Re
 }
 
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
-pub struct MessageHtml {
-    pub conversation_id: String,
-    pub html: String,
-}
-
 /// `None` : message inconnu, sans HTML, ou d'une autre conversation que `number`.
 /// `message` : UUID déjà validé par l'appelant (sinon la requête échoue, sans rien lire).
 pub async fn message_html(
     conn: &mut PgConnection,
     number: ConversationNumber,
     message: &str,
-) -> Result<Option<MessageHtml>, RepoError> {
+) -> Result<Option<String>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
-    let found = sqlx::query_as(
-        "SELECT c.id::text AS conversation_id, m.body_html_clean AS html
+    let found = sqlx::query_scalar(
+        "SELECT m.body_html_clean
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          WHERE c.number = $1 AND m.id = $2::uuid AND m.body_html_clean IS NOT NULL",
     )
