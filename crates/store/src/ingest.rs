@@ -5,7 +5,7 @@
 use domain::auth::{AuthResults, AuthVerdict};
 use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
-use domain::conversation::{DomainError, Sensitivity};
+use domain::conversation::DomainError;
 use domain::decide::{Command, State, apply, decide};
 use domain::mailbox::MailFolder;
 use domain::parsed::ParseRefusal;
@@ -381,7 +381,7 @@ async fn open(
 ) -> Result<ConversationId, RepoError> {
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
     let id = ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)?;
-    let command = Command::Open { cap: caps.open, id, sensitivity: Sensitivity::Normal };
+    let command = Command::Open { cap: caps.open, id };
     let opened = decide(&State::NotOpened, command, r.now)?;
     let state = apply(&State::NotOpened, opened.events())?;
     let State::Opened(conversation) = &state else { return Err(RepoError::Corrupt) };

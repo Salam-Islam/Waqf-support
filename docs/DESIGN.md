@@ -85,7 +85,8 @@ pur ni de couleur vive sur fond sombre (éblouissement).
 L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980), à condition que le reste soit calme.
 
 - Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent : priorité haute ou urgente,
-  expéditeur non vérifié, courrier indésirable, statut autre que « ouverte », « Sensible, aperçu masqué ».
+  expéditeur non vérifié, courrier indésirable, statut autre que « ouverte ». Une étiquette (par ex. « sensible »)
+  se lit dans le panneau de détails et sert de filtre.
 - Le nom est en gras quand une réponse est attendue de notre part (avec un texte caché pour les lecteurs d'écran).
 - Les heures sont relatives (« 3 min », « 4 h ») ; l'heure exacte en UTC est dans l'infobulle.
 - Les avertissements d'un message sont regroupés dans **un seul encadré**, au-dessus du message concerné.
@@ -120,8 +121,6 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Propriétés logiques seulement (`inline-start`, `block-end`…) : la page en arabe se retourne sans règle à part.
   Un texte de contact est toujours dans un `<bdi>` ; une date ou une adresse est en `dir="ltr"`.
 - Pas d'animation décorative. Respect de `prefers-reduced-motion` si un mouvement devient utile un jour.
-- Aperçu d'une conversation sensible : **jamais** affiché (décidé en SQL). Titre d'onglet d'une conversation
-  sensible : son numéro seul.
 - Ornements : géométrie seulement (étoile à huit branches, treillis, arche), jamais de calligraphie ni de texte
   sacré. Ils sont décoratifs : `aria-hidden`, sans prise sur la souris, dessinés en SVG dans la page (pas d'image
   externe), discrets en clair comme en sombre. Avatars en carreau à huit côtés ; double filet (trait puis or) sous

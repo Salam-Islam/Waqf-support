@@ -47,18 +47,18 @@ Tests d'abord : `ac_p0_t2_seeded_rng_cannot_be_used_as_secret` (`trybuild`), `ac
 Tests d'abord : `ac_p0_t2_conversation_prefix_rejects_invalid`, `prop_conversation_number_roundtrip` (avec un préfixe quelconque valide), `ac_p0_t2_number_with_other_prefix_rejected`.
 
 **[x] P0-T3 — Machine à états et décisions de base** (PR #20)
-`ConversationStatus`, `transition()` (table d'ARCHITECTURE §5, avec `Reopen`, `Unsnooze`, `Spam { by: Actor }`, pas d'`AutoResolve` sur une conversation sensible),
+`ConversationStatus`, `transition()` (table d'ARCHITECTURE §5, avec `Reopen`, `Unsnooze`, `Spam { by: Actor }`),
 `Command`/`Event` (ouvrir, note, assigner, taguer, mettre en attente, résoudre, rouvrir, réveiller, spam), `decide()` pur.
-Tests d'abord : `prop_transitions_only_from_table`, `prop_version_strictly_increments`, `ac_p0_t3_sensitive_never_autoresolved`, preuves **K1, K3** (VERIFICATION §2, exécutées par le job Kani de P0-T1), tests exhaustifs de la table.
+Tests d'abord : `prop_transitions_only_from_table`, `prop_version_strictly_increments`, `ac_p0_t3_pending_autoresolves`, preuves **K1, K3** (VERIFICATION §2, exécutées par le job Kani de P0-T1), tests exhaustifs de la table.
 
 **[x] P0-T4 — Autorisation par capacités** (PR #26)
-`Role`, `Actor`, capacités (`CanReply`, `CanNote`, `CanAssign`, `CanAdmin`, `CanEditKb`, `CanResolveSensitive`), constructeurs privés.
+`Role`, `Actor`, capacités (`CanReply`, `CanNote`, `CanAssign`, `CanAdmin`, `CanEditKb`), constructeurs privés (`CanResolveSensitive` retirée le 9 déc. 2026 avec les demandes sensibles).
 Tests d'abord : `ac_p0_t4_permission_matrix_exhaustive` (rôle × commande = SPEC §0), test de compilation (`trybuild`) prouvant qu'on ne peut pas construire une capacité hors de `authz`.
 Note (relecture de sécurité de la PR #18, M4) : rendre privés les champs de `domain::audit::AuditEntry` et ne la construire que par `AuditEntry::by_agent(&capacité, …)`,
 `AuditEntry::by_contact(&session_contact, …)` ou `AuditEntry::system(…)`, pour que l'acteur d'une ligne d'audit vienne toujours de l'authentification, jamais d'une requête.
 Réalisé avec `Principal` (agent authentifié + rôle) au lieu d'`Actor` (déjà pris par l'auteur d'un statut) et `CanInviteAgent` (admin, préalable de P0-T8c) ; `Principal::new` réservé à la couche d'authentification (test `ac_p0_t4_principal_built_only_by_authn`).
 Relecture de sécurité de la PR #26 : `Principal::new` interdit par `disallowed-methods` (`clippy.toml`, test `ac_p0_t4_principal_new_refused_by_clippy`), compte désactivé refusé (`AccountState`, `Denied::Disabled`),
-capacités, `Principal` et `Command` ni `Clone` ni `Copy` (test `ac_p0_t4_capability_cannot_be_cloned`), `CanResolveSensitive` lié à une conversation.
+capacités, `Principal` et `Command` ni `Clone` ni `Copy` (test `ac_p0_t4_capability_cannot_be_cloned`).
 **`CanAssign` provisoire** (architecte, 2 déc. 2026) : il couvre « traiter » (assigner, taguer, changer le statut) faute de capacité dédiée ; à revoir quand les rôles se préciseront.
 
 **[x] P0-T5a — Schéma : agents et authentification** (PR #9)
@@ -223,13 +223,13 @@ Tests : `ac_p0_t9c_mail_network_for_app_only`, `ac_p0_t9c_egress_filter_allows_m
 Ouverture et spam à la réception (F-MAIL-IN-1, relecture de sécurité de la PR #26, B3) : capacité système explicite exigée par `Command::Open` et par un spam système, au lieu d'une commande sans jeton.
 **[x] P1-T1a** (sans nouvelle dépendance), livrée en deux PR pour la taille (environ 600 lignes de production en une seule).
 Partie 1 (PR #58) : capacité système `CanIngest` (constructeur `for_reception_job` dans `disallowed-methods`, comme pour `Principal`) exigée par `Command::Open`
-et par `Command::MarkSpamBySystem`, refusé sur une demande sensible (`SensitiveNeverSpamBySystem` : un faux positif du filtre ne cache jamais un signalement grave) ;
+et par `Command::MarkSpamBySystem` ;
 `SecretName` (`domain::mailbox`, toujours `mailbox-…` pour ne jamais désigner un secret du serveur, puis jamais de point : ni `.`, ni `..`) et `SecretRef` (crate `mail` : fichier ordinaire, même `dev`/`ino` par chemin et par fstat,
 droits « autres » nuls, 1 octet à `SECRET_FILE_MAX_BYTES`, lecture bornée ; `Secret` sans `Clone`, `Display` ni `Serialize`, `Debug` masqué ; pas de repli sur une variable d'environnement) ;
 migration `0012_mailboxes.sql` : CHECK de `secret_ref` identique à `SecretName` (l'ancien acceptait `..`, donc le dossier parent de `$CREDENTIALS_DIRECTORY`), colonne `imap_auth` (`password`, `xoauth2`),
 curseurs complets ou absents sur 32 bits, `junk_folder` borné sans caractère de contrôle, `app_rw` sans droit de changer l'identifiant ni l'adresse d'une boîte ni de poser un curseur à la création.
 Tests : `ac_p1_t1_open_requires_ingest_capability`, `ac_p1_t1_ingest_capability_refused_by_clippy`, `ac_p1_t1_ingest_capability_only_in_authz`, `ac_p1_t1_open_recorded_as_system`,
-`ac_p1_t1_system_spam_recorded_as_system`, `ac_p1_t1_system_spam_never_hides_sensitive`, `ac_p1_t1_secret_name_rejects_traversal`, `ac_p1_t1_secret_name_never_server_secret`, `ac_p1_t1_secret_name_matches_database`,
+`ac_p1_t1_system_spam_recorded_as_system`, `ac_p1_t1_secret_name_rejects_traversal`, `ac_p1_t1_secret_name_never_server_secret`, `ac_p1_t1_secret_name_matches_database`,
 `ac_p1_t1_secret_ref_*`, `ac_p1_t1_secret_never_printed`, `ac_p1_t1_mailbox_cursor_checks`, `ac_p1_t1_mailbox_app_rw_privileges`.
 Partie 2 : types de relève (`domain::mailbox` : dossier, UID, UIDVALIDITY, curseur, lot borné à `INGEST_BATCH_MAX_MESSAGES` = 20 et `INGEST_BATCH_MAX_BYTES` = 32 Mio, `Message` trop gros changé en `TooLarge`) ;
 port `InboundMailSource` (`fetch` sans `\Seen`, lecture réelle bornée même si le serveur ment sur la taille, `mark_seen` après COMMIT, `wait_for_new`) ; `MemorySource` (crate `mail`, jamais construite par `app`).
@@ -308,7 +308,7 @@ Tests d'abord : `prop_reply_token_roundtrip`, `prop_thread_resolution_determinis
 
 **[ ] P1-T6 — Texte nouveau et HTML sûr** · **[x] P1-T6a — Texte nouveau** · **[x] P1-T6b — Nettoyage HTML** · **[x] P1-T6c — Iframe isolée** · **[ ] P1-T6d — Proxy d'images** (reportée après P1-T11 : plus grande surface SSRF, dépendance directe en plus ; plan gardé dans les fichiers du projet)
 Plan validé le 4 déc. (D1 à D7) : HTML nettoyé à la réception puis à l'affichage ; iframe `src` vers `/c/WS-n/m/{id}/html` (CSP propre avec `sandbox`,
-portée de lecture et audit des sensibles, message vérifié dans la conversation) ; images distantes toujours retirées, proxy en P1-T6d (relecture SSRF) ;
+session obligatoire, message vérifié dans la conversation) ; images distantes toujours retirées, proxy en P1-T6d (relecture SSRF) ;
 `cid:` affichés seulement en P1-T7, après analyse. P1-T6a : `domain::quote::new_text`, pur ; corpus synthétique `fixtures/mail/quotes/` (entrée et sortie attendue).
 P1-T6b : `mail::html::sanitize` (ammonia, liste blanche stricte, contrôles bidirectionnels retirés, 512 Kio et 20 000 balises au plus),
 `CleanHtml` ; à la réception, `body_new_text` (si différent du corps) et `body_html_clean` sont écrits. Signature `-- ` coupée seulement
@@ -324,9 +324,9 @@ Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Pla
 
 **[ ] P1-T8e — Habillage « Manuscrit »** (ajoutée le 8 déc. 2026 : design validé par le propriétaire sur maquette, règles dans `docs/DESIGN.md`). Aucun changement de comportement, de CSP ni de données. Découpage en PR d'au plus 400 lignes de production, chacune avec ses tests d'abord et des captures réelles (clair, sombre, français, arabe) : **[x] T8e1** couleurs et police IBM Plex servie par l'application ; **[x] T8e2** zones en panneaux arrondis, en-têtes fins, icônes au trait avec nom accessible ; **[x] T8e3** liste, conversation et ornements géométriques ; **[ ] T8e4** panneau de détails en blocs repliables ; **[ ] T8e5** zones réglables à la souris et au clavier, réglages gardés par agent ; **[ ] T8e6** écrans annexes (connexion, clés d'accès, étiquettes). Tests d'abord : `ac_p1_t8e_fonts_served_with_fixed_hash`, `ac_p1_t8e_fonts_stylesheet_only_local_urls`, `ac_p1_t8e_plex_applied_without_external_request`, `ac_p1_t8e_icon_sprite_served_and_complete`, `ac_p1_t8e_icon_buttons_have_names`, `ac_p1_t8e_targets_at_least_24px`, `ac_p1_t8e_row_states_have_text`, `ac_p1_t8e_day_separators`, `ac_p1_t8e_ornaments_are_decorative`, puis ceux de chaque partie ; AC-INBOX-2 (axe) reste vert à chaque PR.
 
-*Partie 1 livrée le 7 déc. 2026 (socle visuel)* : `waqf.css` (SRI, propriétés logiques, thèmes clair et sombre), `<title>` par page, lien d'évitement, inbox en liste à ligne cliquable en entier avec aperçu, priorité et « réponse attendue », badges séparés, dates et adresses en `dir="ltr"`, cartes sous 600 px, axe WCAG 2.2 AA en clair et en sombre. « Réponse attendue » = conversation ouverte dont le dernier message (reçu, ou réponse publique en file ou envoyée) vient du contact : une réponse annulée ou en échec ne compte pas, car il n'existe pas d'état lu/non lu par agent ; l'aperçu d'une conversation sensible est toujours vide.
+*Partie 1 livrée le 7 déc. 2026 (socle visuel)* : `waqf.css` (SRI, propriétés logiques, thèmes clair et sombre), `<title>` par page, lien d'évitement, inbox en liste à ligne cliquable en entier avec aperçu, priorité et « réponse attendue », badges séparés, dates et adresses en `dir="ltr"`, cartes sous 600 px, axe WCAG 2.2 AA en clair et en sombre. « Réponse attendue » = conversation ouverte dont le dernier message (reçu, ou réponse publique en file ou envoyée) vient du contact : une réponse annulée ou en échec ne compte pas, car il n'existe pas d'état lu/non lu par agent.
 
-*Partie 2 livrée le 7 déc. 2026* : compteurs des vues (une requête, aucun pour Résolues ni Spam, « 999+ » au-delà de 999, sensibles jamais comptées pour un rôle qui ne les lit pas), raccourcis `j/k/r/a/e/?` désactivables (aide en dialogue natif, bouton visible, WCAG 2.1.4), compte à rebours de l'annulation annoncé (valeur masquée aux lecteurs d'écran, expiration dite dans une zone `role="status"`).
+*Partie 2 livrée le 7 déc. 2026* : compteurs des vues (une requête, aucun pour Résolues ni Spam, « 999+ » au-delà de 999), raccourcis `j/k/r/a/e/?` désactivables (aide en dialogue natif, bouton visible, WCAG 2.1.4), compte à rebours de l'annulation annoncé (valeur masquée aux lecteurs d'écran, expiration dite dans une zone `role="status"`).
 
 **Décision** : Les filtres de F-INBOX-2 sont reportés : filtre par tag et par agent avec P1-T11b2 (interface des tags), filtres par langue, produit, thème et canal quand ces champs seront remplis (classement, widget). Aujourd'hui ces colonnes sont vides : un filtre ne servirait à rien. Le raccourci `n` (note) vient avec P1-T10.
 
@@ -336,16 +336,15 @@ Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_do
 
 **[x] P1-T8a — Liste de l'inbox** · **[x] P1-T8b — Page conversation** · **[ ] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**
 P1-T8a (plan validé le 4 déc. : D1 à D6) : `GET /inbox?view=…&after=WS-n`, en lecture seule. Vues de F-INBOX-1 sauf *En retard (SLA)* (P1-T12).
-Un `viewer` ne voit aucune conversation sensible (vue *Sensibles* : 404). Sujet, nom et adresse sont affichés sans contrôle bidirectionnel,
+Toute l'équipe voit toutes les demandes (décision du 9 déc. 2026 : plus de vue *Sensibles*). Sujet, nom et adresse sont affichés sans contrôle bidirectionnel,
 chacun dans un `<bdi>`, et l'adresse est toujours à côté du nom affiché. La pagination par clé `(priorité, updated_at, id)` peut sauter ou répéter
-une conversation modifiée entre deux pages : c'est accepté, le temps réel (P1-T8c) rafraîchira la liste. Pour un `viewer`, un curseur qui désigne une
-conversation sensible donne une page vide (comme un numéro inconnu) : il ne révèle pas qu'elle existe, mais ne pagine pas non plus. AC-INBOX-2 : `@axe-core/playwright` 4.14.1
+une conversation modifiée entre deux pages : c'est accepté, le temps réel (P1-T8c) rafraîchira la liste.
+AC-INBOX-2 : `@axe-core/playwright` 4.14.1
 (accord de Bello du 4 déc.), WCAG 2.1 A et AA, inbox et conversation en FR et en AR ; chaque nouvel écran principal s'ajoute à
 `ac_p1_t8b_axe_main_screens`. Tests : `ac_p1_t8a_*`.
 P1-T8b : `GET /c/WS-n`, en lecture seule et en texte brut (`<pre dir="auto">`, aucun HTML d'email avant P1-T6), 200 derniers messages
 (`limits::CONVERSATION_PAGE_MAX_MESSAGES`, le nombre de messages plus anciens est indiqué). Bandeaux : expéditeur différent du contact (avec
-l'adresse réelle), raisons de suspicion, venu des indésirables. Une conversation sensible : 404 pour un `viewer`, et sa lecture est auditée
-(`conversation.sensitive_viewed`, agent et conversation seulement) avant l'affichage ; un audit impossible empêche l'affichage. Tests : `ac_p1_t8b_*`.
+l'adresse réelle), raisons de suspicion, venu des indésirables. Tests : `ac_p1_t8b_*`.
 Démonstration (D6) : `just demo-seed` remplit la base de dev `waqf` (migrée, sans conversation) de 10 conversations inventées en FR, AR et EN,
 domaines `example.*`. Il exige le réglage de session explicite `waqf.demo_seed=on` (posé par la recette via `PGOPTIONS`),
 car le staging s'appelle aussi `waqf` ; refusé sans lui et sur toute autre base. Tests :
@@ -423,7 +422,7 @@ Tests d'abord : `prop_macro_render_no_placeholders`, `ac_p1_t12_unknown_variable
 Tests d'abord : `prop_pick_assignee_is_deterministic_and_fair`, `ac_p1_t13d_falls_back_when_no_speaker_available`, `ac_p1_t13d_away_agent_never_picked`, `ac_p1_t13c_detects_ar_fr_en_it_on_corpus`.
 
 **[ ] P1-T14 — Filtres de l'inbox** (#60, F-INBOX-2) : priorité, ancienneté, agent, statut, canal, langue (après T13c), tri par priorité puis ancienneté, pastilles de filtres retirables. Lève le report décidé en P1-T8d pour les colonnes déjà remplies. Le filtre par étiquette est livré (T11b2).
-Tests d'abord : `ac_p1_t14_filter_by_priority`, `ac_p1_t14_filters_combine_with_and`, `ac_p1_t14_sensitive_conversations_still_hidden_for_viewer`.
+Tests d'abord : `ac_p1_t14_filter_by_priority`, `ac_p1_t14_filters_combine_with_and`.
 
 **[ ] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
 Tests d'abord : `ac_p1_t15_same_address_lists_other_requests_across_contacts`, `ac_p1_t15_unverified_contact_sees_count_only`.
@@ -441,9 +440,9 @@ Tests d'abord : le test de corpus lui-même (100 %).
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
 
 **[ ] P2-T1 — Simulation déterministe** : crate `sim` (VERIFICATION §4), `MemoryRepo` passant la batterie de contrat de `PgRepo` (+ sous-ensemble nocturne sur PostgreSQL), invariants déjà implémentés à cette date (INV-1 à INV-6, INV-8, INV-9, INV-11 ; INV-7 ajouté en P2-T8b, INV-10 en P5-T1), `regressions.txt`, 200 graines en CI, 1 000 la nuit tant que le dépôt est privé (10 000 ensuite).
-**[ ] P2-T2 — Preuves et mutation** : preuves K5, K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` avec seuils (TESTING §2), chaque semaine.
+**[ ] P2-T2 — Preuves et mutation** : preuves K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` avec seuils (TESTING §2), chaque semaine.
 **[ ] P2-T3 — Fuzzing** : cibles (parseur email, nettoyeur, normalisation arabe, jeton de réponse), corpus versionné, workflow de nuit.
-**[ ] P2-T4 — SLA et tâches planifiées** : échéances (durées écoulées en UTC), auto-résolution à 168 h (jamais pour une demande sensible), auto-clôture à 720 h, réveil des `Snoozed`, vue « en retard ». Tests : AC-CONV-2, AC-CONV-3, preuve K8.
+**[ ] P2-T4 — SLA et tâches planifiées** : échéances (durées écoulées en UTC), auto-résolution à 168 h, auto-clôture à 720 h, réveil des `Snoozed`, vue « en retard ». Tests : AC-CONV-2, preuve K8.
 **[ ] P2-T5 — Recherche agents** : FTS + normalisation arabe + trigrammes, syntaxe `tag:` `lang:` `from:`. Tests : `prop_arabic_normalize_idempotent`, `ac_p2_t5_search_under_500ms_100k` (données synthétiques).
 **[ ] P2-T6 — Rapports** : F-REPORT-1 et export CSV. Tests : chiffres attendus sur un jeu de données construit.
 **[ ] P2-T7 — Sauvegardes et surveillance** : pgBackRest, restic, script d'exercice de restauration automatisé, Uptime Kuma, GlitchTip, alertes. Test : `ac_p2_t7_restore_drill_passes` (CI hebdomadaire sur VM jetable ou conteneur).
@@ -451,11 +450,12 @@ Tests d'abord : le test de corpus lui-même (100 %).
 borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello).
 
 **[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
-**[ ] P2-T9 — Demandes sensibles** : vue, checklist, quatre yeux, audit. Tests : AC-SENSITIVE-1, preuve **K5**.
-`decide` refuse un `CanResolveSensitive` dont la conversation n'est pas celle de la commande (relecture de sécurité de la PR #26, M1).
+**P2-T9 — Demandes sensibles : retirée le 9 déc. 2026** (décision du propriétaire) : ces demandes sont traitées par toute
+l'équipe comme les autres, une étiquette ordinaire suffit (SPEC §9). Le dispositif déjà codé (visibilité réservée, audit des
+lectures, refus de résolution, `CanResolveSensitive`, colonne `sensitive`) est retiré ; seul l'interdit pour le bot et l'IA reste.
 **[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts.
 **[retirée] P2-T11 — Spécification Quint** (décision de Bello du 7 déc. 2026 : la valeur ne justifie pas le coût ; le protocole reste couvert par les preuves K4, les tests sur modèle et la simulation ciblée).
-**[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche, demande sensible ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`, `ac_p2_t12_sensitive_notifies_admins`.
+**[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`.
 **[ ] P2-T13 — Export complet de portabilité** (F-GDPR-3) : base + fichiers, format documenté, réservé à l'admin avec ré-authentification. Tests : `ac_p2_t13_export_roundtrip` (export puis import sur une base vide : mêmes comptes).
 **[ ] P2-T14 — Export de l'audit en Object Lock** (F-ADMIN-2) : envoi quotidien du JSONL signé vers un stockage objet S3 compatible avec rétention verrouillée. Tests : `ac_p2_t14_daily_export_uploaded`, `ac_p2_t14_export_verifies_chain`.
 Exigences (relecture de sécurité de la PR #18) :
@@ -511,7 +511,7 @@ Préalable : **AIPD réalisée** et fournisseur LLM inscrit au registre des trai
 **[ ] P6-T2 — Retriever v1 et assemblage du contexte** (AI §3), cache de prompt. Tests : Hit@5 sur un mini jeu doré (30 cas).
 **[ ] P6-T3 — Traduction (A1) et résumé (A2)** dans la page conversation.
 **[ ] P6-T4 — Suggestions (A3).**
-**[ ] P6-T5 — Brouillons (A4)** : contrat de sortie, `ai::verify` V1-V10, insertion dans l'éditeur, traçabilité. Tests : `prop_verify_rejects_fake_quotes`, `prop_time_guard`, tests des gardes religieuse et sensible.
+**[ ] P6-T5 — Brouillons (A4)** : contrat de sortie, `ai::verify` V1-V10, insertion dans l'éditeur, traçabilité. Tests : `prop_verify_rejects_fake_quotes`, `prop_time_guard`, tests des gardes religieuse et « compte de mosquée » (F-SENSITIVE-3 : lien vers la procédure officielle seulement).
 **[ ] P6-T6 — Harnais d'évaluation** (format du jeu doré, métriques, juge Opus en batch, rapport, job CI réduit).
 
 ## P7 — IA pour les utilisateurs (≈ 8 sessions)

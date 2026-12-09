@@ -152,8 +152,7 @@ pub struct Effects {
 }
 
 /// Effets automatiques de chaque catégorie (table du plan de P1-T4). `MarkSpam` vaut pour une nouvelle conversation :
-/// un email des indésirables qui se rattache à une conversation existante y entre sans la changer (D3, P1-T5), et une
-/// conversation sensible ne passe jamais en spam système.
+/// un email des indésirables qui se rattache à une conversation existante y entre sans la changer (D3, P1-T5).
 pub fn effects(category: Category) -> Effects {
     use AgentNotice::{Notify, Silent};
     use StatusEffect::{Keep, MarkSpam, Reopen};

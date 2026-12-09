@@ -50,22 +50,15 @@ async fn signed_in(pool: &PgPool, email: &str, role: &str) -> R<(AgentId, String
     Ok((agent, format!("__Host-sid={}", token.as_str())))
 }
 
-/// Une conversation (sensible ou non) avec un message reçu ; renvoie (numéro, id du message).
-async fn with_message(
-    pool: &PgPool,
-    sensitive: bool,
-    text: &str,
-    new_text: Option<&str>,
-    html: &str,
-) -> R<(i64, String)> {
+/// Une conversation avec un message reçu ; renvoie (numéro, id du message).
+async fn with_message(pool: &PgPool, text: &str, new_text: Option<&str>, html: &str) -> R<(i64, String)> {
     let row: (i64, String) = sqlx::query_as(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
-              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, sensitive)
-                    SELECT id, 'email', 'Écran', 'open', now(), $1 FROM c RETURNING id, number, contact_id)
+              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                    SELECT id, 'email', 'Écran', 'open', now() FROM c RETURNING id, number, contact_id)
          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, body_html_clean)
-         SELECT v.id, 'inbound', v.contact_id, $2, $3, $4 FROM v RETURNING (SELECT number FROM v), id::text",
+         SELECT v.id, 'inbound', v.contact_id, $1, $2, $3 FROM v RETURNING (SELECT number FROM v), id::text",
     )
-    .bind(sensitive)
     .bind(text)
     .bind(new_text)
     .bind(html)
@@ -88,7 +81,7 @@ async fn ac_p1_t6_html_route_strict_csp(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let trap = "<p onclick=\"x()\">Salam</p><script>alert(1)</script><a href=\"javascript:y()\">l</a><img src=\"https://t.example/p\">";
-    let (n, id) = with_message(&pool, false, "Salam", None, trap).await?;
+    let (n, id) = with_message(&pool, "Salam", None, trap).await?;
     let (status, headers, body) = get_full(&app, &format!("/c/WS-{n}/m/{id}/html"), &cookie).await?;
     assert_eq!(status, StatusCode::OK);
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
@@ -113,29 +106,18 @@ async fn ac_p1_t6_html_route_strict_csp(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Ajout 1 de l'architecte : même portée que la page, et la lecture sensible est auditée par la route elle-même.
+/// Ajout 1 de l'architecte : la route exige une session ; tout agent connecté, `viewer` compris, lit le message
+/// (toute l'équipe voit toutes les demandes, décision du propriétaire du 9 déc. 2026).
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_frame_route_enforces_scope_and_audit(pool: PgPool) -> R<()> {
+async fn ac_p1_t6_frame_route_requires_session(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (agent, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
-    let (n, id) = with_message(&pool, true, "texte", None, "<p>sensible</p>").await?;
+    let (n, id) = with_message(&pool, "texte", None, "<p>contenu</p>").await?;
     let uri = format!("/c/WS-{n}/m/{id}/html");
-    let audits = |pool: PgPool| async move {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM audit.audit_log WHERE action = 'conversation.sensitive_viewed' AND actor_id = $1::uuid",
-        )
-        .bind(agent.to_string())
-        .fetch_one(&pool)
-        .await
-    };
-    assert_eq!(get_full(&app, &uri, &viewer).await?.0, StatusCode::NOT_FOUND);
     let res = app.clone().oneshot(Request::get(&uri).body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER, "sans session");
-    assert_eq!(audits(pool.clone()).await?, 0);
-    let (status, _, body) = get_full(&app, &uri, &cookie).await?;
-    assert_eq!((status, body.contains("<p>sensible</p>")), (StatusCode::OK, true));
-    assert_eq!(audits(pool.clone()).await?, 1);
+    let (status, _, body) = get_full(&app, &uri, &viewer).await?;
+    assert_eq!((status, body.contains("<p>contenu</p>")), (StatusCode::OK, true));
     Ok(())
 }
 
@@ -144,8 +126,8 @@ async fn ac_p1_t6_frame_route_enforces_scope_and_audit(pool: PgPool) -> R<()> {
 async fn ac_p1_t6_html_route_message_must_belong(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    let (n, _) = with_message(&pool, false, "a", None, "<p>a</p>").await?;
-    let (_, other) = with_message(&pool, false, "b", None, "<p>b</p>").await?;
+    let (n, _) = with_message(&pool, "a", None, "<p>a</p>").await?;
+    let (_, other) = with_message(&pool, "b", None, "<p>b</p>").await?;
     for uri in [format!("/c/WS-{n}/m/{other}/html"), format!("/c/WS-{n}/m/1/html"), format!("/c/WS-{n}/m/x'--/html")] {
         assert_eq!(get_full(&app, &uri, &cookie).await?.0, StatusCode::NOT_FOUND, "{uri}");
     }
@@ -158,7 +140,7 @@ async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame(pool: PgPool) -> R<()>
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let full = "Merci.\n\nLe 4 déc. 2026, Support <support@example.org> a écrit :\n> Bonjour";
-    let (n, id) = with_message(&pool, false, full, Some("Merci."), "<p>Merci.</p>").await?;
+    let (n, id) = with_message(&pool, full, Some("Merci."), "<p>Merci.</p>").await?;
     let (status, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<pre dir=\"auto\">Merci.</pre>"), "{body}");

@@ -62,17 +62,16 @@ async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Ag
 }
 
 /// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
-async fn conversation(pool: &PgPool, sensitive: bool) -> R<i64> {
+async fn conversation(pool: &PgPool) -> R<i64> {
     Ok(sqlx::query_scalar(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
                     VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
                     ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
               c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
-         SELECT c.id, b.id, 'email', 'Écran', 'open', now(), $1 FROM c, b RETURNING number",
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now() FROM c, b RETURNING number",
     )
-    .bind(sensitive)
     .fetch_one(pool)
     .await?)
 }
@@ -126,7 +125,7 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let (status, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains("hx-post=\"/c/") && !html.contains("<textarea"), "{html}");
@@ -151,7 +150,7 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
 async fn ac_p1_t9a_reply_form_conflict_keeps_draft(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     sqlx::query("UPDATE conversations SET version = version + 1 WHERE number = $1").bind(n).execute(&pool).await?;
     let (status, redirect, body) = post(&app, n, &agent, form(&version, "Brouillon"), true).await?;
@@ -174,7 +173,7 @@ async fn ac_p1_t9a_reply_form_conflict_keeps_draft(pool: PgPool) -> R<()> {
 async fn ac_p1_t9a_reply_form_size_bounded(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     let longest = form(&version, &"𝕏".repeat(limits::REPLY_MAX_CHARS));
     assert!(longest.len() <= limits::REPLY_FORM_MAX_BYTES);
@@ -195,7 +194,7 @@ async fn ac_p1_t9a_reply_form_size_bounded(pool: PgPool) -> R<()> {
 async fn ac_p1_t9a_reply_body_escaped(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     let malformed = [
         format!("{}&body=b", form(&version, "a")),
@@ -225,7 +224,7 @@ async fn ac_p1_t9a_reply_body_escaped(pool: PgPool) -> R<()> {
 async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
     assert!(form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"), "{form_html}");
@@ -248,7 +247,7 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
 async fn ac_p1_t9b_page_shows_delivery_state(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, &agent, form(&version, "Salam"), true).await?.0, StatusCode::OK);
     for (delivery, shown) in
@@ -321,7 +320,7 @@ async fn resend_state(pool: &PgPool) -> R<(i64, i64, i64)> {
 async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = unknown_reply(&pool, &app, &agent, n).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains(&format!("/c/WS-{n}/resend")) && html.contains("vérifiez le dossier"), "{html}");
@@ -361,7 +360,7 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
 async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = unknown_reply(&pool, &app, &agent, n).await?;
     sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
     assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -375,7 +374,7 @@ async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) ->
 async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = unknown_reply(&pool, &app, &agent, n).await?;
     for (delivery, error) in
         [("queued", "unknown_result"), ("sent", "unknown_result"), ("failed", "smtp_permanent:550")]
@@ -393,14 +392,14 @@ async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// `viewer` : 403 et pas de bouton ; sans jeton CSRF : 403 ; le message d'une autre conversation (ou sensible, hors portée)
+/// `viewer` : 403 et pas de bouton ; sans jeton CSRF : 403 ; le message d'une autre conversation
 /// n'est pas renvoyable ; au plus `REPLY_RESEND_MAX` renvois par message.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t9c_resend_forbidden_and_bounded(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = unknown_reply(&pool, &app, &agent, n).await?;
     assert_eq!(resend(&app, n, &viewer, &message, true).await?.0, StatusCode::FORBIDDEN);
     assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/resend"));
@@ -453,7 +452,7 @@ async fn claim_at(pool: &PgPool, secs_after: i64) -> R<bool> {
 async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = queued_reply(&app, &agent, n, &pool).await?;
     let not_before: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox")
         .fetch_one(&pool)
@@ -485,7 +484,7 @@ async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
 async fn ac_p1_t9c_cancel_after_claim_refused(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = queued_reply(&app, &agent, n, &pool).await?;
     assert!(claim_at(&pool, 11).await?);
     assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
@@ -510,7 +509,7 @@ async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = queued_reply(&app, &agent, n, &pool).await?;
     assert_eq!(cancel(&app, n, &viewer, &message, true).await?, StatusCode::FORBIDDEN);
     assert!(!get(&app, &format!("/c/WS-{n}"), &viewer).await?.1.contains("/cancel"));
@@ -530,7 +529,7 @@ async fn ac_p1_t9c_cancel_only_by_author(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let author = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let colleague = signed_in(&app, &pool, "b@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = queued_reply(&app, &author, n, &pool).await?;
     assert!(!get(&app, &format!("/c/WS-{n}"), &colleague).await?.1.contains("/cancel"), "bouton offert au collègue");
     assert_eq!(cancel(&app, n, &colleague, &message, true).await?, StatusCode::CONFLICT);
@@ -548,7 +547,7 @@ async fn ac_p1_t9c_cancel_only_by_author(pool: PgPool) -> R<()> {
 async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     queued_reply(&app, &agent, n, &pool).await?;
     let url = format!("/c/WS-{n}");
     let remaining = limits::REPLY_CANCEL_WINDOW_SECS * 1_000;
@@ -577,7 +576,7 @@ async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_reply_keeps_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     for (from, expected) in [
         (format!("{ORIGIN}/c/WS-{n}?view=pending"), format!("/c/WS-{n}?view=pending")),
         (format!("{ORIGIN}/c/WS-{n}?view=nimporte.quoi"), format!("/c/WS-{n}")),
@@ -621,7 +620,7 @@ async fn act_from(
 async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = unknown_reply(&pool, &app, &agent, n).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let (status, redirect) = act_from(&app, &agent, (n, "resend", &message), &from).await?;
@@ -634,7 +633,7 @@ async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_cancel_keeps_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let message = queued_reply(&app, &agent, n, &pool).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let (status, redirect) = act_from(&app, &agent, (n, "cancel", &message), &from).await?;

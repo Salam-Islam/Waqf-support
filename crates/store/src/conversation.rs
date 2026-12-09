@@ -3,7 +3,7 @@
 //! la décision a été prise, `apply`, état, événements, outbox, `NOTIFY`, puis l'audit en dernier. Rôle `app_rw`.
 
 use domain::audit::{AuditActor, AuditEntry};
-use domain::conversation::{Actor, ConversationStatus, DomainError, Priority, Sensitivity};
+use domain::conversation::{Actor, ConversationStatus, DomainError, Priority};
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
@@ -158,10 +158,7 @@ fn actor_json(actor: Actor) -> (&'static str, Option<String>) {
 /// Type et contenu d'un événement : identifiants, codes et nombres seulement, jamais de donnée personnelle (INV-11).
 pub fn event_record(event: &Event) -> (&'static str, Value) {
     match event {
-        Event::ConversationOpened { id, sensitivity } => {
-            let sensitive = *sensitivity == Sensitivity::Sensitive;
-            ("ConversationOpened", json!({ "conversation_id": id.to_string(), "sensitive": sensitive }))
-        }
+        Event::ConversationOpened { id } => ("ConversationOpened", json!({ "conversation_id": id.to_string() })),
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
@@ -220,7 +217,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     let Some(row) = sqlx::query(
         "SELECT id::text AS id, status::text AS status, (extract(epoch FROM status_since) * 1000000)::bigint AS since_us,
                 (extract(epoch FROM snoozed_until) * 1000000)::bigint AS until_us, status_by_kind,
-                status_by_agent::text AS by_agent, sensitive, assignee_id::text AS assignee, priority::text AS priority, version
+                status_by_agent::text AS by_agent, assignee_id::text AS assignee, priority::text AS priority, version
          FROM conversations WHERE id = $1::uuid",
     )
     .bind(id)
@@ -250,7 +247,6 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
         _ => return Err(RepoError::Corrupt),
     };
     let id = ConversationId::parse(&row.try_get::<String, _>("id")?).map_err(|_| RepoError::Corrupt)?;
-    let sensitivity = if row.try_get("sensitive")? { Sensitivity::Sensitive } else { Sensitivity::Normal };
     let version = u64::try_from(row.try_get::<i64, _>("version")?).ok().and_then(|v| Version::new(v).ok());
     let version = version.ok_or(RepoError::Corrupt)?;
     let priority = Priority::parse(&row.try_get::<String, _>("priority")?).ok_or(RepoError::Corrupt)?;
@@ -262,7 +258,7 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     .fetch_all(&mut *conn)
     .await?;
     let tags = tags.iter().map(|t| TagId::parse(t).map_err(|_| RepoError::Corrupt)).collect::<Result<Vec<_>, _>>()?;
-    let conversation = Conversation::restore(id, status, sensitivity, agent("assignee")?, priority, &tags, version);
+    let conversation = Conversation::restore(id, status, agent("assignee")?, priority, &tags, version);
     Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?))
 }
 

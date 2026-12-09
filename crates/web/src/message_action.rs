@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_reply, read_scope};
+use domain::authz::can_reply;
 use domain::{ConversationNumber, MessageId, limits};
 use store::conversation::RepoError;
 use store::reply::{cancel_queued, find, resend_unknown};
@@ -66,19 +66,17 @@ async fn run(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let resent = async {
-        let Some(conversation) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
+        let Some(conversation) = find(&state.pool, number).await? else {
             return Err(RepoError::NotFound);
         };
         let now = state.clock.now();
         match action {
-            Action::Resend => {
-                resend_unknown(&state.pool, &cap, read_scope(&principal), &conversation, &message, now).await
-            }
+            Action::Resend => resend_unknown(&state.pool, &cap, &conversation, &message, now).await,
             Action::Cancel => cancel_queued(&state.pool, &cap, &conversation, &message, now).await,
         }
     };
     match resent.await {
-        Ok(()) => match conversation_location(&headers, read_scope(&principal), &number.to_text(prefix)) {
+        Ok(()) => match conversation_location(&headers, &number.to_text(prefix)) {
             Some(to) => no_store([("HX-Redirect", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },

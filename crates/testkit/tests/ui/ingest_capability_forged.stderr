@@ -1,17 +1,17 @@
 error[E0063]: missing field `cap` in initializer of `domain::decide::Command`
- --> tests/ui/ingest_capability_forged.rs:8:5
+ --> tests/ui/ingest_capability_forged.rs:7:5
   |
-8 |     Command::Open { id, sensitivity: Sensitivity::Normal }
+7 |     Command::Open { id }
   |     ^^^^^^^^^^^^^ missing `cap`
 
 error: cannot construct `CanIngest` with struct literal syntax due to private fields
-  --> tests/ui/ingest_capability_forged.rs:12:26
+  --> tests/ui/ingest_capability_forged.rs:11:26
    |
-12 |     Command::Open { cap: CanIngest {}, id, sensitivity: Sensitivity::Normal }
+11 |     Command::Open { cap: CanIngest {}, id }
    |                          ^^^^^^^^^
    |
 help: you might have meant to use the `for_reception_job` associated function
    |
-12 -     Command::Open { cap: CanIngest {}, id, sensitivity: Sensitivity::Normal }
-12 +     Command::Open { cap: CanIngest::for_reception_job(), id, sensitivity: Sensitivity::Normal }
+11 -     Command::Open { cap: CanIngest {}, id }
+11 +     Command::Open { cap: CanIngest::for_reception_job(), id }
    |

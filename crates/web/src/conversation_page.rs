@@ -1,6 +1,5 @@
 //! Page d'une conversation (P1-T8b), en lecture seule. Texte nouveau d'abord (P1-T6a), corps complet sous « Afficher
-//! tout » ; le HTML d'un email s'ouvre à la demande dans une iframe isolée servie par `frame` (P1-T6c). Un `viewer` reçoit 404 pour une conversation sensible, comme pour un numéro inconnu ; la lecture
-//! d'une conversation sensible est auditée avant l'affichage, et un audit impossible empêche l'affichage.
+//! tout » ; le HTML d'un email s'ouvre à la demande dans une iframe isolée servie par `frame` (P1-T6c). Un numéro inconnu donne 404.
 
 use askama::Template;
 use axum::extract::{Path, State};
@@ -9,13 +8,13 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use domain::authz::{can_admin, can_assign, can_reply, read_scope};
+use domain::authz::{can_admin, can_assign, can_reply};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
 use store::tags::{CatalogueTag, TagState};
 
-use crate::inbox::{PaletteAction, Screen, load_screen, view_visible};
+use crate::inbox::{PaletteAction, Screen, load_screen};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -101,7 +100,6 @@ struct ConversationPage<'a> {
     status: &'static str,
     /// Le statut n'est affiché en en-tête que s'il n'est pas « ouverte ».
     open: bool,
-    sensitive: bool,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
     assignee_name: String,
     priority: &'static str,
@@ -143,10 +141,10 @@ fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
     TagChip { id: tag.id.as_uuid().to_string(), label: tag_label(tag, lang), color: tag.color.as_str().to_owned() }
 }
 
-/// Autre demande du contact : le sujet est absent pour une conversation sensible (« Sensible » est affiché à la place).
+/// Autre demande du contact.
 struct Recent {
     number: String,
-    subject: Option<String>,
+    subject: String,
     status: &'static str,
 }
 
@@ -159,16 +157,14 @@ struct Triage {
     priority: String,
     priorities: [(&'static str, &'static str); 4],
     assignee: Option<String>,
-    /// Réassigner est possible : sur une demande sensible, seulement pour un admin (le domaine refuse sinon).
-    reassign: bool,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
 }
 
-/// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). Sur une demande
-/// sensible, le spam est réservé à l'admin ; « pas un spam » ne s'offre qu'à lui (audit G6).
-fn status_actions(status: &str, sensitive: bool, admin: bool) -> Vec<(&'static str, &'static str)> {
+/// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). « Pas un spam »
+/// ne s'offre qu'à l'admin.
+fn status_actions(status: &str, admin: bool) -> Vec<(&'static str, &'static str)> {
     let all = [
         ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
         ("reopen", "action-reopen", ["resolved", "", ""]),
@@ -177,13 +173,8 @@ fn status_actions(status: &str, sensitive: bool, admin: bool) -> Vec<(&'static s
         ("spam", "action-spam", ["open", "pending", "snoozed"]),
         ("not-spam", "action-not-spam", ["spam", "", ""]),
     ];
-    let offered = |value: &str| match value {
-        "spam" => admin || !sensitive,
-        "not-spam" => admin,
-        _ => true,
-    };
     all.into_iter()
-        .filter(|(value, _, from)| from.contains(&status) && offered(value))
+        .filter(|(value, _, from)| from.contains(&status) && (admin || *value != "not-spam"))
         .map(|(value, key, _)| (value, key))
         .collect()
 }
@@ -198,13 +189,12 @@ pub(crate) fn priority_key(priority: &str) -> Option<&'static str> {
     })
 }
 
-/// Vue de la liste affichée à côté de la conversation : `?view=`, sinon « Toutes ouvertes » (valeur absente, inconnue ou
-/// réservée à un rôle qui ne la lit pas).
-fn list_view(uri: &Uri, scope: domain::authz::ReadScope) -> InboxView {
+/// Vue de la liste affichée à côté de la conversation : `?view=`, sinon « Toutes ouvertes » (valeur absente ou inconnue).
+fn list_view(uri: &Uri) -> InboxView {
     let asked = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .find(|(key, _)| key == "view")
         .and_then(|(_, value)| InboxView::parse(&value));
-    asked.filter(|view| view_visible(scope, view)).unwrap_or(InboxView::Open)
+    asked.unwrap_or(InboxView::Open)
 }
 
 pub(crate) async fn page(
@@ -225,19 +215,14 @@ pub(crate) async fn page(
     };
     let found = async {
         let mut conn = state.pool.acquire().await?;
-        let page = inbox::conversation(&mut conn, number, read_scope(&principal), principal.agent()).await?;
-        if let Some(page) = page.as_ref().filter(|p| p.head.sensitive) {
-            crate::audit_sensitive_view_once(&state, &mut conn, principal.agent(), &page.head.id).await?;
-        }
+        let page = inbox::conversation(&mut conn, number).await?;
         let agents =
             if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let recent = match page.as_ref() {
-            Some(page) => {
-                inbox::recent_requests(&mut conn, &page.head.id, read_scope(&principal), principal.agent()).await?
-            }
+            Some(page) => inbox::recent_requests(&mut conn, &page.head.id).await?,
             None => Vec::new(),
         };
-        // Catalogue et étiquettes posées : lus seulement pour une demande trouvée dans le périmètre de lecture.
+        // Catalogue et étiquettes posées : lus seulement pour une demande trouvée.
         let (catalogue, posed) = match page.as_ref() {
             Some(page) => {
                 let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
@@ -268,13 +253,13 @@ pub(crate) async fn page(
         tracing::error!("conversation : statut incohérent en base");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let (sensitive, email_verified) = (head.sensitive, head.contact_email_verified);
+    let email_verified = head.contact_email_verified;
     let triage = can_assign(&principal).ok().and_then(|_| {
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
         // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
         let admin = can_admin(&principal).is_ok();
-        let actions = status_actions(&head.status, head.sensitive, admin);
+        let actions = status_actions(&head.status, admin);
         let class_of = |value: &str| match value {
             "snooze" | "unsnooze" => Some((0, "icon-button")),
             "resolve" | "reopen" => Some((1, "button-dark")),
@@ -292,7 +277,6 @@ pub(crate) async fn page(
             priority: head.priority.clone(),
             priorities,
             assignee: head.assignee_id.clone(),
-            reassign: admin || !head.sensitive,
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });
@@ -360,12 +344,10 @@ pub(crate) async fn page(
             message
         })
         .collect();
-    let mut screen =
-        match load_screen(&state, &principal, list_view(&uri, read_scope(&principal)), None, None, Some(&number)).await
-        {
-            Ok(screen) => screen,
-            Err(code) => return code.into_response(),
-        };
+    let mut screen = match load_screen(&state, &principal, list_view(&uri), None, None, Some(&number)).await {
+        Ok(screen) => screen,
+        Err(code) => return code.into_response(),
+    };
     screen.actions = actions;
     let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
@@ -391,7 +373,6 @@ pub(crate) async fn page(
             contact,
             email,
             status,
-            sensitive,
             messages,
             older,
             reply_version,
@@ -405,6 +386,6 @@ pub(crate) async fn page(
 
 fn recent_request(row: RecentRequest, prefix: &domain::ConversationPrefix) -> Option<Recent> {
     let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?.to_text(prefix);
-    let subject = row.subject.filter(|_| !row.sensitive).map(|s| neutralize_bidi(&s));
+    let subject = neutralize_bidi(&row.subject);
     Some(Recent { number, subject, status: crate::inbox::status_key(&row.status)? })
 }

@@ -2,9 +2,7 @@
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
 use crate::authz::{CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
-use crate::conversation::{
-    Actor, ConversationStatus, DomainError, Outcome, Priority, Sensitivity, Trigger, transition,
-};
+use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::timestamp::Timestamp;
@@ -14,7 +12,6 @@ use crate::version::Version;
 pub struct Conversation {
     pub(crate) id: ConversationId,
     pub(crate) status: ConversationStatus,
-    pub(crate) sensitivity: Sensitivity,
     pub(crate) assignee: Option<AgentId>,
     pub(crate) priority: Priority,
     /// Emplacements fixes, sans doublon : borné par construction et sans allocation (vérifiable par Kani).
@@ -28,7 +25,6 @@ impl Conversation {
     pub fn restore(
         id: ConversationId,
         status: ConversationStatus,
-        sensitivity: Sensitivity,
         assignee: Option<AgentId>,
         priority: Priority,
         tags: &[TagId],
@@ -41,7 +37,7 @@ impl Conversation {
         for (slot, tag) in slots.iter_mut().zip(tags) {
             *slot = Some(*tag);
         }
-        Ok(Self { id, status, sensitivity, assignee, priority, tags: slots, version })
+        Ok(Self { id, status, assignee, priority, tags: slots, version })
     }
     pub fn assignee(&self) -> Option<AgentId> {
         self.assignee
@@ -54,9 +50,6 @@ impl Conversation {
     }
     pub fn status(&self) -> ConversationStatus {
         self.status
-    }
-    pub fn sensitivity(&self) -> Sensitivity {
-        self.sensitivity
     }
     pub fn version(&self) -> Version {
         self.version
@@ -71,7 +64,7 @@ pub enum State {
 }
 
 /// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0). L'ouverture et `MarkSpamBySystem` (email
-/// relevé dans les indésirables, F-MAIL-IN-1, refusé sur une demande sensible) viennent du job de réception (`CanIngest`).
+/// relevé dans les indésirables, F-MAIL-IN-1) viennent du job de réception (`CanIngest`).
 /// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
 /// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
 #[derive(Debug, PartialEq, Eq)]
@@ -79,7 +72,6 @@ pub enum Command {
     Open {
         cap: CanIngest,
         id: ConversationId,
-        sensitivity: Sensitivity,
     },
     AddNote {
         cap: CanNote,
@@ -118,18 +110,9 @@ pub enum Command {
     MarkSpam {
         cap: CanAssign,
     },
-    /// Spam décidé par un admin : seule voie vers le spam d'une demande sensible (audit G6).
-    MarkSpamByAdmin {
-        cap: CanAdmin,
-    },
     /// « Ce n'est pas un spam » : Spam vers Ouverte, par un admin seulement.
     NotSpam {
         cap: CanAdmin,
-    },
-    /// Assignation par un admin : seule voie de réassignation d'une demande sensible (audit G6).
-    AssignByAdmin {
-        cap: CanAdmin,
-        agent: AgentId,
     },
     MarkSpamBySystem {
         cap: CanIngest,
@@ -155,7 +138,7 @@ pub enum Command {
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    ConversationOpened { id: ConversationId, sensitivity: Sensitivity },
+    ConversationOpened { id: ConversationId },
     InternalNoteAdded { author: AgentId },
     Assigned { agent: AgentId },
     Tagged { tag: TagId },
@@ -199,9 +182,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::MarkSpamBySystem { .. }
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. } => Actor::System,
-        Command::MarkSpamByAdmin { cap } | Command::NotSpam { cap } | Command::AssignByAdmin { cap, .. } => {
-            Actor::Agent(cap.agent())
-        }
+        Command::NotSpam { cap } => Actor::Agent(cap.agent()),
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
@@ -220,8 +201,8 @@ fn command_actor(command: &Command) -> Actor {
 pub fn decide(state: &State, command: Command, now: Timestamp) -> Result<Decided, DomainError> {
     let actor = command_actor(&command);
     match (state, &command) {
-        (State::NotOpened, Command::Open { id, sensitivity, .. }) => {
-            let events = vec![Event::ConversationOpened { id: *id, sensitivity: *sensitivity }];
+        (State::NotOpened, Command::Open { id, .. }) => {
+            let events = vec![Event::ConversationOpened { id: *id }];
             Ok(Decided { conversation: *id, version: None, actor, events })
         }
         (State::NotOpened, _) => Err(DomainError::NotOpened),
@@ -241,17 +222,8 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return reply_event(conversation, &cap, expected, message);
         }
         Command::RecordPublicReplySent { message, .. } => return sent_events(conversation, message, now),
-        Command::Assign { .. } | Command::MarkSpam { .. } if conversation.sensitivity == Sensitivity::Sensitive => {
-            return Err(DomainError::SensitiveRequiresAdmin);
-        }
-        Command::Assign { agent, .. } | Command::AssignByAdmin { agent, .. }
-            if conversation.assignee == Some(agent) =>
-        {
-            return Err(DomainError::NoChange);
-        }
-        Command::Assign { agent, .. } | Command::AssignByAdmin { agent, .. } => {
-            return Ok(vec![Event::Assigned { agent }]);
-        }
+        Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
+        Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
@@ -264,15 +236,11 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Reopen { .. } => Trigger::Reopen,
         Command::Unsnooze { .. } => Trigger::Unsnooze,
         Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
-        Command::MarkSpamByAdmin { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
         Command::NotSpam { .. } => Trigger::NotSpam,
-        Command::MarkSpamBySystem { .. } if conversation.sensitivity == Sensitivity::Sensitive => {
-            return Err(DomainError::SensitiveNeverSpamBySystem);
-        }
         Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },
         Command::ReceiveMessage { .. } => Trigger::MessageReceived,
     };
-    match transition(&conversation.status, &trigger, conversation.sensitivity, now)? {
+    match transition(&conversation.status, &trigger, now)? {
         Outcome::Status(to) if to == conversation.status => Err(DomainError::NoChange),
         Outcome::Status(to) => Ok(vec![Event::StatusChanged { to }]),
         // Un message pour une conversation `Closed` en ouvre une nouvelle liée (`threading`) : jamais rattaché ici.
@@ -300,7 +268,7 @@ fn reply_event(
 /// s'écrit quand même, jamais une erreur qui laisserait un message envoyé sans trace).
 fn sent_events(conversation: &Conversation, message: MessageId, now: Timestamp) -> Result<Vec<Event>, DomainError> {
     let mut events = vec![Event::PublicReplySent { message }];
-    match transition(&conversation.status, &Trigger::PublicReplySent, conversation.sensitivity, now) {
+    match transition(&conversation.status, &Trigger::PublicReplySent, now) {
         Ok(Outcome::Status(to)) if to != conversation.status => events.push(Event::StatusChanged { to }),
         Ok(_) | Err(DomainError::InvalidTransition) => {}
         Err(error) => return Err(error),
@@ -325,11 +293,10 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
     }
     let mut conversation = match (state, events) {
         (_, []) => return Ok(state.clone()),
-        (State::NotOpened, [Event::ConversationOpened { id, sensitivity }]) => {
+        (State::NotOpened, [Event::ConversationOpened { id }]) => {
             return Ok(State::Opened(Box::new(Conversation {
                 id: *id,
                 status: ConversationStatus::Open,
-                sensitivity: *sensitivity,
                 assignee: None,
                 priority: Priority::Normal,
                 tags: [None; limits::MAX_TAGS_PER_CONVERSATION],

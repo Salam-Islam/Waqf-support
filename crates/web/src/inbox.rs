@@ -1,5 +1,5 @@
-//! Liste de l'inbox (P1-T8a, SPEC F-INBOX-1), en lecture seule pour tout rôle connecté. Un `viewer` ne voit aucune
-//! conversation sensible : la vue *Sensibles* lui répond 404. Textes reçus sans contrôle bidirectionnel, chacun dans
+//! Liste de l'inbox (P1-T8a, SPEC F-INBOX-1), en lecture seule pour tout rôle connecté. Toute l'équipe voit toutes
+//! les demandes (SPEC §9). Textes reçus sans contrôle bidirectionnel, chacun dans
 //! un `<bdi>`, échappés par askama ; l'adresse du contact est toujours à côté de son nom affiché.
 
 use askama::Template;
@@ -7,7 +7,6 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{ReadScope, read_scope};
 use domain::inbox::{InboxView, RelativeTime, neutralize_bidi, relative_time};
 use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
@@ -34,7 +33,6 @@ pub(crate) struct Row {
     pub(crate) datetime: Option<String>,
     /// Marques d'exception seulement : (variante de style, clé de traduction).
     pub(crate) marks: Vec<(&'static str, &'static str)>,
-    pub(crate) sensitive: bool,
     pub(crate) preview: Option<String>,
     pub(crate) awaiting_reply: bool,
     /// Conversation ouverte à côté de la liste (page d'une conversation).
@@ -99,7 +97,6 @@ impl Row {
             datetime: iso_minute(&row.updated),
             updated: row.updated,
             marks: marks.into_iter().flatten().collect(),
-            sensitive: row.sensitive,
             preview: row.preview.as_deref().and_then(preview_text),
             awaiting_reply: row.awaiting_reply,
             current: false,
@@ -170,11 +167,6 @@ struct InboxPage<'a> {
     shortcuts: Vec<(&'static str, &'static str)>,
 }
 
-/// Vues que `scope` peut lire : *Sensibles* est réservée à l'admin et aux agents (chacun n'y voit que les siennes), jamais au `viewer`.
-pub(crate) fn view_visible(scope: ReadScope, view: &InboxView) -> bool {
-    scope != ReadScope::NonSensitive || *view != InboxView::Sensitive
-}
-
 /// Charge la zone des vues et la liste de `view`, avec les mêmes règles de lecture pour l'inbox et pour la page d'une
 /// conversation. `current` : numéro de la conversation ouverte à côté de la liste. L'erreur est déjà journalisée.
 pub(crate) async fn load_screen(
@@ -186,11 +178,6 @@ pub(crate) async fn load_screen(
     current: Option<&str>,
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
-    let scope = read_scope(principal);
-    // Défense en profondeur : les appelants filtrent déjà la vue, cette fonction ne s'en remet pas à eux.
-    if !view_visible(scope, &view) {
-        return Err(StatusCode::NOT_FOUND);
-    }
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
         let tag_id = match tag {
@@ -200,8 +187,8 @@ pub(crate) async fn load_screen(
             },
             None => None,
         };
-        let page = inbox::list(&mut conn, view, scope, principal.agent(), after, tag_id).await?;
-        let counts = inbox::counts(&mut conn, scope, principal.agent()).await?;
+        let page = inbox::list(&mut conn, view, principal.agent(), after, tag_id).await?;
+        let counts = inbox::counts(&mut conn, principal.agent()).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
         // Le choix du filtre n'est offert que sur la liste de l'inbox, pas à côté d'une conversation.
         let catalogue = if current.is_none() {
@@ -233,15 +220,11 @@ pub(crate) async fn load_screen(
         InboxView::Mine => Some(counts.mine),
         InboxView::Pending => Some(counts.pending),
         InboxView::Open => Some(counts.open),
-        InboxView::Sensitive => Some(counts.sensitive),
         InboxView::Resolved | InboxView::Spam => None,
     };
-    let group = |views: [InboxView; 3]| {
-        views.iter().filter(|v| view_visible(scope, v)).map(|v| nav_view(*v, count(v))).collect::<Vec<_>>()
-    };
-    let primary = group([InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
-    let secondary = [InboxView::Pending, InboxView::Sensitive, InboxView::Resolved, InboxView::Spam];
-    let secondary = secondary.iter().filter(|v| view_visible(scope, v)).map(|v| nav_view(*v, count(v))).collect();
+    let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
+    let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
+    let secondary = group(&[InboxView::Pending, InboxView::Resolved, InboxView::Spam]);
     let agent = neutralize_bidi(&agent.unwrap_or_default());
     let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     Ok(Screen {
@@ -269,17 +252,16 @@ fn nav_view(view: InboxView, count: Option<i64>) -> NavView {
 }
 
 /// Adresse où renvoyer après une action sur la conversation `number` (déjà au format `WS-12`) : la même page, avec la
-/// vue de la liste que l'agent regardait (`HX-Current-URL`, envoyé par htmx) si elle est connue et visible pour lui.
+/// vue de la liste que l'agent regardait (`HX-Current-URL`, envoyé par htmx) si elle est connue.
 /// La valeur reçue n'est jamais recopiée : seule la forme canonique de l'énumération (`as_str`) entre dans l'adresse.
-pub(crate) fn conversation_location(headers: &HeaderMap, scope: ReadScope, number: &str) -> Option<HeaderValue> {
+pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option<HeaderValue> {
     let current =
         headers.get("HX-Current-URL").and_then(|value| value.to_str().ok()).and_then(|text| url::Url::parse(text).ok());
     let view = current
         .iter()
         .flat_map(|url| url.query_pairs())
         .find(|(key, _)| key == "view")
-        .and_then(|(_, value)| InboxView::parse(&value))
-        .filter(|view| view_visible(scope, view));
+        .and_then(|(_, value)| InboxView::parse(&value));
     match view {
         Some(view) => HeaderValue::from_str(&format!("/c/{number}?view={}", view.as_str())).ok(),
         None => HeaderValue::from_str(&format!("/c/{number}")).ok(),
@@ -306,10 +288,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let scope = read_scope(&principal);
-    let (Some(view), Some(after), Some(tag)) =
-        (view.filter(|v| view_visible(scope, v)), after.map_or(Some(None), |a| a.map(Some)), tag)
-    else {
+    let (Some(view), Some(after), Some(tag)) = (view, after.map_or(Some(None), |a| a.map(Some)), tag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let screen = match load_screen(&state, &principal, view, after, tag.as_ref(), None).await {
@@ -349,15 +328,15 @@ mod tests {
         headers
     }
 
-    fn location(url: &str, scope: ReadScope) -> Option<String> {
-        conversation_location(&from(url), scope, "WS-7").and_then(|v| v.to_str().ok().map(str::to_owned))
+    fn location(url: &str) -> Option<String> {
+        conversation_location(&from(url), "WS-7").and_then(|v| v.to_str().ok().map(str::to_owned))
     }
 
-    /// Une vue réservée (Sensibles) n'est pas gardée pour un rôle qui ne lit pas les sensibles.
+    /// Une vue connue est gardée ; une vue inconnue (dont l'ancienne vue « sensibles », retirée) ne l'est pas.
     #[test]
-    fn ac_p1_t8d_action_view_hidden_from_scope_is_dropped() {
-        let url = "https://support.example.org/c/WS-7?view=sensitive";
-        assert_eq!(location(url, ReadScope::All).as_deref(), Some("/c/WS-7?view=sensitive"));
-        assert_eq!(location(url, ReadScope::NonSensitive).as_deref(), Some("/c/WS-7"));
+    fn ac_p1_t8d_action_unknown_view_is_dropped() {
+        let base = "https://support.example.org/c/WS-7";
+        assert_eq!(location(&format!("{base}?view=pending")).as_deref(), Some("/c/WS-7?view=pending"));
+        assert_eq!(location(&format!("{base}?view=sensitive")).as_deref(), Some("/c/WS-7"));
     }
 }

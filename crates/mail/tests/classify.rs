@@ -6,7 +6,7 @@ use std::path::Path;
 use domain::Timestamp;
 use domain::auth::AuthservId;
 use domain::classify::{AgentNotice, AutoAck, AutoReplySignal, Category, Effects, StatusEffect, classify, effects};
-use domain::conversation::{ConversationStatus, Outcome, Sensitivity, Trigger, transition};
+use domain::conversation::{ConversationStatus, Outcome, Trigger, transition};
 use domain::limits;
 use domain::mailbox::MailFolder;
 use domain::parsed::{ParseOutcome, ParsedEmail};
@@ -50,7 +50,7 @@ fn on_pending(category: Category) -> Result<ConversationStatus, Error> {
     if effects(category).status != StatusEffect::Reopen {
         return Ok(pending);
     }
-    match transition(&pending, &Trigger::MessageReceived, Sensitivity::Normal, Timestamp::from_unix_micros(2)?)? {
+    match transition(&pending, &Trigger::MessageReceived, Timestamp::from_unix_micros(2)?)? {
         Outcome::Status(status) => Ok(status),
         Outcome::NewLinkedConversation => Err("conversation liée inattendue".into()),
     }

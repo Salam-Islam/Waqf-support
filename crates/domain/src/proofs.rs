@@ -6,7 +6,7 @@ use crate::authz::{
     AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
     can_note, can_reply,
 };
-use crate::conversation::{Actor, ConversationStatus, Priority, Sensitivity, Trigger, transition};
+use crate::conversation::{Actor, ConversationStatus, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -67,10 +67,6 @@ fn any_replier() -> CanReply {
     assumed(can_reply(&any_principal()))
 }
 
-fn any_sensitivity() -> Sensitivity {
-    if kani::any() { Sensitivity::Sensitive } else { Sensitivity::Normal }
-}
-
 fn any_status() -> ConversationStatus {
     match kani::any::<u8>() % 6 {
         0 => ConversationStatus::Open,
@@ -102,8 +98,8 @@ fn any_trigger() -> Trigger {
 /// (un statut permis, ou un refus).
 #[kani::proof]
 fn kani_transition_total_and_sound() {
-    let (from, trigger, sensitivity, now) = (any_status(), any_trigger(), any_sensitivity(), any_time());
-    assert!(transition(&from, &trigger, sensitivity, now) == expected(&from, &trigger, sensitivity, now));
+    let (from, trigger, now) = (any_status(), any_trigger(), any_time());
+    assert!(transition(&from, &trigger, now) == expected(&from, &trigger, now));
 }
 
 /// Une conversation ouverte quelconque. `tags` vaut `[None; …]` sauf pour le harnais des tags.
@@ -111,7 +107,6 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
     Conversation {
         id: assumed(ConversationId::from_uuid(any_uuid())),
         status: any_status(),
-        sensitivity: any_sensitivity(),
         assignee: if kani::any() { Some(any_agent()) } else { None },
         priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)],
         tags,
@@ -134,15 +129,14 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
 
-/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent, admin ou système),
+/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent ou système),
 /// « pas un spam » (admin), message reçu.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 9 {
+    let command = match kani::any::<u8>() % 8 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
-        7 => Command::MarkSpamByAdmin { cap: any_admin() },
-        8 => Command::NotSpam { cap: any_admin() },
+        7 => Command::NotSpam { cap: any_admin() },
         5 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },
@@ -157,13 +151,8 @@ fn kani_version_monotonic_status() {
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
-    let command = match kani::any::<u8>() % 5 {
-        4 => Command::AssignByAdmin { cap: any_admin(), agent: any_agent() },
-        0 => Command::Open {
-            cap: CanIngest::for_reception_job(),
-            id: assumed(ConversationId::from_uuid(any_uuid())),
-            sensitivity: any_sensitivity(),
-        },
+    let command = match kani::any::<u8>() % 4 {
+        0 => Command::Open { cap: CanIngest::for_reception_job(), id: assumed(ConversationId::from_uuid(any_uuid())) },
         1 => Command::AddNote { cap: any_noter() },
         2 => Command::Assign { cap: any_handler(), agent: any_agent() },
         _ => Command::SetPriority { cap: any_handler(), priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)] },
@@ -204,10 +193,8 @@ fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 14 {
-        11 => Command::MarkSpamByAdmin { cap: any_admin() },
-        12 => Command::NotSpam { cap: any_admin() },
-        13 => Command::AssignByAdmin { cap: any_admin(), agent: any_agent() },
+    let other = match kani::any::<u8>() % 12 {
+        11 => Command::NotSpam { cap: any_admin() },
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },

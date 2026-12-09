@@ -1,7 +1,7 @@
 //! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité et étiquettes (P1-T11b2). Un formulaire de deux champs,
 //! `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
-//! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide` : les règles des
-//! demandes sensibles (pas de résolution sans les quatre yeux) restent celles du domaine.
+//! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide`. « Pas un spam » est
+//! réservé à l'admin (403 sinon) et inscrit au journal d'audit.
 
 use std::time::Duration;
 
@@ -10,9 +10,9 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
-use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign, may_read, read_scope};
-use domain::conversation::{DomainError, Priority, Sensitivity};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign};
+use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
@@ -47,15 +47,14 @@ fn fields(form: &[u8]) -> Option<(Version, String)> {
     Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?))
 }
 
-/// Action de statut : un mot fermé, jamais une valeur libre. Un admin classe en spam par la commande d'admin, seule
-/// voie vers le spam d'une demande sensible ; « pas un spam » n'existe que pour lui (le 403 est rendu avant).
+/// Action de statut : un mot fermé, jamais une valeur libre. « Pas un spam » n'existe que pour l'admin (le 403 est
+/// rendu avant).
 fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Timestamp) -> Option<Command> {
     Some(match (action, admin) {
         ("resolve", _) => Command::Resolve { cap },
         ("reopen", _) => Command::Reopen { cap },
         ("unsnooze", _) => Command::Unsnooze { cap },
-        ("spam", Some(cap)) => Command::MarkSpamByAdmin { cap },
-        ("spam", None) => Command::MarkSpam { cap },
+        ("spam", _) => Command::MarkSpam { cap },
         ("not-spam", Some(cap)) => Command::NotSpam { cap },
         ("snooze", _) => {
             Command::Snooze { cap, until: now.checked_add(Duration::from_secs(limits::SNOOZE_PRESET_SECS)).ok()? }
@@ -98,35 +97,14 @@ pub(crate) async fn untag(state: State<AppState>, headers: HeaderMap, number: Pa
     run(Kind::Untag, state, headers, number, form).await
 }
 
-/// Code d'audit d'une action d'admin : « pas un spam » toujours, spam et réassignation seulement sur une demande sensible.
-fn audit_code(command: &Command, sensitivity: Sensitivity) -> Option<&'static str> {
-    let sensitive = sensitivity == Sensitivity::Sensitive;
-    match command {
-        Command::NotSpam { .. } => Some("conversation.not_spam"),
-        Command::MarkSpamByAdmin { .. } if sensitive => Some("conversation.spam_sensitive"),
-        Command::AssignByAdmin { .. } if sensitive => Some("conversation.assign_sensitive"),
-        _ => None,
-    }
-}
-
-/// Ligne d'audit : l'admin, la conversation et, pour une réassignation, l'identifiant du nouvel assigné. Aucune donnée personnelle.
-fn audit_entry(
-    admin: AgentId,
-    conversation: domain::ConversationId,
-    code: &'static str,
-    assignee: Option<AgentId>,
-) -> Result<AuditEntry, RepoError> {
-    let mut details = AuditDetails::default();
-    if let Some(agent) = assignee {
-        let key = AuditCode::from_static("assignee").map_err(|_| RepoError::Corrupt)?;
-        details.insert(key, AuditValue::Id(agent.as_uuid())).map_err(|_| RepoError::Corrupt)?;
-    }
+/// Ligne d'audit de « pas un spam » : l'admin et la conversation. Aucune donnée personnelle.
+fn not_spam_audit(admin: AgentId, conversation: domain::ConversationId) -> Result<AuditEntry, RepoError> {
     Ok(AuditEntry {
         actor: AuditActor::Agent(admin),
-        action: AuditCode::from_static(code).map_err(|_| RepoError::Corrupt)?,
+        action: AuditCode::from_static("conversation.not_spam").map_err(|_| RepoError::Corrupt)?,
         target: Some(AuditTarget::new("conversation", conversation.as_uuid()).map_err(|_| RepoError::Corrupt)?),
         ip_hash: None,
-        details,
+        details: AuditDetails::default(),
     })
 }
 
@@ -161,10 +139,7 @@ async fn run(
     }
     let now = state.clock.now();
     let command = match kind {
-        Kind::Assign => AgentId::parse(&value).ok().map(|agent| match admin {
-            Some(cap) => Command::AssignByAdmin { cap, agent },
-            None => Command::Assign { cap, agent },
-        }),
+        Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
         Kind::Status => status_command(cap, admin, &value, now),
         Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),
         Kind::Tag => TagId::parse(&value).ok().map(|tag| Command::Tag { cap, tag }),
@@ -172,50 +147,28 @@ async fn run(
     };
     let Some(command) = command else { return StatusCode::BAD_REQUEST.into_response() };
     let done = async {
-        let Some(id) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
+        let Some(id) = find(&state.pool, number).await? else {
             return Ok(Outcome::NotFound);
         };
         let repo = PgRepo::new(state.pool.clone());
         let Some(conversation) = repo.load(id).await? else { return Ok(Outcome::NotFound) };
-        // Portée revérifiée sur la conversation chargée : le contrôle de version de `commit` (sous `FOR UPDATE`)
-        // garantit que l'état décidé est l'état vérifié.
-        let (scope, agent) = (read_scope(&principal), principal.agent());
-        if !may_read(scope, agent, conversation.sensitivity(), conversation.assignee()) {
-            return Ok(Outcome::NotFound);
-        }
         if conversation.version() != expected {
             return Ok(Outcome::Refused("triage-stale"));
         }
-        let audit_code = audit_code(&command, conversation.sensitivity());
-        let assignee = match &command {
-            Command::AssignByAdmin { agent, .. } => Some(*agent),
-            _ => None,
-        };
+        let audit = matches!(command, Command::NotSpam { .. });
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
-            Err(DomainError::SensitiveRequiresFourEyes) => return Ok(Outcome::Refused("triage-sensitive")),
-            Err(DomainError::SensitiveRequiresAdmin) => {
-                // Tentative refusée sur une demande sensible : inscrite (qui, quelle demande), sans rien changer d'autre.
-                // Au plus une ligne par agent, demande et fenêtre, comme une lecture (le journal ne se gonfle pas).
-                let key = crate::sensitive_audit_key("denied", agent, &id.to_string());
-                if !state.sensitive_views.already_counted(&key, now) {
-                    let entry = audit_entry(agent, id, "conversation.sensitive_denied", None)?;
-                    store::audit::append(&mut *state.pool.acquire().await?, &entry).await?;
-                    state.sensitive_views.hit(key, now);
-                }
-                return Ok(Outcome::Refused("triage-sensitive-admin"));
-            }
             Err(DomainError::InvalidTransition) => return Ok(Outcome::Refused("triage-invalid")),
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
-        let entry = audit_code.map(|code| audit_entry(agent, id, code, assignee)).transpose()?;
+        let entry = audit.then(|| not_spam_audit(principal.agent(), id)).transpose()?;
         repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
         Ok::<_, RepoError>(Outcome::Done)
     };
     match done.await {
-        Ok(Outcome::Done) => match conversation_location(&headers, read_scope(&principal), &number.to_text(prefix)) {
+        Ok(Outcome::Done) => match conversation_location(&headers, &number.to_text(prefix)) {
             Some(to) => no_store([("HX-Redirect", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },

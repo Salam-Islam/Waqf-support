@@ -72,7 +72,7 @@ et que chaque test cité pour une tâche terminée existe dans le code.
 3. Collision : deux navigateurs, deux agents, réponses simultanées → 1 envoi, 1 avertissement, brouillon conservé.
 4. Note interne avec mention → notification → jamais visible dans l'email ni sur la page de suivi.
 5. Widget en arabe (RTL) : recherche → bot → formulaire → lien de suivi → réponse de l'agent visible → réponse du client.
-6. Demande sensible : impossible à résoudre sans checklist ni 2ᵉ agent.
+6. Demande de changement d'administrateur : le bot ne donne que le lien vers la procédure officielle (F-SENSITIVE-3).
 7. Effacement RGPD : plus aucune trace recherchable.
 8. Bulletin publié → visible dans le widget en moins de 60 s.
 

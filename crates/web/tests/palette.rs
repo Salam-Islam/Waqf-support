@@ -58,17 +58,16 @@ async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, String)> {
 }
 
 /// Une conversation du contact `contact` (créé au besoin par `new_contact`), `age_secs` avant `NOW` ; renvoie son numéro.
-async fn conv(pool: &PgPool, contact: &str, subject: &str, status: &str, sensitive: bool, age_secs: i64) -> R<i64> {
+async fn conv(pool: &PgPool, contact: &str, subject: &str, status: &str, age_secs: i64) -> R<i64> {
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, sensitive, updated_at)
-         SELECT $1::uuid, 'email', $2, $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END, $4,
-                to_timestamp($5::float8)
+        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, updated_at)
+         SELECT $1::uuid, 'email', $2, $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END,
+                to_timestamp($4::float8)
          RETURNING number",
     )
     .bind(contact)
     .bind(subject)
     .bind(status)
-    .bind(sensitive)
     .bind((NOW / 1_000_000 - age_secs) as f64)
     .fetch_one(pool)
     .await?;
@@ -121,7 +120,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
-    let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 60).await?;
     let (status, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
     assert_eq!(status, StatusCode::OK);
     let p = palette(&html).ok_or("pas de palette")?;
@@ -154,7 +153,6 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Non assignées",
             "Toutes ouvertes",
             "En attente du contact",
-            "Sensibles",
             "Résolues",
             "Spam",
         ],
@@ -188,7 +186,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
         assert!(!p.contains(fake), "{fake} n'existe pas encore : {p}");
     }
     // Une conversation résolue : « Rouvrir » à la place de « Résoudre » et de « Reporter » ; assignée : plus de « Me l'assigner ».
-    let done = conv(&pool, &c, "Fini", "resolved", false, 60).await?;
+    let done = conv(&pool, &c, "Fini", "resolved", 60).await?;
     sqlx::query("UPDATE conversations SET assignee_id = (SELECT id FROM agents LIMIT 1) WHERE number = $1")
         .bind(done)
         .execute(&pool)
@@ -203,13 +201,13 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Un `viewer` : aucune action de tri ni de réponse, et pas la vue Sensibles ; seule l'aide des raccourcis reste.
+/// Un `viewer` : aucune action de tri ni de réponse ; seule l'aide des raccourcis reste.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
-    let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     let p = palette(&html).ok_or("pas de palette")?;
     let labels: Vec<_> = options(p).into_iter().map(|(label, ..)| label).collect();
@@ -241,7 +239,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_only_navigation(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, "/inbox?view=open", &agent).await?;
     let p = palette(&html).ok_or("pas de palette")?;
     let all = options(p);
-    assert_eq!(all.len(), 7, "{p}");
+    assert_eq!(all.len(), 6, "{p}");
     assert!(all.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     assert!(all.iter().all(|(_, attrs, _)| attr(attrs, "data-target").is_some_and(|t| t.starts_with("#view-"))), "{p}");
     assert!(p.contains("Aller à") && !p.contains(">Actions<"), "{p}");

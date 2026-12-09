@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (14) : `macros`, `drafts`, `presence`, `sensitive_checks`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
+> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
@@ -241,7 +241,7 @@ CREATE TABLE conversations (
   product          text,                          -- valeurs du catalogue (kb)
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  sensitive        boolean NOT NULL DEFAULT false,
+  sensitive        boolean NOT NULL DEFAULT false, -- plus lue ni écrite depuis le 9 déc. 2026 (SPEC §9) ; retirée par la migration suivante
   bot_path         text[] NOT NULL DEFAULT '{}',
   first_response_due_at timestamptz,
   resolution_due_at     timestamptz,
@@ -389,17 +389,6 @@ CREATE TABLE presence (
   kind            presence_kind NOT NULL,
   expires_at      timestamptz NOT NULL,
   PRIMARY KEY (conversation_id, agent_id)
-);
-
--- ===== Demandes sensibles =====
--- État : Prévu (P2-T9). Aucune migration ne la crée.
-CREATE TABLE sensitive_checks (
-  conversation_id   uuid PRIMARY KEY REFERENCES conversations(id),
-  checklist         jsonb NOT NULL,               -- items + état + commentaire
-  completed_by      uuid REFERENCES agents(id),
-  second_approver   uuid REFERENCES agents(id),
-  approved_at       timestamptz,
-  CHECK (second_approver IS NULL OR second_approver <> completed_by)  -- [DB] quatre yeux
 );
 
 -- ===== Outbox =====
@@ -608,7 +597,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 | INV-2 | Une note interne ne produit jamais d'email sortant |
 | INV-3 | `version` augmente de exactement 1 à chaque commande acceptée et jamais autrement |
 | INV-4 | Au plus une réponse publique est mise en file par couple (conversation, version de base) |
-| INV-5 | Une conversation `sensible` n'est résolue qu'avec checklist complète et deux agents distincts, jamais par l'auto-résolution |
+| INV-5 | *(retiré le 9 déc. 2026 avec les demandes sensibles : une étiquette suffit, SPEC §9)* |
 | INV-6 | Un email avec le même `message_id_hash` ou `raw_sha256` n'est stocké qu'une fois (le brut : `inbound_emails`, P1-T2 ; le `Message-ID` : P1-T3) |
 | INV-7 | Un contact effacé n'a plus aucune donnée personnelle, dans toutes les tables et tous les blobs de la liste d'effacement ci-dessous |
 | INV-8 | Au moins un admin actif existe toujours |

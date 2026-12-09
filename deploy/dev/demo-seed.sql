@@ -16,46 +16,46 @@ BEGIN
   END IF;
 END $$;
 
-CREATE TEMP TABLE demo (n int, name text, email text, subject text, body text, status conv_status, sensitive boolean,
-                        junk boolean, mismatch boolean, suspicion text[]) ON COMMIT DROP;
+CREATE TEMP TABLE demo (n int, name text, email text, subject text, body text, status conv_status, junk boolean,
+                        mismatch boolean, suspicion text[]) ON COMMIT DROP;
 INSERT INTO demo VALUES
   (1, 'Imam Youssef', 'imam.youssef@example.org', 'Horaires du vendredi décalés',
    E'Salam aleykoum,\nl''écran de la salle affiche la prière du vendredi avec 10 minutes d''avance.\nMerci de votre aide.',
-   'open', false, false, false, '{}'),
+   'open', false, false, '{}'),
   (2, 'أحمد', 'ahmad@example.net', 'لا يظهر الأذان على الشاشة',
    E'السلام عليكم،\nالشاشة في المسجد لا تعرض وقت الأذان منذ يوم أمس.\nجزاكم الله خيرا.',
-   'open', false, false, false, '{}'),
+   'open', false, false, '{}'),
   (3, 'Sarah', 'sarah@example.com', 'App notifications stopped',
    E'Hello,\nI no longer receive the prayer notifications on my phone since the last update.',
-   'pending', false, false, false, '{}'),
+   'pending', false, false, '{}'),
   (4, 'Association Al-Nour (fictive)', 'bureau@example.org', 'Changement de responsable du compte de la mosquée',
    E'Bonjour,\nle président de l''association a changé. Comment transférer l''accès au compte ?',
-   'open', true, false, false, '{}'),
+   'open', false, false, '{}'),
   (5, 'Karim', 'karim@example.net', 'Merci pour l''application',
    E'Barak Allahou fikoum pour ce travail, l''application est très claire.',
-   'resolved', false, false, false, '{}'),
+   'resolved', false, false, '{}'),
   (6, 'Promo', 'offres@example.com', 'Gagnez un voyage !!!',
-   E'Cliquez ici pour gagner.', 'spam', false, true, false, '{}'),
+   E'Cliquez ici pour gagner.', 'spam', true, false, '{}'),
   (7, 'Fatima', 'fatima@example.org', 'Iqama de Isha à vérifier',
    E'Salam,\nl''iqama de Isha semble fausse depuis le changement d''heure.',
-   'open', false, false, false, '{}'),
+   'open', false, false, '{}'),
   (8, 'Support Example', 'support@example.com', 'Urgent : confirmez votre mot de passe',
    E'Votre compte sera fermé. Répondez avec votre mot de passe.',
-   'open', false, false, true, '{dmarc_not_pass,display_name_impersonation}'),
+   'open', false, true, '{dmarc_not_pass,display_name_impersonation}'),
   (9, 'Omar', 'omar@example.net', 'Widget on our website',
    E'Assalamu alaykum,\nhow can we add the prayer times widget to our mosque website?',
-   'open', false, false, false, '{}'),
+   'open', false, false, '{}'),
   (10, 'مريم', 'maryam@example.org', 'سؤال عن التطبيق',
-   E'كيف أغير المسجد المفضل في التطبيق؟', 'pending', false, true, false, '{}');
+   E'كيف أغير المسجد المفضل في التطبيق؟', 'pending', true, false, '{}');
 
 WITH contacts_in AS (
   INSERT INTO contacts (display_name) SELECT name FROM demo ORDER BY n RETURNING id, display_name
 ), emails AS (
   INSERT INTO contact_emails (email, contact_id) SELECT d.email, c.id FROM demo d JOIN contacts_in c ON c.display_name = d.name
 )
-INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, sensitive, updated_at)
+INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, updated_at)
 SELECT c.id, 'email', d.subject, d.status, now() - d.n * interval '37 minutes',
-       CASE WHEN d.status IN ('resolved', 'spam') THEN 'system' END, d.sensitive, now() - d.n * interval '37 minutes'
+       CASE WHEN d.status IN ('resolved', 'spam') THEN 'system' END, now() - d.n * interval '37 minutes'
 FROM demo d JOIN contacts_in c ON c.display_name = d.name;
 
 WITH m AS (

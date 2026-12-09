@@ -58,17 +58,16 @@ async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, String)> {
 }
 
 /// Une conversation du contact `contact` (créé au besoin par `new_contact`), `age_secs` avant `NOW` ; renvoie son numéro.
-async fn conv(pool: &PgPool, contact: &str, subject: &str, status: &str, sensitive: bool, age_secs: i64) -> R<i64> {
+async fn conv(pool: &PgPool, contact: &str, subject: &str, status: &str, age_secs: i64) -> R<i64> {
     let number: i64 = sqlx::query_scalar(
-        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, sensitive, updated_at)
-         SELECT $1::uuid, 'email', $2, $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END, $4,
-                to_timestamp($5::float8)
+        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, status_by_kind, updated_at)
+         SELECT $1::uuid, 'email', $2, $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END,
+                to_timestamp($4::float8)
          RETURNING number",
     )
     .bind(contact)
     .bind(subject)
     .bind(status)
-    .bind(sensitive)
     .bind((NOW / 1_000_000 - age_secs) as f64)
     .fetch_one(pool)
     .await?;
@@ -142,9 +141,9 @@ async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
     let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
-    let waiting = conv(&pool, &c, "sujet-attente", "pending", false, 600).await?;
-    let open = conv(&pool, &c, "sujet-ouvert", "open", false, 700).await?;
-    let secret = conv(&pool, &c, "sujet-secret", "open", true, 800).await?;
+    let waiting = conv(&pool, &c, "sujet-attente", "pending", 600).await?;
+    let open = conv(&pool, &c, "sujet-ouvert", "open", 700).await?;
+    let other = conv(&pool, &c, "sujet-autre", "open", 800).await?;
     // La vue demandée reste affichée à côté de la conversation ; la ligne ouverte porte aria-current et son lien garde la vue.
     let (status, html) = get(&app, &format!("/c/WS-{waiting}?view=pending"), &agent).await?;
     assert_eq!(status, StatusCode::OK);
@@ -172,28 +171,11 @@ async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
         assert_eq!(marked.len(), 1, "{uri}");
         assert!(marked.iter().all(|l| l.contains("sujet-ouvert")), "{uri} : la bonne ligne est marquée");
     }
-    // Un viewer ne voit aucune conversation sensible dans cette liste, même en la demandant (vue Sensibles → ouvertes).
-    for view in ["open", "sensitive", "unassigned"] {
-        let (status, html) = get(&app, &format!("/c/WS-{open}?view={view}"), &viewer).await?;
-        assert_eq!(status, StatusCode::OK, "{view}");
-        assert!(!html.contains("sujet-secret") && !html.contains("view=sensitive"), "{view} : {html}");
-        assert!(html.contains("sujet-ouvert"));
-    }
-    assert_eq!(get(&app, &format!("/c/WS-{secret}?view=open"), &viewer).await?.0, StatusCode::NOT_FOUND);
-    // Un agent la voit, et la liste ne la lit pas : seule l'ouverture de la page sensible est auditée.
-    let (_, html) = get(&app, &format!("/c/WS-{open}?view=open"), &agent).await?;
-    assert!(html.contains("sujet-secret"));
-    let audited: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'conversation.sensitive_viewed'")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(audited, 0);
-    get(&app, &format!("/c/WS-{secret}?view=open"), &agent).await?;
-    let audited: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'conversation.sensitive_viewed'")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(audited, 1);
+    // Un viewer voit la même liste et ouvre toute demande (toute l'équipe voit tout, décision du 9 déc. 2026).
+    let (status, html) = get(&app, &format!("/c/WS-{open}?view=open"), &viewer).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("sujet-ouvert") && html.contains("sujet-autre"), "{html}");
+    assert_eq!(get(&app, &format!("/c/WS-{other}?view=open"), &viewer).await?.0, StatusCode::OK);
     Ok(())
 }
 
@@ -202,7 +184,7 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
-    let n = conv(&pool, &c, "Horaires", "open", false, 100).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
     msg(&pool, n, "inbound", "premier-message", 40 * 86_400, "none", false).await?;
     msg(&pool, n, "public_reply", "réponse-envoyée", 600, "sent", false).await?;
     msg(&pool, n, "inbound", "dernier-message", 120, "none", true).await?;
@@ -254,7 +236,7 @@ async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
-    let n = conv(&pool, &c, "Horaires", "open", false, 100).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
     msg(&pool, n, "inbound", "premier-message", 40 * 86_400, "none", false).await?;
     msg(&pool, n, "public_reply", "réponse-envoyée", 600, "sent", false).await?;
     msg(&pool, n, "inbound", "dernier-message", 120, "none", false).await?;
@@ -279,14 +261,14 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let verified = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
     let unverified = new_contact(&pool, "Bilal", "bilal@example.net", false).await?;
-    let free = conv(&pool, &verified, "libre", "open", false, 60).await?;
-    let taken = conv(&pool, &unverified, "pris", "open", false, 60).await?;
+    let free = conv(&pool, &verified, "libre", "open", 60).await?;
+    let taken = conv(&pool, &unverified, "pris", "open", 60).await?;
     sqlx::query("UPDATE conversations SET assignee_id = $2::uuid WHERE number = $1")
         .bind(taken)
         .bind(me.to_string())
         .execute(&pool)
         .await?;
-    let done = conv(&pool, &verified, "close", "resolved", false, 60).await?;
+    let done = conv(&pool, &verified, "close", "resolved", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     let (_, aside) = html.split_once("<aside ").ok_or("panneau de détails absent")?;
     for term in ["Assignée à", "Priorité", "Statut"] {
@@ -348,19 +330,18 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
 }
 
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_recent_requests_respect_sensitivity(pool: PgPool) -> R<()> {
+async fn ac_p1_t8d_recent_requests_same_contact(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
-    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
     let other = new_contact(&pool, "Omar", "omar@example.net", true).await?;
-    let current = conv(&pool, &nadia, "courante", "open", false, 10).await?;
+    let current = conv(&pool, &nadia, "courante", "open", 10).await?;
     let mut older = Vec::new();
     for i in 0..7 {
-        older.push(conv(&pool, &nadia, &format!("ancienne-{i}"), "resolved", false, 1_000 + i * 1_000).await?);
+        older.push(conv(&pool, &nadia, &format!("ancienne-{i}"), "resolved", 1_000 + i * 1_000).await?);
     }
-    conv(&pool, &other, "autre-contact", "open", false, 20).await?;
-    let secret = conv(&pool, &nadia, "sujet-confidentiel", "open", true, 500).await?;
+    conv(&pool, &other, "autre-contact", "open", 20).await?;
+    let admin_change = conv(&pool, &nadia, "changement-admin", "open", 500).await?;
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
     assert!(aside.contains("Demandes récentes"), "{aside}");
@@ -369,27 +350,18 @@ async fn ac_p1_t8d_recent_requests_respect_sensitivity(pool: PgPool) -> R<()> {
     assert!(!aside.contains(&format!("href=\"/c/WS-{current}\"")), "pas la conversation courante");
     assert!(!aside.contains("autre-contact"), "pas un autre contact");
     assert_eq!(aside.matches("?view=open\"").count(), listed, "chaque lien garde la vue de la liste : {aside}");
-    // Les plus récentes d'abord : la sensible (500 s), puis ancienne-0 (1 000 s), 1, 2, 3.
-    assert!(aside.contains(&format!("WS-{secret}?view=open\"")) && aside.contains("Sensible"), "{aside}");
-    assert!(!aside.contains("sujet-confidentiel"), "jamais le sujet d'une sensible : {aside}");
-    let positions: Vec<_> =
-        ["ancienne-0", "ancienne-1", "ancienne-2", "ancienne-3"].iter().filter_map(|s| aside.find(s)).collect();
-    assert_eq!(positions.len(), 4, "{aside}");
+    // Les plus récentes d'abord, avec leur sujet : changement-admin (500 s), puis ancienne-0 (1 000 s), 1, 2, 3.
+    assert!(aside.contains(&format!("WS-{admin_change}?view=open\"")), "{aside}");
+    let positions: Vec<_> = ["changement-admin", "ancienne-0", "ancienne-1", "ancienne-2", "ancienne-3"]
+        .iter()
+        .filter_map(|s| aside.find(s))
+        .collect();
+    assert_eq!(positions.len(), 5, "{aside}");
     assert!(positions.windows(2).all(|w| w[0] < w[1]) && !aside.contains("ancienne-4"), "{aside}");
     assert!(aside.contains("Résolue"), "statut de chaque demande : {aside}");
-    // Un viewer : aucune sensible dans la liste ; les cinq suivantes sont des demandes ordinaires.
-    let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &viewer).await?;
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
-    assert!(
-        !aside.contains(&format!("WS-{secret}"))
-            && !aside.contains("sujet-confidentiel")
-            && !html.contains("sujet-confidentiel")
-    );
-    assert_eq!(aside.matches("href=\"/c/WS-").count(), 5);
-    assert!(aside.contains("ancienne-4"), "{aside}");
     // Sans autre demande : la section est absente.
     let alone = new_contact(&pool, "Seule", "seule@example.net", true).await?;
-    let n = conv(&pool, &alone, "unique", "open", false, 10).await?;
+    let n = conv(&pool, &alone, "unique", "open", 10).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
     assert!(!html.contains("Demandes récentes"));
     let _ = older;
@@ -401,7 +373,7 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
-    let n = conv(&pool, &c, "Horaires", "open", false, 60).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 60).await?;
     msg(&pool, n, "inbound", "Salam", 60, "none", false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
     for fake in ["Note interne", "Ctrl+K", "Ajouter", "Macros"] {
@@ -411,27 +383,5 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     assert!(html.contains("<label class=\"visually-hidden\" for=\"reply-body\">"), "{html}");
     assert!(html.contains("placeholder=\"Répondre à nadia@example.net…\""), "{html}");
     assert!(html.contains(">Envoyer</button>"), "{html}");
-    Ok(())
-}
-
-/// Un `viewer` qui demande `?view=sensitive` sur la page d'une conversation retombe sur « Toutes ouvertes » : la vue
-/// Sensibles n'est ni proposée ni affichée, et aucune conversation sensible n'est listée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_viewer_sensitive_view_falls_back_to_open(pool: PgPool) -> R<()> {
-    let app = app(&pool)?;
-    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let contact = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
-    let open = conv(&pool, &contact, "sujet-ouvert", "open", false, 10).await?;
-    conv(&pool, &contact, "sujet-secret", "open", true, 20).await?;
-    let (status, html) = get(&app, &format!("/c/WS-{open}?view=sensitive"), &viewer).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("id=\"view-open\" href=\"/inbox?view=open\" aria-current=\"page\""), "{html}");
-    assert!(
-        !html.contains("view=sensitive")
-            && !html.contains("sujet-secret")
-            && html.matches("aria-current=\"page\"").count() == 1,
-        "{html}"
-    );
-    assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante : {html}");
     Ok(())
 }

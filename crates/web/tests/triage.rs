@@ -62,17 +62,16 @@ async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Ag
 }
 
 /// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
-async fn conversation(pool: &PgPool, sensitive: bool) -> R<i64> {
+async fn conversation(pool: &PgPool) -> R<i64> {
     Ok(sqlx::query_scalar(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
                     VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
                     ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
               c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
-         SELECT c.id, b.id, 'email', 'Écran', 'open', now(), $1 FROM c, b RETURNING number",
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now() FROM c, b RETURNING number",
     )
-    .bind(sensitive)
     .fetch_one(pool)
     .await?)
 }
@@ -152,7 +151,7 @@ async fn events(pool: &PgPool, kind: &str) -> R<Vec<serde_json::Value>> {
 async fn ac_p1_t11_assign_stale_version_conflict(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let (first, second) = (
         other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?,
         other_agent(&pool, "c@example.org", "Chaïma", "agent", false).await?,
@@ -180,7 +179,7 @@ async fn ac_p1_t11_assign_stale_version_conflict(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     let viewer = other_agent(&pool, "v@example.org", "Lecteur", "viewer", false).await?;
     let gone = other_agent(&pool, "g@example.org", "Parti", "agent", true).await?;
@@ -203,12 +202,12 @@ async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Les actions de statut suivent la table d'états du domaine ; une demande sensible ne se résout pas ainsi.
+/// Les actions de statut suivent la table d'états du domaine.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let act = |value: &'static str| {
         let (app, agent, pool) = (app.clone(), &agent, pool.clone());
         async move {
@@ -237,19 +236,6 @@ async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
     // Chaque changement est un événement du journal, au nom de l'agent.
     let changed = events(&pool, "StatusChanged").await?;
     assert_eq!(changed.len(), 5);
-    // Demande sensible : la résolution reste refusée.
-    let sensitive: i64 = sqlx::query_scalar(
-        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive, assignee_id)
-         SELECT contact_id, mailbox_id, 'email', 'Sensible', 'open', now(), true, (SELECT id FROM agents WHERE email = 'a@example.org') FROM conversations LIMIT 1
-         RETURNING number",
-    )
-    .fetch_one(&pool)
-    .await?;
-    let version = form_version(&app, sensitive, &agent).await?;
-    let (code, _, body) = post(&app, sensitive, "status", &agent, form(&version, "resolve"), true).await?;
-    assert_eq!(code, StatusCode::CONFLICT);
-    assert!(body.contains("deux agents"), "{body}");
-    assert_eq!(row(&pool, sensitive).await?.0, "open");
     Ok(())
 }
 
@@ -258,7 +244,7 @@ async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_priority_event_without_personal_data(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "priority", &agent, form(&version, "urgent"), true).await?.0, StatusCode::OK);
     let after = row(&pool, n).await?;
@@ -287,7 +273,7 @@ async fn ac_p1_t11_viewer_cannot_change_status(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     for (route, value) in
         [("status", "resolve"), ("priority", "high"), ("assign", "0190a8f0-0000-7000-8000-0000000000ff")]
@@ -344,7 +330,7 @@ async fn post_from(
 async fn ac_p1_t8d_action_keeps_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let expected = format!("/c/WS-{n}?view=pending");
@@ -361,7 +347,7 @@ async fn ac_p1_t8d_action_keeps_view(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let plain = format!("/c/WS-{n}");
     let unknown = [
         format!("{ORIGIN}/c/WS-{n}?view=evil.example.com"),
@@ -376,10 +362,10 @@ async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
         assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(plain.as_str())), "{from}");
         assert!(!body.contains("evil") && !body.contains("Injected"), "{body}");
     }
-    // Un agent lit les sensibles : cette vue, connue et visible pour lui, est gardée (valeur réécrite par l'énumération).
+    // Une vue connue est gardée (valeur réécrite par l'énumération).
     let version = form_version(&app, n, &agent).await?;
-    let from = format!("{ORIGIN}/c/WS-{n}?view=sensitive");
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
     let (_, redirect, _) = post_from(&app, n, "priority", &agent, form(&version, "urgent"), &from).await?;
-    assert_eq!(redirect, Some(format!("/c/WS-{n}?view=sensitive")));
+    assert_eq!(redirect, Some(format!("/c/WS-{n}?view=pending")));
     Ok(())
 }

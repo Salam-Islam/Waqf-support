@@ -171,10 +171,6 @@ pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
 /// du 9 déc. 2026, M5, décision du propriétaire). Un code fait 128 bits : le deviner reste hors de portée.
 pub const RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT: u32 = 5;
 pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
-/// Lecture d'une demande sensible (audit du 9 déc. 2026, M7) : inscrite au journal d'audit au plus une fois par agent,
-/// par demande et par `SENSITIVE_VIEW_AUDIT_WINDOW` (rechargements, cadres des messages). Compteur en mémoire, borné
-/// comme les limites de connexion (`RATE_LIMIT_ENTRIES_MAX`, la plus ancienne évincée : une ligne de plus, jamais de moins).
-pub const SENSITIVE_VIEW_AUDIT_WINDOW: Duration = Duration::from_mins(15);
 pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
 
 /// Ré-authentification (P0-T8b4c) : une signature de passkey faite pour la session courante ouvre une seule action

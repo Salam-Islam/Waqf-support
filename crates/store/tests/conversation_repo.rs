@@ -4,7 +4,7 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, CanNote, can_assign, can_note};
-use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
+use domain::conversation::{Actor, ConversationStatus, DomainError};
 use domain::decide::{Command, Decided, Event, State, decide};
 use domain::role::Role;
 use domain::{AgentId, ConversationId, TagId, Timestamp};
@@ -19,7 +19,7 @@ const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const NOW: i64 = 1_796_205_600_000_000; // 2026-12-02 10:00 UTC
 
 /// Une conversation ouverte (version 0) et un agent, insérés par le superutilisateur.
-async fn fixture(pool: &PgPool, sensitive: bool) -> TestResult<(ConversationId, AgentId)> {
+async fn fixture(pool: &PgPool) -> TestResult<(ConversationId, AgentId)> {
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Agent', 'agent')",
     )
@@ -28,10 +28,9 @@ async fn fixture(pool: &PgPool, sensitive: bool) -> TestResult<(ConversationId, 
     .await?;
     let id: String = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
-         INSERT INTO conversations (contact_id, channel, status, status_since, sensitive)
-         SELECT id, 'email', 'open', now(), $1 FROM c RETURNING id::text",
+         INSERT INTO conversations (contact_id, channel, status, status_since)
+         SELECT id, 'email', 'open', now() FROM c RETURNING id::text",
     )
-    .bind(sensitive)
     .fetch_one(pool)
     .await?;
     Ok((ConversationId::parse(&id)?, AgentId::parse(AGENT)?))
@@ -85,7 +84,7 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
 
 #[sqlx::test]
 async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
-    let (id, agent) = fixture(&pool, false).await?;
+    let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
 
     let since_sql = "SELECT (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations";
@@ -128,7 +127,7 @@ async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
 
 #[sqlx::test]
 async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
-    let (id, agent) = fixture(&pool, false).await?;
+    let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let mut listener = PgListener::connect_with(&pool).await?;
     listener.listen("conv_changed").await?;
@@ -203,28 +202,28 @@ async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
     assert_eq!(notification.payload(), id.to_string());
 
     // Une règle du domaine refusée ne donne aucune décision : il n'y a rien à écrire.
-    let (sensitive, _) = fixture_sensitive(&pool).await?;
-    let refused = decide(&state(&repo, sensitive).await?, Command::Resolve { cap: handler(agent)? }, now(1)?);
-    assert_eq!(refused.err(), Some(DomainError::SensitiveRequiresFourEyes));
+    let second = fixture_second(&pool).await?;
+    let refused = decide(&state(&repo, second).await?, Command::Reopen { cap: handler(agent)? }, now(1)?);
+    assert_eq!(refused.err(), Some(DomainError::InvalidTransition));
     Ok(())
 }
 
-/// Une seconde conversation, sensible, pour le même agent.
-async fn fixture_sensitive(pool: &PgPool) -> TestResult<(ConversationId, i64)> {
+/// Une seconde conversation ouverte, pour le même agent.
+async fn fixture_second(pool: &PgPool) -> TestResult<ConversationId> {
     let id: String = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
-         INSERT INTO conversations (contact_id, channel, status, status_since, sensitive)
-         SELECT id, 'email', 'open', now(), true FROM c RETURNING id::text",
+         INSERT INTO conversations (contact_id, channel, status, status_since)
+         SELECT id, 'email', 'open', now() FROM c RETURNING id::text",
     )
     .fetch_one(pool)
     .await?;
-    Ok((ConversationId::parse(&id)?, 0))
+    Ok(ConversationId::parse(&id)?)
 }
 
 #[sqlx::test]
 async fn ac_p0_t5c_every_status_roundtrips(pool: PgPool) -> TestResult {
     // Chaque statut écrit puis relu redonne exactement l'état du domaine (colonnes status_*, snoozed_until).
-    let (id, agent) = fixture(&pool, false).await?;
+    let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let steps = [
         Command::Snooze { cap: handler(agent)?, until: now(3600)? },
@@ -265,7 +264,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
         ConversationStatus::Spam { at, by: Actor::System },
     ];
     let mut events = vec![
-        Event::ConversationOpened { id: ConversationId::parse(AGENT)?, sensitivity: Sensitivity::Sensitive },
+        Event::ConversationOpened { id: ConversationId::parse(AGENT)? },
         Event::InternalNoteAdded { author: agent },
         Event::Assigned { agent },
         Event::Tagged { tag: TagId::from_uuid(agent.as_uuid())? },
@@ -295,7 +294,7 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
 /// Un agent désactivé, un `viewer` ou un inconnu n'est jamais assigné, et rien n'est écrit ; un agent actif l'est.
 #[sqlx::test]
 async fn ac_p1_t11_assignee_checked_in_write_transaction(pool: PgPool) -> TestResult {
-    let (id, agent) = fixture(&pool, false).await?;
+    let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let insert = "INSERT INTO agents (id, email, display_name, role, disabled_at) VALUES ($1::uuid, $2, 'X', $3::agent_role, CASE WHEN $4 THEN now() END)";
     let disabled = "0190a8f0-0000-7000-8000-0000000000d1";
