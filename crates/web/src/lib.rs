@@ -94,17 +94,23 @@ async fn audit_sensitive_view_once(
     agent: domain::AgentId,
     conversation: &str,
 ) -> Result<(), store::conversation::RepoError> {
-    use sha2::{Digest, Sha256};
-    let key: [u8; 32] =
-        Sha256::digest([agent.as_uuid().as_bytes().as_slice(), b"\0", conversation.as_bytes()].concat()).into();
-    if state.sensitive_views.hit(key, state.clock.now()) != rate_limit::Verdict::Allowed {
+    let key = sensitive_audit_key("view", agent, conversation);
+    if state.sensitive_views.already_counted(&key, state.clock.now()) {
         return Ok(());
     }
-    let written = store::inbox::audit_sensitive_view(conn, agent, conversation).await;
-    if written.is_err() {
-        state.sensitive_views.forget(&key);
-    }
-    written
+    store::inbox::audit_sensitive_view(conn, agent, conversation).await?;
+    // Marquée seulement après une écriture réussie : deux lectures simultanées écrivent chacune une ligne, aucune
+    // ne s'affiche sans ligne écrite dans la fenêtre.
+    state.sensitive_views.hit(key, state.clock.now());
+    Ok(())
+}
+
+/// Clé de `sensitive_views` : empreinte de (nature, agent, demande), sans donnée personnelle.
+fn sensitive_audit_key(kind: &str, agent: domain::AgentId, conversation: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let agent = agent.as_uuid();
+    let parts = [kind.as_bytes(), b"\0", agent.as_bytes().as_slice(), b"\0", conversation.as_bytes()];
+    Sha256::digest(parts.concat()).into()
 }
 
 #[derive(Debug, thiserror::Error)]

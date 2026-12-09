@@ -291,6 +291,10 @@ async fn ac_p1_t8a_spam_on_sensitive_refused_for_agent_allowed_for_admin(pool: P
     assert!(audits(&pool, "conversation.spam_sensitive").await?.is_empty());
     // Audit du 9 déc. 2026 (relecture du lot 4b) : la tentative refusée est inscrite, sans contenu.
     let target = format!("conversation:{}", conversation_uuid(&pool, n).await?);
+    assert_eq!(audits(&pool, "conversation.sensitive_denied").await?, [(Some(owner.id.clone()), target.clone())]);
+    // Une tentative répétée dans la fenêtre ne gonfle pas le journal (relecture du lot 9c).
+    let (code, _) = status_form(&app, &pool, &owner, n, "spam").await?;
+    assert_eq!(code, StatusCode::CONFLICT);
     assert_eq!(audits(&pool, "conversation.sensitive_denied").await?, [(Some(owner.id.clone()), target)]);
     let (code, _) = status_form(&app, &pool, &admin, n, "spam").await?;
     assert_eq!(code, StatusCode::OK);

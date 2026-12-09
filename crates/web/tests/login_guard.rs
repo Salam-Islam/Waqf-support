@@ -186,3 +186,18 @@ fn ac_p0_t8b_ip_prefix_hash_groups_networks() -> R<()> {
     assert_eq!(limiter.hit(prefix("2001:db8:1::1")?, start), Verdict::Limited);
     Ok(())
 }
+
+/// Relecture du lot 9c : la lecture sensible n'est marquée qu'après une inscription réussie. `already_counted` ne
+/// compte rien : tant que `hit` n'a pas suivi (écriture échouée ou en cours), la lecture suivante réécrit.
+#[test]
+fn ac_p1_t8b_sensitive_view_marked_only_after_write() -> R<()> {
+    let limiter = RateLimiter::sensitive_view();
+    let start = Timestamp::from_unix_micros(NOW)?;
+    let k = [7u8; 32];
+    assert!(!limiter.already_counted(&k, start));
+    assert!(!limiter.already_counted(&k, start), "regarder ne marque pas");
+    assert_eq!(limiter.hit(k, start), Verdict::Allowed);
+    assert!(limiter.already_counted(&k, start));
+    assert!(!limiter.already_counted(&k, after(start, limits::SENSITIVE_VIEW_AUDIT_WINDOW)?), "fenêtre écoulée");
+    Ok(())
+}

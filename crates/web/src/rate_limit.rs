@@ -56,11 +56,13 @@ impl RateLimiter<[u8; 32]> {
 }
 
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
-    /// Oublie `key` : la prochaine tentative ouvre une nouvelle fenêtre (une inscription qui a échoué est retentée).
-    pub fn forget(&self, key: &K) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.remove(key);
-        }
+    /// Vrai si `key` a déjà atteint son maximum dans sa fenêtre à `now`, sans rien compter. Verrou empoisonné :
+    /// faux, pour que l'appelant refasse son inscription plutôt que de l'omettre.
+    pub fn already_counted(&self, key: &K, now: Timestamp) -> bool {
+        let Ok(entries) = self.entries.lock() else { return false };
+        entries.get(key).is_some_and(|(start, count)| {
+            *count >= self.max && now.duration_since(*start).is_none_or(|age| age < self.window)
+        })
     }
 
     fn new(window: Duration, max: u32) -> Self {
