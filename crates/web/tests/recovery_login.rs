@@ -1,6 +1,6 @@
 //! P0-T8b3b2 : connexion par code de récupération (SPEC F-AUTH-3, AC-AUTH-4), sur une vraie base. Limites : celle de la
-//! connexion par IP, et `limits::RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT` par heure et par compte, comptées sur une empreinte
-//! HMAC de l'adresse (jamais l'adresse en clair), que le compte existe ou non.
+//! connexion par IP, et `limits::RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT` par heure et par couple (IP, compte), comptées
+//! sur une empreinte HMAC (jamais l'adresse en clair), que le compte existe ou non.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -110,31 +110,35 @@ async fn ac_p0_t8b_recovery_login_opens_recovery_session(pool: PgPool) -> R<()> 
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (M5, décision du propriétaire) : la limite se compte par couple (IP, compte). Celui qui
+/// connaît l'adresse d'un admin épuise ses essais depuis son IP, jamais ceux de l'admin depuis une autre.
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_recovery_rate_limited(pool: PgPool) -> R<()> {
+async fn ac_p0_t8b_recovery_limit_per_ip_and_account(pool: PgPool) -> R<()> {
     agent_with_code(&pool, "aicha@example.org", 1).await?;
     agent_with_code(&pool, "autre@example.org", 3).await?;
     let app = app(&pool)?;
     let csrf = csrf(&app).await?;
     let wrong = format_code(&[9; 16]);
-    // Une IP différente à chaque essai : la limite par compte ne dépend pas de l'IP.
-    for n in 0..limits::RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT {
+    // L'attaquant, d'une seule IP, sur un compte qui existe et sur un compte inconnu.
+    for _ in 0..limits::RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT {
         for email in ["aicha@example.org", "inconnu@example.org"] {
-            let ip = format!("198.51.100.{n}");
-            assert_eq!(recover(&app, &csrf, &ip, email, &wrong).await?.0, StatusCode::UNAUTHORIZED);
+            assert_eq!(recover(&app, &csrf, "198.51.100.7", email, &wrong).await?.0, StatusCode::UNAUTHORIZED);
         }
     }
-    let known = recover(&app, &csrf, "192.0.2.1", "AICHA@example.org", &format_code(&[1; 16])).await?;
-    let unknown = recover(&app, &csrf, "192.0.2.2", "inconnu@example.org", &wrong).await?;
+    let known = recover(&app, &csrf, "198.51.100.7", "AICHA@example.org", &format_code(&[1; 16])).await?;
+    let unknown = recover(&app, &csrf, "198.51.100.7", "inconnu@example.org", &wrong).await?;
     assert_eq!(known.0, StatusCode::TOO_MANY_REQUESTS, "même le bon code, casse de l'adresse comprise");
     assert_eq!((&known.0, &known.2), (&unknown.0, &unknown.2), "429 identique, que le compte existe ou non");
     let unused: i64 =
         sqlx::query_scalar("SELECT count(*) FROM agent_recovery_codes WHERE used_at IS NULL").fetch_one(&pool).await?;
     assert_eq!(unused, 2, "aucun code consommé au-delà de la limite");
-
-    // Un autre compte n'est pas touché ; la limite par IP de la connexion s'applique aussi.
-    let other = recover(&app, &csrf, "192.0.2.3", "autre@example.org", &format_code(&[3; 16])).await?;
+    // Un autre compte depuis la même IP n'est pas touché.
+    let other = recover(&app, &csrf, "198.51.100.7", "autre@example.org", &format_code(&[3; 16])).await?;
     assert_eq!(other.0, StatusCode::OK, "{}", other.2);
+    // L'admin, depuis son IP, récupère son compte malgré l'attaque.
+    let owner = recover(&app, &csrf, "192.0.2.1", "aicha@example.org", &format_code(&[1; 16])).await?;
+    assert_eq!(owner.0, StatusCode::OK, "{}", owner.2);
+    // La limite par IP de la connexion s'applique aussi, toutes adresses confondues.
     for _ in 0..limits::LOGIN_MAX_ATTEMPTS_PER_IP {
         recover(&app, &csrf, "192.0.2.9", "x@example.org", &wrong).await?;
     }

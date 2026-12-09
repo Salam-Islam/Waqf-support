@@ -165,9 +165,11 @@ pub const LOGIN_NEXT_MAX_BYTES: usize = 2 * KIB;
 pub const RECOVERY_CODE_COUNT: usize = 10;
 pub const RECOVERY_CODE_BYTES: usize = 16;
 pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
-/// Connexion par code : en plus de la limite par IP de la connexion, au plus `RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT` essais
-/// par adresse (empreinte HMAC, jamais l'adresse en clair) et par `RECOVERY_ATTEMPT_WINDOW`, que le compte existe ou non.
-pub const RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT: u32 = 5;
+/// Connexion par code : en plus de la limite par IP de la connexion, au plus `RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT`
+/// essais par couple (IP, adresse) (empreinte HMAC, jamais l'adresse en clair) et par `RECOVERY_ATTEMPT_WINDOW`, que le
+/// compte existe ou non. Jamais par adresse seule : qui connaît l'adresse d'un admin bloquerait sa récupération (audit
+/// du 9 déc. 2026, M5, décision du propriétaire). Un code fait 128 bits : le deviner reste hors de portée.
+pub const RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT: u32 = 5;
 pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
 pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
 

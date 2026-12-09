@@ -228,11 +228,14 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 - **Prometheus + Grafana** (facultatif au début) : outbox, IMAP, latence, coût IA, disque.
 - Alertes de SECURITY §11 + espace disque > 80 % + certificat qui expire dans moins de 14 jours.
 - Limitation des tentatives de connexion (P0-T8b2) : compteurs en mémoire, donc **une seule instance de l'application** en P0
-  (deux instances doubleraient les tentatives permises). Au-delà de 4 096 IP suivies en 15 min, toute nouvelle IP est refusée
-  (journal `table de limitation pleine`, sans IP) : un attaquant aux nombreuses adresses peut ainsi gêner la connexion,
-  jamais vider les compteurs. Si cette alerte se répète, bloquer les plages en cause chez l'hébergeur.
-  Codes de récupération (P0-T8b3b2) : en plus, 5 essais par heure et par adresse (empreinte HMAC, table de 4 096 adresses,
-  même règle de refus quand elle est pleine). Un agent bloqué après 5 essais attend une heure, ou un admin l'aide.
+  (deux instances doubleraient les tentatives permises). Au-delà de 4 096 entrées suivies, la plus ancienne est évincée
+  (journal `table de limitation pleine`, sans IP) : refuser toute nouvelle IP bloquait la connexion de tous. Un attaquant aux
+  très nombreuses adresses peut ainsi remettre à zéro des compteurs (sans danger pour des codes de 128 bits et des passkeys).
+  Si cette alerte se répète, bloquer les plages en cause chez l'hébergeur.
+  Codes de récupération (P0-T8b3b2) : en plus, 5 essais par heure pour chaque couple (IP, adresse) (empreinte HMAC, table
+  bornée, la plus ancienne entrée évincée quand elle est pleine). Jamais par adresse seule : quelqu'un qui connaît l'adresse
+  d'un agent ne bloque pas sa récupération depuis une autre connexion (audit du 9 déc., M5). Un agent bloqué depuis sa
+  propre connexion attend une heure, change de réseau, ou un admin l'aide.
 
 ## 5. Mises à jour régulières (sans souci)
 - **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 3 jours de quarantaine ; les correctifs de sécurité arrivent tout de suite, dans leur propre PR) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.

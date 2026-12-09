@@ -229,13 +229,32 @@ async fn ac_p0_t8b_reauth_challenge_bound_to_session(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Demande de l'architecte : l'ajout respecte `limits::PASSKEYS_PER_AGENT_MAX` dès les options (puis en base).
+/// Demande de l'architecte : l'ajout respecte `limits::PASSKEYS_PER_AGENT_MAX` dès les options (puis en base), en
+/// session complète.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p0_t8b_add_passkey_limit(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "recovery").await?;
+    let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "full").await?;
+    // Session complète ré-authentifiée à l'instant (seul cas où elle peut ajouter une passkey).
+    sqlx::query(
+        "UPDATE sessions SET reauth_at = to_timestamp($1 / 1000000), reauth_token_hash = sha256('\\x01'::bytea)",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
     let (status, _, _) = options(&app, &session, &csrf(&app, &session).await?).await?;
     assert_eq!(status, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (relecture du lot 3) : un voleur qui remplit le compte de passkeys ne bloque pas la
+/// récupération. En session « recovery », les options sont données même au maximum (les autres seront retirées).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p0_t8b_recovery_add_passkey_with_full_account(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "recovery").await?;
+    let (status, _, _) = options(&app, &session, &csrf(&app, &session).await?).await?;
+    assert_eq!(status, StatusCode::OK);
     Ok(())
 }
 
