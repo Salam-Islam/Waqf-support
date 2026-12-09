@@ -182,13 +182,16 @@ fn ac_p1_t1_system_spam_recorded_as_system() -> TestResult {
     Ok(())
 }
 
-/// P1-T1 (condition C de l'architecte) : le système ne cache jamais une demande sensible dans le spam ; un agent le peut.
+/// P1-T1 (condition C de l'architecte) : le système ne cache jamais une demande sensible dans le spam ; un agent non plus
+/// depuis l'audit G6 (P1-T8a) : seul un admin le peut.
 #[test]
 fn ac_p1_t1_system_spam_never_hides_sensitive() -> TestResult {
     let (state, now) = (opened(Sensitivity::Sensitive)?, Timestamp::from_unix_micros(2)?);
     let refused = decide(&state, Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() }, now);
     assert_eq!(refused.err(), Some(DomainError::SensitiveNeverSpamBySystem));
     let cap = authz::can_assign(&active(1, Role::Agent)?)?;
-    assert!(decide(&state, Command::MarkSpam { cap }, now).is_ok());
+    assert_eq!(decide(&state, Command::MarkSpam { cap }, now).err(), Some(DomainError::SensitiveRequiresAdmin));
+    let cap = authz::can_admin(&active(2, Role::Admin)?)?;
+    assert!(decide(&state, Command::MarkSpamByAdmin { cap }, now).is_ok());
     Ok(())
 }

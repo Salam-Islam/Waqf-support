@@ -151,6 +151,7 @@ pub enum ConversationStatus {
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
+- `MarkSpam` et `Assign` d'un agent sont refusés sur une demande sensible (`SensitiveRequiresAdmin`). L'admin passe par `MarkSpamByAdmin`, `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) et `AssignByAdmin`, tous portant `CanAdmin` ; la couche web audite ces actions sur une demande sensible.
 - Les délais sont des **durées écoulées en UTC** (168 h = « J+7 », 720 h = « J+30 »), sans calendrier ni fuseau horaire.
 
 La table est codée **une seule fois** dans `domain::conversation::transition()`. Elle est prouvée par Kani et testée par propriétés (VERIFICATION.md).

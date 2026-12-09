@@ -95,15 +95,17 @@
 <dd>
 <form hx-post="/c/{{ number }}/assign" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
-<select id="triage-assignee" name="value">
+<select id="triage-assignee" name="value"{% if !t.reassign %} disabled{% endif %}>
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
 {%- for (id, name) in t.agents %}
 <option value="{{ id }}"{% if t.assignee.as_deref() == Some(id.as_str()) %} selected{% endif %}>{{ name }}</option>
 {%- endfor %}
 </select>
+{%- if t.reassign %}
 <button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
+{%- endif %}
 </form>
-{%- if t.assignee.is_none() %}
+{%- if t.assignee.is_none() && t.reassign %}
 <form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}">
 <input type="hidden" name="value" value="{{ t.me }}">

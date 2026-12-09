@@ -5,7 +5,8 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 use crate::authz::{
-    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+    AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
+    can_note, can_reply,
 };
 use crate::conversation::{
     Actor, ConversationStatus, DomainError, Outcome, Priority, Sensitivity, Trigger, transition,
@@ -28,6 +29,9 @@ fn agent(n: u128) -> AgentId {
 /// Capacités d'un agent de rôle `agent` (P0-T4).
 fn handler(n: u128) -> CanAssign {
     can_assign(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+}
+fn admin(n: u128) -> CanAdmin {
+    can_admin(&Principal::new(agent(n), Role::Admin, AccountState::Active).unwrap()).unwrap()
 }
 fn noter(n: u128) -> CanNote {
     can_note(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
@@ -301,6 +305,9 @@ enum Spec {
     Reopen,
     Unsnooze,
     MarkSpam(u128),
+    AdminSpam(u128),
+    NotSpam(u128),
+    AdminAssign(u128, u128),
     SystemSpam,
     Receive,
     Sent,
@@ -320,6 +327,9 @@ impl Spec {
             Spec::Reopen => Command::Reopen { cap: handler(2) },
             Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
+            Spec::AdminSpam(n) => Command::MarkSpamByAdmin { cap: admin(n) },
+            Spec::NotSpam(n) => Command::NotSpam { cap: admin(n) },
+            Spec::AdminAssign(by, n) => Command::AssignByAdmin { cap: admin(by), agent: agent(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
             Spec::Priority(n) => Command::SetPriority { cap: handler(1), priority: Priority::ALL[n % 4] },
@@ -340,6 +350,9 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Reopen),
         Just(Spec::Unsnooze),
         (1_u128..4).prop_map(Spec::MarkSpam),
+        (1_u128..4).prop_map(Spec::AdminSpam),
+        (1_u128..4).prop_map(Spec::NotSpam),
+        (1_u128..4, 1_u128..4).prop_map(|(by, n)| Spec::AdminAssign(by, n)),
         Just(Spec::SystemSpam),
         Just(Spec::Receive),
         Just(Spec::Sent),

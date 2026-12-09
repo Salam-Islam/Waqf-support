@@ -9,7 +9,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use domain::authz::{can_assign, can_reply, read_scope};
+use domain::authz::{can_admin, can_assign, can_reply, read_scope};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
@@ -159,21 +159,33 @@ struct Triage {
     priority: String,
     priorities: [(&'static str, &'static str); 4],
     assignee: Option<String>,
+    /// Réassigner est possible : sur une demande sensible, seulement pour un admin (le domaine refuse sinon).
+    reassign: bool,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
 }
 
-/// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide).
-fn status_actions(status: &str) -> Vec<(&'static str, &'static str)> {
+/// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). Sur une demande
+/// sensible, le spam est réservé à l'admin ; « pas un spam » ne s'offre qu'à lui (audit G6).
+fn status_actions(status: &str, sensitive: bool, admin: bool) -> Vec<(&'static str, &'static str)> {
     let all = [
         ("resolve", "action-resolve", ["open", "pending", "snoozed"]),
         ("reopen", "action-reopen", ["resolved", "", ""]),
         ("snooze", "action-snooze", ["open", "pending", ""]),
         ("unsnooze", "action-unsnooze", ["snoozed", "", ""]),
         ("spam", "action-spam", ["open", "pending", "snoozed"]),
+        ("not-spam", "action-not-spam", ["spam", "", ""]),
     ];
-    all.into_iter().filter(|(_, _, from)| from.contains(&status)).map(|(value, key, _)| (value, key)).collect()
+    let offered = |value: &str| match value {
+        "spam" => admin || !sensitive,
+        "not-spam" => admin,
+        _ => true,
+    };
+    all.into_iter()
+        .filter(|(value, _, from)| from.contains(&status) && offered(value))
+        .map(|(value, key, _)| (value, key))
+        .collect()
 }
 
 pub(crate) fn priority_key(priority: &str) -> Option<&'static str> {
@@ -261,7 +273,8 @@ pub(crate) async fn page(
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
         // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
-        let actions = status_actions(&head.status);
+        let admin = can_admin(&principal).is_ok();
+        let actions = status_actions(&head.status, head.sensitive, admin);
         let class_of = |value: &str| match value {
             "snooze" | "unsnooze" => Some((0, "icon-button")),
             "resolve" | "reopen" => Some((1, "button-dark")),
@@ -279,6 +292,7 @@ pub(crate) async fn page(
             priority: head.priority.clone(),
             priorities,
             assignee: head.assignee_id.clone(),
+            reassign: admin || !head.sensitive,
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });

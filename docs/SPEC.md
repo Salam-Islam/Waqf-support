@@ -133,6 +133,8 @@ d'**ingénierie sociale** : un fraudeur peut chercher à prendre le contrôle de
 - **F-SENSITIVE-4** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'orientation vers la procédure officielle.
 - **F-SENSITIVE-5** : chaque étape est inscrite au journal d'audit.
 - **F-SENSITIVE-6** : une demande sensible n'est visible que de l'**admin** et de la **personne assignée**. Pour tout autre agent (et pour un `viewer`, même assigné) elle se comporte comme une conversation inconnue : absente des listes, des compteurs, des « autres demandes » du contact, 404 sur sa page, son cadre HTML et chaque action. Une demande sensible non assignée n'est donc visible que de l'admin.
+- **F-SENSITIVE-7** : sur une demande sensible, classer en spam, annuler un spam (« ce n'est pas un spam ») et réassigner sont réservés à l'**admin** et inscrits au journal d'audit (`conversation.spam_sensitive`, `conversation.not_spam`, `conversation.assign_sensitive`) ; un agent, même assigné, reçoit un refus (409). « Pas un spam » est réservé à l'admin pour toute demande.
+- **AC-SENSITIVE-3** : un agent ne peut ni classer en spam ni réassigner une demande sensible ; l'admin le peut, avec audit ; seul l'admin rouvre un spam (tests `ac_p1_t8a_*` de G6).
 - **AC-SENSITIVE-2** : un agent non assigné ne voit une demande sensible ni dans les listes, ni dans les compteurs, ni par son numéro ; l'agent assigné et l'admin la voient ; un `viewer` jamais (tests `ac_p1_t8a_*` de portée).
 - **AC-SENSITIVE-1** : impossible de résoudre une conversation `sensible` sans checklist complète et 2ᵉ validation, y compris par le job d'auto-résolution (test de domaine + E2E).
 
