@@ -1,5 +1,15 @@
 # DATA_MODEL — schéma PostgreSQL 18
 
+> **Comment lire ce document.** Il décrit le schéma cible, mais toutes les tables n'existent pas. Chaque table porte une ligne « État » :
+> - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
+> - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
+>
+> Tables **Prévues** (14) : `macros`, `drafts`, `presence`, `sensitive_checks`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
+> `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
+> (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
+> Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
+> et `presence_kind` sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
+
 Règles :
 - Les migrations sont gérées par `sqlx migrate`, numérotées, **jamais modifiées après fusion**. Une évolution suit le schéma *expand → migrate → contract* : 3 migrations, aucune interruption de service.
 - Identifiants `uuid` en `uuidv7()` (natif PG 18). Horodatages `timestamptz`. Textes `text`, emails `citext`.
@@ -21,6 +31,7 @@ Règles :
 
 ```sql
 -- ===== Extensions =====
+-- État : `citext` Existe (0001) ; `pg_trgm` et `unaccent` Prévus (P2-T5).
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS unaccent;
@@ -28,6 +39,7 @@ CREATE EXTENSION IF NOT EXISTS unaccent;
 -- ===== Agents et authentification =====
 CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer');
 
+-- État : Existe (migration 0001).
 CREATE TABLE agents (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   email         citext NOT NULL UNIQUE,
@@ -40,6 +52,7 @@ CREATE TABLE agents (
 );
 -- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
 
+-- État : Existe (migration 0001, modifiée par 0004 à 0006).
 CREATE TABLE agent_invitations (
   token_hash  bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- [DB] SHA-256 du jeton (jamais le jeton en clair)
   email       citext NOT NULL,
@@ -54,6 +67,7 @@ CREATE TABLE agent_invitations (
 CREATE UNIQUE INDEX agent_invitations_one_bootstrap_used ON agent_invitations ((created_by IS NULL))
   WHERE created_by IS NULL AND used_at IS NOT NULL;     -- une seule invitation sans créateur utilisée (migration 0005)
 
+-- État : Existe (migration 0001, modifiée par 0008).
 CREATE TABLE agent_passkeys (
   credential_id bytea PRIMARY KEY,
   agent_id      uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -64,6 +78,7 @@ CREATE TABLE agent_passkeys (
 );
 -- Migration 0008 (P0-T8b2a) : app_rw ne modifie que passkey_json (compteur de signatures) et last_used_at.
 
+-- État : Existe (migration 0001, modifiée par 0009).
 CREATE TABLE agent_recovery_codes (
   agent_id   uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   code_hash  bytea NOT NULL CHECK (octet_length(code_hash) = 32),  -- [DB] SHA-256 du code (code aléatoire de 128 bits : pas de hachage lent)
@@ -73,6 +88,7 @@ CREATE TABLE agent_recovery_codes (
 );
 -- Migration 0009 (P0-T8b3a) : app_rw ne modifie que used_at ; régénérer supprime puis réinsère toute la série.
 
+-- État : Existe (migration 0001, modifiée par 0007, 0009 à 0011).
 CREATE TABLE sessions (
   id_hash      bytea PRIMARY KEY CHECK (octet_length(id_hash) = 32),  -- [DB] SHA-256 de l'identifiant de session
   agent_id     uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -92,12 +108,15 @@ CREATE TABLE sessions (
 -- last_seen_at, revoked_at, reauth_at (0010) et reauth_token_hash (0011). Index des sessions ouvertes par agent. Déclencheur : désactiver un agent révoque ses sessions.
 -- Une session 'recovery' (code de récupération, 15 min) ne sert qu'à ajouter une passkey : `authn` la refuse ailleurs.
 
+-- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
 CREATE TABLE teams (id uuid PRIMARY KEY DEFAULT uuidv7(), name text NOT NULL UNIQUE);
+-- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
 CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
                            agent_id uuid REFERENCES agents(id) ON DELETE CASCADE,
                            PRIMARY KEY (team_id, agent_id));
 
 -- ===== Contacts =====
+-- État : Existe (migration 0002).
 CREATE TABLE contacts (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   display_name  text,
@@ -113,6 +132,7 @@ CREATE TABLE contacts (
 -- [DOM] un contact provisoire (unverified_email non nul) n'a aucune ligne dans contact_emails : il ne touche pas la fiche existante du même email.
 
 CREATE TYPE email_status AS ENUM ('unverified','verified','bouncing');
+-- État : Existe (migration 0002).
 CREATE TABLE contact_emails (
   email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
   contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
@@ -121,6 +141,7 @@ CREATE TABLE contact_emails (
 );
 
 -- ===== Boîtes mail connectées =====
+-- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020).
 CREATE TABLE mailboxes (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   address       citext NOT NULL UNIQUE,           -- ex. support@…
@@ -145,6 +166,7 @@ CREATE TABLE mailboxes (
 
 -- ===== Registre de réception (P1-T2, 0013) =====
 -- Une ligne par email relevé, avant tout traitement : file durable des étapes suivantes (P1-T3…). Aucune donnée personnelle.
+-- État : Existe (migration 0013).
 CREATE TABLE inbound_emails (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   mailbox_id    uuid NOT NULL REFERENCES mailboxes(id),
@@ -167,6 +189,7 @@ CREATE TABLE inbound_emails (
 -- sans limite pour l'instant (décision du propriétaire du 8 déc. 2026), réglage à offrir.
 
 -- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
+-- État : Existe (migration 0015, modifiée par 0027).
 CREATE TABLE inbound_outcomes (
   inbound_id     uuid PRIMARY KEY REFERENCES inbound_emails(id),   -- [DB] deux traitements du même email : une seule issue
   outcome        text NOT NULL CHECK (outcome IN ('ingested','duplicate','refused','failed')),
@@ -182,6 +205,7 @@ CREATE TABLE inbound_outcomes (
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
 
 -- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
+-- État : Existe (migration 0027).
 CREATE TABLE inbound_purges (
   inbound_id  uuid PRIMARY KEY REFERENCES inbound_emails(id),
   reason      text NOT NULL CHECK (reason IN ('erasure','retention')),
@@ -197,6 +221,7 @@ CREATE TYPE conv_channel  AS ENUM ('email','widget','bot');
 
 CREATE SEQUENCE conversation_number_seq START 1000;
 
+-- État : Existe (migration 0002).
 CREATE TABLE conversations (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   number           bigint NOT NULL UNIQUE DEFAULT nextval('conversation_number_seq'), -- <préfixe>-<number>, préfixe de config.toml (ADR 0014)
@@ -239,6 +264,7 @@ CREATE INDEX ON conversations (contact_id);
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
 CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled');
 
+-- État : Existe (migration 0002).
 CREATE TABLE messages (
   id                 uuid PRIMARY KEY DEFAULT uuidv7(),
   conversation_id    uuid NOT NULL REFERENCES conversations(id),
@@ -262,6 +288,7 @@ CREATE TABLE messages (
 );
 CREATE INDEX ON messages (conversation_id, created_at);
 
+-- État : Existe (migration 0015).
 CREATE TABLE email_meta (
   message_id_pk      uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
   rfc_message_id     text CHECK (length(rfc_message_id) <= 998),  -- valeur brute (vidée à l'effacement RGPD)
@@ -285,6 +312,7 @@ CREATE INDEX ON email_meta (from_address, received_at);  -- décompte des boucle
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE (effacement RGPD en P2). app_ro : category, sender_mismatch, from_junk, received_at.
 
 CREATE TYPE scan_status AS ENUM ('pending','clean','infected','rejected','error');
+-- État : Existe (migration 0022, modifiée par 0021, 0023).
 CREATE TABLE attachments (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
   message_id      uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -303,6 +331,7 @@ CREATE TABLE attachments (
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
 -- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
 
+-- État : Existe (migration 0002).
 CREATE TABLE conversation_events (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   conversation_id  uuid NOT NULL REFERENCES conversations(id),
@@ -318,17 +347,20 @@ CREATE INDEX ON conversation_events (conversation_id, at);
 
 -- ===== Tags, macros, brouillons, présence =====
 -- Migration 0019 (P1-T11b), telle que livrée. Les CHECK reprennent les types de `domain::tag` (un test compare les deux).
+-- État : Existe (migration 0019).
 CREATE TABLE tags (id uuid PRIMARY KEY DEFAULT uuidv7(),
                    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
                    label jsonb NOT NULL,  -- {"fr","ar","en"} obligatoires, 1 à 60 caractères sans contrôle, aucune autre clé (CHECK)
                    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'), archived_at timestamptz,
                    created_at timestamptz NOT NULL DEFAULT now());
+-- État : Existe (migration 0019).
 CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                                 tag_id uuid NOT NULL REFERENCES tags(id), PRIMARY KEY (conversation_id, tag_id));
 -- [DB] app_rw : SELECT et INSERT sur tags, UPDATE de `archived_at` seulement (ni slug, ni libellé, ni DELETE : un tag s'archive) ;
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanAdmin` et audité par `store::tags` (T11b1b).
 -- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
+-- État : Prévu (P1-T12). Aucune migration ne la crée.
 CREATE TABLE macros (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),
   title       text NOT NULL,
@@ -339,6 +371,7 @@ CREATE TABLE macros (
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- État : Prévu (P1-T12). Aucune migration ne la crée.
 CREATE TABLE drafts (
   conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
@@ -349,6 +382,7 @@ CREATE TABLE drafts (
 );
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
+-- État : Prévu (P1-T11c). Aucune migration ne la crée.
 CREATE TABLE presence (
   conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
@@ -358,6 +392,7 @@ CREATE TABLE presence (
 );
 
 -- ===== Demandes sensibles =====
+-- État : Prévu (P2-T9). Aucune migration ne la crée.
 CREATE TABLE sensitive_checks (
   conversation_id   uuid PRIMARY KEY REFERENCES conversations(id),
   checklist         jsonb NOT NULL,               -- items + état + commentaire
@@ -369,6 +404,7 @@ CREATE TABLE sensitive_checks (
 
 -- ===== Outbox =====
 CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026).
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -396,6 +432,7 @@ CREATE INDEX ON outbox (message_id);                -- 0025
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
 -- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.
+-- État : Existe (migration 0026).
 CREATE TABLE outbound_emails (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),
   outbox_id   uuid NOT NULL REFERENCES outbox(id),
@@ -412,12 +449,14 @@ CREATE INDEX ON outbound_emails (message_id);
 -- recherche d'un message par l'empreinte de son brut (`messages (raw_blob_sha256) WHERE raw_blob_sha256 IS NOT NULL`).
 
 -- ===== Base de connaissances =====
+-- État : Prévu (P4-T1). Aucune migration ne la crée.
 CREATE TABLE kb_collections (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text UNIQUE NOT NULL,
                              titles jsonb NOT NULL, position int NOT NULL DEFAULT 0);
 
 CREATE TYPE kb_status    AS ENUM ('draft','review','published','archived');
 CREATE TYPE kb_authority AS ENUM ('official','team');
 
+-- État : Prévu (P4-T1). Aucune migration ne la crée.
 CREATE TABLE articles (
   id                 uuid PRIMARY KEY DEFAULT uuidv7(),
   collection_id      uuid NOT NULL REFERENCES kb_collections(id),
@@ -437,6 +476,7 @@ CREATE TABLE articles (
   UNIQUE (translation_group, locale)
 );
 
+-- État : Prévu (P4-T1). Aucune migration ne la crée.
 CREATE TABLE article_versions (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   article_id   uuid NOT NULL REFERENCES articles(id),
@@ -452,9 +492,11 @@ CREATE TABLE article_versions (
 CREATE INDEX ON article_versions USING gin (tsv);
 CREATE INDEX ON article_versions USING gin (search_text gin_trgm_ops);
 
+-- État : Prévu (P4-T3). Aucune migration ne la crée.
 CREATE TABLE redirects (from_path text PRIMARY KEY, to_path text NOT NULL);
 
 CREATE TYPE bulletin_status AS ENUM ('investigating','identified','monitoring','resolved');
+-- État : Prévu (P4-T4). Aucune migration ne la crée.
 CREATE TABLE bulletins (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   titles       jsonb NOT NULL, messages jsonb NOT NULL, workarounds jsonb NOT NULL DEFAULT '{}',
@@ -466,6 +508,7 @@ CREATE TABLE bulletins (
 );
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
+-- État : Prévu (P5-T1). Aucune migration ne la crée.
 CREATE TABLE bot_trees (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   version      int NOT NULL UNIQUE,
@@ -473,12 +516,14 @@ CREATE TABLE bot_trees (
   published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
 );
 
+-- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
   id uuid PRIMARY KEY DEFAULT uuidv7(), article_id uuid REFERENCES articles(id),
   helpful boolean NOT NULL, comment text CHECK (length(comment) <= 1000), at timestamptz NOT NULL DEFAULT now()
 );
 
 -- ===== Widget =====
+-- État : Prévu (P3-T3). Aucune migration ne la crée.
 CREATE TABLE tracking_tokens (
   token_hash       bytea PRIMARY KEY,             -- SHA-256 du jeton de 128 bits
   conversation_id  uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -491,6 +536,7 @@ CREATE TABLE tracking_tokens (
 -- ===== IA =====
 CREATE TYPE ai_task AS ENUM ('answer','draft','summary','translate','tags','judge');
 CREATE TYPE ai_verdict AS ENUM ('answered','abstained','blocked','error');
+-- État : Prévu (P6-T1). Aucune migration ne la crée.
 CREATE TABLE ai_runs (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   task             ai_task NOT NULL,
@@ -508,16 +554,19 @@ CREATE TABLE ai_runs (
   latency_ms       int NOT NULL,
   at               timestamptz NOT NULL DEFAULT now()
 );
+-- État : Prévu (P6-T5). Aucune migration ne la crée.
 CREATE TABLE ai_feedback (ai_run_id uuid REFERENCES ai_runs(id) ON DELETE CASCADE,
                           by_agent uuid REFERENCES agents(id), by_contact boolean NOT NULL DEFAULT false,
                           rating smallint NOT NULL CHECK (rating IN (-1,1)), comment text, at timestamptz NOT NULL DEFAULT now());
 
 -- ===== Paramètres et audit =====
+-- État : Existe (migration 0001) mais AUCUN code ne la lit ni ne l'écrit (seuls des tests l'utilisent).
 CREATE TABLE settings (key text PRIMARY KEY, value jsonb NOT NULL, updated_by uuid REFERENCES agents(id),
                        updated_at timestamptz NOT NULL DEFAULT now());
 
 -- Schéma audit, possédé par audit_owner (NOLOGIN, sans membre) : ni migrator ni l'application ne peuvent modifier, désactiver ou supprimer
 -- le journal. Seul un superutilisateur le peut, d'où verify_chain et l'export signé.
+-- État : Existe (migration 0003, avec `audit.chain_lock`).
 CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qui fait foi
   seq        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at         timestamptz NOT NULL DEFAULT now(),  -- clock_timestamp() lu sous le verrou (suit l'horloge système, qui peut reculer)
