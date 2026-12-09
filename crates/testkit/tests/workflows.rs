@@ -333,3 +333,39 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert!(logout < image.find("--exit-code 1").unwrap_or(0), "déconnexion du registre avant Trivy");
     Ok(())
 }
+
+/// P2-T2a : le test de mutation tourne sur chaque PR, seulement sur le code Rust modifié, et un mutant manqué fait échouer.
+#[test]
+fn ac_p2_t2a_mutants_on_pr_diff() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let job = job(&ci, "mutants").ok_or("job `mutants` absent de ci.yml")?;
+    assert!(job.contains("if: github.event_name == 'pull_request'"), "mutants : sur PR seulement");
+    assert!(
+        job.contains("persist-credentials: false"),
+        "mutants : exécute du code tiers, aucun jeton dans .git/config"
+    );
+    assert!(job.contains("fetch-depth: 0"), "mutants : il faut l'historique pour calculer le diff");
+    assert!(job.contains("just mutants-diff \"origin/${{ github.base_ref }}\" --in-place"));
+    assert!(job.contains("uses: actions/cache/restore@"), "mutants : le cache Cargo de `check` est relu, jamais écrit");
+    assert!(!job.contains("permissions:"), "mutants : aucun droit en plus de `contents: read`");
+
+    let tools = fs::read_to_string(root.join("tools.toml"))?;
+    assert!(tools.lines().any(|l| l.starts_with("cargo-mutants = \"")), "cargo-mutants épinglé dans tools.toml");
+
+    let justfile = fs::read_to_string(root.join("justfile"))?;
+    let recipe: String = justfile
+        .lines()
+        .skip_while(|l| !l.starts_with("mutants-diff "))
+        .take_while(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        recipe.contains("-- 'crates/*.rs' ':!crates/*/tests/*'"),
+        "seul le code Rust de production des crates est muté"
+    );
+    assert!(recipe.contains("cargo mutants --in-diff target/mutants.diff --test-tool nextest"));
+    assert!(recipe.contains("2) echo \"MUTANTS MANQUÉS"), "un mutant manqué est affiché");
+    assert!(recipe.contains("exit 2 ;;"), "un mutant manqué fait échouer la recette");
+    Ok(())
+}

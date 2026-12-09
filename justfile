@@ -126,5 +126,24 @@ mail-up:
 mail-test: mail-up
     cargo nextest run --locked -p mail --profile mail
 
+# Test de mutation sur le seul code Rust modifié depuis BASE (P2-T2a, job CI `mutants`) : cargo-mutants change le code
+# exprès (`>` en `>=`, corps remplacé par `Ok(Default::default())`…) et rejoue les tests des crates touchées. Un mutant
+# « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée dans
+# `.cargo/mutants.toml`. Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
+mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target
+    git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
+    if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
+    status=0
+    cargo mutants --in-diff target/mutants.diff --test-tool nextest --no-shuffle --output target {{ARGS}} || status=$?
+    case "$status" in
+        0) echo "mutants : tous les mutants du diff sont détectés par les tests" ;;
+        3) echo "mutants : certains mutants bouclent (délai dépassé) ; détectés, mais à regarder" ;;
+        2) echo "MUTANTS MANQUÉS (aucun test ne les détecte) :" >&2; cat target/mutants.out/missed.txt >&2; exit 2 ;;
+        *) echo "mutants : échec (code $status), voir target/mutants.out" >&2; exit "$status" ;;
+    esac
+
 sim SEED="1":
     @echo "sim (graine {{SEED}}) arrive avec P2-T1" >&2; exit 1
