@@ -140,8 +140,8 @@ pub(crate) async fn create_recovery(
     Ok(())
 }
 
-/// Après l'ajout d'une passkey : révoque la session « recovery » `old` d'`agent` et ouvre la session complète `new`
-/// (rotation). `false` (rien d'écrit) si `old` n'est pas une session « recovery » ouverte de cet agent.
+/// Après l'ajout d'une passkey : révoque la session « recovery » `old` d'`agent` et toutes ses autres sessions, puis
+/// ouvre la session complète `new` (rotation). `false` (rien d'écrit) si `old` n'est pas une session « recovery » ouverte de cet agent.
 pub async fn upgrade_recovery(
     tx: &mut Transaction<'_, Postgres>,
     old: &SessionHash,
@@ -162,6 +162,15 @@ pub async fn upgrade_recovery(
     if revoked == 0 {
         return Ok(false);
     }
+    // Toute autre session du compte est fermée : une passkey perdue ou volée a pu en rouvrir une pendant la récupération.
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+         WHERE agent_id = $1::uuid AND revoked_at IS NULL",
+    )
+    .bind(agent.as_uuid().to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
     create(tx, new, agent, now).await?;
     Ok(true)
 }
