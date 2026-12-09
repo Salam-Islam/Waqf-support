@@ -150,13 +150,14 @@ systemctl daemon-reload
 # redémarrerait Docker). Le script remplace ses règles d'un seul coup et ne pose chaque saut qu'une fois.
 /usr/local/sbin/waqf-egress.sh
 systemctl enable --now waqf-egress.service >/dev/null
-units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer)
+units=(waqf-backup.service waqf-backup.timer waqf-backup-check.service waqf-backup-check.timer
+	waqf-restore-check.service waqf-restore-check.timer)
 missing=0
 for u in "${units[@]}"; do [[ -f $here/$u ]] || missing=1; done
 if ((missing == 0)); then
 	for u in "${units[@]}"; do install -m 644 -o root -g root "$here/$u" /etc/systemd/system/; done
 	systemctl daemon-reload
-	systemctl enable --now waqf-backup.timer waqf-backup-check.timer >/dev/null
+	systemctl enable --now waqf-backup.timer waqf-backup-check.timer waqf-restore-check.timer >/dev/null
 else
 	echo "unités waqf-backup* absentes à côté du script : sauvegarde non installée" >&2
 fi

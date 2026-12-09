@@ -1,0 +1,14 @@
+[Unit]
+After=docker.service
+Description=Contrôle de restauration de la sauvegarde et de la chaîne d'audit du staging Waqf
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30min
+User=deploy
+Environment=WAQF_BACKUPS=/srv/waqf/backups
+ExecStart=/srv/waqf/staging/restore-check.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/waqf/backups
+PrivateTmp=true
