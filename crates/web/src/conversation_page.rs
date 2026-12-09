@@ -227,7 +227,7 @@ pub(crate) async fn page(
         let mut conn = state.pool.acquire().await?;
         let page = inbox::conversation(&mut conn, number, read_scope(&principal), principal.agent()).await?;
         if let Some(page) = page.as_ref().filter(|p| p.head.sensitive) {
-            inbox::audit_sensitive_view(&mut conn, principal.agent(), &page.head.id).await?;
+            crate::audit_sensitive_view_once(&state, &mut conn, principal.agent(), &page.head.id).await?;
         }
         let agents =
             if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };

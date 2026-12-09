@@ -195,7 +195,17 @@ async fn run(
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
             Err(DomainError::SensitiveRequiresFourEyes) => return Ok(Outcome::Refused("triage-sensitive")),
-            Err(DomainError::SensitiveRequiresAdmin) => return Ok(Outcome::Refused("triage-sensitive-admin")),
+            Err(DomainError::SensitiveRequiresAdmin) => {
+                // Tentative refusée sur une demande sensible : inscrite (qui, quelle demande), sans rien changer d'autre.
+                // Au plus une ligne par agent, demande et fenêtre, comme une lecture (le journal ne se gonfle pas).
+                let key = crate::sensitive_audit_key("denied", agent, &id.to_string());
+                if !state.sensitive_views.already_counted(&key, now) {
+                    let entry = audit_entry(agent, id, "conversation.sensitive_denied", None)?;
+                    store::audit::append(&mut *state.pool.acquire().await?, &entry).await?;
+                    state.sensitive_views.hit(key, now);
+                }
+                return Ok(Outcome::Refused("triage-sensitive-admin"));
+            }
             Err(DomainError::InvalidTransition) => return Ok(Outcome::Refused("triage-invalid")),
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),

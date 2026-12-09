@@ -46,7 +46,25 @@ impl RateLimiter<[u8; 32]> {
     }
 }
 
+impl RateLimiter<[u8; 32]> {
+    /// Lecture d'une demande sensible : une inscription au journal par clé (agent, demande) et par
+    /// `SENSITIVE_VIEW_AUDIT_WINDOW` (audit du 9 déc. 2026, M7).
+    #[must_use]
+    pub fn sensitive_view() -> Self {
+        Self::new(limits::SENSITIVE_VIEW_AUDIT_WINDOW, 1)
+    }
+}
+
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
+    /// Vrai si `key` a déjà atteint son maximum dans sa fenêtre à `now`, sans rien compter. Verrou empoisonné :
+    /// faux, pour que l'appelant refasse son inscription plutôt que de l'omettre.
+    pub fn already_counted(&self, key: &K, now: Timestamp) -> bool {
+        let Ok(entries) = self.entries.lock() else { return false };
+        entries.get(key).is_some_and(|(start, count)| {
+            *count >= self.max && now.duration_since(*start).is_none_or(|age| age < self.window)
+        })
+    }
+
     fn new(window: Duration, max: u32) -> Self {
         Self { window, max, entries: Mutex::new(HashMap::new()) }
     }

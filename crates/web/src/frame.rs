@@ -48,7 +48,7 @@ pub(crate) async fn html(
             inbox::message_html(&mut conn, number, &message.to_string(), read_scope(&principal), principal.agent())
                 .await?;
         if let Some(found) = found.as_ref().filter(|f| f.sensitive) {
-            inbox::audit_sensitive_view(&mut conn, principal.agent(), &found.conversation_id).await?;
+            crate::audit_sensitive_view_once(&state, &mut conn, principal.agent(), &found.conversation_id).await?;
         }
         Ok::<_, RepoError>(found)
     };
