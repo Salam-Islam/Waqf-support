@@ -21,7 +21,7 @@ Téléchargements = total depuis la création de la crate. Propriétaires = comp
 | `sqlx` | 0.9.1 | 2026-11-18 | MIT OR Apache-2.0 | 205 M | abonander, mehcode | SQL vérifié à la compilation, migrations (ADR 0002) |
 | `askama` | 0.16.1 | 2026-09-04 | MIT OR Apache-2.0 | 66 M | GuillaumeGomez, djc, Kijewski, askama-rs | Templates vérifiés à la compilation (ADR 0003) |
 | `askama_web` | 0.16.0 | 2026-04-29 | MIT OR Apache-2.0 | 0,6 M | GuillaumeGomez, Kijewski, askama-rs | **Non utilisé** : remplacé par 10 lignes maison dans `web` (PR #13), car il tirait `syn` 2 en double |
-| `serde` | 1.0.229 | 2026-07-18 | MIT OR Apache-2.0 | 1 825 M | dtolnay, serde-rs | Sérialisation (événements JSON, configuration) |
+| `serde` | 1.0.228 | 2025-09-27 | MIT OR Apache-2.0 | 1 825 M | dtolnay, serde-rs | Sérialisation (événements JSON, configuration) |
 | `serde_json` | 1.0.154 | 2026-10-11 | MIT OR Apache-2.0 | 1 733 M | dtolnay, serde-rs | JSON |
 | `thiserror` | 2.0.21 | 2026-09-23 | MIT OR Apache-2.0 | 1 999 M | dtolnay | Erreurs des bibliothèques (CLAUDE.md) |
 | `anyhow` | 1.0.105 | 2026-11-23 | MIT OR Apache-2.0 | 1 250 M | dtolnay | Erreurs de `app` uniquement — publiée il y a 9 jours : prendre la précédente si la quarantaine est portée à 14 jours |
