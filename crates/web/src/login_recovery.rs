@@ -1,7 +1,7 @@
 //! Connexion par code de récupération (P0-T8b3b2, SPEC F-AUTH-3, AC-AUTH-4) : ouvre une session « recovery » de
 //! 15 min, qui ne sert qu'à ajouter une passkey. Limites : celle de la connexion par IP, puis
-//! `limits::RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT` par adresse, comptées sur une empreinte HMAC (jamais l'adresse en clair),
-//! avant toute lecture du code. Même refus pour une adresse inconnue, un code faux, utilisé ou mal formé.
+//! `limits::RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT` par couple (IP, adresse), comptées sur une empreinte HMAC (jamais
+//! l'adresse en clair), avant toute lecture du code. Jamais par adresse seule (audit du 9 déc. 2026, M5). Même refus pour une adresse inconnue, un code faux, utilisé ou mal formé.
 
 use std::net::SocketAddr;
 
@@ -12,6 +12,7 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::EmailAddress;
+use domain::audit::IpHash;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
@@ -29,10 +30,12 @@ use crate::{AppState, no_store};
 /// Page où la session « recovery » mène : l'ajout d'une passkey.
 const ADD_PASSKEY_PATH: &str = "/passkeys/new";
 
-/// Empreinte de l'adresse (casse ignorée) pour la limite par compte, avec séparation de domaine.
-fn account_key(key: &IpHashKey, email: &EmailAddress) -> Option<[u8; 32]> {
+/// Empreinte du couple (IP, adresse, casse ignorée) pour la limite, avec séparation de domaine. L'empreinte d'IP a une
+/// taille fixe : aucune ambiguïté entre les deux parties.
+fn ip_account_key(key: &IpHashKey, ip: &IpHash, email: &EmailAddress) -> Option<[u8; 32]> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).ok()?;
-    mac.update(b"waqf:recovery-account:");
+    mac.update(b"waqf:recovery-ip-account:");
+    mac.update(ip.as_bytes());
     mac.update(email.as_str().to_lowercase().as_bytes());
     Some(mac.finalize().into_bytes().into())
 }
@@ -55,10 +58,10 @@ pub(crate) async fn recover(
     };
     let now = state.clock.now();
     let Ok(email) = EmailAddress::parse(&req.email) else { return refused(&state, &headers) };
-    let Some(account) = account_key(&state.settings.ip_hash_key, &email) else {
+    let Some(pair) = ip_account_key(&state.settings.ip_hash_key, &ip_hash, &email) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    if state.login.recovery_accounts.hit(account, now) != Verdict::Allowed {
+    if state.login.recovery_pairs.hit(pair, now) != Verdict::Allowed {
         return gate_refused(&state, &headers, StatusCode::TOO_MANY_REQUESTS);
     }
     let Some(code) = parse_code(&req.code) else { return refused(&state, &headers) };
