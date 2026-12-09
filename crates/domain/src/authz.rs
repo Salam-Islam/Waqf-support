@@ -3,8 +3,7 @@
 //! être fabriquée sans passer par ces fonctions. Rien ici n'est `Clone` ni `Copy` (relecture de sécurité, M1) :
 //! une capacité vaut pour une commande et ne se garde pas dans un état durable.
 
-use crate::conversation::Sensitivity;
-use crate::ids::{AgentId, ConversationId};
+use crate::ids::AgentId;
 use crate::role::Role;
 
 /// Jeton privé : rend les capacités impossibles à écrire littéralement hors de ce module.
@@ -50,8 +49,6 @@ impl Principal {
 pub enum Denied {
     #[error("rôle insuffisant")]
     Role,
-    #[error("la 2ᵉ validation doit venir d'un autre agent")]
-    SameAgent,
     #[error("compte désactivé")]
     Disabled,
 }
@@ -95,16 +92,6 @@ pub struct CanInviteAgent {
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanEditKb {
     agent: AgentId,
-    _p: Private,
-}
-
-/// Résoudre **une** demande sensible : un agent qui traite, plus la 2ᵉ validation d'un admin distinct (quatre yeux),
-/// donnée pour cette conversation seulement. La checklist et le refus d'une autre conversation s'ajoutent à P2-T9.
-#[derive(Debug, PartialEq, Eq)]
-pub struct CanResolveSensitive {
-    agent: AgentId,
-    second: AgentId,
-    conversation: ConversationId,
     _p: Private,
 }
 
@@ -176,20 +163,6 @@ impl CanEditKb {
         self.agent
     }
 }
-impl CanResolveSensitive {
-    #[must_use]
-    pub fn agent(&self) -> AgentId {
-        self.agent
-    }
-    #[must_use]
-    pub fn second(&self) -> AgentId {
-        self.second
-    }
-    #[must_use]
-    pub fn conversation(&self) -> ConversationId {
-        self.conversation
-    }
-}
 
 /// SPEC §0 : `agent`, `kb_editor` et `admin` traitent les conversations ; `viewer` ne fait que lire.
 fn handles_conversations(role: Role) -> bool {
@@ -201,37 +174,6 @@ fn handles_conversations(role: Role) -> bool {
 
 fn allow(granted: bool) -> Result<(), Denied> {
     if granted { Ok(()) } else { Err(Denied::Role) }
-}
-
-/// Conversations qu'un agent peut lire (P1-T8a, D3 ; décision du propriétaire du 9 déc. 2026) : une conversation
-/// sensible n'est visible que de l'admin et de la personne assignée. L'identité de l'agent est passée à part aux requêtes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadScope {
-    /// Admin : tout.
-    All,
-    /// Rôles qui traitent des conversations, hors admin : les non sensibles, et les sensibles qui leur sont assignées.
-    AssignedSensitive,
-    /// `viewer` : jamais une conversation sensible, même assignée.
-    NonSensitive,
-}
-
-pub fn read_scope(p: &Principal) -> ReadScope {
-    match p.role {
-        Role::Admin => ReadScope::All,
-        Role::Agent | Role::KbEditor => ReadScope::AssignedSensitive,
-        Role::Viewer => ReadScope::NonSensitive,
-    }
-}
-
-/// Une conversation est-elle lisible pour `agent` sous la portée `scope` ? Même règle que les requêtes de lecture de
-/// `store`, rejouée sur la conversation chargée : l'état décidé est alors l'état vérifié.
-#[must_use]
-pub fn may_read(scope: ReadScope, agent: AgentId, sensitivity: Sensitivity, assignee: Option<AgentId>) -> bool {
-    match (scope, sensitivity) {
-        (ReadScope::All, _) | (_, Sensitivity::Normal) => true,
-        (ReadScope::AssignedSensitive, Sensitivity::Sensitive) => assignee == Some(agent),
-        (ReadScope::NonSensitive, Sensitivity::Sensitive) => false,
-    }
 }
 
 pub fn can_reply(p: &Principal) -> Result<CanReply, Denied> {
@@ -257,17 +199,4 @@ pub fn can_invite_agent(p: &Principal) -> Result<CanInviteAgent, Denied> {
 
 pub fn can_edit_kb(p: &Principal) -> Result<CanEditKb, Denied> {
     allow(matches!(p.role, Role::Admin | Role::KbEditor)).map(|()| CanEditKb { agent: p.agent, _p: Private })
-}
-
-/// `first` traite la conversation `conversation` ; `second`, un admin distinct, valide celle-ci et nulle autre.
-pub fn can_resolve_sensitive(
-    first: &Principal,
-    second: &Principal,
-    conversation: ConversationId,
-) -> Result<CanResolveSensitive, Denied> {
-    allow(handles_conversations(first.role) && second.role == Role::Admin)?;
-    if first.agent == second.agent {
-        return Err(Denied::SameAgent);
-    }
-    Ok(CanResolveSensitive { agent: first.agent, second: second.agent, conversation, _p: Private })
 }

@@ -60,16 +60,15 @@ async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, String)> {
 }
 
 /// Une conversation du contact « Nadia » (adresse en example.net) ; renvoie son numéro.
-async fn conversation(pool: &PgPool, subject: &str, priority: &str, sensitive: bool) -> R<i64> {
+async fn conversation(pool: &PgPool, subject: &str, priority: &str) -> R<i64> {
     let number: i64 = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia' || gen_random_uuid() || '@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, channel, subject, status, status_since, priority, sensitive)
-         SELECT id, 'email', $1, 'open', now(), $2::conv_priority, $3 FROM c RETURNING number",
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since, priority)
+         SELECT id, 'email', $1, 'open', now(), $2::conv_priority FROM c RETURNING number",
     )
     .bind(subject)
     .bind(priority)
-    .bind(sensitive)
     .fetch_one(pool)
     .await?;
     Ok(number)
@@ -125,8 +124,7 @@ fn row<'a>(html: &'a str, subject: &str) -> Result<&'a str, String> {
 async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, "Horaires", "normal", false).await?;
-    let s = conversation(&pool, "sujet-confidentiel", "normal", true).await?;
+    let n = conversation(&pool, "Horaires", "normal").await?;
     let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
     let (_, conversation) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let (_, login) = get(&app, "/login", "").await?;
@@ -138,13 +136,6 @@ async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
     assert_ne!(titles[0], titles[2]);
     assert_ne!(titles[1], titles[2]);
     assert!(titles[1].is_some_and(|t| t.contains("WS-") && t.contains("Horaires")), "{:?}", titles[1]);
-    // Conversation sensible : le numéro seul, pour que le sujet ne parte pas dans l'historique du navigateur.
-    let (_, admin) = signed_in(&pool, "admin@example.org", "admin").await?;
-    let (status, sensitive) = get(&app, &format!("/c/WS-{s}"), &admin).await?;
-    assert_eq!(status, StatusCode::OK);
-    let shown = title(&sensitive);
-    assert!(shown.is_some_and(|t| t.contains(&format!("WS-{s}")) && !t.contains("confidentiel")), "{shown:?}");
-    assert!(sensitive.contains("sujet-confidentiel"), "le sujet reste dans la page elle-même");
     Ok(())
 }
 
@@ -152,7 +143,7 @@ async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_skip_link_targets_main(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, "Horaires", "normal", false).await?;
+    let n = conversation(&pool, "Horaires", "normal").await?;
     for (uri, lang) in [
         ("/inbox?view=open".to_owned(), "fr"),
         (format!("/c/WS-{n}"), "fr"),
@@ -177,7 +168,7 @@ async fn ac_p1_t8d_skip_link_targets_main(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, "Horaires", "normal", false).await?;
+    let n = conversation(&pool, "Horaires", "normal").await?;
     message(&pool, n, "inbound", "Salam", None).await?;
     flag_last(&pool, n).await?;
     for uri in ["/inbox?view=open".to_owned(), format!("/c/WS-{n}")] {
@@ -208,7 +199,7 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
 async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
-    let n = conversation(&pool, "Compte", "urgent", true).await?;
+    let n = conversation(&pool, "Compte", "urgent").await?;
     message(&pool, n, "inbound", "un", None).await?;
     flag_last(&pool, n).await?;
     let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
@@ -223,16 +214,12 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     ] {
         assert!(line.contains(&format!(r#"<span class="{class}">{}{text}</span>"#, icon(name))), "{text} : {line}");
     }
-    assert!(
-        line.contains(&format!(r#"<p class="conv-note">{}Sensible, aperçu masqué</p>"#, icon("view-sensitive"))),
-        "{line}"
-    );
     assert!(line.contains(r#"<span class="visually-hidden"> Réponse attendue</span>"#), "{line}");
     let item = line.split("</li>").next().unwrap_or_default();
-    assert_eq!(item.matches("<svg").count(), 4, "{item}");
+    assert_eq!(item.matches("<svg").count(), 3, "{item}");
     assert_eq!(
         item.matches(r#"aria-hidden="true"><use"#).count(),
-        4,
+        3,
         "toute icône de la ligne est décorative : {item}"
     );
     Ok(())
@@ -242,14 +229,13 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
-    let n = conversation(&pool, "Compte", "normal", true).await?;
+    let n = conversation(&pool, "Compte", "normal").await?;
     message(&pool, n, "inbound", "un", None).await?;
     flag_last(&pool, n).await?;
     let (_, inbox) = get(&app, "/inbox?view=open", &cookie).await?;
     let line = row(&inbox, "Compte")?;
     assert!(!line.contains("<strong>"), "plus de <strong> collés : {line}");
-    // Sensible (mention, aperçu masqué), expéditeur non vérifié (une seule marque pour suspect + différent), indésirable.
-    assert!(line.contains("</svg>Sensible, aperçu masqué</p>"), "{line}");
+    // Expéditeur non vérifié (une seule marque pour suspect + différent), indésirable.
     assert_eq!(line.matches("<span class=\"mark mark-warn\">").count(), 2, "{line}");
     for text in ["Expéditeur non vérifié", "Courrier indésirable"] {
         assert!(line.contains(&format!("</svg>{text}</span>")), "{text} : {line}");
@@ -267,7 +253,6 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
     assert_eq!(group.matches("<p>").count(), 4, "{group}");
     assert!(page.contains("<p class=\"badge badge-warn\" role=\"note\">"), "{page}");
-    assert!(page.contains("<span class=\"badge badge-warn\">Sensible</span>"), "{page}");
     assert!(page.contains("class=\"message message-inbound\""), "{page}");
     Ok(())
 }
@@ -277,18 +262,18 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     // A : dernier message reçu, texte nouveau stocké, blancs et contrôles bidirectionnels, priorité haute.
-    let a = conversation(&pool, "sujet-a", "high", false).await?;
+    let a = conversation(&pool, "sujet-a", "high").await?;
     message(&pool, a, "inbound", "ancien\n> cité", Some("Salam,\n\n  l'écran\u{202E}   affiche   mal")).await?;
     // B : la dernière main est une réponse de l'agent ; priorité normale.
-    let b = conversation(&pool, "sujet-b", "normal", false).await?;
+    let b = conversation(&pool, "sujet-b", "normal").await?;
     message(&pool, b, "inbound", "question", None).await?;
     message(&pool, b, "public_reply", "réponse-publique", None).await?;
     // C : une note interne arrive après le message reçu : ni aperçu, ni effet sur « réponse attendue ».
-    let c = conversation(&pool, "sujet-c", "urgent", false).await?;
+    let c = conversation(&pool, "sujet-c", "urgent").await?;
     message(&pool, c, "inbound", "texte-reçu-c", None).await?;
     message(&pool, c, "internal_note", "note-secrète-interne", None).await?;
     // D : un texte de 300 caractères est coupé à 140.
-    let d = conversation(&pool, "sujet-d", "normal", false).await?;
+    let d = conversation(&pool, "sujet-d", "normal").await?;
     message(&pool, d, "inbound", &"x".repeat(300), None).await?;
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     let (la, lb, lc, ld) =
@@ -312,15 +297,15 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     assert!(!lb.contains("is-awaiting"), "{lb}");
     // Une conversation sans message n'a ni aperçu ni attente ; un texte nouveau vide (réponse faite de la seule
     // citation) laisse la place au corps.
-    let e = conversation(&pool, "sujet-e", "normal", false).await?;
-    let f = conversation(&pool, "sujet-f", "normal", false).await?;
+    let e = conversation(&pool, "sujet-e", "normal").await?;
+    let f = conversation(&pool, "sujet-f", "normal").await?;
     message(&pool, f, "inbound", "corps-seulement-cité", Some("")).await?;
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(row(&html, "sujet-f")?.contains("corps-seulement-cité"), "aperçu vide malgré un corps");
     // Une réponse annulée ou en échec n'a jamais atteint le contact : elle ne sert pas d'aperçu et la réponse reste
     // attendue (relecture de la PR : la liste ne doit pas dire « répondu » à tort).
     for (subject, delivery) in [("sujet-g", "cancelled"), ("sujet-h", "failed")] {
-        let n = conversation(&pool, subject, "normal", false).await?;
+        let n = conversation(&pool, subject, "normal").await?;
         message(&pool, n, "inbound", &format!("question-{delivery}"), Some(" \n ")).await?;
         message(&pool, n, "public_reply", &format!("jamais-partie-{delivery}"), None).await?;
         sqlx::query("UPDATE messages SET delivery = $1::message_delivery WHERE body_text = $2")
@@ -339,30 +324,5 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     sqlx::query("UPDATE conversations SET status = 'pending' WHERE number = $1").bind(a).execute(&pool).await?;
     let (_, html) = get(&app, "/inbox?view=pending", &cookie).await?;
     assert!(!row(&html, "sujet-a")?.contains("is-awaiting"));
-    Ok(())
-}
-
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_no_preview_for_sensitive(pool: PgPool) -> R<()> {
-    let app = app(&pool)?;
-    let (_, admin) = signed_in(&pool, "admin@example.org", "admin").await?;
-    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let n = conversation(&pool, "sujet-sensible", "normal", true).await?;
-    message(&pool, n, "inbound", "contenu-confidentiel-123", Some("contenu-confidentiel-123")).await?;
-    let (status, html) = get(&app, "/inbox?view=sensitive", &admin).await?;
-    assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("sujet-sensible"), "l'admin voit la conversation dans la liste");
-    assert!(!html.contains("contenu-confidentiel"), "aucun aperçu : la liste contournerait l'audit : {html}");
-    assert!(!row(&html, "sujet-sensible")?.contains("class=\"preview\""));
-    let (_, html) = get(&app, "/inbox?view=open", &admin).await?;
-    assert!(html.contains("sujet-sensible") && !html.contains("contenu-confidentiel"));
-    let (_, html) = get(&app, "/inbox?view=open", &viewer).await?;
-    assert!(!html.contains("sujet-sensible") && !html.contains("contenu-confidentiel"));
-    // Aucune lecture n'a été tracée par la liste : seule la page de la conversation audite.
-    let audited: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'conversation.sensitive_viewed'")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(audited, 0);
     Ok(())
 }

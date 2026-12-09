@@ -1,14 +1,11 @@
 //! HTML d'un email dans une iframe isolée (P1-T6c, EMAIL §6, plan P1-T6 D1 et D3) : `GET /c/WS-n/m/{message}/html`.
-//! Même portée de lecture que la page (404 pour un `viewer` sur une conversation sensible), lecture sensible auditée
-//! ici aussi (l'URL peut être ouverte seule), message vérifié dans la conversation. Le HTML stocké est nettoyé de
-//! nouveau avec la règle en vigueur. CSP propre, avec `sandbox` : enfermé même ouvert hors de l'iframe.
+//! Réservé à un agent connecté, message vérifié dans la conversation. Le HTML stocké est nettoyé de nouveau avec la règle en vigueur. CSP propre, avec `sandbox` : enfermé même ouvert hors de l'iframe.
 
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use domain::authz::read_scope;
 use mail::html::{Sanitized, sanitize};
 use store::conversation::RepoError;
 use store::inbox;
@@ -34,26 +31,21 @@ pub(crate) async fn html(
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
+    // Connexion exigée ; tout agent connecté lit toutes les conversations.
+    match signed_in(&state, &headers).await {
+        Ok(Some(_)) => {}
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
         Err(error) => {
             tracing::error!(%error, "html d'un message : session illisible");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
-    };
+    }
     let found = async {
-        let mut conn = state.pool.acquire().await?;
-        let found =
-            inbox::message_html(&mut conn, number, &message.to_string(), read_scope(&principal), principal.agent())
-                .await?;
-        if let Some(found) = found.as_ref().filter(|f| f.sensitive) {
-            crate::audit_sensitive_view_once(&state, &mut conn, principal.agent(), &found.conversation_id).await?;
-        }
-        Ok::<_, RepoError>(found)
+        let mut conn = state.pool.acquire().await.map_err(RepoError::from)?;
+        inbox::message_html(&mut conn, number, &message.to_string()).await
     };
     let html = match found.await {
-        Ok(Some(found)) => found.html,
+        Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
             tracing::error!(%error, "html d'un message illisible");

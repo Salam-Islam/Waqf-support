@@ -59,24 +59,17 @@ async fn get(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, String)> {
 }
 
 /// Une conversation `subject`, au statut donné, d'un contact « Nadia » ; renvoie son numéro.
-async fn conversation(
-    pool: &PgPool,
-    subject: &str,
-    status: &str,
-    assignee: Option<AgentId>,
-    sensitive: bool,
-) -> R<i64> {
+async fn conversation(pool: &PgPool, subject: &str, status: &str, assignee: Option<AgentId>) -> R<i64> {
     let number: i64 = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia' || gen_random_uuid() || '@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, channel, subject, status, status_since, snoozed_until, status_by_kind, assignee_id, sensitive)
-         SELECT id, 'email', $1, $2::conv_status, now(), CASE WHEN $2 = 'snoozed' THEN now() + interval '1 day' END, CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END, $3::uuid, $4
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since, snoozed_until, status_by_kind, assignee_id)
+         SELECT id, 'email', $1, $2::conv_status, now(), CASE WHEN $2 = 'snoozed' THEN now() + interval '1 day' END, CASE WHEN $2 IN ('resolved', 'spam') THEN 'system' END, $3::uuid
          FROM c RETURNING number",
     )
     .bind(subject)
     .bind(status)
     .bind(assignee.map(|a| a.to_string()))
-    .bind(sensitive)
     .fetch_one(pool)
     .await?;
     Ok(number)
@@ -95,22 +88,21 @@ async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
-    conversation(&pool, "sujet-libre", "open", None, false).await?;
-    conversation(&pool, "sujet-mien", "pending", Some(me), false).await?;
-    conversation(&pool, "sujet-autre", "open", Some(other), false).await?;
-    conversation(&pool, "sujet-attente", "pending", None, false).await?;
-    conversation(&pool, "sujet-resolu", "resolved", None, false).await?;
-    conversation(&pool, "sujet-spam", "spam", None, false).await?;
-    conversation(&pool, "sujet-sensible", "open", Some(other), true).await?;
-    let all = ["libre", "mien", "autre", "attente", "resolu", "spam", "sensible"];
+    conversation(&pool, "sujet-libre", "open", None).await?;
+    conversation(&pool, "sujet-mien", "pending", Some(me)).await?;
+    conversation(&pool, "sujet-autre", "open", Some(other)).await?;
+    conversation(&pool, "sujet-attente", "pending", None).await?;
+    conversation(&pool, "sujet-resolu", "resolved", None).await?;
+    conversation(&pool, "sujet-spam", "spam", None).await?;
+    conversation(&pool, "sujet-admin", "open", Some(other)).await?;
+    let all = ["libre", "mien", "autre", "attente", "resolu", "spam", "admin"];
     for (view, expected) in [
         ("unassigned", &["libre"][..]),
         ("mine", &["mien"]),
         ("pending", &["mien", "attente"]),
-        ("open", &["libre", "autre", "sensible"]),
+        ("open", &["libre", "autre", "admin"]),
         ("resolved", &["resolu"]),
         ("spam", &["spam"]),
-        ("sensitive", &["sensible"]),
     ] {
         let (status, body) = get(&app, &format!("/inbox?view={view}"), &cookie).await?;
         assert_eq!(status, StatusCode::OK, "{view}");
@@ -119,28 +111,30 @@ async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
             assert_eq!(shown, expected.contains(&subject), "vue {view}, sujet {subject}");
         }
     }
-    assert_eq!(get(&app, "/inbox?view=late", &cookie).await?.0, StatusCode::NOT_FOUND);
+    // « late » n'existe pas encore ; « sensitive » n'existe plus (une étiquette suffit, 9 déc. 2026).
+    for view in ["late", "sensitive"] {
+        assert_eq!(get(&app, &format!("/inbox?view={view}"), &cookie).await?.0, StatusCode::NOT_FOUND, "{view}");
+    }
     assert_eq!(get(&app, "/inbox?view=open&after=XX-1", &cookie).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
 
+/// Toute l'équipe voit toutes les demandes (décision du propriétaire du 9 déc. 2026) : un `viewer` reçoit la même
+/// liste et les mêmes compteurs qu'un admin.
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_sensitive_visibility(pool: PgPool) -> R<()> {
+async fn ac_p1_t8a_every_role_sees_every_request(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
-    let hidden = conversation(&pool, "sujet-sensible", "open", None, true).await?;
-    conversation(&pool, "sujet-normal", "open", None, false).await?;
-    let (status, body) = get(&app, "/inbox?view=open", &viewer).await?;
+    let (other, admin) = signed_in(&pool, "a@example.org", "admin").await?;
+    conversation(&pool, "sujet-admin", "open", Some(other)).await?;
+    conversation(&pool, "sujet-normal", "open", None).await?;
+    let (status, seen) = get(&app, "/inbox?view=open", &viewer).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("sujet-normal") && !body.contains("sujet-sensible"));
-    assert!(!body.contains("view=sensitive"), "pas d'onglet Sensibles pour un viewer");
-    assert_eq!(get(&app, "/inbox?view=sensitive", &viewer).await?.0, StatusCode::NOT_FOUND);
-    // Une conversation sensible ne sert pas non plus de point de départ d'une page.
-    let (_, body) = get(&app, &format!("/inbox?view=open&after=WS-{hidden}"), &viewer).await?;
-    assert!(!body.contains("sujet-normal"), "curseur invisible : page vide");
-    let (_, body) = get(&app, "/inbox?view=open", &agent).await?;
-    assert!(body.contains("sujet-normal") && body.contains("sujet-sensible"));
+    assert!(seen.contains("sujet-normal") && seen.contains("sujet-admin"), "{seen}");
+    let (_, reference) = get(&app, "/inbox?view=open", &admin).await?;
+    for view in ["unassigned", "pending", "open"] {
+        assert_eq!(shown_count(&seen, view)?, shown_count(&reference, view)?, "{view}");
+    }
     Ok(())
 }
 
@@ -149,7 +143,7 @@ async fn ac_p1_t8a_pagination_bounded_and_stable(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for n in 0..55 {
-        conversation(&pool, &format!("page-{n:02}"), "open", None, false).await?;
+        conversation(&pool, &format!("page-{n:02}"), "open", None).await?;
     }
     sqlx::query("UPDATE conversations SET updated_at = '2026-01-01'::timestamptz + number * interval '1 minute'")
         .execute(&pool)
@@ -174,7 +168,7 @@ async fn ac_p1_t8a_pagination_bounded_and_stable(pool: PgPool) -> R<()> {
 async fn ac_p1_t8a_subject_escaped(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
-    conversation(&pool, "<script>alert(1)</script><img src=x onerror=alert(2)>", "open", None, false).await?;
+    conversation(&pool, "<script>alert(1)</script><img src=x onerror=alert(2)>", "open", None).await?;
     let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(body.contains("&#60;script&#62;alert(1)") || body.contains("&lt;script&gt;alert(1)"), "{body}");
     assert!(!body.contains("<script>alert") && !body.contains("<img src=x"));
@@ -188,7 +182,7 @@ async fn ac_p1_t8a_bidi_controls_neutralized(pool: PgPool) -> R<()> {
     let controls =
         ['\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'];
     let subject: String = controls.iter().map(|c| format!("x{c}")).collect();
-    conversation(&pool, &format!("bidi-{subject}"), "open", None, false).await?;
+    conversation(&pool, &format!("bidi-{subject}"), "open", None).await?;
     sqlx::query("UPDATE contacts SET display_name = 'Nadia' || chr(8238) || 'gpj.exe'").execute(&pool).await?;
     let (_, body) = get(&app, "/inbox?view=open", &cookie).await?;
     assert!(!body.contains(controls), "aucun contrôle bidirectionnel affiché");
@@ -213,27 +207,26 @@ async fn ac_p1_t8d_view_counts_match_lists(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
-    for (subject, status, who, sensitive) in [
-        ("libre-1", "open", None, false),
-        ("libre-2", "open", None, false),
-        ("libre-sensible", "open", None, true),
-        ("mien-ouvert", "open", Some(me), false),
-        ("mien-attente", "pending", Some(me), false),
-        ("mien-reporte", "snoozed", Some(me), false),
-        ("mien-resolu", "resolved", Some(me), false),
-        ("autre-ouvert", "open", Some(other), false),
-        ("autre-sensible", "pending", Some(other), true),
-        ("attente-libre", "pending", None, false),
-        ("reporte-libre", "snoozed", None, false),
-        ("resolu-1", "resolved", None, false),
-        ("resolu-2", "resolved", None, false),
-        ("spam-1", "spam", None, false),
+    for (subject, status, who) in [
+        ("libre-1", "open", None),
+        ("libre-2", "open", None),
+        ("mien-ouvert", "open", Some(me)),
+        ("mien-attente", "pending", Some(me)),
+        ("mien-reporte", "snoozed", Some(me)),
+        ("mien-resolu", "resolved", Some(me)),
+        ("autre-ouvert", "open", Some(other)),
+        ("autre-attente", "pending", Some(other)),
+        ("attente-libre", "pending", None),
+        ("reporte-libre", "snoozed", None),
+        ("resolu-1", "resolved", None),
+        ("resolu-2", "resolved", None),
+        ("spam-1", "spam", None),
     ] {
-        conversation(&pool, subject, status, who, sensitive).await?;
+        conversation(&pool, subject, status, who).await?;
     }
     let (_, home) = get(&app, "/inbox?view=open", &cookie).await?;
     let mut total = 0;
-    for view in ["unassigned", "mine", "pending", "open", "sensitive"] {
+    for view in ["unassigned", "mine", "pending", "open"] {
         let (status, list) = get(&app, &format!("/inbox?view={view}"), &cookie).await?;
         assert_eq!(status, StatusCode::OK, "{view}");
         let shown = shown_count(&home, view)?.ok_or_else(|| format!("compteur absent pour {view}"))?;
@@ -243,43 +236,6 @@ async fn ac_p1_t8d_view_counts_match_lists(pool: PgPool) -> R<()> {
     assert!(total >= 10, "le jeu de données couvre bien plusieurs vues : {total}");
     for view in ["resolved", "spam"] {
         assert_eq!(shown_count(&home, view)?, None, "pas de compteur pour {view} (croissance sans borne)");
-    }
-    Ok(())
-}
-
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_counts_hide_sensitive_from_viewer(pool: PgPool) -> R<()> {
-    let app = app(&pool)?;
-    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (me, agent) = signed_in(&pool, "a@example.org", "admin").await?;
-    for (subject, status, who, sensitive) in [
-        ("libre", "open", None, false),
-        ("libre-sensible-1", "open", None, true),
-        ("libre-sensible-2", "open", None, true),
-        ("mien-sensible", "open", Some(me), true),
-        ("attente-sensible", "pending", None, true),
-        ("reporte-sensible", "snoozed", None, true),
-        ("resolu-sensible", "resolved", None, true),
-    ] {
-        conversation(&pool, subject, status, who, sensitive).await?;
-    }
-    let (_, page) = get(&app, "/inbox?view=open", &viewer).await?;
-    assert!(!page.contains("view=sensitive"), "pas de vue Sensibles pour un viewer");
-    for (view, expected) in [("unassigned", "1"), ("mine", "0"), ("pending", "0"), ("open", "1")] {
-        assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "viewer, vue {view}");
-        // Chaque compteur est égal à la longueur de la liste de la même vue, pour le même viewer.
-        let (_, list) = get(&app, &format!("/inbox?view={view}"), &viewer).await?;
-        assert_eq!(listed(&list).to_string(), expected, "viewer, liste de la vue {view}");
-        assert!(!list.contains("sensible"), "viewer, vue {view} : aucune conversation sensible listée");
-    }
-    // Une sensible reportée ou résolue n'est comptée nulle part pour lui, ni listée dans Résolues.
-    let (_, resolved) = get(&app, "/inbox?view=resolved", &viewer).await?;
-    assert_eq!(listed(&resolved), 0, "{resolved}");
-    let (_, page) = get(&app, "/inbox?view=open", &agent).await?;
-    for (view, expected) in [("unassigned", "3"), ("mine", "1"), ("pending", "1"), ("open", "4"), ("sensitive", "5")] {
-        assert_eq!(shown_count(&page, view)?.as_deref(), Some(expected), "agent, vue {view}");
-        let (_, list) = get(&app, &format!("/inbox?view={view}"), &agent).await?;
-        assert_eq!(listed(&list).to_string(), expected, "agent, liste de la vue {view}");
     }
     Ok(())
 }
@@ -296,8 +252,8 @@ async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let number = conversation(&pool, "ouverte", "open", None, false).await?;
-    let resolved = conversation(&pool, "close", "resolved", None, false).await?;
+    let number = conversation(&pool, "ouverte", "open", None).await?;
+    let resolved = conversation(&pool, "close", "resolved", None).await?;
     let dialog = "<dialog id=\"shortcuts-help\"";
     for path in ["/inbox?view=open".to_owned(), format!("/c/WS-{number}")] {
         let (_, body) = get(&app, &path, &agent).await?;

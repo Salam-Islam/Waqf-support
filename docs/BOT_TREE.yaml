@@ -14,7 +14,7 @@
 #     body: {fr, ar, en}           # texte de la réponse (answer)
 #     links: [{type: article|video|url, ref, label: {…}}]
 #     product / topic: valeurs du catalogue (deviennent des attributs de la conversation)
-#     sensitive: true              # déclenche F-SENSITIVE (jamais d'IA, checklist, 4 yeux)
+#     sensitive: true              # F-SENSITIVE-3 : jamais d'IA, réponse fixe = lien vers la procédure officielle
 #     ai_followup: true|false      # à partir de P7 : autoriser une question libre traitée par l'IA après cette feuille
 #     status: publie | a_completer
 #     children: [ ... ]

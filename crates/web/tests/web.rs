@@ -425,7 +425,7 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
     }
     assert_eq!(sprite.matches("http").count(), 1, "seule adresse : l'espace de noms SVG de la racine");
     // Noms calculés par un gabarit (une icône par vue, par marque de la liste, reporter ou réveiller) : listés ici.
-    let views = ["mine", "unassigned", "open", "pending", "sensitive", "resolved", "spam"].map(|v| format!("view-{v}"));
+    let views = ["mine", "unassigned", "open", "pending", "resolved", "spam"].map(|v| format!("view-{v}"));
     let mut wanted: Vec<String> =
         views.into_iter().chain(["snooze", "wake", "mark-priority", "mark-warn"].map(String::from)).collect();
     let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");

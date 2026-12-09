@@ -1,7 +1,7 @@
 //! P0-T4 : autorisation par capacités. La matrice attendue est SPEC §0, recopiée ici à la main.
 
 use domain::authz::{self, AccountState, CanIngest, Denied, Principal};
-use domain::conversation::{Actor, ConversationStatus, DomainError, Sensitivity};
+use domain::conversation::{Actor, ConversationStatus};
 use domain::decide::{Command, Event, State, apply, decide};
 use domain::{AgentId, ConversationId, IdError, Role, TagId, Timestamp};
 use uuid::Uuid;
@@ -72,8 +72,7 @@ fn build(name: &str, p: &Principal) -> Result<Option<Command>, Box<dyn std::erro
 #[test]
 fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
     let now = Timestamp::from_unix_micros(1)?;
-    let open =
-        Command::Open { cap: CanIngest::for_reception_job(), id: conversation(7)?, sensitivity: Sensitivity::Normal };
+    let open = Command::Open { cap: CanIngest::for_reception_job(), id: conversation(7)? };
     let opened = apply(&State::NotOpened, decide(&State::NotOpened, open, now)?.events())?;
     assert_eq!(Role::ALL.len(), MATRIX.len());
     for (column, role) in Role::ALL.into_iter().enumerate() {
@@ -129,23 +128,6 @@ fn ac_p0_t4_capability_carries_its_agent() -> TestResult {
 }
 
 #[test]
-fn ac_p0_t4_sensitive_resolution_needs_admin_second_agent() -> TestResult {
-    let (first, target) = (active(1, Role::Agent)?, conversation(7)?);
-    for role in Role::ALL {
-        let second = active(2, role)?;
-        let got =
-            authz::can_resolve_sensitive(&first, &second, target).map(|c| (c.agent(), c.second(), c.conversation()));
-        let want = if role == Role::Admin { Ok((agent(1)?, agent(2)?, target)) } else { Err(Denied::Role) };
-        assert_eq!(got, want, "2ᵉ validation par {role:?}");
-    }
-    let admin = active(1, Role::Admin)?;
-    assert_eq!(authz::can_resolve_sensitive(&admin, &admin, target).err(), Some(Denied::SameAgent));
-    let viewer = active(3, Role::Viewer)?;
-    assert_eq!(authz::can_resolve_sensitive(&viewer, &admin, target).err(), Some(Denied::Role));
-    Ok(())
-}
-
-#[test]
 fn ac_p0_t4_role_names_match_sql_enum() {
     let names: Vec<&str> = Role::ALL.iter().map(Role::as_str).collect();
     assert_eq!(names, ["admin", "agent", "kb_editor", "viewer"]);
@@ -153,8 +135,8 @@ fn ac_p0_t4_role_names_match_sql_enum() {
     assert_eq!(Role::parse("Admin"), None);
 }
 
-fn opened(sensitivity: Sensitivity) -> Result<State, Box<dyn std::error::Error>> {
-    let open = Command::Open { cap: CanIngest::for_reception_job(), id: conversation(7)?, sensitivity };
+fn opened() -> Result<State, Box<dyn std::error::Error>> {
+    let open = Command::Open { cap: CanIngest::for_reception_job(), id: conversation(7)? };
     let decided = decide(&State::NotOpened, open, Timestamp::from_unix_micros(1)?)?;
     assert_eq!(decided.actor(), Actor::System);
     Ok(apply(&State::NotOpened, decided.events())?)
@@ -163,7 +145,7 @@ fn opened(sensitivity: Sensitivity) -> Result<State, Box<dyn std::error::Error>>
 /// P1-T1 : l'ouverture vient du job de réception (`CanIngest`) ; son auteur est le système, jamais un agent.
 #[test]
 fn ac_p1_t1_open_recorded_as_system() -> TestResult {
-    let state = opened(Sensitivity::Normal)?;
+    let state = opened()?;
     assert!(matches!(state, State::Opened(_)));
     Ok(())
 }
@@ -172,26 +154,11 @@ fn ac_p1_t1_open_recorded_as_system() -> TestResult {
 #[test]
 fn ac_p1_t1_system_spam_recorded_as_system() -> TestResult {
     let now = Timestamp::from_unix_micros(2)?;
-    let decided =
-        decide(&opened(Sensitivity::Normal)?, Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() }, now)?;
+    let decided = decide(&opened()?, Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() }, now)?;
     assert_eq!(decided.actor(), Actor::System);
     assert_eq!(
         decided.events(),
         [Event::StatusChanged { to: ConversationStatus::Spam { at: now, by: Actor::System } }]
     );
-    Ok(())
-}
-
-/// P1-T1 (condition C de l'architecte) : le système ne cache jamais une demande sensible dans le spam ; un agent non plus
-/// depuis l'audit G6 (P1-T8a) : seul un admin le peut.
-#[test]
-fn ac_p1_t1_system_spam_never_hides_sensitive() -> TestResult {
-    let (state, now) = (opened(Sensitivity::Sensitive)?, Timestamp::from_unix_micros(2)?);
-    let refused = decide(&state, Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() }, now);
-    assert_eq!(refused.err(), Some(DomainError::SensitiveNeverSpamBySystem));
-    let cap = authz::can_assign(&active(1, Role::Agent)?)?;
-    assert_eq!(decide(&state, Command::MarkSpam { cap }, now).err(), Some(DomainError::SensitiveRequiresAdmin));
-    let cap = authz::can_admin(&active(2, Role::Admin)?)?;
-    assert!(decide(&state, Command::MarkSpamByAdmin { cap }, now).is_ok());
     Ok(())
 }

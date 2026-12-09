@@ -10,13 +10,6 @@ pub enum Actor {
     System,
 }
 
-/// Demande sensible (SPEC F-SENSITIVE) : jamais résolue automatiquement, jamais sans quatre yeux.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sensitivity {
-    Normal,
-    Sensitive,
-}
-
 /// Priorité d'une conversation (table `conv_priority`) : une valeur parmi quatre, jamais un nombre libre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
@@ -108,16 +101,6 @@ pub enum Outcome {
 pub enum DomainError {
     #[error("transition refusée par la table des statuts")]
     InvalidTransition,
-    #[error("une demande sensible exige une 2ᵉ validation pour être résolue")]
-    SensitiveRequiresFourEyes,
-    #[error("une demande sensible n'est jamais résolue automatiquement")]
-    SensitiveNeverAutoResolved,
-    /// Un faux positif du filtre anti-spam ne doit jamais cacher un signalement grave : un agent tranche.
-    #[error("une demande sensible n'est jamais classée en spam par le système")]
-    SensitiveNeverSpamBySystem,
-    /// Classer en spam ou réassigner une demande sensible : réservé à l'admin (audit G6).
-    #[error("sur une demande sensible, cette action est réservée à un administrateur")]
-    SensitiveRequiresAdmin,
     #[error("la fin de la mise en attente doit être dans le futur")]
     SnoozeNotInFuture,
     #[error("conversation pas encore ouverte")]
@@ -140,15 +123,9 @@ pub enum DomainError {
 }
 
 /// La table d'ARCHITECTURE §5. `now` sert d'horodatage au nouveau statut et à l'échéance de `Timer`.
-pub fn transition(
-    status: &ConversationStatus,
-    trigger: &Trigger,
-    sensitivity: Sensitivity,
-    now: Timestamp,
-) -> Result<Outcome, DomainError> {
+pub fn transition(status: &ConversationStatus, trigger: &Trigger, now: Timestamp) -> Result<Outcome, DomainError> {
     use ConversationStatus as S;
     use Trigger as T;
-    let sensitive = sensitivity == Sensitivity::Sensitive;
     let active = matches!(status, S::Open | S::Pending { .. } | S::Snoozed { .. });
     let next = match (status, trigger) {
         (S::Closed { .. }, T::MessageReceived) => return Ok(Outcome::NewLinkedConversation),
@@ -162,12 +139,9 @@ pub fn transition(
         (_, T::MarkSpam { by }) => S::Spam { at: now, by: *by },
         (S::Resolved { .. }, T::AutoClose) => S::Closed { at: now },
         (S::Snoozed { until }, T::Timer) if now >= *until => S::Open,
-        (S::Pending { .. }, T::AutoResolve) if sensitive => return Err(DomainError::SensitiveNeverAutoResolved),
         (S::Pending { .. }, T::AutoResolve) => S::Resolved { at: now, by: Actor::System },
         (_, T::Snooze { until }) if active && *until <= now => return Err(DomainError::SnoozeNotInFuture),
         (_, T::Snooze { until }) if active => S::Snoozed { until: *until },
-        // `*` de la table : la 2ᵉ validation (`CanResolveSensitive`) arrive avec P2-T9 ; d'ici là, refus.
-        (_, T::Resolve { .. }) if active && sensitive => return Err(DomainError::SensitiveRequiresFourEyes),
         (_, T::Resolve { by }) if active => S::Resolved { at: now, by: *by },
         _ => return Err(DomainError::InvalidTransition),
     };

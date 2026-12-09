@@ -57,9 +57,6 @@
 <p class="conv-head"><a class="conv-name{% if row.awaiting_reply %} is-awaiting{% endif %}" href="/c/{{ row.number }}?view={{ screen.view }}"><bdi>{{ row.contact }}</bdi>{% if row.awaiting_reply %}<span class="visually-hidden"> {{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}</a>
 <time{% if row.when_key.is_none() %} dir="ltr"{% endif %}{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ row.when_date }}{% endif %}</time></p>
 <p class="conv-subject"><bdi>{{ row.subject }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
-{%- if row.sensitive %}
-<p class="conv-note"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-sensitive"/></svg>{{ tr.msg("mark-sensitive-hidden") }}</p>
-{%- endif %}
 {%- if !row.marks.is_empty() %}
 <p class="conv-marks">
 {%- for (kind, key) in row.marks %}<span class="mark mark-{{ kind }}">{% if *kind != "status" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-{{ kind }}"/></svg>{% endif %}{{ tr.msg(key) }}</span>{% endfor -%}

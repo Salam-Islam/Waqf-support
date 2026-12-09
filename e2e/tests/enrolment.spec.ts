@@ -261,15 +261,15 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   seedInbox();
   sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c),
-             v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, sensitive)
-                   SELECT id, 'email', 'لا يظهر الأذان على الشاشة', 'open', now(), true FROM c RETURNING id, contact_id),
+             v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                   SELECT id, 'email', 'لا يظهر الأذان على الشاشة', 'open', now() FROM c RETURNING id, contact_id),
              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
                    SELECT id, 'inbound', contact_id, E'السلام عليكم\nla prière du vendredi est décalée.' FROM v RETURNING id)
         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion,
                                 sender_mismatch, category, from_junk)
         SELECT id, sha256('a11y-key'), sha256('a11y-raw'), 'inconnu@example.net', '{}', '{dmarc_not_pass}', true, 'human', true
         FROM m`);
-  const number = sql("SELECT number FROM conversations WHERE sensitive ORDER BY number DESC LIMIT 1");
+  const number = sql("SELECT number FROM conversations WHERE subject = 'لا يظهر الأذان على الشاشة' ORDER BY number DESC LIMIT 1");
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });

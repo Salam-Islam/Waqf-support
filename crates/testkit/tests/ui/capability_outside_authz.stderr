@@ -1,58 +1,47 @@
 error: cannot construct `CanReply` with struct literal syntax due to private fields
- --> tests/ui/capability_outside_authz.rs:8:13
+ --> tests/ui/capability_outside_authz.rs:6:13
   |
-8 |     let _ = CanReply { agent };
+6 |     let _ = CanReply { agent };
   |             ^^^^^^^^   ----- private field
   |
   = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanNote` with struct literal syntax due to private fields
- --> tests/ui/capability_outside_authz.rs:9:13
+ --> tests/ui/capability_outside_authz.rs:7:13
   |
-9 |     let _ = CanNote { agent };
+7 |     let _ = CanNote { agent };
   |             ^^^^^^^   ----- private field
   |
   = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanAssign` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:10:13
-   |
-10 |     let _ = CanAssign { agent };
-   |             ^^^^^^^^^   ----- private field
-   |
-   = note: ...and other private field `_p` that was not provided
+ --> tests/ui/capability_outside_authz.rs:8:13
+  |
+8 |     let _ = CanAssign { agent };
+  |             ^^^^^^^^^   ----- private field
+  |
+  = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanAdmin` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:11:13
-   |
-11 |     let _ = CanAdmin { agent };
-   |             ^^^^^^^^   ----- private field
-   |
-   = note: ...and other private field `_p` that was not provided
+ --> tests/ui/capability_outside_authz.rs:9:13
+  |
+9 |     let _ = CanAdmin { agent };
+  |             ^^^^^^^^   ----- private field
+  |
+  = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanInviteAgent` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:12:13
+  --> tests/ui/capability_outside_authz.rs:10:13
    |
-12 |     let _ = CanInviteAgent { agent };
+10 |     let _ = CanInviteAgent { agent };
    |             ^^^^^^^^^^^^^^   ----- private field
    |
    = note: ...and other private field `_p` that was not provided
 
 error: cannot construct `CanEditKb` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:13:13
+  --> tests/ui/capability_outside_authz.rs:11:13
    |
-13 |     let _ = CanEditKb { agent };
+11 |     let _ = CanEditKb { agent };
    |             ^^^^^^^^^   ----- private field
-   |
-   = note: ...and other private field `_p` that was not provided
-
-error: cannot construct `CanResolveSensitive` with struct literal syntax due to private fields
-  --> tests/ui/capability_outside_authz.rs:14:13
-   |
-14 |     let _ = CanResolveSensitive { agent, second: agent, conversation };
-   |             ^^^^^^^^^^^^^^^^^^^   -----  -------------  ------------ private field
-   |                                   |      |
-   |                                   |      private field
-   |                                   private field
    |
    = note: ...and other private field `_p` that was not provided

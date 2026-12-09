@@ -69,7 +69,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 | V4 | Toute URL dans `answer_markdown` ∈ liste blanche (URLs des sources fournies, domaines de l'association) |
 | V5 | **Garde horaires** : aucune heure sauf si elle figure mot pour mot dans une citation. Formes détectées (après conversion des chiffres arabes-indiens) : `17:30`, `17.30`, `17h30`, `5 h 30`, `17h`, `17 h`, `5 pm`, et les heures en lettres FR/AR/EN (« cinq heures », « الساعة الخامسة », « five o'clock »). **Ne sont pas des heures** : les numéros de version (`6.12`, `v2.30`, `version 2.30`, `x.y.z`), reconnus d'abord et exclus. Cas de test : un jeu de phrases positives et négatives versionné avec `prop_time_guard` |
 | V6 | **Garde religieuse** : classifieur à règles (mots-clés FR/AR/EN : fatwa, حكم, halal/haram, madhhab, méthode de calcul justifiée religieusement…) ⇒ `handoff_reason=religious` imposé avec réponse fixe orientant vers la mosquée |
-| V7 | **Garde sensible** : thème ou mots-clés F-SENSITIVE ⇒ réponse fixe (procédure officielle) + `handoff` |
+| V7 | **Garde sensible** : thème ou mots-clés F-SENSITIVE-3 (compte ou propriété de mosquée) ⇒ réponse fixe (lien vers la procédure officielle) + `handoff` |
 | V8 | Langue de la réponse = langue demandée (détection simple) |
 | V9 | Aucune donnée personnelle reproduite (emails, téléphones, IBAN) |
 | V10 | `confidence` < seuil (défaut 0,6) ⇒ `handoff` (le score du modèle n'est qu'un signal parmi d'autres, jamais suffisant seul) |

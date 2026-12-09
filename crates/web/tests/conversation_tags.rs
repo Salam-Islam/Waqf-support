@@ -62,17 +62,16 @@ async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Ag
 }
 
 /// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
-async fn conversation(pool: &PgPool, sensitive: bool) -> R<i64> {
+async fn conversation(pool: &PgPool) -> R<i64> {
     Ok(sqlx::query_scalar(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
                     VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
                     ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
               c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
-         SELECT c.id, b.id, 'email', 'Écran', 'open', now(), $1 FROM c, b RETURNING number",
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now() FROM c, b RETURNING number",
     )
-    .bind(sensitive)
     .fetch_one(pool)
     .await?)
 }
@@ -173,7 +172,7 @@ fn select_of(html: &str) -> &str {
 async fn ac_p1_t11_tags_shown_in_details(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let (_, none) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(none.contains(r#"<dt class="facts-wide">Étiquettes</dt>"#) && none.contains("Aucune"), "{none}");
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
@@ -192,7 +191,7 @@ async fn ac_p1_t11_tags_shown_in_details(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_add_then_listed(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
     let uri = format!("/c/WS-{n}");
     let (_, html) = get(&app, &uri, &agent).await?;
@@ -219,7 +218,7 @@ async fn ac_p1_t11_tags_add_then_listed(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_remove(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let (a, b) = (
         tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?,
         tag(&pool, "bug", "Anomalie", "خلل", "Bug", false).await?,
@@ -246,7 +245,7 @@ async fn ac_p1_t11_tags_remove(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_archived_not_offered_and_refused(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let old = tag(&pool, "old", "Ancienne", "قديمة", "Old", true).await?;
     let kept = tag(&pool, "kept", "Gardée", "محفوظة", "Kept", true).await?;
     let live = tag(&pool, "live", "Active", "نشطة", "Live", false).await?;
@@ -271,7 +270,7 @@ async fn ac_p1_t11_tags_archived_not_offered_and_refused(pool: PgPool) -> R<()> 
 async fn ac_p1_t11_tags_viewer_read_only(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
     let spare = tag(&pool, "bug", "Anomalie", "خلل", "Bug", false).await?;
     put(&pool, n, &id).await?;
@@ -292,7 +291,7 @@ async fn ac_p1_t11_tags_viewer_read_only(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_stale_version_conflict(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
     let old = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, "priority", &agent, form(&old, "high"), true).await?.0, StatusCode::OK);
@@ -311,7 +310,7 @@ async fn ac_p1_t11_tags_stale_version_conflict(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_require_csrf(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let id = tag(&pool, "billing", "Facturation", "الفوترة", "Billing", false).await?;
     put(&pool, n, &id).await?;
     let other = tag(&pool, "bug", "Anomalie", "خلل", "Bug", false).await?;
@@ -326,7 +325,7 @@ async fn ac_p1_t11_tags_require_csrf(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_bad_value_400(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     let v = form_version(&app, n, &agent).await?;
     for route in ["tag", "untag"] {
         for bad in ["", "pas-un-uuid", "0190a8f0-0000-7000-8000-0000000000ff%0A", "%27%3B--"] {
@@ -342,7 +341,7 @@ async fn ac_p1_t11_tags_bad_value_400(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_tags_limit_20(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let n = conversation(&pool, false).await?;
+    let n = conversation(&pool).await?;
     for i in 0..20 {
         let id =
             tag(&pool, &format!("t{i}"), &format!("Tag {i}"), &format!("وسم {i}"), &format!("Tag {i}"), false).await?;

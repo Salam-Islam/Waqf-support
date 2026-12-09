@@ -57,18 +57,17 @@ async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Ag
 }
 
 /// Une conversation d'un contact nouveau (adresse propre à `name`) ; renvoie son numéro.
-async fn conv(pool: &PgPool, name: &str, sensitive: bool) -> R<i64> {
+async fn conv(pool: &PgPool, name: &str) -> R<i64> {
     Ok(sqlx::query_scalar(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
                     VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
                     ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
               c AS (INSERT INTO contacts (display_name) VALUES ($1) RETURNING id),
               e AS (INSERT INTO contact_emails (email, contact_id) SELECT $1 || '@example.net', id FROM c)
-         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
-         SELECT c.id, b.id, 'email', 'Sujet ' || $1, 'open', now(), $2 FROM c, b RETURNING number",
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Sujet ' || $1, 'open', now() FROM c, b RETURNING number",
     )
     .bind(name)
-    .bind(sensitive)
     .fetch_one(pool)
     .await?)
 }
@@ -120,8 +119,7 @@ fn ws(n: i64) -> String {
 async fn ac_p1_t11_filter_lists_only_tagged(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let (a, b, c) =
-        (conv(&pool, "un", false).await?, conv(&pool, "deux", false).await?, conv(&pool, "trois", false).await?);
+    let (a, b, c) = (conv(&pool, "un").await?, conv(&pool, "deux").await?, conv(&pool, "trois").await?);
     let (billing, hajj) =
         (tag(&pool, "billing", "Facturation", false).await?, tag(&pool, "hajj", "Hajj", false).await?);
     put(&pool, a, &billing).await?;
@@ -146,7 +144,7 @@ async fn ac_p1_t11_filter_lists_only_tagged(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_filter_unknown_or_malformed_slug_is_404(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    conv(&pool, "un", false).await?;
+    conv(&pool, "un").await?;
     for bad in ["inconnu", "..", "A%20B", "x'--", "%3Cb%3E"] {
         let (status, _) = get(&app, &format!("/inbox?view=open&tag={bad}"), &agent, "fr").await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{bad}");
@@ -159,8 +157,8 @@ async fn ac_p1_t11_filter_unknown_or_malformed_slug_is_404(pool: PgPool) -> R<()
 async fn ac_p1_t11_filter_archived_tag_still_filters(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    let a = conv(&pool, "un", false).await?;
-    conv(&pool, "deux", false).await?;
+    let a = conv(&pool, "un").await?;
+    conv(&pool, "deux").await?;
     let old = tag(&pool, "old", "Ancienne", true).await?;
     put(&pool, a, &old).await?;
     let (status, html) = get(&app, "/inbox?view=open&tag=old", &agent, "fr").await?;
@@ -171,20 +169,21 @@ async fn ac_p1_t11_filter_archived_tag_still_filters(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Le filtre ne contourne ni la portée de lecture ni le tri : un viewer ne voit pas une demande sensible étiquetée.
+/// Toute l'équipe voit les mêmes demandes : l'étiquette « sensible » est une étiquette ordinaire (décision du
+/// propriétaire du 9 déc. 2026), un `viewer` et un admin reçoivent la même liste filtrée.
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_keeps_read_scope(pool: PgPool) -> R<()> {
+async fn ac_p1_t11_filter_same_for_every_role(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let admin = signed_in(&app, &pool, "ad@example.org", "admin").await?;
-    let (open, secret) = (conv(&pool, "un", false).await?, conv(&pool, "deux", true).await?);
-    let t = tag(&pool, "billing", "Facturation", false).await?;
-    put(&pool, open, &t).await?;
-    put(&pool, secret, &t).await?;
-    let (_, v) = get(&app, "/inbox?view=open&tag=billing", &viewer, "fr").await?;
-    assert_eq!(listed(&v), vec![ws(open)], "{v}");
-    let (_, a) = get(&app, "/inbox?view=open&tag=billing", &admin, "fr").await?;
-    assert_eq!(listed(&a).len(), 2, "{a}");
+    let (one, two) = (conv(&pool, "un").await?, conv(&pool, "deux").await?);
+    let t = tag(&pool, "sensible", "Sensible", false).await?;
+    put(&pool, one, &t).await?;
+    put(&pool, two, &t).await?;
+    let (_, v) = get(&app, "/inbox?view=open&tag=sensible", &viewer, "fr").await?;
+    let (_, a) = get(&app, "/inbox?view=open&tag=sensible", &admin, "fr").await?;
+    assert_eq!(listed(&v).len(), 2, "{v}");
+    assert_eq!(listed(&v), listed(&a));
     Ok(())
 }
 
@@ -194,9 +193,9 @@ async fn ac_p1_t11_filter_survives_pagination(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let t = tag(&pool, "billing", "Facturation", false).await?;
-    let first = conv(&pool, "x0", false).await?;
+    let first = conv(&pool, "x0").await?;
     for i in 1..52 {
-        conv(&pool, &format!("x{i}"), false).await?;
+        conv(&pool, &format!("x{i}")).await?;
     }
     sqlx::query("INSERT INTO conversation_tags (conversation_id, tag_id) SELECT id, $1::uuid FROM conversations WHERE number <= $2 + 50")
         .bind(&t)
@@ -218,7 +217,7 @@ async fn ac_p1_t11_filter_survives_pagination(pool: PgPool) -> R<()> {
 async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
-    conv(&pool, "un", false).await?;
+    conv(&pool, "un").await?;
     tag(&pool, "billing", "Facturation", false).await?;
     let (_, none) = get(&app, "/inbox?view=open", &agent, "fr").await?;
     assert!(none.contains(r#"<form class="tag-filter" method="get" action="/inbox""#), "{none}");
@@ -262,7 +261,7 @@ async fn ac_p1_t11_palette_tag_command(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
-    let n = conv(&pool, "un", false).await?;
+    let n = conv(&pool, "un").await?;
     let uri = format!("/c/WS-{n}");
     let (_, empty) = get(&app, &uri, &agent, "fr").await?;
     assert!(!palette_has_tag(&empty), "pas d'étiquette à ajouter : pas de commande");

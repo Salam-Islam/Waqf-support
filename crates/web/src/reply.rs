@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_reply, may_read, read_scope};
+use domain::authz::can_reply;
 use domain::conversation::DomainError;
 use domain::decide::{Command, State as Conversation, decide};
 use domain::reply::{ReplyBody, ReplyBodyError};
@@ -78,15 +78,11 @@ pub(crate) async fn post(
     };
     let now = state.clock.now();
     let queued = async {
-        let Some(id) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
+        let Some(id) = find(&state.pool, number).await? else {
             return Ok(Outcome::NotFound);
         };
         let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(Outcome::NotFound) };
-        // Portée revérifiée sur la conversation chargée, comme au tri : la réponse est décidée sur cette version, et
-        // `queue_public_reply` refuse une version périmée sous le verrou de ligne.
-        if !may_read(read_scope(&principal), principal.agent(), conversation.sensitivity(), conversation.assignee()) {
-            return Ok(Outcome::NotFound);
-        }
+        // La réponse est décidée sur cette version ; `queue_public_reply` refuse une version périmée sous le verrou.
         let message = new_message_id(&state.pool).await?;
         let command = Command::SendPublicReply { cap, expected, message };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
@@ -100,7 +96,7 @@ pub(crate) async fn post(
     };
     let refused = |code, id| status(&state, &headers, code, id);
     match queued.await {
-        Ok(Outcome::Queued) => match conversation_location(&headers, read_scope(&principal), &number.to_text(prefix)) {
+        Ok(Outcome::Queued) => match conversation_location(&headers, &number.to_text(prefix)) {
             Some(to) => no_store([("HX-Redirect", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },

@@ -118,14 +118,13 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanAdmin`, `Principal`, `can_resolve_sensitive`…). Précisions sur l'état réel :
-`authn` crée le `Principal` depuis une session ; `can_resolve_sensitive` n'est appelée par **aucune route** (les demandes sensibles viennent en P2-T9) ;
+**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanAdmin`, `Principal`…). Précisions sur l'état réel :
+`authn` crée le `Principal` depuis une session ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` existe dans `domain` mais **aucune route web** ne l'appelle (P1-T10). Le code ci-dessous est un schéma de la cible, pas une copie du code.
 
 ```rust
 // domain::authz — les constructeurs sont privés au module.
 pub struct CanReply { agent: AgentId, _p: Private }
-pub struct CanResolveSensitive { agent: AgentId, second: AgentId, _p: Private }
 
 pub fn can_reply(actor: &Actor, conv: &ConversationView) -> Result<CanReply, Denied> { /* rôle + statut + flags */ }
 
@@ -141,7 +140,7 @@ Ce que cela garantit : **le compilateur refuse** tout chemin de code qui enverra
 Un test exhaustif « rôle × commande » vérifie la table de permissions de SPEC §0.
 
 Capacité **système** `CanIngest` (P1-T1a) : le job de réception ouvre une conversation (`Command::Open`) et classe en spam un email des
-indésirables (`Command::MarkSpamBySystem`, jamais sur une demande sensible). Elle n'a pas d'agent (auteur `System`) ; son seul constructeur,
+indésirables (`Command::MarkSpamBySystem`). Elle n'a pas d'agent (auteur `System`) ; son seul constructeur,
 `CanIngest::for_reception_job`, est interdit hors de `domain` par `disallowed-methods` (`clippy.toml`), comme `Principal::new`.
 Même principe pour `CanRecordSend::for_send_worker` (P1-T9c, travailleur d'envoi : seul `crates/jobs/src/outbox.rs`, exception de `crates/jobs/clippy.toml`).
 
@@ -171,15 +170,13 @@ pub enum ConversationStatus {
 
 | Depuis \ Événement | MessageReceived (client) | PublicReplySent | Snooze(t) | Timer(t) | Unsnooze | Resolve | AutoResolve (168 h) | AutoClose (720 h) | Reopen | MarkSpam | NotSpam |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Open | Open | Pending | Snoozed | — | — | Resolved* | — | — | — | Spam | — |
-| Pending | Open | Pending | Snoozed | — | — | Resolved* | Resolved** | — | — | Spam | — |
-| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved* | — | — | — | Spam | — |
+| Open | Open | Pending | Snoozed | — | — | Resolved | — | — | — | Spam | — |
+| Pending | Open | Pending | Snoozed | — | — | Resolved | Resolved | — | — | Spam | — |
+| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved | — | — | — | Spam | — |
 | Resolved | Open | Pending | — | — | — | — | — | Closed | Open | Spam | — |
 | Closed | **nouvelle conversation liée** | — | — | — | — | — | — | — | — | — | — |
 | Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open |
 
-- `*` : si la conversation est `sensible`, il faut `CanResolveSensitive` (checklist complète + 2ᵉ agent distinct).
-- `**` : **jamais pour une conversation `sensible`** : la transition est refusée, la conversation reste `Pending` et apparaît dans la vue « En retard (SLA) ». Une demande sensible ne se résout qu'à la main (INV-5, K5).
 - « — » : transition refusée (`DomainError::InvalidTransition`).
 - `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP), pas à la mise en file.
   Il naît de la seule commande `RecordPublicReplySent`, qui exige la capacité système `CanRecordSend` (P1-T9c) : seul le travailleur d'envoi
@@ -189,7 +186,7 @@ pub enum ConversationStatus {
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
-- `MarkSpam` et `Assign` d'un agent sont refusés sur une demande sensible (`SensitiveRequiresAdmin`). L'admin passe par `MarkSpamByAdmin`, `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) et `AssignByAdmin`, tous portant `CanAdmin` ; la couche web audite ces actions sur une demande sensible.
+- `MarkSpam` et `Assign` exigent `CanAssign` (tout rôle qui traite les conversations, admin compris). `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) exige `CanAdmin` ; la couche web l'inscrit au journal d'audit (`conversation.not_spam`).
 - Les délais sont des **durées écoulées en UTC** (168 h = « J+7 », 720 h = « J+30 »), sans calendrier ni fuseau horaire.
 
 La table est codée **une seule fois** dans `domain::conversation::transition()`. Elle est prouvée par Kani et testée par propriétés (VERIFICATION.md).
@@ -205,7 +202,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 
 `ConversationOpened`, `MessageReceived`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`,
 `PublicReplyCancelled`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `StatusChanged`,
-`PriorityChanged`, `Merged`, `SensitiveChecklistUpdated`, `SensitiveSecondApproval`, `SlaBreached`, `BotPathRecorded`,
+`PriorityChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
 Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 9 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
@@ -294,7 +291,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée | **Existe** |
 | POST | `/logout` | public | Déconnexion | **Existe** |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
-| GET | `/c/{number}` | viewer | Conversation (une demande sensible : admin et personne assignée seulement, sinon 404 ; `domain::authz::ReadScope`) | **Existe** |
+| GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire) | **Existe** |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
 | POST | `/c/{number}/note` | agent | Note interne | **Prévu** (P1-T10) : pas de route |

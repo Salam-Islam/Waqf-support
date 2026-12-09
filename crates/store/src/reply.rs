@@ -5,33 +5,21 @@
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::CanReply;
-use domain::authz::ReadScope;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
-use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
+use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
 
 use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, write_change};
 
-/// La conversation `number`, si elle est dans la portée de lecture (sinon `None`, comme un numéro inconnu).
-pub async fn find(
-    pool: &PgPool,
-    number: ConversationNumber,
-    scope: ReadScope,
-    me: AgentId,
-) -> Result<Option<ConversationId>, RepoError> {
+/// La conversation `number` (`None` : numéro inconnu).
+pub async fn find(pool: &PgPool, number: ConversationNumber) -> Result<Option<ConversationId>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
-    let id: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM conversations
-         WHERE number = $1 AND (NOT sensitive OR $2 OR ($3 AND assignee_id = $4::uuid))",
-    )
-    .bind(number)
-    .bind(scope == ReadScope::All)
-    .bind(scope == ReadScope::AssignedSensitive)
-    .bind(me.to_string())
-    .fetch_optional(pool)
-    .await?;
+    let id: Option<String> = sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1")
+        .bind(number)
+        .fetch_optional(pool)
+        .await?;
     id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
 }
 
@@ -119,7 +107,6 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
 pub async fn resend_unknown(
     pool: &PgPool,
     cap: &CanReply,
-    scope: ReadScope,
     conversation: &ConversationId,
     message: &MessageId,
     now: Timestamp,
@@ -127,17 +114,10 @@ pub async fn resend_unknown(
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let (conversation, message) = (conversation.to_string(), message.to_string());
     let mut tx = pool.begin().await?;
-    // Portée relue sous le verrou (même règle que `find`) : une demande devenue sensible entre-temps n'est pas renvoyée.
-    let locked: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM conversations
-         WHERE id = $1::uuid AND (NOT sensitive OR $2 OR ($3 AND assignee_id = $4::uuid)) FOR UPDATE",
-    )
-    .bind(&conversation)
-    .bind(scope == ReadScope::All)
-    .bind(scope == ReadScope::AssignedSensitive)
-    .bind(cap.agent().to_string())
-    .fetch_optional(&mut *tx)
-    .await?;
+    let locked: Option<i32> = sqlx::query_scalar("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(&conversation)
+        .fetch_optional(&mut *tx)
+        .await?;
     locked.ok_or(RepoError::NotFound)?;
     let last: Option<(serde_json::Value, Option<String>, i64)> = sqlx::query_as(
         "SELECT o.payload, o.recipient, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.message_id = m.id)

@@ -18,7 +18,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 
 | Menace | Scénario concret | Contrôles (fichier ou section) |
 |---|---|---|
-| **S** – usurpation | Email forgé « From: admin@example.org » ; fraudeur se faisant passer pour l'imam ; vol de session agent | DMARC affiché, `suspicious` et `sender_mismatch` (EMAIL §2-3) ; F-SENSITIVE ; passkeys ; cookies `__Host-` |
+| **S** – usurpation | Email forgé « From: admin@example.org » ; fraudeur se faisant passer pour l'imam ; vol de session agent | DMARC affiché, `suspicious` et `sender_mismatch` (EMAIL §2-3) ; procédure publique de l'association pour les changements d'admin, justificatifs, bot limité au lien (F-SENSITIVE) ; passkeys ; cookies `__Host-` |
 | **T** – altération | Article modifié pour donner une fausse procédure ; effacement de traces | RBAC + versions d'articles + relecture ; `conversation_events` en ajout seul ; audit chaîné exporté en Object Lock |
 | **R** – répudiation | « Je n'ai pas envoyé cette réponse » | Chaque événement porte l'acteur ; audit inaltérable |
 | **I** – divulgation | XSS via un email HTML ; conversation d'un autre utilisateur via le lien de suivi ; données personnelles vers le LLM ; journaux trop bavards | ammonia + iframe sandbox + CSP ; jetons de 128 bits hachés ; masquage IA ; journaux sans contenu |

@@ -2,8 +2,6 @@
 //! dernière activité ; pagination par clé `(priorité, updated_at, id)` après une conversation donnée par son numéro.
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
-use domain::authz::ReadScope;
 use domain::inbox::InboxView;
 use domain::{AgentId, ConversationNumber, TagId, limits};
 use sqlx::PgConnection;
@@ -23,7 +21,6 @@ pub struct InboxRow {
     pub updated: String,
     /// Même instant, en microsecondes UTC depuis l'epoch (heure relative de la liste).
     pub updated_us: i64,
-    pub sensitive: bool,
     /// Marques du dernier email reçu.
     pub from_junk: bool,
     pub sender_mismatch: bool,
@@ -31,8 +28,7 @@ pub struct InboxRow {
     /// `conv_priority`, en texte.
     pub priority: String,
     /// Début du dernier message reçu ou de la dernière réponse publique en file ou envoyée (texte nouveau s'il est
-    /// stocké et non vide). Toujours `None` pour une conversation sensible : sa lecture est auditée, la liste ne la
-    /// contourne pas. Jamais une note interne, ni une réponse annulée ou en échec (elle n'a pas atteint le contact).
+    /// stocké et non vide). `None` sans message. Jamais une note interne, ni une réponse annulée ou en échec (elle n'a pas atteint le contact).
     pub preview: Option<String>,
     /// Conversation ouverte dont le dernier message vient du contact (il n'y a pas d'état lu/non lu par agent).
     pub awaiting_reply: bool,
@@ -48,24 +44,22 @@ pub struct InboxPage {
 pub async fn list(
     conn: &mut PgConnection,
     view: InboxView,
-    scope: ReadScope,
     me: AgentId,
     after: Option<ConversationNumber>,
     tag: Option<TagId>,
 ) -> Result<InboxPage, RepoError> {
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     let mut rows: Vec<InboxRow> = sqlx::query_as(
-        "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $4
-                                 AND (NOT sensitive OR $2 OR ($8 AND assignee_id = $3::uuid)))
+        "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
                  ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
                 c.status::text AS status, a.display_name AS assignee,
                 to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS updated,
-                (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us, c.sensitive,
+                (extract(epoch FROM c.updated_at) * 1000000)::bigint AS updated_us,
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
-                CASE WHEN c.sensitive THEN NULL ELSE left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $6) END AS preview,
+                left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $5) AS preview,
                 coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply
          FROM conversations c
          JOIN contacts ct ON ct.id = c.contact_id
@@ -77,31 +71,27 @@ pub async fn list(
                             WHERE m.conversation_id = c.id
                               AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
                             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) p ON true
-         WHERE (NOT c.sensitive OR $2 OR ($8 AND c.assignee_id = $3::uuid))
-           AND CASE $1
+         WHERE CASE $1
                  WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
-                 WHEN 'mine' THEN c.assignee_id = $3::uuid AND c.status IN ('open', 'pending', 'snoozed')
+                 WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
                  WHEN 'pending' THEN c.status = 'pending'
                  WHEN 'open' THEN c.status = 'open'
                  WHEN 'resolved' THEN c.status = 'resolved'
                  WHEN 'spam' THEN c.status = 'spam'
-                 WHEN 'sensitive' THEN c.sensitive AND c.status IN ('open', 'pending', 'snoozed')
                  ELSE false
                END
-           AND ($7::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $7::uuid))
-           AND ($4::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
+           AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
+           AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
                 OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))))
          ORDER BY c.priority DESC, c.updated_at, c.id
-         LIMIT $5",
+         LIMIT $4",
     )
     .bind(view.as_str())
-    .bind(scope == ReadScope::All)
     .bind(me.to_string())
     .bind(after)
     .bind(i64::from(limits::INBOX_PAGE_MAX) + 1)
     .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
     .bind(tag.map(|t| t.as_uuid().to_string()))
-    .bind(scope == ReadScope::AssignedSensitive)
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -129,25 +119,20 @@ pub struct ViewCounts {
     pub mine: i64,
     pub pending: i64,
     pub open: i64,
-    pub sensitive: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement. Mêmes
-/// conditions que `list` (un test les compare) ; une conversation sensible n'est comptée que pour l'admin et la personne assignée.
-pub async fn counts(conn: &mut PgConnection, scope: ReadScope, me: AgentId) -> Result<ViewCounts, RepoError> {
+/// conditions que `list` (un test les compare).
+pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, RepoError> {
     let counts = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
-                count(*) FILTER (WHERE c.assignee_id = $2::uuid) AS mine,
+                count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
-                count(*) FILTER (WHERE c.status = 'open') AS open,
-                count(*) FILTER (WHERE c.sensitive) AS sensitive
+                count(*) FILTER (WHERE c.status = 'open') AS open
          FROM conversations c
-         WHERE c.status IN ('open', 'pending', 'snoozed')
-           AND (NOT c.sensitive OR $1 OR ($3 AND c.assignee_id = $2::uuid))",
+         WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
-    .bind(scope == ReadScope::All)
     .bind(me.to_string())
-    .bind(scope == ReadScope::AssignedSensitive)
     .fetch_one(conn)
     .await?;
     Ok(counts)
@@ -159,7 +144,6 @@ pub struct ConversationHead {
     pub id: String,
     pub subject: String,
     pub status: String,
-    pub sensitive: bool,
     pub contact_name: Option<String>,
     pub contact_email: Option<String>,
     /// `contact_emails.status = 'verified'` pour `contact_email` (faux sans adresse).
@@ -211,25 +195,20 @@ pub struct ConversationPage {
     pub older: i64,
 }
 
-/// `None` : numéro inconnu, ou conversation hors de la portée de lecture (un `viewer` et une conversation sensible).
+/// `None` : numéro inconnu.
 pub async fn conversation(
     conn: &mut PgConnection,
     number: ConversationNumber,
-    scope: ReadScope,
-    me: AgentId,
 ) -> Result<Option<ConversationPage>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
     let head: Option<ConversationHead> = sqlx::query_as(
-        "SELECT c.id::text AS id, c.subject, c.status::text AS status, c.sensitive, ct.display_name AS contact_name,
+        "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
-         WHERE c.number = $1 AND (NOT c.sensitive OR $2 OR ($3 AND c.assignee_id = $4::uuid))",
+         WHERE c.number = $1",
     )
     .bind(number)
-    .bind(scope == ReadScope::All)
-    .bind(scope == ReadScope::AssignedSensitive)
-    .bind(me.to_string())
     .fetch_optional(&mut *conn)
     .await?;
     let Some(mut head) = head else { return Ok(None) };
@@ -275,85 +254,42 @@ pub async fn conversation(
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RecentRequest {
     pub number: i64,
-    /// Toujours `None` pour une conversation sensible : son sujet ne s'affiche qu'à l'ouverture de sa page, qui est auditée.
-    pub subject: Option<String>,
+    pub subject: String,
     pub status: String,
-    pub sensitive: bool,
 }
 
-/// Les `RECENT_REQUESTS_MAX` autres conversations du contact de la conversation `id`, les plus récentes d'abord. Hors de
-/// l'admin et la personne assignée, une conversation sensible n'est jamais listée.
-pub async fn recent_requests(
-    conn: &mut PgConnection,
-    id: &str,
-    scope: ReadScope,
-    me: AgentId,
-) -> Result<Vec<RecentRequest>, RepoError> {
+/// Les `RECENT_REQUESTS_MAX` autres conversations du contact de la conversation `id`, les plus récentes d'abord.
+pub async fn recent_requests(conn: &mut PgConnection, id: &str) -> Result<Vec<RecentRequest>, RepoError> {
     let rows = sqlx::query_as(
-        "SELECT c.number, CASE WHEN c.sensitive THEN NULL ELSE c.subject END AS subject, c.status::text AS status, c.sensitive
+        "SELECT c.number, c.subject, c.status::text AS status
          FROM conversations c JOIN conversations me ON me.contact_id = c.contact_id
-         WHERE me.id = $1::uuid AND c.id <> me.id AND (NOT c.sensitive OR $2 OR ($4 AND c.assignee_id = $5::uuid))
-         ORDER BY c.updated_at DESC, c.id DESC LIMIT $3",
+         WHERE me.id = $1::uuid AND c.id <> me.id
+         ORDER BY c.updated_at DESC, c.id DESC LIMIT $2",
     )
     .bind(id)
-    .bind(scope == ReadScope::All)
     .bind(i64::from(limits::RECENT_REQUESTS_MAX))
-    .bind(scope == ReadScope::AssignedSensitive)
-    .bind(me.to_string())
     .fetch_all(conn)
     .await?;
     Ok(rows)
 }
 
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
-pub struct MessageHtml {
-    pub conversation_id: String,
-    pub sensitive: bool,
-    pub html: String,
-}
-
-/// `None` : message inconnu, sans HTML, d'une autre conversation que `number`, ou hors de la portée de lecture.
+/// `None` : message inconnu, sans HTML, ou d'une autre conversation que `number`.
 /// `message` : UUID déjà validé par l'appelant (sinon la requête échoue, sans rien lire).
 pub async fn message_html(
     conn: &mut PgConnection,
     number: ConversationNumber,
     message: &str,
-    scope: ReadScope,
-    me: AgentId,
-) -> Result<Option<MessageHtml>, RepoError> {
+) -> Result<Option<String>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
-    let found = sqlx::query_as(
-        "SELECT c.id::text AS conversation_id, c.sensitive, m.body_html_clean AS html
+    let found = sqlx::query_scalar(
+        "SELECT m.body_html_clean
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
-         WHERE c.number = $1 AND m.id = $2::uuid AND (NOT c.sensitive OR $3 OR ($4 AND c.assignee_id = $5::uuid))
-           AND m.body_html_clean IS NOT NULL",
+         WHERE c.number = $1 AND m.id = $2::uuid AND m.body_html_clean IS NOT NULL",
     )
     .bind(number)
     .bind(message)
-    .bind(scope == ReadScope::All)
-    .bind(scope == ReadScope::AssignedSensitive)
-    .bind(me.to_string())
     .fetch_optional(conn)
     .await?;
     Ok(found)
-}
-
-/// Trace la lecture d'une conversation sensible par `agent` (décision D3 de P1-T8) : appelée avant l'affichage, et
-/// une erreur empêche l'affichage. Ni contenu ni sujet : l'agent et la conversation seulement.
-pub async fn audit_sensitive_view(
-    conn: &mut PgConnection,
-    agent: AgentId,
-    conversation: &str,
-) -> Result<(), RepoError> {
-    let id = domain::ConversationId::parse(conversation).map_err(|_| RepoError::Corrupt)?;
-    let entry = AuditEntry {
-        actor: AuditActor::Agent(agent),
-        action: AuditCode::from_static("conversation.sensitive_viewed").map_err(|_| RepoError::Corrupt)?,
-        target: Some(AuditTarget::new("conversation", id.as_uuid()).map_err(|_| RepoError::Corrupt)?),
-        ip_hash: None,
-        details: AuditDetails::default(),
-    };
-    crate::audit::append(conn, &entry).await?;
-    Ok(())
 }

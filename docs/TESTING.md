@@ -26,7 +26,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (vide aujourd'hui) | système complet en mémoire | 200 graines par PR, 1 000 par nuit | prévu (P2-T1) |
-| Preuves bornées | `kani` | `domain` (`proofs.rs`, 10 preuves) | CI (job `kani`, si `domain` change) | en place ; K5, K8, K9 : prévu (P2-T2b) |
+| Preuves bornées | `kani` | `domain` (`proofs.rs`, 10 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
 | Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
 | Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
 | Accessibilité | `@axe-core/playwright` | écran d'enrôlement seulement | CI (job `e2e`) | en place (1 écran) |
@@ -40,7 +40,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Mesure | Seuil | État |
 |---|---|---|
 | Tests | 100 % verts, aucun `#[ignore]` (vérifié par grep) | en place |
-| Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans `.cargo/mutants.toml`, relue comme du code | en place |
+| Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans la recette `mutants-diff` du `justfile` (`--exclude`), relue comme du code | en place |
 | Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
 | Corpus email | 100 % des fils et classifications attendus | en place (sur 35 fichiers) |
@@ -82,7 +82,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 3. Collision : deux navigateurs, deux agents, réponses simultanées → 1 envoi, 1 avertissement, brouillon conservé.
 4. Note interne avec mention → notification → jamais visible dans l'email ni sur la page de suivi.
 5. Widget en arabe (RTL) : recherche → bot → formulaire → lien de suivi → réponse de l'agent visible → réponse du client.
-6. Demande sensible : impossible à résoudre sans checklist ni 2ᵉ agent.
+6. Demande de changement d'administrateur : le bot ne donne que le lien vers la procédure officielle (F-SENSITIVE-3).
 7. Effacement RGPD : plus aucune trace recherchable.
 8. Bulletin publié → visible dans le widget en moins de 60 s.
 
@@ -93,7 +93,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 - `gitleaks` ; `kani` (si `domain` ou l'outillage change) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
 - `mutants` (**sur PR seulement**) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
   Un mutant manqué fait échouer le job. Le correctif est un test qui le détecte. Si le mutant ne change rien d'observable
-  (par exemple un message de journal), on l'exclut dans `.cargo/mutants.toml`, avec une ligne de commentaire qui dit pourquoi ;
+  (par exemple un message de journal), on l'exclut dans la recette `mutants-diff` du `justfile` (`--exclude`), avec une ligne de commentaire qui dit pourquoi ;
 - `publish` (**main seulement**, après tous les autres) : Trivy, push vers GHCR, signature cosign, SBOM.
 
 `veille.yml`, chaque jour : alertes RustSec, image publiée et images tierces rescannées, paquets npm.

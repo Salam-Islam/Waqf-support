@@ -12,7 +12,7 @@ Conventions :
 
 | Rôle | Peut |
 |---|---|
-| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, les procédures sensibles (2ᵉ validation) |
+| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, le catalogue des étiquettes |
 | `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros |
 | `kb_editor` | Droits `agent` + créer, modifier et publier des articles, des bulletins et l'arbre du bot |
 | `viewer` | Lecture seule des conversations et rapports (formation, observateurs) |
@@ -73,7 +73,7 @@ Conventions :
 
 ## 4. Boîte de réception des agents (F-INBOX)
 
-- **F-INBOX-1** : vues standard : *Non assignées*, *Mes conversations*, *En attente de réponse client*, *En retard (SLA)*, *Toutes ouvertes*, *Résolues*, *Spam*, *Sensibles*.
+- **F-INBOX-1** : vues standard : *Non assignées*, *Mes conversations*, *En attente de réponse client*, *En retard (SLA)*, *Toutes ouvertes*, *Résolues*, *Spam*.
 - **F-INBOX-2** : filtres combinables : produit, thème, langue, tag, agent, canal, dates. Tri par priorité puis par ancienneté.
 - **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
@@ -86,11 +86,10 @@ Conventions :
 - **F-CONV-1** : cycle de vie : `Open`, `Pending`, `Snoozed{until}`, `Resolved`, `Closed`, `Spam`. Les transitions sont définies **uniquement** par la table de ARCHITECTURE §5. Un agent peut rouvrir une conversation `Resolved` (`Reopen`) et réveiller une conversation `Snoozed` avant l'échéance (`Unsnooze`). `Closed` est définitif. Le statut passe à `Pending` à l'**envoi effectif** d'une réponse, pas à sa mise en file.
 - **F-CONV-2** : la page d'une conversation montre la chronologie (messages, notes, événements système), la fiche contact, les conversations précédentes du contact, le parcours du bot et les attributs (produit, plateforme, version, langue).
 - **F-CONV-3** : priorité `Low`, `Normal`, `High`, `Urgent`, calculée par règles (ex. « écran de mosquée hors service le vendredi » → High) et modifiable par un agent. Une règle qui dépend du jour (ex. « vendredi ») utilise le **fuseau horaire de la mosquée** s'il est connu ; sinon la règle ne s'applique pas.
-- **F-CONV-4** : une conversation `Pending` sans réponse du client pendant 168 heures passe en `Resolved` (configurable), **sauf si elle est sensible** : elle reste alors `Pending` et apparaît dans la vue *En retard (SLA)*. Une conversation `Resolved` sans activité pendant 720 heures passe en `Closed`. Tous les délais (SLA compris) sont des durées écoulées en UTC, sans calendrier ni changement d'heure.
+- **F-CONV-4** : une conversation `Pending` sans réponse du client pendant 168 heures passe en `Resolved` (configurable). Une conversation `Resolved` sans activité pendant 720 heures passe en `Closed`. Tous les délais (SLA compris) sont des durées écoulées en UTC, sans calendrier ni changement d'heure.
 - **F-CONV-5** : *(reportée après la bascule, hors PLAN actuel)* fusion de deux conversations du même contact. L'historique est conservé et l'opération est réversible pendant 24 h.
 - **AC-CONV-1** : la table des transitions est vérifiée exhaustivement (Kani + proptest).
 - **AC-CONV-2** : l'auto-résolution à 168 h est testée avec une horloge simulée (juste avant, juste après).
-- **AC-CONV-3** : une conversation sensible `Pending` depuis plus de 168 h n'est pas auto-résolue et apparaît dans la vue *En retard (SLA)*.
 
 ## 6. Collaboration (F-COLLAB)
 
@@ -122,21 +121,23 @@ Conventions :
 - **F-CONTACT-5** : **export RGPD** (droit d'accès) au format JSON + emails `.eml`, en un clic, par un admin.
 - **AC-CONTACT-1** : après effacement, une recherche de l'email ou du nom ne renvoie rien (y compris dans `kb`, `ai_runs` et les fichiers).
 
-## 9. Demandes sensibles : compte et propriété de mosquée (F-SENSITIVE)
+## 9. Demandes de compte et de propriété de mosquée (F-SENSITIVE)
 
 Contexte : « changer d'administrateur », « récupérer l'accès », « mot de passe/2FA », « changer nom/adresse » sont des cibles
-d'**ingénierie sociale** : un fraudeur peut chercher à prendre le contrôle de l'affichage d'une mosquée.
+d'**ingénierie sociale** : un fraudeur peut chercher à prendre le contrôle de l'affichage d'une mosquée. L'association a une
+procédure et une documentation publiques pour ces demandes ; toute l'équipe les traite (décision du propriétaire du 9 déc. 2026).
 
-- **F-SENSITIVE-1** : ces thèmes, ou leur détection par mots-clés, placent la conversation dans la vue *Sensibles* et posent le tag `sensible`.
-- **F-SENSITIVE-2** : une **checklist de vérification** configurable est affichée (ex. réponse depuis l'email déjà enregistré sur le compte de la mosquée, confirmation par un 2ᵉ responsable connu, preuve fournie). La résolution exige que la checklist soit cochée, avec commentaire.
-- **F-SENSITIVE-3** : la **résolution** d'une demande sensible exige la **validation d'un 2ᵉ agent** (principe des quatre yeux). Elle n'est jamais automatique (F-CONV-4).
-- **F-SENSITIVE-4** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'orientation vers la procédure officielle.
-- **F-SENSITIVE-5** : chaque étape est inscrite au journal d'audit.
-- **F-SENSITIVE-6** : une demande sensible n'est visible que de l'**admin** et de la **personne assignée**. Pour tout autre agent (et pour un `viewer`, même assigné) elle se comporte comme une conversation inconnue : absente des listes, des compteurs, des « autres demandes » du contact, 404 sur sa page, son cadre HTML et chaque action. Une demande sensible non assignée n'est donc visible que de l'admin.
-- **F-SENSITIVE-7** : sur une demande sensible, classer en spam, annuler un spam (« ce n'est pas un spam ») et réassigner sont réservés à l'**admin** et inscrits au journal d'audit (`conversation.spam_sensitive`, `conversation.not_spam`, `conversation.assign_sensitive`) ; un agent, même assigné, reçoit un refus (409). « Pas un spam » est réservé à l'admin pour toute demande.
-- **AC-SENSITIVE-3** : un agent ne peut ni classer en spam ni réassigner une demande sensible ; l'admin le peut, avec audit ; seul l'admin rouvre un spam (tests `ac_p1_t8a_*` de G6).
-- **AC-SENSITIVE-2** : un agent non assigné ne voit une demande sensible ni dans les listes, ni dans les compteurs, ni par son numéro ; l'agent assigné et l'admin la voient ; un `viewer` jamais (tests `ac_p1_t8a_*` de portée).
-- **AC-SENSITIVE-1** : impossible de résoudre une conversation `sensible` sans checklist complète et 2ᵉ validation, y compris par le job d'auto-résolution (test de domaine + E2E).
+- **F-SENSITIVE-1** : ces demandes sont traitées **comme les autres** par toute l'équipe : mêmes vues, mêmes droits, mêmes
+  actions. Une **étiquette** ordinaire (par ex. `sensible`, créée par un admin dans le catalogue des étiquettes, F-INBOX-2) suffit
+  à les repérer et à les filtrer, comme dans l'outil actuel. Pas de visibilité réservée, pas de vue dédiée, pas de 2ᵉ validation.
+- **F-SENSITIVE-2** : les **justificatifs** (par ex. quand l'email du demandeur diffère de celui du compte) sont déposés par le
+  demandeur en pièces jointes, purgées comme les autres après 90 jours (DATA_MODEL, `attachments`). L'alerte « expéditeur non vérifié » (EMAIL §2-3)
+  s'affiche comme pour toute demande.
+- **F-SENSITIVE-3** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'**orientation vers la procédure
+  officielle** (lien vers la documentation publique).
+- **AC-SENSITIVE-1** : un `viewer`, un agent et un admin voient les mêmes demandes et les mêmes compteurs, filtre par étiquette
+  compris ; un agent classe en spam et réassigne toute demande ; aucune vue *Sensibles* (404). « Pas un spam » (sortir une
+  demande du spam) reste réservé à l'admin et audité, pour toutes les demandes.
 
 ---
 
@@ -152,7 +153,7 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 - **F-WIDGET-2** : la langue est détectée (attribut `lang`, navigateur) et modifiable. Le mode RTL est complet en arabe (propriétés CSS logiques).
 - **F-WIDGET-3** : le formulaire de contact demande : email (obligatoire), message (obligatoire, 5 000 caractères maximum), produit (prérempli par le bot), pièces jointes (au plus 3, `limits::WIDGET_MAX_ATTACHMENTS_BYTES` = 10 Mio au total, images et PDF), et une **mention d'information** (pas de case à cocher) : finalité du traitement, base légale (intérêt légitime : traiter la demande), lien vers la politique de confidentialité.
 - **F-WIDGET-4** : la création **ne renvoie aucun jeton au navigateur**. Le **lien magique** de suivi (jeton aléatoire de 128 bits, haché en base) est envoyé **uniquement par email**, dans l'accusé de réception. Cet email ne contient **aucun contenu fourni par l'utilisateur** (pour ne pas servir de relais de spam). Ainsi, seul le titulaire de l'adresse peut lire les réponses.
-- **F-WIDGET-4b** : tant que le lien n'a pas été ouvert, l'adresse est **non vérifiée** : la demande est rattachée à un contact provisoire, **jamais** à la fiche existante du même email (pas d'historique visible, pas de pollution de la fiche). L'agent voit le bandeau « email non vérifié » et ne mène aucune procédure sensible. À la première ouverture du lien, le contact provisoire est rattaché à la fiche existante (ou devient la fiche).
+- **F-WIDGET-4b** : tant que le lien n'a pas été ouvert, l'adresse est **non vérifiée** : la demande est rattachée à un contact provisoire, **jamais** à la fiche existante du même email (pas d'historique visible, pas de pollution de la fiche). L'agent voit le bandeau « email non vérifié » et ne mène aucune procédure de compte ou de propriété de mosquée (F-SENSITIVE). À la première ouverture du lien, le contact provisoire est rattaché à la fiche existante (ou devient la fiche).
 - **F-WIDGET-5** : la page de suivi montre les échanges publics et permet de répondre, ce qui ajoute un message à la même conversation.
 - **F-WIDGET-6** : anti-abus sans CAPTCHA tiers : preuve de travail invisible auto-hébergée (type ALTCHA, écrite sans dépendance), champ piège, limites par IP, par email et globales (constantes `limits::WIDGET_RATE_*`, valeurs fixées en P3-T1), et refus des domaines jetables (liste configurable).
 - **F-WIDGET-7** : moins de 30 Kio gzip, aucune dépendance runtime, aucun cookie tiers, aucun traceur. **Aucun jeton ni donnée de la demande stocké côté site hôte** (ni cookie, ni `localStorage`, ni `sessionStorage`). Isolation visuelle par Shadow DOM (qui n'est pas une frontière de sécurité).
@@ -198,13 +199,13 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 
 - **F-AI-ASSIST** (agents) : brouillon de réponse dans la langue du contact, résumé de conversation, traduction à la demande, suggestion de tags et d'articles. **Jamais envoyé automatiquement.**
 - **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
-- **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande sensible (F-SENSITIVE), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
+- **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande de compte ou de propriété de mosquée au-delà du lien vers la procédure (F-SENSITIVE-3), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
 - **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
 
 ## 15. SLA, notifications, rapports (F-SLA, F-NOTIF, F-REPORT)
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
-- **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche, demande sensible. Par email (résumé) et par notification navigateur (Web Push, optionnel).
+- **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
 - **F-REPORT-1** : volume par canal, langue, produit et thème ; délais de première réponse et de résolution (médiane et p90) ; taux de résolution du bot ; satisfaction (CSAT 1 à 5 après résolution, facultatif) ; coût IA par jour.
 - **F-REPORT-2** : export CSV de chaque rapport.
 

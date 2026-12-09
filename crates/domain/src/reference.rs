@@ -3,7 +3,7 @@
 //! `TABLE` recopie cellule par cellule la table d'ARCHITECTURE §5, indépendamment du `match` de `transition()` :
 //! si les deux divergent, un test ou une preuve échoue.
 
-use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Sensitivity, Trigger};
+use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Trigger};
 use crate::decide::{Command, Event, State, apply, decide};
 use crate::timestamp::Timestamp;
 
@@ -74,13 +74,7 @@ pub fn cell(from: Kind, trigger: &Trigger) -> Cell {
 }
 
 /// Résultat attendu : la cellule de la table, puis les conditions écrites sous la table (`*`, `**`, « Open si t ≥ until »).
-pub fn expected(
-    from: &ConversationStatus,
-    trigger: &Trigger,
-    sensitivity: Sensitivity,
-    now: Timestamp,
-) -> Result<Outcome, DomainError> {
-    let sensitive = sensitivity == Sensitivity::Sensitive;
+pub fn expected(from: &ConversationStatus, trigger: &Trigger, now: Timestamp) -> Result<Outcome, DomainError> {
     let target = match cell(kind(from), trigger) {
         No => return Err(DomainError::InvalidTransition),
         Same => return Ok(Outcome::Status(*from)),
@@ -95,9 +89,7 @@ pub fn expected(
         (Pending, _, _) => ConversationStatus::Pending { since: now },
         (Snoozed, Trigger::Snooze { until }, _) if *until <= now => return Err(DomainError::SnoozeNotInFuture),
         (Snoozed, Trigger::Snooze { until }, _) => ConversationStatus::Snoozed { until: *until },
-        (Resolved, Trigger::Resolve { .. }, _) if sensitive => return Err(DomainError::SensitiveRequiresFourEyes),
         (Resolved, Trigger::Resolve { by }, _) => ConversationStatus::Resolved { at: now, by: *by },
-        (Resolved, Trigger::AutoResolve, _) if sensitive => return Err(DomainError::SensitiveNeverAutoResolved),
         (Resolved, Trigger::AutoResolve, _) => ConversationStatus::Resolved { at: now, by: Actor::System },
         (Closed, _, _) => ConversationStatus::Closed { at: now },
         (Spam, Trigger::MarkSpam { by }, _) => ConversationStatus::Spam { at: now, by: *by },
@@ -114,7 +106,6 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Reopen { .. } => Some(Trigger::Reopen),
         Command::Unsnooze { .. } => Some(Trigger::Unsnooze),
         Command::MarkSpam { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
-        Command::MarkSpamByAdmin { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
         Command::NotSpam { .. } => Some(Trigger::NotSpam),
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),
         Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
@@ -123,7 +114,6 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
-        | Command::AssignByAdmin { .. }
         | Command::Tag { .. }
         | Command::SetPriority { .. }
         | Command::Untag { .. }

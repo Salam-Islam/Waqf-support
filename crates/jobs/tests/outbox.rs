@@ -258,14 +258,9 @@ async fn ac_p1_t9c_unknown_result_never_retried(pool: PgPool) -> TestResult {
     assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let mut conn = pool.acquire().await?;
-    let page = store::inbox::conversation(
-        &mut conn,
-        domain::ConversationNumber::new(number.try_into()?)?,
-        domain::authz::ReadScope::All,
-        domain::AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?,
-    )
-    .await?
-    .ok_or("conversation absente")?;
+    let page = store::inbox::conversation(&mut conn, domain::ConversationNumber::new(number.try_into()?)?)
+        .await?
+        .ok_or("conversation absente")?;
     let delivery: Vec<&str> = page.messages.iter().map(|m| m.delivery.as_str()).collect();
     assert!(delivery.contains(&"unknown"), "{delivery:?}");
     Ok(())
