@@ -7,38 +7,48 @@ et que chaque test cité pour une tâche terminée existe dans le code.
 
 ## 1. Les couches (forme « trophée » : beaucoup d'intégration réaliste, un cœur couvert par des propriétés)
 
-| Couche | Outil | Où | Quand |
-|---|---|---|---|
-| Types | compilateur, clippy `-D warnings` (+ `clippy::pedantic` sur `domain`) | tout | chaque build |
-| Unitaires et propriétés | `proptest`, `proptest-state-machine` | `domain`, `mail`, `ai::verify`, `kb` | `just check` |
-| Snapshots | `insta` | emails sortants, HTML nettoyé, prompts, rendus de templates | `just check` |
-| Intégration base | `sqlx::test` (base jetable par test) sur un vrai PostgreSQL 18 | `store`, `app` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`, en CI comme en local) |
-| Image Docker | `docker` piloté par les tests `ac_p0_t9a_*` (profil nextest `image`, exclu du profil par défaut) | `testkit` (`tests/image.rs`) | CI (job `image`) + `just image` |
-| Intégration email | Dovecot (IMAP réel ; profil nextest `mail`) + Mailpit (envoi, P1-T9), via Docker | `mail` | CI (job `image`) + `just mail-test` |
-| Corpus email | `fixtures/mail/*.eml` + `expected.json` | `mail` | `just check` |
-| Simulation déterministe | crate `sim` | système complet en mémoire | 200 graines en CI, 1 000 par nuit (10 000 quand le dépôt sera public) |
-| Preuves bornées | Kani | `domain` | CI (job séparé) + nuit |
-| Fuzzing | `cargo-fuzz` (libFuzzer) | parseurs email, nettoyage HTML, normalisation, parseur de l'arbre, contrat IA | 10 min par cible chaque nuit ; corpus versionné |
-| Mutation | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine (sur PR seulement quand le dépôt sera public) |
-| Bout en bout | Playwright (Chromium, Firefox, WebKit ; tests de passkeys sous **Chromium seulement**, seul navigateur doté de l'authentificateur WebAuthn virtuel) | inbox, widget, centre d'aide | CI sur PR |
-| Accessibilité | `@axe-core/playwright` | 5 écrans agent + widget + centre d'aide | CI |
-| Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel |
-| Évaluation IA | harnais `eval` | `ai` | voir AI.md §7 |
-| Sécurité | ZAP baseline, `cargo-audit`, `cargo-deny`, `gitleaks`, Trivy | tout | CI + nuit |
+La colonne **État** dit ce qui tourne vraiment aujourd'hui. `en place` : l'outil est lancé par `just check`, la CI ou une
+recette du `justfile`. `prévu (Px-Ty)` : rien ne tourne encore, la tâche du PLAN le livrera. `non planifié` : aucune tâche
+ne le prévoit. Le test `ac_p2_t2a_testing_doc_matches_reality` vérifie qu'un outil `en place` (entre accents graves dans
+la colonne Outil) apparaît bien dans la CI, le `justfile`, `tools.toml`, un `Cargo.toml` ou `e2e/package.json`, et qu'une
+tâche `prévu` est encore ouverte dans le PLAN.
+
+| Couche | Outil | Où | Quand | État |
+|---|---|---|---|---|
+| Types | compilateur, `clippy` `-D warnings` (+ `clippy::pedantic` sur `domain`) | tout | chaque build | en place |
+| Propriétés | `proptest` | `domain`, `mail`, `testkit` | `just check` | en place |
+| Propriétés à états (suites d'actions comparées à un modèle) | `proptest-state-machine` | `domain`, `sim` | `just check` | prévu (P2-T1) |
+| Sorties attendues | fichiers écrits à la main (`fixtures/mail/out`, `expected-*.txt`), comparés par les tests | emails sortants, corpus | `just check` | en place |
+| Intégration base | `sqlx` (`sqlx::test`, base jetable par test) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
+| Image Docker | `docker` piloté par les tests `ac_p0_t9a_*` (profil nextest `image`) | `testkit` (`tests/image.rs`) | CI (job `image`) + `just image` | en place |
+| Intégration email | Dovecot (IMAP réel, profil nextest `mail`), via `mail-test` | `mail` | CI (job `image`) + `just mail-test` | en place |
+| Corpus email | `fixtures/mail/*.eml` (35 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T14) |
+| Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
+| Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
+| Simulation déterministe | crate `sim` (vide aujourd'hui) | système complet en mémoire | 200 graines par PR, 1 000 par nuit | prévu (P2-T1) |
+| Preuves bornées | `kani` | `domain` (`proofs.rs`, 10 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
+| Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
+| Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
+| Accessibilité | `@axe-core/playwright` | écran d'enrôlement seulement | CI (job `e2e`) | en place (1 écran) |
+| Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel | non planifié |
+| Évaluation IA | harnais `eval` | `ai` (vide aujourd'hui) | voir AI.md §7 | prévu (P6-T6) |
+| Sécurité | `cargo-deny` (dont alertes RustSec), `gitleaks`, `trivy` | tout | CI + veille quotidienne (`veille.yml`) | en place |
+| Sécurité dynamique | ZAP baseline | application déployée | nuit | non planifié |
 
 ## 2. Seuils (bloquants en CI)
 
-| Mesure | Seuil |
-|---|---|
-| Tests | 100 % verts, aucun `#[ignore]` (vérifié par grep) |
-| Mutation (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % |
-| Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % |
-| Corpus email | 100 % des fils et classifications attendus |
-| Simulation | 0 violation d'invariant sur les graines de CI |
-| Kani | toutes les preuves `#[kani::proof]` vérifiées |
-| Widget | ≤ 30 Ko gzip |
-| Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 |
-| Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) |
+| Mesure | Seuil | État |
+|---|---|---|
+| Tests | 100 % verts, aucun `#[ignore]` (vérifié par grep) | en place |
+| Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans `.cargo/mutants.toml`, relue comme du code | en place |
+| Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
+| Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
+| Corpus email | 100 % des fils et classifications attendus | en place (sur 35 fichiers) |
+| Simulation | 0 violation d'invariant sur les graines de CI | prévu (P2-T1) |
+| Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
+| Widget | ≤ 30 Ko gzip | prévu (P3-T2) |
+| Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
+| Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |
 
 ## 3. Conventions
 - Nom des tests : `ac_<phase>_<tache>_<cas>` pour l'acceptation (`ac_p0_t5c_stale_version_rejected` : phase `p0`, tâche `t5c`, cas `stale_version_rejected` ; c'est le **seul** format), `prop_<invariant>` pour les propriétés, `kani_<propriete>` pour les preuves.
@@ -76,22 +86,21 @@ et que chaque test cité pour une tâche terminée existe dans le code.
 7. Effacement RGPD : plus aucune trace recherchable.
 8. Bulletin publié → visible dans le widget en moins de 60 s.
 
-## 6. CI (GitHub Actions)
+## 6. CI (GitHub Actions) : ce qui tourne aujourd'hui
 
-```
-pr:        fmt → clippy → nextest (unit + intégration sur le PostgreSQL de `deploy/dev/compose.yaml` : le SQL est vérifié par ces tests, pas à la compilation) → deny/audit → gitleaks
-           → corpus email → sim (200 graines) → kani (job parallèle) → build widget (taille) → e2e (Playwright) → image + SBOM + Trivy
-main:      idem + signature cosign + déploiement automatique en staging
-nightly:   sim 10 000 graines (1 000 tant que le dépôt est privé) · fuzz 10 min/cible · mutants (domain, mail::thread, ai::verify) · eval IA complète (si budget) · ZAP baseline
-release:   tag → approbation manuelle → production → tests de fumée → retour arrière automatique si échec
-```
+`ci.yml`, sur chaque PR et chaque poussée vers main :
+- `check` : origine des actions → fmt → clippy → nextest (unitaires, propriétés et intégration sur PostgreSQL 18) → traçabilité → cargo-deny ;
+- `gitleaks` ; `kani` (si `domain` ou l'outillage change) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
+- `mutants` (**sur PR seulement**) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
+  Un mutant manqué fait échouer le job. Le correctif est un test qui le détecte. Si le mutant ne change rien d'observable
+  (par exemple un message de journal), on l'exclut dans `.cargo/mutants.toml`, avec une ligne de commentaire qui dit pourquoi ;
+- `publish` (**main seulement**, après tous les autres) : Trivy, push vers GHCR, signature cosign, SBOM.
+
+`veille.yml`, chaque jour : alertes RustSec, image publiée et images tierces rescannées, paquets npm.
+
+Prévu, rien de cela ne tourne encore : un workflow de nuit (simulation, fuzzing, mutation complète, Playwright sous Firefox et
+WebKit). La simulation et le fuzzing arrivent avec P2-T1 et P2-T3, la mutation complète avec P2-T2b. Le déploiement en staging
+se fait à la main (OPERATIONS).
 
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.
-
-**Tant que le dépôt est privé** (minutes GitHub Actions limitées), les jobs lourds tournent en version réduite :
-- Kani : seulement sur les crates modifiées par la PR (en pratique `domain`) ;
-- mutation : hebdomadaire, plus sur chaque PR ;
-- simulation : 200 graines par PR, **1 000** par nuit ;
-- fuzzing : 2 min par cible et par nuit ; Playwright : Chromium sur PR, Firefox et WebKit la nuit.
-Le passage au régime complet (tableau ci-dessus) se fait quand le dépôt devient public, sans autre changement.
-La vérification de la matrice de traçabilité fait partie de la ligne `pr`.
+La vérification de la matrice de traçabilité fait partie du job `check`.
