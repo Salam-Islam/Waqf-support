@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "case \"$*\" in *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "case \"$*\" in 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -47,7 +47,7 @@ impl Sandbox {
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
         fs::copy(real, dir.join("scripts/deploy.sh"))?;
         let backup = format!(
-            "#!/bin/sh\necho \"backup backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
+            "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
             log.display()
         );
         fs::write(dir.join("scripts/backup.sh"), backup)?;
@@ -217,28 +217,35 @@ fn ac_p1_t7_deploy_starts_render_with_app() -> TestResult {
     Ok(())
 }
 
-/// Audit du 9 déc. 2026 (G10) : le retour arrière remet l'ancienne image, jamais l'ancien schéma. Avec une version en
-/// service, une sauvegarde est donc faite juste avant la migration ; si elle échoue, rien n'est migré ni démarré.
+/// Audit du 9 déc. 2026 (G10) : le retour arrière remet l'ancienne image, jamais l'ancien schéma. Dès qu'une base
+/// existe, elle est démarrée puis sauvegardée juste avant la migration ; si la sauvegarde échoue, rien n'est migré ni démarré.
 #[test]
 fn ac_p0_t9b_deploy_backs_up_before_migrate() -> TestResult {
     let sandbox = Sandbox::new("backup-order")?;
     let (previous, new) = (digest('1'), digest('2'));
     fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
-    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_BACKUPS", "/tmp/sauvegardes-test")])?;
+    let env = [("FAKE_HEALTHY", new.as_str()), ("FAKE_POSTGRES", "1"), ("WAQF_BACKUPS", "/tmp/sauvegardes-test")];
+    let out = sandbox.run(&new, &env)?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let calls = sandbox.calls();
     let position = |step: &str| calls.iter().position(|c| c.contains(step));
-    let order = [position("pull"), position("backup backups=/tmp/sauvegardes-test"), position("run --rm migrate")];
+    let order = [
+        position("pull"),
+        position("up --detach --wait postgres"),
+        position("backup --before-migration backups=/tmp/sauvegardes-test"),
+        position("run --rm migrate"),
+    ];
     assert!(
         order.iter().all(Option::is_some) && order.is_sorted(),
-        "pull, sauvegarde, migrate attendus dans l'ordre : {calls:?}"
+        "pull, base démarrée, sauvegarde, migrate attendus dans l'ordre : {calls:?}"
     );
 
     // Sans WAQF_BACKUPS dans l'environnement : le dossier posé par setup-server.sh.
     let sandbox = Sandbox::new("backup-default")?;
     fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
-    assert!(sandbox.run(&new, &[("FAKE_HEALTHY", &new)])?.status.success());
-    assert!(sandbox.calls().contains(&"backup backups=/srv/waqf/backups".to_owned()), "{:?}", sandbox.calls());
+    assert!(sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1")])?.status.success());
+    let wanted = "backup --before-migration backups=/srv/waqf/backups".to_owned();
+    assert!(sandbox.calls().contains(&wanted), "{:?}", sandbox.calls());
     Ok(())
 }
 
@@ -247,32 +254,41 @@ fn ac_p0_t9b_deploy_refuses_when_backup_fails() -> TestResult {
     let sandbox = Sandbox::new("backup-fails")?;
     let (previous, new) = (digest('3'), digest('4'));
     fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
-    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_BACKUP_FAIL", "1")])?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1"), ("FAKE_BACKUP_FAIL", "1")])?;
     assert!(!out.status.success(), "sauvegarde en échec : le déploiement doit échouer");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("sauvegarde avant migration en échec, version en service inchangée"), "{stderr}");
     let calls = sandbox.calls();
     assert!(calls.iter().any(|c| c.starts_with("backup ")), "{calls:?}");
     assert!(
-        !calls.iter().any(|c| c.contains("migrate") || c.contains(" up ")),
-        "ni migration ni démarrage : {calls:?}"
+        !calls.iter().any(|c| c.contains("migrate") || c.contains("app caddy render")),
+        "ni migration ni démarrage de l'application : {calls:?}"
     );
     assert_eq!(sandbox.current(), Some(previous), "digest en service inchangé");
     Ok(())
 }
 
+/// La sauvegarde se décide sur l'état réel : une base existe sans digest noté (première livraison dont les tests de
+/// fumée ont échoué, fichier d'état perdu ou `WAQF_STATE` faux) : elle est sauvegardée quand même, et un échec arrête tout.
 #[test]
-fn ac_p0_t9b_deploy_first_run_skips_backup() -> TestResult {
+fn ac_p0_t9b_deploy_backs_up_existing_base_without_recorded_digest() -> TestResult {
+    let sandbox = Sandbox::new("backup-no-digest")?;
+    let new = digest('6');
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_POSTGRES", "1"), ("FAKE_BACKUP_FAIL", "1")])?;
+    assert!(!out.status.success(), "base existante non sauvegardée : refus attendu");
+    assert!(!sandbox.calls().iter().any(|c| c.contains("migrate")), "{:?}", sandbox.calls());
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_without_any_base_skips_backup() -> TestResult {
     let sandbox = Sandbox::new("backup-first")?;
     let new = digest('5');
-    // Même un faux `backup.sh` qui échouerait ne gêne pas le tout premier déploiement (base vide).
+    // Aucun conteneur PostgreSQL : rien à sauvegarder, même un faux `backup.sh` qui échouerait ne gêne pas.
     let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_BACKUP_FAIL", "1")])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!sandbox.calls().iter().any(|c| c.starts_with("backup ")), "{:?}", sandbox.calls());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("première livraison, pas de sauvegarde"),
-        "ligne d'information"
-    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("aucune base encore créée"), "ligne d'information");
     assert_eq!(sandbox.current(), Some(new));
     Ok(())
 }

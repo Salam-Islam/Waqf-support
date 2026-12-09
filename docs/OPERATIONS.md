@@ -27,7 +27,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
      --certificate-oidc-issuer https://token.actions.githubusercontent.com   (refus si la signature est invalide)
    cosign verify-attestation --type cyclonedx …                           (même identité ; refus sans SBOM signé)
    docker compose pull app
-   backup.sh                             # si une version est en service : sauvegarde de la base juste avant la migration (échec = livraison refusée, rien n'est migré)
+   backup.sh --before-migration          # dès qu'une base existe : démarrée puis sauvegardée juste avant la migration (échec = livraison refusée, rien n'est migré)
    docker compose run --rm migrate       # en `migrator` ; migrations « expand » uniquement, compatibles avec l'ancienne version
    docker compose up --detach --wait app caddy render
    tests de fumée (30 essais) : /readyz lu dans le conteneur Caddy sur le réseau interne (jamais public : Caddy répond 404),
@@ -37,9 +37,9 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 ```
 Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
 Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourquoi `deploy.sh` fait une sauvegarde (`backup.sh`, dossier `WAQF_BACKUPS`,
-`/srv/waqf/backups` par défaut) juste avant toute migration quand une version est en service. Une livraison sans sauvegarde réussie est refusée, version en service
-inchangée. Au tout premier déploiement (base vide) il n'y a rien à sauvegarder. Cette copie est sur le même disque que la base (§3). Le test
-`ac_p0_t5b_migrations_never_destroy_data` refuse en plus toute migration destructive (suppression ou changement de type ou de nom d'une colonne ou d'une table) qui ne figure pas
+`/srv/waqf/backups` par défaut) juste avant toute migration dès qu'une base existe (décidé sur le conteneur PostgreSQL, pas sur le digest noté). Une livraison sans sauvegarde réussie est refusée, version en service
+inchangée. Ces sauvegardes s'appellent `avant-migration-*.dump` et ont leur propre rotation (les 5 dernières) : elles n'effacent jamais les nocturnes. Cette copie est sur le même disque que la base (§3). Le test
+`ac_p0_t5b_migrations_never_destroy_data` refuse en plus toute migration destructive (`DROP` hors index, contrainte, déclencheur ; changement de type ou de nom ; `DELETE`, `UPDATE`, `TRUNCATE` ; SQL dynamique) qui ne figure pas
 dans sa liste approuvée, ajoutée par une PR qui montre que la version précédente n'utilise plus la colonne.
 
 Base (P0-T9b) :

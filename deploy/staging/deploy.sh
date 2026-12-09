@@ -5,7 +5,7 @@
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut), WAQF_BACKUPS (dossier des sauvegardes ; /srv/waqf/backups par défaut, le
 # dossier que posent setup-server.sh et waqf-backup.service).
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
-# image tirée ; si une version est en service, sauvegarde de la base (backup.sh) juste avant la migration, et sans
+# image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
 # migrations (« expand » seulement, compatibles avec la version en service) ; démarrage ; tests de fumée
 # (/readyz sur le réseau interne, /healthz par Caddy). En cas d'échec : retour automatique au digest précédent, noté seulement après un succès.
@@ -69,12 +69,18 @@ smoke() {
 
 export WAQF_APP_DIGEST=$DIGEST
 compose pull app || die "image non tirée, version en service inchangée"
-if [[ -n $previous ]]; then
+# Sauvegarde juste avant la migration (audit du 9 déc. 2026, G10). Décidée sur l'état réel, pas sur le fichier du digest :
+# dès qu'un conteneur PostgreSQL de la pile existe (même arrêté, même après une première livraison ratée), la base est
+# démarrée puis sauvegardée, et sans sauvegarde réussie rien n'est migré. Aucun conteneur : rien n'a encore été créé.
+postgres=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres) ||
+	die "état de la base illisible (docker ps), version en service inchangée"
+if [[ -n $postgres ]]; then
+	compose up --detach --wait postgres || die "base non démarrée, version en service inchangée"
 	export WAQF_BACKUPS=${WAQF_BACKUPS:-/srv/waqf/backups}
-	"$DIR/backup.sh" ||
-		die "sauvegarde avant migration en échec, version en service inchangée (base arrêtée ou dossier $WAQF_BACKUPS absent ? voir docs/OPERATIONS.md §3)"
+	"$DIR/backup.sh" --before-migration ||
+		die "sauvegarde avant migration en échec, version en service inchangée (dossier $WAQF_BACKUPS absent ? voir docs/OPERATIONS.md §3)"
 else
-	echo "deploy.sh : première livraison, pas de sauvegarde (base vide)" >&2
+	echo "deploy.sh : aucune base encore créée, pas de sauvegarde" >&2
 fi
 compose run --rm migrate || die "migrations en échec, version en service inchangée"
 # `render` (copie reconstruite des images, P1-T7b2) tourne avec la même image que `app` : démarré et rétabli avec elle.
