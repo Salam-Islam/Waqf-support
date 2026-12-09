@@ -31,15 +31,17 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
      autre Authentication-Results est ignoré, ADR 0015) → auth_results ; sans en-tête de confiance : « inconnu » ; suspicious si domaine protégé sans DMARC pass
   5. Classification (domain::classify, P1-T4) : une seule catégorie, par priorité ; elle ne fait jamais perdre ni cacher un email,
      elle ne règle que les effets automatiques (accusé, statut, spam, notification) :
-       boucle (en-tête X-Waqf-Loop, notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5 :
+       boucle (notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5 :
          seuls comptent les emails dans le même cas d'authentification que celui qu'on classe (DMARC `pass` du serveur de
          confiance pour le domaine du `From`, ou non), pour que des emails usurpés ne fassent pas taire un expéditeur authentifié)
+       spam : signaux du fournisseur seulement (dossier des indésirables, X-Spam-Flag / X-Spam-Status à yes), aucune heuristique de contenu ;
+         une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé.
+         Avant tout en-tête que l'expéditeur pose lui-même (audit du 9 déc., M2 : un `List-Id` ou un `X-Waqf-Loop` faisait sortir un spam)
+       boucle par l'en-tête X-Waqf-Loop (non vérifié à la réception : il ne sert qu'à se taire, jamais à sortir du spam)
        bounce / DSN (RFC 3464 : multipart/report; report-type=delivery-status ; ou mailer-daemon / postmaster ET sujet de non-remise connu)
        accusé de lecture (RFC 8098 : multipart/report; report-type=disposition-notification)
        auto-réponse par en-tête (RFC 3834 : Auto-Submitted ≠ no, X-Autoreply, X-Autorespond, Precedence: auto_reply) → statut inchangé
        envoi de masse (Precedence: bulk/junk/list, List-Id) → pas d'accusé
-       spam : signaux du fournisseur seulement (dossier des indésirables, X-Spam-Flag / X-Spam-Status à yes), aucune heuristique de contenu ;
-         une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé
        auto-réponse par le seul sujet (expressions entières en tête, 7 langues) → pas d'accusé, mais rouvre (signal faible)
   6. Rattachement (§3)
   7. Extraction du texte nouveau (§5) ; HTML → nettoyé (ammonia, liste blanche) ; texte → normalisé
