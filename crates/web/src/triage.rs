@@ -10,8 +10,9 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanAssign, can_assign, read_scope};
-use domain::conversation::{DomainError, Priority};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign, may_read, read_scope};
+use domain::conversation::{DomainError, Priority, Sensitivity};
 use domain::decide::{Command, State as Conversation, decide};
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
@@ -46,14 +47,17 @@ fn fields(form: &[u8]) -> Option<(Version, String)> {
     Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?))
 }
 
-/// Action de statut : un mot fermé, jamais une valeur libre.
-fn status_command(cap: CanAssign, action: &str, now: Timestamp) -> Option<Command> {
-    Some(match action {
-        "resolve" => Command::Resolve { cap },
-        "reopen" => Command::Reopen { cap },
-        "unsnooze" => Command::Unsnooze { cap },
-        "spam" => Command::MarkSpam { cap },
-        "snooze" => {
+/// Action de statut : un mot fermé, jamais une valeur libre. Un admin classe en spam par la commande d'admin, seule
+/// voie vers le spam d'une demande sensible ; « pas un spam » n'existe que pour lui (le 403 est rendu avant).
+fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Timestamp) -> Option<Command> {
+    Some(match (action, admin) {
+        ("resolve", _) => Command::Resolve { cap },
+        ("reopen", _) => Command::Reopen { cap },
+        ("unsnooze", _) => Command::Unsnooze { cap },
+        ("spam", Some(cap)) => Command::MarkSpamByAdmin { cap },
+        ("spam", None) => Command::MarkSpam { cap },
+        ("not-spam", Some(cap)) => Command::NotSpam { cap },
+        ("snooze", _) => {
             Command::Snooze { cap, until: now.checked_add(Duration::from_secs(limits::SNOOZE_PRESET_SECS)).ok()? }
         }
         _ => return None,
@@ -94,6 +98,32 @@ pub(crate) async fn untag(state: State<AppState>, headers: HeaderMap, number: Pa
     run(Kind::Untag, state, headers, number, form).await
 }
 
+/// Code d'audit d'une action d'admin : « pas un spam » toujours, spam et réassignation seulement sur une demande sensible.
+fn audit_code(command: &Command, sensitivity: Sensitivity) -> Option<&'static str> {
+    let sensitive = sensitivity == Sensitivity::Sensitive;
+    match command {
+        Command::NotSpam { .. } => Some("conversation.not_spam"),
+        Command::MarkSpamByAdmin { .. } if sensitive => Some("conversation.spam_sensitive"),
+        Command::AssignByAdmin { .. } if sensitive => Some("conversation.assign_sensitive"),
+        _ => None,
+    }
+}
+
+/// Ligne d'audit : l'admin et la conversation seulement, aucune donnée personnelle.
+fn audit_entry(
+    admin: AgentId,
+    conversation: domain::ConversationId,
+    code: &'static str,
+) -> Result<AuditEntry, RepoError> {
+    Ok(AuditEntry {
+        actor: AuditActor::Agent(admin),
+        action: AuditCode::from_static(code).map_err(|_| RepoError::Corrupt)?,
+        target: Some(AuditTarget::new("conversation", conversation.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+        ip_hash: None,
+        details: AuditDetails::default(),
+    })
+}
+
 enum Outcome {
     Done,
     NotFound,
@@ -119,10 +149,17 @@ async fn run(
     };
     let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((expected, value)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let admin = can_admin(&principal).ok();
+    if matches!(kind, Kind::Status) && value == "not-spam" && admin.is_none() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let now = state.clock.now();
     let command = match kind {
-        Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
-        Kind::Status => status_command(cap, &value, now),
+        Kind::Assign => AgentId::parse(&value).ok().map(|agent| match admin {
+            Some(cap) => Command::AssignByAdmin { cap, agent },
+            None => Command::Assign { cap, agent },
+        }),
+        Kind::Status => status_command(cap, admin, &value, now),
         Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),
         Kind::Tag => TagId::parse(&value).ok().map(|tag| Command::Tag { cap, tag }),
         Kind::Untag => TagId::parse(&value).ok().map(|tag| Command::Untag { cap, tag }),
@@ -134,18 +171,27 @@ async fn run(
         };
         let repo = PgRepo::new(state.pool.clone());
         let Some(conversation) = repo.load(id).await? else { return Ok(Outcome::NotFound) };
+        // Portée revérifiée sur la conversation chargée : le contrôle de version de `commit` (sous `FOR UPDATE`)
+        // garantit que l'état décidé est l'état vérifié.
+        let (scope, agent) = (read_scope(&principal), principal.agent());
+        if !may_read(scope, agent, conversation.sensitivity(), conversation.assignee()) {
+            return Ok(Outcome::NotFound);
+        }
         if conversation.version() != expected {
             return Ok(Outcome::Refused("triage-stale"));
         }
+        let audit_code = audit_code(&command, conversation.sensitivity());
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
             Err(DomainError::SensitiveRequiresFourEyes) => return Ok(Outcome::Refused("triage-sensitive")),
+            Err(DomainError::SensitiveRequiresAdmin) => return Ok(Outcome::Refused("triage-sensitive-admin")),
             Err(DomainError::InvalidTransition) => return Ok(Outcome::Refused("triage-invalid")),
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
-        repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
+        let entry = audit_code.map(|code| audit_entry(agent, id, code)).transpose()?;
+        repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
         Ok::<_, RepoError>(Outcome::Done)
     };
     match done.await {

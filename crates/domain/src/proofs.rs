@@ -3,7 +3,8 @@
 use uuid::Uuid;
 
 use crate::authz::{
-    AccountState, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_assign, can_note, can_reply,
+    AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
+    can_note, can_reply,
 };
 use crate::conversation::{Actor, ConversationStatus, Priority, Sensitivity, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
@@ -52,6 +53,10 @@ fn any_principal() -> Principal {
 /// Capacités d'un rôle quelconque, supposées accordées (les refus d'`authz` sont testés à part).
 fn any_handler() -> CanAssign {
     assumed(can_assign(&any_principal()))
+}
+
+fn any_admin() -> CanAdmin {
+    assumed(can_admin(&assumed(Principal::new(any_agent(), Role::Admin, AccountState::Active))))
 }
 
 fn any_noter() -> CanNote {
@@ -129,12 +134,15 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
 
-/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent ou système), message reçu.
+/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent, admin ou système),
+/// « pas un spam » (admin), message reçu.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 7 {
+    let command = match kani::any::<u8>() % 9 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
+        7 => Command::MarkSpamByAdmin { cap: any_admin() },
+        8 => Command::NotSpam { cap: any_admin() },
         5 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },
@@ -149,7 +157,8 @@ fn kani_version_monotonic_status() {
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_note_assign() {
-    let command = match kani::any::<u8>() % 4 {
+    let command = match kani::any::<u8>() % 5 {
+        4 => Command::AssignByAdmin { cap: any_admin(), agent: any_agent() },
         0 => Command::Open {
             cap: CanIngest::for_reception_job(),
             id: assumed(ConversationId::from_uuid(any_uuid())),
@@ -195,7 +204,10 @@ fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 11 {
+    let other = match kani::any::<u8>() % 14 {
+        11 => Command::MarkSpamByAdmin { cap: any_admin() },
+        12 => Command::NotSpam { cap: any_admin() },
+        13 => Command::AssignByAdmin { cap: any_admin(), agent: any_agent() },
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         1 => Command::Resolve { cap: any_handler() },
         2 => Command::Reopen { cap: any_handler() },

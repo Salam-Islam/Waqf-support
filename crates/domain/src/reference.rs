@@ -114,6 +114,8 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Reopen { .. } => Some(Trigger::Reopen),
         Command::Unsnooze { .. } => Some(Trigger::Unsnooze),
         Command::MarkSpam { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
+        Command::MarkSpamByAdmin { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
+        Command::NotSpam { .. } => Some(Trigger::NotSpam),
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),
         Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
         // La réponse ne change le statut qu'à l'envoi réel (`RecordPublicReplySent`, P1-T9c) : pas à la mise en file.
@@ -121,6 +123,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
+        | Command::AssignByAdmin { .. }
         | Command::Tag { .. }
         | Command::SetPriority { .. }
         | Command::Untag { .. }

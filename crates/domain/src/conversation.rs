@@ -115,6 +115,9 @@ pub enum DomainError {
     /// Un faux positif du filtre anti-spam ne doit jamais cacher un signalement grave : un agent tranche.
     #[error("une demande sensible n'est jamais classée en spam par le système")]
     SensitiveNeverSpamBySystem,
+    /// Classer en spam ou réassigner une demande sensible : réservé à l'admin (audit G6).
+    #[error("sur une demande sensible, cette action est réservée à un administrateur")]
+    SensitiveRequiresAdmin,
     #[error("la fin de la mise en attente doit être dans le futur")]
     SnoozeNotInFuture,
     #[error("conversation pas encore ouverte")]

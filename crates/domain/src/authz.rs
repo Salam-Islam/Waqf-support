@@ -3,6 +3,7 @@
 //! être fabriquée sans passer par ces fonctions. Rien ici n'est `Clone` ni `Copy` (relecture de sécurité, M1) :
 //! une capacité vaut pour une commande et ne se garde pas dans un état durable.
 
+use crate::conversation::Sensitivity;
 use crate::ids::{AgentId, ConversationId};
 use crate::role::Role;
 
@@ -219,6 +220,17 @@ pub fn read_scope(p: &Principal) -> ReadScope {
         Role::Admin => ReadScope::All,
         Role::Agent | Role::KbEditor => ReadScope::AssignedSensitive,
         Role::Viewer => ReadScope::NonSensitive,
+    }
+}
+
+/// Une conversation est-elle lisible pour `agent` sous la portée `scope` ? Même règle que les requêtes de lecture de
+/// `store`, rejouée sur la conversation chargée : l'état décidé est alors l'état vérifié.
+#[must_use]
+pub fn may_read(scope: ReadScope, agent: AgentId, sensitivity: Sensitivity, assignee: Option<AgentId>) -> bool {
+    match (scope, sensitivity) {
+        (ReadScope::All, _) | (_, Sensitivity::Normal) => true,
+        (ReadScope::AssignedSensitive, Sensitivity::Sensitive) => assignee == Some(agent),
+        (ReadScope::NonSensitive, Sensitivity::Sensitive) => false,
     }
 }
 

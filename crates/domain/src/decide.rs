@@ -1,7 +1,7 @@
 //! Commandes, événements et décision pure : `decide(&State, Command, now) -> Result<Decided, DomainError>`.
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
-use crate::authz::{CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
+use crate::authz::{CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
 use crate::conversation::{
     Actor, ConversationStatus, DomainError, Outcome, Priority, Sensitivity, Trigger, transition,
 };
@@ -118,6 +118,19 @@ pub enum Command {
     MarkSpam {
         cap: CanAssign,
     },
+    /// Spam décidé par un admin : seule voie vers le spam d'une demande sensible (audit G6).
+    MarkSpamByAdmin {
+        cap: CanAdmin,
+    },
+    /// « Ce n'est pas un spam » : Spam vers Ouverte, par un admin seulement.
+    NotSpam {
+        cap: CanAdmin,
+    },
+    /// Assignation par un admin : seule voie de réassignation d'une demande sensible (audit G6).
+    AssignByAdmin {
+        cap: CanAdmin,
+        agent: AgentId,
+    },
     MarkSpamBySystem {
         cap: CanIngest,
     },
@@ -186,6 +199,9 @@ fn command_actor(command: &Command) -> Actor {
         | Command::MarkSpamBySystem { .. }
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. } => Actor::System,
+        Command::MarkSpamByAdmin { cap } | Command::NotSpam { cap } | Command::AssignByAdmin { cap, .. } => {
+            Actor::Agent(cap.agent())
+        }
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
         Command::Assign { cap, .. }
@@ -225,8 +241,17 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return reply_event(conversation, &cap, expected, message);
         }
         Command::RecordPublicReplySent { message, .. } => return sent_events(conversation, message, now),
-        Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
-        Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
+        Command::Assign { .. } | Command::MarkSpam { .. } if conversation.sensitivity == Sensitivity::Sensitive => {
+            return Err(DomainError::SensitiveRequiresAdmin);
+        }
+        Command::Assign { agent, .. } | Command::AssignByAdmin { agent, .. }
+            if conversation.assignee == Some(agent) =>
+        {
+            return Err(DomainError::NoChange);
+        }
+        Command::Assign { agent, .. } | Command::AssignByAdmin { agent, .. } => {
+            return Ok(vec![Event::Assigned { agent }]);
+        }
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
@@ -239,6 +264,8 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Reopen { .. } => Trigger::Reopen,
         Command::Unsnooze { .. } => Trigger::Unsnooze,
         Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
+        Command::MarkSpamByAdmin { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
+        Command::NotSpam { .. } => Trigger::NotSpam,
         Command::MarkSpamBySystem { .. } if conversation.sensitivity == Sensitivity::Sensitive => {
             return Err(DomainError::SensitiveNeverSpamBySystem);
         }
