@@ -90,10 +90,10 @@ async fn fixture(pool: &PgPool, emails: &[(&str, &str)]) -> Result<(), Error> {
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
            VALUES ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
                    '0190a8f0-0000-7000-8000-00000000000a', 'Salam, c''est corrigé.', 'queued');
-         INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
            VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1',
                    '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\", \"conversation_id\": \"0190a8f0-0000-7000-8000-0000000000c1\"}',
-                   'epoch', 'epoch')",
+                   '0190a8f0-0000-7000-8000-0000000000e1', 'epoch', 'epoch')",
     )
     .execute(pool)
     .await?;
@@ -123,7 +123,7 @@ async fn run(app: &PgPool, fake: &Fake, at: i64) -> Result<Outcome, Error> {
 }
 
 async fn state(pool: &PgPool) -> Result<(Option<String>, String), Error> {
-    Ok(sqlx::query_as("SELECT o.send_error, m.delivery::text FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid")
+    Ok(sqlx::query_as("SELECT o.send_error, m.delivery::text FROM outbox o JOIN messages m ON m.id = o.message_id")
         .fetch_one(pool)
         .await?)
 }
@@ -431,8 +431,8 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending(pool: PgPool) -> TestR
     // Ce que fait `store::reply::resend_unknown` : une nouvelle ligne avec la même charge utile, le message en file.
     let later = T0 + 3_600_000_000;
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
-         SELECT kind, idempotency_key || ':1', payload, 'epoch'::timestamptz + $1 * interval '1 microsecond',
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+         SELECT kind, idempotency_key || ':1', payload, message_id, 'epoch'::timestamptz + $1 * interval '1 microsecond',
                 'epoch'::timestamptz + $1 * interval '1 microsecond' FROM outbox",
     )
     .bind(later)

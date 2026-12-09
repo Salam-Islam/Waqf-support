@@ -96,7 +96,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ### 4.1 Format
 - `From: "<Nom agent> — Waqf Support" <support@…>` (nom d'affichage configurable : prénom seul possible).
 - `Reply-To: support+r.<conv>.<mac>@<reply_domain>`, **seulement** si la boîte a `plus_addressing`. Sinon, aucun `Reply-To` : le contact répond à l'adresse de la boîte (`From`) et le rattachement se fait par les en-têtes (§3, étape 2).
-- `Message-ID: <uuidv7@reply_domain>` (généré **avant** la mise en file, stocké dans l'outbox).
+- `Message-ID: <uuidv7@reply_domain>` (généré **avant** la mise en file, stocké dans l'outbox ; la ligne d'outbox est liée au message par la colonne `outbox.message_id`, clé étrangère, et non par le JSON).
 - `In-Reply-To` = dernier `Message-ID` du client (auteur = le contact de la conversation, jamais un tiers rattaché par jeton) ; `References` = chaîne existante + celui-ci (au plus 20 éléments, on garde le premier et les 19 derniers).
 - `Subject: Re: <sujet d'origine> [WS-1234]`.
 - `multipart/alternative` : texte brut + HTML minimal (aucun script, aucun pixel de suivi) ; `dir="rtl"` pour l'arabe.

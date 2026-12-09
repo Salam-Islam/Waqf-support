@@ -35,7 +35,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
                          AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
                               OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
-                       RETURNING (payload->>'message_id')::uuid AS message_id)
+                       RETURNING message_id)
          UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
     )
     .bind(micros)
@@ -43,12 +43,12 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .execute(&mut *tx)
     .await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
-        "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
+        "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        WHERE o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
-         FROM next WHERE o.id = next.id RETURNING o.id::text, o.payload->>'message_id', o.attempts"
+         FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts"
     )
     .bind(micros)
     .bind(max)
@@ -282,11 +282,11 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
     let give_up = i64::try_from(limits::SETTLE_GIVE_UP_SECS).map_err(|_| RepoError::Corrupt)?;
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT o.id::text, m.id::text, c.mailbox_id::text
-         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
+         FROM outbox o JOIN messages m ON m.id = o.message_id
          JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE o.kind = 'send_email' AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL AND o.sent_at IS NULL
            AND o.settle_checks < $3
-           AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.payload->>'message_id' = o.payload->>'message_id'
+           AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.message_id = o.message_id
                            AND (n.created_at, n.id) > (o.created_at, o.id))
            AND m.kind = 'public_reply' AND m.delivery = 'failed'
            AND b.enabled AND b.sent_copy = 'server' AND b.sent_folder IS NOT NULL

@@ -255,6 +255,43 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (M10) : le lien file d'envoi → message est une colonne avec clé étrangère (vérifiée au COMMIT,
+/// car la ligne d'outbox s'écrit avant le message), jamais un champ du JSON. Une ligne `send_email` sans lien, ou vers
+/// un message inexistant, est refusée ; les autres genres n'en ont pas besoin.
+#[sqlx::test]
+async fn ac_p0_t5b_outbox_send_email_message_link(pool: PgPool) -> sqlx::Result<()> {
+    insert_agent_and_contact(&pool).await?;
+    sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT '0190a8f0-0000-7000-8000-0000000000e1', v.id, 'public_reply', a.id, 'Salam', 'queued'
+         FROM conversations v, agents a",
+    )
+    .execute(&pool)
+    .await?;
+    let insert = |key: &'static str, kind: &'static str, message: Option<&'static str>| {
+        sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload, message_id) VALUES ($1::outbox_kind, $2, '{}', $3::uuid)")
+            .bind(kind)
+            .bind(key)
+            .bind(message)
+            .execute(&pool)
+    };
+    assert_eq!(sqlstate(insert("test:01", "send_email", None).await)?, Some(CHECK_VIOLATION.to_string()));
+    let unknown = Some("0190a8f0-0000-7000-8000-0000000000ff");
+    assert_eq!(sqlstate(insert("test:02", "send_email", unknown).await)?, Some("23503".to_string()), "clé étrangère");
+    assert_eq!(sqlstate(insert("test:03", "send_email", Some("0190a8f0-0000-7000-8000-0000000000e1")).await)?, None);
+    assert_eq!(sqlstate(insert("test:04", "ack_email", None).await)?, None);
+    let indexed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'outbox' AND indexdef LIKE '%(message_id)%')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(indexed, "index sur outbox (message_id)");
+    Ok(())
+}
+
 #[sqlx::test]
 async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
     insert_agent_and_contact(&pool).await?;
@@ -286,15 +323,15 @@ async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
             false,
         ),
         (
-            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:01', '{}', 5)",
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('ack_email', 'test:01', '{}', 5)",
             true,
         ),
         (
-            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:02', '{}', 6)",
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('ack_email', 'test:02', '{}', 6)",
             false,
         ),
         (
-            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('send_email', 'test:03', '{}', -1)",
+            "INSERT INTO outbox (kind, idempotency_key, payload, attempts) VALUES ('ack_email', 'test:03', '{}', -1)",
             false,
         ),
         // Un nom d'événement en PascalCase, jamais une valeur.

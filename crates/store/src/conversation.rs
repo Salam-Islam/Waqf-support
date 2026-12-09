@@ -5,7 +5,7 @@
 use domain::audit::{AuditActor, AuditEntry};
 use domain::conversation::{Actor, ConversationStatus, DomainError, Priority, Sensitivity};
 use domain::decide::{Conversation, Decided, Event, State, apply};
-use domain::{AgentId, ConversationId, TagId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -126,6 +126,8 @@ pub struct OutboxItem {
     pub kind: OutboxKind,
     pub idempotency_key: String,
     pub payload: Value,
+    /// Le message visé : obligatoire pour `SendEmail` (la base le refuse sinon), clé étrangère vérifiée au COMMIT.
+    pub message_id: Option<MessageId>,
 }
 
 /// Une décision du domaine à écrire, avec ses effets et sa ligne d'audit éventuelle. L'auteur est celui de la décision,
@@ -362,10 +364,13 @@ pub(crate) async fn write_change(
     write_tags(tx, &id, decided.events()).await?;
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
     for item in change.outbox {
-        sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
+        sqlx::query(
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id) VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid)",
+        )
             .bind(item.kind.as_str())
             .bind(&item.idempotency_key)
             .bind(item.payload.to_string())
+            .bind(item.message_id.map(|m| m.to_string()))
             .execute(&mut *tx)
             .await?;
     }

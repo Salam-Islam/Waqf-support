@@ -245,10 +245,10 @@ pub async fn conversation(
                 coalesce(e.attached_unverified, false) AS attached_unverified, coalesce(e.suspicion, '{}') AS suspicion, coalesce(e.from_junk, false) AS from_junk,
                 m.body_new_text AS new_text, m.body_html_clean IS NOT NULL AS has_html,
                 CASE WHEN m.delivery = 'failed' AND EXISTS (SELECT 1 FROM outbox o
-                         WHERE o.payload->>'message_id' = m.id::text AND o.send_error = 'unknown_result')
+                         WHERE o.message_id = m.id AND o.send_error = 'unknown_result')
                      THEN 'unknown' ELSE m.delivery::text END AS delivery,
                 (SELECT (extract(epoch FROM o.not_before) * 1000000)::bigint FROM outbox o
-                 WHERE o.kind = 'send_email' AND o.payload->>'message_id' = m.id::text AND m.delivery = 'queued'
+                 WHERE o.kind = 'send_email' AND o.message_id = m.id AND m.delivery = 'queued'
                    AND o.attempts = 0 AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                  ORDER BY o.created_at DESC LIMIT 1) AS cancel_until_us
          FROM messages m

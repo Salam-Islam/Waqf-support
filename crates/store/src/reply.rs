@@ -80,6 +80,7 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
             "conversation_id": id,
             "rfc_message_id": format!("<{message}@{domain}>"),
         }),
+        message_id: Some(*message),
     };
     let change = Change { decided: reply.decided, now: reply.now, outbox: std::slice::from_ref(&item), audit: None };
     let committed = write_change(&mut tx, change, AuditActor::Agent(*author), expected).await?;
@@ -131,10 +132,10 @@ pub async fn resend_unknown(
         .await?;
     locked.ok_or(RepoError::NotFound)?;
     let last: Option<(serde_json::Value, i64)> = sqlx::query_as(
-        "SELECT o.payload, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.payload->>'message_id' = m.id::text)
+        "SELECT o.payload, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.message_id = m.id)
          FROM messages m
          JOIN LATERAL (SELECT payload, send_error, dead_at FROM outbox
-                       WHERE kind = 'send_email' AND payload->>'message_id' = m.id::text
+                       WHERE kind = 'send_email' AND message_id = m.id
                        ORDER BY created_at DESC, id DESC LIMIT 1) o ON true
          WHERE m.id = $1::uuid AND m.conversation_id = $2::uuid AND m.kind = 'public_reply' AND m.delivery = 'failed'
            AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL",
@@ -152,13 +153,14 @@ pub async fn resend_unknown(
         return Err(RepoError::NoRecipient);
     }
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
-         VALUES ('send_email', $1, $2, 'epoch'::timestamptz + $3 * interval '1 microsecond',
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+         VALUES ('send_email', $1, $2, $4::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond',
                  'epoch'::timestamptz + $3 * interval '1 microsecond')",
     )
     .bind(format!("send_email:{message}:{rows}"))
     .bind(&payload)
     .bind(now.as_unix_micros())
+    .bind(&message)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE id = $1::uuid").bind(&message).execute(&mut *tx).await?;
@@ -190,7 +192,7 @@ pub async fn cancel_queued(
     let done: Option<String> = sqlx::query_scalar(
         "UPDATE outbox o SET cancelled_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'
          FROM messages m
-         WHERE o.kind = 'send_email' AND o.payload->>'message_id' = $1 AND m.id = $1::uuid AND m.conversation_id = $2::uuid
+         WHERE o.kind = 'send_email' AND o.message_id = $1::uuid AND m.id = $1::uuid AND m.conversation_id = $2::uuid
            AND m.kind = 'public_reply' AND m.delivery = 'queued' AND m.author_agent_id = $4::uuid
            AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.attempts = 0
            AND o.not_before > 'epoch'::timestamptz + $3 * interval '1 microsecond'
