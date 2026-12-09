@@ -492,3 +492,45 @@ async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestR
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     Ok(())
 }
+
+/// Renvoi d'un résultat inconnu (P1-T9c) au niveau du dépôt : la conversation se retrouve par son numéro, le renvoi remet
+/// une ligne en file sous le verrou de la conversation ; une conversation inconnue est refusée sans rien écrire.
+#[sqlx::test]
+async fn ac_p1_t9c_resend_unknown_requeues_once_found(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(store::reply::find(&app, number).await?, Some(id));
+    let unknown = domain::ConversationNumber::new(number.get() + 1)?;
+    assert_eq!(store::reply::find(&app, unknown).await?, None);
+    let message = "0190a8f0-0000-7000-8000-0000000000e1";
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, 'Salam', 'failed')",
+    )
+    .bind(message)
+    .bind(id.to_string())
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, send_error, dead_at)
+         VALUES ('send_email', 'send_email:e1', jsonb_build_object('message_id', $1::text), $1::uuid,
+                 'nadia@example.net', 'unknown_result', now())",
+    )
+    .bind(message)
+    .execute(&pool)
+    .await?;
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let (message, now) = (MessageId::parse(message)?, Timestamp::from_unix_micros(NOW)?);
+    let other = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000f9")?;
+    let refused = store::reply::resend_unknown(&app, &cap, &other, &message, now).await;
+    assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 1, "rien de remis en file");
+    store::reply::resend_unknown(&app, &cap, &id, &message, now).await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 2, "une ligne remise en file");
+    Ok(())
+}
