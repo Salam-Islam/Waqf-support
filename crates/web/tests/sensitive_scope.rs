@@ -365,6 +365,13 @@ async fn ac_p1_t8a_reassign_sensitive_admin_only_and_audited(pool: PgPool) -> R<
     assert_eq!(assignee(pool.clone()).await?, Some(colleague.id.clone()));
     let target = format!("conversation:{}", conversation_uuid(&pool, n).await?);
     assert_eq!(audits(&pool, "conversation.assign_sensitive").await?, [(Some(admin.id.clone()), target)]);
+    // La ligne d'audit dit à qui la demande a été confiée (identifiant seulement).
+    let to: Option<String> = sqlx::query_scalar(
+        "SELECT details->>'assignee' FROM audit.audit_log WHERE action = 'conversation.assign_sensitive'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(to, Some(colleague.id.clone()));
     // L'ancien assigné ne voit plus la demande.
     assert_eq!(get(&app, &format!("/c/WS-{n}"), &owner).await?.0, StatusCode::NOT_FOUND);
     Ok(())
@@ -389,8 +396,11 @@ async fn ac_p1_t8a_page_offers_spam_actions_by_role(pool: PgPool) -> R<()> {
     let (spam, not_spam) = (r#"id="status-spam""#, r#"id="status-not-spam""#);
     let html = page(sensitive_open, &owner).await?;
     assert!(!html.contains(spam) && !html.contains(not_spam), "agent, sensible ouverte");
+    let locked = r#"<select id="triage-assignee" name="value" disabled>"#;
+    assert!(html.contains(locked), "agent, sensible : réassignation non offerte");
     let html = page(sensitive_open, &admin).await?;
     assert!(html.contains(spam) && !html.contains(not_spam), "admin, sensible ouverte");
+    assert!(!html.contains(locked) && html.contains(r#"id="triage-assignee""#), "admin : réassignation offerte");
     let html = page(sensitive_spam, &owner).await?;
     assert!(!html.contains(not_spam), "agent, sensible en spam");
     let html = page(sensitive_spam, &admin).await?;

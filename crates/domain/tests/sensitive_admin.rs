@@ -92,9 +92,8 @@ fn ac_p1_t8a_not_spam_outside_spam_is_invalid_transition() -> TestResult {
 }
 
 #[test]
-fn ac_p1_t8a_may_read_table() {
-    let (me, other) = (AgentId::from_uuid(Uuid::from_u128(1)).ok(), AgentId::from_uuid(Uuid::from_u128(2)).ok());
-    let (Some(me), Some(other)) = (me, other) else { return };
+fn ac_p1_t8a_may_read_table() -> TestResult {
+    let (me, other) = (AgentId::from_uuid(Uuid::from_u128(1))?, AgentId::from_uuid(Uuid::from_u128(2))?);
     let cases = [
         // (portée, sensibilité, assignée à, lisible)
         (ReadScope::All, Sensitivity::Sensitive, None, true),
@@ -112,4 +111,5 @@ fn ac_p1_t8a_may_read_table() {
     for (scope, sensitivity, assignee, expected) in cases {
         assert_eq!(may_read(scope, me, sensitivity, assignee), expected, "{scope:?} {sensitivity:?} {assignee:?}");
     }
+    Ok(())
 }

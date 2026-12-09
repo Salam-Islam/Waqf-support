@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign, may_read, read_scope};
 use domain::conversation::{DomainError, Priority, Sensitivity};
 use domain::decide::{Command, State as Conversation, decide};
@@ -109,18 +109,24 @@ fn audit_code(command: &Command, sensitivity: Sensitivity) -> Option<&'static st
     }
 }
 
-/// Ligne d'audit : l'admin et la conversation seulement, aucune donnée personnelle.
+/// Ligne d'audit : l'admin, la conversation et, pour une réassignation, l'identifiant du nouvel assigné. Aucune donnée personnelle.
 fn audit_entry(
     admin: AgentId,
     conversation: domain::ConversationId,
     code: &'static str,
+    assignee: Option<AgentId>,
 ) -> Result<AuditEntry, RepoError> {
+    let mut details = AuditDetails::default();
+    if let Some(agent) = assignee {
+        let key = AuditCode::from_static("assignee").map_err(|_| RepoError::Corrupt)?;
+        details.insert(key, AuditValue::Id(agent.as_uuid())).map_err(|_| RepoError::Corrupt)?;
+    }
     Ok(AuditEntry {
         actor: AuditActor::Agent(admin),
         action: AuditCode::from_static(code).map_err(|_| RepoError::Corrupt)?,
         target: Some(AuditTarget::new("conversation", conversation.as_uuid()).map_err(|_| RepoError::Corrupt)?),
         ip_hash: None,
-        details: AuditDetails::default(),
+        details,
     })
 }
 
@@ -181,6 +187,10 @@ async fn run(
             return Ok(Outcome::Refused("triage-stale"));
         }
         let audit_code = audit_code(&command, conversation.sensitivity());
+        let assignee = match &command {
+            Command::AssignByAdmin { agent, .. } => Some(*agent),
+            _ => None,
+        };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
@@ -190,7 +200,7 @@ async fn run(
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
-        let entry = audit_code.map(|code| audit_entry(agent, id, code)).transpose()?;
+        let entry = audit_code.map(|code| audit_entry(agent, id, code, assignee)).transpose()?;
         repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
         Ok::<_, RepoError>(Outcome::Done)
     };

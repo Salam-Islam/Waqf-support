@@ -159,6 +159,8 @@ struct Triage {
     priority: String,
     priorities: [(&'static str, &'static str); 4],
     assignee: Option<String>,
+    /// Réassigner est possible : sur une demande sensible, seulement pour un admin (le domaine refuse sinon).
+    reassign: bool,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
@@ -271,7 +273,8 @@ pub(crate) async fn page(
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
         // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
-        let actions = status_actions(&head.status, head.sensitive, can_admin(&principal).is_ok());
+        let admin = can_admin(&principal).is_ok();
+        let actions = status_actions(&head.status, head.sensitive, admin);
         let class_of = |value: &str| match value {
             "snooze" | "unsnooze" => Some((0, "icon-button")),
             "resolve" | "reopen" => Some((1, "button-dark")),
@@ -289,6 +292,7 @@ pub(crate) async fn page(
             priority: head.priority.clone(),
             priorities,
             assignee: head.assignee_id.clone(),
+            reassign: admin || !head.sensitive,
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
     });

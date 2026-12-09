@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_reply, read_scope};
+use domain::authz::{can_reply, may_read, read_scope};
 use domain::conversation::DomainError;
 use domain::decide::{Command, State as Conversation, decide};
 use domain::reply::{ReplyBody, ReplyBodyError};
@@ -82,6 +82,11 @@ pub(crate) async fn post(
             return Ok(Outcome::NotFound);
         };
         let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(Outcome::NotFound) };
+        // Portée revérifiée sur la conversation chargée, comme au tri : la réponse est décidée sur cette version, et
+        // `queue_public_reply` refuse une version périmée sous le verrou de ligne.
+        if !may_read(read_scope(&principal), principal.agent(), conversation.sensitivity(), conversation.assignee()) {
+            return Ok(Outcome::NotFound);
+        }
         let message = new_message_id(&state.pool).await?;
         let command = Command::SendPublicReply { cap, expected, message };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
