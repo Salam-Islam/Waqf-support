@@ -31,6 +31,9 @@ const APPROVED: &[(&str, &str)] = &[
         "0025_outbox_message_link.sql",
         "update public.outbox o set message_id = m.id from public.messages m where o.kind = '' and m.id::text = o.payload->> ''",
     ),
+    // Demandes sensibles retirées (décision du 9 déc. 2026, SPEC §9) : plus aucun code ne lit ni n'écrit la colonne depuis
+    // la PR #106, fusionnée avant celle-ci (OPERATIONS §2).
+    ("0028_drop_sensitive.sql", "alter table public.conversations drop column sensitive"),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

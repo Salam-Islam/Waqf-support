@@ -189,10 +189,10 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     ];
     // Colonnes des conversations, sans `subject` ni `attributes` (données personnelles).
     let reportable = "id number contact_id mailbox_id channel status status_since snoozed_until status_by_kind status_by_agent \
-        priority assignee_id team_id language product topic sensitive bot_path first_response_due_at resolution_due_at \
+        priority assignee_id team_id language product topic bot_path first_response_due_at resolution_due_at \
         first_responded_at previous_conversation_id merged_into bulletin_id version created_at updated_at";
     let mutable = "contact_id mailbox_id subject status status_since snoozed_until status_by_kind status_by_agent priority \
-        assignee_id team_id language product topic attributes sensitive bot_path first_response_due_at resolution_due_at \
+        assignee_id team_id language product topic attributes bot_path first_response_due_at resolution_due_at \
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";

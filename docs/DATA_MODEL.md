@@ -221,7 +221,7 @@ CREATE TYPE conv_channel  AS ENUM ('email','widget','bot');
 
 CREATE SEQUENCE conversation_number_seq START 1000;
 
--- État : Existe (migration 0002).
+-- État : Existe (migration 0002 ; colonne `sensitive` retirée par 0028, SPEC §9).
 CREATE TABLE conversations (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   number           bigint NOT NULL UNIQUE DEFAULT nextval('conversation_number_seq'), -- <préfixe>-<number>, préfixe de config.toml (ADR 0014)
@@ -241,7 +241,6 @@ CREATE TABLE conversations (
   product          text,                          -- valeurs du catalogue (kb)
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
-  sensitive        boolean NOT NULL DEFAULT false, -- plus lue ni écrite depuis le 9 déc. 2026 (SPEC §9) ; retirée par la migration suivante
   bot_path         text[] NOT NULL DEFAULT '{}',
   first_response_due_at timestamptz,
   resolution_due_at     timestamptz,
