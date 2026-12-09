@@ -3,7 +3,8 @@
 # l'utilisateur deploy ; peut aussi l'être à la main. Environnement : WAQF_BACKUPS (dossier des sauvegardes).
 # L'export (`pg_dump`, format personnalisé) est fait dans le conteneur PostgreSQL, qui lit lui-même le mot de passe du
 # superutilisateur : rien de secret ne passe par l'hôte. Il est vérifié (`pg_restore --list`) avant d'être gardé ;
-# en cas d'échec, aucun fichier partiel et aucune ancienne sauvegarde n'est touchée. On garde les 14 dernières.
+# en cas d'échec, aucun fichier partiel et aucune ancienne sauvegarde n'est touchée. On garde les 14 dernières, et à part
+# les 5 dernières faites avant une migration (`backup.sh --before-migration`, lancé par deploy.sh).
 # `backup.sh --check` (minuterie waqf-backup-check) échoue sans toucher à Docker si la dernière sauvegarde a plus de 36 h
 # ou n'existe pas : l'échec se voit dans `systemctl --failed` (alerte par Uptime Kuma, OPERATIONS §4).
 # Attention : cette copie est sur le même disque que la base. Elle protège d'une erreur, pas de la perte du serveur
@@ -11,6 +12,7 @@
 set -euo pipefail
 
 readonly KEEP=14
+readonly KEEP_BEFORE_MIGRATION=5
 readonly MAX_AGE_MINUTES=2160 # 36 h
 readonly BACKUPS=${WAQF_BACKUPS:?dossier WAQF_BACKUPS exigé}
 
@@ -19,13 +21,23 @@ die() {
 	exit 1
 }
 
+# `--before-migration` (deploy.sh, juste avant une migration) : nom et rotation à part, pour que des livraisons
+# répétées n'effacent jamais les sauvegardes nocturnes.
+prefix=waqf
+keep=$KEEP
+if [[ ${1:-} == --before-migration ]]; then
+	prefix=avant-migration
+	keep=$KEEP_BEFORE_MIGRATION
+	shift
+fi
+
 if [[ ${1:-} == --check ]]; then
 	[[ -d $BACKUPS ]] || die "dossier des sauvegardes absent : $BACKUPS"
 	recent=$(find "$BACKUPS" -maxdepth 1 -name 'waqf-*.dump' -mmin "-$MAX_AGE_MINUTES" -print -quit)
 	[[ -n $recent ]] || die "aucune sauvegarde de moins de 36 h dans $BACKUPS"
 	exit 0
 fi
-[[ $# -eq 0 ]] || die "usage : backup.sh [--check]"
+[[ $# -eq 0 ]] || die "usage : backup.sh [--check | --before-migration]"
 
 umask 077
 install -d -m 700 "$BACKUPS"
@@ -35,8 +47,8 @@ cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging -
 [[ -n $cid && $cid != *$'\n'* ]] || die "conteneur postgres de la pile waqf-staging introuvable (ou plusieurs)"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-tmp="$BACKUPS/.waqf-$stamp.dump.tmp"
-final="$BACKUPS/waqf-$stamp.dump"
+tmp="$BACKUPS/.$prefix-$stamp.dump.tmp"
+final="$BACKUPS/$prefix-$stamp.dump"
 trap 'rm -f "$tmp"' EXIT
 
 docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec pg_dump -h /run/waqf-pg -U postgres -d waqf --format=custom' >"$tmp" ||
@@ -46,9 +58,9 @@ docker exec -i "$cid" pg_restore --list <"$tmp" >/dev/null || die "export illisi
 mv "$tmp" "$final"
 
 # Rotation : noms à date fixe, l'ordre alphabétique est l'ordre chronologique.
-mapfile -t all < <(find "$BACKUPS" -maxdepth 1 -name 'waqf-*.dump' -printf '%f\n' | sort)
-if ((${#all[@]} > KEEP)); then
-	for old in "${all[@]:0:${#all[@]}-KEEP}"; do
+mapfile -t all < <(find "$BACKUPS" -maxdepth 1 -name "$prefix-*.dump" -printf '%f\n' | sort)
+if ((${#all[@]} > keep)); then
+	for old in "${all[@]:0:${#all[@]}-keep}"; do
 		rm -f -- "$BACKUPS/$old"
 	done
 fi

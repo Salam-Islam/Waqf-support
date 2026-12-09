@@ -136,6 +136,27 @@ fn ac_p0_t9c_backup_keeps_last_14() -> TestResult {
     Ok(())
 }
 
+/// Sauvegardes faites avant une migration (`deploy.sh`, audit G10) : nom et rotation à part, les nocturnes ne bougent pas.
+#[test]
+fn ac_p0_t9c_backup_before_migration_rotates_apart() -> TestResult {
+    let sandbox = Sandbox::new("before-migration")?;
+    fs::create_dir_all(sandbox.backups())?;
+    for day in 1..=14 {
+        fs::write(sandbox.backups().join(format!("waqf-202601{day:02}T000000Z.dump")), "PGDMP-old")?;
+    }
+    for day in 1..=8 {
+        fs::write(sandbox.backups().join(format!("avant-migration-202601{day:02}T000000Z.dump")), "PGDMP-old")?;
+    }
+    let out = sandbox.run_with(&["--before-migration"], &[])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let files = sandbox.files()?;
+    let nightly = files.iter().filter(|f| f.starts_with("waqf-")).count();
+    let before = files.iter().filter(|f| f.starts_with("avant-migration-")).count();
+    assert_eq!((nightly, before), (14, 5), "nocturnes intactes, 5 d'avant migration : {files:?}");
+    assert!(!files.contains(&"avant-migration-20260104T000000Z.dump".to_owned()), "les plus anciennes partent");
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t9c_backup_timer_daily_as_deploy() -> TestResult {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging");
