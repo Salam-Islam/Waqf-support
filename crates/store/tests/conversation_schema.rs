@@ -300,6 +300,15 @@ async fn ac_p0_t5b_outbox_send_email_message_link(pool: PgPool) -> sqlx::Result<
     assert_eq!(sqlstate(insert("test:02", "send_email", unknown).await)?, Some("23503".to_string()), "clé étrangère");
     assert_eq!(sqlstate(insert("test:03", "send_email", Some("0190a8f0-0000-7000-8000-0000000000e1")).await)?, None);
     assert_eq!(sqlstate(insert("test:04", "ack_email", None).await)?, None);
+    // Version précédente du code (retour arrière) : elle n'écrit pas la colonne, le lien vient de la charge utile.
+    let linked: Option<String> = sqlx::query_scalar(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         VALUES ('send_email', 'test:05', '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\"}')
+         RETURNING message_id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(linked.as_deref(), Some("0190a8f0-0000-7000-8000-0000000000e1"));
     let indexed: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'outbox' AND indexdef LIKE '%(message_id)%')",
     )
