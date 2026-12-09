@@ -118,7 +118,7 @@ async fn ac_p1_t6_html_route_strict_csp(pool: PgPool) -> R<()> {
 async fn ac_p1_t6_frame_route_enforces_scope_and_audit(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (agent, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (agent, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let (n, id) = with_message(&pool, true, "texte", None, "<p>sensible</p>").await?;
     let uri = format!("/c/WS-{n}/m/{id}/html");
     let audits = |pool: PgPool| async move {

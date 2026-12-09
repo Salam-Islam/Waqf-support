@@ -78,7 +78,9 @@ pub(crate) async fn post(
     };
     let now = state.clock.now();
     let queued = async {
-        let Some(id) = find(&state.pool, number, read_scope(&principal)).await? else { return Ok(Outcome::NotFound) };
+        let Some(id) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
+            return Ok(Outcome::NotFound);
+        };
         let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(Outcome::NotFound) };
         let message = new_message_id(&state.pool).await?;
         let command = Command::SendPublicReply { cap, expected, message };

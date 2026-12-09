@@ -233,7 +233,7 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée |
 | POST | `/logout` | public | Déconnexion |
 | GET | `/inbox?view=&filters` | viewer | Liste |
-| GET | `/c/{number}` | viewer | Conversation |
+| GET | `/c/{number}` | viewer | Conversation (une demande sensible : admin et personne assignée seulement, sinon 404 ; `domain::authz::ReadScope`) |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire) |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s |
 | POST | `/c/{number}/note` | agent | Note interne |

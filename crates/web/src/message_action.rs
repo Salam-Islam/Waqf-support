@@ -66,7 +66,7 @@ async fn run(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let resent = async {
-        let Some(conversation) = find(&state.pool, number, read_scope(&principal)).await? else {
+        let Some(conversation) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
             return Err(RepoError::NotFound);
         };
         let now = state.clock.now();

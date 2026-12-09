@@ -8,7 +8,7 @@ use domain::authz::CanReply;
 use domain::authz::ReadScope;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
-use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
+use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -19,14 +19,19 @@ pub async fn find(
     pool: &PgPool,
     number: ConversationNumber,
     scope: ReadScope,
+    me: AgentId,
 ) -> Result<Option<ConversationId>, RepoError> {
     let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
-    let id: Option<String> =
-        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1 AND ($2 OR NOT sensitive)")
-            .bind(number)
-            .bind(scope == ReadScope::All)
-            .fetch_optional(pool)
-            .await?;
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM conversations
+         WHERE number = $1 AND (NOT sensitive OR $2 OR ($3 AND assignee_id = $4::uuid))",
+    )
+    .bind(number)
+    .bind(scope == ReadScope::All)
+    .bind(scope == ReadScope::AssignedSensitive)
+    .bind(me.to_string())
+    .fetch_optional(pool)
+    .await?;
     id.map(|id| ConversationId::parse(&id).map_err(|_| RepoError::Corrupt)).transpose()
 }
 

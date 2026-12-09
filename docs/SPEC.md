@@ -132,6 +132,8 @@ d'**ingénierie sociale** : un fraudeur peut chercher à prendre le contrôle de
 - **F-SENSITIVE-3** : la **résolution** d'une demande sensible exige la **validation d'un 2ᵉ agent** (principe des quatre yeux). Elle n'est jamais automatique (F-CONV-4).
 - **F-SENSITIVE-4** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'orientation vers la procédure officielle.
 - **F-SENSITIVE-5** : chaque étape est inscrite au journal d'audit.
+- **F-SENSITIVE-6** : une demande sensible n'est visible que de l'**admin** et de la **personne assignée**. Pour tout autre agent (et pour un `viewer`, même assigné) elle se comporte comme une conversation inconnue : absente des listes, des compteurs, des « autres demandes » du contact, 404 sur sa page, son cadre HTML et chaque action. Une demande sensible non assignée n'est donc visible que de l'admin.
+- **AC-SENSITIVE-2** : un agent non assigné ne voit une demande sensible ni dans les listes, ni dans les compteurs, ni par son numéro ; l'agent assigné et l'admin la voient ; un `viewer` jamais (tests `ac_p1_t8a_*` de portée).
 - **AC-SENSITIVE-1** : impossible de résoudre une conversation `sensible` sans checklist complète et 2ᵉ validation, y compris par le job d'auto-résolution (test de domaine + E2E).
 
 ---
