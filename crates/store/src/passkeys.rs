@@ -74,7 +74,7 @@ pub enum PasskeyCap {
 /// Ajoute une passkey vérifiée par l'appelant (webauthn-rs) au compte actif `agent`, au plus
 /// `limits::PASSKEYS_PER_AGENT_MAX` selon `cap` (compte verrouillé : deux ajouts simultanés ne dépassent pas). Alerte par email
 /// (outbox `notify_agent`) puis audit `agent.passkey.added` en dernier. `false` (rien d'écrit) si le compte est
-/// désactivé ou a déjà le maximum.
+/// désactivé, ou a déjà le maximum avec `PasskeyCap::Enforced`.
 pub async fn add(
     tx: &mut Transaction<'_, Postgres>,
     agent: AgentId,

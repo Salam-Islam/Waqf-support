@@ -97,6 +97,19 @@ pub(crate) async fn options(State(state): State<AppState>, headers: HeaderMap, J
     no_store(Json(challenge).into_response())
 }
 
+/// En session « recovery » : le compte a-t-il déjà le maximum de passkeys ? (Toujours `false` en session complète.)
+async fn recovery_account_full(
+    state: &AppState,
+    can: &authn::CanAddPasskey,
+    rotate: bool,
+) -> Result<bool, SessionError> {
+    if !rotate {
+        return Ok(false);
+    }
+    let who = passkeys::registrant(&mut *state.pool.acquire().await?, can.agent()).await?;
+    Ok(who.is_some_and(|who| who.passkeys.len() >= limits::PASSKEYS_PER_AGENT_MAX))
+}
+
 pub(crate) async fn passkey(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -124,7 +137,12 @@ pub(crate) async fn passkey(
     };
     let rotate = can.kind() == SessionKind::Recovery;
     // Session « recovery » seulement (M3) : les autres passkeys, peut-être perdues ou volées, sont retirées avec l'ajout.
-    let remove_others = rotate && uri.query() == Some("remove_others=1");
+    // Compte déjà plein : retrait imposé, sinon la récupération finirait en impasse (options données, ajout refusé).
+    let full = match recovery_account_full(&state, &can, rotate).await {
+        Ok(full) => full,
+        Err(error) => return failure(&error),
+    };
+    let remove_others = rotate && (full || uri.query() == Some("remove_others=1"));
     let reauth_token = presented(&headers, ReauthPurpose::AddPasskey);
     let saved = async {
         let mut tx = state.pool.begin().await?;
