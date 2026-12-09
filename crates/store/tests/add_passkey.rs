@@ -7,7 +7,7 @@ use std::error::Error;
 use domain::{AgentId, Timestamp, limits};
 use sqlx::pool::PoolConnection;
 use sqlx::{Connection, PgPool, Postgres};
-use store::passkeys;
+use store::passkeys::{self, PasskeyCap};
 use store::sessions::{self, SessionHash, SessionKind};
 
 type R<T> = Result<T, Box<dyn Error>>;
@@ -39,7 +39,8 @@ async fn agent(pool: &PgPool) -> R<AgentId> {
 async fn add(pool: &PgPool, agent: AgentId, n: u8) -> R<bool> {
     let mut conn = app_rw(pool).await?;
     let mut tx = conn.begin().await?;
-    let added = passkeys::add(&mut tx, agent, &[n; 16], "{}", Timestamp::from_unix_micros(NOW)?).await?;
+    let added =
+        passkeys::add(&mut tx, agent, &[n; 16], "{}", Timestamp::from_unix_micros(NOW)?, PasskeyCap::Enforced).await?;
     tx.commit().await?;
     Ok(added)
 }
@@ -164,5 +165,26 @@ async fn ac_p0_t8b_recovery_upgrade_revokes_other_sessions(pool: PgPool) -> R<()
         "nouvelle session ouverte"
     );
     assert!(sessions::find(&mut conn, &SessionHash::of_token(&[8; 32]), later).await?.is_some(), "autre agent intact");
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (relecture du lot 3) : en récupération, la nouvelle passkey remplace les autres ; le plafond
+/// ne la refuse pas avant leur retrait (un voleur qui remplit le compte ne bloque pas la récupération).
+#[sqlx::test]
+async fn ac_p0_t8b_add_passkey_replacing_others_ignores_cap(pool: PgPool) -> R<()> {
+    let id = agent(&pool).await?;
+    let max = u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?;
+    for n in 0..max {
+        assert!(add(&pool, id, n).await?, "passkey {n}");
+    }
+    let mut conn = app_rw(&pool).await?;
+    let mut tx = conn.begin().await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert!(passkeys::add(&mut tx, id, &[max; 16], "{}", now, PasskeyCap::ReplacingOthers).await?);
+    assert_eq!(passkeys::remove_others(&mut tx, id, &[max; 16], now).await?, u64::from(max));
+    tx.commit().await?;
+    let left: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT credential_id FROM agent_passkeys").fetch_all(&mut *owner(&pool).await?).await?;
+    assert_eq!(left, vec![vec![max; 16]]);
     Ok(())
 }

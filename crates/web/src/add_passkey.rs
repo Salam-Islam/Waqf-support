@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::limits;
 use serde_json::{Value, json};
-use store::passkeys;
+use store::passkeys::{self, PasskeyCap};
 use store::sessions::{self, ReauthPurpose, SessionError, SessionKind};
 use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
 
@@ -74,7 +74,8 @@ pub(crate) async fn options(State(state): State<AppState>, headers: HeaderMap, J
         Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(error) => return failure(&error),
     };
-    if who.passkeys.len() >= limits::PASSKEYS_PER_AGENT_MAX {
+    // En récupération, la nouvelle passkey peut remplacer toutes les autres : le plafond ne la refuse pas d'avance.
+    if can.kind() == SessionKind::Full && who.passkeys.len() >= limits::PASSKEYS_PER_AGENT_MAX {
         return StatusCode::CONFLICT.into_response();
     }
     let existing: Vec<CredentialID> = who
@@ -135,7 +136,8 @@ pub(crate) async fn passkey(
         if !rotate && !consumed {
             return Ok(false);
         }
-        if !passkeys::add(&mut tx, can.agent(), passkey.cred_id(), &json, now).await? {
+        let cap = if remove_others { PasskeyCap::ReplacingOthers } else { PasskeyCap::Enforced };
+        if !passkeys::add(&mut tx, can.agent(), passkey.cred_id(), &json, now, cap).await? {
             return Ok(false);
         }
         if remove_others {

@@ -61,8 +61,18 @@ pub async fn record_use(
     Ok(updated == 1)
 }
 
+/// Plafond appliqué à un ajout de passkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyCap {
+    /// Au plus `limits::PASSKEYS_PER_AGENT_MAX` passkeys.
+    Enforced,
+    /// Récupération : l'appelant retire toutes les autres (`remove_others`) dans la même transaction, juste après. Le
+    /// plafond ne joue pas : un voleur qui a rempli le compte ne bloque pas la récupération (audit du 9 déc. 2026).
+    ReplacingOthers,
+}
+
 /// Ajoute une passkey vérifiée par l'appelant (webauthn-rs) au compte actif `agent`, au plus
-/// `limits::PASSKEYS_PER_AGENT_MAX` (compte verrouillé : deux ajouts simultanés ne dépassent pas). Alerte par email
+/// `limits::PASSKEYS_PER_AGENT_MAX` selon `cap` (compte verrouillé : deux ajouts simultanés ne dépassent pas). Alerte par email
 /// (outbox `notify_agent`) puis audit `agent.passkey.added` en dernier. `false` (rien d'écrit) si le compte est
 /// désactivé ou a déjà le maximum.
 pub async fn add(
@@ -71,6 +81,7 @@ pub async fn add(
     credential_id: &[u8],
     passkey_json: &str,
     now: Timestamp,
+    cap: PasskeyCap,
 ) -> Result<bool, SessionError> {
     let conn: &mut PgConnection = tx;
     let id = agent.as_uuid().to_string();
@@ -83,7 +94,7 @@ pub async fn add(
         .fetch_one(&mut *conn)
         .await?;
     let max = i64::try_from(limits::PASSKEYS_PER_AGENT_MAX).map_err(|_| SessionError::Corrupt)?;
-    if locked.is_none() || count >= max {
+    if locked.is_none() || (cap == PasskeyCap::Enforced && count >= max) {
         return Ok(false);
     }
     sqlx::query(
