@@ -29,7 +29,7 @@ const APPROVED: &[(&str, &str)] = &[
     // gagnée), le JSON n'est pas modifié ; l'ancien code, qui lit encore le JSON, continue de fonctionner.
     (
         "0025_outbox_message_link.sql",
-        "update public.outbox set message_id = ( payload->> '' ) ::uuid where kind = '' and payload ? ''",
+        "update public.outbox o set message_id = m.id from public.messages m where o.kind = '' and m.id::text = o.payload->> ''",
     ),
 ];
 

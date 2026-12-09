@@ -157,7 +157,16 @@ async fn ac_p1_t9b_recipient_frozen_at_queue(pool: PgPool) -> TestResult {
     let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
     let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
     assert_eq!(context.recipient.as_deref(), Some("nadia@example.net"));
-    sqlx::query("UPDATE outbox SET recipient = NULL").execute(&pool).await?;
+    // Une ligne d'avant la migration n'a pas d'adresse figée. La base interdit désormais de la retirer : pour en
+    // fabriquer une, le test (superutilisateur) suspend le déclencheur le temps d'une écriture.
+    assert!(sqlx::query("UPDATE outbox SET recipient = NULL").execute(&app).await.is_err(), "figé par la base");
+    sqlx::raw_sql(
+        "ALTER TABLE outbox DISABLE TRIGGER outbox_frozen_columns;
+         UPDATE outbox SET recipient = NULL;
+         ALTER TABLE outbox ENABLE TRIGGER outbox_frozen_columns",
+    )
+    .execute(&pool)
+    .await?;
     let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
     assert_eq!(context.recipient.as_deref(), Some("autre@example.net"), "ancienne ligne : calcul du moment");
     Ok(())

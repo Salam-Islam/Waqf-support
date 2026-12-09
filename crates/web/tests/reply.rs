@@ -355,6 +355,21 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (G4, relecture) : le renvoi garde l'adresse figée, mais pas une adresse qui rebondit
+/// désormais : rien n'est remis en file, la réponse est celle d'un contact sans adresse utilisable.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 1, "aucune nouvelle ligne en file");
+    Ok(())
+}
+
 /// Le renvoi n'existe que pour `unknown_result` : ni un message envoyé, ni en file, ni un refus définitif.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {

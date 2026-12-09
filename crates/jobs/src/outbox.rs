@@ -80,8 +80,16 @@ where
     };
     // Jamais d'envoi sans trace : l'adresse réelle et l'empreinte du brut sont inscrites avant de présenter le message.
     let digest = store::blobs::sha256(&mail.raw);
-    send::record_handover(pool, &cap, &claimed, mail.to.as_str(), &digest, mail.raw.len(), now).await?;
-    let failure = match open(&context.mailbox) {
+    let traced = send::record_handover(pool, &cap, &claimed, mail.to.as_str(), &digest, mail.raw.len(), now).await;
+    let failure = match traced
+        .map_err(|error| {
+            // Rien n'est parti, on le sait : la ligne est reprise plus tard comme après une panne de réseau, au lieu de
+            // finir « au résultat inconnu » à l'expiration du bail.
+            tracing::error!(%error, "trace de remise non écrite : réponse non envoyée, nouvel essai plus tard");
+            SendFailure::Network
+        })
+        .and_then(|()| open(&context.mailbox))
+    {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
                 // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».

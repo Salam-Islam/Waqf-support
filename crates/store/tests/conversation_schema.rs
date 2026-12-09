@@ -328,14 +328,15 @@ async fn ac_p0_t5b_outbound_emails_append_only(pool: PgPool) -> sqlx::Result<()>
         "INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts;
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
            SELECT '0190a8f0-0000-7000-8000-0000000000e1', v.id, 'public_reply', a.id, 'Salam', 'queued' FROM conversations v, agents a;
-         INSERT INTO outbox (kind, idempotency_key, payload, message_id)
-           SELECT 'send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1', '{}', id FROM messages",
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
+           SELECT 'send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1', '{}', id, 'nadia@example.net' FROM messages",
     )
     .execute(&pool)
     .await?;
     let mut conn = pool.acquire().await?;
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
     let check = Some(CHECK_VIOLATION.to_string());
+    let frozen = Some("23000".to_string());
     for (sql, expected) in [
         (
             "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
@@ -365,9 +366,21 @@ async fn ac_p0_t5b_outbound_emails_append_only(pool: PgPool) -> sqlx::Result<()>
         ("UPDATE outbound_emails SET recipient = 'autre@example.net'", denied.clone()),
         ("UPDATE outbound_emails SET size_bytes = 0", denied.clone()),
         ("DELETE FROM outbound_emails", denied.clone()),
-        ("UPDATE outbox SET recipient = 'nadia@example.net'", None),
-        ("UPDATE outbox SET recipient = 'nadia example.net'", check.clone()),
-        ("UPDATE outbox SET recipient = 'nadia@example.net>'", check),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, recipient) VALUES ('ack_email', 'forme:1', '{}', 'nadia example.net')",
+            check.clone(),
+        ),
+        (
+            "INSERT INTO outbox (kind, idempotency_key, payload, recipient) VALUES ('ack_email', 'forme:2', '{}', 'nadia@example.net>')",
+            check,
+        ),
+        // Figé par la base : ni autre adresse, ni remise à NULL, ni autre message, ni autre genre.
+        ("UPDATE outbox SET recipient = 'autre@example.net' WHERE recipient IS NOT NULL", frozen.clone()),
+        ("UPDATE outbox SET recipient = NULL WHERE recipient IS NOT NULL", frozen.clone()),
+        ("UPDATE outbox SET message_id = NULL WHERE message_id IS NOT NULL", frozen.clone()),
+        ("UPDATE outbox SET kind = 'ack_email' WHERE kind = 'send_email'", frozen),
+        // Le reste de la ligne (essais, bail, issue) se met à jour comme avant.
+        ("UPDATE outbox SET attempts = attempts + 1", None),
     ] {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, expected, "app_rw : {sql}");
     }
@@ -485,5 +498,55 @@ async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
     assert_eq!(sqlstate(sqlx::query(event).bind(fits).execute(&pool).await)?, None);
     let too_big = payload(limits::EVENT_PAYLOAD_MAX_BYTES + 1);
     assert_eq!(sqlstate(sqlx::query(event).bind(too_big).execute(&pool).await)?, check);
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (M10, relecture) : les migrations 0025 et suivantes passent sur une base qui contient déjà des
+/// réponses en file, y compris une ancienne ligne à la charge utile incomplète. Les tests habituels migrent une base vide
+/// et ne le voient pas. Ici : schéma jusqu'à 0024, données, puis la suite.
+#[sqlx::test(migrations = false)]
+async fn ac_p0_t5b_outbox_link_migration_on_existing_rows(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)?.filter_map(Result::ok).map(|e| e.path()).collect();
+    files.sort();
+    let mut seeded = false;
+    for file in &files {
+        let name = file.file_name().and_then(|n| n.to_str()).ok_or("nom de migration illisible")?;
+        if !seeded && name >= "0025" {
+            insert_agent_and_contact(&pool).await?;
+            sqlx::raw_sql(
+                "INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts;
+                 INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+                   SELECT '0190a8f0-0000-7000-8000-0000000000e1', v.id, 'public_reply', a.id, 'Salam', 'queued' FROM conversations v, agents a;
+                 INSERT INTO outbox (kind, idempotency_key, payload) VALUES
+                   ('send_email', 'avant:1', '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\"}'),
+                   ('send_email', 'avant:2', '{}'),
+                   ('send_email', 'avant:3', '{\"message_id\": \"pas-un-uuid\"}'),
+                   ('send_email', 'avant:4', '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000ff\"}')",
+            )
+            .execute(&pool)
+            .await?;
+            seeded = true;
+        }
+        let mut tx = pool.begin().await?;
+        // Fichiers de migration du dépôt, jamais une saisie.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(std::fs::read_to_string(file)?))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("{name} : {e}"))?;
+        tx.commit().await?;
+    }
+    assert!(seeded, "aucune migration 0025 ou plus trouvée");
+    let links: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT idempotency_key, message_id::text FROM outbox ORDER BY idempotency_key")
+            .fetch_all(&pool)
+            .await?;
+    let linked = Some("0190a8f0-0000-7000-8000-0000000000e1".to_owned());
+    let wanted = [("avant:1", linked), ("avant:2", None), ("avant:3", None), ("avant:4", None)];
+    assert_eq!(links, wanted.map(|(key, link)| (key.to_owned(), link)));
+    // Les lignes nouvelles, elles, doivent être liées.
+    let unlinked =
+        sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('send_email', 'apres:1', '{}')");
+    assert_eq!(sqlstate(unlinked.execute(&pool).await)?, Some(CHECK_VIOLATION.to_string()));
     Ok(())
 }

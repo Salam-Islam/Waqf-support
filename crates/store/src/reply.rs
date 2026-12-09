@@ -149,8 +149,19 @@ pub async fn resend_unknown(
         return Err(RepoError::NotResendable);
     }
     // Le renvoi garde l'adresse figée de la ligne précédente ; une ancienne ligne (sans adresse figée) prend celle du moment.
+    // Une adresse figée qui n'est plus une adresse utilisable de ce contact (retirée, ou qui rebondit) ne reçoit rien.
     let recipient = match frozen {
-        Some(frozen) => Some(frozen),
+        Some(frozen) => {
+            let usable: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM contact_emails e JOIN conversations c ON c.contact_id = e.contact_id
+                                WHERE c.id = $1::uuid AND e.email = $2::citext AND e.status <> 'bouncing')",
+            )
+            .bind(&conversation)
+            .bind(&frozen)
+            .fetch_one(&mut *tx)
+            .await?;
+            usable.then_some(frozen)
+        }
         None => crate::recipient::primary(&mut tx, &conversation).await?.map(|r| r.email),
     };
     let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;

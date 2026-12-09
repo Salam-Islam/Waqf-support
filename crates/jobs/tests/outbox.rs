@@ -641,8 +641,11 @@ async fn ac_p1_t9b_no_send_when_handover_not_recorded(pool: PgPool) -> TestResul
     sqlx::query("REVOKE INSERT ON outbound_emails FROM app_rw").execute(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![]);
-    assert!(run(&app, &fake, T0).await.is_err());
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
     assert!(fake.calls().is_empty(), "rien ne doit partir sans trace");
-    assert_eq!(state(&pool).await?, (None, "queued".to_owned()));
+    // On sait que rien n'est parti : reprise plus tard, jamais « résultat inconnu ».
+    assert_eq!(state(&pool).await?, (Some("network".to_owned()), "queued".to_owned()));
+    let lease: Option<bool> = sqlx::query_scalar("SELECT lease_until IS NOT NULL FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(lease, Some(false), "bail rendu");
     Ok(())
 }
