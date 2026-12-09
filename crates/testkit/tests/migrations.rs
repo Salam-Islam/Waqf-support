@@ -25,6 +25,12 @@ const APPROVED: &[(&str, &str)] = &[
          loop if not exists ( select 1 from pg_roles where rolname = r.name ) then begin execute format ( '' , r.name , r.login )",
     ),
     ("0003_audit_log.sql", "begin execute format ( '' , current_database ( ) )"),
+    // Reprise du lien outbox -> message depuis le JSON (M10) : la colonne `message_id` est neuve (toute valeur écrite est
+    // gagnée), le JSON n'est pas modifié ; l'ancien code, qui lit encore le JSON, continue de fonctionner.
+    (
+        "0025_outbox_message_link.sql",
+        "update public.outbox o set message_id = m.id from public.messages m where o.kind = '' and m.id::text = o.payload->> ''",
+    ),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

@@ -73,9 +73,9 @@ async fn fixture(pool: &PgPool) -> Result<(), Error> {
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
            VALUES ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
                    '0190a8f0-0000-7000-8000-00000000000a', 'Salam, c''est corrigé.', 'failed');
-         INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at, attempts, send_error, dead_at)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at, attempts, send_error, dead_at)
            VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1',
-                   '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\"}', 'epoch', 'epoch', 1, 'unknown_result',
+                   '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\"}', '0190a8f0-0000-7000-8000-0000000000e1', 'epoch', 'epoch', 1, 'unknown_result',
                    'epoch'::timestamptz + 1796205600000000 * interval '1 microsecond')",
     )
     .execute(pool)
@@ -92,7 +92,7 @@ async fn settle(app: &PgPool, folder: &Folder, at: i64) -> Result<Settled, Error
 async fn state(pool: &PgPool) -> Result<(String, Option<String>, i16, i64), Error> {
     Ok(sqlx::query_as(
         "SELECT m.delivery::text, o.send_error, o.settle_checks, (SELECT count(*) FROM outbox)
-         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid",
+         FROM outbox o JOIN messages m ON m.id = o.message_id",
     )
     .fetch_one(pool)
     .await?)
@@ -212,8 +212,8 @@ async fn ac_p1_t9c_settle_only_unknown_results_of_server_copy_mailboxes(pool: Pg
 async fn ac_p1_t9c_settle_checks_only_the_latest_unknown_row(pool: PgPool) -> TestResult {
     fixture(&pool).await?;
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at, attempts, send_error, dead_at, created_at)
-         SELECT kind, 'send_email:0190a8f0-0000-7000-8000-0000000000e1:1', payload, not_before, next_attempt_at, attempts,
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at, attempts, send_error, dead_at, created_at)
+         SELECT kind, 'send_email:0190a8f0-0000-7000-8000-0000000000e1:1', payload, message_id, not_before, next_attempt_at, attempts,
                 send_error, dead_at + interval '1 hour', created_at + interval '1 hour' FROM outbox",
     )
     .execute(&pool)

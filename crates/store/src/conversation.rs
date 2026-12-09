@@ -5,7 +5,7 @@
 use domain::audit::{AuditActor, AuditEntry};
 use domain::conversation::{Actor, ConversationStatus, DomainError, Priority, Sensitivity};
 use domain::decide::{Conversation, Decided, Event, State, apply};
-use domain::{AgentId, ConversationId, TagId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -126,6 +126,10 @@ pub struct OutboxItem {
     pub kind: OutboxKind,
     pub idempotency_key: String,
     pub payload: Value,
+    /// Le message visé : obligatoire pour `SendEmail` (la base le refuse sinon), clé étrangère vérifiée au COMMIT.
+    pub message_id: Option<MessageId>,
+    /// Destinataire figé d'un `SendEmail`, déjà validé par l'appelant ; `None` pour les autres genres.
+    pub recipient: Option<String>,
 }
 
 /// Une décision du domaine à écrire, avec ses effets et sa ligne d'audit éventuelle. L'auteur est celui de la décision,
@@ -362,12 +366,17 @@ pub(crate) async fn write_change(
     write_tags(tx, &id, decided.events()).await?;
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
     for item in change.outbox {
-        sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ($1::outbox_kind, $2, $3::jsonb)")
-            .bind(item.kind.as_str())
-            .bind(&item.idempotency_key)
-            .bind(item.payload.to_string())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
+             VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5)",
+        )
+        .bind(item.kind.as_str())
+        .bind(&item.idempotency_key)
+        .bind(item.payload.to_string())
+        .bind(item.message_id.map(|m| m.to_string()))
+        .bind(item.recipient.as_deref())
+        .execute(&mut *tx)
+        .await?;
     }
     // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
     sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;

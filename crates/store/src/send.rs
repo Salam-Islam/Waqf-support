@@ -9,6 +9,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::CanRecordSend;
 use domain::decide::{Command, State, decide};
 use domain::limits;
+use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
 use sqlx::{PgConnection, PgPool};
 
@@ -35,7 +36,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
                          AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
                               OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
-                       RETURNING (payload->>'message_id')::uuid AS message_id)
+                       RETURNING message_id)
          UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
     )
     .bind(micros)
@@ -43,12 +44,12 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .execute(&mut *tx)
     .await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
-        "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
+        "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        WHERE o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
-         FROM next WHERE o.id = next.id RETURNING o.id::text, o.payload->>'message_id', o.attempts"
+         FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts"
     )
     .bind(micros)
     .bind(max)
@@ -119,6 +120,33 @@ async fn record_sent(
     Ok(true)
 }
 
+/// Trace durable de la remise au serveur de courrier (G4), écrite APRÈS la composition et AVANT l'envoi : si elle échoue,
+/// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul). Le destinataire n'est jamais journalisé.
+pub async fn record_handover(
+    pool: &PgPool,
+    _cap: &CanRecordSend,
+    claimed: &Claimed,
+    recipient: &str,
+    raw_sha256: &RawSha256,
+    size_bytes: usize,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    sqlx::query(
+        "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, 'epoch'::timestamptz + $7::bigint * interval '1 microsecond')",
+    )
+    .bind(&claimed.outbox_id)
+    .bind(&claimed.message_id)
+    .bind(recipient)
+    .bind(raw_sha256.as_bytes().as_slice())
+    .bind(i64::try_from(size_bytes).map_err(|_| RepoError::Corrupt)?)
+    .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Échec : `code` est une valeur de `outbox.send_error` ; `retry_after` `None` met fin à la ligne et le message passe en
 /// échec, sinon la ligne est reprise après ce délai.
 pub async fn finish_failed(
@@ -175,7 +203,8 @@ pub struct SendContext {
     pub body: String,
     pub agent_name: String,
     pub mailbox: MailboxSmtp,
-    /// Même règle que l'affichage (`recipient::primary`) ; `None` : plus d'adresse utilisable.
+    /// L'adresse figée à la mise en file (`outbox.recipient`) ; pour une ancienne ligne sans adresse figée, la même règle
+    /// que l'affichage (`recipient::primary`). `None` : plus d'adresse utilisable.
     pub recipient: Option<String>,
     /// `Message-ID` du dernier message du client, avec `<>`.
     pub in_reply_to: Option<String>,
@@ -188,18 +217,21 @@ pub struct SendContext {
 /// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable.
 type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool);
 
-type ContextRow = (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool);
+type ContextRow =
+    (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool, Option<String>);
 
 /// `None` : le message n'existe plus, n'est plus en file ou n'a pas de boîte.
-pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option<SendContext>, RepoError> {
+pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
         "SELECT c.id::text, c.number, c.subject, c.language, m.body_text, a.display_name,
-                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing
+                b.address::text, b.reply_domain, b.smtp_host, b.smtp_port, b.secret_ref, b.plus_addressing,
+                (SELECT o.recipient FROM outbox o WHERE o.id = $2::uuid)
          FROM messages m JOIN conversations c ON c.id = m.conversation_id
          JOIN agents a ON a.id = m.author_agent_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND m.delivery = 'queued'",
     )
-    .bind(message_id)
+    .bind(&claimed.message_id)
+    .bind(&claimed.outbox_id)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((
@@ -215,6 +247,7 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         port,
         secret_ref,
         plus_addressing,
+        frozen,
     )) = row
     else {
         return Ok(None);
@@ -238,7 +271,10 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
     .await?;
     let (rfc_id, references, new_text, body_text, citable) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
-    let recipient = recipient::primary(conn, &conversation_id).await?.map(|r| r.email);
+    let recipient = match frozen {
+        Some(frozen) => Some(frozen),
+        None => recipient::primary(conn, &conversation_id).await?.map(|r| r.email),
+    };
     Ok(Some(SendContext {
         number: u64::try_from(number).map_err(|_| RepoError::Corrupt)?,
         conversation_id,
@@ -282,11 +318,11 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
     let give_up = i64::try_from(limits::SETTLE_GIVE_UP_SECS).map_err(|_| RepoError::Corrupt)?;
     let rows: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT o.id::text, m.id::text, c.mailbox_id::text
-         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
+         FROM outbox o JOIN messages m ON m.id = o.message_id
          JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE o.kind = 'send_email' AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL AND o.sent_at IS NULL
            AND o.settle_checks < $3
-           AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.payload->>'message_id' = o.payload->>'message_id'
+           AND NOT EXISTS (SELECT 1 FROM outbox n WHERE n.kind = 'send_email' AND n.message_id = o.message_id
                            AND (n.created_at, n.id) > (o.created_at, o.id))
            AND m.kind = 'public_reply' AND m.delivery = 'failed'
            AND b.enabled AND b.sent_copy = 'server' AND b.sent_folder IS NOT NULL

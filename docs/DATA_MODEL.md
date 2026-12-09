@@ -361,6 +361,8 @@ CREATE TABLE outbox (
   kind             outbox_kind NOT NULL,
   idempotency_key  text NOT NULL UNIQUE           -- [DB] préfixe puis 1 à 3 segments hexadécimaux (0016) : jamais une adresse ni un Message-ID
                    CHECK (idempotency_key ~ '^[a-z][a-z_.]{0,40}(:[0-9a-f-]{1,80}){1,3}$'),
+  message_id       uuid REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED,
+                   -- 0025 (M10) : lien propre vers le message à envoyer ; clé étrangère vérifiée au COMMIT (la ligne s'écrit avant le message, dans la même transaction) ; obligatoire pour send_email (CHECK outbox_send_email_message_link). Les lectures passent par cette colonne, plus par le JSON
   payload          jsonb NOT NULL,                -- identifiants seulement pour send_email (P1-T9a : message, conversation, Message-ID) ; le corps reste dans messages ; vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
   not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
@@ -371,10 +373,30 @@ CREATE TABLE outbox (
   cancelled_at     timestamptz,
   dead_at          timestamptz,
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
+  recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
+                   -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
+CREATE INDEX ON outbox (message_id);                -- 0025
+
+-- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.
+-- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.
+CREATE TABLE outbound_emails (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  outbox_id   uuid NOT NULL REFERENCES outbox(id),
+  message_id  uuid NOT NULL REFERENCES messages(id),
+  recipient   text NOT NULL,                      -- adresse réellement utilisée (donnée personnelle, jamais journalisée)
+  raw_sha256  bytea NOT NULL CHECK (octet_length(raw_sha256) = 32),   -- empreinte du brut composé remis au serveur
+  size_bytes  bigint NOT NULL CHECK (size_bytes >= 0),
+  attempt     int NOT NULL CHECK (attempt >= 1),  -- = outbox.attempts de la réservation
+  handed_at   timestamptz NOT NULL,
+  UNIQUE (outbox_id, attempt)
+);
+CREATE INDEX ON outbound_emails (message_id);
+-- 0025 : file des emails stockés en attente (`inbound_emails (received_at, id) WHERE status = 'stored'`) et
+-- recherche d'un message par l'empreinte de son brut (`messages (raw_blob_sha256) WHERE raw_blob_sha256 IS NOT NULL`).
 
 -- ===== Base de connaissances =====
 CREATE TABLE kb_collections (id uuid PRIMARY KEY DEFAULT uuidv7(), slug text UNIQUE NOT NULL,
@@ -546,7 +568,7 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 | `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
 | `attachments` | lignes supprimées ; blob supprimé si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
-| `outbox` | `payload` vidé pour les lignes des conversations du contact |
+| `outbox`, `outbound_emails` | `payload` vidé et `recipient` remplacé par un texte fixe, lignes en file terminées d'abord (`outbox` : jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) ; `recipient` remplacé par un texte fixe (`outbound_emails`, par la procédure d'effacement de P2 : `app_rw` ne peut pas modifier ce registre) pour les lignes des conversations du contact |
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |

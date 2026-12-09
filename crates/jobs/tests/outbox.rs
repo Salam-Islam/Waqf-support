@@ -9,6 +9,7 @@ use domain::reply_token::reply_conversation;
 use domain::timestamp::Timestamp;
 use jobs::outbox::{Outcome, run_once};
 use mail::reply::{ReplyKey, ReplyKeys};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -90,10 +91,10 @@ async fn fixture(pool: &PgPool, emails: &[(&str, &str)]) -> Result<(), Error> {
          INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
            VALUES ('0190a8f0-0000-7000-8000-0000000000e1', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
                    '0190a8f0-0000-7000-8000-00000000000a', 'Salam, c''est corrigé.', 'queued');
-         INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
            VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1',
                    '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e1\", \"conversation_id\": \"0190a8f0-0000-7000-8000-0000000000c1\"}',
-                   'epoch', 'epoch')",
+                   '0190a8f0-0000-7000-8000-0000000000e1', 'epoch', 'epoch')",
     )
     .execute(pool)
     .await?;
@@ -123,7 +124,7 @@ async fn run(app: &PgPool, fake: &Fake, at: i64) -> Result<Outcome, Error> {
 }
 
 async fn state(pool: &PgPool) -> Result<(Option<String>, String), Error> {
-    Ok(sqlx::query_as("SELECT o.send_error, m.delivery::text FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid")
+    Ok(sqlx::query_as("SELECT o.send_error, m.delivery::text FROM outbox o JOIN messages m ON m.id = o.message_id")
         .fetch_one(pool)
         .await?)
 }
@@ -431,8 +432,8 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending(pool: PgPool) -> TestR
     // Ce que fait `store::reply::resend_unknown` : une nouvelle ligne avec la même charge utile, le message en file.
     let later = T0 + 3_600_000_000;
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, not_before, next_attempt_at)
-         SELECT kind, idempotency_key || ':1', payload, 'epoch'::timestamptz + $1 * interval '1 microsecond',
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+         SELECT kind, idempotency_key || ':1', payload, message_id, 'epoch'::timestamptz + $1 * interval '1 microsecond',
                 'epoch'::timestamptz + $1 * interval '1 microsecond' FROM outbox",
     )
     .bind(later)
@@ -565,5 +566,86 @@ async fn ac_p1_t9b_sent_recorded_despite_brief_lock(pool: PgPool) -> TestResult 
     let outcome = run_once(&jobs, keys.signer(), &prefix, open, Timestamp::from_unix_micros(T0)?).await?;
     assert_eq!(outcome, Outcome::Sent);
     assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}
+
+/// (destinataire, empreinte hexadécimale, taille, numéro de tentative) de chaque remise inscrite, dans l'ordre.
+async fn handovers(pool: &PgPool) -> Result<Vec<(String, String, i64, i32)>, Error> {
+    Ok(sqlx::query_as(
+        "SELECT recipient, encode(raw_sha256, 'hex'), size_bytes, attempt FROM outbound_emails ORDER BY attempt",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+fn digest(raw: &[u8]) -> String {
+    Sha256::digest(raw).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Audit du 9 déc. 2026 (G4) : avant d'envoyer, la remise est inscrite (destinataire réel, empreinte et taille du brut
+/// présenté au serveur de courrier, tentative) ; une seule ligne après un envoi réussi du premier coup.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_handover_recorded_before_send(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    assert_eq!(
+        handovers(&pool).await?,
+        vec![("nadia@example.net".to_owned(), digest(&mail.raw), i64::try_from(mail.raw.len())?, 1)]
+    );
+    Ok(())
+}
+
+/// Un échec passager puis un succès : une ligne par tentative (1 puis 2), le même destinataire.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_handover_one_row_per_attempt(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    let rows = handovers(&pool).await?;
+    assert_eq!(
+        rows.iter().map(|r| (r.0.as_str(), r.3)).collect::<Vec<_>>(),
+        vec![("nadia@example.net", 1), ("nadia@example.net", 2)]
+    );
+    Ok(())
+}
+
+/// Le destinataire est celui de la mise en file : un changement d'adresse du contact entre-temps ne détourne pas la réponse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_frozen_recipient_survives_contact_change(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE outbox SET recipient = 'nadia@example.net'").execute(&pool).await?;
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) VALUES ('autre@example.net', '0190a8f0-0000-7000-8000-0000000000d1', 'verified')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    assert_eq!(mail.to.as_str(), "nadia@example.net");
+    assert_eq!(handovers(&pool).await?.first().map(|r| r.0.as_str()), Some("nadia@example.net"));
+    Ok(())
+}
+
+/// Jamais d'envoi sans trace : si la remise ne peut pas s'inscrire, le serveur de courrier n'est pas appelé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_no_send_when_handover_not_recorded(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("REVOKE INSERT ON outbound_emails FROM app_rw").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Retry);
+    assert!(fake.calls().is_empty(), "rien ne doit partir sans trace");
+    // On sait que rien n'est parti : reprise plus tard, jamais « résultat inconnu ».
+    assert_eq!(state(&pool).await?, (Some("network".to_owned()), "queued".to_owned()));
+    let lease: Option<bool> = sqlx::query_scalar("SELECT lease_until IS NOT NULL FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(lease, Some(false), "bail rendu");
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Travailleur d'envoi des réponses publiques (P1-T9b2b, EMAIL §4) : réserve une ligne `send_email` de l'outbox, relit le
-//! message, compose le courriel (`mail::compose`), l'envoie, puis note l'issue. L'adresse du destinataire est relue au
-//! moment d'envoyer (même règle que l'écran) et ne figure jamais dans l'outbox. Le passage de la conversation en
+//! message, compose le courriel (`mail::compose`), l'envoie, puis note l'issue. L'adresse du destinataire est celle figée à la mise en file
+//! (`outbox.recipient`), relue au moment d'envoyer seulement pour une ancienne ligne ; elle ne figure jamais dans la charge utile. Le passage de la conversation en
 //! « en attente » après l'envoi et l'annulation viennent en T9c. `settle_unknown` contrôle ensuite « Envoyés » pour les
 //! résultats inconnus (T9c4b, EMAIL §4.4).
 
@@ -71,14 +71,25 @@ where
     let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
-        send::context(&mut conn, &claimed.message_id).await?
+        send::context(&mut conn, &claimed).await?
     };
     let Some(context) = context else { return end(pool, &cap, &claimed, "unknown_result", now).await };
     let mail = match prepare(&context, &claimed, signer, prefix, now) {
         Ok(mail) => mail,
         Err(code) => return end(pool, &cap, &claimed, code, now).await,
     };
-    let failure = match open(&context.mailbox) {
+    // Jamais d'envoi sans trace : l'adresse réelle et l'empreinte du brut sont inscrites avant de présenter le message.
+    let digest = store::blobs::sha256(&mail.raw);
+    let traced = send::record_handover(pool, &cap, &claimed, mail.to.as_str(), &digest, mail.raw.len(), now).await;
+    let failure = match traced
+        .map_err(|error| {
+            // Rien n'est parti, on le sait : la ligne est reprise plus tard comme après une panne de réseau, au lieu de
+            // finir « au résultat inconnu » à l'expiration du bail.
+            tracing::error!(%error, "trace de remise non écrite : réponse non envoyée, nouvel essai plus tard");
+            SendFailure::Network
+        })
+        .and_then(|()| open(&context.mailbox))
+    {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
                 // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».

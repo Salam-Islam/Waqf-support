@@ -332,6 +332,14 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
     let payloads: Vec<serde_json::Value> =
         sqlx::query_scalar("SELECT payload FROM outbox ORDER BY created_at, id").fetch_all(&pool).await?;
     assert_eq!(payloads, vec![before.clone(), before]);
+    // Le renvoi recopie le lien : les deux lignes pointent le même message (M10).
+    let links: (i64, i64) =
+        sqlx::query_as("SELECT count(message_id), count(DISTINCT message_id) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(links, (2, 1));
+    // Le renvoi recopie aussi le destinataire figé (G4).
+    let frozen: (i64, i64) =
+        sqlx::query_as("SELECT count(recipient), count(DISTINCT recipient) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(frozen, (2, 1));
     let keys: Vec<String> =
         sqlx::query_scalar("SELECT idempotency_key FROM outbox ORDER BY created_at, id").fetch_all(&pool).await?;
     assert!(keys.iter().all(|k| k.starts_with(&format!("send_email:{message}"))) && keys[0] != keys[1], "{keys:?}");
@@ -344,6 +352,21 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
     // Un deuxième clic : le message n'est plus au résultat inconnu.
     assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::CONFLICT);
     assert_eq!(resend_state(&pool).await?, (2, 1, 1));
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (G4, relecture) : le renvoi garde l'adresse figée, mais pas une adresse qui rebondit
+/// désormais : rien n'est remis en file, la réponse est celle d'un contact sans adresse utilisable.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, false).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
+    assert_eq!(resend(&app, n, &agent, &message, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 1, "aucune nouvelle ligne en file");
     Ok(())
 }
 

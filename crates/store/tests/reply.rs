@@ -98,7 +98,7 @@ async fn ac_p1_t9a_reply_queued_in_one_transaction(pool: PgPool) -> TestResult {
     let now = Timestamp::from_unix_micros(NOW)?;
     let commit = PgRepo::new(app.clone()).commit(Change { decided: &decided, now, outbox: &[], audit: None }).await;
     assert!(matches!(commit, Err(RepoError::Unsupported)), "{commit:?}");
-    sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('send_email', $1, '{}')")
+    sqlx::query("INSERT INTO outbox (kind, idempotency_key, payload) VALUES ('ack_email', $1, '{}')")
         .bind(format!("send_email:{message}"))
         .execute(&pool)
         .await?;
@@ -119,6 +119,56 @@ async fn ac_p1_t9a_reply_queued_in_one_transaction(pool: PgPool) -> TestResult {
         (event.as_str(), count(&pool, "SELECT count(*) FROM conversations WHERE status = 'open'").await?),
         ("PublicReplyQueued", 1)
     );
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (M10) : la ligne d'outbox est liée au message par la colonne `message_id` (clé étrangère), en
+/// plus de la charge utile.
+#[sqlx::test]
+async fn ac_p1_t9a_outbox_row_linked_to_message(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    let linked: String = sqlx::query_scalar("SELECT message_id::text FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(linked, message.to_string());
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (G4) : le destinataire est figé à la mise en file, celui que l'agent a vu en écrivant. Si le
+/// contact change d'adresse ensuite, l'envoi garde la première ; seule une ancienne ligne (sans adresse figée) retombe
+/// sur le calcul du moment.
+#[sqlx::test]
+async fn ac_p1_t9b_recipient_frozen_at_queue(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    let frozen: Option<String> = sqlx::query_scalar("SELECT recipient FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(frozen.as_deref(), Some("nadia@example.net"));
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) SELECT 'autre@example.net', contact_id, 'verified' FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!(context.recipient.as_deref(), Some("nadia@example.net"));
+    // Une ligne d'avant la migration n'a pas d'adresse figée. La base interdit désormais de la retirer : pour en
+    // fabriquer une, le test (superutilisateur) suspend le déclencheur le temps d'une écriture.
+    assert!(sqlx::query("UPDATE outbox SET recipient = NULL").execute(&app).await.is_err(), "figé par la base");
+    sqlx::raw_sql(
+        "ALTER TABLE outbox DISABLE TRIGGER outbox_frozen_columns;
+         UPDATE outbox SET recipient = NULL;
+         ALTER TABLE outbox ENABLE TRIGGER outbox_frozen_columns",
+    )
+    .execute(&pool)
+    .await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!(context.recipient.as_deref(), Some("autre@example.net"), "ancienne ligne : calcul du moment");
     Ok(())
 }
 
@@ -185,7 +235,7 @@ async fn ac_p1_t9a_store_rejects_stale_version(pool: PgPool) -> TestResult {
 /// Clé d'idempotence sans adresse ni `Message-ID` ; code d'erreur catégorisé seulement (jamais une réponse SMTP brute).
 #[sqlx::test]
 async fn ac_p1_t9a_idempotency_key_format_enforced(pool: PgPool) -> TestResult {
-    let insert = "INSERT INTO outbox (kind, idempotency_key, payload, send_error) VALUES ('send_email', $1, '{}', $2)";
+    let insert = "INSERT INTO outbox (kind, idempotency_key, payload, send_error) VALUES ('ack_email', $1, '{}', $2)";
     let ok = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), true);
     let ko = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), false);
     let cases = [
@@ -280,7 +330,7 @@ async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
 async fn outcome(pool: &PgPool) -> TestResult<(Option<String>, String, bool, bool)> {
     Ok(sqlx::query_as(
         "SELECT o.send_error, m.delivery::text, o.sent_at IS NOT NULL, o.dead_at IS NOT NULL
-         FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid",
+         FROM outbox o JOIN messages m ON m.id = o.message_id",
     )
     .fetch_one(pool)
     .await?)
