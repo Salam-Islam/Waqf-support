@@ -181,9 +181,15 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   (restic, ci-dessus), à mettre en place **avant la première vraie boîte de production** : stockage payant, décision du propriétaire.
 - Stockage objet des blobs : versioning activé, réplication quotidienne vers le second fournisseur.
 - **Brut des emails en staging** (P1-T2) : dossier local `blob_dir` (`<blob_dir>/sha256/ab/cd/<empreinte>`), dossiers en 0700 et fichiers en 0600, rien pour les
-  « autres » (sinon démarrage refusé). Il contient des données personnelles : copie restic quotidienne, et **rétention de 90 jours** (SECURITY §6). La purge
-  (P2-T8b) et l'effacement RGPD suppriment le blob et gardent la ligne du registre `inbound_emails` (statut `purged`), pour qu'une relecture de la boîte ne
-  ressuscite jamais un email effacé. Côté boîte IMAP, les emails relevés y restent pour l'instant : leur rétention est la tâche P2-T16.
+  « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite pour l'instant** (décision du
+  propriétaire du 8 déc. 2026, réglage à offrir ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
+  `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
+- **Effacer les traces email d'un contact** (demande d'effacement ; l'écran et le reste de la liste d'effacement viennent en P2-T8b) :
+  1. Annuler ou laisser partir toute réponse en file pour ce contact (sinon la procédure refuse, sans rien changer).
+  2. Sous le rôle `migrator`, en une transaction : `SELECT encode(h, 'hex') FROM erase_mail_traces('<identifiant du contact>') AS h;`.
+     Les bruts trouvés sont marqués purgés et les adresses de destinataire remplacées par `erased@invalid` (DATA_MODEL, liste d'effacement).
+  3. Supprimer chaque fichier `<blob_dir>/sha256/<2 premiers>/<2 suivants>/<empreinte>` de la liste renvoyée. Rejouée, la procédure ne renvoie
+     que les bruts nouvellement trouvés : garder la liste jusqu'à la fin de l'étape 3. Les sauvegardes s'effacent au fil de leur rotation.
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et

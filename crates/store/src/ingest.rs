@@ -50,8 +50,14 @@ pub enum NotIngested {
     Failed,
 }
 
-/// Inscrit l'issue ; un email qui en a déjà une la garde.
-pub async fn record(pool: &PgPool, pending: &Pending, outcome: NotIngested) -> Result<(), RepoError> {
+/// Inscrit l'issue ; un email qui en a déjà une la garde. `sender` : adresse lue dans le `From`, si lisible ; la base
+/// n'en garde que l'empreinte (`sender_sha256`, effacement : G7).
+pub async fn record(
+    pool: &PgPool,
+    pending: &Pending,
+    outcome: NotIngested,
+    sender: Option<&str>,
+) -> Result<(), RepoError> {
     let (outcome, reason) = match outcome {
         NotIngested::Refused(ParseRefusal::MimeTooDeep) => ("refused", Some("mime_too_deep")),
         NotIngested::Refused(ParseRefusal::TooManyParts) => ("refused", Some("too_many_parts")),
@@ -59,11 +65,13 @@ pub async fn record(pool: &PgPool, pending: &Pending, outcome: NotIngested) -> R
         NotIngested::Failed => ("failed", None),
     };
     sqlx::query(
-        "INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING",
+        "INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason, sender_sha256)
+         VALUES ($1::uuid, $2, $3, sha256(convert_to(lower($4), 'UTF8'))) ON CONFLICT DO NOTHING",
     )
     .bind(&pending.id)
     .bind(outcome)
     .bind(reason)
+    .bind(sender)
     .execute(pool)
     .await?;
     Ok(())
@@ -77,6 +85,7 @@ pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u1
         "SELECT i.id::text AS id, i.mailbox_id::text AS mailbox, i.folder, i.raw_sha256 FROM inbound_emails i
          WHERE i.status = 'stored' AND i.mailbox_id = ANY($2::uuid[])
            AND NOT EXISTS (SELECT 1 FROM inbound_outcomes o WHERE o.inbound_id = i.id)
+           AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id)
          ORDER BY i.received_at, i.id LIMIT $1",
     )
     .bind(i64::from(limit))
@@ -243,10 +252,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         .await?
         .is_some()
     {
-        sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ($1::uuid, 'duplicate')")
-            .bind(&r.pending.id)
-            .execute(&mut *tx)
-            .await?;
+        let duplicate = "INSERT INTO inbound_outcomes (inbound_id, outcome, sender_sha256)
+                         VALUES ($1::uuid, 'duplicate', sha256(convert_to(lower($2), 'UTF8')))";
+        sqlx::query(duplicate).bind(&r.pending.id).bind(r.email.from.raw.as_deref()).execute(&mut *tx).await?;
         tx.commit().await?;
         return Ok(Ingested::Duplicate);
     }

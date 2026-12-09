@@ -79,6 +79,14 @@ pub fn attachment_files(raw: &[u8]) -> Vec<AttachmentFile> {
         .collect()
 }
 
+/// Adresse du premier `From`, lue dans les seuls en-têtes, pour un email que `parse` refuse ou qui échoue : sert à
+/// retrouver son brut lors d'un effacement (G7). Bornée comme dans `parse`. `None` si illisible.
+pub fn sender_hint(raw: &[u8]) -> Option<String> {
+    let message = MessageParser::new().parse_headers(raw)?;
+    let address = message.from()?.first()?.address()?;
+    Some(bounded(address, limits::PARSED_MAX_FIELD_CHARS))
+}
+
 /// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
 pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
     let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);
