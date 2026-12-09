@@ -53,6 +53,35 @@ pub enum RepoError {
     Database { sqlstate: Option<String> },
 }
 
+impl RepoError {
+    /// Panne de la base entière : injoignable (pas de SQLSTATE), connexion perdue (classe 08), ressources épuisées (53),
+    /// arrêt ou redémarrage (57P). Rien ne passera : le lot en cours s'arrête et se rejoue plus tard, sans compter d'essai.
+    pub fn is_outage(&self) -> bool {
+        match self {
+            Self::Database { sqlstate: None } => true,
+            Self::Database { sqlstate: Some(code) } => ["08", "53", "57P"].iter().any(|class| code.starts_with(class)),
+            _ => false,
+        }
+    }
+
+    /// Gêne passagère propre à un élément : requête annulée par son délai (57014), attente de verrou dépassée (55P03),
+    /// conflit de transactions (classe 40), transaction inactive coupée (25P03). L'élément attend le passage suivant sans
+    /// compter d'essai, et les suivants sont traités : un élément gêné ne bloque jamais la file.
+    pub fn is_contention(&self) -> bool {
+        match self {
+            Self::Database { sqlstate: Some(code) } => {
+                matches!(code.as_str(), "57014" | "55P03" | "25P03") || code.starts_with("40")
+            }
+            _ => false,
+        }
+    }
+
+    /// L'une ou l'autre : rejouer plus tard peut réussir. Tout le reste (contrainte, droit, donnée) ne se réparera pas seul.
+    pub fn is_transient(&self) -> bool {
+        self.is_outage() || self.is_contention()
+    }
+}
+
 impl From<sqlx::Error> for RepoError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }

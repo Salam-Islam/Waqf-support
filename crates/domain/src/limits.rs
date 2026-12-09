@@ -178,6 +178,19 @@ pub const REAUTH_VALIDITY: Duration = Duration::from_mins(5);
 /// Connexions simultanées à PostgreSQL ouvertes par l'application.
 pub const DB_MAX_CONNECTIONS: u32 = 10;
 
+/// Connexions réservées aux tâches de fond (réception, traitement, envoi, rendu, purge) : un groupe à part, pour qu'une
+/// tâche qui s'emballe ne prive jamais le web de connexions, ni l'inverse (audit du 9 déc. 2026, M9).
+pub const DB_JOBS_MAX_CONNECTIONS: u32 = 10;
+
+/// Durée maximale d'une requête : au-delà, PostgreSQL l'annule (SQLSTATE 57014) au lieu de laisser une connexion prise.
+pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Attente maximale d'un verrou (SQLSTATE 55P03 au-delà) : une ligne tenue ailleurs ne fige pas une requête web.
+pub const DB_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Transaction ouverte et inactive : PostgreSQL ferme la session au-delà, et ses verrous tombent.
+pub const DB_IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_mins(1);
+
 /// Attente maximale d'une connexion à PostgreSQL (`/readyz` répond 503 au-delà au lieu de rester bloqué).
 pub const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -260,6 +273,10 @@ pub const REPLY_QUOTE_MAX_CHARS: usize = 2_000;
 pub const REPLY_REFERENCES_MAX: usize = 20;
 /// Renvois humains d'un même message au résultat inconnu (P1-T9c2) : au plus ce nombre.
 pub const REPLY_RESEND_MAX: u32 = 3;
+
+/// Essais d'écriture de « envoyé » après l'accord du serveur de courrier, quand la base est gênée (verrou, délai,
+/// redémarrage) : l'écriture est idempotente et le bail de la ligne laisse le temps. Au-delà, résultat inconnu.
+pub const SEND_RECORD_ATTEMPTS: u32 = 3;
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant.
 pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;

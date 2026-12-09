@@ -164,7 +164,11 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     for image in &images {
         match render_one(pool, blobs, dir, image, now, deadline).await {
             Ok(()) => handled += 1,
-            Err(RenderJobError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
+            Err(RenderJobError::Store(error)) if error.is_outage() => return Err(error.into()),
+            // Verrou ou délai : cette image attend le prochain passage sans essai compté, les suivantes sont tentées.
+            Err(RenderJobError::Store(error)) if error.is_contention() => {
+                tracing::warn!(%error, "copie d'une image gênée par un verrou ou un délai, nouvel essai au prochain passage");
+            }
             Err(error) => {
                 // Stockage en panne : compté comme un essai, pour qu'une image qui échoue toujours ne bloque pas la file.
                 tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage");

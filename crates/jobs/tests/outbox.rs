@@ -531,3 +531,39 @@ async fn ac_p1_t9b_quote_kept_for_linked_conversation_opener(pool: PgPool) -> Te
     assert!(raw.contains("reste noir"), "{raw}");
     Ok(())
 }
+
+/// Expéditeur qui « envoie » puis laisse une autre session tenir la ligne de la conversation un peu plus longtemps que
+/// le délai de verrou de la base : la première écriture de « envoyé » échoue (55P03), la suivante passe.
+struct SentWhileLocked(PgPool);
+
+impl OutboundMail for SentWhileLocked {
+    async fn send(&self, _: &OutgoingMail) -> Result<(), SendFailure> {
+        let mut holder = self.0.begin().await.map_err(|_| SendFailure::Network)?;
+        sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+            .bind(CONVERSATION)
+            .execute(&mut *holder)
+            .await
+            .map_err(|_| SendFailure::Network)?;
+        tokio::spawn(async move {
+            tokio::time::sleep(domain::limits::DB_LOCK_TIMEOUT + std::time::Duration::from_secs(1)).await;
+            let _ = holder.rollback().await;
+        });
+        Ok(())
+    }
+}
+
+/// Audit du 9 déc. 2026 (M9, relecture) : l'email est parti, la base est gênée un instant (verrou tenu ailleurs). Le
+/// travailleur réessaie d'écrire « envoyé » au lieu de laisser un envoi réussi « au résultat inconnu ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_sent_recorded_despite_brief_lock(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
+    let jobs = store::setup::jobs_pool_options().connect_lazy_with(options);
+    let keys = keys()?;
+    let prefix = ConversationPrefix::parse("WS")?;
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(SentWhileLocked(pool.clone()));
+    let outcome = run_once(&jobs, keys.signer(), &prefix, open, Timestamp::from_unix_micros(T0)?).await?;
+    assert_eq!(outcome, Outcome::Sent);
+    assert_eq!(state(&pool).await?, (None, "sent".to_owned()));
+    Ok(())
+}

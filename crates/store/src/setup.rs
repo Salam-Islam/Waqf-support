@@ -142,13 +142,43 @@ pub async fn check_app_role(conn: &mut PgConnection) -> Result<(), SetupError> {
     Ok(())
 }
 
-/// Pool de l'application : toute nouvelle connexion passe `check_app_role`, sinon elle est fermée et jamais servie.
-/// Aucune requête ne s'exécute donc avec un mauvais rôle, même si la base n'était pas joignable au démarrage.
+/// Bornes posées sur chaque connexion de l'application (audit du 9 déc. 2026, M9) : durée d'une requête, attente d'un
+/// verrou, transaction laissée ouverte. Valeurs liées, jamais interpolées.
+async fn bound_session(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let bounds = [
+        ("statement_timeout", limits::DB_STATEMENT_TIMEOUT),
+        ("lock_timeout", limits::DB_LOCK_TIMEOUT),
+        ("idle_in_transaction_session_timeout", limits::DB_IDLE_IN_TRANSACTION_TIMEOUT),
+    ];
+    for (setting, bound) in bounds {
+        sqlx::query("SELECT set_config($1, $2, false)")
+            .bind(setting)
+            .bind(format!("{}ms", bound.as_millis()))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+fn pool_options(max_connections: u32) -> PgPoolOptions {
+    PgPoolOptions::new().max_connections(max_connections).acquire_timeout(limits::DB_ACQUIRE_TIMEOUT).after_connect(
+        |conn, _| {
+            Box::pin(async move {
+                check_app_role(conn).await.map_err(|e| sqlx::Error::Configuration(Box::new(e)))?;
+                bound_session(conn).await
+            })
+        },
+    )
+}
+
+/// Pool du web : toute nouvelle connexion passe `check_app_role`, sinon elle est fermée et jamais servie ; puis elle
+/// reçoit ses bornes (`bound_session`). Aucune requête ne s'exécute donc avec un mauvais rôle ni sans délai, même si la
+/// base n'était pas joignable au démarrage.
 pub fn app_pool_options() -> PgPoolOptions {
-    PgPoolOptions::new()
-        .max_connections(limits::DB_MAX_CONNECTIONS)
-        .acquire_timeout(limits::DB_ACQUIRE_TIMEOUT)
-        .after_connect(|conn, _| {
-            Box::pin(async move { check_app_role(conn).await.map_err(|e| sqlx::Error::Configuration(Box::new(e))) })
-        })
+    pool_options(limits::DB_MAX_CONNECTIONS)
+}
+
+/// Pool des tâches de fond : mêmes contrôles, groupe de connexions à part.
+pub fn jobs_pool_options() -> PgPoolOptions {
+    pool_options(limits::DB_JOBS_MAX_CONNECTIONS)
 }

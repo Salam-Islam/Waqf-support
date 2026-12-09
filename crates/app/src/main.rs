@@ -475,10 +475,12 @@ async fn main() -> Result<()> {
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
     // Chaque nouvelle connexion revérifie le rôle (après un démarrage sans base, par exemple).
+    // Deux groupes de connexions (audit du 9 déc. 2026, M9) : le web, et les tâches de fond.
+    let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let ingestion = tokio::spawn(ingest(pool.clone(), config.blob_dir.clone(), StopPause(stopped.clone())));
+    let ingestion = tokio::spawn(ingest(jobs_pool.clone(), config.blob_dir.clone(), StopPause(stopped.clone())));
     let sending = match (config.send_replies, credentials_dir()) {
         (false, _) => None,
         (true, Some(dir)) => {
@@ -486,14 +488,14 @@ async fn main() -> Result<()> {
                 store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
             let keys = reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?;
             let prefix = settings.conversation_prefix.clone();
-            let settling = tokio::spawn(settle_unknown(pool.clone(), dir.clone(), StopPause(stopped.clone())));
-            let sending = tokio::spawn(send_replies(pool.clone(), dir, keys, prefix, StopPause(stopped.clone())));
+            let settling = tokio::spawn(settle_unknown(jobs_pool.clone(), dir.clone(), StopPause(stopped.clone())));
+            let sending = tokio::spawn(send_replies(jobs_pool.clone(), dir, keys, prefix, StopPause(stopped.clone())));
             Some((sending, settling))
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     };
     let processing = tokio::spawn(process(
-        pool.clone(),
+        jobs_pool,
         config.blob_dir.clone(),
         config.render_dir.clone(),
         settings.conversation_prefix.clone(),

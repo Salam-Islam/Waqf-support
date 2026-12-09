@@ -81,7 +81,20 @@ where
     let failure = match open(&context.mailbox) {
         Ok(sender) => match sender.send(&mail).await {
             Ok(()) => {
-                if send::finish_sent(pool, cap, &claimed, now).await? {
+                // L'email est parti : une base gênée un instant ne doit pas laisser cet envoi « au résultat inconnu ».
+                let mut attempt = 1;
+                let mut cap = cap;
+                let recorded = loop {
+                    match send::finish_sent(pool, cap, &claimed, now).await {
+                        Err(error) if error.is_transient() && attempt < limits::SEND_RECORD_ATTEMPTS => {
+                            tracing::warn!(%error, attempt, "« envoyé » non écrit, nouvel essai");
+                            attempt += 1;
+                            cap = CanRecordSend::for_send_worker();
+                        }
+                        result => break result?,
+                    }
+                };
+                if recorded {
                     return Ok(Outcome::Sent);
                 }
                 // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.

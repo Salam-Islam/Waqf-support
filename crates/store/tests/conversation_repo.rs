@@ -320,3 +320,21 @@ async fn ac_p1_t11_assignee_checked_in_write_transaction(pool: PgPool) -> TestRe
     );
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (M1) : une base qui redémarre ou sature est une panne (le lot s'arrête) ; un verrou tenu ou
+/// une requête annulée est une gêne propre à un élément (il attend, les autres passent). Ni l'une ni l'autre ne consomme
+/// d'essai. Une erreur de données (contrainte violée) n'est ni l'une ni l'autre.
+#[test]
+fn ac_p1_t5_database_outage_is_transient() {
+    let error = |code: Option<&str>| RepoError::Database { sqlstate: code.map(str::to_owned) };
+    for code in [None, Some("57P01"), Some("57P03"), Some("53300"), Some("08006")] {
+        assert!(error(code).is_outage() && !error(code).is_contention() && error(code).is_transient(), "{code:?}");
+    }
+    for code in [Some("57014"), Some("55P03"), Some("40001"), Some("40P01"), Some("25P03")] {
+        assert!(error(code).is_contention() && !error(code).is_outage() && error(code).is_transient(), "{code:?}");
+    }
+    for code in [Some("23505"), Some("23514"), Some("42501"), Some("22001")] {
+        assert!(!error(code).is_transient(), "{code:?}");
+    }
+    assert!(!RepoError::Corrupt.is_transient());
+}

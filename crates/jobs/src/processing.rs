@@ -40,9 +40,18 @@ impl From<sqlx::Error> for ProcessError {
 }
 
 impl ProcessError {
-    /// Base ou disque injoignables : l'email reste en attente, sans compter d'essai.
-    fn transient(&self) -> bool {
-        matches!(self, Self::Blob(BlobError::Unavailable) | Self::Store(RepoError::Database { sqlstate: None }))
+    /// Base ou disque injoignables : le lot s'arrête, l'email reste en attente, sans compter d'essai.
+    fn outage(&self) -> bool {
+        match self {
+            Self::Blob(BlobError::Unavailable) => true,
+            Self::Store(error) => error.is_outage(),
+            _ => false,
+        }
+    }
+
+    /// Verrou tenu ailleurs ou requête annulée : cet email attend le passage suivant, les autres sont traités.
+    fn contention(&self) -> bool {
+        matches!(self, Self::Store(error) if error.is_contention())
     }
 }
 
@@ -53,6 +62,8 @@ pub struct Processed {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    /// Emails laissés en attente par une gêne passagère (verrou, délai) : retentés au passage suivant, sans essai compté.
+    pub deferred: usize,
     /// Adresses `+r.` au MAC faux : seulement comptées, jamais journalisées (ni jeton, ni adresse).
     pub invalid_tokens: usize,
 }
@@ -89,7 +100,8 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         let result = loop {
             attempt += 1;
             match process_one(pool, blobs, mailbox, keys, &batch, email).await {
-                Err(error) if error.transient() => return Err(error),
+                Err(error) if error.outage() => return Err(error),
+                Err(error) if error.contention() => break Err(error),
                 Err(_) if attempt < limits::PROCESS_MAX_ATTEMPTS => {}
                 result => break result,
             }
@@ -102,6 +114,10 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
             Ok(Some(Ingested::Duplicate)) => done.duplicates += 1,
             Ok(Some(Ingested::AlreadyDone)) => {}
             Ok(None) => done.refused += 1,
+            Err(error) if error.contention() => {
+                tracing::warn!(%error, inbound = email.id(), "email gêné par un verrou ou un délai : retenté au prochain passage");
+                done.deferred += 1;
+            }
             Err(error) => {
                 tracing::error!(%error, inbound = email.id(), "email stocké non traité : brut gardé");
                 ingest::record(pool, email, NotIngested::Failed).await?;
@@ -204,6 +220,13 @@ pub async fn run<B, C, P>(
         let full = match mailboxes::enabled(pool).await {
             Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
                 Ok(done) => {
+                    // Tout un lot gêné sans rien traiter : ce n'est plus passager, quelqu'un doit regarder.
+                    if done.deferred > 0 && done.ingested + done.duplicates + done.refused + done.failed == 0 {
+                        tracing::error!(
+                            deferred = done.deferred,
+                            "aucun email traité : verrous ou délais répétés en base"
+                        );
+                    }
                     done.ingested + done.duplicates + done.refused + done.failed
                         >= usize::from(limits::PROCESS_BATCH_MAX)
                 }
