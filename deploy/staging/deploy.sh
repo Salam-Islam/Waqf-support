@@ -70,8 +70,9 @@ smoke() {
 export WAQF_APP_DIGEST=$DIGEST
 compose pull app || die "image non tirée, version en service inchangée"
 if [[ -n $previous ]]; then
-	WAQF_BACKUPS=${WAQF_BACKUPS:-/srv/waqf/backups} "$DIR/backup.sh" ||
-		die "sauvegarde avant migration en échec, version en service inchangée"
+	export WAQF_BACKUPS=${WAQF_BACKUPS:-/srv/waqf/backups}
+	"$DIR/backup.sh" ||
+		die "sauvegarde avant migration en échec, version en service inchangée (base arrêtée ou dossier $WAQF_BACKUPS absent ? voir docs/OPERATIONS.md §3)"
 else
 	echo "deploy.sh : première livraison, pas de sauvegarde (base vide)" >&2
 fi
