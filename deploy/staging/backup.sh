@@ -61,8 +61,9 @@ docker exec -i "$cid" pg_restore --list <"$tmp" >/dev/null || die "export illisi
 docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec pg_dumpall -h /run/waqf-pg -U postgres --roles-only --no-role-passwords' >"$roles_tmp" ||
 	die "export des rôles en échec"
 [[ -s $roles_tmp ]] || die "export des rôles vide"
-mv "$roles_tmp" "${final%.dump}.roles.sql"
+# L'export d'abord : s'il manquait ses rôles, restore-check.sh le signalerait, et la rotation part des exports.
 mv "$tmp" "$final"
+mv "$roles_tmp" "${final%.dump}.roles.sql"
 
 # Rotation : noms à date fixe, l'ordre alphabétique est l'ordre chronologique.
 mapfile -t all < <(find "$BACKUPS" -maxdepth 1 -name "$prefix-*.dump" -printf '%f\n' | sort)
