@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use domain::{AgentId, Timestamp};
+use domain::{AgentId, Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions;
 use testkit::FakeClock;
@@ -204,6 +204,44 @@ async fn ac_p1_t8b_sensitive_view_audited(pool: PgPool) -> R<()> {
         .fetch_one(&pool)
         .await?;
     assert_eq!(row, ("agent".into(), Some(me.to_string()), format!("conversation:{id}"), "{}".into()));
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (M7) : recharger une demande sensible ne gonfle pas le journal d'audit sans borne. Une lecture
+/// par agent et par demande est inscrite au plus une fois par `limits::SENSITIVE_VIEW_AUDIT_WINDOW` ; un autre agent,
+/// ou la même lecture après la fenêtre, est inscrit de nouveau.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8b_sensitive_view_audited_once_per_window(pool: PgPool) -> R<()> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let app = web::router(settings, pool.clone(), clock.clone())?;
+    let (_, admin) = signed_in(&pool, "a@example.org", "admin").await?;
+    let (_, other) = signed_in(&pool, "b@example.org", "admin").await?;
+    let sensitive = conversation(&pool, "Sensible", "open", None, true).await?;
+    let uri = format!("/c/WS-{sensitive}");
+    let count = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit.audit_log WHERE action = 'conversation.sensitive_viewed'",
+        )
+        .fetch_one(&pool)
+        .await
+    };
+    for _ in 0..5 {
+        assert_eq!(get(&app, &uri, &admin).await?.0, StatusCode::OK);
+    }
+    assert_eq!(count().await?, 1, "cinq rechargements, une ligne");
+    assert_eq!(get(&app, &uri, &other).await?.0, StatusCode::OK);
+    assert_eq!(count().await?, 2, "un autre agent est inscrit");
+    clock.advance(limits::SENSITIVE_VIEW_AUDIT_WINDOW)?;
+    assert_eq!(get(&app, &uri, &admin).await?.0, StatusCode::OK);
+    assert_eq!(count().await?, 3, "après la fenêtre, de nouveau");
     Ok(())
 }
 

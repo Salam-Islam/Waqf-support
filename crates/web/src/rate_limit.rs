@@ -46,7 +46,23 @@ impl RateLimiter<[u8; 32]> {
     }
 }
 
+impl RateLimiter<[u8; 32]> {
+    /// Lecture d'une demande sensible : une inscription au journal par clé (agent, demande) et par
+    /// `SENSITIVE_VIEW_AUDIT_WINDOW` (audit du 9 déc. 2026, M7).
+    #[must_use]
+    pub fn sensitive_view() -> Self {
+        Self::new(limits::SENSITIVE_VIEW_AUDIT_WINDOW, 1)
+    }
+}
+
 impl<K: Eq + Hash + Clone> RateLimiter<K> {
+    /// Oublie `key` : la prochaine tentative ouvre une nouvelle fenêtre (une inscription qui a échoué est retentée).
+    pub fn forget(&self, key: &K) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(key);
+        }
+    }
+
     fn new(window: Duration, max: u32) -> Self {
         Self { window, max, entries: Mutex::new(HashMap::new()) }
     }

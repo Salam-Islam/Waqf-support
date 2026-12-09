@@ -81,6 +81,30 @@ struct AppState {
     adding: Arc<pending::Pending<domain::AgentId, webauthn_rs::prelude::PasskeyRegistration>>,
     /// Ré-authentifications en cours, rangées sous l'empreinte de la session qui les a demandées.
     reauth: Arc<pending::Pending<[u8; 32], reauth::ReauthState>>,
+    /// Lectures de demandes sensibles déjà inscrites au journal dans la fenêtre (M7).
+    sensitive_views: Arc<rate_limit::RateLimiter<[u8; 32]>>,
+}
+
+/// Inscrit au journal la lecture de la demande sensible `conversation` par `agent`, au plus une fois par fenêtre
+/// (`limits::SENSITIVE_VIEW_AUDIT_WINDOW`). Une inscription qui échoue est oubliée : la suivante la retente, et
+/// l'erreur empêche l'affichage, comme avant.
+async fn audit_sensitive_view_once(
+    state: &AppState,
+    conn: &mut sqlx::PgConnection,
+    agent: domain::AgentId,
+    conversation: &str,
+) -> Result<(), store::conversation::RepoError> {
+    use sha2::{Digest, Sha256};
+    let key: [u8; 32] =
+        Sha256::digest([agent.as_uuid().as_bytes().as_slice(), b"\0", conversation.as_bytes()].concat()).into();
+    if state.sensitive_views.hit(key, state.clock.now()) != rate_limit::Verdict::Allowed {
+        return Ok(());
+    }
+    let written = store::inbox::audit_sensitive_view(conn, agent, conversation).await;
+    if written.is_err() {
+        state.sensitive_views.forget(&key);
+    }
+    written
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +143,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         login,
         adding: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         reauth: Arc::new(pending::Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX)),
+        sensitive_views: Arc::new(rate_limit::RateLimiter::sensitive_view()),
     };
     // Le span ne contient que la méthode et le gabarit de route (jamais l'URL réelle, qui peut porter un jeton ou une adresse).
     let trace = TraceLayer::new_for_http()
