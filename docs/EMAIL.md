@@ -36,7 +36,8 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
          confiance pour le domaine du `From`, ou non), pour que des emails usurpés ne fassent pas taire un expéditeur authentifié)
        spam : signaux du fournisseur seulement (dossier des indésirables, X-Spam-Flag / X-Spam-Status à yes), aucune heuristique de contenu ;
          une réponse rattachée à une conversation existante y entre, marquée « venue des indésirables », sans la passer en spam ni accusé.
-         Avant tout en-tête que l'expéditeur pose lui-même (audit du 9 déc., M2 : un `List-Id` ou un `X-Waqf-Loop` faisait sortir un spam)
+         Avant tout en-tête que l'expéditeur pose lui-même (audit du 9 déc., M2 : un `List-Id` ou un `X-Waqf-Loop` faisait sortir un spam).
+         Donc un bounce ou une auto-réponse rangés aux indésirables sont du spam ; une réponse rattachée y entre sans rouvrir ni notifier
        boucle par l'en-tête X-Waqf-Loop (non vérifié à la réception : il ne sert qu'à se taire, jamais à sortir du spam)
        bounce / DSN (RFC 3464 : multipart/report; report-type=delivery-status ; ou mailer-daemon / postmaster ET sujet de non-remise connu)
        accusé de lecture (RFC 8098 : multipart/report; report-type=disposition-notification)
