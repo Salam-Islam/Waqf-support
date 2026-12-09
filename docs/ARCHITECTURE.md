@@ -2,6 +2,8 @@
 
 ## 1. Vue d'ensemble
 
+Ce schéma montre la **cible**. Ce qui est construit aujourd'hui, brique par brique, est dessiné dans `SCHEMAS.md` (tenu à jour avec le code).
+
 ```mermaid
 flowchart LR
   subgraph Utilisateurs
@@ -59,12 +61,18 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 
 ## 3. Crates et sens des dépendances
 
+Les dépendances en service sont aussi dessinées dans `SCHEMAS.md` §3, où un test les compare aux `Cargo.toml`.
+
 ```
-app ──► web ──► (domain, store, authn, mail, kb, ai, jobs)
+En service (Cargo.toml) :
+app ──► (web, jobs, mail, store, domain)
+          web ──► (authn, mail, store, domain)
           authn ──► (domain, store)   seule à créer un `Principal`, depuis une session utilisable (P0-T8b)
-          jobs ──► (domain, store, mail, ai)
-          mail ──► domain          kb ──► domain          ai ──► (domain, kb)
-          store ──► domain
+          jobs ──► (domain, store, mail)
+          mail ──► domain          store ──► domain          render ──► domain          testkit ──► domain
+Cible, pas encore dans le code (crates `kb`, `ai` et `sim` vides) :
+          web ──► (kb, ai)         jobs ──► ai
+          kb ──► domain            ai ──► (domain, kb)
           sim ──► (domain, mail, kb, ai, testkit)   [dev uniquement]
 domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```
@@ -191,7 +199,7 @@ COMMIT
 ```
 
 **Worker outbox (dans `jobs`) :** `SELECT … FOR UPDATE SKIP LOCKED LIMIT 10 WHERE next_attempt_at <= now()`, exécution,
-puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 30 min, 2 h), puis `dead` et alerte au bout de
+puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min, 15 min, 1 h : `limits::OUTBOX_BACKOFF_SECS`), puis `dead` et alerte au bout de
 `limits::OUTBOX_MAX_ATTEMPTS = 5` essais (1 essai initial + 4 relances). Cette constante est la seule source : SPEC, contrainte SQL et tests s'y réfèrent.
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).

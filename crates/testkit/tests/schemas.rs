@@ -1,0 +1,156 @@
+//! Schémas d'architecture (docs/SCHEMAS.md) : les trois schémas marqués `<!-- schema: … -->` doivent dire la même chose
+//! que le dépôt. Crates : arêtes = dépendances internes des `Cargo.toml`. Services : ceux de la pile de staging.
+//! Tables : celles que créent les migrations. Un écart, dans un sens ou dans l'autre, fait échouer le test.
+
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(rel: &str) -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(root().join(rel))?)
+}
+
+/// Lignes de tous les blocs Mermaid qui suivent le marqueur `<!-- schema: <name> -->` jusqu'au titre `## ` suivant.
+fn diagram(name: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let doc = read("docs/SCHEMAS.md")?;
+    let marker = format!("<!-- schema: {name} -->");
+    let (_, after) = doc.split_once(&marker).ok_or(format!("marqueur absent : {marker}"))?;
+    let section = after.split("\n## ").next().unwrap_or_default();
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for line in section.lines() {
+        match line.trim() {
+            "```mermaid" => inside = true,
+            "```" => inside = false,
+            text if inside => lines.push(text.to_owned()),
+            _ => {}
+        }
+    }
+    if lines.is_empty() {
+        return Err(format!("aucun bloc Mermaid après {marker}").into());
+    }
+    Ok(lines)
+}
+
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn crate_names() -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut names = BTreeSet::new();
+    for entry in fs::read_dir(root().join("crates"))? {
+        let entry = entry?;
+        if entry.path().join("Cargo.toml").is_file() {
+            names.insert(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    Ok(names)
+}
+
+/// Dépendances internes d'une crate : clés de sa section `[dependencies]` qui nomment une crate du dépôt.
+fn internal_dependencies(name: &str, all: &BTreeSet<String>) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let manifest = read(&format!("crates/{name}/Cargo.toml"))?;
+    let mut found = BTreeSet::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            inside = line.trim() == "[dependencies]";
+            continue;
+        }
+        let key: String = line.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        if inside && all.contains(&key) {
+            found.insert(key);
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn ac_docs_schemas_crates_match_cargo() -> TestResult {
+    let all = crate_names()?;
+    let mut real = BTreeSet::new();
+    for name in &all {
+        for dependency in internal_dependencies(name, &all)? {
+            real.insert((name.clone(), dependency));
+        }
+    }
+    let (mut drawn, mut nodes) = (BTreeSet::new(), BTreeSet::new());
+    for line in diagram("crates")? {
+        if let Some((from, to)) = line.split_once(" --> ") {
+            nodes.extend([from.to_owned(), to.to_owned()]);
+            drawn.insert((from.to_owned(), to.to_owned()));
+        } else if is_name(&line) {
+            nodes.insert(line);
+        }
+    }
+    assert_eq!(
+        drawn, real,
+        "docs/SCHEMAS.md §3 : arêtes dessinées (à gauche) et dépendances des Cargo.toml (à droite)"
+    );
+    assert_eq!(nodes, all, "docs/SCHEMAS.md §3 : crates dessinées (à gauche) et dossiers de crates/ (à droite)");
+    Ok(())
+}
+
+#[test]
+fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
+    let compose = read("deploy/staging/compose.yaml")?;
+    let mut real = BTreeSet::new();
+    let mut inside = false;
+    for line in compose.lines() {
+        if !line.starts_with(' ') && !line.starts_with('#') && !line.is_empty() {
+            inside = line == "services:";
+        } else if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && inside
+            && is_name(name)
+        {
+            real.insert(name.to_owned());
+        }
+    }
+    assert!(!real.is_empty(), "aucun service lu dans deploy/staging/compose.yaml");
+    let lines = diagram("services")?;
+    let start = lines.iter().position(|l| l.starts_with("subgraph stack")).ok_or("sous-graphe `stack` absent")?;
+    let mut drawn = BTreeSet::new();
+    for line in lines.iter().skip(start + 1).take_while(|l| l.as_str() != "end") {
+        let id: String = line.chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
+        // Les volumes (`id[/"…"/]`) ne sont pas des services.
+        if !id.is_empty() && !line.get(id.len()..).is_some_and(|rest| rest.starts_with("[/")) {
+            drawn.insert(id);
+        }
+    }
+    assert_eq!(drawn, real, "docs/SCHEMAS.md §2 : services dessinés (à gauche) et services de compose.yaml (à droite)");
+    Ok(())
+}
+
+#[test]
+fn ac_docs_schemas_tables_match_migrations() -> TestResult {
+    let mut real = BTreeSet::new();
+    let mut files: Vec<PathBuf> =
+        fs::read_dir(root().join("crates/store/migrations"))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    files.sort();
+    for file in files {
+        let sql = fs::read_to_string(&file)?;
+        for line in sql.lines() {
+            if let Some(rest) = line.trim_start().strip_prefix("CREATE TABLE ") {
+                let name: String = rest.chars().take_while(|c| is_name(&c.to_string()) || *c == '.').collect();
+                real.insert(name.rsplit('.').next().unwrap_or_default().to_owned());
+            } else if let Some(rest) = line.trim_start().strip_prefix("DROP TABLE ") {
+                real.remove(rest.trim_end_matches(';').rsplit('.').next().unwrap_or_default());
+            }
+        }
+    }
+    let mut drawn = BTreeSet::new();
+    for line in diagram("tables")? {
+        if let Some(name) = line.strip_suffix(" {") {
+            drawn.insert(name.to_owned());
+        }
+    }
+    assert_eq!(drawn, real, "docs/SCHEMAS.md §8 : tables dessinées (à gauche) et tables des migrations (à droite)");
+    Ok(())
+}
