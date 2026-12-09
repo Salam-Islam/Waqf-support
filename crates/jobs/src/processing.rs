@@ -120,7 +120,9 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
             }
             Err(error) => {
                 tracing::error!(%error, inbound = email.id(), "email stocké non traité : brut gardé");
-                ingest::record(pool, email, NotIngested::Failed).await?;
+                let raw = get(blobs, email.raw).await.ok().flatten();
+                let sender = raw.as_deref().and_then(mail::parse::sender_hint);
+                ingest::record(pool, email, NotIngested::Failed, sender.as_deref()).await?;
                 done.failed += 1;
             }
         }
@@ -141,7 +143,8 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     let email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
         ParseOutcome::Parsed(email) => email,
         ParseOutcome::Refused(reason) => {
-            ingest::record(pool, pending, NotIngested::Refused(reason)).await?;
+            let sender = mail::parse::sender_hint(&raw);
+            ingest::record(pool, pending, NotIngested::Refused(reason), sender.as_deref()).await?;
             return Ok((None, RecipientToken::Absent));
         }
     };

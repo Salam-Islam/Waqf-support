@@ -504,3 +504,39 @@ async fn ac_p1_t5_corpus_threads(pool: PgPool) -> TestResult {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (G7) : un brut qui n'entre dans aucune conversation (refusé, doublon, échec) garde l'empreinte
+/// de l'adresse de son expéditeur (minuscules), pour qu'un effacement le retrouve. Jamais l'adresse elle-même.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t2_unlinked_raw_keeps_sender_hash(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool.clone(), "sender-hash").await?;
+    let mut deep = "From: Nadia <Nadia@Example.NET>\r\nMessage-ID: <deep@example.net>\r\n".to_owned();
+    for depth in 0..30 {
+        deep.push_str(&format!("Content-Type: multipart/mixed; boundary=\"b{depth}\"\r\n\r\n--b{depth}\r\n"));
+    }
+    deep.push_str("Content-Type: text/plain\r\n\r\nfond\r\n");
+    assert_eq!(f.receive(MailFolder::Inbox, deep).await?.refused, 1);
+    let first = email("Nadia@Example.NET", "1@example.net", "", "premier");
+    let again = email("Nadia@Example.NET", "1@example.net", "X-Relayed: oui\r\n", "premier");
+    assert_eq!(f.receive(MailFolder::Inbox, first).await?.ingested, 1);
+    assert_eq!(f.receive(MailFolder::Inbox, again).await?.duplicates, 1);
+    // Échec répété avec un brut lisible : la base refuse tout nouveau message de cette adresse.
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_message() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refusé pour le test'; END $$;
+         CREATE TRIGGER refuse_message BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION refuse_message()",
+    )
+    .execute(&pool)
+    .await?;
+    let lost = email("Nadia@Example.NET", "2@example.net", "", "second");
+    assert_eq!(f.receive(MailFolder::Inbox, lost).await?.failed, 1);
+    let hashes: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT outcome, sender_sha256 IS NOT DISTINCT FROM sha256(convert_to('nadia@example.net', 'UTF8'))
+         FROM inbound_outcomes WHERE outcome <> 'ingested' ORDER BY outcome",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let wanted = [("duplicate", true), ("failed", true), ("refused", true)];
+    assert_eq!(hashes, wanted.map(|(o, h)| (o.to_owned(), h)));
+    Ok(())
+}

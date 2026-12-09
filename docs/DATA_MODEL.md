@@ -151,7 +151,7 @@ CREATE TABLE inbound_emails (
   folder        text NOT NULL CHECK (folder IN ('inbox','junk')),
   uid_validity  bigint NOT NULL CHECK (uid_validity BETWEEN 1 AND 4294967295),
   uid           bigint NOT NULL CHECK (uid BETWEEN 1 AND 4294967295),
-  status        text NOT NULL CHECK (status IN ('stored','rejected')),     -- issue du traitement : inbound_outcomes (P1-T5b) ; `purged` en P2
+  status        text NOT NULL CHECK (status IN ('stored','rejected')),     -- issue du traitement : inbound_outcomes (P1-T5b) ; purge : inbound_purges (0027)
   reject_reason text CHECK (reject_reason IN ('too_large','headers_too_large')),
   raw_sha256    bytea CHECK (octet_length(raw_sha256) = 32),               -- nom du blob ; absent pour un rejeté (jamais stocké)
   size_bytes    bigint NOT NULL CHECK (size_bytes >= 0),
@@ -162,8 +162,9 @@ CREATE TABLE inbound_emails (
   UNIQUE (mailbox_id, folder, uid_validity, uid) -- [DB] un même email IMAP, une seule ligne
 );
 -- app_rw : SELECT, INSERT sans id ni date ; ni UPDATE ni DELETE. app_ro : SELECT sans l'empreinte ni l'UID.
--- Effacement RGPD et rétention de 90 jours (SECURITY §6) : le blob est supprimé, la ligne gardée (statut `purged`, P2) ; elle empêche
--- qu'une relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé.
+-- Effacement (G7, 0027) : le blob est supprimé, la ligne gardée et marquée dans `inbound_purges` ; elle empêche qu'une
+-- relecture complète de la boîte (reprise après sinistre) ressuscite un email effacé. Durée de conservation du brut :
+-- sans limite pour l'instant (décision du propriétaire du 8 déc. 2026), réglage à offrir.
 
 -- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
 CREATE TABLE inbound_outcomes (
@@ -172,10 +173,22 @@ CREATE TABLE inbound_outcomes (
   refuse_reason  text CHECK (refuse_reason IN ('mime_too_deep','too_many_parts','unparsable')),
   message_id     uuid REFERENCES messages(id),
   decided_at     timestamptz NOT NULL DEFAULT now(),
+  -- SHA-256 de lower(adresse du From) en UTF-8, calculé par la base (0027) ; NULL si illisible ou ligne plus ancienne.
+  -- Retrouve à l'effacement les bruts refusés, doublons ou en échec, qui ne mènent à aucun message.
+  sender_sha256  bytea CHECK (sender_sha256 IS NULL OR octet_length(sender_sha256) = 32),
   CHECK ((outcome = 'refused') = (refuse_reason IS NOT NULL)),
   CHECK ((outcome = 'ingested') = (message_id IS NOT NULL))
 );
--- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at.
+-- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
+
+-- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
+CREATE TABLE inbound_purges (
+  inbound_id  uuid PRIMARY KEY REFERENCES inbound_emails(id),
+  reason      text NOT NULL CHECK (reason IN ('erasure','retention')),
+  purged_at   timestamptz NOT NULL DEFAULT now()
+);
+-- app_rw et app_ro : SELECT seulement. Écrite par la seule procédure `erase_mail_traces(contact)`, lancée sous `migrator`
+-- (OPERATIONS §3) : jamais par l'application.
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -568,11 +581,11 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 | `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
 | `attachments` | lignes supprimées ; blob supprimé si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
-| `outbox`, `outbound_emails` | `payload` vidé et `recipient` remplacé par un texte fixe, lignes en file terminées d'abord (`outbox` : jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) ; `recipient` remplacé par un texte fixe (`outbound_emails`, par la procédure d'effacement de P2 : `app_rw` ne peut pas modifier ce registre) pour les lignes des conversations du contact |
+| `outbox`, `outbound_emails` | **Fait (0027, `erase_mail_traces`)** : refus tant qu'une réponse au contact est en file ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
-| `inbound_emails` | ligne gardée, statut `purged` (P2) : aucune donnée personnelle, et elle empêche de ressusciter l'email à une relecture de la boîte |
-| Blobs `.eml` bruts | supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
+| `inbound_emails` | **Fait (0027, `erase_mail_traces`)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| Blobs `.eml` bruts | **Aujourd'hui** : fichiers supprimés à la main, d'après la liste d'empreintes renvoyée par `erase_mail_traces` (OPERATIONS §3) ; job en P2-T8b. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité |
 | `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

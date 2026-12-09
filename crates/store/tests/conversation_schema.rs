@@ -158,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 18] = [
+    let more_objects: [(&str, &str, &str); 20] = [
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -171,6 +171,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Email reçu et issue de son traitement (P1-T5b, 0015) : écrits une fois.
         ("app_rw", "email_meta", "INSERT SELECT"),
         ("app_rw", "inbound_outcomes", "INSERT SELECT"),
+        // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
+        ("app_rw", "inbound_purges", "SELECT"),
+        ("app_ro", "inbound_purges", "SELECT"),
         ("app_rw", "conversation_events", "INSERT SELECT"),
         ("app_rw", "conversations", "SELECT"),
         ("app_rw", "messages", "INSERT SELECT"),
