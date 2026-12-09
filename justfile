@@ -128,8 +128,10 @@ mail-test: mail-up
 
 # Test de mutation sur le seul code Rust modifié depuis BASE (P2-T2a, job CI `mutants`) : cargo-mutants change le code
 # exprès (`>` en `>=`, corps remplacé par `Ok(Default::default())`…) et rejoue les tests des crates touchées. Un mutant
-# « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée dans
-# `.cargo/mutants.toml`. Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
+# « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée ici, en `--exclude`
+# (pas de `.cargo/mutants.toml` : `.cargo/` ne garde que le délai de publication, test `ac_p0_t1_publish_age_three_days`).
+# Exclu : `crates/domain/src/proofs.rs`, compilé seulement sous `cfg(kani)` (aucun `cargo test` ne le voit, ses mutants
+# survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
 mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     #!/usr/bin/env bash
     set -euo pipefail
@@ -137,7 +139,7 @@ mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
     if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
     status=0
-    cargo mutants --in-diff target/mutants.diff --test-tool nextest --no-shuffle --output target {{ARGS}} || status=$?
+    cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs --no-shuffle --output target {{ARGS}} || status=$?
     case "$status" in
         0) echo "mutants : tous les mutants du diff sont détectés par les tests" ;;
         3) echo "mutants : certains mutants bouclent (délai dépassé) ; détectés, mais à regarder" ;;

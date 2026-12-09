@@ -40,7 +40,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Mesure | Seuil | État |
 |---|---|---|
 | Tests | 100 % verts, aucun `#[ignore]` (vérifié par grep) | en place |
-| Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans `.cargo/mutants.toml`, relue comme du code | en place |
+| Mutation sur le diff d'une PR | aucun mutant manqué ; une exclusion se justifie dans la recette `mutants-diff` du `justfile` (`--exclude`), relue comme du code | en place |
 | Mutation complète (mutants survivants non justifiés) | `domain` ≥ 90 % tués ; `mail::thread`, `ai::verify` ≥ 85 % | prévu (P2-T2b) |
 | Couverture de lignes (indicative, `cargo-llvm-cov`) | `domain` ≥ 95 %, global ≥ 80 % | non planifié (la mutation la remplace) |
 | Corpus email | 100 % des fils et classifications attendus | en place (sur 35 fichiers) |
@@ -93,7 +93,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 - `gitleaks` ; `kani` (si `domain` ou l'outillage change) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
 - `mutants` (**sur PR seulement**) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
   Un mutant manqué fait échouer le job. Le correctif est un test qui le détecte. Si le mutant ne change rien d'observable
-  (par exemple un message de journal), on l'exclut dans `.cargo/mutants.toml`, avec une ligne de commentaire qui dit pourquoi ;
+  (par exemple un message de journal), on l'exclut dans la recette `mutants-diff` du `justfile` (`--exclude`), avec une ligne de commentaire qui dit pourquoi ;
 - `publish` (**main seulement**, après tous les autres) : Trivy, push vers GHCR, signature cosign, SBOM.
 
 `veille.yml`, chaque jour : alertes RustSec, image publiée et images tierces rescannées, paquets npm.

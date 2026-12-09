@@ -1,5 +1,0 @@
-# Exclusions du test de mutation (TESTING §6), chacune justifiée et relue comme du code.
-
-# `proofs.rs` n'est compilé que sous `cfg(kani)` : aucun test `cargo test` ne peut le voir, un mutant y survit donc
-# toujours. Ces preuves sont vérifiées par le job `kani`, qui échoue si l'une d'elles ne tient plus.
-exclude_globs = ["crates/domain/src/proofs.rs"]
