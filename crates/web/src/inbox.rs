@@ -258,7 +258,7 @@ pub(crate) async fn load_screen(
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
         admin_links: match domain::authz::can_admin(principal) {
-            Ok(_) => vec![("/admin/tags", "admin-tags-title")],
+            Ok(_) => vec![("/admin/tags", "admin-tags-title"), ("/admin/emails", "admin-emails-title")],
             Err(_) => Vec::new(),
         },
     })

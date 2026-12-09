@@ -2,6 +2,7 @@
 //! journal de chaque requête sans contenu ni donnée personnelle, CSRF, langue de l'interface (Fluent), htmx servi localement.
 
 mod add_passkey;
+mod admin_emails;
 mod admin_tags;
 mod assets;
 pub mod client_ip;
@@ -167,6 +168,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
+        .route("/admin/emails", get(admin_emails::page))
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),

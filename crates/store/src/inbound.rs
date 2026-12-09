@@ -2,6 +2,7 @@
 //! s'inscrit dans **une** transaction de l'appelant : lignes (stockées ou rejetées), puis curseur du dossier. `\Seen`
 //! ne se pose qu'après son COMMIT (job de réception). Rôle `app_rw`.
 
+use domain::authz::CanAdmin;
 use domain::ids::MailboxId;
 use domain::limits;
 use domain::mailbox::{ImapUid, MailCursor, MailFolder, RejectReason, UidValidity};
@@ -14,8 +15,8 @@ pub enum InboundError {
     MailboxMissing,
     #[error("lot plus grand que la limite")]
     BatchTooLarge,
-    /// Un curseur lu viole un invariant du domaine : alerte, jamais de panique.
-    #[error("curseur de relève incohérent en base")]
+    /// Une valeur lue (curseur, statut, motif) viole un invariant du domaine : alerte, jamais de panique.
+    #[error("valeur de relève incohérente en base")]
     Corrupt,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
@@ -169,4 +170,72 @@ pub async fn try_lock_ingest(pool: &PgPool, id: MailboxId) -> Result<Option<Inge
         .fetch_one(&mut conn)
         .await?;
     Ok(locked.then_some(IngestLock { conn }))
+}
+
+/// Pourquoi un email reçu n'a pas été traité : rejeté avant stockage, refusé par l'analyse, ou en échec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnprocessedIssue {
+    TooLarge,
+    HeadersTooLarge,
+    MimeTooDeep,
+    TooManyParts,
+    Unparsable,
+    /// Traitement en échec : rejouable (voir `docs/OPERATIONS.md`).
+    Failed,
+}
+
+/// Un email non traité, sans aucune donnée personnelle : ni expéditeur, ni sujet, ni empreinte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unprocessed {
+    /// 8 derniers caractères de l'identifiant du registre (la tête d'un UUID v7 est l'horodatage, la fin est aléatoire),
+    /// pour que l'exploitation retrouve la ligne.
+    pub id_tail: String,
+    /// `AAAA-MM-JJ HH:MI`, UTC.
+    pub received_at: String,
+    /// Adresse de la boîte de support (la nôtre).
+    pub mailbox: String,
+    pub folder: MailFolder,
+    pub issue: UnprocessedIssue,
+    pub size_bytes: u64,
+}
+
+const UNPROCESSED: &str =
+    "SELECT right(e.id::text, 8), to_char(e.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'),
+            m.address, e.folder, e.status, e.reject_reason, o.outcome, o.refuse_reason, e.size_bytes
+     FROM inbound_emails e
+     JOIN mailboxes m ON m.id = e.mailbox_id
+     LEFT JOIN inbound_outcomes o ON o.inbound_id = e.id
+     WHERE (e.status = 'rejected' OR o.outcome IN ('refused', 'failed'))
+       AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = e.id)
+     ORDER BY e.received_at DESC, e.id DESC
+     LIMIT $1";
+
+type UnprocessedRow = (String, String, String, String, String, Option<String>, Option<String>, Option<String>, i64);
+
+fn unprocessed_row(row: UnprocessedRow) -> Result<Unprocessed, InboundError> {
+    let (id_tail, received_at, mailbox, folder, status, reject, outcome, refuse, size) = row;
+    let folder = match folder.as_str() {
+        "inbox" => MailFolder::Inbox,
+        "junk" => MailFolder::Junk,
+        _ => return Err(InboundError::Corrupt),
+    };
+    let issue = match (status.as_str(), reject.as_deref(), outcome.as_deref(), refuse.as_deref()) {
+        ("rejected", Some("too_large"), _, _) => UnprocessedIssue::TooLarge,
+        ("rejected", Some("headers_too_large"), _, _) => UnprocessedIssue::HeadersTooLarge,
+        (_, _, Some("refused"), Some("mime_too_deep")) => UnprocessedIssue::MimeTooDeep,
+        (_, _, Some("refused"), Some("too_many_parts")) => UnprocessedIssue::TooManyParts,
+        (_, _, Some("refused"), Some("unparsable")) => UnprocessedIssue::Unparsable,
+        (_, _, Some("failed"), _) => UnprocessedIssue::Failed,
+        _ => return Err(InboundError::Corrupt),
+    };
+    let size_bytes = u64::try_from(size).map_err(|_| InboundError::Corrupt)?;
+    Ok(Unprocessed { id_tail, received_at, mailbox, folder, issue, size_bytes })
+}
+
+/// Emails reçus que l'outil n'a pas pu traiter (rejetés, refusés, en échec), les plus récents d'abord, au plus `limit`
+/// (borné à `UNPROCESSED_EMAILS_PAGE_MAX`). Lecture seule, réservée à `CanAdmin`.
+pub async fn unprocessed(pool: &PgPool, _admin: &CanAdmin, limit: u16) -> Result<Vec<Unprocessed>, InboundError> {
+    let limit = i64::from(limit.min(limits::UNPROCESSED_EMAILS_PAGE_MAX));
+    let rows: Vec<UnprocessedRow> = sqlx::query_as(UNPROCESSED).bind(limit).fetch_all(pool).await?;
+    rows.into_iter().map(unprocessed_row).collect()
 }

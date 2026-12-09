@@ -199,6 +199,7 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   conversation du contact (il le cite ou s'adresse à lui).
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
+- **Rejouer un email en échec** : la page `/admin/emails` (admin) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur identifiant. L'identifiant complet se retrouve avec `SELECT id FROM inbound_emails WHERE id::text LIKE '%<8 caractères>';`. Sous le rôle `migrator` : `DELETE FROM inbound_outcomes WHERE inbound_id = '<identifiant>' AND outcome = 'failed';` ; l'application retraite l'email au passage suivant. Un email refusé (limites MIME) ou rejeté (taille) serait refusé de nouveau : inutile de le rejouer.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
   reste classé en spam. Un agent le restaure depuis la vue spam (P1-T8).
 - **Contrôle hebdomadaire automatique (staging)** : `deploy/staging/restore-check.sh`, lancé chaque dimanche à 04 h 17 UTC par
