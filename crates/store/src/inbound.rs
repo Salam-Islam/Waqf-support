@@ -182,6 +182,8 @@ pub enum UnprocessedIssue {
     Unparsable,
     /// Traitement en échec : rejouable (voir `docs/OPERATIONS.md`).
     Failed,
+    /// Combinaison que la base ne devrait pas contenir : affichée plutôt que de faire tomber la page.
+    Unknown,
 }
 
 /// Un email non traité, sans aucune donnée personnelle : ni expéditeur, ni sujet, ni empreinte.
@@ -226,7 +228,8 @@ fn unprocessed_row(row: UnprocessedRow) -> Result<Unprocessed, InboundError> {
         (_, _, Some("refused"), Some("too_many_parts")) => UnprocessedIssue::TooManyParts,
         (_, _, Some("refused"), Some("unparsable")) => UnprocessedIssue::Unparsable,
         (_, _, Some("failed"), _) => UnprocessedIssue::Failed,
-        _ => return Err(InboundError::Corrupt),
+        // Page de diagnostic : une combinaison imprévue s'affiche « inconnue », elle ne fait jamais tomber la page.
+        _ => UnprocessedIssue::Unknown,
     };
     let size_bytes = u64::try_from(size).map_err(|_| InboundError::Corrupt)?;
     Ok(Unprocessed { id_tail, received_at, mailbox, folder, issue, size_bytes })

@@ -211,3 +211,4 @@ admin-emails-issue-mime-too-deep = بنية متداخلة أكثر من الل�
 admin-emails-issue-too-many-parts = أجزاء كثيرة جدًا (مرفوضة)
 admin-emails-issue-unparsable = غير قابلة للقراءة (مرفوضة)
 admin-emails-issue-failed = فشلت المعالجة
+admin-emails-issue-unknown = غير معروف (يُرجى الإبلاغ)

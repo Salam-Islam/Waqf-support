@@ -47,6 +47,7 @@ fn row(email: Unprocessed) -> Row {
         UnprocessedIssue::TooManyParts => "admin-emails-issue-too-many-parts",
         UnprocessedIssue::Unparsable => "admin-emails-issue-unparsable",
         UnprocessedIssue::Failed => "admin-emails-issue-failed",
+        UnprocessedIssue::Unknown => "admin-emails-issue-unknown",
     };
     Row {
         received_at: email.received_at,

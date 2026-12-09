@@ -199,7 +199,14 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   conversation du contact (il le cite ou s'adresse à lui).
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
-- **Rejouer un email en échec** : la page `/admin/emails` (admin) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur identifiant. L'identifiant complet se retrouve avec `SELECT id FROM inbound_emails WHERE id::text LIKE '%<8 caractères>';`. Sous le rôle `migrator` : `DELETE FROM inbound_outcomes WHERE inbound_id = '<identifiant>' AND outcome = 'failed';` ; l'application retraite l'email au passage suivant. Un email refusé (limites MIME) ou rejeté (taille) serait refusé de nouveau : inutile de le rejouer.
+- **Rejouer un email en échec** : la page `/admin/emails` (admin) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur
+  identifiant. Avant de rejouer : lire la cause dans le journal (`inbound = <identifiant>`) ; un brut absent du disque échouera de nouveau. Vérifier que
+  la boîte est activée et que l'application tourne (seules les boîtes activées sont traitées ; un email remis en attente bloque aussi
+  `erase_mail_traces` tant qu'il n'est pas traité). Puis, sous le rôle `migrator`, en une transaction :
+  `BEGIN; SELECT e.id FROM inbound_emails e JOIN inbound_outcomes o ON o.inbound_id = e.id WHERE o.outcome = 'failed' AND e.id::text LIKE '%<8 caractères>';`
+  (une seule ligne attendue, sinon `ROLLBACK`), `DELETE FROM inbound_outcomes WHERE inbound_id = '<identifiant>' AND outcome = 'failed';` (doit
+  répondre `DELETE 1`), `COMMIT;`. L'application retraite l'email au passage suivant. Noter le geste (date, 8 caractères) : il n'entre pas dans le
+  journal d'audit. Un email refusé (limites MIME) ou rejeté (taille) serait refusé de nouveau : inutile de le rejouer.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
   reste classé en spam. Un agent le restaure depuis la vue spam (P1-T8).
 - **Contrôle hebdomadaire automatique (staging)** : `deploy/staging/restore-check.sh`, lancé chaque dimanche à 04 h 17 UTC par

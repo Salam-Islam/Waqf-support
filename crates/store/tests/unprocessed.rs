@@ -49,7 +49,7 @@ async fn email(pool: &PgPool, mb: &str, uid: i64, at: &str, folder: &str, reject
 }
 
 async fn outcome(pool: &PgPool, id: &str, outcome: &str, reason: Option<&str>) -> R<()> {
-    // `ingested` exige un message : on évite ce cas en le posant sans lien seulement pour les autres issues.
+    // Issue sans message : jamais `ingested` ici (elle exige un message, posé à part dans le test).
     sqlx::query("INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason) VALUES ($1::uuid, $2, $3)")
         .bind(id)
         .bind(outcome)
