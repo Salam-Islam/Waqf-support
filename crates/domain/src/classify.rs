@@ -93,7 +93,16 @@ pub fn classify(email: &ParsedEmail, folder: MailFolder, own: &[String], recent_
     let auto = header("auto-submitted").iter().any(|v| v.split([';', '(', ' ']).next() != Some("no"))
         || [header("x-autoreply"), header("x-autorespond")].concat().iter().any(|v| v != "no")
         || header("precedence").iter().any(|v| v == "auto_reply");
-    if !header("x-waqf-loop").is_empty() || ours || recent_from_sender >= limits::LOOP_MAX_PER_SENDER_PER_HOUR {
+    // Signal de spam du fournisseur (dossier indésirables, en-têtes posés par son filtre) : avant tout en-tête que
+    // l'expéditeur choisit lui-même (`List-Id`, `Precedence`, `Auto-Submitted`, `X-Waqf-Loop`), sinon un spam en sort
+    // en en posant un (audit du 9 déc. 2026, M2). Une vraie boucle (notre boîte authentifiée, débit) passe avant.
+    let spam =
+        folder == MailFolder::Junk || header("x-spam-flag").iter().any(yes) || header("x-spam-status").iter().any(yes);
+    if ours || recent_from_sender >= limits::LOOP_MAX_PER_SENDER_PER_HOUR {
+        Category::Loop
+    } else if spam {
+        Category::Spam
+    } else if !header("x-waqf-loop").is_empty() {
         Category::Loop
     } else if email.report == Some(ReportKind::DeliveryStatus)
         || (matches!(local, "mailer-daemon" | "postmaster") && starts(&BOUNCE_SUBJECTS))
@@ -107,11 +116,6 @@ pub fn classify(email: &ParsedEmail, folder: MailFolder, own: &[String], recent_
         || !header("list-id").is_empty()
     {
         Category::Bulk
-    } else if folder == MailFolder::Junk
-        || header("x-spam-flag").iter().any(yes)
-        || header("x-spam-status").iter().any(yes)
-    {
-        Category::Spam
     } else if starts(&AUTO_REPLY_SUBJECTS) {
         Category::AutoReply(AutoReplySignal::Subject)
     } else {

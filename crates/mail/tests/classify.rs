@@ -195,6 +195,28 @@ fn ac_p1_t4_spam_only_from_provider_signals() -> TestResult {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (M2) : un en-tête qu'un expéditeur pose lui-même (`List-Id`, `Precedence`, `X-Waqf-Loop`,
+/// `Auto-Submitted`) ne fait pas sortir un email des indésirables ni d'un signal de spam du fournisseur. Seule une vraie
+/// boucle (notre boîte authentifiée, ou le débit d'un expéditeur) passe avant le spam.
+#[test]
+fn ac_p1_t4_spam_signal_beats_sender_headers() -> TestResult {
+    for headers in [
+        "List-Id: <promo.example.net>\r\n",
+        "Precedence: bulk\r\n",
+        "X-Waqf-Loop: 1a2b3c\r\n",
+        "Auto-Submitted: auto-replied\r\n",
+    ] {
+        let mail = parsed(&email("Promo <promo@example.net>", "Gagnez un iPhone", headers))?;
+        assert_eq!(classify(&mail, MailFolder::Junk, &own(), 0), Category::Spam, "indésirables : {headers}");
+        let flagged = email("Promo <promo@example.net>", "Gagnez un iPhone", &format!("X-Spam-Flag: YES\r\n{headers}"));
+        assert_eq!(category(&flagged)?, Category::Spam, "signal du fournisseur : {headers}");
+    }
+    let plain = parsed(&email("Nadia <nadia@example.net>", "Question", ""))?;
+    let max = limits::LOOP_MAX_PER_SENDER_PER_HOUR;
+    assert_eq!(classify(&plain, MailFolder::Junk, &own(), max), Category::Loop, "le débit reste une boucle");
+    Ok(())
+}
+
 /// Le corpus `fixtures/mail/` : catégorie attendue juste à 100 %.
 #[test]
 fn ac_p1_t4_corpus_categories() -> TestResult {

@@ -165,3 +165,31 @@ async fn ac_p0_t8b_counter_regression_audited(pool: PgPool) -> R<()> {
     assert_eq!(count(&pool, "SELECT count(*) FROM sessions").await?, 0, "aucune session");
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (relecture du lot 3) : la connexion attend la ligne de l'agent quand l'ajout ou le retrait
+/// d'une passkey la tient (`FOR UPDATE`). Le verrou vient de la clé étrangère de la nouvelle session (`FOR KEY SHARE`,
+/// incompatible avec `FOR UPDATE`) : une récupération en cours (qui retire les passkeys et ferme toutes les sessions)
+/// passe avant ou après, jamais au milieu. Ce test garde cette propriété si le code change.
+#[sqlx::test]
+async fn ac_p0_t8b_login_waits_for_account_lock(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org", &[1]).await?;
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid FOR UPDATE")
+        .bind(id.as_uuid().to_string())
+        .execute(&mut *holder)
+        .await?;
+    let new = SessionHash::of_token(&[2; 32]);
+    let mut conn = app_rw(&pool).await?;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '200ms'").execute(&mut *tx).await?;
+    let blocked = sessions::login(&mut tx, login(id, &[1; 16], &new, None), Timestamp::from_unix_micros(NOW)?).await;
+    let code = match blocked {
+        Err(sessions::SessionError::Database { code }) => code,
+        other => return Err(format!("attente du verrou attendue : {other:?}").into()),
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "la connexion attend le compte tenu ailleurs");
+    tx.rollback().await?;
+    holder.rollback().await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM sessions").await?, 0);
+    Ok(())
+}

@@ -47,7 +47,7 @@ pub(crate) struct LoginContext {
     pub(crate) limiter: RateLimiter<IpHash>,
     /// Seconde limite, par réseau (/48 en IPv6, /24 en IPv4).
     prefixes: RateLimiter<IpHash>,
-    pub(crate) recovery_accounts: RateLimiter<[u8; 32]>,
+    pub(crate) recovery_pairs: RateLimiter<[u8; 32]>,
     fake: WebauthnFakeCredentialGenerator<FakePasskeyDistribution>,
     rp_id: String,
 }
@@ -59,9 +59,9 @@ impl LoginContext {
         mac.update(b"waqf:webauthn-fake-credentials");
         let fake = WebauthnFakeCredentialGenerator::new(&mac.finalize().into_bytes()).ok()?;
         let pending = Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX);
-        let recovery_accounts = RateLimiter::recovery_account();
+        let recovery_pairs = RateLimiter::recovery_ip_account();
         let (limiter, prefixes) = (RateLimiter::login(), RateLimiter::login_prefix());
-        Some(Self { pending, limiter, prefixes, recovery_accounts, fake, rp_id })
+        Some(Self { pending, limiter, prefixes, recovery_pairs, fake, rp_id })
     }
 }
 
