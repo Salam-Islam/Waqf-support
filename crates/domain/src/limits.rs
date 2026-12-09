@@ -273,6 +273,10 @@ pub const REPLY_QUOTE_MAX_CHARS: usize = 2_000;
 pub const REPLY_REFERENCES_MAX: usize = 20;
 /// Renvois humains d'un même message au résultat inconnu (P1-T9c2) : au plus ce nombre.
 pub const REPLY_RESEND_MAX: u32 = 3;
+
+/// Essais d'écriture de « envoyé » après l'accord du serveur de courrier, quand la base est gênée (verrou, délai,
+/// redémarrage) : l'écriture est idempotente et le bail de la ligne laisse le temps. Au-delà, résultat inconnu.
+pub const SEND_RECORD_ATTEMPTS: u32 = 3;
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant.
 pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;

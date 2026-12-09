@@ -240,6 +240,30 @@ async fn ac_p1_t5_failed_after_attempts(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (M1, M9) : un email dont le traitement attend un verrou tenu ailleurs n'est ni mis en échec ni
+/// bloquant. L'attente est bornée par le délai de la base, l'email reste en attente sans essai compté, le suivant est
+/// traité, et il passe dès que le verrou tombe. Pool des tâches de fond, rôle de l'application.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_locked_email_deferred_not_failed(pool: PgPool) -> TestResult {
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
+    let jobs = store::setup::jobs_pool_options().connect_lazy_with(options);
+    let mut f = Fixture::new(pool.clone(), "deferred").await?;
+    f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "premier").into_bytes())?;
+    f.source.deliver(MailFolder::Inbox, email("b@example.net", "2@example.net", "", "second").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    // Une autre session tient le verrou du contact du premier email (celui que prend `store::ingest`).
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('a@example.net', 0))").execute(&mut *holder).await?;
+    f.pool = jobs;
+    assert_eq!(f.process().await?, Processed { ingested: 1, deferred: 1, ..Processed::default() });
+    let outcomes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM inbound_outcomes WHERE outcome = 'failed'").fetch_one(&pool).await?;
+    assert_eq!(outcomes, 0, "aucun échec définitif pour un verrou");
+    holder.rollback().await?;
+    assert_eq!(f.process().await?, Processed { ingested: 1, ..Processed::default() }, "traité dès le verrou tombé");
+    Ok(())
+}
+
 /// Pause simulée : note les délais demandés et demande l'arrêt à la première pause.
 struct StopAtFirst(Vec<std::time::Duration>);
 
