@@ -182,8 +182,8 @@ pub struct SendContext {
     pub quoted: Option<String>,
 }
 
-/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet.
-type LastInbound = (Option<String>, Vec<String>, Option<String>, String);
+/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable.
+type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool);
 
 type ContextRow = (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool);
 
@@ -217,14 +217,23 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         return Ok(None);
     };
     let last: Option<LastInbound> = sqlx::query_as(
-        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text
-         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
-         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+        // Le fil suit le dernier email du client (EMAIL §4), jamais celui d'un tiers rattaché par jeton : ce tiers est
+        // un autre contact. `sender_mismatch` ne suffit pas à l'écarter, il marque aussi le premier email d'une
+        // conversation liée, écrit par son propre contact. Citable : cet
+        // email est aussi le dernier reçu, écrit par un humain et pas « rattaché sans authentification » (usurpation
+        // possible). On ne retombe jamais sur un message plus ancien que celui auquel l'agent répond.
+        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
+                e.category = 'human' AND NOT e.attached_unverified AND NOT EXISTS (
+                    SELECT 1 FROM messages n WHERE n.conversation_id = m.conversation_id AND n.kind = 'inbound'
+                      AND (n.created_at, n.id) > (m.created_at, m.id))
+         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
     )
     .bind(&conversation_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let (rfc_id, references, new_text, body_text) = last.unwrap_or_default();
+    let (rfc_id, references, new_text, body_text, citable) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
     let recipient = recipient::primary(conn, &conversation_id).await?.map(|r| r.email);
     Ok(Some(SendContext {
@@ -245,7 +254,7 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         recipient,
         in_reply_to: rfc_id.as_deref().map(angle),
         references: references.iter().map(|r| angle(r)).collect(),
-        quoted: rfc_id.is_some().then(|| new_text.unwrap_or(body_text)),
+        quoted: (citable && rfc_id.is_some()).then(|| new_text.unwrap_or(body_text)),
     }))
 }
 

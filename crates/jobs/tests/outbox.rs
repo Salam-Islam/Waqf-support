@@ -148,6 +148,7 @@ async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
     };
     assert_eq!(header("message-id").as_deref(), Some(format!("<{MESSAGE}@reply.example.org>").as_str()));
     assert_eq!(header("in-reply-to").as_deref(), Some("<client-1@example.net>"));
+    assert!(raw.contains("reste noir"), "le dernier message du client est cité : {raw}");
     assert_eq!(header("references").as_deref(), Some("<client-0@example.net> <client-1@example.net>"));
     assert!(header("subject").is_some_and(|s| s.contains("[WS-")), "{raw}");
     let reply_to = header("reply-to").ok_or("pas de Reply-To")?;
@@ -441,5 +442,91 @@ async fn ac_p1_t9c_unknown_then_human_resend_sets_pending(pool: PgPool) -> TestR
     let (status, version, events) = conversation(&pool).await?;
     assert_eq!((status.as_str(), version), ("pending", before.1 + 1));
     assert_eq!(events, vec!["PublicReplySent".to_owned(), "StatusChanged".to_owned()]);
+    Ok(())
+}
+
+/// Un message entrant de plus dans la conversation, plus récent que celui du client. `author` : le contact de la
+/// conversation (`d1`) ou un tiers (`d2`, créé ici).
+async fn later_inbound(pool: &PgPool, author: &str, unverified: bool, category: &str) -> Result<(), Error> {
+    sqlx::query(
+        "WITH third AS (INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000d2', 'Tiers')),
+              m AS (INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text, created_at)
+                    VALUES ('0190a8f0-0000-7000-8000-0000000000f2', '0190a8f0-0000-7000-8000-0000000000c1', 'inbound',
+                            $1::uuid, 'TEXTE-A-NE-PAS-CITER', now() + interval '1 minute') RETURNING id)
+         INSERT INTO email_meta (message_id_pk, rfc_message_id, message_id_hash, raw_sha256, from_address, auth_results,
+                                 category, sender_mismatch, attached_unverified)
+         SELECT id, 'autre-9@example.com', decode(repeat('03', 32), 'hex'), decode(repeat('04', 32), 'hex'),
+                'tiers@example.com', '{}', $3, $1 <> '0190a8f0-0000-7000-8000-0000000000d1', $2 FROM m",
+    )
+    .bind(author)
+    .bind(unverified)
+    .bind(category)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Le seul email envoyé, en-têtes dépliés.
+async fn sent_raw(pool: &PgPool) -> Result<String, Error> {
+    let app = app_pool(pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Sent);
+    let [mail] = fake.calls().try_into().map_err(|_| "un seul envoi attendu")?;
+    assert_eq!(mail.to.as_str(), "nadia@example.net");
+    Ok(String::from_utf8(mail.raw)?.replace("\r\n ", " "))
+}
+
+/// Audit du 9 déc. 2026 (G2) : le dernier message entrant vient d'un tiers (expéditeur différent, rattaché par jeton).
+/// La réponse au contact ne cite pas son texte et reste rattachée au dernier email du contact (EMAIL §4).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_quote_ignores_third_party_message(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    later_inbound(&pool, "0190a8f0-0000-7000-8000-0000000000d2", false, "human").await?;
+    // L'auteur seul suffit à l'écarter, même sans la marque « expéditeur différent ».
+    sqlx::query("UPDATE email_meta SET sender_mismatch = false").execute(&pool).await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
+    assert!(!raw.contains("autre-9@example.com"), "{raw}");
+    assert!(
+        !raw.contains("reste noir"),
+        "le dernier message reçu n'est pas celui du contact : rien n'est cité : {raw}"
+    );
+    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
+    Ok(())
+}
+
+/// Un email au nom du contact mais rattaché sans authentification (usurpation possible) sert au fil mais n'est pas
+/// cité, et la réponse ne cite pas non plus un message plus ancien.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_quote_ignores_unverified_attachment(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    later_inbound(&pool, "0190a8f0-0000-7000-8000-0000000000d1", true, "human").await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
+    assert!(!raw.contains("reste noir"), "pas de retour à un message plus ancien : {raw}");
+    assert!(raw.contains("In-Reply-To: <autre-9@example.com>"), "{raw}");
+    Ok(())
+}
+
+/// Une réponse automatique du contact sert au fil (`In-Reply-To`) mais son texte n'est pas cité.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_quote_ignores_automatic_message(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    later_inbound(&pool, "0190a8f0-0000-7000-8000-0000000000d1", false, "auto_reply_header").await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
+    assert!(raw.contains("In-Reply-To: <autre-9@example.com>"), "{raw}");
+    Ok(())
+}
+
+/// Conversation liée ouverte par une autre adresse que celle du fil d'origine : son premier email porte « expéditeur
+/// différent » mais vient de son propre contact. La réponse garde le fil et la citation (relecture de la PR #89).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_quote_kept_for_linked_conversation_opener(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE email_meta SET sender_mismatch = true").execute(&pool).await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
+    assert!(raw.contains("reste noir"), "{raw}");
     Ok(())
 }

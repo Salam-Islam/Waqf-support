@@ -31,7 +31,9 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
      autre Authentication-Results est ignoré, ADR 0015) → auth_results ; sans en-tête de confiance : « inconnu » ; suspicious si domaine protégé sans DMARC pass
   5. Classification (domain::classify, P1-T4) : une seule catégorie, par priorité ; elle ne fait jamais perdre ni cacher un email,
      elle ne règle que les effets automatiques (accusé, statut, spam, notification) :
-       boucle (en-tête X-Waqf-Loop, notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5)
+       boucle (en-tête X-Waqf-Loop, notre propre boîte authentifiée, ou même expéditeur > 20 messages / heure, décompte de P1-T5 :
+         seuls comptent les emails dans le même cas d'authentification que celui qu'on classe (DMARC `pass` du serveur de
+         confiance pour le domaine du `From`, ou non), pour que des emails usurpés ne fassent pas taire un expéditeur authentifié)
        bounce / DSN (RFC 3464 : multipart/report; report-type=delivery-status ; ou mailer-daemon / postmaster ET sujet de non-remise connu)
        accusé de lecture (RFC 8098 : multipart/report; report-type=disposition-notification)
        auto-réponse par en-tête (RFC 3834 : Auto-Submitted ≠ no, X-Autoreply, X-Autorespond, Precedence: auto_reply) → statut inchangé
@@ -95,10 +97,10 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - `From: "<Nom agent> — Waqf Support" <support@…>` (nom d'affichage configurable : prénom seul possible).
 - `Reply-To: support+r.<conv>.<mac>@<reply_domain>`, **seulement** si la boîte a `plus_addressing`. Sinon, aucun `Reply-To` : le contact répond à l'adresse de la boîte (`From`) et le rattachement se fait par les en-têtes (§3, étape 2).
 - `Message-ID: <uuidv7@reply_domain>` (généré **avant** la mise en file, stocké dans l'outbox).
-- `In-Reply-To` = dernier `Message-ID` du client ; `References` = chaîne existante + celui-ci (au plus 20 éléments, on garde le premier et les 19 derniers).
+- `In-Reply-To` = dernier `Message-ID` du client (auteur = le contact de la conversation, jamais un tiers rattaché par jeton) ; `References` = chaîne existante + celui-ci (au plus 20 éléments, on garde le premier et les 19 derniers).
 - `Subject: Re: <sujet d'origine> [WS-1234]`.
 - `multipart/alternative` : texte brut + HTML minimal (aucun script, aucun pixel de suivi) ; `dir="rtl"` pour l'arabe.
-- Historique cité : le dernier message du client uniquement, tronqué à 2 000 caractères.
+- Historique cité : le dernier message du client uniquement, tronqué à 2 000 caractères, et seulement s'il est aussi le dernier message reçu, classé « humain » et pas « rattaché sans authentification ». Sinon rien n'est cité : ni le texte d'un tiers ou d'un expéditeur non prouvé, ni un message plus ancien que celui auquel l'agent répond.
 - En-têtes ajoutés : `X-Waqf-Loop: <hash court>` (anti-boucle), `Auto-Submitted: auto-replied` pour les accusés automatiques uniquement.
 
 ### 4.2 Accusé de réception automatique

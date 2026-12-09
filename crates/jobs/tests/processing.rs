@@ -133,6 +133,37 @@ async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (G1) : le décompte de boucle ne mêle pas les emails authentifiés (DMARC `pass` pour le domaine
+/// du `From`) et les autres. Des emails usurpés au nom d'un expéditeur ne font pas classer « boucle » ses vrais emails.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_loop_rate_counts_same_alignment_only(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "loop-spoof").await?;
+    let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
+    for n in 0..max {
+        f.receive(MailFolder::Inbox, email("Imam@Example.net", &format!("faux-{n}@example.net"), "", "faux")).await?;
+    }
+    let mut conn = f.pool.acquire().await?;
+    let later = Timestamp::from_unix_micros(now()?.as_unix_micros() + 60_000_000)?;
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", false, later).await?, max);
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", true, later).await?, 0);
+    // Trois emails authentifiés, un `pass` pour un autre domaine (ne prouve rien) : seuls les trois comptent.
+    sqlx::query(
+        "UPDATE email_meta SET auth_results = '{\"dmarc\": \"pass\", \"dmarc_from\": \"example.net\"}'
+         WHERE rfc_message_id IN ('faux-0@example.net', 'faux-1@example.net', 'faux-2@example.net')",
+    )
+    .execute(&f.pool)
+    .await?;
+    sqlx::query(
+        "UPDATE email_meta SET auth_results = '{\"dmarc\": \"pass\", \"dmarc_from\": \"example.com\"}'
+         WHERE rfc_message_id = 'faux-3@example.net'",
+    )
+    .execute(&f.pool)
+    .await?;
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "IMAM@example.net", true, later).await?, 3);
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", false, later).await?, max - 3);
+    Ok(())
+}
+
 /// F-MAIL-IN-5 : au-delà de `LOOP_MAX_PER_SENDER_PER_HOUR` emails du même expéditeur en une heure, les suivants sont
 /// une boucle, comptée sur les messages déjà reçus.
 #[sqlx::test(migrations = "../store/migrations")]
