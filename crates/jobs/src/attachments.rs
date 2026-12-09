@@ -45,7 +45,7 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
             .await
         {
             Ok(()) => purged += 1,
-            Err(PurgeError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
+            Err(PurgeError::Store(error)) if error.is_transient() => return Err(error.into()),
             Err(error) => tracing::warn!(%error, "pièce jointe expirée non purgée, nouvel essai au prochain passage"),
         }
     }

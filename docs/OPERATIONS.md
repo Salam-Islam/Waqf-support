@@ -43,6 +43,7 @@ inchangée. Ces sauvegardes s'appellent `avant-migration-*.dump` et ont leur pro
 dans sa liste approuvée, ajoutée par une PR qui montre que la version précédente n'utilise plus la colonne.
 
 Base (P0-T9b) :
+- Délais (audit du 9 déc. 2026) : chaque connexion de l'application annule une requête de plus de 30 s, abandonne une attente de verrou après 5 s et ferme une transaction restée ouverte sans rien faire pendant 1 min (`domain::limits::DB_*`). Le web et les tâches de fond ont chacun 10 connexions au plus : PostgreSQL doit en accepter au moins 25 (`max_connections`, 100 par défaut).
 - Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
 - Premier déploiement seulement : `app migrate --bootstrap <superutilisateur>` (mot de passe dans le secret `superuser_password`) joue les migrations
   qui créent des rôles (0001, 0003) et donne la table de suivi à `migrator`. Ensuite, toujours `app migrate` (secret `migrator_password`).

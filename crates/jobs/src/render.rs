@@ -164,7 +164,7 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     for image in &images {
         match render_one(pool, blobs, dir, image, now, deadline).await {
             Ok(()) => handled += 1,
-            Err(RenderJobError::Store(error @ RepoError::Database { sqlstate: None })) => return Err(error.into()),
+            Err(RenderJobError::Store(error)) if error.is_transient() => return Err(error.into()),
             Err(error) => {
                 // Stockage en panne : compté comme un essai, pour qu'une image qui échoue toujours ne bloque pas la file.
                 tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage");

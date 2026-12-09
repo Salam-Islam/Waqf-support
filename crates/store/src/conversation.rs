@@ -53,6 +53,21 @@ pub enum RepoError {
     Database { sqlstate: Option<String> },
 }
 
+impl RepoError {
+    /// Panne passagère de la base : injoignable (pas de SQLSTATE), connexion perdue (classe 08), ressources épuisées
+    /// (53), arrêt ou requête annulée (57), conflit de transactions (40), attente de verrou dépassée (55P03). Le travail
+    /// se rejoue plus tard sans compter d'essai. Tout le reste (contrainte, droit, donnée) ne se réparera pas seul.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Database { sqlstate: None } => true,
+            Self::Database { sqlstate: Some(code) } => {
+                code == "55P03" || ["08", "53", "57", "40"].iter().any(|class| code.starts_with(class))
+            }
+            _ => false,
+        }
+    }
+}
+
 impl From<sqlx::Error> for RepoError {
     fn from(error: sqlx::Error) -> Self {
         Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }

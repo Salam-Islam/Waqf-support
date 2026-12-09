@@ -124,3 +124,37 @@ async fn ac_p0_t9b_app_pool_refuses_wrong_role(pool: PgPool) -> TestResult {
     assert_eq!(role, "app_rw");
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (M9) : toute connexion de l'application borne ses requêtes, ses attentes de verrou et ses
+/// transactions laissées ouvertes ; le web et les tâches de fond ont chacun leur groupe de connexions.
+#[sqlx::test]
+async fn ac_p0_t9b_app_pools_bound_statements_locks_and_idle_transactions(pool: PgPool) -> TestResult {
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
+    for pool_options in [setup::app_pool_options(), setup::jobs_pool_options()] {
+        let app = pool_options.connect_lazy_with(options.clone());
+        let mut conn = app.acquire().await?;
+        for (setting, wanted) in
+            [("statement_timeout", "30s"), ("lock_timeout", "5s"), ("idle_in_transaction_session_timeout", "1min")]
+        {
+            let shown: String =
+                sqlx::query_scalar("SELECT current_setting($1)").bind(setting).fetch_one(&mut *conn).await?;
+            assert_eq!(shown, wanted, "{setting}");
+        }
+    }
+    Ok(())
+}
+
+/// L'effet réel : une attente de verrou ne dure pas au-delà de `DB_LOCK_TIMEOUT`, elle échoue (SQLSTATE 55P03).
+#[sqlx::test]
+async fn ac_p0_t9b_lock_wait_is_bounded(pool: PgPool) -> TestResult {
+    let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
+    let app = setup::app_pool_options().connect_lazy_with(options);
+    let mut holder = app.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(4242)").execute(&mut *holder).await?;
+    let started = std::time::Instant::now();
+    let waited = sqlx::query("SELECT pg_advisory_lock(4242)").execute(&app).await;
+    let code = waited.err().and_then(|e| e.as_database_error().and_then(|d| d.code().map(|c| c.into_owned())));
+    assert_eq!(code.as_deref(), Some("55P03"));
+    assert!(started.elapsed() < domain::limits::DB_LOCK_TIMEOUT * 2, "attente bornée");
+    Ok(())
+}

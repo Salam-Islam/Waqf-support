@@ -54,4 +54,8 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::ENROLMENT_PENDING_MAX, 64);
     assert_eq!(limits::AGENT_DISPLAY_NAME_MAX_CHARS, 80);
     assert_eq!(limits::DB_MAX_CONNECTIONS, 10);
+    assert_eq!(limits::DB_JOBS_MAX_CONNECTIONS, 10);
+    assert_eq!(limits::DB_STATEMENT_TIMEOUT.as_secs(), 30);
+    assert_eq!(limits::DB_LOCK_TIMEOUT.as_secs(), 5);
+    assert_eq!(limits::DB_IDLE_IN_TRANSACTION_TIMEOUT.as_secs(), 60);
 }

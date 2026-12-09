@@ -42,7 +42,11 @@ impl From<sqlx::Error> for ProcessError {
 impl ProcessError {
     /// Base ou disque injoignables : l'email reste en attente, sans compter d'essai.
     fn transient(&self) -> bool {
-        matches!(self, Self::Blob(BlobError::Unavailable) | Self::Store(RepoError::Database { sqlstate: None }))
+        match self {
+            Self::Blob(BlobError::Unavailable) => true,
+            Self::Store(error) => error.is_transient(),
+            _ => false,
+        }
     }
 }
 
