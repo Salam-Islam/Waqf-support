@@ -114,3 +114,55 @@ async fn ac_p0_t8b_add_passkey_rotates_recovery_session(pool: PgPool) -> R<()> {
     assert_eq!(open, 1);
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (G5) : pendant la récupération, le voleur d'une passkey a pu rouvrir une session complète.
+/// L'ajout d'une passkey depuis la session « recovery » ferme toutes les autres sessions du compte, pas celles des autres.
+#[sqlx::test]
+async fn ac_p0_t8b_recovery_upgrade_revokes_other_sessions(pool: PgPool) -> R<()> {
+    let id = agent(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&mut *owner(&pool).await?)
+    .await?;
+    for (token, agent, kind) in
+        [(1u8, id.as_uuid().to_string(), "recovery"), (7, id.as_uuid().to_string(), "full"), (8, other, "full")]
+    {
+        sqlx::query(
+            "INSERT INTO sessions (id_hash, agent_id, created_at, last_seen_at, expires_at, kind)
+             VALUES (sha256($1), $2::uuid, to_timestamp($3 / 1000000), to_timestamp($3 / 1000000),
+                     to_timestamp($3 / 1000000) + interval '15 minutes', $4)",
+        )
+        .bind([token; 32].as_slice())
+        .bind(agent)
+        .bind(NOW)
+        .bind(kind)
+        .execute(&mut *owner(&pool).await?)
+        .await?;
+    }
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let mut conn = app_rw(&pool).await?;
+    let mut tx = conn.begin().await?;
+    assert!(
+        sessions::upgrade_recovery(
+            &mut tx,
+            &SessionHash::of_token(&[1; 32]),
+            &SessionHash::of_token(&[2; 32]),
+            id,
+            now
+        )
+        .await?
+    );
+    tx.commit().await?;
+    let later = Timestamp::from_unix_micros(NOW + 1)?;
+    assert!(
+        sessions::find(&mut conn, &SessionHash::of_token(&[7; 32]), later).await?.is_none(),
+        "session du voleur fermée"
+    );
+    assert!(
+        sessions::find(&mut conn, &SessionHash::of_token(&[2; 32]), later).await?.is_some(),
+        "nouvelle session ouverte"
+    );
+    assert!(sessions::find(&mut conn, &SessionHash::of_token(&[8; 32]), later).await?.is_some(), "autre agent intact");
+    Ok(())
+}
