@@ -156,6 +156,7 @@ async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
         idempotency_key: key.to_string(),
         payload: json!({ "conversation_id": id.to_string() }),
         message_id: None,
+        recipient: None,
     };
     // La panne frappe le second effet : le premier, déjà écrit, doit disparaître avec la transaction.
     let failing = [item("test:0a"), item("test:0b")];

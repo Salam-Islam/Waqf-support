@@ -9,8 +9,16 @@ use domain::limits;
 use sqlx::PgPool;
 
 /// Tables créées par P0-T5b.
-const TABLES: [&str; 7] =
-    ["contacts", "contact_emails", "mailboxes", "conversations", "messages", "conversation_events", "outbox"];
+const TABLES: [&str; 8] = [
+    "contacts",
+    "contact_emails",
+    "mailboxes",
+    "conversations",
+    "messages",
+    "conversation_events",
+    "outbox",
+    "outbound_emails",
+];
 
 async fn insert_agent_and_contact(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('agent@example.org', 'Agent', 'agent')")
@@ -150,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 17] = [
+    let more_objects: [(&str, &str, &str); 18] = [
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -166,6 +174,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_events", "INSERT SELECT"),
         ("app_rw", "conversations", "SELECT"),
         ("app_rw", "messages", "INSERT SELECT"),
+        // Remises au serveur de courrier (G4, 0026) : registre en ajout seul.
+        ("app_rw", "outbound_emails", "INSERT SELECT"),
         // Schéma audit (P0-T6a), possédé par audit_owner.
         ("audit_writer", "schema:audit", "USAGE"),
         ("app_rw", "schema:audit", "USAGE"),
@@ -183,7 +193,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 16] = [
+    let columns: [(&str, &str, &str, String); 17] = [
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
@@ -197,6 +207,13 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Rapports (P1-T5b) : issues et catégories, sans adresse, sujet ni Message-ID.
         ("app_ro", "inbound_outcomes", "SELECT", "inbound_id outcome refuse_reason decided_at".to_string()),
         ("app_ro", "email_meta", "SELECT", "category sender_mismatch from_junk received_at".to_string()),
+        // Rapports : les remises sans le destinataire (donnée personnelle).
+        (
+            "app_ro",
+            "outbound_emails",
+            "SELECT",
+            "id outbox_id message_id raw_sha256 size_bytes attempt handed_at".to_string(),
+        ),
         // Rapports : ni l'empreinte ni l'UID.
         (
             "app_ro",
@@ -289,6 +306,74 @@ async fn ac_p0_t5b_outbox_send_email_message_link(pool: PgPool) -> sqlx::Result<
     .fetch_one(&pool)
     .await?;
     assert!(indexed, "index sur outbox (message_id)");
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (G4) : `outbound_emails` est un registre en ajout seul de ce qui a été remis au serveur de courrier
+/// (une ligne par tentative, destinataire et empreinte du brut) ; `app_ro` ne lit pas le destinataire. Le destinataire
+/// figé de l'outbox a la forme d'une adresse.
+#[sqlx::test]
+async fn ac_p0_t5b_outbound_emails_append_only(pool: PgPool) -> sqlx::Result<()> {
+    insert_agent_and_contact(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts;
+         INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           SELECT '0190a8f0-0000-7000-8000-0000000000e1', v.id, 'public_reply', a.id, 'Salam', 'queued' FROM conversations v, agents a;
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id)
+           SELECT 'send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e1', '{}', id FROM messages",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
+    let check = Some(CHECK_VIOLATION.to_string());
+    for (sql, expected) in [
+        (
+            "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+             SELECT id, message_id, 'nadia@example.net', decode(repeat('ab', 32), 'hex'), 10, 1, now() FROM outbox",
+            None,
+        ),
+        (
+            "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+             SELECT id, message_id, 'nadia@example.net', decode(repeat('ab', 32), 'hex'), 10, 1, now() FROM outbox",
+            Some("23505".to_string()),
+        ),
+        (
+            "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+             SELECT id, message_id, 'nadia@example.net', decode(repeat('ab', 31), 'hex'), 10, 2, now() FROM outbox",
+            check.clone(),
+        ),
+        (
+            "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+             SELECT id, message_id, 'nadia@example.net', decode(repeat('ab', 32), 'hex'), -1, 2, now() FROM outbox",
+            check.clone(),
+        ),
+        (
+            "INSERT INTO outbound_emails (outbox_id, message_id, recipient, raw_sha256, size_bytes, attempt, handed_at)
+             SELECT id, message_id, 'nadia@example.net', decode(repeat('ab', 32), 'hex'), 10, 0, now() FROM outbox",
+            check.clone(),
+        ),
+        ("UPDATE outbound_emails SET recipient = 'autre@example.net'", denied.clone()),
+        ("UPDATE outbound_emails SET size_bytes = 0", denied.clone()),
+        ("DELETE FROM outbound_emails", denied.clone()),
+        ("UPDATE outbox SET recipient = 'nadia@example.net'", None),
+        ("UPDATE outbox SET recipient = 'nadia example.net'", check.clone()),
+        ("UPDATE outbox SET recipient = 'nadia@example.net>'", check),
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, expected, "app_rw : {sql}");
+    }
+    assert_eq!(
+        as_role(
+            &mut conn,
+            "app_ro",
+            "SELECT id, outbox_id, message_id, raw_sha256, size_bytes, attempt, handed_at FROM outbound_emails"
+        )
+        .await?,
+        None
+    );
+    for sql in ["SELECT recipient FROM outbound_emails", "SELECT * FROM outbound_emails"] {
+        assert_eq!(as_role(&mut conn, "app_ro", sql).await?, denied, "app_ro : {sql}");
+    }
     Ok(())
 }
 

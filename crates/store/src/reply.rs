@@ -66,11 +66,10 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .await?;
     let (domain,) = found.ok_or(RepoError::NotFound)?;
     let domain = domain.ok_or(RepoError::NoMailbox)?;
-    // Le destinataire est celui que la page affiche ; une adresse que l'envoi refuserait ne met rien en file.
-    let recipient = crate::recipient::primary(&mut tx, &id).await?;
-    if recipient.is_none_or(|r| EmailAddress::parse(&r.email).is_err()) {
-        return Err(RepoError::NoRecipient);
-    }
+    // Le destinataire est celui que la page affiche ; une adresse que l'envoi refuserait ne met rien en file. Il est
+    // figé dans la ligne d'outbox : la réponse part à l'adresse que l'agent a vue, même si le contact change ensuite.
+    let recipient = crate::recipient::primary(&mut tx, &id).await?.map(|r| r.email);
+    let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;
     // `Message-ID` fixé avant la mise en file (EMAIL §4.1) : un renvoi après un résultat inconnu garde le même.
     let item = OutboxItem {
         kind: OutboxKind::SendEmail,
@@ -81,6 +80,7 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
             "rfc_message_id": format!("<{message}@{domain}>"),
         }),
         message_id: Some(*message),
+        recipient: Some(recipient),
     };
     let change = Change { decided: reply.decided, now: reply.now, outbox: std::slice::from_ref(&item), audit: None };
     let committed = write_change(&mut tx, change, AuditActor::Agent(*author), expected).await?;
@@ -131,10 +131,10 @@ pub async fn resend_unknown(
         .fetch_optional(&mut *tx)
         .await?;
     locked.ok_or(RepoError::NotFound)?;
-    let last: Option<(serde_json::Value, i64)> = sqlx::query_as(
-        "SELECT o.payload, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.message_id = m.id)
+    let last: Option<(serde_json::Value, Option<String>, i64)> = sqlx::query_as(
+        "SELECT o.payload, o.recipient, (SELECT count(*) FROM outbox r WHERE r.kind = 'send_email' AND r.message_id = m.id)
          FROM messages m
-         JOIN LATERAL (SELECT payload, send_error, dead_at FROM outbox
+         JOIN LATERAL (SELECT payload, recipient, send_error, dead_at FROM outbox
                        WHERE kind = 'send_email' AND message_id = m.id
                        ORDER BY created_at DESC, id DESC LIMIT 1) o ON true
          WHERE m.id = $1::uuid AND m.conversation_id = $2::uuid AND m.kind = 'public_reply' AND m.delivery = 'failed'
@@ -144,23 +144,26 @@ pub async fn resend_unknown(
     .bind(&conversation)
     .fetch_optional(&mut *tx)
     .await?;
-    let (payload, rows) = last.ok_or(RepoError::NotResendable)?;
+    let (payload, frozen, rows) = last.ok_or(RepoError::NotResendable)?;
     if rows > i64::from(limits::REPLY_RESEND_MAX) {
         return Err(RepoError::NotResendable);
     }
-    let recipient = crate::recipient::primary(&mut tx, &conversation).await?;
-    if recipient.is_none_or(|r| EmailAddress::parse(&r.email).is_err()) {
-        return Err(RepoError::NoRecipient);
-    }
+    // Le renvoi garde l'adresse figée de la ligne précédente ; une ancienne ligne (sans adresse figée) prend celle du moment.
+    let recipient = match frozen {
+        Some(frozen) => Some(frozen),
+        None => crate::recipient::primary(&mut tx, &conversation).await?.map(|r| r.email),
+    };
+    let recipient = recipient.filter(|r| EmailAddress::parse(r).is_ok()).ok_or(RepoError::NoRecipient)?;
     sqlx::query(
-        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
-         VALUES ('send_email', $1, $2, $4::uuid, 'epoch'::timestamptz + $3 * interval '1 microsecond',
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, not_before, next_attempt_at)
+         VALUES ('send_email', $1, $2, $4::uuid, $5, 'epoch'::timestamptz + $3 * interval '1 microsecond',
                  'epoch'::timestamptz + $3 * interval '1 microsecond')",
     )
     .bind(format!("send_email:{message}:{rows}"))
     .bind(&payload)
     .bind(now.as_unix_micros())
     .bind(&message)
+    .bind(&recipient)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE id = $1::uuid").bind(&message).execute(&mut *tx).await?;

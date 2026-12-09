@@ -336,6 +336,10 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
     let links: (i64, i64) =
         sqlx::query_as("SELECT count(message_id), count(DISTINCT message_id) FROM outbox").fetch_one(&pool).await?;
     assert_eq!(links, (2, 1));
+    // Le renvoi recopie aussi le destinataire figé (G4).
+    let frozen: (i64, i64) =
+        sqlx::query_as("SELECT count(recipient), count(DISTINCT recipient) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(frozen, (2, 1));
     let keys: Vec<String> =
         sqlx::query_scalar("SELECT idempotency_key FROM outbox ORDER BY created_at, id").fetch_all(&pool).await?;
     assert!(keys.iter().all(|k| k.starts_with(&format!("send_email:{message}"))) && keys[0] != keys[1], "{keys:?}");

@@ -101,6 +101,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - `Subject: Re: <sujet d'origine> [WS-1234]`.
 - `multipart/alternative` : texte brut + HTML minimal (aucun script, aucun pixel de suivi) ; `dir="rtl"` pour l'arabe.
 - Historique cité : le dernier message du client uniquement, tronqué à 2 000 caractères, et seulement s'il est aussi le dernier message reçu, classé « humain » et pas « rattaché sans authentification ». Sinon rien n'est cité : ni le texte d'un tiers ou d'un expéditeur non prouvé, ni un message plus ancien que celui auquel l'agent répond.
+- **Destinataire figé et trace de remise** : l'adresse est choisie à la mise en file (`recipient::primary`, validée par `EmailAddress`) et écrite dans `outbox.recipient` ; l'envoi et un renvoi humain utilisent cette adresse, même si le contact change ensuite (seule une ancienne ligne, sans adresse figée, retombe sur le calcul du moment). Après la composition et AVANT de présenter le message au serveur de courrier, le travailleur inscrit une ligne dans `outbound_emails` (destinataire réel, empreinte SHA-256 et taille du brut, numéro de tentative) : si cette écriture échoue, rien ne part (le bail expirera). Le destinataire n'est jamais journalisé.
 - En-têtes ajoutés : `X-Waqf-Loop: <hash court>` (anti-boucle), `Auto-Submitted: auto-replied` pour les accusés automatiques uniquement.
 
 ### 4.2 Accusé de réception automatique

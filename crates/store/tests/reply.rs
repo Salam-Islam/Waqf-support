@@ -135,6 +135,34 @@ async fn ac_p1_t9a_outbox_row_linked_to_message(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (G4) : le destinataire est figé à la mise en file, celui que l'agent a vu en écrivant. Si le
+/// contact change d'adresse ensuite, l'envoi garde la première ; seule une ancienne ligne (sans adresse figée) retombe
+/// sur le calcul du moment.
+#[sqlx::test]
+async fn ac_p1_t9b_recipient_frozen_at_queue(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    let frozen: Option<String> = sqlx::query_scalar("SELECT recipient FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(frozen.as_deref(), Some("nadia@example.net"));
+    sqlx::query("UPDATE contact_emails SET status = 'bouncing'").execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO contact_emails (email, contact_id, status) SELECT 'autre@example.net', contact_id, 'verified' FROM conversations",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!(context.recipient.as_deref(), Some("nadia@example.net"));
+    sqlx::query("UPDATE outbox SET recipient = NULL").execute(&pool).await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
+    assert_eq!(context.recipient.as_deref(), Some("autre@example.net"), "ancienne ligne : calcul du moment");
+    Ok(())
+}
+
 /// L'outbox ne porte que des identifiants : ni l'adresse du contact, ni le corps.
 #[sqlx::test]
 async fn ac_p1_t9a_outbox_payload_has_no_personal_data(pool: PgPool) -> TestResult {

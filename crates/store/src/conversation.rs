@@ -128,6 +128,8 @@ pub struct OutboxItem {
     pub payload: Value,
     /// Le message visé : obligatoire pour `SendEmail` (la base le refuse sinon), clé étrangère vérifiée au COMMIT.
     pub message_id: Option<MessageId>,
+    /// Destinataire figé d'un `SendEmail`, déjà validé par l'appelant ; `None` pour les autres genres.
+    pub recipient: Option<String>,
 }
 
 /// Une décision du domaine à écrire, avec ses effets et sa ligne d'audit éventuelle. L'auteur est celui de la décision,
@@ -365,14 +367,16 @@ pub(crate) async fn write_change(
     insert_events(tx, &id, decided.events(), actor, change.now).await?;
     for item in change.outbox {
         sqlx::query(
-            "INSERT INTO outbox (kind, idempotency_key, payload, message_id) VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid)",
+            "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient)
+             VALUES ($1::outbox_kind, $2, $3::jsonb, $4::uuid, $5)",
         )
-            .bind(item.kind.as_str())
-            .bind(&item.idempotency_key)
-            .bind(item.payload.to_string())
-            .bind(item.message_id.map(|m| m.to_string()))
-            .execute(&mut *tx)
-            .await?;
+        .bind(item.kind.as_str())
+        .bind(&item.idempotency_key)
+        .bind(item.payload.to_string())
+        .bind(item.message_id.map(|m| m.to_string()))
+        .bind(item.recipient.as_deref())
+        .execute(&mut *tx)
+        .await?;
     }
     // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
     sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;

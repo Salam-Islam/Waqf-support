@@ -373,11 +373,28 @@ CREATE TABLE outbox (
   cancelled_at     timestamptz,
   dead_at          timestamptz,
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
+  recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
+                   -- 0026 (G4) : destinataire figé à la mise en file (celui que l'agent a vu), recopié par un renvoi ; NULL pour les lignes d'avant et les autres genres (l'envoi retombe alors sur recipient::primary). Donnée personnelle
   lease_until      timestamptz,                   -- 0024 : bail d'envoi, posé à la réservation, retiré quand une issue est inscrite ; échu sans issue = fin en unknown_result, jamais de renvoi automatique
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
 CREATE INDEX ON outbox (message_id);                -- 0025
+
+-- 0026 (G4) : ce qui a été remis au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace).
+-- Ajout seul pour app_rw (SELECT, INSERT) ; app_ro lit tout sauf `recipient`.
+CREATE TABLE outbound_emails (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  outbox_id   uuid NOT NULL REFERENCES outbox(id),
+  message_id  uuid NOT NULL REFERENCES messages(id),
+  recipient   text NOT NULL,                      -- adresse réellement utilisée (donnée personnelle, jamais journalisée)
+  raw_sha256  bytea NOT NULL CHECK (octet_length(raw_sha256) = 32),   -- empreinte du brut composé remis au serveur
+  size_bytes  bigint NOT NULL CHECK (size_bytes >= 0),
+  attempt     int NOT NULL CHECK (attempt >= 1),  -- = outbox.attempts de la réservation
+  handed_at   timestamptz NOT NULL,
+  UNIQUE (outbox_id, attempt)
+);
+CREATE INDEX ON outbound_emails (message_id);
 -- 0025 : file des emails stockés en attente (`inbound_emails (received_at, id) WHERE status = 'stored'`) et
 -- recherche d'un message par l'empreinte de son brut (`messages (raw_blob_sha256) WHERE raw_blob_sha256 IS NOT NULL`).
 
@@ -551,7 +568,7 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 | `email_meta` | `from_address`, `to_addresses`, `rfc_message_id`, `in_reply_to`, `references_ids` vidés ; `message_id_hash` et `raw_sha256` conservés (idempotence, valeurs non réversibles) |
 | `attachments` | lignes supprimées ; blob supprimé si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
-| `outbox` | `payload` vidé pour les lignes des conversations du contact |
+| `outbox`, `outbound_emails` | `payload` vidé et `recipient` mis à NULL (`outbox`) ; `recipient` remplacé par un texte fixe (`outbound_emails`, par la procédure d'effacement de P2 : `app_rw` ne peut pas modifier ce registre) pour les lignes des conversations du contact |
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
