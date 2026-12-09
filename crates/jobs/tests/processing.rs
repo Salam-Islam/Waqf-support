@@ -133,6 +133,34 @@ async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Audit du 9 déc. 2026 (G1) : des emails usurpés (suspects) ou rangés en indésirables au nom d'un expéditeur ne
+/// comptent pas contre ses vrais emails, qui restent « humains » et rouvrent donc sa conversation.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t5_loop_rate_ignores_spoofed_and_junk(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "loop-spoof").await?;
+    let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
+    let flags = [
+        "UPDATE email_meta SET suspicion = '{dmarc_not_pass}' WHERE rfc_message_id LIKE $1",
+        "UPDATE email_meta SET from_junk = true WHERE rfc_message_id LIKE $1",
+    ];
+    for (round, flag) in flags.into_iter().enumerate() {
+        for n in 0..max {
+            let id = format!("faux-{round}-{n}@example.net");
+            f.receive(MailFolder::Inbox, email("imam@example.net", &id, "", "faux")).await?;
+        }
+        sqlx::query(flag).bind(format!("faux-{round}-%")).execute(&f.pool).await?;
+        f.receive(MailFolder::Inbox, email("imam@example.net", &format!("vrai-{round}@example.net"), "", "vrai"))
+            .await?;
+    }
+    let categories: Vec<String> = sqlx::query_scalar(
+        "SELECT category FROM email_meta WHERE rfc_message_id LIKE 'vrai-%' ORDER BY rfc_message_id",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    assert_eq!(categories, ["human", "human"]);
+    Ok(())
+}
+
 /// F-MAIL-IN-5 : au-delà de `LOOP_MAX_PER_SENDER_PER_HOUR` emails du même expéditeur en une heure, les suivants sont
 /// une boucle, comptée sur les messages déjà reçus.
 #[sqlx::test(migrations = "../store/migrations")]

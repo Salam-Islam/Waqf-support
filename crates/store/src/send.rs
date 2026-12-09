@@ -182,8 +182,8 @@ pub struct SendContext {
     pub quoted: Option<String>,
 }
 
-/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet.
-type LastInbound = (Option<String>, Vec<String>, Option<String>, String);
+/// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, écrit par un humain.
+type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool);
 
 type ContextRow = (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool);
 
@@ -217,14 +217,18 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         return Ok(None);
     };
     let last: Option<LastInbound> = sqlx::query_as(
-        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text
-         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id
-         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+        // Le client seulement (EMAIL §4) : ni un tiers rattaché par jeton, ni un email rattaché sans authentification
+        // (usurpation possible). Leur texte ne part pas chez le contact et la réponse ne s'y rattache pas.
+        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text, e.category = 'human'
+         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+           AND NOT e.sender_mismatch AND NOT e.attached_unverified
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
     )
     .bind(&conversation_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let (rfc_id, references, new_text, body_text) = last.unwrap_or_default();
+    let (rfc_id, references, new_text, body_text, human) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
     let recipient = recipient::primary(conn, &conversation_id).await?.map(|r| r.email);
     Ok(Some(SendContext {
@@ -245,7 +249,8 @@ pub async fn context(conn: &mut PgConnection, message_id: &str) -> Result<Option
         recipient,
         in_reply_to: rfc_id.as_deref().map(angle),
         references: references.iter().map(|r| angle(r)).collect(),
-        quoted: rfc_id.is_some().then(|| new_text.unwrap_or(body_text)),
+        // Une réponse automatique ou un rebond sert au fil, pas à la citation.
+        quoted: (human && rfc_id.is_some()).then(|| new_text.unwrap_or(body_text)),
     }))
 }
 

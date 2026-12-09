@@ -168,15 +168,24 @@ pub async fn thread_index(
 }
 
 /// Emails du même expéditeur reçus dans l'heure avant `now` (P1-T4 D4), compte borné juste au-delà du seuil de boucle.
-pub async fn recent_from_sender(conn: &mut PgConnection, from: &str, now: Timestamp) -> Result<u32, RepoError> {
+/// Ne comptent que les emails de même confiance que celui qu'on classe (`suspicious` : le sien), hors indésirables et
+/// hors boucles : des emails usurpés au nom d'un expéditeur ne font pas taire ses vrais emails.
+pub async fn recent_from_sender(
+    conn: &mut PgConnection,
+    from: &str,
+    suspicious: bool,
+    now: Timestamp,
+) -> Result<u32, RepoError> {
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM (SELECT 1 FROM email_meta WHERE from_address = $1::citext
             AND received_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' - interval '1 hour'
-            AND received_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' LIMIT $3) AS recent",
+            AND received_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
+            AND (cardinality(suspicion) > 0) = $4 AND NOT from_junk AND category <> 'loop' LIMIT $3) AS recent",
     )
     .bind(from)
     .bind(now.as_unix_micros())
     .bind(i64::from(limits::LOOP_MAX_PER_SENDER_PER_HOUR) + 1)
+    .bind(suspicious)
     .fetch_one(conn)
     .await?;
     u32::try_from(count).map_err(|_| RepoError::Corrupt)

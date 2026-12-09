@@ -336,8 +336,9 @@ async fn ac_p1_t5_thread_index_reads_known(pool: PgPool) -> TestResult {
     let known: Vec<_> = lookup.known.iter().map(|k| k.sender).collect();
     assert_eq!(known, vec![SenderCheck::Mismatch]);
     // Décompte des boucles : seuls les emails de l'heure précédente comptent, borné juste au-delà du seuil.
-    assert_eq!(recent_from_sender(&mut conn, "FIDELE@example.net", at(1)?).await?, 1);
-    assert_eq!(recent_from_sender(&mut conn, FROM, at(3601)?).await?, 0);
-    assert_eq!(recent_from_sender(&mut conn, FROM, at(-1)?).await?, 0);
+    assert_eq!(recent_from_sender(&mut conn, "FIDELE@example.net", false, at(1)?).await?, 1);
+    assert_eq!(recent_from_sender(&mut conn, "FIDELE@example.net", true, at(1)?).await?, 0);
+    assert_eq!(recent_from_sender(&mut conn, FROM, false, at(3601)?).await?, 0);
+    assert_eq!(recent_from_sender(&mut conn, FROM, false, at(-1)?).await?, 0);
     Ok(())
 }

@@ -131,7 +131,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     };
     let mut conn = pool.acquire().await?;
     let from = email.from.address.as_ref().map(EmailAddress::as_str).or(email.from.raw.as_deref()).unwrap_or_default();
-    let recent = ingest::recent_from_sender(&mut conn, from, batch.now).await?;
+    let recent = ingest::recent_from_sender(&mut conn, from, email.is_suspicious(), batch.now).await?;
     let category = classify(&email, pending.folder, &batch.own, recent);
     // `In-Reply-To`, puis `References` du plus récent (le dernier) au plus ancien (EMAIL §3).
     let headers: Vec<String> = email.in_reply_to.iter().chain(email.references.iter().rev()).cloned().collect();
