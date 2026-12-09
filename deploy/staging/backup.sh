@@ -3,7 +3,9 @@
 # l'utilisateur deploy ; peut aussi l'être à la main. Environnement : WAQF_BACKUPS (dossier des sauvegardes).
 # L'export (`pg_dump`, format personnalisé) est fait dans le conteneur PostgreSQL, qui lit lui-même le mot de passe du
 # superutilisateur : rien de secret ne passe par l'hôte. Il est vérifié (`pg_restore --list`) avant d'être gardé ;
-# en cas d'échec, aucun fichier partiel et aucune ancienne sauvegarde n'est touchée. On garde les 14 dernières, et à part
+# en cas d'échec, aucun fichier partiel et aucune ancienne sauvegarde n'est touchée. Les rôles SQL (app_rw, migrator…),
+# que l'export d'une base ne contient pas, sont écrits à côté dans `<nom>.roles.sql`, sans leurs mots de passe : après
+# une restauration sur un serveur neuf, les mots de passe sont remis depuis les secrets. On garde les 14 dernières, et à part
 # les 5 dernières faites avant une migration (`backup.sh --before-migration`, lancé par deploy.sh).
 # `backup.sh --check` (minuterie waqf-backup-check) échoue sans toucher à Docker si la dernière sauvegarde a plus de 36 h
 # ou n'existe pas : l'échec se voit dans `systemctl --failed` (alerte par Uptime Kuma, OPERATIONS §4).
@@ -49,19 +51,24 @@ cid=$(docker ps --quiet --filter label=com.docker.compose.project=waqf-staging -
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 tmp="$BACKUPS/.$prefix-$stamp.dump.tmp"
 final="$BACKUPS/$prefix-$stamp.dump"
-trap 'rm -f "$tmp"' EXIT
+roles_tmp="$BACKUPS/.$prefix-$stamp.roles.sql.tmp"
+trap 'rm -f "$tmp" "$roles_tmp"' EXIT
 
 docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec pg_dump -h /run/waqf-pg -U postgres -d waqf --format=custom' >"$tmp" ||
 	die "export en échec"
 [[ -s $tmp ]] || die "export vide"
 docker exec -i "$cid" pg_restore --list <"$tmp" >/dev/null || die "export illisible, sauvegarde refusée"
+docker exec "$cid" sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec pg_dumpall -h /run/waqf-pg -U postgres --roles-only --no-role-passwords' >"$roles_tmp" ||
+	die "export des rôles en échec"
+[[ -s $roles_tmp ]] || die "export des rôles vide"
+mv "$roles_tmp" "${final%.dump}.roles.sql"
 mv "$tmp" "$final"
 
 # Rotation : noms à date fixe, l'ordre alphabétique est l'ordre chronologique.
 mapfile -t all < <(find "$BACKUPS" -maxdepth 1 -name "$prefix-*.dump" -printf '%f\n' | sort)
 if ((${#all[@]} > keep)); then
 	for old in "${all[@]:0:${#all[@]}-keep}"; do
-		rm -f -- "$BACKUPS/$old"
+		rm -f -- "$BACKUPS/$old" "$BACKUPS/${old%.dump}.roles.sql"
 	done
 fi
 echo "sauvegarde : $final"

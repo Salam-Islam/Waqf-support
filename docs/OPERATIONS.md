@@ -169,7 +169,7 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 - **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
 - **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
   (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route :
-  `setup-server.sh` installe les unités `waqf-backup*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les deux minuteries.
+  `setup-server.sh` installe les unités `waqf-backup*` et `waqf-restore-check*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les trois minuteries.
   `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`
   (et, quand Uptime Kuma sera en place, §4, par une alerte). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.
   `deploy.sh` lance aussi cette sauvegarde juste avant chaque migration (§2) et refuse de livrer si elle échoue.
@@ -188,7 +188,19 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
   reste classé en spam. Un agent le restaure depuis la vue spam (P1-T8).
-- **Exercice mensuel obligatoire** : restauration complète sur une VM jetable, vérification automatique (nombre de conversations, dernier message reçu, intégrité de la chaîne d'audit). Le résultat est consigné.
+- **Contrôle hebdomadaire automatique (staging, en service)** : `deploy/staging/restore-check.sh`, lancé chaque dimanche à 04 h 17 UTC par
+  `waqf-restore-check.timer`, restaure la dernière sauvegarde nocturne dans une base jetable du même serveur PostgreSQL (jamais dans la base en service),
+  y vérifie que le schéma est là et que la chaîne d'audit est intacte, vérifie la chaîne d'audit de la base en service, puis exige que la dernière ligne
+  d'audit de la sauvegarde existe encore à l'identique en service : un journal réécrit ou amputé de sa fin depuis la sauvegarde fait échouer le contrôle.
+  La base jetable est supprimée quoi qu'il arrive. Le résultat est écrit dans `/srv/waqf/backups/restore-check.last` (`OK …` ou `ECHEC …`) et un échec se
+  voit dans `systemctl --failed`. Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/restore-check.sh`.
+  Ce que ce contrôle ne prouve pas : la reprise après la perte du serveur (tout est sur le même disque), ni une réécriture qui toucherait aussi les
+  sauvegardes locales.
+- **Rôles SQL** : l'export d'une base ne contient pas les rôles (`migrator`, `app_rw`, `app_ro`, `audit_owner`…). `backup.sh` les écrit à côté de chaque
+  export, dans `<nom>.roles.sql`, sans leurs mots de passe. Sur un serveur neuf : jouer ce fichier, créer la base comme `deploy/staging/initdb/10-waqf.sql`
+  (`OWNER migrator`, collation intégrée), restaurer l'export avec `pg_restore --exit-on-error`, puis remettre les mots de passe des rôles depuis les secrets.
+- **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
+  (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.
 
 ## 4. Surveillance

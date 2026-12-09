@@ -24,6 +24,7 @@ impl Sandbox {
             "#!/bin/sh\necho \"docker $*\" >> '{log}'\n\
              case \"$*\" in\n\
              'ps '*) echo cid123 ;;\n\
+             *pg_dumpall*) [ -z \"${{FAKE_ROLES_FAIL:-}}\" ] || exit 1; printf 'CREATE ROLE app_rw;' ;;\n\
              *pg_dump*) [ -z \"${{FAKE_DUMP_FAIL:-}}\" ] || exit 1; printf 'PGDMP-fake'; [ -z \"${{FAKE_DUMP_EMPTY:-}}\" ] || true ;;\n\
              *pg_restore*) grep -q PGDMP && [ -z \"${{FAKE_RESTORE_FAIL:-}}\" ] ;;\n\
              esac\n",
@@ -85,10 +86,15 @@ fn ac_p0_t9c_backup_writes_checked_dump_private() -> TestResult {
     let out = sandbox.run(&[])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let files = sandbox.files()?;
-    assert_eq!(files.len(), 1, "une seule sauvegarde, aucun fichier temporaire : {files:?}");
+    assert_eq!(files.len(), 2, "un export et ses rôles, aucun fichier temporaire : {files:?}");
     let name = files.first().ok_or("fichier absent")?;
     assert!(name.starts_with("waqf-") && name.ends_with(".dump"), "nom attendu waqf-<date>.dump : {name}");
     let mode = |p: &Path| fs::metadata(p).map(|m| m.permissions().mode() & 0o777);
+    // Les rôles SQL ne sont pas dans l'export d'une base : ils sont gardés à côté, sans leurs mots de passe (audit M11).
+    let roles = files.get(1).ok_or("rôles absents")?;
+    assert_eq!(roles, &name.replace(".dump", ".roles.sql"), "même date que l'export");
+    assert_eq!(mode(&sandbox.backups().join(roles))?, 0o600, "rôles lisibles par leur propriétaire seul");
+    assert!(sandbox.calls().contains("pg_dumpall -h /run/waqf-pg -U postgres --roles-only --no-role-passwords"));
     assert_eq!(mode(&sandbox.backups().join(name))?, 0o600, "fichier lisible par son propriétaire seul");
     assert_eq!(mode(&sandbox.backups())?, 0o700, "dossier fermé aux autres");
     let calls = sandbox.calls();
@@ -104,7 +110,11 @@ fn ac_p0_t9c_backup_writes_checked_dump_private() -> TestResult {
 
 #[test]
 fn ac_p0_t9c_backup_failure_keeps_old_and_leaves_nothing() -> TestResult {
-    for (var, case) in [("FAKE_DUMP_FAIL", "export en échec"), ("FAKE_RESTORE_FAIL", "export illisible")] {
+    for (var, case) in [
+        ("FAKE_DUMP_FAIL", "export en échec"),
+        ("FAKE_RESTORE_FAIL", "export illisible"),
+        ("FAKE_ROLES_FAIL", "export des rôles en échec"),
+    ] {
         let sandbox = Sandbox::new(var)?;
         fs::create_dir_all(sandbox.backups())?;
         let old = sandbox.backups().join("waqf-20260101T000000Z.dump");
@@ -126,10 +136,14 @@ fn ac_p0_t9c_backup_keeps_last_14() -> TestResult {
     fs::create_dir_all(sandbox.backups())?;
     for day in 1..=20 {
         fs::write(sandbox.backups().join(format!("waqf-202601{day:02}T000000Z.dump")), "PGDMP-old")?;
+        fs::write(sandbox.backups().join(format!("waqf-202601{day:02}T000000Z.roles.sql")), "CREATE ROLE app_rw;")?;
     }
     let out = sandbox.run(&[])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let files = sandbox.files()?;
+    let all = sandbox.files()?;
+    assert_eq!(all.iter().filter(|f| f.ends_with(".roles.sql")).count(), 14, "les rôles suivent leur export : {all:?}");
+    assert!(!all.contains(&"waqf-20260101T000000Z.roles.sql".to_owned()), "rôles de la plus ancienne supprimés");
+    let files: Vec<String> = all.into_iter().filter(|f| f.ends_with(".dump")).collect();
     assert_eq!(files.len(), 14, "14 sauvegardes gardées : {files:?}");
     assert!(!files.contains(&"waqf-20260101T000000Z.dump".to_owned()), "la plus ancienne est supprimée");
     assert!(files.contains(&"waqf-20260120T000000Z.dump".to_owned()), "la précédente est gardée");
@@ -150,8 +164,8 @@ fn ac_p0_t9c_backup_before_migration_rotates_apart() -> TestResult {
     let out = sandbox.run_with(&["--before-migration"], &[])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let files = sandbox.files()?;
-    let nightly = files.iter().filter(|f| f.starts_with("waqf-")).count();
-    let before = files.iter().filter(|f| f.starts_with("avant-migration-")).count();
+    let nightly = files.iter().filter(|f| f.starts_with("waqf-") && f.ends_with(".dump")).count();
+    let before = files.iter().filter(|f| f.starts_with("avant-migration-") && f.ends_with(".dump")).count();
     assert_eq!((nightly, before), (14, 5), "nocturnes intactes, 5 d'avant migration : {files:?}");
     assert!(!files.contains(&"avant-migration-20260104T000000Z.dump".to_owned()), "les plus anciennes partent");
     Ok(())
