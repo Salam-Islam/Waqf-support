@@ -62,6 +62,17 @@ async fn seed(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
+/// Les bruts en attente (05, 06) reçoivent une issue sans expéditeur : plus rien n'attend son traitement.
+async fn drain(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ('0190a8f0-0000-7000-8000-000000000105', 'failed'),
+           ('0190a8f0-0000-7000-8000-000000000106', 'failed')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Lance l'effacement sous le rôle `migrator` (celui de l'exploitation) : empreintes des bruts à supprimer, en hexa.
 async fn erase(conn: &mut PgConnection, contact: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;
@@ -73,6 +84,8 @@ async fn erase(conn: &mut PgConnection, contact: &str) -> Result<Vec<String>, sq
     hashes
 }
 
+const OBJECT_IN_USE: &str = "55006";
+
 fn raw(byte: &str) -> String {
     byte.repeat(32)
 }
@@ -80,6 +93,7 @@ fn raw(byte: &str) -> String {
 #[sqlx::test]
 async fn ac_p1_t2_erasure_finds_every_raw_of_contact(pool: PgPool) -> TestResult {
     seed(&pool).await?;
+    drain(&pool).await?;
     let mut conn = pool.acquire().await?;
     // Reçu, refusé, doublon, écrit par un tiers dans sa conversation, écrit par elle ailleurs, adresse non vérifiée.
     assert_eq!(erase(&mut conn, NADIA).await?, ["01", "02", "03", "07", "08", "09"].map(raw));
@@ -114,16 +128,49 @@ async fn ac_p1_t2_erasure_refused_while_reply_queued(pool: PgPool) -> TestResult
     )
     .execute(&pool)
     .await?;
+    // Les bruts en attente (05, 06) ont leur issue : seul le refus pour la réponse en file reste à voir.
+    drain(&pool).await?;
     let mut conn = pool.acquire().await?;
-    assert!(erase(&mut conn, NADIA).await.is_err(), "une réponse en file se termine ou s'annule d'abord");
-    let purged: i64 = sqlx::query_scalar("SELECT count(*) FROM inbound_purges").fetch_one(&pool).await?;
-    assert_eq!(purged, 0, "rien n'est fait à moitié");
+    assert_eq!(
+        refusal(&mut conn).await?,
+        Some(OBJECT_IN_USE.to_owned()),
+        "une réponse en file se termine ou s'annule d'abord"
+    );
+    sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE idempotency_key = 'send_email:f3'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(erase(&mut conn, NADIA).await?.len(), 6, "possible une fois la réponse annulée");
     Ok(())
+}
+
+/// Un brut stocké sans issue : son expéditeur n'est pas encore connu, il échapperait à l'effacement.
+#[sqlx::test]
+async fn ac_p1_t2_erasure_refused_while_raw_pending(pool: PgPool) -> TestResult {
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(refusal(&mut conn).await?, Some(OBJECT_IN_USE.to_owned()));
+    let unchanged: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM inbound_purges) + (SELECT count(*) FROM outbox WHERE recipient = 'erased@invalid')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(unchanged, 0, "refus sans aucun changement");
+    Ok(())
+}
+
+/// SQLSTATE du refus de `erase_mail_traces` pour Nadia.
+async fn refusal(conn: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+    match erase(conn, NADIA).await {
+        Ok(_) => Ok(None),
+        Err(sqlx::Error::Database(e)) => Ok(e.code().map(|c| c.into_owned())),
+        Err(e) => Err(e),
+    }
 }
 
 #[sqlx::test]
 async fn ac_p1_t2_erasure_rights(pool: PgPool) -> TestResult {
     seed(&pool).await?;
+    drain(&pool).await?;
     let mut conn = pool.acquire().await?;
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
     let frozen = Some("23000".to_string());
@@ -149,6 +196,14 @@ async fn ac_p1_t2_erasure_rights(pool: PgPool) -> TestResult {
     ] {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, expected, "app_rw : {sql}");
     }
+    // Le déclencheur laisse `migrator` seul écrire la valeur d'effacement : aucune fonction `SECURITY DEFINER` à lui ne
+    // doit exister, sinon l'application pourrait l'appeler et écrire sous son nom.
+    let definer: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_proc WHERE prosecdef AND proowner = (SELECT oid FROM pg_roles WHERE rolname = 'migrator')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(definer, 0, "fonction SECURITY DEFINER de migrator");
     for (sql, expected) in [
         ("SELECT sender_sha256 FROM inbound_outcomes", denied),
         ("SELECT inbound_id, reason, purged_at FROM inbound_purges", None),

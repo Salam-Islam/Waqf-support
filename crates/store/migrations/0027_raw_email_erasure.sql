@@ -39,8 +39,11 @@ END $$;
 -- Renvoie l'empreinte de chaque brut nouvellement purgé : le fichier `<blob_dir>/sha256/ab/cd/<empreinte>` est à
 -- supprimer ensuite (aucune suppression de fichier depuis la base). Bruts concernés : ceux des conversations du contact,
 -- ceux des messages qu'il a écrits ailleurs, et ceux dont l'expéditeur a l'une de ses adresses (vérifiées ou non).
--- Refus si une réponse à ce contact est encore en file (la terminer ou l'annuler d'abord). Le reste de la liste
--- d'effacement (fiche, textes, métadonnées) est P2-T8b.
+-- À lancer application ARRÊTÉE (sinon un email reçu ou une réponse mise en file pendant l'appel lui échappe). Refus,
+-- sans rien changer, si une réponse à ce contact est encore en file (la terminer ou l'annuler d'abord) ou si un brut
+-- stocké attend encore son traitement (son expéditeur n'est pas encore connu : laisser l'application finir le lot).
+-- Pièces jointes et copies PNG (fichiers à part, partagés par contenu) : non traitées ici. Le reste de la liste
+-- d'effacement (fiche, textes, métadonnées, pièces jointes) est P2-T8b.
 CREATE FUNCTION public.erase_mail_traces(p_contact uuid) RETURNS SETOF bytea
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -50,6 +53,12 @@ BEGIN
   SELECT coalesce(array_agg(m.id), '{}') INTO v_messages FROM public.messages m
    WHERE m.author_contact_id = p_contact
       OR m.conversation_id IN (SELECT c.id FROM public.conversations c WHERE c.contact_id = p_contact);
+  IF EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.status = 'stored'
+              AND NOT EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = i.id)
+              AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id)) THEN
+    RAISE EXCEPTION 'email stocké pas encore traité : laisser l''application finir, puis l''arrêter avant l''effacement'
+      USING ERRCODE = 'object_in_use';
+  END IF;
   IF EXISTS (SELECT 1 FROM public.outbox o WHERE o.message_id = ANY (v_messages)
               AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL) THEN
     RAISE EXCEPTION 'réponse en file pour ce contact : la terminer ou l''annuler avant l''effacement'

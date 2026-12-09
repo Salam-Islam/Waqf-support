@@ -185,11 +185,18 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   propriétaire du 8 déc. 2026, réglage à offrir ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
 - **Effacer les traces email d'un contact** (demande d'effacement ; l'écran et le reste de la liste d'effacement viennent en P2-T8b) :
-  1. Annuler ou laisser partir toute réponse en file pour ce contact (sinon la procédure refuse, sans rien changer).
+  1. Annuler ou laisser partir toute réponse en file pour ce contact, laisser l'application traiter les emails reçus, puis **arrêter
+     l'application** (un email reçu ou une réponse mise en file pendant l'appel lui échapperait). La procédure refuse, sans rien changer,
+     s'il reste une réponse en file pour ce contact ou un email stocké pas encore traité.
   2. Sous le rôle `migrator`, en une transaction : `SELECT encode(h, 'hex') FROM erase_mail_traces('<identifiant du contact>') AS h;`.
      Les bruts trouvés sont marqués purgés et les adresses de destinataire remplacées par `erased@invalid` (DATA_MODEL, liste d'effacement).
-  3. Supprimer chaque fichier `<blob_dir>/sha256/<2 premiers>/<2 suivants>/<empreinte>` de la liste renvoyée. Rejouée, la procédure ne renvoie
-     que les bruts nouvellement trouvés : garder la liste jusqu'à la fin de l'étape 3. Les sauvegardes s'effacent au fil de leur rotation.
+  3. Supprimer chaque fichier `<blob_dir>/sha256/<2 premiers>/<2 suivants>/<empreinte>` de la liste renvoyée, puis redémarrer l'application.
+     Liste perdue : `SELECT encode(i.raw_sha256, 'hex') FROM inbound_emails i JOIN inbound_purges p ON p.inbound_id = i.id WHERE p.reason = 'erasure';`
+     redonne tous les bruts purgés (supprimer un fichier déjà absent ne fait rien). Les sauvegardes s'effacent au fil de leur rotation.
+  Ce que la procédure ne fait pas encore (P2-T8b) : fiche du contact, textes des messages, métadonnées, **pièces jointes et copies PNG** (fichiers
+  à part, partagés par contenu entre messages). Elle ne retrouve pas un brut refusé, doublon ou en échec dont l'expéditeur était illisible ou dont
+  le fichier était déjà illisible au traitement, ni ceux d'une adresse retirée de la fiche. Elle purge aussi le brut d'un tiers écrit dans une
+  conversation du contact (il le cite ou s'adresse à lui).
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
