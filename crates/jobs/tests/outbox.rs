@@ -482,6 +482,8 @@ async fn sent_raw(pool: &PgPool) -> Result<String, Error> {
 async fn ac_p1_t9b_quote_ignores_third_party_message(pool: PgPool) -> TestResult {
     fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
     later_inbound(&pool, "0190a8f0-0000-7000-8000-0000000000d2", false, "human").await?;
+    // L'auteur seul suffit à l'écarter, même sans la marque « expéditeur différent ».
+    sqlx::query("UPDATE email_meta SET sender_mismatch = false").execute(&pool).await?;
     let raw = sent_raw(&pool).await?;
     assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
     assert!(!raw.contains("autre-9@example.com"), "{raw}");
@@ -514,5 +516,17 @@ async fn ac_p1_t9b_quote_ignores_automatic_message(pool: PgPool) -> TestResult {
     let raw = sent_raw(&pool).await?;
     assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
     assert!(raw.contains("In-Reply-To: <autre-9@example.com>"), "{raw}");
+    Ok(())
+}
+
+/// Conversation liée ouverte par une autre adresse que celle du fil d'origine : son premier email porte « expéditeur
+/// différent » mais vient de son propre contact. La réponse garde le fil et la citation (relecture de la PR #89).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9b_quote_kept_for_linked_conversation_opener(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE email_meta SET sender_mismatch = true").execute(&pool).await?;
+    let raw = sent_raw(&pool).await?;
+    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
+    assert!(raw.contains("reste noir"), "{raw}");
     Ok(())
 }
