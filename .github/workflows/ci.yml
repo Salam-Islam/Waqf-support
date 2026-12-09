@@ -111,6 +111,55 @@ jobs:
           cargo kani setup
           cargo kani --tests -p domain
 
+  # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
+  # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job. Cache Cargo relu sans être écrit (il est rempli par `check`).
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Libérer de l'espace disque
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # le job exécute du code tiers
+          fetch-depth: 0
+      - name: Faut-il lancer la mutation ?
+        id: scope
+        run: |
+          if git diff --quiet "origin/${{ github.base_ref }}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*'; then
+            echo "mutants : aucun code Rust modifié, rien à muter"; echo run=false >> "$GITHUB_OUTPUT"
+          else
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        run: rustup toolchain install
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.tools
+          key: mutants-tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-v2-${{ runner.os }}-
+      - if: steps.scope.outputs.run == 'true'
+        name: Installer just, cargo-nextest et cargo-mutants (versions de tools.toml)
+        run: |
+          echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
+          for tool in just cargo-nextest cargo-mutants; do
+            cargo install --locked "$tool@$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" tools.toml)"
+          done
+      - if: steps.scope.outputs.run == 'true'
+        run: just mutants-diff "origin/${{ github.base_ref }}" --in-place
+
   # Tests bout en bout (P0-T7b) : Playwright sous Chromium, contre le vrai binaire. Aucune exécution de script npm à l'installation.
   e2e:
     runs-on: ubuntu-24.04

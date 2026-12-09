@@ -7,3 +7,4 @@ cargo-deny = "0.22.1"
 [ci]
 kani-verifier = "0.68.0"
 gitleaks = "8.30.1"
+cargo-mutants = "27.1.0"

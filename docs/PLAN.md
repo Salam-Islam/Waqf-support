@@ -441,7 +441,8 @@ Tests d'abord : le test de corpus lui-même (100 %).
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
 
 **[ ] P2-T1 — Simulation déterministe** : crate `sim` (VERIFICATION §4), `MemoryRepo` passant la batterie de contrat de `PgRepo` (+ sous-ensemble nocturne sur PostgreSQL), invariants déjà implémentés à cette date (INV-1 à INV-6, INV-8, INV-9, INV-11 ; INV-7 ajouté en P2-T8b, INV-10 en P5-T1), `regressions.txt`, 200 graines en CI, 1 000 la nuit tant que le dépôt est privé (10 000 ensuite).
-**[ ] P2-T2 — Preuves et mutation** : preuves K5, K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` avec seuils (TESTING §2), chaque semaine.
+**[x] P2-T2a — Mutation sur chaque PR et TESTING honnête** (demande du propriétaire, 9 déc. 2026) : job CI `mutants` et recette `just mutants-diff` (`cargo-mutants --in-diff`, sur le seul code Rust modifié par la PR ; un mutant manqué fait échouer) ; TESTING.md dit pour chaque couche si elle est en place, prévue (avec sa tâche) ou non planifiée. Tests : `ac_p2_t2a_mutants_on_pr_diff`, `ac_p2_t2a_testing_doc_matches_reality`.
+**[ ] P2-T2b — Preuves et mutation complète** : preuves K5, K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` sur tout `domain`, `mail::thread`, `ai::verify` avec seuils (TESTING §2), chaque semaine.
 **[ ] P2-T3 — Fuzzing** : cibles (parseur email, nettoyeur, normalisation arabe, jeton de réponse), corpus versionné, workflow de nuit.
 **[ ] P2-T4 — SLA et tâches planifiées** : échéances (durées écoulées en UTC), auto-résolution à 168 h (jamais pour une demande sensible), auto-clôture à 720 h, réveil des `Snoozed`, vue « en retard ». Tests : AC-CONV-2, AC-CONV-3, preuve K8.
 **[ ] P2-T5 — Recherche agents** : FTS + normalisation arabe + trigrammes, syntaxe `tag:` `lang:` `from:`. Tests : `prop_arabic_normalize_idempotent`, `ac_p2_t5_search_under_500ms_100k` (données synthétiques).
