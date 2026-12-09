@@ -34,7 +34,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
         "WITH gone AS (UPDATE outbox SET dead_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = 'unknown_result'
                        WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
                          AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-                              OR (attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
+                              OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
                        RETURNING (payload->>'message_id')::uuid AS message_id)
          UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
     )

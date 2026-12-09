@@ -427,3 +427,19 @@ async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -
     assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
     Ok(())
 }
+
+/// Relecture de la PR #90 : la cinquième tentative, encore sous bail, n'est pas classée « résultat inconnu » par un
+/// autre travailleur ; elle ne l'est qu'à l'échéance de son bail.
+#[sqlx::test]
+async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    sqlx::query("UPDATE outbox SET attempts = 4").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let last = claim_at(&app, T0).await?.ok_or("cinquième tentative")?;
+    assert_eq!(last.attempts, 5);
+    assert!(claim_at(&app, T0 + SECOND).await?.is_none());
+    assert_eq!(outcome(&pool).await?, (None, "queued".to_owned(), false, false));
+    assert!(send::finish_sent(&app, testkit::send_worker_capability(), &last, Timestamp::from_unix_micros(T0)?).await?);
+    assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
+    Ok(())
+}
