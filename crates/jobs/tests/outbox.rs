@@ -148,6 +148,7 @@ async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
     };
     assert_eq!(header("message-id").as_deref(), Some(format!("<{MESSAGE}@reply.example.org>").as_str()));
     assert_eq!(header("in-reply-to").as_deref(), Some("<client-1@example.net>"));
+    assert!(raw.contains("reste noir"), "le dernier message du client est cité : {raw}");
     assert_eq!(header("references").as_deref(), Some("<client-0@example.net> <client-1@example.net>"));
     assert!(header("subject").is_some_and(|s| s.contains("[WS-")), "{raw}");
     let reply_to = header("reply-to").ok_or("pas de Reply-To")?;
@@ -484,18 +485,24 @@ async fn ac_p1_t9b_quote_ignores_third_party_message(pool: PgPool) -> TestResult
     let raw = sent_raw(&pool).await?;
     assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
     assert!(!raw.contains("autre-9@example.com"), "{raw}");
+    assert!(
+        !raw.contains("reste noir"),
+        "le dernier message reçu n'est pas celui du contact : rien n'est cité : {raw}"
+    );
     assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
     Ok(())
 }
 
-/// Un email au nom du contact mais rattaché sans authentification (usurpation possible) n'est ni cité ni référencé.
+/// Un email au nom du contact mais rattaché sans authentification (usurpation possible) sert au fil mais n'est pas
+/// cité, et la réponse ne cite pas non plus un message plus ancien.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t9b_quote_ignores_unverified_attachment(pool: PgPool) -> TestResult {
     fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
     later_inbound(&pool, "0190a8f0-0000-7000-8000-0000000000d1", true, "human").await?;
     let raw = sent_raw(&pool).await?;
     assert!(!raw.contains("TEXTE-A-NE-PAS-CITER"), "{raw}");
-    assert!(raw.contains("In-Reply-To: <client-1@example.net>"), "{raw}");
+    assert!(!raw.contains("reste noir"), "pas de retour à un message plus ancien : {raw}");
+    assert!(raw.contains("In-Reply-To: <autre-9@example.com>"), "{raw}");
     Ok(())
 }
 

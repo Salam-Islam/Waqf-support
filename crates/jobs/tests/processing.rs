@@ -133,31 +133,34 @@ async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-/// Audit du 9 déc. 2026 (G1) : des emails usurpés (suspects) ou rangés en indésirables au nom d'un expéditeur ne
-/// comptent pas contre ses vrais emails, qui restent « humains » et rouvrent donc sa conversation.
+/// Audit du 9 déc. 2026 (G1) : le décompte de boucle ne mêle pas les emails authentifiés (DMARC `pass` pour le domaine
+/// du `From`) et les autres. Des emails usurpés au nom d'un expéditeur ne font pas classer « boucle » ses vrais emails.
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_loop_rate_ignores_spoofed_and_junk(pool: PgPool) -> TestResult {
+async fn ac_p1_t5_loop_rate_counts_same_alignment_only(pool: PgPool) -> TestResult {
     let mut f = Fixture::new(pool, "loop-spoof").await?;
     let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
-    let flags = [
-        "UPDATE email_meta SET suspicion = '{dmarc_not_pass}' WHERE rfc_message_id LIKE $1",
-        "UPDATE email_meta SET from_junk = true WHERE rfc_message_id LIKE $1",
-    ];
-    for (round, flag) in flags.into_iter().enumerate() {
-        for n in 0..max {
-            let id = format!("faux-{round}-{n}@example.net");
-            f.receive(MailFolder::Inbox, email("imam@example.net", &id, "", "faux")).await?;
-        }
-        sqlx::query(flag).bind(format!("faux-{round}-%")).execute(&f.pool).await?;
-        f.receive(MailFolder::Inbox, email("imam@example.net", &format!("vrai-{round}@example.net"), "", "vrai"))
-            .await?;
+    for n in 0..max {
+        f.receive(MailFolder::Inbox, email("Imam@Example.net", &format!("faux-{n}@example.net"), "", "faux")).await?;
     }
-    let categories: Vec<String> = sqlx::query_scalar(
-        "SELECT category FROM email_meta WHERE rfc_message_id LIKE 'vrai-%' ORDER BY rfc_message_id",
+    let mut conn = f.pool.acquire().await?;
+    let later = Timestamp::from_unix_micros(now()?.as_unix_micros() + 60_000_000)?;
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", false, later).await?, max);
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", true, later).await?, 0);
+    // Trois emails authentifiés, un `pass` pour un autre domaine (ne prouve rien) : seuls les trois comptent.
+    sqlx::query(
+        "UPDATE email_meta SET auth_results = '{\"dmarc\": \"pass\", \"dmarc_from\": \"example.net\"}'
+         WHERE rfc_message_id IN ('faux-0@example.net', 'faux-1@example.net', 'faux-2@example.net')",
     )
-    .fetch_all(&f.pool)
+    .execute(&f.pool)
     .await?;
-    assert_eq!(categories, ["human", "human"]);
+    sqlx::query(
+        "UPDATE email_meta SET auth_results = '{\"dmarc\": \"pass\", \"dmarc_from\": \"example.com\"}'
+         WHERE rfc_message_id = 'faux-3@example.net'",
+    )
+    .execute(&f.pool)
+    .await?;
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "IMAM@example.net", true, later).await?, 3);
+    assert_eq!(store::ingest::recent_from_sender(&mut conn, "imam@example.net", false, later).await?, max - 3);
     Ok(())
 }
 
