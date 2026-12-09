@@ -293,10 +293,24 @@ async fn ac_p1_t9b_two_workers_never_claim_same_row(pool: PgPool) -> TestResult 
     let claimed: Vec<_> = [a?, b?].into_iter().flatten().collect();
     assert_eq!(claimed.len(), 1);
     assert_eq!((claimed[0].message_id.as_str(), claimed[0].attempts), (message.to_string().as_str(), 1));
-    // Le bail tient : personne d'autre avant son expiration ; après, une deuxième tentative.
+    // Le bail tient : personne d'autre avant son expiration.
     assert!(claim_at(&app, T0 + 60 * SECOND).await?.is_none());
-    let again = claim_at(&app, T0 + 301 * SECOND).await?.ok_or("bail expiré : à reprendre")?;
-    assert_eq!(again.attempts, 2);
+    assert_eq!(outcome(&pool).await?, (None, "queued".to_owned(), false, false));
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (G3) : un travailleur a réservé la ligne puis n'a rien inscrit (arrêt, ou base injoignable
+/// après l'accord du serveur SMTP). Le courriel est peut-être parti : dès la première tentative, le bail expiré met
+/// fin à la ligne en `unknown_result`, sans aucun renvoi automatique (EMAIL §4.4).
+#[sqlx::test]
+async fn ac_p1_t9b_lost_lease_never_resent(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let first = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert_eq!(first.attempts, 1);
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none(), "aucune deuxième tentative");
+    assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
+    assert!(claim_at(&app, T0 + 86_400 * SECOND).await?.is_none());
     Ok(())
 }
 
@@ -411,5 +425,21 @@ async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -
         !send::finish_sent(&app, testkit::send_worker_capability(), &claimed, Timestamp::from_unix_micros(T0)?).await?
     );
     assert_eq!(outcome(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned(), false, true));
+    Ok(())
+}
+
+/// Relecture de la PR #90 : la cinquième tentative, encore sous bail, n'est pas classée « résultat inconnu » par un
+/// autre travailleur ; elle ne l'est qu'à l'échéance de son bail.
+#[sqlx::test]
+async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    sqlx::query("UPDATE outbox SET attempts = 4").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let last = claim_at(&app, T0).await?.ok_or("cinquième tentative")?;
+    assert_eq!(last.attempts, 5);
+    assert!(claim_at(&app, T0 + SECOND).await?.is_none());
+    assert_eq!(outcome(&pool).await?, (None, "queued".to_owned(), false, false));
+    assert!(send::finish_sent(&app, testkit::send_worker_capability(), &last, Timestamp::from_unix_micros(T0)?).await?);
+    assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     Ok(())
 }

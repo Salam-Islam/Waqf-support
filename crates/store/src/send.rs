@@ -1,7 +1,8 @@
 //! File d'envoi des réponses publiques (P1-T9b2b, EMAIL §4.4) : réservation à bail, issue d'un envoi, contexte du message.
 //! Une ligne `send_email` de l'outbox est réservée en une courte transaction (`FOR UPDATE SKIP LOCKED`, tentative
-//! comptée, bail posé), puis l'envoi se fait sans transaction ouverte. Un travailleur disparu laisse sa ligne se
-//! reprendre à l'expiration du bail ; après la dernière tentative, elle se termine en `unknown_result`.
+//! comptée, bail `lease_until` posé), puis l'envoi se fait sans transaction ouverte. Une issue inscrite (envoyé, échec,
+//! relance planifiée) retire le bail. Un travailleur disparu laisse un bail échu : sa ligne se termine en
+//! `unknown_result` dès la première tentative, sans renvoi automatique (le courriel est peut-être parti).
 
 use domain::MessageId;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
@@ -27,11 +28,13 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
-    // Les lignes dont la dernière tentative a perdu son bail : fin, résultat inconnu.
+    // Bail échu sans issue inscrite : le courriel est peut-être parti. Fin, résultat inconnu, jamais de renvoi
+    // automatique (EMAIL §4.4), dès la première tentative.
     sqlx::query(
         "WITH gone AS (UPDATE outbox SET dead_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = 'unknown_result'
                        WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
-                         AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                         AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                              OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
                        RETURNING (payload->>'message_id')::uuid AS message_id)
          UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
     )
@@ -42,9 +45,9 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = (o.payload->>'message_id')::uuid
                        WHERE o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
-                         AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
+                         AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
-         UPDATE outbox o SET attempts = o.attempts + 1, next_attempt_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
+         UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
          FROM next WHERE o.id = next.id RETURNING o.id::text, o.payload->>'message_id', o.attempts"
     )
     .bind(micros)
@@ -70,7 +73,7 @@ pub async fn finish_sent(
 ) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
     let done = sqlx::query(
-        "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL
+        "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL, lease_until = NULL
          WHERE id = $2::uuid AND sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL",
     )
     .bind(now.as_unix_micros())
@@ -129,7 +132,7 @@ pub async fn finish_failed(
     let delay = retry_after.map(|d| i64::try_from(d.as_secs())).transpose().map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "UPDATE outbox SET send_error = $3,
+        "UPDATE outbox SET send_error = $3, lease_until = NULL,
                            dead_at = CASE WHEN $4::bigint IS NULL THEN ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') END,
                            next_attempt_at = CASE WHEN $4::bigint IS NULL THEN next_attempt_at
                                                   ELSE ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $4::bigint * interval '1 second' END
