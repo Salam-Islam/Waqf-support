@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("admin-emails-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+<h1>{{ tr.msg("admin-emails-title") }}</h1>
+<p class="hint">{{ tr.msg("admin-emails-intro") }} {{ max }}</p>
+{%- if rows.is_empty() %}
+<p>{{ tr.msg("admin-emails-empty") }}</p>
+{%- else %}
+<table class="tags">
+<caption>{{ tr.msg("admin-emails-caption") }}</caption>
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("admin-emails-received") }}</th>
+<th scope="col">{{ tr.msg("admin-emails-mailbox") }}</th>
+<th scope="col">{{ tr.msg("admin-emails-folder") }}</th>
+<th scope="col">{{ tr.msg("admin-emails-issue") }}</th>
+<th scope="col">{{ tr.msg("admin-emails-size") }}</th>
+<th scope="col">{{ tr.msg("admin-emails-id") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for r in rows %}
+<tr>
+<td><time dir="ltr">{{ r.received_at }} UTC</time></td>
+<td><bdi>{{ r.mailbox }}</bdi></td>
+<td>{{ tr.msg(r.folder) }}</td>
+<td>{{ tr.msg(r.issue) }}</td>
+<td><bdi>{{ r.kib }} {{ tr.msg("unit-kib") }}</bdi></td>
+<td><code dir="ltr">{{ r.id_tail }}</code></td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- endif %}
+</main>
+{% endblock %}
