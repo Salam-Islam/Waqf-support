@@ -8,7 +8,7 @@
 #   2. SSH : clé seulement, root refusé, seuls `debian` et `deploy` admis ;
 #   3. pare-feu : tout refusé en entrée sauf 22/tcp (provisoire), 80/tcp, 443/tcp ;
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
-#   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle vérifiée ;
+#   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle SHA-256 épinglée dans ce script ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
 #   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 6 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
@@ -20,6 +20,11 @@ set -euo pipefail
 [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
 
 readonly COSIGN_VERSION=3.1.6
+# Sommes SHA-256 des paquets de CETTE version, relevées une fois (9 déc. 2026) et relues dans la PR. Changer de version
+# impose de changer les trois lignes : le test ac_p0_t9c_server_cosign_matches_ci et le script refusent sinon.
+readonly COSIGN_SUMS_FOR=3.1.6
+readonly COSIGN_SHA256_AMD64=ad32dc7a46ca449109a07180d2d0f44b1b462dce82b09337f626c0afca87601c
+readonly COSIGN_SHA256_ARM64=3fb7e85a5b1576bbb4daf2c30634893c45883e564e130da36e8b363034cee12a
 readonly DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 export DEBIAN_FRONTEND=noninteractive
 
@@ -75,12 +80,17 @@ docker compose version
 
 echo "== 6/7 cosign $COSIGN_VERSION (et IPv6 de Sigstore)"
 if ! command -v cosign >/dev/null || ! cosign version 2>/dev/null | grep -q "$COSIGN_VERSION"; then
+	[[ $COSIGN_SUMS_FOR == "$COSIGN_VERSION" ]] || { echo "Sommes de cosign relevées pour la version $COSIGN_SUMS_FOR, pas $COSIGN_VERSION : les relever à nouveau." >&2; exit 1; }
+	arch=$(dpkg --print-architecture)
+	case "$arch" in
+		amd64) sum=$COSIGN_SHA256_AMD64 ;;
+		arm64) sum=$COSIGN_SHA256_ARM64 ;;
+		*) echo "Architecture $arch sans somme de contrôle de cosign épinglée : arrêt." >&2; exit 1 ;;
+	esac
 	tmp=$(mktemp -d)
-	base="https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}"
-	deb="cosign_${COSIGN_VERSION}_$(dpkg --print-architecture).deb"
-	curl -fsSL "$base/$deb" -o "$tmp/$deb"
-	curl -fsSL "$base/cosign_checksums.txt" -o "$tmp/checksums.txt"
-	(cd "$tmp" && grep " $deb\$" checksums.txt | sha256sum --check --status) || { echo "Somme de contrôle de cosign invalide." >&2; exit 1; }
+	deb="cosign_${COSIGN_VERSION}_${arch}.deb"
+	curl -fsSL "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/$deb" -o "$tmp/$deb"
+	echo "$sum  $tmp/$deb" | sha256sum --check --status || { echo "Somme de contrôle de cosign invalide." >&2; exit 1; }
 	dpkg -i "$tmp/$deb" >/dev/null
 	rm -rf "$tmp"
 fi

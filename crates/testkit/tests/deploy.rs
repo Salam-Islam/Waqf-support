@@ -42,6 +42,16 @@ impl Sandbox {
             // Filtre de sortie du courrier (P0-T9c4) : actif ici ; son absence est testée dans `egress.rs`.
             ("systemctl", "true"),
         ];
+        // Le script est copié à côté d'un faux `backup.sh` (G10) : il note son appel et son dossier, et échoue si FAKE_BACKUP_FAIL est posé.
+        fs::create_dir_all(dir.join("scripts"))?;
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
+        fs::copy(real, dir.join("scripts/deploy.sh"))?;
+        let backup = format!(
+            "#!/bin/sh\necho \"backup backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
+            log.display()
+        );
+        fs::write(dir.join("scripts/backup.sh"), backup)?;
+        fs::set_permissions(dir.join("scripts/backup.sh"), fs::Permissions::from_mode(0o755))?;
         for (tool, body) in tools {
             let script =
                 format!("#!/bin/sh\necho \"{tool} digest=${{WAQF_APP_DIGEST:-}} $*\" >> '{}'\n{body}\n", log.display());
@@ -53,7 +63,7 @@ impl Sandbox {
     }
 
     fn run(&self, arg: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
+        let script = self.0.join("scripts/deploy.sh");
         let path = format!("{}:/usr/bin:/bin", self.0.join("bin").display());
         let out = Command::new("bash")
             .arg(script)
@@ -204,5 +214,65 @@ fn ac_p1_t7_deploy_starts_render_with_app() -> TestResult {
         assert!(up.contains(&format!("digest={digest}")), "{up}");
         assert!(up.ends_with("up --detach --wait app caddy render"), "render absent du démarrage : {up}");
     }
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (G10) : le retour arrière remet l'ancienne image, jamais l'ancien schéma. Avec une version en
+/// service, une sauvegarde est donc faite juste avant la migration ; si elle échoue, rien n'est migré ni démarré.
+#[test]
+fn ac_p0_t9b_deploy_backs_up_before_migrate() -> TestResult {
+    let sandbox = Sandbox::new("backup-order")?;
+    let (previous, new) = (digest('1'), digest('2'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_BACKUPS", "/tmp/sauvegardes-test")])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = sandbox.calls();
+    let position = |step: &str| calls.iter().position(|c| c.contains(step));
+    let order = [position("pull"), position("backup backups=/tmp/sauvegardes-test"), position("run --rm migrate")];
+    assert!(
+        order.iter().all(Option::is_some) && order.is_sorted(),
+        "pull, sauvegarde, migrate attendus dans l'ordre : {calls:?}"
+    );
+
+    // Sans WAQF_BACKUPS dans l'environnement : le dossier posé par setup-server.sh.
+    let sandbox = Sandbox::new("backup-default")?;
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    assert!(sandbox.run(&new, &[("FAKE_HEALTHY", &new)])?.status.success());
+    assert!(sandbox.calls().contains(&"backup backups=/srv/waqf/backups".to_owned()), "{:?}", sandbox.calls());
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_refuses_when_backup_fails() -> TestResult {
+    let sandbox = Sandbox::new("backup-fails")?;
+    let (previous, new) = (digest('3'), digest('4'));
+    fs::write(sandbox.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_BACKUP_FAIL", "1")])?;
+    assert!(!out.status.success(), "sauvegarde en échec : le déploiement doit échouer");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("sauvegarde avant migration en échec, version en service inchangée"), "{stderr}");
+    let calls = sandbox.calls();
+    assert!(calls.iter().any(|c| c.starts_with("backup ")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|c| c.contains("migrate") || c.contains(" up ")),
+        "ni migration ni démarrage : {calls:?}"
+    );
+    assert_eq!(sandbox.current(), Some(previous), "digest en service inchangé");
+    Ok(())
+}
+
+#[test]
+fn ac_p0_t9b_deploy_first_run_skips_backup() -> TestResult {
+    let sandbox = Sandbox::new("backup-first")?;
+    let new = digest('5');
+    // Même un faux `backup.sh` qui échouerait ne gêne pas le tout premier déploiement (base vide).
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new), ("FAKE_BACKUP_FAIL", "1")])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!sandbox.calls().iter().any(|c| c.starts_with("backup ")), "{:?}", sandbox.calls());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("première livraison, pas de sauvegarde"),
+        "ligne d'information"
+    );
+    assert_eq!(sandbox.current(), Some(new));
     Ok(())
 }

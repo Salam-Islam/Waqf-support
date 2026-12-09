@@ -27,6 +27,7 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
      --certificate-oidc-issuer https://token.actions.githubusercontent.com   (refus si la signature est invalide)
    cosign verify-attestation --type cyclonedx …                           (même identité ; refus sans SBOM signé)
    docker compose pull app
+   backup.sh                             # si une version est en service : sauvegarde de la base juste avant la migration (échec = livraison refusée, rien n'est migré)
    docker compose run --rm migrate       # en `migrator` ; migrations « expand » uniquement, compatibles avec l'ancienne version
    docker compose up --detach --wait app caddy render
    tests de fumée (30 essais) : /readyz lu dans le conteneur Caddy sur le réseau interne (jamais public : Caddy répond 404),
@@ -35,6 +36,11 @@ Procédure (automatisée par la CI, approuvée à la main pour la production) :
 3. En cas d'échec des tests de fumée : retour automatique au digest noté ; le script sort en erreur dans tous les cas.
 ```
 Migrations « contract » (suppression de colonnes) : **une version plus tard**, jamais dans la même livraison.
+Le retour arrière remet l'ancienne image, jamais l'ancien schéma : c'est pourquoi `deploy.sh` fait une sauvegarde (`backup.sh`, dossier `WAQF_BACKUPS`,
+`/srv/waqf/backups` par défaut) juste avant toute migration quand une version est en service. Une livraison sans sauvegarde réussie est refusée, version en service
+inchangée. Au tout premier déploiement (base vide) il n'y a rien à sauvegarder. Cette copie est sur le même disque que la base (§3). Le test
+`ac_p0_t5b_migrations_never_destroy_data` refuse en plus toute migration destructive (suppression ou changement de type ou de nom d'une colonne ou d'une table) qui ne figure pas
+dans sa liste approuvée, ajoutée par une PR qui montre que la version précédente n'utilise plus la colonne.
 
 Base (P0-T9b) :
 - Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
@@ -99,7 +105,10 @@ Mise en place du serveur (une fois) :
   Ensuite, copier le contenu de `deploy/staging/` dans `/srv/waqf/staging` (propriétaire `deploy`), puis, en `deploy` : `docker login ghcr.io` (jeton `read:packages`), et
   `WAQF_DOMAIN=<sous-domaine> ./first-deploy.sh sha256:<digest>` (vérifie la signature, écrit `staging.env` et `config.local.toml`, amorce PostgreSQL, passe la main à `deploy.sh`).
   Livraisons suivantes : `set -a; . ./staging.env; set +a; ./deploy.sh sha256:<digest>`.
-- cosign, à la version de la CI (`COSIGN_VERSION` de `setup-server.sh`, tenu égal à `ci.yml` par le test `ac_p0_t9c_server_cosign_matches_ci`), installé depuis la release GitHub et vérifié par sa somme de contrôle. Quand la CI change de version, relancer `setup-server.sh` sur le serveur : il réinstalle cosign si la version diffère.
+- cosign, à la version de la CI (`COSIGN_VERSION` de `setup-server.sh`, tenu égal à `ci.yml` par le test `ac_p0_t9c_server_cosign_matches_ci`), installé depuis la release GitHub et vérifié par une somme SHA-256 **épinglée dans le script** (une somme téléchargée à la même source que le paquet ne prouverait rien).
+  Pour changer de version : relever les sommes SHA-256 des paquets `amd64` et `arm64` sur la page de la release, changer `COSIGN_VERSION`, `COSIGN_SUMS_FOR` et les deux sommes dans `setup-server.sh`
+  (et `cosign-release` dans `ci.yml`), et faire relire les sommes dans la PR ; le test `ac_p0_t9c_server_cosign_matches_ci` et le script refusent une version dont les sommes n'ont pas suivi.
+  Puis relancer `setup-server.sh` sur le serveur : il réinstalle cosign si la version diffère.
 - `docker login ghcr.io` de l'utilisateur deploy avec un jeton `read:packages` à durée limitée (paquet privé) ; aucune clé ni jeton dans la CI.
 - Paquet GHCR privé : après le premier push, réglages du paquet sur GitHub, visibilité « Private » ; sans jeton,
   `curl -sI https://ghcr.io/v2/salam-islam/waqf-support/manifests/<digest>` doit répondre 401.
@@ -131,7 +140,7 @@ accès, mots de passe et clés restent entre les mains du propriétaire (ARCHITE
    en IPv4 : dans l'audit, les deux lignes `agent.login` doivent porter des empreintes d'IP différentes, et aucune celle de la passerelle
    Docker. Sinon, pas d'`AAAA`.
 
-Journal de la première mise en service du staging (4 déc. 2026 ; VPS 2 d'OVHcloud à Strasbourg sous Debian 13, sous-domaine `staging.carnehalal.it`) :
+Journal de la première mise en service du staging (4 déc. 2026 ; VPS sous Debian 13) :
 - DNS : `A` (TTL 5 min) et `CAA 0 issue "letsencrypt.org"` sur le sous-domaine seulement ; **pas d'`AAAA`** tant que la vérification IPv6 (étape 6) n'est pas faite ;
   DNSSEC pas encore activé (il touche tout le domaine : décision du propriétaire).
 - OVHcloud livre le compte `debian` avec un mot de passe temporaire déjà expiré : première connexion en `ssh -t`, changement du mot de passe, puis clé seule
@@ -162,6 +171,7 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   `setup-server.sh` installe les unités `waqf-backup*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les deux minuteries.
   `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`
   (et, quand Uptime Kuma sera en place, §4, par une alerte). Essai à la main : `sudo -u deploy WAQF_BACKUPS=/srv/waqf/backups /srv/waqf/staging/backup.sh`.
+  `deploy.sh` lance aussi cette sauvegarde juste avant chaque migration (§2) et refuse de livrer si elle échoue.
   **Limite** : cette copie est sur le même disque que la base ; elle protège d'une erreur, pas de la perte du serveur. La copie hors serveur chiffrée
   (restic, ci-dessus) demande un stockage payant : décision du propriétaire. Restauration d'essai dans une base jetable :
   `docker exec -i <conteneur postgres> sh -c 'PGPASSWORD=$(cat /run/secrets/superuser_password) exec createdb -h /run/waqf-pg -U postgres essai'`, puis le même `exec` avec

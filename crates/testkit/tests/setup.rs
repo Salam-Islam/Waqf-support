@@ -127,6 +127,38 @@ fn ac_p0_t9c_server_cosign_matches_ci() -> TestResult {
     let script = read("setup-server.sh")?;
     let wanted = format!("readonly COSIGN_VERSION={release}");
     assert!(has_line(&script, &wanted), "setup-server.sh : {wanted} attendu (version de la CI)");
+    // Audit du 9 déc. 2026 (M13) : les sommes épinglées sont celles de cette version, pas d'une version précédente.
+    let sums_for = format!("readonly COSIGN_SUMS_FOR={release}");
+    assert!(
+        has_line(&script, &sums_for),
+        "setup-server.sh : {sums_for} attendu (sommes relevées pour la version de la CI)"
+    );
+    Ok(())
+}
+
+/// Audit du 9 déc. 2026 (M13) : une somme téléchargée à la même source que le paquet ne prouve rien. Les sommes sont
+/// des constantes relues en PR ; le paquet est vérifié contre elles avant `dpkg -i`.
+#[test]
+fn ac_p0_t9c_server_cosign_sums_pinned() -> TestResult {
+    let script = read("setup-server.sh")?;
+    for name in ["COSIGN_SHA256_AMD64", "COSIGN_SHA256_ARM64"] {
+        let prefix = format!("readonly {name}=");
+        let value =
+            script.lines().find_map(|l| l.trim().strip_prefix(prefix.as_str())).ok_or(format!("{name} absente"))?;
+        assert!(
+            value.len() == 64 && value.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+            "{name} : 64 hexadécimaux attendus"
+        );
+    }
+    assert!(!script.contains("cosign_checksums.txt"), "plus de somme téléchargée à la même source que le paquet");
+    assert!(
+        script.contains("$COSIGN_SUMS_FOR == \"$COSIGN_VERSION\""),
+        "refus si les sommes ne sont pas celles de la version"
+    );
+    assert!(script.contains("dpkg --print-architecture"), "somme choisie selon l'architecture");
+    let check = script.find("sha256sum --check --status").ok_or("vérification de la somme absente")?;
+    let install = script.find("dpkg -i").ok_or("dpkg -i absent")?;
+    assert!(check < install, "la somme est vérifiée avant `dpkg -i`");
     Ok(())
 }
 
