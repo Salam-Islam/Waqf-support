@@ -495,3 +495,43 @@ async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestR
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
     Ok(())
 }
+
+/// Audit du 9 déc. 2026 (relecture du lot 4b) : le renvoi relit la portée de lecture SOUS le verrou de la conversation.
+/// Une demande devenue sensible (et pas assignée à l'agent) entre la recherche et le verrou n'est pas renvoyée.
+#[sqlx::test]
+async fn ac_p1_t9c_resend_rechecks_scope_under_lock(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let message = "0190a8f0-0000-7000-8000-0000000000e1";
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, 'Salam', 'failed');
+         ",
+    )
+    .bind(message)
+    .bind(id.to_string())
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, send_error, dead_at)
+         VALUES ('send_email', 'send_email:e1', jsonb_build_object('message_id', $1::text), $1::uuid,
+                 'nadia@example.net', 'unknown_result', now())",
+    )
+    .bind(message)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE conversations SET sensitive = true").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let (message, now) = (MessageId::parse(message)?, Timestamp::from_unix_micros(NOW)?);
+    let refused = store::reply::resend_unknown(&app, &cap, ReadScope::AssignedSensitive, &id, &message, now).await;
+    assert!(matches!(refused, Err(RepoError::NotFound)), "{refused:?}");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 1, "rien de remis en file");
+    // Assignée à l'agent : la même demande se renvoie.
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid").bind(AGENT).execute(&pool).await?;
+    store::reply::resend_unknown(&app, &cap, ReadScope::AssignedSensitive, &id, &message, now).await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(rows, 2);
+    Ok(())
+}

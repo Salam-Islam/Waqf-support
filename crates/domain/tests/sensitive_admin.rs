@@ -113,3 +113,41 @@ fn ac_p1_t8a_may_read_table() -> TestResult {
     }
     Ok(())
 }
+
+/// Commande sans `CanAdmin`, tirée au hasard (agent ou travail de réception).
+fn command_without_admin(pick: u8, n: u128, at: Timestamp) -> Result<Command, Box<dyn std::error::Error>> {
+    let p = principal(1 + n % 3, if n.is_multiple_of(2) { Role::Agent } else { Role::KbEditor })?;
+    let cap = || authz::can_assign(&p);
+    Ok(match pick % 10 {
+        0 => Command::MarkSpam { cap: cap()? },
+        1 => Command::MarkSpamBySystem { cap: domain::authz::CanIngest::for_reception_job() },
+        2 => Command::Assign { cap: cap()?, agent: agent(1 + n % 3)? },
+        3 => Command::Resolve { cap: cap()? },
+        4 => Command::Reopen { cap: cap()? },
+        5 => Command::Snooze { cap: cap()?, until: at.checked_add(std::time::Duration::from_secs(3600))? },
+        6 => Command::Unsnooze { cap: cap()? },
+        7 => Command::SetPriority { cap: cap()?, priority: Priority::High },
+        8 => Command::ReceiveMessage { cap: domain::authz::CanIngest::for_reception_job() },
+        _ => Command::AddNote { cap: authz::can_note(&p)? },
+    })
+}
+
+proptest::proptest! {
+    /// Audit du 9 déc. 2026 (relecture du lot 4b) : quelle que soit la suite de commandes sans `CanAdmin` (agents,
+    /// éditeurs, réception), une demande sensible ne passe jamais en spam.
+    #[test]
+    fn prop_sensitive_never_spam_without_admin(picks in proptest::collection::vec((0u8..10, 0u128..6), 1..30)) {
+        let mut current = state(Sensitivity::Sensitive, ConversationStatus::Open, None).map_err(|e| proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+        let mut at = now().map_err(|e| proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+        for (pick, n) in picks {
+            let command = command_without_admin(pick, n, at).map_err(|e| proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+            if let Ok(decided) = decide(&current, command, at) {
+                current = apply(&current, decided.events()).map_err(|e| proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+            }
+            if let State::Opened(c) = &current {
+                proptest::prop_assert!(!matches!(c.status(), ConversationStatus::Spam { .. }), "{:?}", c.status());
+            }
+            at = at.checked_add(std::time::Duration::from_secs(60)).map_err(|e| proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+        }
+    }
+}

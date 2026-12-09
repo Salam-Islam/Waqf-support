@@ -71,7 +71,9 @@ async fn run(
         };
         let now = state.clock.now();
         match action {
-            Action::Resend => resend_unknown(&state.pool, &cap, &conversation, &message, now).await,
+            Action::Resend => {
+                resend_unknown(&state.pool, &cap, read_scope(&principal), &conversation, &message, now).await
+            }
             Action::Cancel => cancel_queued(&state.pool, &cap, &conversation, &message, now).await,
         }
     };
