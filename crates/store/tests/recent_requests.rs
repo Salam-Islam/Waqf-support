@@ -38,8 +38,9 @@ async fn ac_p1_t8d_recent_requests_never_return_sensitive_subject(pool: PgPool) 
     conversation(&pool, &omar, "autre-contact", false).await?;
     conversation(&pool, &omar, "autre-contact-sensible", true).await?;
     let mut conn = pool.acquire().await?;
+    let me = domain::AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
     // Portée complète : la conversation sensible est listée, mais sans sujet.
-    let all = recent_requests(&mut conn, &current, ReadScope::All).await?;
+    let all = recent_requests(&mut conn, &current, ReadScope::All, me).await?;
     assert_eq!(all.len(), 2, "{all:?}");
     assert!(
         all.iter().all(|r| r.sensitive == r.subject.is_none()),
@@ -47,7 +48,7 @@ async fn ac_p1_t8d_recent_requests_never_return_sensitive_subject(pool: PgPool) 
     );
     assert!(all.iter().any(|r| r.sensitive) && !format!("{all:?}").contains("sujet-confidentiel"), "{all:?}");
     // Autre portée : aucune conversation sensible, et toujours aucun sujet sensible.
-    let other = recent_requests(&mut conn, &current, ReadScope::NonSensitive).await?;
+    let other = recent_requests(&mut conn, &current, ReadScope::NonSensitive, me).await?;
     assert_eq!(other.len(), 1, "{other:?}");
     assert!(other.iter().all(|r| !r.sensitive && r.subject.as_deref() == Some("ordinaire")), "{other:?}");
     // Jamais la conversation d'un autre contact, ni la conversation courante.

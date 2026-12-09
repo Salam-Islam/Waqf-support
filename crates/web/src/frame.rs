@@ -44,7 +44,9 @@ pub(crate) async fn html(
     };
     let found = async {
         let mut conn = state.pool.acquire().await?;
-        let found = inbox::message_html(&mut conn, number, &message.to_string(), read_scope(&principal)).await?;
+        let found =
+            inbox::message_html(&mut conn, number, &message.to_string(), read_scope(&principal), principal.agent())
+                .await?;
         if let Some(found) = found.as_ref().filter(|f| f.sensitive) {
             inbox::audit_sensitive_view(&mut conn, principal.agent(), &found.conversation_id).await?;
         }

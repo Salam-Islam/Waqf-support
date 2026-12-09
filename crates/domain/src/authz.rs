@@ -202,15 +202,24 @@ fn allow(granted: bool) -> Result<(), Denied> {
     if granted { Ok(()) } else { Err(Denied::Role) }
 }
 
-/// Conversations qu'un agent peut lire (P1-T8a, D3) : un `viewer` ne voit jamais une conversation sensible.
+/// Conversations qu'un agent peut lire (P1-T8a, D3 ; décision du propriétaire du 9 déc. 2026) : une conversation
+/// sensible n'est visible que de l'admin et de la personne assignée. L'identité de l'agent est passée à part aux requêtes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadScope {
+    /// Admin : tout.
     All,
+    /// Rôles qui traitent des conversations, hors admin : les non sensibles, et les sensibles qui leur sont assignées.
+    AssignedSensitive,
+    /// `viewer` : jamais une conversation sensible, même assignée.
     NonSensitive,
 }
 
 pub fn read_scope(p: &Principal) -> ReadScope {
-    if handles_conversations(p.role) { ReadScope::All } else { ReadScope::NonSensitive }
+    match p.role {
+        Role::Admin => ReadScope::All,
+        Role::Agent | Role::KbEditor => ReadScope::AssignedSensitive,
+        Role::Viewer => ReadScope::NonSensitive,
+    }
 }
 
 pub fn can_reply(p: &Principal) -> Result<CanReply, Denied> {

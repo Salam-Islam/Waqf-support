@@ -194,7 +194,7 @@ async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_sensitive_row_hides_preview(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let n = conversation(&pool, "Association", "sujet-sensible", "open", "normal", true).await?;
     message(&pool, n, "inbound", "contenu-confidentiel").await?;
     let (_, html) = get(&app, "/inbox?view=open", &agent).await?;

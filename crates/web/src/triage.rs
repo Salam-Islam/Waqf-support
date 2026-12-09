@@ -129,7 +129,9 @@ async fn run(
     };
     let Some(command) = command else { return StatusCode::BAD_REQUEST.into_response() };
     let done = async {
-        let Some(id) = find(&state.pool, number, read_scope(&principal)).await? else { return Ok(Outcome::NotFound) };
+        let Some(id) = find(&state.pool, number, read_scope(&principal), principal.agent()).await? else {
+            return Ok(Outcome::NotFound);
+        };
         let repo = PgRepo::new(state.pool.clone());
         let Some(conversation) = repo.load(id).await? else { return Ok(Outcome::NotFound) };
         if conversation.version() != expected {

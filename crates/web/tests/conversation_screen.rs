@@ -139,7 +139,7 @@ fn rows(html: &str) -> Vec<&str> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
     let waiting = conv(&pool, &c, "sujet-attente", "pending", false, 600).await?;
@@ -350,7 +350,7 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_recent_requests_respect_sensitivity(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
     let other = new_contact(&pool, "Omar", "omar@example.net", true).await?;

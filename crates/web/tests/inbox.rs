@@ -93,7 +93,7 @@ async fn ac_p1_t8a_requires_session(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (me, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
     conversation(&pool, "sujet-libre", "open", None, false).await?;
     conversation(&pool, "sujet-mien", "pending", Some(me), false).await?;
@@ -128,7 +128,7 @@ async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
 async fn ac_p1_t8a_sensitive_visibility(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let hidden = conversation(&pool, "sujet-sensible", "open", None, true).await?;
     conversation(&pool, "sujet-normal", "open", None, false).await?;
     let (status, body) = get(&app, "/inbox?view=open", &viewer).await?;
@@ -251,7 +251,7 @@ async fn ac_p1_t8d_view_counts_match_lists(pool: PgPool) -> R<()> {
 async fn ac_p1_t8d_counts_hide_sensitive_from_viewer(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
-    let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (me, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     for (subject, status, who, sensitive) in [
         ("libre", "open", None, false),
         ("libre-sensible-1", "open", None, true),

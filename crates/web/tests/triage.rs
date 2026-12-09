@@ -239,8 +239,9 @@ async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
     assert_eq!(changed.len(), 5);
     // Demande sensible : la résolution reste refusée.
     let sensitive: i64 = sqlx::query_scalar(
-        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive)
-         SELECT contact_id, mailbox_id, 'email', 'Sensible', 'open', now(), true FROM conversations LIMIT 1 RETURNING number",
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, sensitive, assignee_id)
+         SELECT contact_id, mailbox_id, 'email', 'Sensible', 'open', now(), true, (SELECT id FROM agents WHERE email = 'a@example.org') FROM conversations LIMIT 1
+         RETURNING number",
     )
     .fetch_one(&pool)
     .await?;

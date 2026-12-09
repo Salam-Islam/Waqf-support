@@ -170,9 +170,9 @@ struct InboxPage<'a> {
     shortcuts: Vec<(&'static str, &'static str)>,
 }
 
-/// Vues que `scope` peut lire : *Sensibles* est réservée aux rôles qui lisent les conversations sensibles.
+/// Vues que `scope` peut lire : *Sensibles* est réservée à l'admin et aux agents (chacun n'y voit que les siennes), jamais au `viewer`.
 pub(crate) fn view_visible(scope: ReadScope, view: &InboxView) -> bool {
-    scope == ReadScope::All || *view != InboxView::Sensitive
+    scope != ReadScope::NonSensitive || *view != InboxView::Sensitive
 }
 
 /// Charge la zone des vues et la liste de `view`, avec les mêmes règles de lecture pour l'inbox et pour la page d'une

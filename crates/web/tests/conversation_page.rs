@@ -186,7 +186,7 @@ async fn ac_p1_t8b_unknown_number_404(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8b_sensitive_view_audited(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (me, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let normal = conversation(&pool, "Normal", "open", None, false).await?;
     let sensitive = conversation(&pool, "Sensible", "open", None, true).await?;
     assert_eq!(get(&app, &format!("/c/WS-{normal}"), &cookie).await?.0, StatusCode::OK);

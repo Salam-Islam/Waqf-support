@@ -207,7 +207,7 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let n = conversation(&pool, "Compte", "urgent", true).await?;
     message(&pool, n, "inbound", "un", None).await?;
     flag_last(&pool, n).await?;
@@ -241,7 +241,7 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
-    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let n = conversation(&pool, "Compte", "normal", true).await?;
     message(&pool, n, "inbound", "un", None).await?;
     flag_last(&pool, n).await?;
