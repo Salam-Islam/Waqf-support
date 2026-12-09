@@ -38,11 +38,11 @@ impl RateLimiter<IpHash> {
 }
 
 impl RateLimiter<[u8; 32]> {
-    /// Connexion par code de récupération : `RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT` par `RECOVERY_ATTEMPT_WINDOW`, par
-    /// empreinte HMAC de l'adresse.
+    /// Connexion par code de récupération : `RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT` par `RECOVERY_ATTEMPT_WINDOW`,
+    /// par empreinte HMAC du couple (IP, adresse).
     #[must_use]
-    pub fn recovery_account() -> Self {
-        Self::new(limits::RECOVERY_ATTEMPT_WINDOW, limits::RECOVERY_MAX_ATTEMPTS_PER_ACCOUNT)
+    pub fn recovery_ip_account() -> Self {
+        Self::new(limits::RECOVERY_ATTEMPT_WINDOW, limits::RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT)
     }
 }
 
