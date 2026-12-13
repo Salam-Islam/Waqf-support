@@ -10,7 +10,9 @@
 
 ## 2. Déploiement (Docker Compose)
 
-`deploy/compose.yaml` (production) contient :
+**État (13 déc. 2026).** Seul le staging existe : `deploy/staging/compose.yaml` (services `caddy`, `app`, `render`, `postgres`, plus `migrate` et `bootstrap` lancés à la demande). Le fichier de production décrit ci-dessous est **prévu** : `deploy/compose.yaml` n'existe pas encore, et ni `clamd`, ni `pgbackrest`, ni `restic` ne tournent nulle part (la sauvegarde actuelle du staging est décrite en §3).
+
+`deploy/compose.yaml` (production, prévu) contiendra :
 - `caddy` : TLS automatique, en-têtes de sécurité (SECURITY §5), limites de débit, compression, logs sans IP en clair.
 - `app` : image signée, référencée **par digest**, utilisateur non-root, `read_only`, `cap_drop: [ALL]`, mémoire limitée à 1 Go.
 - `postgres` : `postgres:18` épinglé par digest, volume dédié, `shared_buffers=1GB`, `wal_level=replica`, archivage WAL via pgBackRest.
@@ -165,9 +167,9 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
    (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).
 
 ## 3. Sauvegardes et restauration
-- **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
-- **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
-- **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
+- **Prévu** (P2-T7, production) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
+- **Prévu** (P2-T7 ; décision du propriétaire, stockage payant) — **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
+- **Existe** — **Staging, en attendant** (P0-T9c1) : `deploy/staging/backup.sh` fait chaque nuit à 03 h 17 UTC un export `pg_dump` (format personnalisé) dans `/srv/waqf/backups`
   (dossier 0700, fichiers 0600), vérifié avec `pg_restore --list`, et garde les 14 dernières. Mise en route :
   `setup-server.sh` installe les unités `waqf-backup*` et `waqf-restore-check*` (service durci : `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) et active les trois minuteries.
   `waqf-backup-check.timer` lance chaque jour à 08 h UTC `backup.sh --check`, qui échoue si la dernière sauvegarde a plus de 36 h : l'échec se voit dans `systemctl --failed`
