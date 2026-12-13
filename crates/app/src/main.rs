@@ -295,7 +295,7 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
             .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
         imap_source(mailbox, secret)
     };
-    loop {
+    jobs::supervise::every(&mut pause, limits::SETTLE_POLL_INTERVAL, || async {
         match jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now()).await {
             Ok(settled) if settled != jobs::outbox::Settled::default() => {
                 tracing::info!(
@@ -308,10 +308,9 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
             Ok(_) => {}
             Err(error) => tracing::error!(%error, "contrôle d'Envoyés : base illisible"),
         }
-        if !jobs::reception::Pause::pause(&mut pause, limits::SETTLE_POLL_INTERVAL).await {
-            return Exit::Stopped;
-        }
-    }
+    })
+    .await;
+    Exit::Stopped
 }
 
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
@@ -324,7 +323,7 @@ async fn send_replies(
 ) -> Exit {
     use domain::ports::Clock;
     let open = jobs::outbox::smtp_opener(&credentials_dir);
-    loop {
+    jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
         for _ in 0..limits::OUTBOX_BATCH_MAX {
             match jobs::outbox::run_once(&pool, keys.signer(), &prefix, &open, web::SystemClock.now()).await {
                 Ok(jobs::outbox::Outcome::Idle) => break,
@@ -335,10 +334,9 @@ async fn send_replies(
                 }
             }
         }
-        if !jobs::reception::Pause::pause(&mut pause, limits::OUTBOX_POLL_INTERVAL).await {
-            return Exit::Stopped;
-        }
-    }
+    })
+    .await;
+    Exit::Stopped
 }
 
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.

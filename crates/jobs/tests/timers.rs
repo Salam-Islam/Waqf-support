@@ -8,7 +8,6 @@ use domain::{AgentId, ConversationId, Timestamp, limits};
 use jobs::timers::{Woken, wake_pass};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::conversation::Due;
 use store::conversation::{Change, PgRepo};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -115,14 +114,14 @@ async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestRes
     Ok(())
 }
 
-/// Une demande reportée, puis réveillée à la main, résolue ou reportée plus loin avant l'échéance d'origine n'est pas
-/// touchée ; le lot est borné et commence par l'échéance la plus ancienne.
+/// Une demande reportée puis réveillée à la main, ou dont l'échéance n'est pas passée, n'est pas touchée
+/// (l'ordre et les pages de la lecture sont testés dans `store`, `ac_p2_t4_due_snoozed_pages_oldest_first`).
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p2_t4_wake_takes_only_due_snoozed_oldest_first(pool: PgPool) -> TestResult {
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
-    let later = snoozed(&pool, &repo, agent, 200).await?;
-    let first = snoozed(&pool, &repo, agent, 100).await?;
+    snoozed(&pool, &repo, agent, 200).await?;
+    snoozed(&pool, &repo, agent, 100).await?;
     let not_due = snoozed(&pool, &repo, agent, 900).await?;
     let unsnoozed = snoozed(&pool, &repo, agent, 50).await?;
     let state = State::Opened(Box::new(repo.load(unsnoozed).await?.ok_or("conversation absente")?));
@@ -130,15 +129,6 @@ async fn ac_p2_t4_wake_takes_only_due_snoozed_oldest_first(pool: PgPool) -> Test
     let decided = decide(&state, Command::Unsnooze { cap }, at(10)?)?;
     repo.commit(Change { decided: &decided, now: at(10)?, outbox: &[], audit: None }).await?;
 
-    let (first_due, later_due) = (Due { id: first, until: at(100)? }, Due { id: later, until: at(200)? });
-    assert_eq!(repo.due_snoozed(at(300)?, None, 1).await?, [first_due], "borné, la plus ancienne échéance d'abord");
-    assert_eq!(repo.due_snoozed(at(300)?, None, 10).await?, [first_due, later_due]);
-    assert_eq!(
-        repo.due_snoozed(at(300)?, Some(first_due), 10).await?,
-        [later_due],
-        "la page suivante repart après le repère"
-    );
-    assert_eq!(repo.due_snoozed(at(300)?, Some(later_due), 10).await?, []);
     assert_eq!(wake_pass(&repo, at(300)?, 100).await?, Woken { woken: 2, failed: 0 });
     assert_eq!(status(&pool, not_due).await?, "snoozed");
     Ok(())

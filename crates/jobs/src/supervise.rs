@@ -10,6 +10,7 @@ use std::future::{Future, poll_fn};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use domain::limits;
 
@@ -48,6 +49,21 @@ where
             Err(_) => tracing::error!(task = name, "tâche de fond interrompue (panique ou annulation) : relance"),
         }
         if !pause.pause(limits::TASK_RESTART_DELAY).await {
+            return;
+        }
+    }
+}
+
+/// Répète `pass`, suivi d'une pause de `rest`, jusqu'à l'arrêt : la boucle des tâches à rythme fixe, écrite et testée une fois.
+pub async fn every<P, F, Fut>(pause: &mut P, rest: Duration, mut pass: F)
+where
+    P: Pause,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = ()>,
+{
+    loop {
+        pass().await;
+        if !pause.pause(rest).await {
             return;
         }
     }
