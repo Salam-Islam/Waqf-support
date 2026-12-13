@@ -131,7 +131,8 @@ mail-test: mail-up
 # « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée ici, en `--exclude`
 # (pas de `.cargo/mutants.toml` : `.cargo/` ne garde que le délai de publication, test `ac_p0_t1_publish_age_three_days`).
 # Exclu : `crates/domain/src/proofs.rs`, compilé seulement sous `cfg(kani)` (aucun `cargo test` ne le voit, ses mutants
-# survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
+# survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Exclu aussi : le remplacement du corps de `main` du binaire
+# (`--exclude-re`), que seuls les tests de l'image et `e2e` exécutent (jobs `image` et `e2e`, pas ce job). Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
 mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     #!/usr/bin/env bash
     set -euo pipefail
@@ -139,11 +140,20 @@ mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
     if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
     status=0
-    cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs --no-shuffle --output target {{ARGS}} || status=$?
+    rm -rf target/mutants.out
+    cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs \
+        --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --no-shuffle --output target {{ARGS}} || status=$?
+    # Le code de sortie ne suffit pas : avec un délai dépassé ET un mutant manqué, cargo-mutants rend 3 (délai), pas 2.
+    # La liste des manqués fait donc foi, quel que soit le code ; son absence est un échec, jamais un succès.
+    if [ ! -f target/mutants.out/missed.txt ]; then
+        echo "mutants : pas de bilan (code $status), voir target/mutants.out" >&2; [ "$status" -ne 0 ] && exit "$status"; exit 1
+    fi
+    if [ -s target/mutants.out/missed.txt ]; then
+        echo "MUTANTS MANQUÉS (aucun test ne les détecte) :" >&2; cat target/mutants.out/missed.txt >&2; exit 2
+    fi
     case "$status" in
         0) echo "mutants : tous les mutants du diff sont détectés par les tests" ;;
         3) echo "mutants : certains mutants bouclent (délai dépassé) ; détectés, mais à regarder" ;;
-        2) echo "MUTANTS MANQUÉS (aucun test ne les détecte) :" >&2; cat target/mutants.out/missed.txt >&2; exit 2 ;;
         *) echo "mutants : échec (code $status), voir target/mutants.out" >&2; exit "$status" ;;
     esac
 

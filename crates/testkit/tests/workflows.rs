@@ -368,7 +368,17 @@ fn ac_p2_t2a_mutants_on_pr_diff() -> TestResult {
         "seul le code Rust de production des crates est muté"
     );
     assert!(recipe.contains("cargo mutants --in-diff target/mutants.diff --test-tool nextest"));
-    assert!(recipe.contains("2) echo \"MUTANTS MANQUÉS"), "un mutant manqué est affiché");
-    assert!(recipe.contains("exit 2 ;;"), "un mutant manqué fait échouer la recette");
+    // La liste des manqués fait foi, avant toute lecture du code de sortie : avec un délai dépassé et un mutant manqué,
+    // cargo-mutants rend le code « délai », que la recette tolère (PR #116 et #117 vertes à tort avant ce contrôle).
+    let missed =
+        recipe.find("if [ -s target/mutants.out/missed.txt ]").ok_or("la recette ne lit pas la liste des manqués")?;
+    let codes = recipe.find("case \"$status\"").ok_or("la recette ne lit pas le code de sortie")?;
+    assert!(missed < codes, "les manqués sont lus avant le code de sortie");
+    assert!(
+        recipe.contains("cat target/mutants.out/missed.txt >&2; exit 2"),
+        "un mutant manqué est affiché et fait échouer"
+    );
+    assert!(recipe.contains("if [ ! -f target/mutants.out/missed.txt ]"), "pas de bilan : échec, jamais succès");
+    assert!(recipe.contains("rm -rf target/mutants.out"), "le bilan d'un passage précédent n'est jamais relu");
     Ok(())
 }
