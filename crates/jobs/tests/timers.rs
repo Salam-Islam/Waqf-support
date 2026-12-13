@@ -279,14 +279,22 @@ async fn ac_p2_t4_wake_yields_to_concurrent_agent_write(pool: PgPool) -> TestRes
         let (repo, now) = (repo.clone(), at(300)?);
         tokio::spawn(async move { wake_pass(&repo, now, 100).await })
     };
-    for _ in 0..200 {
-        let waiting: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted").fetch_one(&pool).await?;
+    // Attendre que le réveil soit vraiment bloqué sur ce verrou, dans **cette** base (chaque test a la sienne ; un
+    // compte sur tout le serveur verrait les verrous des tests voisins et lâcherait trop tôt).
+    let mut blocked = false;
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&pool)
+        .await?;
         if waiting > 0 {
+            blocked = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    assert!(blocked, "le réveil n'a jamais attendu le verrou de la ligne");
     sqlx::query("UPDATE conversations SET version = version + 1 WHERE id = $1::uuid")
         .bind(id.to_string())
         .execute(&mut *held)
