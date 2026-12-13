@@ -63,7 +63,7 @@ pub enum State {
     Opened(Box<Conversation>),
 }
 
-/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0). L'ouverture et `MarkSpamBySystem` (email
+/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed` (voir sa note). L'ouverture et `MarkSpamBySystem` (email
 /// relevé dans les indésirables, F-MAIL-IN-1) viennent du job de réception (`CanIngest`).
 /// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
 /// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
@@ -133,6 +133,11 @@ pub enum Command {
         cap: CanRecordSend,
         message: MessageId,
     },
+    /// L'échéance d'un report est passée (P2-T4a) : la demande redevient Ouverte, au nom du système.
+    /// Seule commande **sans capacité**, et c'est voulu : elle ne fait qu'appliquer une échéance que la conversation
+    /// porte déjà. Refusée avant `until` ou hors de « reportée », elle ne donne à personne plus que ce que le temps
+    /// aurait donné (et tout agent qui traite la demande peut déjà la réveiller plus tôt par `Unsnooze`).
+    WakeSnoozed,
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
@@ -181,7 +186,8 @@ fn command_actor(command: &Command) -> Actor {
         Command::Open { .. }
         | Command::MarkSpamBySystem { .. }
         | Command::ReceiveMessage { .. }
-        | Command::RecordPublicReplySent { .. } => Actor::System,
+        | Command::RecordPublicReplySent { .. }
+        | Command::WakeSnoozed => Actor::System,
         Command::NotSpam { cap } => Actor::Agent(cap.agent()),
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
@@ -235,6 +241,7 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Resolve { cap } => Trigger::Resolve { by: Actor::Agent(cap.agent()) },
         Command::Reopen { .. } => Trigger::Reopen,
         Command::Unsnooze { .. } => Trigger::Unsnooze,
+        Command::WakeSnoozed => Trigger::Timer,
         Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
         Command::NotSpam { .. } => Trigger::NotSpam,
         Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },

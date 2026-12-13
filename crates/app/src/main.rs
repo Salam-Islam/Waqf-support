@@ -360,6 +360,13 @@ async fn process(
     Exit::Stopped
 }
 
+/// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
+async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
+    let repo = store::conversation::PgRepo::new(pool);
+    jobs::timers::run(&repo, &web::SystemClock, &mut pause).await;
+    Exit::Stopped
+}
+
 /// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
 /// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt.
 fn spawn_supervised<F, Fut>(name: &'static str, mut start: F, pause: StopPause) -> tokio::task::JoinHandle<()>
@@ -510,37 +517,39 @@ async fn main() -> Result<()> {
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let pause = StopPause(stopped);
-    let ingestion = {
+    let mut tasks = Vec::new();
+    {
         let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
-        spawn_supervised("releve", move |pause| ingest(pool.clone(), dir.clone(), pause), pause.clone())
-    };
-    let sending = match (config.send_replies, credentials_dir()) {
-        (false, _) => None,
+        let start = move |pause| ingest(pool.clone(), dir.clone(), pause);
+        tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
+    }
+    match (config.send_replies, credentials_dir()) {
+        (false, _) => {}
         (true, Some(dir)) => {
             let boxes =
                 store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
             let keys = Arc::new(reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
-            let settling = {
-                let (pool, dir) = (jobs_pool.clone(), dir.clone());
-                let start = move |pause| settle_unknown(pool.clone(), dir.clone(), pause);
-                spawn_supervised("controle_envoyes", start, pause.clone())
-            };
-            let sending = {
-                let pool = jobs_pool.clone();
-                let start = move |pause| send_replies(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
-                spawn_supervised("envoi", start, pause.clone())
-            };
-            Some((sending, settling))
+            let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
+            let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
+            tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
+            let pool = jobs_pool.clone();
+            let start = move |pause| send_replies(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
+            tasks.push(("envoi", spawn_supervised("envoi", start, pause.clone())));
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
-    };
-    let processing = {
+    }
+    {
+        let pool = jobs_pool.clone();
+        let start = move |pause| wake_snoozed(pool.clone(), pause);
+        tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
+    }
+    {
         let (blobs, render, prefix) =
             (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
         let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
-        spawn_supervised("traitement", start, pause)
-    };
+        tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
+    }
     let app = web::router(settings, pool, Arc::new(web::SystemClock))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -552,19 +561,12 @@ async fn main() -> Result<()> {
         let _ = stop.send(true);
     };
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
-    if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, ingestion).await.is_err() {
-        tracing::warn!("relève interrompue à l'arrêt");
-    }
-    if let Some((sending, settling)) = sending {
-        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, sending).await.is_err() {
-            tracing::warn!("envoi interrompu à l'arrêt");
+    // Chaque tâche a `INGEST_SHUTDOWN_GRACE` pour finir son cycle ; au-delà on ne l'attend plus : elle est coupée à la fin du
+    // processus, comme par une panne (chaque tâche est écrite pour reprendre après une coupure).
+    for (name, task) in tasks {
+        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, task).await.is_err() {
+            tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");
         }
-        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, settling).await.is_err() {
-            tracing::warn!("contrôle d'Envoyés interrompu à l'arrêt");
-        }
-    }
-    if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, processing).await.is_err() {
-        tracing::warn!("traitement interrompu à l'arrêt");
     }
     tracing::info!("serveur arrêté proprement");
     Ok(())

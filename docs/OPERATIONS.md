@@ -232,7 +232,7 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 ## 4. Surveillance
 - **Uptime Kuma** sur une autre machine (ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
   email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.
-- **Tâches de fond** (relève, traitement, envoi, contrôle d'« Envoyés ») : si l'une meurt, le journal porte une ligne `ERROR` « tâche de fond … : relance » avec son nom (`task` = `releve`, `traitement`, `envoi` ou `controle_envoyes`),
+- **Tâches de fond** (relève, traitement, envoi, contrôle d'« Envoyés », réveil des demandes reportées) : si l'une meurt, le journal porte une ligne `ERROR` « tâche de fond … : relance » avec son nom (`task` = `releve`, `traitement`, `envoi`, `controle_envoyes` ou `reveil`),
   et elle est relancée 30 s plus tard, sans redémarrer le service. Relancée ne veut pas dire réparée : une ligne isolée est sans gravité, mais la même ligne toutes les 30 s signale une panne qui dure (dossier illisible, secret refusé pour toutes les boîtes,
   défaut du code) et demande une intervention ; la ligne `panique` qui la précède donne le fichier et la ligne du code, jamais le contenu. Un email dont le traitement panique ne bloque pas les autres : après 3 essais il passe en échec
   (page `/admin/emails`, rejeu : §3). Pas encore vu : une boucle bloquée sans être morte (P1-T18b), et un email qui ferait tuer le processus par le système (P1-T18c).
