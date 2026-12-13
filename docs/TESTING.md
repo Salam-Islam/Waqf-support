@@ -22,7 +22,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Intégration base | `sqlx` (`sqlx::test`, base jetable par test) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
 | Image Docker | `docker` piloté par les tests `ac_p0_t9a_*` (profil nextest `image`) | `testkit` (`tests/image.rs`) | CI (job `image`) + `just image` | en place |
 | Intégration email | Dovecot (IMAP réel, profil nextest `mail`), via `mail-test` | `mail` | CI (job `image`) + `just mail-test` | en place |
-| Corpus email | `fixtures/mail/*.eml` (35 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T14) |
+| Corpus email | `fixtures/mail/*.eml` (35 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T17) |
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (vide aujourd'hui) | système complet en mémoire | 200 graines par PR, 1 000 par nuit | prévu (P2-T1) |

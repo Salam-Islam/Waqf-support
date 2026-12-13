@@ -403,7 +403,8 @@ async fn ac_p1_t1_ingests_only_checked_mailboxes(pool: PgPool) -> TestResult {
         Ok(source)
     };
     let pause = FakePause { delays: Vec::new(), stop_after: 1 };
-    ingest_all(&pool, Some(blobs), Some(&credentials), connect, pause).await;
+    let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, pause).await;
+    assert_eq!(exit, jobs::supervise::Exit::Stopped);
     let ingested: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT mailbox_id::text FROM inbound_emails").fetch_all(&pool).await?;
     assert_eq!(ingested, [checked.to_string()]);
@@ -418,7 +419,8 @@ async fn ac_p1_t1_ingest_waits_for_database() -> TestResult {
         .connect_lazy("postgres://nobody@127.0.0.1:1/absent")?;
     let delays = Arc::new(Mutex::new(Vec::new()));
     let connect = |_: &MailboxConfig, _| Err::<MemorySource, _>(SourceError::Unavailable);
-    ingest_all(&pool, None::<FsBlobStore>, None, connect, SharedPause(delays.clone())).await;
+    let exit = ingest_all(&pool, None::<FsBlobStore>, None, connect, SharedPause(delays.clone())).await;
+    assert_eq!(exit, jobs::supervise::Exit::Stopped);
     let seconds: Vec<u64> = delays.lock().map_err(|_| "verrou")?.iter().map(Duration::as_secs).collect();
     assert_eq!(seconds, [5, 10, 20]);
     Ok(())

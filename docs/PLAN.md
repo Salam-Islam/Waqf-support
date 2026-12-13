@@ -427,13 +427,25 @@ Tests d'abord : `ac_p1_t14_filter_by_priority`, `ac_p1_t14_filters_combine_with_
 **[ ] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
 Tests d'abord : `ac_p1_t15_same_address_lists_other_requests_across_contacts`, `ac_p1_t15_unverified_contact_sees_count_only`.
 
-**[ ] P1-T13 — Contacts et accusé de réception**
+**[ ] P1-T16 — Contacts et accusé de réception** (ancien second « P1-T13 » : l'identifiant était porté par deux tâches, renuméroté le 13 déc. 2026)
 Fiche, historique, fusion ; accusé automatique (EMAIL §4.2).
-Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t13_no_ack_to_autoreply_or_noreply`, `ac_p1_t13_one_ack_per_24h`.
+Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t16_no_ack_to_autoreply_or_noreply`, `ac_p1_t16_one_ack_per_24h`.
 
-**[ ] P1-T14 — Corpus email complet**
+**[ ] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)
 Outil `tools/anonymize-eml` (règles déterministes, sans IA, EMAIL §7), au moins 100 `.eml` relus par un humain + `expected.json` ; test de corpus en CI.
 Tests d'abord : le test de corpus lui-même (100 %).
+
+**[~] P1-T18 — Surveillance des tâches de fond** (ajoutée le 13 déc. 2026 ; accord du conseil d'architecture du 9 déc., priorité 1 : « une relève morte = des demandes perdues sans témoin »)
+**[x] T18a** : `jobs::supervise` relance après `TASK_RESTART_DELAY` (30 s) toute tâche de fond morte (panique, erreur), avec une ligne d'erreur au journal ; issue `Exit` (`Stopped`, `Disabled`, `Failed`) rendue par chaque tâche ;
+la panique de la relève d'une boîte n'est plus avalée (`ingest_all` rend `Failed`, comme lorsque toutes les boîtes ont un secret refusé) ; une panique ne laisse au journal que l'endroit du code, jamais son message.
+Email « poison » : le traitement de chaque email est isolé (`unless_panic`) ; s'il panique, c'est un essai compté, et l'email finit en `failed` (visible dans `/admin/emails`) au lieu de bloquer les suivants.
+Tests : `ac_p1_t18_panicking_task_is_restarted`, `ac_p1_t18_failed_task_is_restarted`, `ac_p1_t18_disabled_task_is_not_restarted`, `ac_p1_t18_stop_during_restart_delay_ends_supervision`,
+`ac_p1_t18_mailbox_panic_fails_the_ingestion`, `ac_p1_t18_ingestion_without_mailbox_is_disabled`, `ac_p1_t18_ingestion_without_blob_dir_fails`, `ac_p1_t18_ingestion_with_every_secret_refused_fails`, `ac_p1_t18_stopped_task_ends_supervision_without_pause`, `ac_p1_t18_guard_passes_the_value_through`, `ac_p1_t18_guard_contains_a_panic`,
+`ac_p1_t18_poison_email_fails_without_blocking_the_next`, `ac_p1_t18_panic_log_has_no_payload`, `ac_p1_t18_panics_unwind_in_every_profile`.
+Non couvert : une boîte au secret refusé parmi d'autres valides attend toujours le redémarrage (OPERATIONS §2) ; une panique de la **relève** d'une boîte relance la relève de toutes.
+**[ ] T18b** : battement de chaque boucle et sonde interne distincte de `/readyz` (que `deploy.sh` utilise), pour voir aussi une boucle **bloquée sans être morte** ; à relier à l'alerte externe de P2-T7.
+Tests d'abord : `ac_p1_t18_stalled_loop_fails_the_probe`, `ac_p1_t18_probe_not_public`.
+**[ ] T18c** (à décider) : compteur d'essais durable en base pour le traitement d'un email, pour qu'un email qui fait **tuer le processus** (mémoire épuisée) ne soit pas repris sans fin au redémarrage ; `unless_panic` ne voit que les paniques.
 
 ---
 

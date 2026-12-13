@@ -18,6 +18,8 @@ use store::inbound::{self, InboundError, Outcome, Recorded};
 use store::mailboxes::{self, MailboxConfig, MailboxError};
 use tokio::task::JoinSet;
 
+use crate::supervise::Exit;
+
 /// Échec d'une relève. Ne contient ni adresse ni contenu d'email.
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
@@ -176,15 +178,18 @@ where
 
 /// Relève toutes les boîtes activées jusqu'à l'arrêt (P1-T1d), une tâche par boîte. Base injoignable : nouvel essai
 /// après une attente bornée. Chaque secret est revérifié juste avant le lancement : un secret refusé est journalisé par
-/// son seul nom et sa boîte n'est pas relevée, jusqu'au redémarrage d'`app`. Boîtes incohérentes, trop nombreuses ou
-/// en XOAUTH2, ou dossier des blobs absent : aucune relève, et une erreur au journal.
+/// son seul nom et sa boîte n'est pas relevée, jusqu'au redémarrage d'`app` (ou jusqu'à la relance suivante si aucune
+/// boîte n'a pu être relevée : `Exit::Failed`). Boîtes incohérentes, trop nombreuses ou
+/// en XOAUTH2, ou dossier des blobs absent : aucune relève, une erreur au journal, et `Exit::Failed` (la surveillance
+/// réessaiera). Aucune boîte activée : `Exit::Disabled`.
 pub async fn ingest_all<S, B, P>(
     pool: &PgPool,
     blobs: Option<B>,
     credentials: Option<&Path>,
     connect: impl Fn(&MailboxConfig, SecretRef) -> Result<S, SourceError>,
     mut pause: P,
-) where
+) -> Exit
+where
     S: InboundMailSource + Send + 'static,
     B: BlobStore + Clone + Send + Sync + 'static,
     P: Pause + Clone + Send + 'static,
@@ -196,21 +201,21 @@ pub async fn ingest_all<S, B, P>(
             Err(error @ MailboxError::Database { .. }) => {
                 tracing::warn!(%error, "boîtes mail illisibles, nouvel essai");
                 if !pause.pause(backoff.after(false)).await {
-                    return;
+                    return Exit::Stopped;
                 }
             }
             Err(error) => {
                 tracing::error!(%error, "boîtes mail refusées : aucune relève");
-                return;
+                return Exit::Failed;
             }
         }
     };
     if list.is_empty() {
-        return;
+        return Exit::Disabled;
     }
     let Some(blobs) = blobs else {
         tracing::error!("blob_dir absent ou refusé : aucune relève");
-        return;
+        return Exit::Failed;
     };
     let mut tasks = JoinSet::new();
     for mailbox in list {
@@ -228,5 +233,17 @@ pub async fn ingest_all<S, B, P>(
         let (blobs, pool, mut pause) = (blobs.clone(), pool.clone(), pause.clone());
         tasks.spawn(async move { run(&mut source, &blobs, &pool, &mailbox, &mut pause).await });
     }
-    while tasks.join_next().await.is_some() {}
+    if tasks.is_empty() {
+        // Toutes les boîtes ont été refusées (déjà journalisé) : ce n'est pas un arrêt, la surveillance réessaiera.
+        return Exit::Failed;
+    }
+    // Une relève ne rend la main qu'à l'arrêt. Si l'une meurt (panique), on rend `Failed` : en quittant, le `JoinSet`
+    // interrompt les autres, et la surveillance relance la relève de toutes les boîtes.
+    while let Some(ended) = tasks.join_next().await {
+        if ended.is_err() {
+            tracing::error!("relève d'une boîte interrompue (panique)");
+            return Exit::Failed;
+        }
+    }
+    Exit::Stopped
 }

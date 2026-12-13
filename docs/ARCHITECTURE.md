@@ -62,7 +62,8 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — le temps réel par `LISTEN` puis SSE (P1-T8c).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
-- Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance par `tokio::spawn` (réception, traitement, envoi, vérification des envois inconnus).
+- Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus), chacune sous la surveillance de `jobs::supervise` :
+  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). **Prévu** (P1-T18b) — battement et sonde, pour voir une boucle bloquée sans être morte.
   **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
 
 ## 2. Principes appliqués (et où)

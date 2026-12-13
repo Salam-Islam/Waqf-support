@@ -33,6 +33,9 @@ pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
 /// comme par une panne (l'ordre COMMIT puis `\Seen` le tolère).
 pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+/// Tâche de fond morte (panique, erreur) : attente avant sa relance (P1-T18). Fixe : une panne qui dure donne une
+/// ligne d'erreur par période, sans jamais saturer les journaux ni la base.
+pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

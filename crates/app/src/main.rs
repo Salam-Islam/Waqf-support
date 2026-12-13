@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
@@ -246,9 +247,9 @@ impl jobs::reception::Pause for StopPause {
 
 /// Relève des boîtes activées (P1-T1d) : IMAP en TLS implicite, certificat et nom d'hôte vérifiés par les autorités
 /// du système. Le brut va dans `blob_dir` ; rien n'est relevé sans boîte activée.
-async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause) {
+async fn ingest(pool: sqlx::PgPool, blob_dir: Option<PathBuf>, pause: StopPause) -> Exit {
     let blobs = blob_dir.and_then(|dir| store::blobs::FsBlobStore::open(&dir).ok());
-    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, pause).await;
+    jobs::reception::ingest_all(&pool, blobs, credentials_dir().as_deref(), imap_source, pause).await
 }
 
 /// Source IMAP d'une boîte (relève et contrôle d'« Envoyés ») : TLS implicite, autorités du système.
@@ -268,7 +269,7 @@ fn imap_source(
 
 /// Résultats d'envoi inconnus (P1-T9c4b) : contrôle d'« Envoyés » à chaque passage, jusqu'à l'arrêt. Le secret de la boîte
 /// est relu à chaque passage ; seul un « trouvé » change l'état d'un message (jamais de renvoi automatique).
-async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause: StopPause) {
+async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause: StopPause) -> Exit {
     use domain::ports::Clock;
     let connect = |mailbox: &MailboxConfig| {
         let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
@@ -289,7 +290,7 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
             Err(error) => tracing::error!(%error, "contrôle d'Envoyés : base illisible"),
         }
         if !jobs::reception::Pause::pause(&mut pause, limits::SETTLE_POLL_INTERVAL).await {
-            return;
+            return Exit::Stopped;
         }
     }
 }
@@ -298,10 +299,10 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 async fn send_replies(
     pool: sqlx::PgPool,
     credentials_dir: PathBuf,
-    keys: mail::reply::ReplyKeys,
+    keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
     mut pause: StopPause,
-) {
+) -> Exit {
     use domain::ports::Clock;
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     loop {
@@ -316,25 +317,26 @@ async fn send_replies(
             }
         }
         if !jobs::reception::Pause::pause(&mut pause, limits::OUTBOX_POLL_INTERVAL).await {
-            return;
+            return Exit::Stopped;
         }
     }
 }
 
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
-/// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus).
+/// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus). Les trois boucles vivent dans la même tâche : si
+/// l'une meurt, la surveillance les relance ensemble.
 async fn process(
     pool: sqlx::PgPool,
     blob_dir: Option<PathBuf>,
     render_dir: Option<PathBuf>,
     prefix: ConversationPrefix,
     mut pause: StopPause,
-) {
-    let Some(dir) = blob_dir else { return };
+) -> Exit {
+    let Some(dir) = blob_dir else { return Exit::Disabled };
     let Ok(blobs) = store::blobs::FsBlobStore::open(&dir) else {
         // Sans le chemin : il ne doit pas fuiter dans les journaux.
         tracing::error!("stockage des bruts illisible : aucun email stocké n'est traité");
-        return;
+        return Exit::Failed;
     };
     // Clés relues ici (le contrôle du démarrage peut avoir été reporté) : refusées, aucun jeton n'est lu.
     let keys = reply_keys(&[], credentials_dir().as_deref()).unwrap_or_else(|error| {
@@ -355,6 +357,32 @@ async fn process(
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
         rendering,
     );
+    Exit::Stopped
+}
+
+/// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
+/// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt.
+fn spawn_supervised<F, Fut>(name: &'static str, mut start: F, pause: StopPause) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(StopPause) -> Fut + Send + 'static,
+    Fut: Future<Output = Exit> + Send + 'static,
+{
+    let task_pause = pause.clone();
+    tokio::spawn(jobs::supervise::supervise(name, move || start(task_pause.clone()), pause))
+}
+
+/// Une panique ne laisse au journal que l'endroit du code, en JSON comme le reste. Le message par défaut de Rust, lui,
+/// part en texte libre sur la sortie d'erreur et peut citer la valeur fautive : un morceau d'email, une adresse.
+fn log_panics_without_payload() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info.location().map(|at| format!("{}:{}", at.file(), at.line()));
+        if tracing::dispatcher::has_been_set() {
+            tracing::error!(location, "panique");
+        } else {
+            // Avant le démarrage des journaux (lecture de la configuration) : l'endroit seul, sur la sortie d'erreur.
+            let _ = writeln!(std::io::stderr(), "panique : {}", location.unwrap_or_default());
+        }
+    }));
 }
 
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
@@ -444,6 +472,7 @@ async fn main() -> Result<()> {
     let args = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>();
     let args = args.map_err(|_| anyhow::anyhow!("argument illisible (UTF-8 attendu)"))?;
     let (command, path) = parse_args(&args)?;
+    log_panics_without_payload();
     let text = std::fs::read_to_string(&path).with_context(|| format!("configuration {} illisible", path.display()))?;
     let (config, level, conversation_prefix, client_ip) = parse_config(&text)?;
     let logs = tracing_subscriber::fmt().json().with_current_span(true);
@@ -480,27 +509,38 @@ async fn main() -> Result<()> {
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let ingestion = tokio::spawn(ingest(jobs_pool.clone(), config.blob_dir.clone(), StopPause(stopped.clone())));
+    let pause = StopPause(stopped);
+    let ingestion = {
+        let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
+        spawn_supervised("releve", move |pause| ingest(pool.clone(), dir.clone(), pause), pause.clone())
+    };
     let sending = match (config.send_replies, credentials_dir()) {
         (false, _) => None,
         (true, Some(dir)) => {
             let boxes =
                 store::mailboxes::enabled(&pool).await.context("send_replies : lecture des boîtes impossible")?;
-            let keys = reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?;
+            let keys = Arc::new(reply_keys(&boxes, Some(&dir))?.context("send_replies : secret « reply_key » exigé")?);
             let prefix = settings.conversation_prefix.clone();
-            let settling = tokio::spawn(settle_unknown(jobs_pool.clone(), dir.clone(), StopPause(stopped.clone())));
-            let sending = tokio::spawn(send_replies(jobs_pool.clone(), dir, keys, prefix, StopPause(stopped.clone())));
+            let settling = {
+                let (pool, dir) = (jobs_pool.clone(), dir.clone());
+                let start = move |pause| settle_unknown(pool.clone(), dir.clone(), pause);
+                spawn_supervised("controle_envoyes", start, pause.clone())
+            };
+            let sending = {
+                let pool = jobs_pool.clone();
+                let start = move |pause| send_replies(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
+                spawn_supervised("envoi", start, pause.clone())
+            };
             Some((sending, settling))
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     };
-    let processing = tokio::spawn(process(
-        jobs_pool,
-        config.blob_dir.clone(),
-        config.render_dir.clone(),
-        settings.conversation_prefix.clone(),
-        StopPause(stopped),
-    ));
+    let processing = {
+        let (blobs, render, prefix) =
+            (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
+        let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
+        spawn_supervised("traitement", start, pause)
+    };
     let app = web::router(settings, pool, Arc::new(web::SystemClock))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -532,8 +572,57 @@ async fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, StopPause, check_found, check_mailboxes, log_filter, parse_args, parse_config, secret_from};
+    use super::{
+        Command, StopPause, check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args,
+        parse_config, secret_from,
+    };
     use tracing::Level;
+
+    /// Journal d'essai : tout ce que `tracing` écrit va dans un tampon partagé.
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().map_err(|_| std::io::Error::other("tampon"))?.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// P1-T18 : une panique laisse au journal l'endroit du code, jamais son message (qui peut citer un email).
+    #[test]
+    fn ac_p1_t18_panic_log_has_no_payload() -> anyhow::Result<()> {
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
+        let previous = std::panic::take_hook();
+        log_panics_without_payload();
+        let caught = tracing::subscriber::with_default(logs, || {
+            std::panic::catch_unwind(|| panic!("contenu de fidele@example.org"))
+        });
+        std::panic::set_hook(previous);
+        assert!(caught.is_err(), "la panique a bien eu lieu");
+        let bytes = captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone();
+        let line = String::from_utf8(bytes)?;
+        assert!(line.contains("\"panique\"") && line.contains("main.rs:"), "endroit du code attendu : {line}");
+        assert!(!line.contains("fidele") && !line.contains("example.org"), "message de la panique au journal : {line}");
+        Ok(())
+    }
+
+    /// P1-T18 : la surveillance rattrape une panique à la frontière de la tâche. Avec `panic = "abort"`, le processus
+    /// entier s'arrêterait à la place : ce réglage ne doit pas apparaître dans les profils du workspace.
+    #[test]
+    fn ac_p1_t18_panics_unwind_in_every_profile() {
+        let manifest = include_str!("../../../Cargo.toml");
+        let aborts = manifest.lines().any(|line| {
+            let line = line.split('#').next().unwrap_or(line);
+            line.contains("panic") && line.contains("abort")
+        });
+        assert!(!aborts, "panic = \"abort\" désactiverait la relance des tâches de fond");
+    }
 
     /// Relecture de sécurité de P0 (B2) : webauthn-rs (état des cérémonies) et sqlx ne journalisent jamais en deçà de
     /// `warn`, quel que soit `log_level`.
