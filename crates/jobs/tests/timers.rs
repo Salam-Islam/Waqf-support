@@ -117,7 +117,7 @@ async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestRes
 /// Une demande reportée puis réveillée à la main, ou dont l'échéance n'est pas passée, n'est pas touchée
 /// (l'ordre et les pages de la lecture sont testés dans `store`, `ac_p2_t4_due_snoozed_pages_oldest_first`).
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_takes_only_due_snoozed_oldest_first(pool: PgPool) -> TestResult {
+async fn ac_p2_t4_wake_leaves_undue_and_unsnoozed_alone(pool: PgPool) -> TestResult {
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     snoozed(&pool, &repo, agent, 200).await?;
