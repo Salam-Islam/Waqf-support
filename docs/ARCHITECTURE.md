@@ -62,7 +62,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — le temps réel par `LISTEN` puis SSE (P1-T8c).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
-- Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus), chacune sous la surveillance de `jobs::supervise` :
+- Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées), chacune sous la surveillance de `jobs::supervise` :
   morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). **Prévu** (P1-T18b) — battement et sonde, pour voir une boucle bloquée sans être morte.
   **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
 
@@ -154,8 +154,9 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
 ## 5. Machine à états d'une conversation
 
 **Existe** — `domain::conversation::transition()`, prouvée par Kani et testée par propriétés. Réserves sur ce qui l'**appelle** vraiment :
-- **Prévu** (P2-T4) — `Timer`, `AutoResolve` et `AutoClose` : rien, hors de `domain`, ne les déclenche. Conséquence : « Reporter » (snooze, 24 h) est offert dans l'interface
-  mais **aucun réveil automatique** n'existe ; seul « Réveiller » (`Unsnooze`) à la main remet la conversation à Ouverte.
+- **Existe** (P2-T4a) — `Timer` : la tâche de fond `reveil` (`jobs::timers`) cherche chaque minute les demandes reportées dont l'heure est passée et leur applique la commande
+  `WakeSnoozed` (acteur système) ; la demande revient à Ouverte au plus une minute après l'heure dite, plus le temps d'une relance si la tâche était morte. « Réveiller » (`Unsnooze`) à la main reste possible avant.
+- **Prévu** (P2-T4) — `AutoResolve` et `AutoClose` : rien, hors de `domain`, ne les déclenche.
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
 ```rust

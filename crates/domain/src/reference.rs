@@ -105,6 +105,7 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::Resolve { cap } => Some(Trigger::Resolve { by: Actor::Agent(cap.agent()) }),
         Command::Reopen { .. } => Some(Trigger::Reopen),
         Command::Unsnooze { .. } => Some(Trigger::Unsnooze),
+        Command::WakeSnoozed => Some(Trigger::Timer),
         Command::MarkSpam { cap } => Some(Trigger::MarkSpam { by: Actor::Agent(cap.agent()) }),
         Command::NotSpam { .. } => Some(Trigger::NotSpam),
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),

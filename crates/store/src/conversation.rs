@@ -278,6 +278,20 @@ impl PgRepo {
         read(&mut conn, &id.to_string()).await
     }
 
+    /// Demandes reportées dont l'échéance est passée à `now` (P2-T4a), la plus ancienne d'abord, au plus `limit`.
+    pub async fn due_snoozed(&self, now: Timestamp, limit: u16) -> Result<Vec<ConversationId>, RepoError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT id::text FROM conversations
+             WHERE status = 'snoozed' AND snoozed_until <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+             ORDER BY snoozed_until, id LIMIT $2",
+        )
+        .bind(now.as_unix_micros())
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        ids.iter().map(|id| ConversationId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+    }
+
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
         let decided = change.decided;

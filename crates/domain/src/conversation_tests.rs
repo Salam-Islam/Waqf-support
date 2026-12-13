@@ -158,6 +158,31 @@ fn ac_p0_t3_timer_wakes_only_when_due() {
     assert_eq!(transition(&snoozed, &Trigger::Unsnooze, t(1)), open);
 }
 
+/// P2-T4a : le réveil automatique d'une demande reportée. À l'échéance (et après), elle redevient Ouverte, au nom du
+/// système ; avant l'échéance, ou pour une demande qui n'est pas reportée, la commande est refusée sans effet.
+#[test]
+fn ac_p2_t4_wake_opens_snoozed_conversation_when_due() {
+    let snoozed = with_status(ConversationStatus::Snoozed { until: t(50) });
+    let open = Ok(vec![Event::StatusChanged { to: ConversationStatus::Open }]);
+    assert_eq!(decide_events(&snoozed, Command::WakeSnoozed, t(50)), open, "à l'échéance exacte");
+    assert_eq!(decide_events(&snoozed, Command::WakeSnoozed, t(51)), open, "après l'échéance");
+    assert_eq!(decide(&snoozed, Command::WakeSnoozed, t(50)).map(|d| d.actor()), Ok(Actor::System));
+}
+
+#[test]
+fn ac_p2_t4_wake_refused_before_due() {
+    let snoozed = with_status(ConversationStatus::Snoozed { until: t(50) });
+    assert_eq!(decide_events(&snoozed, Command::WakeSnoozed, t(49)), Err(DomainError::InvalidTransition));
+}
+
+#[test]
+fn ac_p2_t4_wake_refused_when_not_snoozed() {
+    for status in statuses().into_iter().filter(|s| !matches!(s, ConversationStatus::Snoozed { .. })) {
+        let got = decide_events(&with_status(status), Command::WakeSnoozed, t(1_000));
+        assert_eq!(got, Err(DomainError::InvalidTransition), "{status:?}");
+    }
+}
+
 #[test]
 fn ac_p0_t3_snooze_must_be_in_future() {
     let state = opened();
@@ -271,6 +296,7 @@ enum Spec {
     Resolve(u128),
     Reopen,
     Unsnooze,
+    Wake,
     MarkSpam(u128),
     NotSpam(u128),
     SystemSpam,
@@ -289,6 +315,7 @@ impl Spec {
             Spec::Resolve(n) => Command::Resolve { cap: handler(n) },
             Spec::Reopen => Command::Reopen { cap: handler(2) },
             Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
+            Spec::Wake => Command::WakeSnoozed,
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::NotSpam(n) => Command::NotSpam { cap: admin(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
@@ -310,6 +337,7 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (1_u128..4).prop_map(Spec::Resolve),
         Just(Spec::Reopen),
         Just(Spec::Unsnooze),
+        Just(Spec::Wake),
         (1_u128..4).prop_map(Spec::MarkSpam),
         (1_u128..4).prop_map(Spec::NotSpam),
         Just(Spec::SystemSpam),
