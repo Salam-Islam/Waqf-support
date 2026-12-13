@@ -9,6 +9,7 @@ use domain::timestamp::Timestamp;
 use store::conversation::{Change, PgRepo, RepoError};
 
 use crate::reception::Pause;
+use crate::supervise::every;
 
 /// Bilan d'un passage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,7 +41,10 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
         let due = repo.due_snoozed(now, after, page).await?;
         for item in &due {
             match wake_one(repo, item.id, now).await {
-                Ok(true) => done.woken += 1,
+                Ok(true) => {
+                    tracing::info!(conversation = %item.id, "demande reportée réveillée");
+                    done.woken += 1;
+                }
                 Ok(false) => {}
                 Err(error) if error.is_outage() => return Err(error),
                 Err(error) if matches!(error, RepoError::StaleVersion) || error.is_contention() => {}
@@ -61,16 +65,13 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
 /// Un passage par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Une panne de base est journalisée et le passage suivant
 /// réessaie : la tâche ne meurt pas pour cela.
 pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
-    loop {
+    every(pause, limits::WAKE_POLL_INTERVAL, || async {
         match wake_pass(repo, clock.now(), limits::WAKE_BATCH_MAX).await {
-            Ok(done) if done.woken > 0 => tracing::info!(woken = done.woken, "demandes reportées réveillées"),
             Ok(_) => {}
             Err(error) => {
                 tracing::warn!(%error, "réveil des demandes reportées interrompu, nouvel essai au prochain passage")
             }
         }
-        if !pause.pause(limits::WAKE_POLL_INTERVAL).await {
-            return;
-        }
-    }
+    })
+    .await;
 }

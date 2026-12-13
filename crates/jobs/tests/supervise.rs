@@ -10,7 +10,7 @@ use domain::limits;
 use domain::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
 use domain::ports::InboundMailSource;
 use jobs::reception::{Pause, ingest_all};
-use jobs::supervise::{Exit, supervise, unless_panic};
+use jobs::supervise::{Exit, every, supervise, unless_panic};
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
 use store::mailboxes::MailboxConfig;
@@ -215,5 +215,21 @@ async fn ac_p1_t18_ingestion_without_blob_dir_fails(pool: PgPool) -> TestResult 
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
     let exit = ingest_all(&pool, None::<FsBlobStore>, Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
     assert_eq!(exit, Exit::Failed);
+    Ok(())
+}
+
+/// Une tâche à rythme fixe fait un passage, se repose le temps demandé, et recommence jusqu'à l'arrêt : le passage a
+/// lieu avant la première pause, et l'arrêt demandé pendant une pause termine la boucle sans passage de plus.
+#[tokio::test]
+async fn ac_p1_t18_fixed_rhythm_task_repeats_until_stopped() -> TestResult {
+    let mut pause = CountedPause::new(3);
+    let passes = AtomicUsize::new(0);
+    let rest = Duration::from_secs(7);
+    every(&mut pause, rest, || async {
+        passes.fetch_add(1, Ordering::SeqCst);
+    })
+    .await;
+    assert_eq!(passes.load(Ordering::SeqCst), 3, "un passage avant chaque pause, aucun après l'arrêt");
+    assert_eq!(pause.delays(), [rest; 3]);
     Ok(())
 }
