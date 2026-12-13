@@ -11,7 +11,7 @@ use domain::{AgentId, ConversationId, TagId, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
-use store::conversation::{Change, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
+use store::conversation::{Change, Due, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -338,4 +338,43 @@ fn ac_p1_t5_database_outage_is_transient() {
         assert!(!error(code).is_transient(), "{code:?}");
     }
     assert!(!RepoError::Corrupt.is_transient());
+}
+
+/// Une conversation de plus, reportée par l'agent jusqu'à `until_s` secondes après `NOW`.
+async fn snoozed(pool: &PgPool, repo: &PgRepo, agent: AgentId, until_s: i64) -> TestResult<ConversationId> {
+    let id = fixture_second(pool).await?;
+    let snooze = decided(repo, id, Command::Snooze { cap: handler(agent)?, until: now(until_s)? }, now(0)?).await?;
+    repo.commit(change(&snooze, now(0)?)).await?;
+    Ok(id)
+}
+
+/// P2-T4a : seules les demandes reportées dont l'échéance est passée sont rendues, la plus ancienne d'abord, par pages
+/// bornées qui repartent après un repère. Une demande réveillée à la main entre-temps n'y figure plus.
+#[sqlx::test]
+async fn ac_p2_t4_due_snoozed_pages_oldest_first(pool: PgPool) -> TestResult {
+    let (open, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let later = snoozed(&pool, &repo, agent, 200).await?;
+    let first = snoozed(&pool, &repo, agent, 100).await?;
+    snoozed(&pool, &repo, agent, 900).await?;
+    let unsnoozed = snoozed(&pool, &repo, agent, 50).await?;
+    let unsnooze = decided(&repo, unsnoozed, Command::Unsnooze { cap: handler(agent)? }, now(10)?).await?;
+    repo.commit(change(&unsnooze, now(10)?)).await?;
+
+    let (first_due, later_due) = (Due { id: first, until: now(100)? }, Due { id: later, until: now(200)? });
+    assert_eq!(repo.due_snoozed(now(300)?, None, 1).await?, [first_due], "borné, la plus ancienne échéance d'abord");
+    assert_eq!(
+        repo.due_snoozed(now(300)?, None, 10).await?,
+        [first_due, later_due],
+        "ni l'ouverte {open}, ni la future"
+    );
+    assert_eq!(repo.due_snoozed(now(100)?, None, 10).await?, [first_due], "l'échéance atteinte compte");
+    assert_eq!(repo.due_snoozed(now(99)?, None, 10).await?, []);
+    assert_eq!(
+        repo.due_snoozed(now(300)?, Some(first_due), 10).await?,
+        [later_due],
+        "la page suivante repart après le repère"
+    );
+    assert_eq!(repo.due_snoozed(now(300)?, Some(later_due), 10).await?, []);
+    Ok(())
 }

@@ -129,13 +129,14 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
 
-/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller, spam (agent ou système),
+/// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller (agent ou échéance), spam (agent ou système),
 /// « pas un spam » (admin), message reçu.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 8 {
+    let command = match kani::any::<u8>() % 9 {
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
+        8 => Command::WakeSnoozed,
         7 => Command::NotSpam { cap: any_admin() },
         5 => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
         1 => Command::Resolve { cap: any_handler() },
@@ -193,7 +194,8 @@ fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 12 {
+    let other = match kani::any::<u8>() % 13 {
+        12 => Command::WakeSnoozed,
         11 => Command::NotSpam { cap: any_admin() },
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         1 => Command::Resolve { cap: any_handler() },

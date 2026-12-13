@@ -1,8 +1,10 @@
 //! Tâches de fond (réception des emails ; plus tard outbox, SLA, nettoyage).
 
 pub mod attachments;
+pub mod heartbeat;
 pub mod outbox;
 pub mod processing;
 pub mod reception;
 pub mod render;
 pub mod supervise;
+pub mod timers;

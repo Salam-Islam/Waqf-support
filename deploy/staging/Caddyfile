@@ -27,6 +27,8 @@
 	# État de la base et du rôle : jamais au public, qui y mesurerait l'effet d'un déni de service (relecture P0, B9).
 	# Les tests de fumée de deploy.sh le lisent sur le réseau interne ; la surveillance externe utilise /healthz.
 	respond /readyz 404
+	# Santé des tâches de fond (P1-T18b) : même règle, lue sur le réseau interne seulement.
+	respond /tasksz 404
 	# IP du client pour l'application (limitation des tentatives, audit) : la valeur envoyée par le client est toujours
 	# écrasée. L'application ne lit aucun autre en-tête (client_ip = "proxy" dans config.toml).
 	reverse_proxy app:8080 {

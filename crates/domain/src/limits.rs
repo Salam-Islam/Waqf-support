@@ -36,6 +36,18 @@ pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// Tâche de fond morte (panique, erreur) : attente avant sa relance (P1-T18). Fixe : une panne qui dure donne une
 /// ligne d'erreur par période, sans jamais saturer les journaux ni la base.
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
+/// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
+/// Au-delà, la sonde interne la dit muette. Large exprès, car une fausse alerte use la confiance dans la sonde : un tour
+/// normal mais long tient dedans (20 envois à 120 s chacun = 40 min ; 20 images à 45 s = 15 min ; première relève
+/// d'une boîte chargée, 2 000 emails, environ 20 min). Un serveur de messagerie qui répond chaque fois juste sous son
+/// délai peut encore la dépasser : c'est alors une lenteur qui mérite d'être vue.
+pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
+/// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
+/// pages de `WAKE_BATCH_MAX`, au plus `WAKE_PASS_PAGES_MAX` pages (10 000 demandes). En marche normale, un report se
+/// réveille donc dans la minute qui suit son échéance.
+pub const WAKE_BATCH_MAX: u16 = 100;
+pub const WAKE_PASS_PAGES_MAX: u16 = 100;
+pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

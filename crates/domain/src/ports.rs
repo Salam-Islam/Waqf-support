@@ -10,6 +10,12 @@ pub trait Clock {
     fn now(&self) -> Timestamp;
 }
 
+/// Santé des tâches de fond (P1-T18b) : noms des tâches dont la boucle ne donne plus signe de vie à `now`.
+/// Production : `jobs::heartbeat::Heartbeats` ; la sonde interne `/tasksz` de `web` ne connaît que ce port.
+pub trait TaskHealth {
+    fn stalled(&self, now: Timestamp) -> Vec<&'static str>;
+}
+
 /// Aléa **non secret** : simulation, délais aléatoires (jitter), choix d'un élément. Reproductible depuis une graine
 /// (`testkit::SeededRng`). Ne JAMAIS l'utiliser pour un jeton, un identifiant de session ou un code de récupération :
 /// ces secrets exigent un [`SecretRng`].
