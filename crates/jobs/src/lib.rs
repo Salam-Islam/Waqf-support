@@ -5,3 +5,4 @@ pub mod outbox;
 pub mod processing;
 pub mod reception;
 pub mod render;
+pub mod supervise;

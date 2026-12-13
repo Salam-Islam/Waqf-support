@@ -3,6 +3,8 @@
 //! transaction. Seul fichier du code livré qui crée `CanIngest` (garde textuelle et exception clippy de `jobs`).
 //! Les journaux ne citent que l'identifiant du registre, jamais l'email.
 
+use std::panic::catch_unwind;
+
 use domain::EmailAddress;
 use domain::authz::CanIngest;
 use domain::classify::classify;
@@ -22,6 +24,7 @@ use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCap
 use store::mailboxes::{self, MailboxConfig};
 
 use crate::reception::Pause;
+use crate::supervise::unless_panic;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProcessError {
@@ -31,6 +34,10 @@ pub enum ProcessError {
     BlobMissing,
     #[error(transparent)]
     Store(#[from] RepoError),
+    /// Le traitement de cet email a paniqué (défaut d'une bibliothèque sur une entrée inattendue) : compté comme un
+    /// essai, pour que l'email finisse en `failed` au lieu de bloquer ceux qui le suivent (P1-T18).
+    #[error("traitement interrompu par une panique")]
+    Crashed,
 }
 
 impl From<sqlx::Error> for ProcessError {
@@ -99,7 +106,8 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         let mut attempt = 0;
         let result = loop {
             attempt += 1;
-            match process_one(pool, blobs, mailbox, keys, &batch, email).await {
+            let one = unless_panic(process_one(pool, blobs, mailbox, keys, &batch, email)).await;
+            match one.unwrap_or(Err(ProcessError::Crashed)) {
                 Err(error) if error.outage() => return Err(error),
                 Err(error) if error.contention() => break Err(error),
                 Err(_) if attempt < limits::PROCESS_MAX_ATTEMPTS => {}
@@ -121,7 +129,9 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
             Err(error) => {
                 tracing::error!(%error, inbound = email.id(), "email stocké non traité : brut gardé");
                 let raw = get(blobs, email.raw).await.ok().flatten();
-                let sender = raw.as_deref().and_then(mail::parse::sender_hint);
+                // Même garde que plus haut : l'analyse qui vient de paniquer peut paniquer encore sur le même brut.
+                let sender =
+                    raw.as_deref().and_then(|raw| catch_unwind(|| mail::parse::sender_hint(raw)).ok().flatten());
                 ingest::record(pool, email, NotIngested::Failed, sender.as_deref()).await?;
                 done.failed += 1;
             }

@@ -240,6 +240,57 @@ async fn ac_p1_t5_failed_after_attempts(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Stockage dont les premières copies paniquent : le défaut imprévu d'une bibliothèque au milieu du traitement d'un email
+/// (`process_one` copie le stockage avant chaque lecture).
+struct PoisonedBlobs {
+    inner: FsBlobStore,
+    panics_left: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl Clone for PoisonedBlobs {
+    fn clone(&self) -> Self {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.panics_left.try_update(SeqCst, SeqCst, |left| left.checked_sub(1)).is_ok() {
+            std::panic::resume_unwind(Box::new("panique d'essai"));
+        }
+        Self { inner: self.inner.clone(), panics_left: self.panics_left.clone() }
+    }
+}
+
+impl domain::ports::BlobStore for PoisonedBlobs {
+    fn put(&self, raw: &[u8]) -> Result<domain::ports::RawSha256, domain::ports::BlobError> {
+        self.inner.put(raw)
+    }
+    fn get(&self, key: domain::ports::RawSha256) -> Result<Option<Vec<u8>>, domain::ports::BlobError> {
+        self.inner.get(key)
+    }
+    fn delete(&self, key: domain::ports::RawSha256) -> Result<(), domain::ports::BlobError> {
+        self.inner.delete(key)
+    }
+}
+
+/// P1-T18 : un email dont le traitement panique à chaque essai finit en `failed` après `PROCESS_MAX_ATTEMPTS` essais,
+/// et l'email suivant du lot est traité. Avant, la panique tuait la tâche et le même email bloquait la file à jamais.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_poison_email_fails_without_blocking_the_next(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "poison").await?;
+    f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "poison").into_bytes())?;
+    f.source.deliver(MailFolder::Inbox, email("b@example.net", "2@example.net", "", "sain").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    let attempts = domain::limits::PROCESS_MAX_ATTEMPTS;
+    let poisoned = PoisonedBlobs {
+        inner: f.blobs.clone(),
+        panics_left: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(attempts)),
+    };
+    let prefix = ConversationPrefix::parse("WS")?;
+    let done = process_batch(&f.pool, &poisoned, std::slice::from_ref(&f.config), &prefix, None, now()?).await?;
+    assert_eq!(done, Processed { failed: 1, ingested: 1, ..Processed::default() });
+    let outcomes: Vec<String> =
+        sqlx::query_scalar("SELECT outcome FROM inbound_outcomes ORDER BY outcome").fetch_all(&f.pool).await?;
+    assert_eq!(outcomes, ["failed", "ingested"]);
+    Ok(())
+}
+
 /// Audit du 9 déc. 2026 (M1, M9) : un email dont le traitement attend un verrou tenu ailleurs n'est ni mis en échec ni
 /// bloquant. L'attente est bornée par le délai de la base, l'email reste en attente sans essai compté, le suivant est
 /// traité, et il passe dès que le verrou tombe. Pool des tâches de fond, rôle de l'application.

@@ -18,7 +18,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |
 | AC-AUTH-4 | P0-T8b | `ac_p0_t8b_recovery_code_single_use` (deux usages simultanés, P0-T8b3a) |
 | AC-AUTH-5 | P0-T8b | `ac_p0_t8b_second_passkey_reminder` |
-| AC-MAIL-IN-1 | P1-T14 | `ac_p1_t14_corpus_threads_match` |
+| AC-MAIL-IN-1 | P1-T17 | `ac_p1_t17_corpus_threads_match` |
 | AC-MAIL-IN-2 | P1-T2b, P1-T5b | `ac_p1_t2_parallel_ingest_single_message`, `prop_ingest_idempotent`, `ac_p1_t5_same_key_twice_one_message` (même clé, deux relèves concurrentes : un message) |
 | AC-MAIL-IN-3 | P1-T4, P1-T5b | `ac_p1_t4_autoreply_keeps_pending`, `ac_p1_t5_effects_applied_by_decide` (en base) |
 | AC-MAIL-IN-4 | P1-T2b | `ac_p1_t2_oversized_email_rejected` (l'événement `MessageRejected` est la ligne `rejected` du registre `inbound_emails`, sans conversation) |
@@ -62,7 +62,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-CONV-5 | **Après la bascule** (non planifié) |
 | F-COLLAB-1 à F-COLLAB-5 | P1-T10, P1-T11, P1-T12 |
 | F-MACRO-1 à F-MACRO-4 | P1-T12, P5-T4 |
-| F-CONTACT-1 à F-CONTACT-3 | P1-T13 |
+| F-CONTACT-1 à F-CONTACT-3 | P1-T16 |
 | F-CONTACT-4, F-CONTACT-5, F-GDPR-1 | P2-T8b |
 | F-GDPR-2 | Textes fournis par l'association (hors code) |
 | F-GDPR-3 | P2-T13 |
@@ -255,3 +255,4 @@ Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche
 | Palette de commandes Ctrl K / Cmd K (dialogue natif, combobox + listbox, aussi depuis le champ de réponse, indépendante du réglage des raccourcis) : le serveur liste les vues visibles et, sur une conversation, les actions permises au rôle et au statut ; chaque option désigne un élément déjà présent (aucune route ni action nouvelle) ; filtre sans casse ni accents, flèches avec bouclage, Entrée ou clic exécutent, Échap rend le focus ; touches directes `z` (reporter ou réveiller) et `p` (priorité), pas de touche pour le spam ; axe WCAG 2.2 AA palette ouverte (FR, AR, clair, sombre) | P1-T8d | `ac_p1_t8d_palette_lists_views_and_actions`, `ac_p1_t8d_palette_hides_forbidden_actions`, `ac_p1_t8d_palette_on_inbox_has_only_navigation`, `ac_p1_t8d_palette_opens_filters_and_runs`, `ac_p1_t8d_palette_keyboard_and_escape`, `ac_p1_t8d_shortcuts_z_and_p` (l'analyse axe de la palette ouverte est dans le test de la ligne AC-INBOX-2), `ac_p1_t8d_palette_layout_and_empty_filter` |
 | Jeu de démonstration inventé (`just demo-seed`) : refusé sans le réglage explicite `waqf.demo_seed=on`, sans rien écrire | P1-T8b | `ac_p1_t8_demo_seed_refuses_without_explicit_flag` |
 | Jeu de démonstration inventé (`just demo-seed`) : refusé hors de la base de dev `waqf`, sans rien écrire | P1-T8b | `ac_p1_t8_demo_seed_refuses_other_database` |
+| Tâches de fond surveillées : une tâche morte (panique, erreur) est relancée après une attente fixe, une tâche arrêtée ou sans objet ne l'est pas ; la panique de la relève d'une boîte fait échouer la relève entière (relancée) ; un email dont le traitement panique passe en échec après ses essais sans bloquer les suivants ; une panique ne laisse au journal que l'endroit du code | P1-T18 | `ac_p1_t18_panicking_task_is_restarted`, `ac_p1_t18_failed_task_is_restarted`, `ac_p1_t18_disabled_task_is_not_restarted`, `ac_p1_t18_stop_during_restart_delay_ends_supervision`, `ac_p1_t18_mailbox_panic_fails_the_ingestion`, `ac_p1_t18_ingestion_without_mailbox_is_disabled`, `ac_p1_t18_ingestion_without_blob_dir_fails`, `ac_p1_t18_ingestion_with_every_secret_refused_fails`, `ac_p1_t18_stopped_task_ends_supervision_without_pause`, `ac_p1_t18_guard_passes_the_value_through`, `ac_p1_t18_guard_contains_a_panic`, `ac_p1_t18_poison_email_fails_without_blocking_the_next`, `ac_p1_t18_panic_log_has_no_payload`, `ac_p1_t18_panics_unwind_in_every_profile` |
