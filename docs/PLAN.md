@@ -5,6 +5,7 @@
 Règles :
 - **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; le plafond de 900 lignes au total est retiré le 7 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
 - **Ordre révisé le 7 déc. 2026** (revue des décisions) : P1-T8d (socle ergonomique), T11b, T10 (notes), T12 (macros), T7 (pièces jointes), puis P2-T5 (recherche) et P2-T10 (marche parallèle) **avant** P2-T1 à P2-T4. Le reste de P2, P4 (centre d'aide, bulletins) et P6/P7 (IA) viennent après la bascule, sauf décision contraire.
+- **Ordre révisé le 9 déc. 2026** (accord du conseil d'experts, validé par le propriétaire ; pas de date butoir, la qualité d'abord). Avant la marche parallèle : réveil des demandes reportées (P2-T4a, fait), surveillance des tâches de fond (P1-T18), notes internes (P1-T10), sauvegarde chiffrée hors serveur (propriétaire). Avant la bascule : bibliothèque de réponses puis macros (P1-T12), recherche avec l'arabe (P2-T5), mode ombre avec envoi coupé (P2-T10). La bascule (P8) vient juste après P2-T10 ; P3 à P7 et le reste de P2 viennent après elle. Cet ordre l'emporte sur celui du 7 déc. là où ils diffèrent.
 - Ordre : on ne commence une phase que si la précédente est **verte** (CI) et validée par le propriétaire.
 - Pour chaque tâche : écrire d'abord les tests listés (« Tests d'abord »), montrer qu'ils échouent, puis implémenter.
 - Statut à tenir à jour dans ce fichier : `[ ]` à faire · `[~]` en cours · `[x]` fait (avec lien de PR).

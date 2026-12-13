@@ -218,7 +218,7 @@ Chaque événement porte `id (uuidv7)`, `conversation_id`, `actor` (`Agent{id}` 
 **Règle : aucune donnée personnelle dans un événement.** Un `payload` ne contient que des identifiants internes, des énumérations et des nombres :
 jamais un email, un nom, un sujet, un extrait de message, une IP ou un `Message-ID`. Le contenu vit dans `messages`, `email_meta` et les blobs, qui sont
 effaçables (SPEC F-CONTACT-4). C'est ce qui rend l'effacement RGPD compatible avec le journal en ajout seul. Vérifié par un test
-(`ac_p0_t5_events_have_no_personal_data`) qui sérialise chaque type d'événement et refuse tout champ textuel libre. La même règle s'applique à `audit_log.details`.
+(`ac_p0_t5c_events_have_no_personal_data`) qui sérialise chaque type d'événement et refuse tout champ textuel libre. La même règle s'applique à `audit_log.details`.
 
 ## 7. Transactions, outbox, idempotence, concurrence
 

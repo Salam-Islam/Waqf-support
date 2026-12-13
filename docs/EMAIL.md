@@ -155,6 +155,8 @@ Heuristiques combinées, testées sur le corpus :
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
+**État (13 déc. 2026).** Le corpus compte 35 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). L'outil `tools/anonymize-eml` n'existe pas. Ce qui suit est la cible de P1-T17.
+
 Au moins 100 fichiers `.eml` **anonymisés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;
 UTF-8, Windows-1256, ISO-8859-6, ISO-8859-1 ; quoted-printable, base64 ; transferts, réponses à des transferts, CC multiples ;
