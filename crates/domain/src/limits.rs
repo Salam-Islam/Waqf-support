@@ -36,6 +36,10 @@ pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// Tâche de fond morte (panique, erreur) : attente avant sa relance (P1-T18). Fixe : une panne qui dure donne une
 /// ligne d'erreur par période, sans jamais saturer les journaux ni la base.
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
+/// Battement (P1-T18b) : temps laissé à une boucle pour finir un tour, en plus de l'attente qu'elle a annoncée.
+/// Au-delà, la sonde interne la dit muette. Large exprès : un tour d'envoi ou de relève peut attendre plusieurs
+/// délais réseau de suite, et une fausse alerte use la confiance dans la sonde.
+pub const TASK_STALL_GRACE: Duration = Duration::from_mins(15);
 /// Réveil des demandes reportées (P2-T4a) : un passage par `WAKE_POLL_INTERVAL`, qui lit les échéances passées par
 /// pages de `WAKE_BATCH_MAX`, au plus `WAKE_PASS_PAGES_MAX` pages (10 000 demandes). En marche normale, un report se
 /// réveille donc dans la minute qui suit son échéance.
