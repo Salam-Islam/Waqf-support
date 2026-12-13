@@ -16,8 +16,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/app /app && cp target/release/render /render
 
 # Étape 2 : exécution. distroless « cc » fournit la glibc, libgcc et les certificats racine ; rien d'autre.
-# Digest publié le 25 nov. 2026 (20 h 54 UTC) : libzstd1 1.5.7+dfsg-1+deb13u1, corrige CVE-2026-124851 (HIGH, bloquée par Trivy).
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
+# Épinglée par digest ; Renovate propose le suivant, et le scan Trivy bloquant du job publish (sans exception) dit s'il est sain.
+# Digest du 13 déc. 2026 : libc6 2.41-12+deb13u6, corrige CVE-2026-136270 (HIGH).
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /app /usr/local/bin/app
 # Le service `render` (copie reconstruite des images, P1-T7b2) est le même dépôt et la même image : un seul digest signé ;
 # compose le lance avec `entrypoint`, sans réseau ni secret.

@@ -247,14 +247,17 @@ fn ac_p0_t9c_trivy_no_exception_left() -> TestResult {
     );
     let scan = publish.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
     assert!(scan.contains("--severity CRITICAL,HIGH --ignore-unfixed"), "gravités inchangées : {scan}");
-    // Digest de l'image de base : celui qui porte libssl3t64 3.5.10 (correctif de CVE-2026-107494 et CVE-2026-124709).
+    // L'image de base reste épinglée par digest (64 chiffres hexadécimaux), quel qu'il soit : c'est le scan bloquant du job
+    // publish, sans exception, qui prouve qu'elle est corrigée. Figer ici un digest précis rendait rouge chaque mise à jour
+    // de la base, y compris celle qui apporte un correctif.
     let docker = fs::read_to_string(root.join("Dockerfile"))?;
     let base = docker
         .lines()
         .find(|l| l.starts_with("FROM gcr.io/distroless/cc-debian13:nonroot@"))
         .ok_or("image de base absente")?;
+    let digest = base.rsplit_once("@sha256:").map(|(_, d)| d).ok_or("image de base sans digest")?;
     assert!(
-        base.ends_with("@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea"),
+        digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "image de base : {base}"
     );
     Ok(())
