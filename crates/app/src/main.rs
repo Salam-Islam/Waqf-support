@@ -561,7 +561,8 @@ async fn main() -> Result<()> {
         let _ = stop.send(true);
     };
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
-    // Chaque tâche a `INGEST_SHUTDOWN_GRACE` pour finir son cycle ; au-delà elle est interrompue comme par une panne.
+    // Chaque tâche a `INGEST_SHUTDOWN_GRACE` pour finir son cycle ; au-delà on ne l'attend plus : elle est coupée à la fin du
+    // processus, comme par une panne (chaque tâche est écrite pour reprendre après une coupure).
     for (name, task) in tasks {
         if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, task).await.is_err() {
             tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");

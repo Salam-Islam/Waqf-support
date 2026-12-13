@@ -262,6 +262,13 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?))
 }
 
+/// Une demande reportée et son échéance : sert aussi de repère pour lire la page suivante (`PgRepo::due_snoozed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Due {
+    pub id: ConversationId,
+    pub until: Timestamp,
+}
+
 /// Dépôt des conversations. Le pool agit en `app_rw`.
 #[derive(Debug, Clone)]
 pub struct PgRepo {
@@ -278,18 +285,25 @@ impl PgRepo {
         read(&mut conn, &id.to_string()).await
     }
 
-    /// Demandes reportées dont l'échéance est passée à `now` (P2-T4a), la plus ancienne d'abord, au plus `limit`.
-    pub async fn due_snoozed(&self, now: Timestamp, limit: u16) -> Result<Vec<ConversationId>, RepoError> {
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT id::text FROM conversations
+    /// Demandes reportées dont l'échéance est passée à `now` (P2-T4a), la plus ancienne d'abord, au plus `limit`,
+    /// strictement après `after` (la dernière de la page précédente) s'il est donné.
+    pub async fn due_snoozed(&self, now: Timestamp, after: Option<Due>, limit: u16) -> Result<Vec<Due>, RepoError> {
+        let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+            "SELECT id::text, (extract(epoch FROM snoozed_until) * 1000000)::bigint FROM conversations
              WHERE status = 'snoozed' AND snoozed_until <= 'epoch'::timestamptz + $1 * interval '1 microsecond'
-             ORDER BY snoozed_until, id LIMIT $2",
+               AND ($2::bigint IS NULL OR (snoozed_until, id) > ('epoch'::timestamptz + $2 * interval '1 microsecond', $3::uuid))
+             ORDER BY snoozed_until, id LIMIT $4",
         )
         .bind(now.as_unix_micros())
+        .bind(after.map(|due| due.until.as_unix_micros()))
+        .bind(after.map(|due| due.id.to_string()))
         .bind(i64::from(limit))
         .fetch_all(&self.pool)
         .await?;
-        ids.iter().map(|id| ConversationId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+        let due = |(id, until): &(String, Option<i64>)| {
+            Ok(Due { id: ConversationId::parse(id).map_err(|_| RepoError::Corrupt)?, until: timestamp(*until)? })
+        };
+        rows.iter().map(due).collect()
     }
 
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.

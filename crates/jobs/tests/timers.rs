@@ -5,9 +5,10 @@ use domain::authz::can_assign;
 use domain::decide::{Command, State, decide};
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Timestamp, limits};
-use jobs::timers::{Woken, wake_batch};
+use jobs::timers::{Woken, wake_pass};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::conversation::Due;
 use store::conversation::{Change, PgRepo};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -97,10 +98,10 @@ async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestRes
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 3600).await?;
 
-    assert_eq!(wake_batch(&repo, at(3599)?).await?, Woken::default(), "une seconde avant l'échéance : rien");
+    assert_eq!(wake_pass(&repo, at(3599)?, 100).await?, Woken::default(), "une seconde avant l'échéance : rien");
     assert_eq!(status(&pool, id).await?, "snoozed");
 
-    assert_eq!(wake_batch(&repo, at(3600)?).await?, Woken { woken: 1, failed: 0 });
+    assert_eq!(wake_pass(&repo, at(3600)?, 100).await?, Woken { woken: 1, failed: 0 });
     assert_eq!(status(&pool, id).await?, "open");
     let (kind, actor, version): (String, String, i64) = sqlx::query_as(
         "SELECT e.type, e.actor_kind, c.version FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id
@@ -110,7 +111,7 @@ async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestRes
     .await?;
     assert_eq!((kind.as_str(), actor.as_str(), version), ("StatusChanged", "system", 2), "réveil au nom du système");
 
-    assert_eq!(wake_batch(&repo, at(7200)?).await?, Woken::default(), "déjà réveillée : rien à refaire");
+    assert_eq!(wake_pass(&repo, at(7200)?, 100).await?, Woken::default(), "déjà réveillée : rien à refaire");
     Ok(())
 }
 
@@ -129,9 +130,16 @@ async fn ac_p2_t4_wake_takes_only_due_snoozed_oldest_first(pool: PgPool) -> Test
     let decided = decide(&state, Command::Unsnooze { cap }, at(10)?)?;
     repo.commit(Change { decided: &decided, now: at(10)?, outbox: &[], audit: None }).await?;
 
-    assert_eq!(repo.due_snoozed(at(300)?, 1).await?, [first], "borné, la plus ancienne échéance d'abord");
-    assert_eq!(repo.due_snoozed(at(300)?, 10).await?, [first, later]);
-    assert_eq!(wake_batch(&repo, at(300)?).await?, Woken { woken: 2, failed: 0 });
+    let (first_due, later_due) = (Due { id: first, until: at(100)? }, Due { id: later, until: at(200)? });
+    assert_eq!(repo.due_snoozed(at(300)?, None, 1).await?, [first_due], "borné, la plus ancienne échéance d'abord");
+    assert_eq!(repo.due_snoozed(at(300)?, None, 10).await?, [first_due, later_due]);
+    assert_eq!(
+        repo.due_snoozed(at(300)?, Some(first_due), 10).await?,
+        [later_due],
+        "la page suivante repart après le repère"
+    );
+    assert_eq!(repo.due_snoozed(at(300)?, Some(later_due), 10).await?, []);
+    assert_eq!(wake_pass(&repo, at(300)?, 100).await?, Woken { woken: 2, failed: 0 });
     assert_eq!(status(&pool, not_due).await?, "snoozed");
     Ok(())
 }
@@ -144,7 +152,7 @@ async fn ac_p2_t4_wake_continues_after_one_refused_write(pool: PgPool) -> TestRe
     let broken = snoozed(&pool, &repo, agent, 100).await?;
     let healthy = snoozed(&pool, &repo, agent, 200).await?;
     break_updates(&pool, broken, "P0001").await?;
-    assert_eq!(wake_batch(&repo, at(300)?).await?, Woken { woken: 1, failed: 1 });
+    assert_eq!(wake_pass(&repo, at(300)?, 100).await?, Woken { woken: 1, failed: 1 });
     assert_eq!((status(&pool, broken).await?, status(&pool, healthy).await?), ("snoozed".into(), "open".into()));
     Ok(())
 }
@@ -157,7 +165,7 @@ async fn ac_p2_t4_wake_stops_on_database_outage(pool: PgPool) -> TestResult {
     let broken = snoozed(&pool, &repo, agent, 100).await?;
     let healthy = snoozed(&pool, &repo, agent, 200).await?;
     break_updates(&pool, broken, "08006").await?;
-    let stopped = wake_batch(&repo, at(300)?).await;
+    let stopped = wake_pass(&repo, at(300)?, 100).await;
     assert!(stopped.as_ref().is_err_and(store::conversation::RepoError::is_outage), "{stopped:?}");
     assert_eq!(status(&pool, healthy).await?, "snoozed", "rien n'est tenté après la panne");
     Ok(())
@@ -179,10 +187,112 @@ async fn ac_p2_t4_wake_worker_runs_until_stop(pool: PgPool) -> TestResult {
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 3600).await?;
+    // L'heure vient de l'horloge injectée, pas de la machine (dont l'heure réelle est bien après l'échéance).
+    let early = testkit::FakeClock::new(at(3599)?);
+    jobs::timers::run(&repo, &early, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(status(&pool, id).await?, "snoozed");
     let clock = testkit::FakeClock::new(at(3600)?);
     let mut pause = StopAtFirst(Vec::new());
     jobs::timers::run(&repo, &clock, &mut pause).await;
     assert_eq!(status(&pool, id).await?, "open");
     assert_eq!(pause.0, [limits::WAKE_POLL_INTERVAL]);
+    Ok(())
+}
+
+/// Pause simulée : compte les passages, laisse faire le premier et arrête au second.
+struct StopAtSecond(u8);
+
+impl jobs::reception::Pause for StopAtSecond {
+    fn pause(&mut self, _delay: std::time::Duration) -> impl std::future::Future<Output = bool> + Send {
+        self.0 += 1;
+        std::future::ready(self.0 < 2)
+    }
+}
+
+/// Une panne de base ne tue pas la boucle : elle attend, puis refait un passage.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_wake_worker_survives_database_outage(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    let id = snoozed(&pool, &repo, agent, 100).await?;
+    break_updates(&pool, id, "08006").await?;
+    let mut pause = StopAtSecond(0);
+    jobs::timers::run(&repo, &testkit::FakeClock::new(at(300)?), &mut pause).await;
+    assert_eq!((pause.0, status(&pool, id).await?), (2, "snoozed".into()), "deux passages malgré la panne");
+    Ok(())
+}
+
+/// Une ligne que l'application ne sait plus lire (ici : plus d'étiquettes que la limite) est comptée en échec et ne
+/// retient pas les suivantes, même quand les demandes en échec remplissent toute une page en tête de liste.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_wake_unreadable_or_refused_never_starve_the_next(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    let unreadable = snoozed(&pool, &repo, agent, 100).await?;
+    let refused = snoozed(&pool, &repo, agent, 110).await?;
+    let healthy = snoozed(&pool, &repo, agent, 200).await?;
+    for n in 0..=limits::MAX_TAGS_PER_CONVERSATION {
+        sqlx::query(
+            "WITH t AS (INSERT INTO tags (slug, label, color)
+                        VALUES ('t' || $2::text, '{\"fr\":\"a\",\"ar\":\"a\",\"en\":\"a\"}', '#000000') RETURNING id)
+             INSERT INTO conversation_tags (conversation_id, tag_id) SELECT $1::uuid, id FROM t",
+        )
+        .bind(unreadable.to_string())
+        .bind(i64::try_from(n)?)
+        .execute(&pool)
+        .await?;
+    }
+    break_updates(&pool, refused, "P0001").await?;
+    // Page de 2 : les deux demandes en échec la remplissent ; la troisième vient à la page suivante du même passage.
+    assert_eq!(wake_pass(&repo, at(300)?, 2).await?, Woken { woken: 1, failed: 2 });
+    assert_eq!(status(&pool, healthy).await?, "open");
+    assert_eq!(wake_pass(&repo, at(300)?, 2).await?, Woken { woken: 0, failed: 2 }, "retentées au passage suivant");
+    Ok(())
+}
+
+/// Verrou occupé (55P03) : ce n'est pas un échec, la demande sera revue au passage suivant.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_wake_skips_busy_conversation_without_failure(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    let busy = snoozed(&pool, &repo, agent, 100).await?;
+    let healthy = snoozed(&pool, &repo, agent, 200).await?;
+    break_updates(&pool, busy, "55P03").await?;
+    assert_eq!(wake_pass(&repo, at(300)?, 100).await?, Woken { woken: 1, failed: 0 });
+    assert_eq!((status(&pool, busy).await?, status(&pool, healthy).await?), ("snoozed".into(), "open".into()));
+    Ok(())
+}
+
+/// Un agent écrit sur la demande entre la lecture et l'écriture du réveil : sa décision l'emporte, sans échec compté.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_wake_yields_to_concurrent_agent_write(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    let id = snoozed(&pool, &repo, agent, 100).await?;
+    // L'« agent » tient le verrou de la ligne ; le réveil lit la version, puis attend ce verrou pour écrire.
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(id.to_string())
+        .execute(&mut *held)
+        .await?;
+    let waker = {
+        let (repo, now) = (repo.clone(), at(300)?);
+        tokio::spawn(async move { wake_pass(&repo, now, 100).await })
+    };
+    for _ in 0..200 {
+        let waiting: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted").fetch_one(&pool).await?;
+        if waiting > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    sqlx::query("UPDATE conversations SET version = version + 1 WHERE id = $1::uuid")
+        .bind(id.to_string())
+        .execute(&mut *held)
+        .await?;
+    held.commit().await?;
+    assert_eq!(waker.await??, Woken::default(), "version périmée : ni réveil ni échec");
+    assert_eq!(status(&pool, id).await?, "snoozed");
     Ok(())
 }

@@ -155,7 +155,7 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
 
 **Existe** — `domain::conversation::transition()`, prouvée par Kani et testée par propriétés. Réserves sur ce qui l'**appelle** vraiment :
 - **Existe** (P2-T4a) — `Timer` : la tâche de fond `reveil` (`jobs::timers`) cherche chaque minute les demandes reportées dont l'heure est passée et leur applique la commande
-  `WakeSnoozed` (acteur système) ; la demande revient à Ouverte au plus une minute après l'heure dite, plus le temps d'une relance si la tâche était morte. « Réveiller » (`Unsnooze`) à la main reste possible avant.
+  `WakeSnoozed` (acteur système) ; en marche normale la demande revient à Ouverte dans la minute qui suit l'heure dite. Plus tard si la base est en panne, si la tâche vient d'être relancée, ou au-delà de 10 000 réveils dans le même passage. Une demande que la base refuse de lire ou d'écrire reste reportée et laisse une ligne `ERROR` à chaque passage. « Réveiller » (`Unsnooze`) à la main reste possible avant.
 - **Prévu** (P2-T4) — `AutoResolve` et `AutoClose` : rien, hors de `domain`, ne les déclenche.
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
