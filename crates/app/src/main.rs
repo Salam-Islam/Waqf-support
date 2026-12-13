@@ -388,8 +388,9 @@ async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
 
 /// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
 /// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt, qui bat sous le nom de la tâche
-/// (P1-T18b). L'attente avant une relance, elle, ne bat pas : une tâche qui meurt à chaque relance finit muette.
-/// Arrêtée sur demande ou sans objet, la tâche est retirée des battements.
+/// (P1-T18b). L'attente avant une relance, elle, ne bat pas : une tâche qui meurt à chaque relance avant d'avoir fait un
+/// tour finit muette. Sans objet (ou arrêtée), la tâche est retirée des battements ; les boucles nommées à l'intérieur
+/// d'une tâche (`StopPause::named`) ne le sont pas, ce qui est sans effet : elles ne finissent qu'à l'arrêt du processus.
 fn spawn_supervised<F, Fut>(name: &'static str, mut start: F, pause: StopPause) -> tokio::task::JoinHandle<()>
 where
     F: FnMut(StopPause) -> Fut + Send + 'static,
@@ -794,11 +795,15 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
-    fn in_minutes(minutes: u64) -> anyhow::Result<domain::Timestamp> {
+    /// L'heure réelle dans `delay` (le battement du binaire lit l'horloge du système).
+    fn later(delay: Duration) -> anyhow::Result<domain::Timestamp> {
         use domain::ports::Clock;
-        let micros = i64::try_from(Duration::from_mins(minutes).as_micros())?;
+        let micros = i64::try_from(delay.as_micros())?;
         Ok(domain::Timestamp::from_unix_micros(web::SystemClock.now().as_unix_micros() + micros)?)
     }
+
+    const GRACE: Duration = domain::limits::TASK_STALL_GRACE;
+    const MINUTE: Duration = Duration::from_mins(1);
 
     /// P1-T18b : chaque mise en attente bat, et annonce sa durée ; sans battement depuis plus longtemps que l'attente
     /// annoncée plus la marge, la boucle est dite muette.
@@ -809,15 +814,16 @@ mod tests {
         let (stop, stopped) = tokio::sync::watch::channel(false);
         let beats = Heartbeats::default();
         let mut pause = StopPause { stop: stopped, beats: beats.clone(), beat: None }.named("envoi");
-        assert_eq!(beats.stalled(in_minutes(16)?), ["envoi"], "jamais battu : muette après la marge");
+        assert_eq!(beats.stalled(later(GRACE + MINUTE)?), ["envoi"], "jamais battu : muette après la marge");
         let _ = stop.send(true);
-        assert!(!pause.pause(Duration::from_mins(120)).await, "arrêt demandé : la pause rend la main");
-        assert_eq!(beats.stalled(in_minutes(130)?), [""; 0], "attente de 2 h annoncée");
-        assert_eq!(beats.stalled(in_minutes(140)?), ["envoi"], "2 h et la marge sont passées");
+        let rest = Duration::from_hours(5);
+        assert!(!pause.pause(rest).await, "arrêt demandé : la pause rend la main");
+        assert_eq!(beats.stalled(later(rest + GRACE - MINUTE)?), [""; 0], "attente de 5 h annoncée");
+        assert_eq!(beats.stalled(later(rest + GRACE + MINUTE)?), ["envoi"], "5 h et la marge sont passées");
         Ok(())
     }
 
-    /// P1-T18b : une tâche surveillée bat sous son nom ; arrêtée (ou sans objet), elle est retirée des battements.
+    /// P1-T18b : une tâche surveillée bat sous son nom ; sans objet, elle est retirée des battements.
     #[tokio::test]
     async fn ac_p1_t18_supervised_task_is_named_then_retired_when_it_ends() -> anyhow::Result<()> {
         use domain::ports::TaskHealth;
@@ -827,8 +833,29 @@ mod tests {
         let stuck = spawn_supervised("releve", |_pause| std::future::pending::<Exit>(), pause.clone());
         let done = spawn_supervised("envoi", |_pause| std::future::ready(Exit::Disabled), pause);
         done.await?;
-        assert_eq!(beats.stalled(in_minutes(16)?), ["releve"], "bloquée : muette ; finie : retirée");
+        assert_eq!(beats.stalled(later(GRACE + MINUTE)?), ["releve"], "bloquée : muette ; finie : retirée");
         stuck.abort();
+        Ok(())
+    }
+
+    /// P1-T18b : l'attente de la surveillance avant une relance ne bat pas. Sinon une tâche qui meurt à chaque relance
+    /// passerait pour vivante, toutes les 30 s, pour toujours.
+    #[tokio::test]
+    async fn ac_p1_t18_restart_wait_does_not_beat() -> anyhow::Result<()> {
+        use domain::ports::TaskHealth;
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let beats = Heartbeats::default();
+        let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
+        let dying = spawn_supervised("traitement", |_pause| std::future::ready(Exit::Failed), pause);
+        // La tâche est morte tout de suite : la surveillance attend maintenant `TASK_RESTART_DELAY` avant de la relancer.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let after_grace = later(GRACE + domain::limits::TASK_RESTART_DELAY / 2)?;
+        assert_eq!(
+            beats.stalled(after_grace),
+            ["traitement"],
+            "l'échéance d'origine tient, l'attente ne l'a pas repoussée"
+        );
+        dying.abort();
         Ok(())
     }
 

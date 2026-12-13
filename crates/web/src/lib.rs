@@ -76,7 +76,7 @@ struct AppState {
     i18n: Arc<i18n::I18n>,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
-    tasks: Arc<dyn TaskHealth + Send + Sync>,
+    tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     webauthn: Arc<Webauthn>,
     pending: Arc<pending::Pending<store::invitations::TokenHash, enrolment::Enrolment>>,
     login: Arc<login::LoginContext>,
@@ -104,27 +104,27 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
     Ok((webauthn, rp_id))
 }
 
-/// Aucune tâche de fond dans ce processus (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
-struct NoTasks;
-
-impl TaskHealth for NoTasks {
-    fn stalled(&self, _now: domain::Timestamp) -> Vec<&'static str> {
-        Vec::new()
-    }
-}
-
-/// L'application web seule, sans tâche de fond à surveiller.
+/// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    router_with_tasks(settings, pool, clock, Arc::new(NoTasks))
+    build(settings, pool, clock, None)
 }
 
-/// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
-/// `tasks` : santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b).
+/// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, Some(tasks))
+}
+
+/// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
+fn build(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -225,7 +225,7 @@ pub fn router_with_tasks(
 
 /// 503 et les noms des tâches de fond muettes (jamais autre chose : des noms fixes du code), sinon `ok`.
 async fn tasksz(State(state): State<AppState>) -> Response {
-    let stalled = state.tasks.stalled(state.clock.now());
+    let stalled = state.tasks.as_ref().map_or_else(Vec::new, |tasks| tasks.stalled(state.clock.now()));
     if stalled.is_empty() {
         return "ok".into_response();
     }

@@ -52,7 +52,8 @@ fn ac_p1_t18_restart_does_not_hide_a_task_that_never_completes_a_cycle() -> Test
     Ok(())
 }
 
-/// Tâche arrêtée sur demande ou sans objet (aucune boîte, pas de stockage) : elle ne compte plus.
+/// Tâche arrêtée sur demande ou sans objet (aucune boîte, pas de stockage) : elle ne compte plus, même si un dernier
+/// battement arrive après coup.
 #[test]
 fn ac_p1_t18_retired_task_is_never_stalled() -> TestResult {
     let beats = Heartbeats::default();
@@ -60,12 +61,14 @@ fn ac_p1_t18_retired_task_is_never_stalled() -> TestResult {
     let _other = beats.beat("envoi", after(Duration::ZERO)?);
     beat.retire();
     assert_eq!(beats.stalled(after(TASK_STALL_GRACE * 10)?), ["envoi"]);
+    beat.mark(after(SECOND)?, Duration::ZERO);
+    assert_eq!(beats.stalled(after(TASK_STALL_GRACE * 10)?), ["envoi"], "retirée pour de bon");
     Ok(())
 }
 
-/// Une attente annoncée démesurée ne déborde pas et ne passe pas pour une tâche retirée.
+/// Une attente annoncée démesurée ne déborde pas : la boucle n'est simplement jamais dite muette avant son prochain battement.
 #[test]
-fn ac_p1_t18_huge_rest_saturates_without_retiring() -> TestResult {
+fn ac_p1_t18_huge_rest_does_not_overflow() -> TestResult {
     let beats = Heartbeats::default();
     let beat = beats.beat("envoi", after(Duration::ZERO)?);
     beat.mark(after(Duration::ZERO)?, Duration::MAX);

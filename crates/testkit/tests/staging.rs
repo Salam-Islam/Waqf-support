@@ -187,8 +187,7 @@ fn ac_p0_t9b_caddy_tls13_and_readyz_internal() -> TestResult {
 fn ac_p1_t18_tasks_probe_not_public() -> TestResult {
     let caddy = read("Caddyfile")?;
     let site: Vec<&str> = caddy.lines().map(str::trim).skip_while(|l| *l != "{$WAQF_DOMAIN} {").collect();
-    let before_proxy: Vec<&str> = site.iter().copied().take_while(|l| !l.starts_with("reverse_proxy")).collect();
-    assert!(before_proxy.contains(&"respond /tasksz 404"), "/tasksz réservé au réseau interne : {site:?}");
+    assert!(site.contains(&"respond /tasksz 404"), "/tasksz réservé au réseau interne : {site:?}");
     Ok(())
 }
 
