@@ -40,7 +40,7 @@ use axum::middleware::{from_fn_with_state, map_response};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use domain::limits;
-use domain::ports::Clock;
+use domain::ports::{Clock, TaskHealth};
 use sqlx::PgPool;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
@@ -76,6 +76,7 @@ struct AppState {
     i18n: Arc<i18n::I18n>,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
+    tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     webauthn: Arc<Webauthn>,
     pending: Arc<pending::Pending<store::invitations::TokenHash, enrolment::Enrolment>>,
     login: Arc<login::LoginContext>,
@@ -103,8 +104,28 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
     Ok((webauthn, rp_id))
 }
 
-/// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
+/// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None)
+}
+
+/// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b).
+pub fn router_with_tasks(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    tasks: Arc<dyn TaskHealth + Send + Sync>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, Some(tasks))
+}
+
+/// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
+fn build(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
+) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
     }
@@ -115,6 +136,7 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         i18n: Arc::new(i18n::I18n::load()?),
         pool,
         clock,
+        tasks,
         webauthn: Arc::new(webauthn),
         pending: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         login,
@@ -188,6 +210,9 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .route("/healthz", get(|| async { "ok" }))
         // Prêt à servir : la base répond avec le bon rôle. IMAP et le disque s'ajouteront avec ces composants (P1-T1).
         .route("/readyz", get(readyz))
+        // Boucles de fond : aucune n'est muette (P1-T18b). Sonde à part : `deploy.sh` juge une livraison sur `/readyz`,
+        // qui ne doit pas rougir pour une boîte mail lente.
+        .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
@@ -196,6 +221,16 @@ pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sy
         .layer(trace)
         .layer(map_response(security_headers))
         .with_state(state))
+}
+
+/// 503 et les noms des tâches de fond muettes (jamais autre chose : des noms fixes du code), sinon `ok`.
+async fn tasksz(State(state): State<AppState>) -> Response {
+    let stalled = state.tasks.as_ref().map_or_else(Vec::new, |tasks| tasks.stalled(state.clock.now()));
+    if stalled.is_empty() {
+        return "ok".into_response();
+    }
+    tracing::warn!(tasks = ?stalled, "tâches de fond muettes");
+    (StatusCode::SERVICE_UNAVAILABLE, stalled.join(",")).into_response()
 }
 
 /// 503 si la base ne répond pas dans `DB_ACQUIRE_TIMEOUT` ou si le rôle connecté est superutilisateur ou propriétaire.

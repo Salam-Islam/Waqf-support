@@ -182,6 +182,15 @@ fn ac_p0_t9b_caddy_tls13_and_readyz_internal() -> TestResult {
     Ok(())
 }
 
+/// P1-T18b : la sonde des tâches de fond donne leurs noms ; comme `/readyz`, elle ne sort pas du réseau interne.
+#[test]
+fn ac_p1_t18_tasks_probe_not_public() -> TestResult {
+    let caddy = read("Caddyfile")?;
+    let site: Vec<&str> = caddy.lines().map(str::trim).skip_while(|l| *l != "{$WAQF_DOMAIN} {").collect();
+    assert!(site.contains(&"respond /tasksz 404"), "/tasksz réservé au réseau interne : {site:?}");
+    Ok(())
+}
+
 /// Relecture de sécurité de P0 (M2) : réseau `edge` en IPv6, sinon Docker relaie les clients IPv6 par docker-proxy et
 /// tous arrivent avec l'IP de la passerelle (une seule limite de connexion partagée). B7 : secrets lisibles par un
 /// groupe dédié au GID fixe, ajouté aux seuls conteneurs qui en reçoivent.

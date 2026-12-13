@@ -466,3 +466,44 @@ async fn ac_p1_t8e_fonts_stylesheet_only_local_urls() -> R<()> {
     assert!(main.contains(r#""IBM Plex Sans", "IBM Plex Sans Arabic", system-ui"#), "police puis repli sur le système");
     Ok(())
 }
+
+/// Santé simulée : ces tâches sont muettes à partir de l'instant donné.
+struct StalledFrom(domain::Timestamp, Vec<&'static str>);
+
+impl domain::ports::TaskHealth for StalledFrom {
+    fn stalled(&self, now: domain::Timestamp) -> Vec<&'static str> {
+        if now >= self.0 { self.1.clone() } else { Vec::new() }
+    }
+}
+
+async fn tasksz(app: Router) -> R<(StatusCode, Vec<u8>)> {
+    let res = app.oneshot(Request::get("/tasksz").body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, to_bytes(res.into_body(), 1 << 10).await?.to_vec()))
+}
+
+/// Sonde interne des tâches de fond (P1-T18b) : `ok`, ou 503 avec les noms des tâches muettes à l'heure de l'horloge
+/// injectée. Elle ne touche pas la base (pool jamais connecté ici) et `/readyz` n'en dépend pas.
+#[tokio::test]
+async fn ac_p1_t18_tasks_probe_names_stalled_tasks() -> R<()> {
+    assert_eq!(tasksz(app()?).await?, (StatusCode::OK, b"ok".to_vec()), "sans tâche de fond : rien à signaler");
+    let at = |micros: i64| domain::Timestamp::from_unix_micros(micros);
+    let with = |now: i64| -> R<Router> {
+        let options = sqlx::postgres::PgPoolOptions::new().acquire_timeout(domain::limits::DB_ACQUIRE_TIMEOUT);
+        let settings = Settings {
+            public_origin: PublicOrigin::parse(ORIGIN)?,
+            client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+            ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+            csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+            csrf_key_previous: None,
+            conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        };
+        let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
+        let clock = std::sync::Arc::new(testkit::FakeClock::new(at(now)?));
+        let tasks = std::sync::Arc::new(StalledFrom(at(2_000_000)?, vec!["releve", "envoi"]));
+        Ok(web::router_with_tasks(settings, pool, clock, tasks)?)
+    };
+    assert_eq!(tasksz(with(1_999_999)?).await?, (StatusCode::OK, b"ok".to_vec()));
+    assert_eq!(tasksz(with(2_000_000)?).await?, (StatusCode::SERVICE_UNAVAILABLE, b"releve,envoi".to_vec()));
+    Ok(())
+}

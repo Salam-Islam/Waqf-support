@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
@@ -228,13 +229,31 @@ fn credentials_dir() -> Option<PathBuf> {
     std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from)
 }
 
-/// Pause de la relève : sommeil, interrompu dès que l'arrêt est demandé.
+/// Pause d'une boucle de fond : sommeil, interrompu dès que l'arrêt est demandé. Avec un battement (P1-T18b), chaque
+/// mise en attente dit aussi « je vis, et je dors tant de temps ».
 #[derive(Clone)]
-struct StopPause(tokio::sync::watch::Receiver<bool>);
+struct StopPause {
+    stop: tokio::sync::watch::Receiver<bool>,
+    beats: Heartbeats,
+    beat: Option<Arc<Beat>>,
+}
+
+impl StopPause {
+    /// La même pause, qui bat sous le nom `name` (une boucle de plus dans la même tâche).
+    fn named(&self, name: &'static str) -> Self {
+        use domain::ports::Clock;
+        let beat = self.beats.beat(name, web::SystemClock.now());
+        Self { stop: self.stop.clone(), beats: self.beats.clone(), beat: Some(beat) }
+    }
+}
 
 impl jobs::reception::Pause for StopPause {
     fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
-        let mut stop = self.0.clone();
+        use domain::ports::Clock;
+        if let Some(beat) = &self.beat {
+            beat.mark(web::SystemClock.now(), delay);
+        }
+        let mut stop = self.stop.clone();
         async move {
             tokio::select! {
                 () = tokio::time::sleep(delay) => {}
@@ -343,13 +362,13 @@ async fn process(
         tracing::error!(error = %format!("{error:#}"), "jetons de réponse ignorés");
         None
     });
-    // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt.
-    let mut purge_pause = pause.clone();
+    // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt, son propre battement.
+    let mut purge_pause = pause.named("purge_pieces_jointes");
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
-    let mut render_pause = pause.clone();
+    let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
-        if let Some(dir) = &render_dir {
-            jobs::render::run(&pool, &blobs, dir, &web::SystemClock, &mut render_pause).await;
+        if let (Some(dir), Some(render_pause)) = (&render_dir, &mut render_pause) {
+            jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
     tokio::join!(
@@ -368,14 +387,23 @@ async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
 }
 
 /// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
-/// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt.
+/// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt, qui bat sous le nom de la tâche
+/// (P1-T18b). L'attente avant une relance, elle, ne bat pas : une tâche qui meurt à chaque relance avant d'avoir fait un
+/// tour finit muette. Sans objet (ou arrêtée), la tâche est retirée des battements ; les boucles nommées à l'intérieur
+/// d'une tâche (`StopPause::named`) ne le sont pas, ce qui est sans effet : elles ne finissent qu'à l'arrêt du processus.
 fn spawn_supervised<F, Fut>(name: &'static str, mut start: F, pause: StopPause) -> tokio::task::JoinHandle<()>
 where
     F: FnMut(StopPause) -> Fut + Send + 'static,
     Fut: Future<Output = Exit> + Send + 'static,
 {
-    let task_pause = pause.clone();
-    tokio::spawn(jobs::supervise::supervise(name, move || start(task_pause.clone()), pause))
+    let task_pause = pause.named(name);
+    let beat = task_pause.beat.clone();
+    tokio::spawn(async move {
+        jobs::supervise::supervise(name, move || start(task_pause.clone()), pause).await;
+        if let Some(beat) = beat {
+            beat.retire();
+        }
+    })
 }
 
 /// Une panique ne laisse au journal que l'endroit du code, en JSON comme le reste. Le message par défaut de Rust, lui,
@@ -516,7 +544,8 @@ async fn main() -> Result<()> {
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let pause = StopPause(stopped);
+    let beats = Heartbeats::default();
+    let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
     let mut tasks = Vec::new();
     {
         let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
@@ -550,7 +579,7 @@ async fn main() -> Result<()> {
         let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
-    let app = web::router(settings, pool, Arc::new(web::SystemClock))?;
+    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(beats))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");
@@ -575,8 +604,8 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, StopPause, check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args,
-        parse_config, secret_from,
+        Command, Duration, Exit, Heartbeats, StopPause, check_found, check_mailboxes, log_filter,
+        log_panics_without_payload, parse_args, parse_config, secret_from, spawn_supervised,
     };
     use tracing::Level;
 
@@ -757,13 +786,77 @@ mod tests {
     async fn ac_p1_t1_ingest_pause_stops_on_shutdown() {
         use jobs::reception::Pause;
         let (stop, stopped) = tokio::sync::watch::channel(false);
-        let mut pause = StopPause(stopped);
+        let mut pause = StopPause { stop: stopped, beats: Heartbeats::default(), beat: None };
         assert!(pause.pause(std::time::Duration::from_millis(1)).await, "sans arrêt, la relève continue");
         let started = std::time::Instant::now();
         let waiting = tokio::spawn(async move { pause.pause(domain::limits::INGEST_MAX_BACKOFF).await });
         let _ = stop.send(true);
         assert!(matches!(waiting.await, Ok(false)));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// L'heure réelle dans `delay` (le battement du binaire lit l'horloge du système).
+    fn later(delay: Duration) -> anyhow::Result<domain::Timestamp> {
+        use domain::ports::Clock;
+        let micros = i64::try_from(delay.as_micros())?;
+        Ok(domain::Timestamp::from_unix_micros(web::SystemClock.now().as_unix_micros() + micros)?)
+    }
+
+    const GRACE: Duration = domain::limits::TASK_STALL_GRACE;
+    const MINUTE: Duration = Duration::from_mins(1);
+
+    /// P1-T18b : chaque mise en attente bat, et annonce sa durée ; sans battement depuis plus longtemps que l'attente
+    /// annoncée plus la marge, la boucle est dite muette.
+    #[tokio::test]
+    async fn ac_p1_t18_pause_beats_and_announces_its_delay() -> anyhow::Result<()> {
+        use domain::ports::TaskHealth;
+        use jobs::reception::Pause;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let beats = Heartbeats::default();
+        let mut pause = StopPause { stop: stopped, beats: beats.clone(), beat: None }.named("envoi");
+        assert_eq!(beats.stalled(later(GRACE + MINUTE)?), ["envoi"], "jamais battu : muette après la marge");
+        let _ = stop.send(true);
+        let rest = Duration::from_hours(5);
+        assert!(!pause.pause(rest).await, "arrêt demandé : la pause rend la main");
+        assert_eq!(beats.stalled(later(rest + GRACE - MINUTE)?), [""; 0], "attente de 5 h annoncée");
+        assert_eq!(beats.stalled(later(rest + GRACE + MINUTE)?), ["envoi"], "5 h et la marge sont passées");
+        Ok(())
+    }
+
+    /// P1-T18b : une tâche surveillée bat sous son nom ; sans objet, elle est retirée des battements.
+    #[tokio::test]
+    async fn ac_p1_t18_supervised_task_is_named_then_retired_when_it_ends() -> anyhow::Result<()> {
+        use domain::ports::TaskHealth;
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let beats = Heartbeats::default();
+        let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
+        let stuck = spawn_supervised("releve", |_pause| std::future::pending::<Exit>(), pause.clone());
+        let done = spawn_supervised("envoi", |_pause| std::future::ready(Exit::Disabled), pause);
+        done.await?;
+        assert_eq!(beats.stalled(later(GRACE + MINUTE)?), ["releve"], "bloquée : muette ; finie : retirée");
+        stuck.abort();
+        Ok(())
+    }
+
+    /// P1-T18b : l'attente de la surveillance avant une relance ne bat pas. Sinon une tâche qui meurt à chaque relance
+    /// passerait pour vivante, toutes les 30 s, pour toujours.
+    #[tokio::test]
+    async fn ac_p1_t18_restart_wait_does_not_beat() -> anyhow::Result<()> {
+        use domain::ports::TaskHealth;
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let beats = Heartbeats::default();
+        let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
+        let dying = spawn_supervised("traitement", |_pause| std::future::ready(Exit::Failed), pause);
+        // La tâche est morte tout de suite : la surveillance attend maintenant `TASK_RESTART_DELAY` avant de la relancer.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let after_grace = later(GRACE + domain::limits::TASK_RESTART_DELAY / 2)?;
+        assert_eq!(
+            beats.stalled(after_grace),
+            ["traitement"],
+            "l'échéance d'origine tient, l'attente ne l'a pas repoussée"
+        );
+        dying.abort();
+        Ok(())
     }
 
     #[test]

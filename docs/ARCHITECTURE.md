@@ -63,7 +63,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Prévu** — le temps réel par `LISTEN` puis SSE (P1-T8c).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
 - Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées), chacune sous la surveillance de `jobs::supervise` :
-  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). **Prévu** (P1-T18b) — battement et sonde, pour voir une boucle bloquée sans être morte.
+  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
   **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
 
 ## 2. Principes appliqués (et où)
@@ -274,7 +274,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
-`/c/{number}/{reply,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`.
+`/c/{number}/{reply,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
@@ -309,7 +309,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
-Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/static/…`, `/healthz`, `/readyz`.
+Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.
 
 ## 10. Configuration
 
@@ -327,4 +327,4 @@ Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkey
 
 - **Existe** — `tracing` en JSON (stdout), avec identifiants de corrélation (`request_id`, `conversation_id`), **sans contenu de message**.
 - **Prévu** — `/metrics` (réseau interne ; aucune tâche du PLAN ne le nomme) : messages reçus et envoyés, outbox (en attente, morts), latence, erreurs IMAP, coût LLM du jour, taux d'abstention.
-- **Existe** — Contrôle de santé `/healthz` (processus) et `/readyz` (base et rôle connecté depuis P0-T9b). **Prévu** — IMAP et espace disque dans `/readyz`.
+- **Existe** — Contrôle de santé `/healthz` (processus), `/readyz` (base et rôle connecté depuis P0-T9b) et `/tasksz` (boucles de fond, P1-T18b ; ces deux derniers fermés au public par Caddy). **Prévu** — IMAP et espace disque dans `/readyz`.
