@@ -11,6 +11,7 @@ use std::future::Future;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -58,10 +59,18 @@ struct Config {
     /// `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi de la boîte).
     #[serde(default)]
     canary: bool,
+    /// Empreinte de l'audit hors serveur (P2-T18) : adresse qui reçoit chaque jour le numéro et l'empreinte de la
+    /// dernière ligne du journal d'audit. Absente : rien ne part. Exige `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi
+    /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
+    #[serde(default)]
+    audit_anchor_to: Option<String>,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
     let config: Config = toml::from_str(text).context("configuration invalide")?;
+    if let Some(address) = &config.audit_anchor_to {
+        EmailAddress::parse(address).context("audit_anchor_to : adresse email invalide")?;
+    }
     let level = match config.log_level.as_str() {
         "error" => Level::ERROR,
         "warn" => Level::WARN,
@@ -400,6 +409,65 @@ async fn canary(
     Exit::Stopped
 }
 
+/// Rôle de lecture seule : le seul qui lit le journal d'audit. Même hôte et même base que `database_url`, mot de passe
+/// dans son propre secret (`db_ro_password`), deux connexions au plus.
+fn read_only_pool(config: &Config) -> Result<sqlx::PgPool> {
+    let options = database_options(config, "db_ro_password")?.username("app_ro");
+    Ok(store::setup::read_only_pool_options().connect_lazy_with(options))
+}
+
+/// Empreinte de l'audit (P2-T18b) : envoi quotidien et verdict publié pour `/tasksz`, jusqu'à l'arrêt.
+async fn audit_anchor(
+    pools: (sqlx::PgPool, sqlx::PgPool),
+    credentials_dir: PathBuf,
+    to: EmailAddress,
+    verdict: Arc<jobs::audit_anchor::Verdict>,
+    mut pause: StopPause,
+) -> Exit {
+    let open = jobs::outbox::smtp_opener(&credentials_dir);
+    let (rw, ro) = pools;
+    jobs::audit_anchor::run(&rw, &ro, open, &to, &web::SystemClock, &verdict, &mut pause).await;
+    Exit::Stopped
+}
+
+/// Vérifie un email d'empreinte reçu (`audit-check`) contre le journal en service.
+async fn audit_check(config: &Config, head: &store::audit_anchor::Head) -> Result<store::audit_anchor::Verification> {
+    let ro = read_only_pool(config)?;
+    let verification = store::audit_anchor::verify(&ro, head).await;
+    ro.close().await;
+    verification.context("NON VÉRIFIÉ : lecture du journal d'audit impossible")
+}
+
+/// Ce que `audit-check` affiche, et son code de sortie : 0 conforme, 2 écart (1 : vérification impossible).
+fn audit_check_report(verification: store::audit_anchor::Verification, seq: i64) -> (u8, String) {
+    use store::audit_anchor::Verification;
+    match verification {
+        Verification::Conforms => (
+            0,
+            format!(
+                "conforme : le journal en service porte la ligne {seq} avec cette empreinte, chaîne intacte jusqu'à elle"
+            ),
+        ),
+        Verification::LineDiffers => {
+            (2, format!("ÉCART : le journal en service ne porte pas la ligne {seq} avec cette empreinte"))
+        }
+        Verification::ChainBrokenAt(broken) => {
+            (2, format!("ÉCART : la ligne {seq} est là, mais la chaîne du journal est rompue à la ligne {broken}"))
+        }
+    }
+}
+
+/// Réglages de l'empreinte d'audit, vérifiés avant de lancer la moindre tâche : adresse, secrets, pool de lecture.
+fn audit_anchor_setup(config: &Config, credentials_dir: Option<PathBuf>) -> Result<Option<AnchorSetup>> {
+    let Some(to) = config.audit_anchor_to.as_deref() else { return Ok(None) };
+    let to = EmailAddress::parse(to).context("audit_anchor_to : adresse email invalide")?;
+    let dir = credentials_dir.context("audit_anchor_to : $CREDENTIALS_DIRECTORY (secrets systemd) exigé")?;
+    anyhow::ensure!(optional_secret("db_ro_password")?.is_some(), "audit_anchor_to : secret « db_ro_password » exigé");
+    Ok(Some((to, dir, read_only_pool(config)?)))
+}
+
+type AnchorSetup = (EmailAddress, PathBuf, sqlx::PgPool);
+
 /// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
 /// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt, qui bat sous le nom de la tâche
 /// (P1-T18b). L'attente avant une relance, elle, ne bat pas : une tâche qui meurt à chaque relance avant d'avoir fait un
@@ -466,7 +534,8 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 }
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
-                     | app migrate [--bootstrap <superutilisateur>] [config.toml]";
+                     | app migrate [--bootstrap <superutilisateur>] [config.toml] \
+                     | app audit-check <ligne> <empreinte> [config.toml]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -474,6 +543,7 @@ enum Command {
     BootstrapAdmin(String),
     Migrate,
     MigrateBootstrap(String),
+    AuditCheck(store::audit_anchor::Head),
 }
 
 /// Ligne de commande : `[config]`, `bootstrap-admin --email <adresse> [config]` ou `migrate [--bootstrap <rôle>] [config]`.
@@ -487,6 +557,13 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             (Command::MigrateBootstrap(role.clone()), rest)
         }
         [command, rest @ ..] if command == "migrate" => (Command::Migrate, rest),
+        [command, rest @ ..] if command == "audit-check" => match rest {
+            [seq, hash, rest @ ..] => {
+                let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
+                (Command::AuditCheck(head), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
         _ => (Command::Serve, args),
     };
     match rest {
@@ -516,7 +593,7 @@ fn log_filter(level: Level) -> Targets {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<ExitCode> {
     // `args_os` : un argument qui n'est pas en UTF-8 donne une erreur, jamais une panique.
     let args = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>();
     let args = args.map_err(|_| anyhow::anyhow!("argument illisible (UTF-8 attendu)"))?;
@@ -529,15 +606,21 @@ async fn main() -> Result<()> {
         Command::BootstrapAdmin(email) => {
             // Journaux sur la sortie d'erreur : la sortie standard ne porte que le lien (qui contient le jeton).
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
-            return bootstrap_admin(&config, &email).await;
+            return bootstrap_admin(&config, &email).await.map(|()| ExitCode::SUCCESS);
         }
         Command::Migrate => {
             logs.finish().with(log_filter(level)).init();
-            return migrate(&config, None).await;
+            return migrate(&config, None).await.map(|()| ExitCode::SUCCESS);
         }
         Command::MigrateBootstrap(role) => {
             logs.finish().with(log_filter(level)).init();
-            return migrate(&config, Some(&role)).await;
+            return migrate(&config, Some(&role)).await.map(|()| ExitCode::SUCCESS);
+        }
+        Command::AuditCheck(head) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let (code, line) = audit_check_report(audit_check(&config, &head).await?, head.seq);
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::from(code));
         }
         Command::Serve => logs.finish().with(log_filter(level)).init(),
     }
@@ -560,6 +643,8 @@ async fn main() -> Result<()> {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let beats = Heartbeats::default();
     let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
+    let anchor = audit_anchor_setup(&config, credentials_dir())?
+        .map(|(to, dir, ro)| (to, dir, ro, jobs_pool.clone(), pause.clone()));
     let mut tasks = Vec::new();
     {
         let (pool, dir) = (jobs_pool.clone(), config.blob_dir.clone());
@@ -603,7 +688,13 @@ async fn main() -> Result<()> {
         let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
-    let health = jobs::canary::Health { beats, canary: verdict };
+    let audit = Arc::new(jobs::audit_anchor::Verdict::default());
+    if let Some((to, dir, ro, rw, pause)) = anchor {
+        let (pools, audit) = ((rw, ro), audit.clone());
+        let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
+        tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
+    }
+    let health = jobs::health::Health { beats, canary: verdict, audit };
     let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -623,14 +714,15 @@ async fn main() -> Result<()> {
         }
     }
     tracing::info!("serveur arrêté proprement");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, Duration, Exit, Heartbeats, StopPause, check_found, check_mailboxes, log_filter,
-        log_panics_without_payload, parse_args, parse_config, secret_from, spawn_supervised,
+        Command, Duration, Exit, Heartbeats, StopPause, audit_anchor_setup, audit_check_report, check_found,
+        check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from,
+        spawn_supervised,
     };
     use tracing::Level;
 
@@ -694,6 +786,50 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P2-T18 : l'empreinte d'audit ne part que si une adresse est réglée ; la commande de vérification relit le numéro
+    /// et l'empreinte d'un email reçu, et refuse une saisie mal formée.
+    #[test]
+    fn ac_p2_t18_anchor_address_and_check_command() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(config.audit_anchor_to, None, "la configuration de staging n'envoie rien");
+        let (config, _, _, _) = parse_config(&format!("{staging}\naudit_anchor_to = \"garde@example.net\"\n"))?;
+        assert_eq!(config.audit_anchor_to.as_deref(), Some("garde@example.net"));
+        assert!(parse_config(&format!("{staging}\naudit_anchor_to = \"pas une adresse\"\n")).is_err());
+        assert!(
+            audit_anchor_setup(&config, None).is_err(),
+            "adresse réglée sans dossier de secrets : démarrage refusé"
+        );
+        let (silent, _, _, _) = parse_config(staging)?;
+        assert!(audit_anchor_setup(&silent, None)?.is_none(), "sans adresse : rien à préparer");
+        use store::audit_anchor::Verification;
+        let (code, line) = audit_check_report(Verification::Conforms, 4_217);
+        assert!(code == 0 && line.starts_with("conforme") && line.contains("4217"), "{line}");
+        let (code, line) = audit_check_report(Verification::LineDiffers, 4_217);
+        assert!(code == 2 && line.starts_with("ÉCART") && line.contains("4217"), "{line}");
+        let (code, line) = audit_check_report(Verification::ChainBrokenAt(12), 4_217);
+        assert!(code == 2 && line.starts_with("ÉCART") && line.contains("ligne 12"), "{line}");
+        let hex = "ab".repeat(32);
+        let head = store::audit_anchor::Head { seq: 4_217, hash: [0xab; 32] };
+        assert_eq!(
+            parse_args(&args(&["audit-check", "4217", &hex]))?,
+            (Command::AuditCheck(head.clone()), "config.toml".into())
+        );
+        assert_eq!(
+            parse_args(&args(&["audit-check", "4217", &hex, "c.toml"]))?,
+            (Command::AuditCheck(head), "c.toml".into())
+        );
+        for bad in [
+            &["audit-check"][..],
+            &["audit-check", "4217"],
+            &["audit-check", "0", &hex],
+            &["audit-check", "4217", "abcd"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
     }
 
     /// P2-T17 : le canari est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.

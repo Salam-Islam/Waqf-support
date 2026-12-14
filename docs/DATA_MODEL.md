@@ -231,6 +231,20 @@ CREATE TABLE canary_probes (
 -- app_rw : SELECT, DELETE, INSERT (mailbox_id, token_hash, sent_at : jamais une sonde déjà vue), UPDATE (seen_at, inbound_id).
 -- app_ro : id, mailbox_id, sent_at, seen_at (pas l'empreinte). Une sonde de plus de CANARY_PROBE_MAX_AGE (24 h) n'est plus reconnue.
 
+-- Relevé des empreintes d'audit parties hors du serveur (P2-T18, 0031) : une ligne par envoi réussi (un par jour).
+-- Sert à savoir quand le prochain envoi est dû et à vérifier que le journal porte encore chaque ligne dont l'empreinte
+-- est partie (les 400 plus récentes). Ce n'est qu'un indice : le relevé est sur le même serveur que le journal. La
+-- preuve est dans les emails reçus. Aucune donnée personnelle.
+-- État : Existe (migration 0031) ; la tâche qui envoie : Prévu (P2-T18b).
+CREATE TABLE audit_anchors (
+  id       uuid PRIMARY KEY DEFAULT uuidv7(),
+  seq      bigint NOT NULL CHECK (seq > 0),                       -- numéro de la ligne d'audit
+  hash     bytea NOT NULL CHECK (octet_length(hash) = 32),        -- son empreinte
+  sent_at  timestamptz NOT NULL
+);
+-- [DB] déclencheur : une ligne datée de plus d'un jour après l'horloge de la base est refusée.
+-- app_rw : SELECT, INSERT (seq, hash, sent_at) ; ni UPDATE ni DELETE. app_ro : SELECT (le contrôle joint le journal, qu'il est seul à lire).
+
 -- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
 -- État : Existe (migration 0027).
 CREATE TABLE inbound_purges (

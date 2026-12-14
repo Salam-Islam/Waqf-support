@@ -1,0 +1,47 @@
+//! Santé lue par la sonde interne `/tasksz` (`jobs::health`) : boucles muettes, canari (P2-T17), empreinte d'audit (P2-T18).
+
+use std::time::Duration;
+
+use domain::ports::TaskHealth;
+use domain::timestamp::Timestamp;
+use jobs::health::Health;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn now() -> Result<Timestamp, domain::timestamp::TimestampError> {
+    Timestamp::from_unix_micros(1_796_205_600_000_000)
+}
+
+/// La sonde interne nomme le canari perdu ou en panne, en plus des boucles muettes, et se tait dès qu'il revient.
+#[test]
+fn ac_p2_t17_health_names_a_lost_canary() -> TestResult {
+    let health = Health::default();
+    assert!(health.stalled(now()?).is_empty());
+    health.canary.set(2, false);
+    assert_eq!(health.stalled(now()?), ["canari_perdu"]);
+    health.canary.set(0, true);
+    assert_eq!(health.stalled(now()?), ["canari_en_panne"]);
+    health.canary.set(0, false);
+    assert!(health.stalled(now()?).is_empty());
+    Ok(())
+}
+
+/// La sonde interne nomme l'écart d'audit et l'empreinte en panne ; avec tout le reste, dans un ordre fixe.
+#[test]
+fn ac_p2_t18_health_names_audit_alarms() -> TestResult {
+    let health = Health::default();
+    health.audit.set(1, false);
+    assert_eq!(health.stalled(now()?), ["audit_ecart"]);
+    health.audit.set(0, true);
+    assert_eq!(health.stalled(now()?), ["empreinte_en_panne"]);
+    health.audit.set(0, false);
+    assert!(health.stalled(now()?).is_empty());
+    let _beat = health.beats.beat("releve", now()?);
+    health.canary.set(1, true);
+    health.audit.set(3, true);
+    assert_eq!(
+        health.stalled(now()?.checked_add(Duration::from_hours(48))?),
+        ["releve", "canari_perdu", "canari_en_panne", "audit_ecart", "empreinte_en_panne"]
+    );
+    Ok(())
+}

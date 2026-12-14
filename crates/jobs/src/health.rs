@@ -1,0 +1,36 @@
+//! Santé des tâches de fond, lue par la sonde interne `/tasksz` : les boucles muettes (P1-T18b), le verdict de l'email
+//! canari (P2-T17) et celui de l'empreinte d'audit (P2-T18). Que des noms fixes du code, jamais une donnée.
+
+use std::sync::Arc;
+
+use domain::ports::TaskHealth;
+use domain::timestamp::Timestamp;
+
+use crate::heartbeat::Heartbeats;
+use crate::{audit_anchor, canary};
+
+/// Le relevé des empreintes d'audit parties et le journal ne concordent pas.
+pub const AUDIT_GAP: &str = "audit_ecart";
+/// L'empreinte d'audit due n'est pas partie, ou la tâche n'a pas pu faire son passage.
+pub const ANCHOR_BROKEN: &str = "empreinte_en_panne";
+
+#[derive(Debug, Clone, Default)]
+pub struct Health {
+    pub beats: Heartbeats,
+    pub canary: Arc<canary::Verdict>,
+    pub audit: Arc<audit_anchor::Verdict>,
+}
+
+impl TaskHealth for Health {
+    fn stalled(&self, now: Timestamp) -> Vec<&'static str> {
+        let mut names = self.beats.stalled(now);
+        let alarms = [
+            (self.canary.lost() > 0, canary::LOST),
+            (self.canary.broken(), canary::BROKEN),
+            (self.audit.missing() > 0, AUDIT_GAP),
+            (self.audit.broken(), ANCHOR_BROKEN),
+        ];
+        names.extend(alarms.into_iter().filter(|(raised, _)| *raised).map(|(_, name)| name));
+        names
+    }
+}

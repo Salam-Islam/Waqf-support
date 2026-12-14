@@ -11,7 +11,7 @@ use domain::limits::{CANARY_KEEP, CANARY_MAX_DELAY, CANARY_PERIOD, CANARY_TOKEN_
 use domain::mailbox::{MailFolder, UidValidity};
 use domain::ports::{OutboundMail, OutgoingMail, SecretRngError, SendFailure};
 use domain::timestamp::Timestamp;
-use jobs::canary::{Health, Pass, Verdict, pass, recovered, should_alert};
+use jobs::canary::{Pass, Verdict, pass, recovered, should_alert};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -315,26 +315,5 @@ async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict(pool: PgPool) 
     assert_eq!(pause.delays, [poll, poll], "deux passages, puis l'arrêt");
     assert_eq!(fake.calls().len(), 1, "une sonde due au premier passage, aucune au second");
     assert_eq!((verdict.lost(), verdict.broken()), (1, false));
-    Ok(())
-}
-
-/// La sonde interne des tâches de fond nomme le canari perdu, en plus des boucles muettes, et se tait dès qu'il revient.
-#[test]
-fn ac_p2_t17_health_names_a_lost_canary() -> TestResult {
-    use domain::ports::TaskHealth;
-    let verdict = std::sync::Arc::new(Verdict::default());
-    let health = Health { beats: jobs::heartbeat::Heartbeats::default(), canary: verdict.clone() };
-    let now = at(std::time::Duration::ZERO)?;
-    assert!(health.stalled(now).is_empty());
-    verdict.set(2, false);
-    assert_eq!(health.stalled(now), ["canari_perdu"]);
-    verdict.set(0, false);
-    assert!(health.stalled(now).is_empty());
-    let _beat = health.beats.beat("releve", now);
-    let much_later = at(std::time::Duration::from_secs(48 * 3600))?;
-    verdict.set(1, true);
-    assert_eq!(health.stalled(much_later), ["releve", "canari_perdu", "canari_en_panne"]);
-    verdict.set(0, true);
-    assert_eq!(health.stalled(now), ["canari_en_panne"]);
     Ok(())
 }

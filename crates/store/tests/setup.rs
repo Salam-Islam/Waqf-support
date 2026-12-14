@@ -129,9 +129,15 @@ async fn ac_p0_t9b_app_pool_refuses_wrong_role(pool: PgPool) -> TestResult {
 /// transactions laissées ouvertes ; le web et les tâches de fond ont chacun leur groupe de connexions.
 #[sqlx::test]
 async fn ac_p0_t9b_app_pools_bound_statements_locks_and_idle_transactions(pool: PgPool) -> TestResult {
-    let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
-    for pool_options in [setup::app_pool_options(), setup::jobs_pool_options()] {
-        let app = pool_options.connect_lazy_with(options.clone());
+    let options = |role| pool.connect_options().as_ref().clone().options([("role", role)]);
+    // Le rôle de lecture seule (journal d'audit, P2-T18) passe les mêmes contrôles et reçoit les mêmes bornes.
+    let pools = [
+        (setup::app_pool_options(), "app_rw"),
+        (setup::jobs_pool_options(), "app_rw"),
+        (setup::read_only_pool_options(), "app_ro"),
+    ];
+    for (pool_options, role) in pools {
+        let app = pool_options.connect_lazy_with(options(role));
         let mut conn = app.acquire().await?;
         for (setting, wanted) in
             [("statement_timeout", "30s"), ("lock_timeout", "5s"), ("idle_in_transaction_session_timeout", "1min")]

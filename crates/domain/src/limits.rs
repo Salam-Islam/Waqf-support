@@ -41,11 +41,17 @@ pub const CANARY_PERIOD: Duration = Duration::from_hours(1);
 pub const CANARY_MAX_DELAY: Duration = Duration::from_mins(15);
 /// Email canari : pause entre deux passages de la tâche (verdict, envoi s'il est dû, purge).
 pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
-/// Email canari : les sondes plus vieilles sont supprimées (table bornée : une sonde par heure et par boîte).
-/// Le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou un arrêt long,
-/// une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
+/// Email canari : le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou
+/// un arrêt long, une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
 pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
+/// Email canari : les sondes plus vieilles (7 jours) sont supprimées (table bornée : une sonde par heure et par boîte).
 pub const CANARY_KEEP: Duration = Duration::from_hours(168);
+/// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
+pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
+/// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).
+pub const AUDIT_ANCHOR_POLL_INTERVAL: Duration = Duration::from_hours(1);
+/// Empreinte de l'audit : le contrôle relit les dernières empreintes parties (400 : plus d'un an d'envois quotidiens).
+pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);
@@ -219,6 +225,8 @@ pub const DB_MAX_CONNECTIONS: u32 = 10;
 /// Connexions réservées aux tâches de fond (réception, traitement, envoi, rendu, purge) : un groupe à part, pour qu'une
 /// tâche qui s'emballe ne prive jamais le web de connexions, ni l'inverse (audit du 9 déc. 2026, M9).
 pub const DB_JOBS_MAX_CONNECTIONS: u32 = 10;
+/// Connexions du rôle de lecture seule (`app_ro`), qui ne sert qu'à lire le journal d'audit (empreinte quotidienne, P2-T18).
+pub const DB_READ_ONLY_MAX_CONNECTIONS: u32 = 2;
 
 /// Durée maximale d'une requête : au-delà, PostgreSQL l'annule (SQLSTATE 57014) au lieu de laisser une connexion prise.
 pub const DB_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);

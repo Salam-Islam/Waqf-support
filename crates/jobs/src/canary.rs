@@ -6,19 +6,17 @@
 //! perd laisse une sonde « jamais vue », ce qui est exactement ce que le canari doit signaler. Aucune relance, aucun
 //! doublon possible (un jeton par sonde). Les journaux ne citent que l'identifiant de la boîte.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use domain::EmailAddress;
 use domain::canary::{ProbeToken, due};
 use domain::limits::CANARY_POLL_INTERVAL;
-use domain::ports::{Clock, OutboundMail, OutgoingMail, SecretRngError, SendFailure, TaskHealth};
+use domain::ports::{Clock, OutboundMail, OutgoingMail, SecretRngError, SendFailure};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
-use crate::heartbeat::Heartbeats;
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -159,26 +157,6 @@ impl Verdict {
 
     pub fn broken(&self) -> bool {
         self.broken.load(Ordering::Relaxed)
-    }
-}
-
-/// Santé lue par `/tasksz` : les boucles muettes, plus le canari s'il est perdu ou en panne.
-#[derive(Debug, Clone, Default)]
-pub struct Health {
-    pub beats: Heartbeats,
-    pub canary: Arc<Verdict>,
-}
-
-impl TaskHealth for Health {
-    fn stalled(&self, now: Timestamp) -> Vec<&'static str> {
-        let mut names = self.beats.stalled(now);
-        if self.canary.lost() > 0 {
-            names.push(LOST);
-        }
-        if self.canary.broken() {
-            names.push(BROKEN);
-        }
-        names
     }
 }
 
