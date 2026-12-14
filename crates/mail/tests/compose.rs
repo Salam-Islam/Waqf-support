@@ -150,14 +150,18 @@ fn ac_p1_t9b_no_header_injection_from_subject() -> R<()> {
     Ok(())
 }
 
-/// Texte saisi par un agent ou reçu d'un client : échappé dans le HTML, qui n'a ni script, ni image, ni lien.
+fn html_of(email: &ComposedEmail) -> R<String> {
+    let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
+    Ok(parsed.body_html(0).ok_or("pas de HTML")?.replace("\r\n", "\n"))
+}
+
+/// Texte saisi par un agent ou reçu d'un client : échappé dans le HTML, qui n'a ni script, ni image, ni ressource
+/// distante. Seules nos balises de mise en page existent, et un lien ne vient que d'une adresse écrite par l'agent.
 #[test]
 fn ac_p1_t9b_html_has_no_script_or_tracking() -> R<()> {
     let f = fixture("fr", "<script>alert(1)</script> <img src=\"https://t.example.net/p.gif\"> & <b>gras</b>")?;
     let email = build(&f, |r| r.quoted = Some("<iframe src=x></iframe> <a href=\"https://example.net\">lien</a>"))?;
-    let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
-    let html = parsed.body_html(0).ok_or("pas de HTML")?.to_string();
-    // Seules des balises de mise en page : tout texte reçu ou saisi est échappé (`&lt;`), jamais une balise.
+    let html = html_of(&email)?;
     let allowed = [
         "!DOCTYPE html>",
         "html ",
@@ -165,20 +169,94 @@ fn ac_p1_t9b_html_has_no_script_or_tracking() -> R<()> {
         "head>",
         "/head>",
         "meta charset",
+        "meta name=\"viewport\"",
         "body ",
         "/body>",
-        "p>",
+        "table ",
+        "/table>",
+        "tr>",
+        "/tr>",
+        "td ",
+        "/td>",
+        "p ",
         "/p>",
         "br>",
-        "blockquote>",
+        "blockquote ",
         "/blockquote>",
+        "strong ",
+        "/strong>",
+        "span dir=\"ltr\" style=\"white-space:nowrap\">",
+        "/span>",
+        "ul ",
+        "/ul>",
+        "ol ",
+        "/ol>",
+        "li ",
+        "/li>",
     ];
     for tag in html.split('<').skip(1) {
         assert!(allowed.iter().any(|a| tag.starts_with(a)), "balise inattendue <{tag} dans {html}");
     }
+    for remote in ["src=\"", "url(", "@import", "http://", "https://example.net\""] {
+        assert!(!html.contains(remote), "ressource ou lien inattendu ({remote}) dans {html}");
+    }
     assert!(html.contains("&lt;script&gt;") && html.contains("&amp;"), "{html}");
+    let parsed = MessageParser::default().parse(&email.raw).ok_or("illisible")?;
     let plain = parsed.body_text(0).ok_or("pas de texte")?.to_string();
     assert!(plain.contains("<script>alert(1)</script>"), "le texte brut reste fidèle : {plain}");
+    Ok(())
+}
+
+/// Mise en forme (P1-T19) : paragraphes, liste numérotée et liste à puces deviennent de vraies balises ; une adresse
+/// écrite en entier par l'agent devient un lien dont le texte est l'adresse elle-même.
+#[test]
+fn ac_p1_t19_email_has_paragraphs_lists_and_links() -> R<()> {
+    let body = "Salam,\nvoici :\n\n1. Ouvrir\n2. Régler\n\n- un\n- deux\n\nGuide : https://example.org/aide?a=1&b=2.";
+    let html = html_of(&build(&fixture("fr", body)?, |_| {})?)?;
+    assert!(html.contains(">Salam,<br>\nvoici :</p>"), "{html}");
+    let ol = html.split("<ol ").nth(1).and_then(|s| s.split("</ol>").next()).ok_or("pas de liste numérotée")?;
+    assert_eq!((ol.matches("<li ").count(), ol.contains(">Ouvrir</li>"), ol.contains(">Régler</li>")), (2, true, true));
+    let ul = html.split("<ul ").nth(1).and_then(|s| s.split("</ul>").next()).ok_or("pas de liste à puces")?;
+    assert_eq!((ul.matches("<li ").count(), ul.contains(">deux</li>")), (2, true));
+    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2a3c9c\">https://example.org/aide?a=1&amp;b=2</a>.";
+    assert!(html.contains(link), "{html}");
+    assert_eq!(html.matches("<a ").count(), 1);
+    Ok(())
+}
+
+/// Le texte cité vient du contact : une adresse qu'il a écrite n'y devient jamais un lien, ni une liste.
+#[test]
+fn ac_p1_t19_quoted_text_is_never_formatted() -> R<()> {
+    let f = fixture("fr", "Salam")?;
+    let html = html_of(&build(&f, |r| r.quoted = Some("Voir https://evil.example.net/x\n- un\n1. deux"))?)?;
+    assert!(html.contains("Voir https://evil.example.net/x<br>\n- un<br>\n1. deux</blockquote>"), "{html}");
+    assert!(!html.contains("<a ") && !html.contains("<li") && !html.contains("<ol") && !html.contains("<ul"), "{html}");
+    Ok(())
+}
+
+/// Signature (initiale, nom, marque), rappel « répondez à cet email » avec le numéro, et sens d'écriture : tout est
+/// aligné à droite en arabe. Le nom de l'agent est échappé.
+#[test]
+fn ac_p1_t19_email_signature_reference_and_direction() -> R<()> {
+    let fr = html_of(&build(&fixture("fr", "Salam")?, |r| r.agent_name = "élise <b>")?)?;
+    assert!(fr.contains(">É</td>") && fr.contains(">élise &lt;b&gt;</strong><br>Waqf Support</td>"), "{fr}");
+    assert!(
+        fr.contains("répondez simplement à cet email")
+            && fr.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
+        "{fr}"
+    );
+    assert!(fr.contains("text-align:left") && !fr.contains("text-align:right"), "{fr}");
+    let ar = html_of(&build(&fixture("ar", "السلام عليكم\n\n- واحد")?, |r| r.agent_name = "عائشة")?)?;
+    assert!(
+        ar.contains(">ع</td>") && ar.contains("<span dir=\"ltr\" style=\"white-space:nowrap\">WS-1234</span>"),
+        "{ar}"
+    );
+    assert!(ar.contains("text-align:right") && !ar.contains("text-align:left"), "{ar}");
+    assert!(ar.contains("<ul style=\"margin:0 0 14px;padding:0 24px 0 0\">"), "{ar}");
+    let en = html_of(&build(&fixture("en", "Hello\n\n- one")?, |r| r.agent_name = "  ")?)?;
+    assert!(en.contains(">W</td>") && en.contains(">Waqf Support</strong></td>"), "{en}");
+    assert!(en.contains("simply reply to this email"), "{en}");
+    assert!(en.contains("<ul style=\"margin:0 0 14px;padding:0 0 0 24px\">"), "{en}");
     Ok(())
 }
 

@@ -30,16 +30,44 @@ Content-Type: text/html; charset=utf-8
 Content-Transfer-Encoding: quoted-printable
 
 <!DOCTYPE html>
-<html lang=3D"fr" dir=3D"ltr"><head><meta charset=3D"utf-8"></head><body di=
-r=3D"ltr">
-<p>Bonjour Nadia,<br>
-votre =C3=A9cran est corrig=C3=A9.</p>
-<p>Cordialement,<br>
-A=C3=AFcha<br>
+<html lang=3D"fr" dir=3D"ltr"><head><meta charset=3D"utf-8"><meta name=3D"v=
+iewport" content=3D"width=3Ddevice-width, initial-scale=3D1"></head><body d=
+ir=3D"ltr" style=3D"margin:0;padding:0;background:#efede8">
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" style=3D"background:#efede8"><tr><td align=3D"center" style=3D"paddi=
+ng:24px 12px">
+<table role=3D"presentation" dir=3D"ltr" width=3D"100%" cellpadding=3D"0" c=
+ellspacing=3D"0" style=3D"max-width:600px;background:#ffffff;border-top:3px=
+ solid #2a3c9c;border-radius:10px"><tr><td style=3D"padding:24px 28px;font-=
+family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:16px;line=
+-height:1.6;color:#1b1a17;text-align:left">
+<p style=3D"margin:0 0 14px;font-size:13px;font-weight:bold;color:#2a3c9c">=
 Waqf Support</p>
-<p>Votre message :</p>
-<blockquote>Bonjour,<br>
+<p style=3D"margin:0 0 14px">Bonjour Nadia,<br>
+votre =C3=A9cran est corrig=C3=A9.</p>
+<p style=3D"margin:0 0 14px">Cordialement,</p>
+<table role=3D"presentation" dir=3D"ltr" cellpadding=3D"0" cellspacing=3D"0=
+"><tr>
+<td width=3D"40" height=3D"40" align=3D"center" valign=3D"middle" style=3D"=
+background:#2a3c9c;border-radius:10px;font-family:-apple-system,'Segoe UI',=
+Roboto,Arial,sans-serif;font-size:16px;font-weight:bold;color:#ffffff">A</t=
+d>
+<td style=3D"padding:0 12px;font-family:-apple-system,'Segoe UI',Roboto,Ari=
+al,sans-serif;font-size:14px;line-height:1.4;color:#5c5a54;text-align:left"=
+><strong style=3D"font-size:15px;color:#1b1a17">A=C3=AFcha</strong><br>Waqf=
+ Support</td>
+</tr></table>
+<p style=3D"margin:20px 0 6px;font-size:13px;font-weight:bold;color:#5c5a54=
+">Votre message :</p>
+<blockquote style=3D"margin:0;padding:14px 16px;background:#f5f4f1;border-r=
+adius:8px;font-size:14px;line-height:1.55;color:#5c5a54">Bonjour,<br>
 l&#39;=C3=A9cran reste noir.</blockquote>
+<p style=3D"margin:20px 0 0;font-size:13px;line-height:1.5;color:#5c5a54">P=
+our nous r=C3=A9pondre, r=C3=A9pondez simplement =C3=A0 cet email. R=C3=A9f=
+=C3=A9rence de votre demande : <span dir=3D"ltr" style=3D"white-space:nowra=
+p">WS-1234</span>.</p>
+</td></tr></table>
+</td></tr></table>
 </body></html>
 
 --waqf-0190a8f00000700080000000000000e1--

@@ -305,6 +305,8 @@ pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
 pub const RESEND_FORM_MAX_BYTES: usize = KIB;
 /// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
+/// Mise en forme d'un texte (P1-T19) : une adresse web plus longue reste du texte, sans lien, en caractères.
+pub const RICH_LINK_MAX_CHARS: usize = 2_000;
 /// Envoi SMTP (P1-T9b2) : délai de chaque échange avec le serveur, en secondes.
 pub const SMTP_TIMEOUT_SECS: u64 = 30;
 /// File d'envoi (P1-T9b2) : délais avant la relance après la 1re, 2e, 3e et 4e tentative échouée, en secondes.
