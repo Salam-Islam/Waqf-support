@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use domain::inbox::{AgeFilter, AssigneeFilter};
+use domain::inbox::{AgeFilter, AssigneeFilter, InboxSort, ReplyFilter};
 use domain::{AgentId, Timestamp};
 
 #[test]
@@ -46,4 +46,15 @@ fn ac_p1_t14_age_filter_names_and_cutoff() -> Result<(), Box<dyn std::error::Err
     // Sous le plus petit instant représentable : le seuil s'y arrête, donc rien n'est plus ancien.
     assert_eq!(AgeFilter::Days30.cutoff(Timestamp::EPOCH), Timestamp::EPOCH);
     Ok(())
+}
+
+#[test]
+fn ac_p1_t14_reply_filter_and_sort_names() {
+    assert_eq!(ReplyFilter::Awaited.as_str(), "awaited");
+    assert_eq!(ReplyFilter::parse("awaited"), Some(ReplyFilter::Awaited));
+    assert_eq!(InboxSort::Recent.as_str(), "recent");
+    assert_eq!(InboxSort::parse("recent"), Some(InboxSort::Recent));
+    for other in ["", "Awaited", "awaited ", "1", "yes", "Recent", "priority", "oldest"] {
+        assert_eq!((ReplyFilter::parse(other), InboxSort::parse(other)), (None, None), "{other:?}");
+    }
 }

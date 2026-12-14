@@ -1,6 +1,6 @@
 //! P1-T14 : filtres de la liste de l'inbox par agent et par ancienneté, au niveau de la requête. Données inventées.
 
-use domain::inbox::{AssigneeFilter, InboxView};
+use domain::inbox::{AssigneeFilter, InboxSort, InboxView, ReplyFilter};
 use domain::{AgentId, Timestamp};
 use sqlx::PgPool;
 use store::inbox::{self, ListFilter};
@@ -80,5 +80,79 @@ async fn ac_p1_t14_list_filters_by_agent_and_age(pool: PgPool) -> TestResult {
     assert_eq!(numbers(&pool, before(0)?).await?, [mine, hers, nobody]);
     let both = ListFilter { assignee: Some(AssigneeFilter::Unassigned), ..before(7200)? };
     assert!(numbers(&pool, both).await?.is_empty());
+    Ok(())
+}
+
+/// Le dernier message public d'une demande : reçu du contact, ou réponse envoyée par l'agent.
+async fn message(pool: &PgPool, number: i64, inbound: bool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
+         SELECT id, CASE WHEN $2 THEN 'inbound' ELSE 'public_reply' END::message_kind,
+                CASE WHEN $2 THEN contact_id END, CASE WHEN NOT $2 THEN $3::uuid END, 'Texte',
+                CASE WHEN $2 THEN 'none' ELSE 'sent' END::message_delivery,
+                now() + (SELECT count(*) FROM messages) * interval '1 second'
+         FROM conversations WHERE number = $1",
+    )
+    .bind(number)
+    .bind(inbound)
+    .bind(ME)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent(pool: PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
+    )
+    .bind(ME)
+    .execute(&pool)
+    .await?;
+    let awaited = conv(&pool, None, 10).await?;
+    let answered = conv(&pool, None, 20).await?;
+    let silent = conv(&pool, None, 30).await?;
+    message(&pool, awaited, true).await?;
+    message(&pool, answered, true).await?;
+    message(&pool, answered, false).await?;
+    let reply = ListFilter { reply: Some(ReplyFilter::Awaited), ..ListFilter::default() };
+    assert_eq!(numbers(&pool, reply).await?, [awaited]);
+    assert_eq!(numbers(&pool, ListFilter::default()).await?, [awaited, answered, silent]);
+    // Tri : par défaut la priorité puis la plus ancienne activité ; « récentes » : la dernière activité d'abord, sans
+    // regarder la priorité. Cinq demandes, dans l'ordre de leur activité : a, puis b, c, d à la même seconde, puis e ;
+    // c est urgente. Les égalités se départagent par identifiant, dans le sens du tri.
+    let (a, e) = (awaited, conv(&pool, None, 40).await?);
+    let later = conv(&pool, None, 50).await?;
+    sqlx::query(
+        "UPDATE conversations SET updated_at = to_timestamp(1796000000 + CASE WHEN number = $1 THEN 0 WHEN number = $2 THEN 120 ELSE 60 END),
+                priority = 'normal'",
+    )
+    .bind(a)
+    .bind(later)
+    .execute(&pool)
+    .await?;
+    let tied: Vec<i64> =
+        sqlx::query_scalar("SELECT number FROM conversations WHERE number NOT IN ($1, $2) ORDER BY id")
+            .bind(a)
+            .bind(later)
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(tied.len(), 3, "{e} compris");
+    let (b, c, d) = (tied[0], tied[1], tied[2]);
+    sqlx::query("UPDATE conversations SET priority = 'urgent' WHERE number = $1").bind(c).execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let me = AgentId::parse(ME)?;
+    let recent = ListFilter { sort: Some(InboxSort::Recent), ..ListFilter::default() };
+    // Chaque ordre complet, puis la suite après chacune de ses demandes : ni saut ni doublon, même entre égalités.
+    for (filter, full) in [(ListFilter::default(), [c, a, b, d, later]), (recent, [later, d, c, b, a])] {
+        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter).await?;
+        assert_eq!(page.rows.iter().map(|row| row.number).collect::<Vec<_>>(), full, "{filter:?}");
+        for (at, number) in full.iter().enumerate() {
+            let after = Some(domain::ConversationNumber::new(u64::try_from(*number)?)?);
+            let page = inbox::list(&mut conn, InboxView::Open, me, after, filter).await?;
+            let rest = page.rows.iter().map(|row| row.number).collect::<Vec<_>>();
+            assert_eq!(Some(rest.as_slice()), full.get(at + 1..), "après {number}, {filter:?}");
+        }
+    }
     Ok(())
 }

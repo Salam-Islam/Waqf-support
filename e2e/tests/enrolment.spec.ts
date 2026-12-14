@@ -778,6 +778,35 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   await page.waitForURL(/\/inbox\?view=open/);
 });
 
+test("ac_p1_t14_palette_opens_filter_panel", async () => {
+  // « Filtrer par priorité » ouvre le panneau replié et pose le focus sur son champ ; « Retirer les filtres » n'existe
+  // dans la palette que lorsqu'un filtre est posé, et le retire.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/inbox?view=open");
+  const panel = page.locator("details.list-filter-panel");
+  await expect(panel).not.toHaveAttribute("open", "");
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette-input").fill("retirer");
+  expect(await visibleOptions()).toEqual([]);
+  await page.locator("#palette-input").fill("priorit");
+  expect(await visibleOptions()).toEqual(["Filtrer par priorité"]);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#palette")).toBeHidden();
+  await expect(panel).toHaveAttribute("open", "");
+  await expect(page.locator("#priority-filter")).toBeFocused();
+  await page.locator("#priority-filter").selectOption("urgent");
+  await page.locator("#sort-filter").selectOption("recent");
+  await page.locator(".list-filter button").click();
+  await page.waitForURL(/priority=urgent.*sort=recent/);
+  await expect(page.locator("a.chip")).toHaveCount(2);
+  await page.keyboard.press("Control+k");
+  await page.locator("#palette-input").fill("retirer");
+  expect(await visibleOptions()).toEqual(["Retirer les filtres"]);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/\/inbox\?view=open$/);
+  await expect(page.locator("a.chip")).toHaveCount(0);
+});
+
 test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   // Flèches (avec bouclage), aria-activedescendant à jour, Échap ferme et rend le focus au champ d'origine.
   const number = urgentConversation("Palette : clavier");
