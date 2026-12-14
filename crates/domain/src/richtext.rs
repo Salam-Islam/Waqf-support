@@ -635,11 +635,12 @@ mod tests {
         );
     }
 
-    /// Une longue ligne de crochets ou d'étoiles sans fin ne coûte pas un parcours entier à chaque essai.
+    /// Une réponse de la taille maximale, faite d'une seule ligne de crochets ou d'étoiles jamais fermés, reste rapide :
+    /// chaque essai lit au plus une adresse, pas la ligne entière.
     #[test]
     fn ac_p1_t19c_long_unclosed_marks_stay_fast() {
         for unit in ["[a", "**a ", "[a](", "[a](https://"] {
-            let line = unit.repeat(20_000);
+            let line = unit.repeat(limits::REPLY_MAX_CHARS / unit.len());
             let started = std::time::Instant::now();
             assert_eq!(authored_blocks(&line).len(), 1);
             assert!(started.elapsed().as_secs() < 5, "{unit} : {:?}", started.elapsed());
