@@ -482,12 +482,18 @@ async fn ac_p1_t19_long_message_is_folded(pool: PgPool) -> R<()> {
     let n = conv(&pool, &c, "Horaires", "open", 100).await?;
     let lines = |count: usize| (0..count).map(|i| format!("ligne {i}")).collect::<Vec<_>>().join("\n");
     msg(&pool, n, "inbound", &lines(domain::limits::MESSAGE_FOLD_LINES), 300, "none", false).await?;
+    msg(&pool, n, "public_reply", &"mot ".repeat(domain::limits::MESSAGE_FOLD_CHARS / 4), 250, "sent", false).await?;
     msg(&pool, n, "inbound", &lines(domain::limits::MESSAGE_FOLD_LINES + 1), 200, "none", false).await?;
     msg(&pool, n, "inbound", &"mot ".repeat(domain::limits::MESSAGE_FOLD_CHARS / 4 + 1), 100, "none", false).await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let all = articles(&page);
-    let [short, many_lines, many_chars] = all.as_slice() else { return Err("trois messages attendus".into()) };
-    assert!(short.contains("<div class=\"rich\">") && !short.contains("Afficher la suite"), "{short}");
+    let [short, at_limit, many_lines, many_chars] = all.as_slice() else {
+        return Err("quatre messages attendus".into());
+    };
+    // Exactement à la limite (de lignes, puis de caractères) : pas raccourci.
+    for a in [short, at_limit] {
+        assert!(a.contains("<div class=\"rich\">") && !a.contains("Afficher la suite"), "{a}");
+    }
     for a in [many_lines, many_chars] {
         assert!(a.contains("<div class=\"rich rich-long\">"), "{a}");
         assert!(a.contains("<input type=\"checkbox\"") && a.contains("Afficher la suite"), "{a}");

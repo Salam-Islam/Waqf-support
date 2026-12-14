@@ -3,6 +3,8 @@
 //! écran de la demande) échappe puis habille. Un lien n'est reconnu que s'il est écrit en entier (`http://` ou
 //! `https://`) : son texte affiché est son adresse, il ne peut donc pas en montrer une autre.
 
+use std::num::NonZeroUsize;
+
 use crate::limits;
 
 /// Un morceau de ligne : du texte, ou une adresse web écrite en entier.
@@ -101,8 +103,8 @@ fn without_trailing(token: &str) -> &str {
     token
 }
 
-/// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien.
-fn link_len(rest: &str) -> Option<usize> {
+/// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien. Jamais zéro : `inline` avance toujours.
+fn link_len(rest: &str) -> Option<NonZeroUsize> {
     let scheme = ["https://", "http://"].iter().find(|s| rest.starts_with(**s))?;
     // Seul le début est lu (la longueur maximale et un peu de ponctuation) : un jeton qui le remplit sans blanc n'est
     // pas un lien, et une longue ligne sans espace ne coûte pas un parcours entier à chaque essai.
@@ -118,7 +120,7 @@ fn link_len(rest: &str) -> Option<usize> {
         && !token.contains(UNSAFE)
         && !token.contains(char::is_control)
         && token.chars().count() <= limits::RICH_LINK_MAX_CHARS;
-    ok.then_some(token.len())
+    NonZeroUsize::new(token.len()).filter(|_| ok)
 }
 
 fn inline(line: &str) -> Line {
@@ -128,7 +130,7 @@ fn inline(line: &str) -> Line {
     let mut after_word = false;
     while let Some(c) = rest.chars().next() {
         let found = if after_word { None } else { link_len(rest) };
-        if let Some((url, tail)) = found.and_then(|len| rest.split_at_checked(len)) {
+        if let Some((url, tail)) = found.and_then(|len| rest.split_at_checked(len.get())) {
             if !text.is_empty() {
                 out.push(Inline::Text(std::mem::take(&mut text)));
             }
@@ -332,6 +334,9 @@ mod tests {
             format!("{fits}). Puis la suite du message, bien plus longue que la marge lue après une adresse.");
         let tail = "). Puis la suite du message, bien plus longue que la marge lue après une adresse.";
         assert_eq!(blocks(&followed), vec![Block::Paragraph(vec![vec![l(&fits), t(tail)]])]);
+        // Un jeton sans blanc qui remplit toute la marge lue n'est pas un lien, même fait d'une adresse et de points.
+        let dotted = format!("{fits}{} x", ".".repeat(100));
+        assert_eq!(blocks(&dotted), vec![Block::Paragraph(vec![vec![t(&dotted)]])]);
     }
 
     /// Un message reçu peut tenir en une seule très longue ligne : chaque essai de lien ne lit qu'un jeton borné,
