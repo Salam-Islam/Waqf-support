@@ -1,11 +1,26 @@
 # SCHÉMAS — l'application telle qu'elle est construite
 
 Ces schémas décrivent **ce qui existe dans le code de `main`**, pas la cible. La cible reste dans `ARCHITECTURE.md` §1 et `PLAN.md` ;
-la section 10 liste l'écart. Chaque schéma cite ses **sources de vérité** : en cas de divergence, le code a raison et le schéma se corrige.
+la section 12 liste l'écart. Chaque schéma cite ses **sources de vérité** : en cas de divergence, le code a raison et le schéma se corrige.
 
-Trois schémas sont **contrôlés par un test** (`crates/testkit/tests/schemas.rs`, lancé par `just check`) : les crates (§3), les services
-de staging (§2) et les tables (§8). Un changement de `Cargo.toml`, de `compose.yaml` ou d'une migration qui n'est pas reporté ici fait
-échouer le test. Les autres schémas se relisent à la main, avec la liste de la section 11.
+Quatre schémas sont **contrôlés par un test** (`crates/testkit/tests/schemas.rs`, lancé par `just check`) : les services de staging (§2),
+les crates (§3), les tâches de fond (§4) et les tables (§9). Un changement de `compose.yaml`, de `Cargo.toml`, des tâches lancées par
+`crates/app/src/main.rs` ou d'une migration qui n'est pas reporté ici fait échouer le test. Les autres schémas se relisent à la main,
+avec la liste de la section 12.
+
+**En bref** (état de `main` au 14 déc. 2026) :
+
+| Brique | Ce que c'est | Où le voir |
+|---|---|---|
+| Proxy | Caddy, seul point d'entrée public (HTTPS) | §2 |
+| Application | un seul binaire Rust, `app` : les pages web **et** les tâches de fond | §3, §4 |
+| Base de données | PostgreSQL 18, sans réseau, jointe par un socket Unix | §2, §9, §10 |
+| Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
+| Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
+| Extérieur | la boîte mail du support (IMAP et SMTP), rien d'autre | §1 |
+
+Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
+registre des emails reçus en est une autre, et les fichiers sont sur disque.
 
 Légende commune : trait plein = en service ; trait pointillé = prévu, pas encore construit.
 
@@ -36,11 +51,12 @@ flowchart LR
 ```
 
 Le serveur n'accepte aucune connexion entrante autre que HTTPS (et SSH pour le propriétaire). Il ne sort vers Internet que pour le
-courrier et le DNS (§2).
+courrier et le DNS (§2). Deux emails de contrôle partent aussi par la boîte du support quand ils sont activés (§4) : l'email
+canari, que l'outil s'envoie à lui-même, et l'empreinte quotidienne du journal d'audit, vers une adresse hors du serveur.
 
 ## 2. Déploiement : la pile de staging
 
-Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `Dockerfile`.
+Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.sh`, `restore-check.sh`, les unités `waqf-*.timer`, `Dockerfile`.
 
 <!-- schema: services -->
 ```mermaid
@@ -52,7 +68,7 @@ flowchart TB
     egress["waqf-egress : filtre de l'hôte<br/>TCP 465, 587, 993 et DNS ; le reste est jeté"]
     secrets[/"Dossier des secrets<br/>root:waqf-secrets, 0440"/]
     blobs[/"Dossier blobs<br/>brut des emails et pièces jointes, 0700"/]
-    backups[/"Sauvegardes : pg_dump chaque nuit,<br/>contrôle d'ancienneté (36 h)"/]
+    backups[/"Sauvegardes : pg_dump chaque nuit et avant chaque migration,<br/>contrôle d'ancienneté (36 h) chaque jour,<br/>essai de restauration chaque semaine"/]
 
     subgraph stack["Pile waqf-staging : conteneurs en lecture seule, sans capacité"]
       caddy["caddy<br/>ports 80 et 443, TLS 1.3, en-têtes de sécurité"]
@@ -67,7 +83,7 @@ flowchart TB
   end
 
   browser -->|"HTTPS (réseau edge)"| caddy
-  caddy -->|"HTTP app:8080 (réseau internal, sans sortie)<br/>/readyz refusé, X-Waqf-Client-Ip écrasé"| app
+  caddy -->|"HTTP app:8080 (réseau internal, sans sortie)<br/>/readyz et /tasksz refusés, X-Waqf-Client-Ip écrasé"| app
   app --- pgsocket
   migrate --- pgsocket
   bootstrap --- pgsocket
@@ -88,6 +104,11 @@ Points à retenir :
 - **Même image** pour `app`, `render`, `migrate` et `bootstrap` (distroless, utilisateur 65532), désignée par son digest, jamais par une étiquette.
 - **Un secret par service** : `app` lit `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` ; `migrate` lit
   `migrator_password` ; `bootstrap` lit `superuser_password` ; `render` n'en lit aucun.
+- **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`, filtrée
+  sur l'hôte par `waqf-egress`).
+- **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
+  réseau interne, Caddy les refuse de l'extérieur.
+- **Sauvegardes** : sur le même serveur. La copie chiffrée hors serveur n'existe pas encore (§12).
 
 ## 3. Crates et sens des dépendances
 
@@ -126,15 +147,81 @@ flowchart TD
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys | HTTP |
-| `jobs` | Relève, traitement, envoi, copie des images, purge | via `mail` et `store` |
+| `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `audit-check` | tout |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `ai`, `kb`, `sim` | Réservées (vides aujourd'hui) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
-## 4. Réception d'un email
+## 4. Tâches de fond : ce qui tourne dans `app`
+
+Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
+
+Le conteneur `app` est **un seul processus** : le serveur web et neuf boucles de fond, chacune surveillée. Il n'y a pas de service
+« worker » séparé.
+
+<!-- schema: tasks -->
+```mermaid
+flowchart TB
+  subgraph proc["Processus app (un seul conteneur)"]
+    web["web<br/>pages htmx, sondes /healthz, /readyz, /tasksz"]
+    health["jobs::health<br/>battements et verdicts, en mémoire"]
+    subgraph tasks["Neuf boucles de fond, sous jobs::supervise"]
+      subgraph inbound["Courrier reçu"]
+        releve["releve<br/>IMAP vers registre et blobs"]
+        traitement["traitement<br/>registre vers demandes"]
+        copie_images["copie_images<br/>échange avec render"]
+        purge_pieces_jointes["purge_pieces_jointes<br/>contenu supprimé après 90 jours"]
+      end
+      subgraph outbound["Courrier envoyé"]
+        envoi["envoi<br/>outbox vers SMTP, toutes les 5 s"]
+        controle_envoyes["controle_envoyes<br/>résultat inconnu : dossier Envoyés"]
+      end
+      subgraph watch["Échéances et contrôles"]
+        reveil["reveil<br/>demandes reportées, chaque minute"]
+        canari["canari<br/>une sonde par heure et par boîte"]
+        empreinte_audit["empreinte_audit<br/>une fois par jour"]
+      end
+    end
+  end
+  pg[("PostgreSQL")]
+  box[("Boîte mail (IMAP, SMTP)")]
+
+  tasks -->|"un battement à chaque mise en attente"| health
+  health -->|"lu par /tasksz, réseau interne seulement"| web
+  web --> pg
+  tasks --> pg
+  inbound -->|"relève"| box
+  outbound -->|"envoi"| box
+  watch -->|"sonde et empreinte"| box
+```
+
+| Tâche | Lancée quand | Ce qu'elle fait |
+|---|---|---|
+| `releve` | toujours | relève les boîtes activées, range le brut, inscrit le registre (§5) |
+| `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
+| `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
+| `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
+| `envoi` | si `send_replies = true` | envoie les réponses en file (§6) |
+| `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
+| `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
+| `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
+| `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
+
+Surveillance, en trois étages :
+
+- **Tâche morte** (panique, erreur) : journalisée, relancée après 30 s (`jobs::supervise`).
+- **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
+  la nomme (`jobs::heartbeat`).
+- **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
+
+Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
+lit à la main sur le serveur. La pile de staging ne déclare pas le secret `db_ro_password` : l'empreinte d'audit n'y est donc pas
+activable sans modifier `compose.yaml`.
+
+## 5. Réception d'un email
 
 Sources : `crates/jobs/src/reception.rs`, `crates/jobs/src/processing.rs`, `crates/store/src/ingest.rs`, `docs/EMAIL.md` §2.
 
@@ -159,6 +246,7 @@ sequenceDiagram
   R->>B: marquer lus les emails stockés (jamais avant le COMMIT)
 
   T->>P: lire les emails du registre sans issue
+  T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
   T->>T: analyse MIME, authentification lue, HTML nettoyé
   T->>D: classer, rattacher, décider (capacité CanIngest)
@@ -169,7 +257,9 @@ sequenceDiagram
 ```
 
 Une panne entre deux étapes fait relire le lot : l'empreinte du brut et l'UID écartent les doublons. Un email rejeté reste non lu sur
-le serveur, sans réponse automatique.
+le serveur, sans réponse automatique. Deux cas particuliers : un email pendant lequel le processus est mort trois fois
+(`PROCESS_MAX_STARTS`) passe en échec sans être relu ; un email dont le sujet porte le jeton d'une sonde du canari est noté « revenu »
+(`canary_probes`) et ne crée aucune demande.
 
 ### Images jointes : copie reconstruite
 
@@ -194,10 +284,10 @@ sequenceDiagram
 
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
-## 5. Réponse d'un agent
+## 6. Réponse d'un agent
 
 Sources : `crates/web/src/reply.rs`, `crates/store/src/reply.rs`, `crates/store/src/send.rs`, `crates/jobs/src/outbox.rs`,
-`crates/domain/src/limits.rs`, `docs/EMAIL.md` §4.
+`crates/store/src/recipient.rs`, `crates/domain/src/limits.rs`, `docs/EMAIL.md` §4.
 
 ```mermaid
 sequenceDiagram
@@ -212,7 +302,7 @@ sequenceDiagram
   A->>W: POST /c/{numéro}/reply (CSRF, version lue)
   W->>D: capacité CanReply, puis decide
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s)
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
   W-->>A: page mise à jour, annulation possible
   opt dans les 10 secondes, par son auteur
     A->>W: POST …/cancel
@@ -220,7 +310,8 @@ sequenceDiagram
   end
   loop toutes les 5 secondes
     O->>P: réserver une ligne (FOR UPDATE SKIP LOCKED, bail de 5 min)
-    O->>P: relire le destinataire : un email du contact, jamais le From reçu
+    O->>P: lire le destinataire figé à la mise en file :<br/>un email du contact, jamais le From reçu
+    O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend)
@@ -233,9 +324,11 @@ sequenceDiagram
   end
 ```
 
-L'outbox ne porte que des identifiants : ni adresse, ni corps. La conversation ne passe « en attente » qu'à l'envoi effectif.
+L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
+le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
+qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 
-## 6. Machine à états d'une conversation
+## 7. Machine à états d'une conversation
 
 Source : `domain::conversation::transition` (`crates/domain/src/conversation.rs`), seule définition des transitions. Prouvée par Kani.
 
@@ -263,13 +356,14 @@ stateDiagram-v2
 Précisions que le dessin ne porte pas, pour rester lisible :
 
 - `MarkSpam` vaut aussi depuis `Pending`, `Snoozed` et `Resolved` ; `Snooze` depuis `Snoozed` change seulement l'échéance ; `PublicReplySent` depuis `Pending` y reste.
-- Conversation **sensible** : `Resolve` est refusé tant que la double validation n'existe pas, et `AutoResolve` l'est toujours.
+- `Snooze` exige une échéance dans le futur ; `Timer` est refusé avant l'échéance.
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
-Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer`, `AutoResolve` et `AutoClose` sont codés et prouvés dans
-`domain`, mais aucune tâche de fond ne les déclenche encore.
+Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4). `AutoResolve`
+et `AutoClose` sont codés et prouvés dans `domain`, mais aucune tâche de fond ne les déclenche encore. Il n'y a plus de traitement
+particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
-## 7. Écriture d'une décision
+## 8. Écriture d'une décision
 
 Source : `crates/store/src/conversation.rs` (`PgRepo::commit`), `crates/store/migrations/0003_audit_log.sql`.
 
@@ -287,12 +381,12 @@ flowchart LR
   lock -. "version changée depuis la lecture" .-> conflict
 ```
 
-La décision se prend **avant** la transaction, sur l'état lu (`crates/web/src/triage.rs`). La transaction ne refait pas le calcul : elle
+La décision se prend **avant** la transaction, sur l'état lu (`crates/web/src/triage.rs` pour un agent, `crates/jobs/src/timers.rs` pour le réveil). La transaction ne refait pas le calcul : elle
 verrouille la ligne, vérifie que la version est toujours celle sur laquelle la décision a été prise, puis écrit. Le store n'accepte
 qu'un `Decided`, que seul `decide` fabrique. État, événement, outbox et, quand l'action est auditée, audit sont dans **la même
 transaction** : tout est écrit, ou rien.
 
-## 8. Modèle de données
+## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
 colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`.
@@ -314,6 +408,13 @@ erDiagram
   messages ||--o{ inbound_outcomes : "devient"
   agents ||--o{ conversations : "assigné"
   agents ||--o{ messages : "auteur"
+  messages ||--o{ outbox : "à envoyer"
+  outbox ||--o{ outbound_emails : "remises"
+  messages ||--o{ outbound_emails : "trace d'envoi"
+  inbound_emails ||--o| inbound_starts : "débuts de traitement"
+  inbound_emails ||--o| inbound_purges : "brut purgé"
+  mailboxes ||--o{ canary_probes : "sondes"
+  inbound_emails ||--o| canary_probes : "sonde revenue"
 
   conversations {
     uuid id PK
@@ -321,7 +422,6 @@ erDiagram
     uuid contact_id FK
     uuid mailbox_id FK
     conv_status status
-    boolean sensitive
     uuid assignee_id FK
     bigint version
   }
@@ -387,6 +487,37 @@ erDiagram
     citext email UK
     agent_role role
   }
+  outbox {
+    uuid id PK
+    outbox_kind kind
+    text idempotency_key UK
+    uuid message_id FK
+    text recipient
+    timestamptz not_before
+    timestamptz lease_until
+  }
+  outbound_emails {
+    uuid id PK
+    uuid outbox_id FK
+    uuid message_id FK
+    bytea raw_sha256
+    int attempt
+  }
+  inbound_starts {
+    uuid inbound_id PK
+    smallint starts
+  }
+  inbound_purges {
+    uuid inbound_id PK
+    text reason
+  }
+  canary_probes {
+    uuid id PK
+    uuid mailbox_id FK
+    bytea token_hash UK
+    uuid inbound_id FK
+    timestamptz seen_at
+  }
 ```
 
 Comptes, sessions et tables sans lien de clé étrangère :
@@ -436,11 +567,11 @@ erDiagram
     text key PK
     jsonb value
   }
-  outbox {
+  audit_anchors {
     uuid id PK
-    outbox_kind kind
-    text idempotency_key UK
-    timestamptz not_before
+    bigint seq
+    bytea hash
+    timestamptz sent_at
   }
   audit_log {
     bigint seq PK
@@ -453,10 +584,11 @@ erDiagram
   }
 ```
 
-`audit_log` et `chain_lock` vivent dans le schéma `audit`. `outbox` ne référence rien par clé étrangère : sa charge ne contient que
-des identifiants.
+`audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
+recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` n'est encore écrite par aucun code : la table
+est prête pour l'effacement et la durée de conservation du brut (§12).
 
-## 9. Rôles SQL : qui peut écrire quoi
+## 10. Rôles SQL : qui peut écrire quoi
 
 Sources : `deploy/staging/initdb/`, `crates/store/src/setup.rs`, droits `GRANT` des migrations, `0003_audit_log.sql`.
 
@@ -467,57 +599,63 @@ flowchart LR
   app["app<br/>(rôle app_rw)"] -->|"droits par colonne,<br/>jamais le schéma"| tables
   app -->|"EXECUTE seulement"| append["audit.audit_append()<br/>SECURITY DEFINER, à audit_writer"]
   append -->|"INSERT"| auditlog[("audit.audit_log<br/>à audit_owner<br/>ni UPDATE, ni DELETE, ni TRUNCATE")]
-  ro["lecture seule<br/>(rôle app_ro)"] -->|"SELECT restreint"| tables
-  ro -->|"verify_chain()"| auditlog
+  ro["lecture seule (rôle app_ro)<br/>tâche empreinte_audit, commande audit-check"] -->|"SELECT restreint"| tables
+  ro -->|"SELECT, verify_chain()"| auditlog
 ```
 
-L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire.
+L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. Avec son rôle d'écriture
+elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
 
-## 10. De la PR au serveur
+## 11. De la PR au serveur
 
 Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh`.
 
 ```mermaid
 flowchart LR
-  pr["Pull request"] --> ci["CI : check, gitleaks, kani, image"]
+  pr["Pull request"] --> ci["CI : check, gitleaks, kani, mutants,<br/>e2e, image"]
   ci -->|"fusion dans main"| publish["publish : image construite,<br/>Trivy bloquant sur une archive"]
   publish --> push["GHCR, par digest"]
   push --> sign["cosign sans clé<br/>SBOM CycloneDX et provenance attestés"]
   sign --> deploy["deploy.sh sha256:…"]
   deploy --> verify["signature et SBOM vérifiés<br/>filtre de sortie actif"]
-  verify --> mig["migrate"]
+  verify --> backup["sauvegarde de la base<br/>(refus de livrer si elle échoue)"]
+  backup --> mig["migrate"]
   mig --> up["app, caddy, render"]
   up --> smoke{"/readyz et /healthz"}
   smoke -->|ok| done["digest en service enregistré"]
   smoke -->|échec| rollback["retour au digest précédent"]
 ```
 
-## 11. Écart avec la cible, et tenue à jour
+`mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
+`image`. Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
+
+## 12. Écart avec la cible, et tenue à jour
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), IA (`ai`),
 simulation (`sim`), antivirus (`clamd`), stockage objet, flux SSE vers le navigateur (le `NOTIFY` est émis, rien ne l'écoute encore),
-tâches `Timer`, `AutoResolve` et `AutoClose`.
+tâches `AutoResolve` et `AutoClose`, alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
 Présent en partie seulement :
 
 - **Notes internes** : `domain` sait décider `AddNote` (événement `InternalNoteAdded`) et la base a le type `internal_note`, mais aucune route ni aucun écran n'en écrit.
-- **Double validation des demandes sensibles** : la capacité `CanResolveSensitive` existe dans `domain::authz`, mais rien ne la demande ; `Resolve` est refusé pour une conversation sensible.
 - **Recherche** : aucune colonne ni requête de recherche plein texte ; la liste se filtre par vue et par étiquette.
-- **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at` existe, aucun code ne la renseigne.
+- **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
+- **Empreinte d'audit** : la tâche et la commande `audit-check` existent ; la pile de staging ne fournit pas encore le secret qu'elles exigent (§4).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
 
 | Le changement touche | Schéma à revoir | Contrôle |
 |---|---|---|
 | un `Cargo.toml` de crate (dépendance interne, nouvelle crate) | §3 | test |
+| une tâche de fond lancée par `crates/app/src/main.rs` (ajout, retrait, nom) | §4 | test (noms), relecture |
 | `deploy/staging/compose.yaml` (service, réseau, volume, secret), `Caddyfile`, `waqf-egress.sh` | §1, §2 | test (services), relecture |
-| une migration (table, clé étrangère, rôle, droit) | §8, §9 | test (tables), relecture |
-| `jobs::reception`, `jobs::processing`, `store::ingest`, `jobs::render`, crate `render` | §4 | relecture |
-| `web::reply`, `store::reply`, `store::send`, `jobs::outbox`, limites d'envoi | §5 | relecture |
-| `domain::conversation::transition` | §6 et la table d'`ARCHITECTURE.md` §5 | relecture |
-| `PgRepo::commit` | §7 | relecture |
-| `.github/workflows/ci.yml`, `deploy.sh` | §10 | relecture |
-| une brique de la liste « pas encore dans le code » est livrée | §1, §11 | relecture |
+| une migration (table, clé étrangère, rôle, droit) | §9, §10 | test (tables), relecture |
+| `jobs::reception`, `jobs::processing`, `store::ingest`, `jobs::render`, crate `render` | §5 | relecture |
+| `web::reply`, `store::reply`, `store::send`, `jobs::outbox`, limites d'envoi | §6 | relecture |
+| `domain::conversation::transition`, `jobs::timers` | §7 et la table d'`ARCHITECTURE.md` §5 | relecture |
+| `PgRepo::commit` | §8 | relecture |
+| `.github/workflows/ci.yml`, `deploy.sh`, `backup.sh` | §11 | relecture |
+| une brique de la liste « pas encore dans le code » est livrée | « En bref », §1, §12 | relecture |
 
 Règles de dessin : Mermaid seulement (rendu par GitHub, relu comme du texte dans une PR) ; un schéma par question ; les noms sont ceux
 du code ; aucune couleur imposée (lisible en clair et en sombre) ; aucun nom de serveur, d'adresse ni de secret réel.

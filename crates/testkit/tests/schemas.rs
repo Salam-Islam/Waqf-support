@@ -1,6 +1,7 @@
-//! Schémas d'architecture (docs/SCHEMAS.md) : les trois schémas marqués `<!-- schema: … -->` doivent dire la même chose
+//! Schémas d'architecture (docs/SCHEMAS.md) : les schémas marqués `<!-- schema: … -->` doivent dire la même chose
 //! que le dépôt. Crates : arêtes = dépendances internes des `Cargo.toml`. Services : ceux de la pile de staging.
-//! Tables : celles que créent les migrations. Un écart, dans un sens ou dans l'autre, fait échouer le test.
+//! Tâches : celles que lance `crates/app/src/main.rs`. Tables : celles que créent les migrations. Un écart, dans un
+//! sens ou dans l'autre, fait échouer le test. Les schémas du README doivent être des copies exactes.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -152,5 +153,68 @@ fn ac_docs_schemas_tables_match_migrations() -> TestResult {
         }
     }
     assert_eq!(drawn, real, "docs/SCHEMAS.md §8 : tables dessinées (à gauche) et tables des migrations (à droite)");
+    Ok(())
+}
+
+/// Noms des tâches de fond dans `main.rs` : premier argument de `spawn_supervised("…")` et de `.named("…")`.
+fn task_names(source: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for call in ["spawn_supervised(\"", ".named(\""] {
+        for part in source.split(call).skip(1) {
+            let name: String = part.chars().take_while(|c| *c != '"').collect();
+            names.insert(name);
+        }
+    }
+    names
+}
+
+#[test]
+fn ac_docs_schemas_tasks_match_app_main() -> TestResult {
+    let real = task_names(&read("crates/app/src/main.rs")?);
+    assert!(!real.is_empty(), "aucune tâche de fond lue dans crates/app/src/main.rs");
+    let lines = diagram("tasks")?;
+    let start = lines.iter().position(|l| l.starts_with("subgraph tasks")).ok_or("sous-graphe `tasks` absent")?;
+    // Les tâches sont rangées en sous-groupes : on lit jusqu'au `end` qui ferme `tasks`.
+    let (mut drawn, mut depth) = (BTreeSet::new(), 1_u32);
+    for line in lines.iter().skip(start + 1) {
+        if line.starts_with("subgraph ") {
+            depth += 1;
+        } else if line == "end" {
+            depth -= 1;
+        } else if let Some((id, _)) = line.split_once('[') {
+            drawn.insert(id.to_owned());
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    assert_eq!(
+        drawn, real,
+        "docs/SCHEMAS.md §4 : tâches dessinées (à gauche) et tâches lancées par main.rs (à droite)"
+    );
+    Ok(())
+}
+
+/// Blocs Mermaid d'un document, chacun rendu en une seule chaîne.
+fn mermaid_blocks(doc: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    for part in doc.split("```mermaid\n").skip(1) {
+        blocks.push(part.split("\n```").next().unwrap_or_default().to_owned());
+    }
+    blocks
+}
+
+#[test]
+fn ac_docs_schemas_readme_copies_schemas() -> TestResult {
+    let schemas = mermaid_blocks(&read("docs/SCHEMAS.md")?);
+    let readme = mermaid_blocks(&read("README.md")?);
+    assert!(!readme.is_empty(), "README.md ne montre aucun schéma");
+    for block in readme {
+        let title = block.lines().nth(1).unwrap_or_default();
+        assert!(
+            schemas.contains(&block),
+            "README.md : ce schéma n'est plus celui de docs/SCHEMAS.md (vers « {title} »)"
+        );
+    }
     Ok(())
 }
