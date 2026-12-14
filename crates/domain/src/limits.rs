@@ -322,6 +322,10 @@ pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
 pub const RESEND_FORM_MAX_BYTES: usize = KIB;
 /// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
+/// Aperçu de l'email avant l'envoi (P1-T19c2) : temps laissé à l'iframe pour charger l'aperçu demandé.
+pub const PREVIEW_VALIDITY: Duration = Duration::from_secs(60);
+/// Aperçus en attente d'affichage, gardés en mémoire au plus ; au-delà, le plus ancien cède sa place.
+pub const PREVIEW_PENDING_MAX: usize = 32;
 /// Mise en forme d'un texte (P1-T19) : une adresse web plus longue reste du texte, sans lien, en caractères.
 pub const RICH_LINK_MAX_CHARS: usize = 2_000;
 /// Texte d'un agent (P1-T19c) : un passage en gras plus long reste du texte avec ses étoiles, en caractères.

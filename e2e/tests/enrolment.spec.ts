@@ -1125,6 +1125,68 @@ test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
+  // P1-T19c2 : « Aperçu de l'email », au clavier. Le dialogue montre l'email tel qu'il partirait (mise en forme,
+  // styles en ligne appliqués sous la CSP propre à l'iframe, message cité), dans la langue du contact (ici l'arabe,
+  // alors que l'interface est en français). Le brouillon ne bouge pas, rien n'est envoyé ; Échap ferme et rend le
+  // focus. Un texte vide n'ouvre rien et l'explique.
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-apercu@example.org', 'reply-apercu.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support-apercu', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia-apercu@example.net', id FROM c),
+             v AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, language)
+                   SELECT c.id, b.id, 'email', 'Aperçu avant envoi', 'open', now(), 'ar' FROM c, b RETURNING id, contact_id),
+             m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                   SELECT id, 'inbound', contact_id, 'الشاشة سوداء' FROM v RETURNING id)
+        INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, rfc_message_id)
+        SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'r', 'UTF8')),
+               'nadia-apercu@example.net', '{}', 'human', 'apercu-1@example.net' FROM m`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Aperçu avant envoi'");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const seen: string[] = [];
+  tab.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") seen.push(`${msg.type()}: ${msg.text()}`);
+  });
+  tab.on("pageerror", (err) => seen.push(`exception: ${err.message}`));
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  const open = tab.getByRole("button", { name: "Aperçu de l'email" });
+  const dialog = tab.getByRole("dialog", { name: "Aperçu de l'email" });
+  const draft = "السلام عليكم\n\nاضغط **حفظ** ثم [الدليل](https://example.org/aide).";
+  await field.fill(draft);
+  await open.press("Enter");
+  await expect(dialog).toBeVisible();
+  const email = tab.frameLocator("#email-preview iframe");
+  await expect(email.locator("strong", { hasText: "حفظ" })).toBeVisible();
+  await expect(email.getByRole("link", { name: "الدليل" })).toHaveAttribute("href", "https://example.org/aide");
+  await expect(email.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(email.locator("blockquote")).toHaveText("الشاشة سوداء");
+  await expect(email.getByText(`WS-${number}`)).toBeVisible();
+  // Les styles en ligne de l'email sont appliqués : la CSP de la page (sans style en ligne) ne s'y étend pas.
+  expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(239, 237, 232)");
+  await tab.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(tab.locator("#email-preview iframe")).toHaveCount(0);
+  await expect(field).toHaveValue(draft);
+  expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`)).toBe("1");
+  // Un second aperçu, après une retouche, montre le nouveau texte.
+  await field.fill("نص جديد");
+  await open.click();
+  await expect(tab.frameLocator("#email-preview iframe").getByText("نص جديد")).toBeVisible();
+  await dialog.getByRole("button", { name: "Fermer" }).click();
+  await expect(dialog).toBeHidden();
+  expect(seen).toEqual([]);
+  // Texte vide : pas de dialogue, le message d'état du formulaire l'explique (le navigateur note le refus 422 dans
+  // sa console : la console n'est donc plus lue ensuite).
+  await field.fill("");
+  await open.click();
+  await expect(tab.locator("#reply-status")).toHaveText("La réponse est vide.");
+  await expect(dialog).toBeHidden();
+  await context.close();
+});
+
 test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   // Compte à rebours de « Annuler l'envoi » : le nombre décroît (masqué aux lecteurs d'écran, qui reçoivent une
   // description fixe) ; à l'échéance le bouton disparaît et une zone role="status" déjà présente l'annonce.

@@ -1,6 +1,6 @@
 // Boutons de mise en forme du champ de réponse (P1-T19c). Ils écrivent dans le texte la syntaxe lue par
 // `domain::richtext` : `**gras**`, `- liste`, `[libellé](https://adresse)`. La réponse envoyée reste du texte ; sans
-// script, les boutons restent cachés et la syntaxe se tape à la main.
+// script, les boutons restent cachés et la syntaxe se tape à la main. Le dialogue « Aperçu de l'email » est ouvert ici.
 "use strict";
 (() => {
   const field = () => document.getElementById("reply-body");
@@ -74,7 +74,16 @@
     event.preventDefault();
     actions.bold(event.target);
   });
+  // « Aperçu de l'email » (P1-T19c2) : htmx place l'iframe de l'aperçu dans le dialogue, qui s'ouvre alors. Un refus
+  // (texte vide) va dans le message d'état du formulaire et n'ouvre rien. À la fermeture, l'aperçu est retiré : le
+  // dialogue ne montre jamais celui d'un texte plus ancien.
+  document.addEventListener("htmx:after:swap", () => {
+    const dialog = document.getElementById("email-preview");
+    if (dialog instanceof HTMLDialogElement && !dialog.open && dialog.querySelector("iframe")) dialog.showModal();
+  });
   document.addEventListener("DOMContentLoaded", () => {
-    for (const tools of document.querySelectorAll(".reply-tools")) tools.hidden = false;
+    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;
+    const dialog = document.getElementById("email-preview");
+    dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
   });
 })();

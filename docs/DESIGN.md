@@ -138,6 +138,11 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   `waqf-compose.js` (sans script ils restent cachés et la syntaxe se tape à la main). Ils écrivent dans le texte
   `**gras**`, `- ` en début de ligne et `[libellé](https://)` ; Ctrl B met en gras ; Ctrl Z annule. Une réponse
   d'agent affiche le gras et le lien avec son libellé ; un texte reçu qui écrit la même chose reste tel quel.
+- Aperçu de l'email (P1-T19c2) : un lien discret « Aperçu de l'email » après les trois boutons ouvre un dialogue
+  natif qui montre, dans une iframe isolée, l'email tel que le contact le recevra (dans la langue de l'email, pas
+  celle de l'interface). Le bouton « Fermer » est placé avant l'iframe et reçoit le focus à l'ouverture : Échap ne
+  ferme pas un dialogue dont le focus est dans une iframe isolée. À la fermeture, l'aperçu est retiré et le focus
+  revient au lien ; le brouillon ne change pas. Sur téléphone, la barre sous le champ passe à la ligne.
 - Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de

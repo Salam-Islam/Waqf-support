@@ -17,7 +17,7 @@ use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, ConversationNumber, EmailAddress, Locale, MessageId};
 use mail::SecretRef;
-use mail::compose::{OutgoingReply, ReplyAddress, compose};
+use mail::compose::{DEFAULT_LOCALE, OutgoingReply, ReplyAddress, compose};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
@@ -26,9 +26,6 @@ use store::send::{self, Claimed, MailboxSmtp, SendContext};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
-
-/// Langue d'une réponse quand la conversation n'en a pas (la détection vient plus tard).
-const DEFAULT_LOCALE: &str = "fr";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {

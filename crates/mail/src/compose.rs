@@ -17,6 +17,10 @@ use lettre::message::{Mailbox, MultiPart, SinglePart};
 /// Marque affichée après le nom de l'agent et dans la signature.
 const BRAND: &str = "Waqf Support";
 
+/// Langue de l'email quand la conversation n'en a pas (la détection vient plus tard) : la même à l'envoi et dans
+/// l'aperçu.
+pub const DEFAULT_LOCALE: &str = "fr";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ComposeError {
     #[error("adresse refusée par la construction MIME")]
@@ -275,6 +279,26 @@ fn html_of(t: &Texts, agent: &str, number: &str, body: &str, quote: Option<&str>
     )
 }
 
+/// Ce qu'il faut pour montrer l'email avant l'envoi (P1-T19c2) : ni adresse, ni clé, ni identifiant de message.
+pub struct EmailPreview<'a> {
+    pub locale: &'a Locale,
+    pub agent_name: &'a str,
+    /// Numéro affiché, par exemple `WS-1234`.
+    pub number: &'a str,
+    pub body: &'a ReplyBody,
+    /// Texte nouveau du dernier message du client.
+    pub quoted: Option<&'a str>,
+}
+
+/// La partie HTML de l'email, telle que `compose` l'envoie : `compose` passe par ici, les deux ne peuvent pas diverger.
+#[must_use]
+pub fn preview_html(preview: &EmailPreview<'_>) -> String {
+    let agent = one_line(preview.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
+    let number = one_line(preview.number, 20);
+    let quote = preview.quoted.map(quote_of).filter(|q| !q.is_empty());
+    html_of(&texts(preview.locale), &agent, &number, preview.body.as_str(), quote.as_deref())
+}
+
 pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<ComposedEmail, ComposeError> {
     let t = texts(reply.locale);
     let agent = one_line(reply.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
@@ -307,7 +331,13 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         let prefixed: Vec<String> = quote.lines().map(|l| format!("> {l}")).collect();
         plain.push_str(&format!("\n\n{}\n{}", t.quote_intro, prefixed.join("\n")));
     }
-    let html = html_of(&t, &agent, &number, reply.body.as_str(), quote.as_deref());
+    let html = preview_html(&EmailPreview {
+        locale: reply.locale,
+        agent_name: reply.agent_name,
+        number: reply.number,
+        body: reply.body,
+        quoted: reply.quoted,
+    });
 
     let mut builder = Message::builder().date(date).from(from);
     if let Some(reply_to) = reply_to {

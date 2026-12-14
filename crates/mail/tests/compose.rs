@@ -7,7 +7,7 @@ use std::path::Path;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, reply_conversation};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
-use mail::compose::{ComposedEmail, OutgoingReply, ReplyAddress, compose};
+use mail::compose::{ComposedEmail, EmailPreview, OutgoingReply, ReplyAddress, compose, preview_html};
 use mail_parser::MessageParser;
 
 type R<T> = Result<T, Box<dyn Error>>;
@@ -377,5 +377,28 @@ fn ac_p2_t17_probe_email_carries_the_token_in_its_subject() -> Result<(), Box<dy
     assert_eq!(email.date, Some(1_796_205_600));
     let text = String::from_utf8(raw)?;
     assert_eq!(text.matches(&"5a".repeat(domain::limits::CANARY_TOKEN_BYTES)).count(), 1, "{text}");
+    Ok(())
+}
+
+/// P1-T19c2 : l'aperçu montré avant l'envoi est, caractère pour caractère, la partie HTML de l'email envoyé (texte
+/// de l'agent mis en forme, signature, citation, numéro), en français comme en arabe, avec ou sans message cité.
+#[test]
+fn ac_p1_t19c_preview_is_the_html_part_of_the_email() -> R<()> {
+    let body =
+        "Bonjour,\n\nAppuyez sur **Enregistrer** puis lisez [le guide](https://example.org/guide).\n- un\n- deux";
+    for (locale, quoted) in [("fr", Some("Bonjour,\nl'écran <reste> noir.")), ("ar", Some("مرحبا")), ("en", None)]
+    {
+        let f = fixture(locale, body)?;
+        let email = build(&f, |r| r.quoted = quoted)?;
+        let preview = preview_html(&EmailPreview {
+            locale: &f.locale,
+            agent_name: "Aïcha",
+            number: "WS-1234",
+            body: &f.body,
+            quoted,
+        });
+        assert_eq!(preview, html_of(&email)?, "{locale}");
+        assert!(preview.contains("<strong>Enregistrer</strong>") && preview.contains(">le guide</a>"), "{preview}");
+    }
     Ok(())
 }
