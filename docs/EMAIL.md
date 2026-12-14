@@ -25,6 +25,8 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
+  ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email
+     pendant lequel le processus meurt 3 fois (mémoire épuisée) passe en `failed` sans être relu, au lieu d'être repris sans fin
   3. Parser (mail-parser) : RFC 5322, 2045-2049, 2047 (en-têtes encodés), 2231 ; jeux de caractères dont Windows-1256 / ISO-8859-6 ;
      profondeur MIME ≤ 20 et parties ≤ 200 (limites de mail-parser) → sinon refusé, brut gardé pour un humain, aucune réponse automatique
   4. Authentification : SPF, DKIM, DMARC, ARC lus dans l'Authentication-Results du seul serveur de confiance de la boîte (authserv_id ; tout

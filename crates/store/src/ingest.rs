@@ -77,6 +77,30 @@ pub async fn record(
     Ok(())
 }
 
+/// Inscrit un début de traitement de cet email, avant toute lecture de son brut (P1-T18c), et rend le nombre de débuts
+/// restés sans retour, celui-ci compris. Durable : si le processus est tué pendant le traitement, le compte reste.
+/// Il s'arrête à `PROCESS_MAX_STARTS + 1`, assez pour dépasser le plafond.
+pub async fn count_start(pool: &PgPool, pending: &Pending) -> Result<u32, RepoError> {
+    let starts: i16 = sqlx::query_scalar(
+        "INSERT INTO inbound_starts (inbound_id, starts) VALUES ($1::uuid, 1)
+         ON CONFLICT (inbound_id) DO UPDATE SET starts = LEAST(inbound_starts.starts + 1, $2) RETURNING starts",
+    )
+    .bind(&pending.id)
+    .bind(i64::from(limits::PROCESS_MAX_STARTS) + 1)
+    .fetch_one(pool)
+    .await?;
+    u32::try_from(starts).map_err(|_| RepoError::Corrupt)
+}
+
+/// Le traitement est revenu (issue inscrite, verrou ou panne) : son début ne compte plus.
+pub async fn forget_start(pool: &PgPool, pending: &Pending) -> Result<(), RepoError> {
+    sqlx::query("UPDATE inbound_starts SET starts = GREATEST(starts - 1, 0) WHERE inbound_id = $1::uuid")
+        .bind(&pending.id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Les plus anciens emails stockés sans issue des boîtes `mailboxes` (les actives), au plus `limit` : une boîte
 /// désactivée qui garde des emails en attente ne bloque jamais les autres.
 pub async fn pending(conn: &mut PgConnection, mailboxes: &[MailboxId], limit: u16) -> Result<Vec<Pending>, RepoError> {

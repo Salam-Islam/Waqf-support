@@ -86,7 +86,8 @@ struct Batch {
 /// Traite au plus `PROCESS_BATCH_MAX` emails en attente des boîtes `mailboxes` (les autres attendent leur boîte).
 /// Jeton de réponse lu seulement pour une boîte à `plus_addressing`, avec les clés `keys` (P1-T5c2).
 /// Un email qui échoue `PROCESS_MAX_ATTEMPTS` fois passe à `failed`, avec une alerte ; une panne de la base ou du disque
-/// arrête le lot sans rien marquer.
+/// arrête le lot sans rien marquer. Un email dont le traitement a commencé `PROCESS_MAX_STARTS` fois sans jamais revenir
+/// (processus mort en chemin) passe à `failed` sans être relu.
 pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -103,17 +104,32 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     let mut done = Processed::default();
     for email in &pending {
         let Some(mailbox) = mailboxes.iter().find(|m| m.id == email.mailbox) else { continue };
+        // Début inscrit en base avant de lire le brut (P1-T18c) : si le processus meurt en traitant cet email, la trace
+        // reste, et au-delà du plafond l'email est mis en échec sans être relu (le relire tuerait peut-être encore).
+        if ingest::count_start(pool, email).await? > limits::PROCESS_MAX_STARTS {
+            tracing::error!(
+                inbound = email.id(),
+                "processus mort plusieurs fois pendant le traitement de cet email : en échec sans relecture, brut gardé"
+            );
+            ingest::record(pool, email, NotIngested::Failed, None).await?;
+            done.failed += 1;
+            continue;
+        }
         let mut attempt = 0;
         let result = loop {
             attempt += 1;
             let one = unless_panic(process_one(pool, blobs, mailbox, keys, &batch, email)).await;
             match one.unwrap_or(Err(ProcessError::Crashed)) {
-                Err(error) if error.outage() => return Err(error),
+                Err(error) if error.outage() => {
+                    returned(pool, email).await;
+                    return Err(error);
+                }
                 Err(error) if error.contention() => break Err(error),
                 Err(_) if attempt < limits::PROCESS_MAX_ATTEMPTS => {}
                 result => break result,
             }
         };
+        returned(pool, email).await;
         if let Ok((_, RecipientToken::Invalid)) = result {
             done.invalid_tokens += 1;
         }
@@ -138,6 +154,14 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         }
     }
     Ok(done)
+}
+
+/// Le traitement de cet email est revenu, quelle qu'en soit la suite : son début ne compte plus (P1-T18c). Si la base
+/// refuse (c'est elle la panne), le début reste compté à tort, une fois par panne, et c'est journalisé.
+async fn returned(pool: &sqlx::PgPool, email: &Pending) {
+    if let Err(error) = ingest::forget_start(pool, email).await {
+        tracing::warn!(%error, inbound = email.id(), "début de traitement resté compté : la base a refusé de l'effacer");
+    }
 }
 
 /// `None` : email refusé par l'analyse, inscrit `refused`. Avec le jeton de réponse lu dans les destinataires.

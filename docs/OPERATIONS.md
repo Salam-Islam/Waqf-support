@@ -202,12 +202,16 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
 - **Rejouer un email en échec** : la page `/admin/emails` (admin) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur
-  identifiant. Avant de rejouer : lire la cause dans le journal (`inbound = <identifiant>`) ; un brut absent du disque échouera de nouveau. Vérifier que
+  identifiant. Avant de rejouer : lire la cause dans le journal (`inbound = <identifiant>`) ; un brut absent du disque échouera de nouveau. La ligne
+  « processus mort plusieurs fois pendant le traitement de cet email » dit que le processus est mort trois fois pendant son traitement : l'email en est
+  peut-être la cause (mémoire), ou seulement le témoin d'une boucle de redémarrages due à autre chose. Après une telle boucle, chercher ces lignes au
+  journal : plusieurs emails sains peuvent être en échec ainsi. Ne rejouer qu'une fois la cause corrigée. Vérifier que
   la boîte est activée et que l'application tourne (seules les boîtes activées sont traitées ; un email remis en attente bloque aussi
   `erase_mail_traces` tant qu'il n'est pas traité). Puis, sous le rôle `migrator`, en une transaction :
   `BEGIN; SELECT e.id FROM inbound_emails e JOIN inbound_outcomes o ON o.inbound_id = e.id WHERE o.outcome = 'failed' AND e.id::text LIKE '%<8 caractères>';`
   (une seule ligne attendue, sinon `ROLLBACK`), `DELETE FROM inbound_outcomes WHERE inbound_id = '<identifiant>' AND outcome = 'failed';` (doit
-  répondre `DELETE 1`), `COMMIT;`. L'application retraite l'email au passage suivant. Noter le geste (date, 8 caractères) : il n'entre pas dans le
+  répondre `DELETE 1`), `DELETE FROM inbound_starts WHERE inbound_id = '<identifiant>';` (remet à zéro les débuts de traitement ; sans cela un email
+  mis en échec après trois morts du processus le serait de nouveau aussitôt, sans être relu), `COMMIT;`. L'application retraite l'email au passage suivant. Noter le geste (date, 8 caractères) : il n'entre pas dans le
   journal d'audit. Un email refusé (limites MIME) ou rejeté (taille) serait refusé de nouveau : inutile de le rejouer.
 - **Email déplacé des indésirables vers la réception** par un humain dans le webmail : le brut est identique, donc il n'est pas inscrit une seconde fois et
   reste classé en spam. Un agent le restaure depuis la vue spam (P1-T8).

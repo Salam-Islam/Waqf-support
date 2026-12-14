@@ -28,6 +28,10 @@ pub const INGEST_MAX_BATCHES_PER_CYCLE: usize = 50;
 /// Traitement des emails stockés (P1-T5c) : emails lus par lot, et essais avant l'issue `failed` (alerte, brut gardé).
 pub const PROCESS_BATCH_MAX: u16 = 50;
 pub const PROCESS_MAX_ATTEMPTS: u32 = 3;
+/// Débuts de traitement d'un même email restés sans retour (processus mort en le traitant) avant l'issue `failed`, sans
+/// relecture du brut (P1-T18c). Compte durable en base ; un traitement qui revient, même en erreur, n'y reste pas.
+/// Doit rester sous 100 (`CHECK` de la table `inbound_starts`).
+pub const PROCESS_MAX_STARTS: u32 = 3;
 /// Pause entre deux lots du traitement quand le précédent n'était pas plein.
 pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
