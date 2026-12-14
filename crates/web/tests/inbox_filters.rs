@@ -273,7 +273,7 @@ async fn ac_p1_t14_filters_survive_pagination(pool: PgPool) -> R<()> {
     for kept in ["view=open", "priority=high", "assignee=unassigned", "after="] {
         assert!(next.contains(kept), "{kept} absent de {next}");
     }
-    let (_, page2) = get(&app, &next.replace("&amp;", "&"), &agent, "fr").await?;
+    let (_, page2) = get(&app, &attr(next), &agent, "fr").await?;
     assert_eq!(listed(&page2).len(), 1, "51 demandes hautes non assignées : 50 puis 1");
     assert!(!listed(&page2).contains(&ws(taken)), "la demande assignée reste filtrée en page 2");
     Ok(())
@@ -302,16 +302,19 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
         ["urgent", "high", "normal", "low"].iter().map(|p| none.find(&format!(r#"<option value="{p}">"#))).collect();
     assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{order:?}");
     assert!(!none.contains(" selected>") && !none.contains("Retirer les filtres"), "{none}");
-    // Repliée tant qu'aucun filtre n'est posé (la liste d'abord), dépliée dès qu'un filtre agit : il reste visible.
+    // Toujours repliée (la liste d'abord) : les filtres posés se lisent sur les pastilles.
     assert!(none.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#), "{none}");
     let (_, fr) = get(&app, "/inbox?view=open&priority=urgent&assignee=unassigned", &agent, "fr").await?;
     assert!(fr.contains(r#"<option value="urgent" selected>urgente</option>"#), "{fr}");
     assert!(fr.contains(r#"<option value="unassigned" selected>Non assignée</option>"#), "{fr}");
     assert!(fr.contains(r#"<a href="/inbox?view=open">Retirer les filtres</a>"#), "{fr}");
-    assert!(fr.contains(r#"<details class="list-filter-panel" open><summary>Filtres</summary>"#), "{fr}");
+    assert!(
+        fr.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#),
+        "replié : les pastilles disent ce qui est posé"
+    );
     for only in ["priority=low", "assignee=me"] {
         let (_, one) = get(&app, &format!("/inbox?view=open&{only}"), &agent, "fr").await?;
-        assert!(one.contains("Retirer les filtres") && one.contains(r#"list-filter-panel" open>"#), "{only}");
+        assert!(one.contains("Retirer les filtres"), "{only}");
     }
     let (_, ar) = get(&app, "/inbox?view=open&priority=urgent", &agent, "ar").await?;
     assert!(ar.contains(r#"<option value="urgent" selected>عاجلة</option>"#), "{ar}");
@@ -336,5 +339,126 @@ async fn ac_p1_t14_filters_same_for_every_role(pool: PgPool) -> R<()> {
     assert_eq!(shown(&app, uri, &viewer).await?, shown(&app, uri, &admin).await?);
     assert_eq!(shown(&app, "/inbox?view=open&assignee=me", &viewer).await?, (StatusCode::OK, vec![]));
     assert_eq!(shown(&app, "/inbox?view=open&assignee=me", &admin).await?, (StatusCode::OK, vec![ws(two)]));
+    Ok(())
+}
+
+/// Texte d'un attribut HTML tel que le navigateur le lit (`&` échappé par le gabarit).
+fn attr(text: &str) -> String {
+    text.replace("&amp;", "&").replace("&#38;", "&")
+}
+
+/// Liens des pastilles de filtre : (texte visible sans balise, adresse), dans l'ordre de la page.
+fn chips(html: &str) -> Vec<(String, String)> {
+    html.split(r#"<a class="chip" href=""#)
+        .skip(1)
+        .filter_map(|p| {
+            let (href, rest) = p.split_once('"')?;
+            let inner = rest.split_once('>')?.1.split("</a>").next()?;
+            let text = inner.split('<').map(|part| part.rsplit('>').next().unwrap_or_default()).collect::<String>();
+            Some((text.split_whitespace().collect::<Vec<_>>().join(" "), attr(href)))
+        })
+        .collect()
+}
+
+/// Demandes de `cases` : (nom, priorité, assignée à, étiquetée `billing`) ; renvoie leurs numéros `WS-n`.
+async fn seeded(pool: &PgPool, cases: &[(&str, &str, Option<&str>, bool)]) -> R<Vec<String>> {
+    let billing = tag(pool, "billing", "Facturation", false).await?;
+    let mut numbers = Vec::new();
+    for (name, priority, assignee, tagged) in cases {
+        let n = conv(pool, name).await?;
+        set(pool, n, priority, *assignee).await?;
+        if *tagged {
+            put(pool, n, &billing).await?;
+        }
+        numbers.push(ws(n));
+    }
+    Ok(numbers)
+}
+
+/// Une pastille par filtre posé ; chacune retire son filtre et garde les autres. Sans filtre, aucune pastille.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_chips_remove_one_filter_each(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    seeded(&pool, &[("un", "high", Some("moi@example.org"), true)]).await?;
+    let (_, none) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert!(chips(&none).is_empty() && !none.contains("filter-chips"), "{none}");
+    let (_, html) = get(&app, "/inbox?view=open&assignee=me&tag=billing&priority=high", &me, "fr").await?;
+    let expected = [
+        ("Priorité haute", "/inbox?view=open&assignee=me&tag=billing"),
+        ("Assignation À moi", "/inbox?view=open&priority=high&tag=billing"),
+        ("Étiquette Facturation", "/inbox?view=open&priority=high&assignee=me"),
+    ];
+    let got = chips(&html);
+    assert_eq!(got.len(), 3, "{got:?}");
+    for ((text, href), (want_text, want_href)) in got.iter().zip(expected) {
+        assert_eq!(text, want_text);
+        assert_eq!(href, want_href);
+        // Suivre la pastille : la liste n'a plus ce filtre, il reste deux pastilles.
+        let (status, after) = get(&app, href, &me, "fr").await?;
+        assert_eq!((status, chips(&after).len()), (StatusCode::OK, 2), "{href}");
+    }
+    assert!(html.contains(r#"aria-label="Retirer le filtre Priorité haute""#), "{html}");
+    let (_, one) = get(&app, "/inbox?view=mine&priority=low", &me, "ar").await?;
+    assert_eq!(chips(&one), vec![("الأولوية منخفضة".to_owned(), "/inbox?view=mine".to_owned())]);
+    let (_, en) = get(&app, "/inbox?view=open&assignee=unassigned", &me, "en").await?;
+    assert_eq!(chips(&en), vec![("Assignee Unassigned".to_owned(), "/inbox?view=open".to_owned())]);
+    Ok(())
+}
+
+/// Ouvrir une demande depuis une liste filtrée garde la liste filtrée à côté d'elle, avec ses pastilles.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_open_request_keeps_filters(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let numbers = seeded(
+        &pool,
+        &[
+            ("tout", "high", Some("moi@example.org"), true),
+            ("basse", "low", Some("moi@example.org"), true),
+            ("personne", "high", None, true),
+            ("sans", "high", Some("moi@example.org"), false),
+        ],
+    )
+    .await?;
+    let all = numbers.first().ok_or("une demande")?.clone();
+    let (_, list) = get(&app, "/inbox?view=open&tag=billing&assignee=me&priority=high", &me, "fr").await?;
+    let link = list.split(r#"href="/c/"#).nth(1).and_then(|s| s.split('"').next()).ok_or("pas de lien")?;
+    let link = attr(&format!("/c/{link}"));
+    assert_eq!(link, format!("/c/{all}?view=open&priority=high&assignee=me&tag=billing"));
+    let (status, page) = get(&app, &link, &me, "fr").await?;
+    assert_eq!((status, listed(&page)), (StatusCode::OK, vec![all.clone()]), "liste à côté : filtrée");
+    let hrefs: Vec<String> = chips(&page).into_iter().map(|(_, href)| href).collect();
+    assert_eq!(
+        hrefs,
+        [
+            format!("/c/{all}?view=open&assignee=me&tag=billing"),
+            format!("/c/{all}?view=open&priority=high&tag=billing"),
+            format!("/c/{all}?view=open&priority=high&assignee=me"),
+        ],
+        "les pastilles gardent la demande ouverte"
+    );
+    assert!(page.contains(&format!(r#"<a href="/c/{all}?view=open">Retirer les filtres</a>"#)), "{page}");
+    assert!(!page.contains("list-filter"), "pas de formulaire de filtres à côté d'une demande");
+    Ok(())
+}
+
+/// À côté d'une demande, un filtre illisible ou une étiquette inconnue n'empêchent pas de lire la demande : la liste
+/// n'est pas filtrée, et aucune pastille ne prétend le contraire.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_unreadable_filter_beside_request_is_dropped(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let numbers = seeded(&pool, &[("un", "high", None, true), ("deux", "low", None, false)]).await?;
+    let one = numbers.first().ok_or("une demande")?;
+    for bad in ["priority=bogus", "assignee=nobody", "tag=inconnu", "tag=A%20B"] {
+        let (status, page) = get(&app, &format!("/c/{one}?view=open&{bad}"), &me, "fr").await?;
+        assert_eq!((status, listed(&page).len(), chips(&page).len()), (StatusCode::OK, 2, 0), "{bad}");
+        // Le filtre abandonné ne repart pas dans les liens de la liste.
+        assert!(!page.contains("priority=") && !page.contains("assignee=") && !page.contains("tag="), "{bad}");
+    }
+    // Le filtre lisible à côté d'un filtre illisible reste appliqué.
+    let (_, page) = get(&app, &format!("/c/{one}?view=open&priority=high&assignee=nobody"), &me, "fr").await?;
+    assert_eq!((listed(&page), chips(&page).len()), (vec![one.clone()], 1));
     Ok(())
 }
