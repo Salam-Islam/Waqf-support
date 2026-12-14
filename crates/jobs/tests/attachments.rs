@@ -351,6 +351,21 @@ impl jobs::reception::Pause for StopAtFirst {
     }
 }
 
+/// P2-T19 : le passage qui purge un fichier expiré écrit sa ligne ; un lot non plein est suivi de la pause normale.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_purge_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "purge-ligne").await?;
+    f.receive(with_files("p9@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let clock = testkit::FakeClock::new(now()?.checked_add(91 * DAY)?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::attachments::run(&f.pool, &f.blobs, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "purge_pieces_jointes")]);
+    assert_eq!(pause.0, [domain::limits::ATTACHMENT_PURGE_INTERVAL]);
+    assert!(!f.present(PNG)?);
+    Ok(())
+}
+
 /// P2-T19 : le passage qui reconstruit une image écrit sa ligne ; un lot non plein est suivi de la pause normale.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p2_t19_render_pass_writes_its_line(pool: PgPool) -> TestResult {
