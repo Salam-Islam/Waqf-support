@@ -739,12 +739,20 @@ test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
        SELECT v.id, 'inbound', v.contact_id, repeat(E'Une ligne du long message.\n', 40) || E'\n> message cité',
               repeat(E'Une ligne du long message.\n', 40), '2026-01-10 23:30:00+00'
        FROM conversations v WHERE v.number = ${number}`);
+  // Même auteur, même jour UTC (22 h 50), mais la veille à Paris : le serveur groupe, le navigateur sépare.
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+       SELECT v.id, 'inbound', v.contact_id, 'Message de la veille.', '2026-01-10 22:50:00+00'
+       FROM conversations v WHERE v.number = ${number}`);
   const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1440, timezoneId: "Europe/Paris" });
   await tab.goto(`/c/WS-${number}?view=open`);
-  const long = tab.locator(".thread .message").first();
+  const long = tab.locator(".thread .message").nth(1);
   await expect(long.locator(".message-meta time")).toHaveText("00:30");
-  await expect(tab.locator(".thread .day").first()).toHaveText("11 janvier 2026");
-  await expect(tab.locator(".thread .day")).toHaveCount(2);
+  await expect(tab.locator(".thread .day").first()).toHaveText("10 janvier 2026");
+  await expect(tab.locator(".thread .day").nth(1)).toHaveText("11 janvier 2026");
+  await expect(tab.locator(".thread .day")).toHaveCount(3);
+  // Premier message de son jour local : il montre son auteur, bien que le serveur l'ait groupé.
+  await expect(long).not.toHaveClass(/message-grouped/);
+  await expect(long.locator(".message-meta > bdi")).toBeVisible();
   await expect(tab.locator(".thread .day").last()).toHaveText("Aujourd'hui");
   await expect(tab.locator(".thread .message-meta").filter({ hasText: "UTC" })).toHaveCount(0);
   const height = () => long.locator(".rich").evaluate((el) => el.getBoundingClientRect().height);

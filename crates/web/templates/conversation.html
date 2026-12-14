@@ -31,11 +31,10 @@
 <p class="day"><svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg></p>
 {%- endif %}
 <article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}">
-{%- if !m.grouped %}
+
 <span class="avatar{% if !m.inbound %} avatar-agent{% endif %}" aria-hidden="true">{{ m.initial }}</span>
-{%- endif %}
 <div class="message-main">
-<p class="message-meta">{% if !m.grouped %}<bdi>{{ m.author }}</bdi> {% endif %}<time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+<p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg>{{ tr.msg("channel-email") }}</span>{% endif %}
 {%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}

@@ -83,10 +83,13 @@ fn mark(line: &str) -> Mark {
 const TRAILING: [char; 14] = ['.', ',', ';', ':', '!', '?', ']', '»', '\'', '"', '…', '،', '؛', '؟'];
 /// Caractères qui ne figurent jamais dans un lien reconnu : ils pourraient sortir d'un attribut, ou (invisibles,
 /// marques de sens d'écriture) faire lire une autre adresse que celle qui est suivie.
-const UNSAFE: [char; 16] = [
+const UNSAFE: [char; 25] = [
     '"', '<', '>', '\'', '`', '\\', '\u{00AD}', '\u{061C}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}',
-    '\u{2060}', '\u{FEFF}', '\u{FFFC}',
+    '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2060}', '\u{2066}', '\u{2067}', '\u{2068}',
+    '\u{2069}', '\u{FEFF}', '\u{FFFC}',
 ];
+/// Ponctuation lue au plus après une adresse de la longueur maximale, en caractères.
+const TRAILING_MARGIN: usize = 64;
 
 /// L'adresse sans la ponctuation qui la suit ; une parenthèse fermante n'est gardée que si elle en ferme une.
 fn without_trailing(token: &str) -> &str {
@@ -101,9 +104,10 @@ fn without_trailing(token: &str) -> &str {
 /// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien.
 fn link_len(rest: &str) -> Option<usize> {
     let scheme = ["https://", "http://"].iter().find(|s| rest.starts_with(**s))?;
-    // Seul le début est lu : au-delà de la borne, ce n'est plus un lien, et une longue ligne sans espace ne coûte
-    // pas un parcours entier à chaque essai.
-    let end = rest.char_indices().nth(limits::RICH_LINK_MAX_CHARS + 1).map_or(rest.len(), |(at, _)| at);
+    // Seul le début est lu (la longueur maximale et un peu de ponctuation) : un jeton qui le remplit sans blanc n'est
+    // pas un lien, et une longue ligne sans espace ne coûte pas un parcours entier à chaque essai.
+    let bound = limits::RICH_LINK_MAX_CHARS + TRAILING_MARGIN;
+    let end = rest.char_indices().nth(bound).map_or(rest.len(), |(at, _)| at);
     let head = rest.get(..end)?;
     let token = head.split(char::is_whitespace).next().filter(|token| end == rest.len() || token.len() < head.len())?;
     let token = without_trailing(token);
@@ -222,6 +226,8 @@ mod tests {
             "https://exam\u{200B}ple.org/x",
             "https://example.org/\u{200F}x\u{200E}y",
             "https://example.org/\u{00AD}x",
+            "https://example.org/\u{202E}gro.elpmaxe",
+            "https://example.org/\u{2066}x\u{2069}",
             "https://connu.example@autre.example.net/login",
             "https://autre.example.net\\@connu.example.org",
         ] {
@@ -321,6 +327,11 @@ mod tests {
         assert_eq!(blocks(&fits), vec![Block::Paragraph(vec![vec![l(&fits)]])]);
         let long = format!("{fits}a");
         assert_eq!(blocks(&long), vec![Block::Paragraph(vec![vec![t(&long)]])]);
+        // La ponctuation et le texte qui suivent une adresse de la longueur maximale ne la font pas refuser.
+        let followed =
+            format!("{fits}). Puis la suite du message, bien plus longue que la marge lue après une adresse.");
+        let tail = "). Puis la suite du message, bien plus longue que la marge lue après une adresse.";
+        assert_eq!(blocks(&followed), vec![Block::Paragraph(vec![vec![l(&fits), t(tail)]])]);
     }
 
     /// Un message reçu peut tenir en une seule très longue ligne : chaque essai de lien ne lit qu'un jeton borné,

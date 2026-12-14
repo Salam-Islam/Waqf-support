@@ -127,7 +127,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   l'en-tête de la conversation et autour du champ de réponse ; une étoile de chaque côté des séparateurs de jour.
 - Conversation : un séparateur par jour (« Aujourd'hui » pour le jour courant) ; au-dessus de chaque message, le
   carreau de l'auteur, son nom, l'heure seule, le canal (message reçu) ou l'état d'envoi (réponse), sans point médian.
-  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure.
+  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure
+  (carreau et nom masqués par le style ; le script les remontre si le jour local change entre les deux).
 - Heures : le serveur écrit l'heure UTC (affichée telle quelle sans script) ; `waqf-time.js` la remplace par l'heure
   du navigateur, sur 24 heures, et recalcule les séparateurs de jour dans ce fuseau.
 - Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,

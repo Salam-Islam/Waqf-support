@@ -406,7 +406,10 @@ async fn ac_p1_t19_message_text_is_formatted(pool: PgPool) -> R<()> {
     let all = articles(&page);
     let a = all.first().ok_or("message")?;
     assert!(a.contains("<p dir=\"auto\">Salam,<br>voici "), "{a}");
-    assert!(!a.contains("<b>") && a.contains("deux"), "balise reçue échappée : {a}");
+    assert!(
+        !a.contains("<b>") && (a.contains("&#60;b&#62;deux") || a.contains("&lt;b&gt;deux")),
+        "balise reçue échappée : {a}"
+    );
     assert!(a.contains("<ul dir=\"auto\"><li>un</li><li>deux</li></ul>"), "{a}");
     assert!(a.contains("<ol dir=\"auto\"><li>ouvrir</li><li>régler</li></ol>"), "{a}");
     let link = "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\"><bdi dir=\"ltr\">https://example.org/aide?page=2</bdi></a>.";
@@ -433,7 +436,7 @@ async fn ac_p1_t19_flagged_message_has_no_clickable_link(pool: PgPool) -> R<()> 
 }
 
 /// P1-T19b : au-dessus du message, l'initiale, le nom, l'heure et le canal ; deux messages qui se suivent du même
-/// auteur, le même jour, sont groupés (le second ne répète ni l'initiale ni le nom, il garde son heure).
+/// auteur, le même jour, sont groupés (la classe `message-grouped` masque l'initiale et le nom du second).
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -459,11 +462,11 @@ async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
     // L'en-tête précède la bulle ; un message reçu dit son canal.
     let (head, _) = first.split_once("<div class=\"bubble\">").ok_or("bulle")?;
     assert!(head.contains("<p class=\"message-meta\">") && head.contains("#mail\"/></svg>email</span>"), "{head}");
-    for a in [second, after] {
-        assert!(a.starts_with("class=\"message message-inbound message-grouped\">"), "{a}");
-        assert!(!a.contains("class=\"avatar") && !a.contains("<bdi>imam Youssef</bdi>"), "{a}");
-        assert!(a.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {a}");
-    }
+    assert!(second.starts_with("class=\"message message-inbound message-grouped\">"), "{second}");
+    assert!(second.contains("<bdi>imam Youssef</bdi>"), "le nom reste écrit, le style le masque : {second}");
+    assert!(second.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {second}");
+    // Après un message venu d'une autre adresse (le message signalé), l'auteur est de nouveau montré.
+    assert!(after.starts_with("class=\"message message-inbound\">"), "{after}");
     assert!(reply.starts_with("class=\"message message-outbound\">"), "{reply}");
     assert!(reply.contains("<span class=\"avatar avatar-agent\" aria-hidden=\"true\">A</span>"), "{reply}");
     assert!(!reply.contains("#mail"), "{reply}");

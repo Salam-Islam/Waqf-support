@@ -30,6 +30,7 @@ document.addEventListener("DOMContentLoaded", () => {
       label.textContent = day === today ? thread.dataset.today : date.format(at);
       separator.replaceChildren(separator.firstElementChild, label, separator.lastElementChild);
       message.before(separator);
+      message.classList.remove("message-grouped"); // premier message de son jour : il montre son auteur
     }
     previous = day;
   }

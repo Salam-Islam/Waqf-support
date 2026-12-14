@@ -39,7 +39,7 @@ struct Message {
     author: String,
     /// Première lettre de l'auteur, pour son carreau.
     initial: String,
-    /// Suit un message du même auteur, le même jour : ni carreau ni nom, l'heure seule (P1-T19b).
+    /// Suit un message du même auteur, le même jour : carreau et nom masqués par le style, l'heure seule (P1-T19b).
     grouped: bool,
     from_address: String,
     /// Texte affiché (le texte nouveau, sinon tout le texte), mis en forme par nous : paragraphes, listes, liens.
@@ -369,10 +369,11 @@ pub(crate) async fn page(
             let day = utc_day(row.at_us);
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
+            let agent = row.author_agent_id.clone();
             let mut message = Message::of(row);
             let date = || message.at.get(..10).unwrap_or_default().to_owned();
             message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
-            let author = Some((message.inbound, message.author.clone()));
+            let author = Some((agent, message.author.clone(), message.from_address.clone()));
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             message.resend = can && message.delivery == Some("reply-unknown");
