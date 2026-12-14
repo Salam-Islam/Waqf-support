@@ -1,4 +1,5 @@
 {% extends "screen.html" %}
+{% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
 {% block screen_class %} has-details{% endblock %}
 {% block main %}
@@ -21,7 +22,7 @@
 {%- endif %}
 {%- endif %}
 </header>
-<div class="thread">
+<div class="thread" data-today="{{ tr.msg("day-today") }}">
 {%- if older > 0 %}
 <p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}
@@ -29,7 +30,13 @@
 {%- if let Some(day) = m.day %}
 <p class="day"><svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg></p>
 {%- endif %}
-<article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}">
+<article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}">
+
+<span class="avatar{% if !m.inbound %} avatar-agent{% endif %}" aria-hidden="true">{{ m.initial }}</span>
+<div class="message-main">
+<p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+{%- if m.inbound %} <span class="message-channel"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg>{{ tr.msg("channel-email") }}</span>{% endif %}
+{%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
 <div class="warnings" role="note">
 {%- for w in m.warnings %}
@@ -38,22 +45,42 @@
 </div>
 {%- endif %}
 <div class="bubble">
-{%- if let Some(new_text) = m.new_text %}
-<pre dir="auto">{{ new_text }}</pre>
-<details><summary>{{ tr.msg("conversation-show-all") }}</summary><pre dir="auto">{{ m.body }}</pre></details>
-{%- else if m.body.is_empty() %}
+{%- if m.blocks.is_empty() %}
 <p>{{ tr.msg("conversation-no-text") }}</p>
 {%- else %}
-<pre dir="auto">{{ m.body }}</pre>
+<div class="rich{% if m.long %} rich-long{% endif %}">
+{%- for block in m.blocks %}
+{% match block %}
+{%- when Block::Paragraph(lines) -%}
+<p dir="auto">{% for line in lines %}{% if !loop.first %}<br>{% endif %}{% call rich_line(line, m.links) %}{% endcall %}{% endfor %}</p>
+{%- when Block::Bullets(lines) -%}
+<ul dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ul>
+{%- when Block::Numbered(lines) -%}
+<ol dir="auto">{% for line in lines %}<li>{% call rich_line(line, m.links) %}{% endcall %}</li>{% endfor %}</ol>
+{%- endmatch %}
+{%- endfor %}
+</div>
+{%- if m.long %}
+<label class="rich-toggle"><input type="checkbox" class="visually-hidden"><span class="when-closed">{{ tr.msg("conversation-show-rest") }}</span><span class="when-open">{{ tr.msg("conversation-show-less") }}</span></label>
+{%- endif %}
+{%- endif %}
+{%- if let Some(key) = m.more %}
+<details class="more"><summary><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#more"/></svg>{{ tr.msg(key) }}</summary>
+{%- if let Some(rest) = m.rest %}
+<pre dir="auto">{{ rest }}</pre>
 {%- endif %}
 {%- if m.has_html %}
+{%- if m.rest.is_some() %}
 <details><summary>{{ tr.msg("conversation-show-html") }}</summary>
+{%- endif %}
 <iframe src="/c/{{ number }}/m/{{ m.id }}/html" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy" title="{{ tr.msg("conversation-html-title") }}" width="100%" height="480"></iframe>
+{%- if m.rest.is_some() %}
+</details>
+{%- endif %}
+{%- endif %}
 </details>
 {%- endif %}
 </div>
-<p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
-{%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if m.resend %}
 <form class="inline-form" hx-post="/c/{{ number }}/resend" hx-target="#resend-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
@@ -69,6 +96,7 @@
 <p id="cancel-status-{{ m.id }}" role="status"></p>
 </form>
 {%- endif %}
+</div>
 </article>
 {%- endfor %}
 </div>

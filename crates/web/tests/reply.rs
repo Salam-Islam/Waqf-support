@@ -138,7 +138,7 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     assert_eq!((status, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}"))));
     assert_eq!(queued(&pool).await?, (1, 1));
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
-    assert!(html.contains("<pre dir=\"auto\">Wa alaykum salam,\nC&#39;est corrigé.</pre>"), "{html}");
+    assert!(html.contains("<p dir=\"auto\">Wa alaykum salam,<br>C&#39;est corrigé.</p>"), "{html}");
     assert!(html.contains("badge-delivery\">en file d&#39;envoi</span>"), "{html}");
     assert_eq!(post(&app, 999_999, &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
     Ok(())

@@ -241,12 +241,17 @@ function seedInbox() {
 }
 
 /** Contexte neuf (axe en exige un) avec la session ouverte, dans la langue et le thème demandés. */
-async function signedInTab(browser: Browser, info: TestInfo, options: { language: string; colorScheme?: "light" | "dark"; width?: number }) {
-  const { language, colorScheme = "light", width = 1280 } = options;
+async function signedInTab(
+  browser: Browser,
+  info: TestInfo,
+  options: { language: string; colorScheme?: "light" | "dark"; width?: number; timezoneId?: string },
+) {
+  const { language, colorScheme = "light", width = 1280, timezoneId } = options;
   const context = await browser.newContext({
     baseURL: info.project.use.baseURL,
     locale: language,
     colorScheme,
+    timezoneId,
     viewport: { width, height: 900 },
     extraHTTPHeaders: { "Accept-Language": language },
   });
@@ -725,6 +730,47 @@ test("ac_p1_t8d_thread_opens_at_latest_message", async ({ browser }, info) => {
   await context.close();
 });
 
+test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
+  // P1-T19b : les heures et les séparateurs de jour suivent le fuseau du navigateur (le serveur écrit l'heure UTC) ;
+  // un long message est raccourci et se déplie au clavier ; le texte cité s'ouvre par un seul bouton.
+  const number = urgentConversation("Mise en forme du fil");
+  // 23 h 30 UTC le 10 janvier : 00 h 30 le 11 janvier à Paris.
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, body_new_text, created_at)
+       SELECT v.id, 'inbound', v.contact_id, repeat(E'Une ligne du long message.\n', 40) || E'\n> message cité',
+              repeat(E'Une ligne du long message.\n', 40), '2026-01-10 23:30:00+00'
+       FROM conversations v WHERE v.number = ${number}`);
+  // Même auteur, même jour UTC (22 h 50), mais la veille à Paris : le serveur groupe, le navigateur sépare.
+  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+       SELECT v.id, 'inbound', v.contact_id, 'Message de la veille.', '2026-01-10 22:50:00+00'
+       FROM conversations v WHERE v.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1440, timezoneId: "Europe/Paris" });
+  await tab.goto(`/c/WS-${number}?view=open`);
+  const long = tab.locator(".thread .message").nth(1);
+  await expect(long.locator(".message-meta time")).toHaveText("00:30");
+  await expect(tab.locator(".thread .day").first()).toHaveText("10 janvier 2026");
+  await expect(tab.locator(".thread .day").nth(1)).toHaveText("11 janvier 2026");
+  await expect(tab.locator(".thread .day")).toHaveCount(3);
+  // Premier message de son jour local : il montre son auteur, bien que le serveur l'ait groupé.
+  await expect(long).not.toHaveClass(/message-grouped/);
+  await expect(long.locator(".message-meta > bdi")).toBeVisible();
+  await expect(tab.locator(".thread .day").last()).toHaveText("Aujourd'hui");
+  await expect(tab.locator(".thread .message-meta").filter({ hasText: "UTC" })).toHaveCount(0);
+  const height = () => long.locator(".rich").evaluate((el) => el.getBoundingClientRect().height);
+  const folded = await height();
+  expect(folded).toBeLessThanOrEqual(241);
+  const toggle = long.getByRole("checkbox", { name: "Afficher la suite" });
+  await toggle.focus();
+  await tab.keyboard.press("Space");
+  expect(await height()).toBeGreaterThan(folded * 2);
+  await expect(long.getByRole("checkbox", { name: "Réduire" })).toBeFocused();
+  const more = long.locator("details.more > summary");
+  await expect(more).toHaveText("Signature et message cité");
+  await more.focus();
+  await tab.keyboard.press("Enter");
+  await expect(long.locator("details.more pre")).toHaveText("> message cité");
+  await context.close();
+});
+
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
@@ -990,7 +1036,7 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   await page.getByRole("button", { name: "Envoyer", exact: true }).click();
   expect((await posted).status()).toBe(200);
   await expect(page.getByText("en file d'envoi")).toBeVisible();
-  await expect(page.locator("pre", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
+  await expect(page.locator(".rich p", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
   expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
   expect(problems).toEqual([]);
 });
