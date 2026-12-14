@@ -7,11 +7,19 @@ use std::num::NonZeroUsize;
 
 use crate::limits;
 
-/// Un morceau de ligne : du texte, ou une adresse web écrite en entier.
+/// Un morceau de ligne : du texte, ou une adresse web écrite en entier. Dans un texte écrit par un agent seulement
+/// (`authored_blocks`) : du gras, ou un lien qui porte un libellé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
     Link(String),
+    /// `**texte**`.
+    Bold(String),
+    /// `[libellé](https://adresse)` : le libellé ne ressemble jamais à une adresse.
+    Named {
+        label: String,
+        url: String,
+    },
 }
 
 /// Une ligne mise en forme.
@@ -31,6 +39,38 @@ pub enum Block {
 /// marques de liste (une liste numérotée s'affiche avec les numéros écrits : 1, 2, 3…).
 #[must_use]
 pub fn blocks(text: &str) -> Vec<Block> {
+    blocks_of(text, Syntax::Received)
+}
+
+/// Comme `blocks`, pour un texte écrit par un agent (P1-T19c) : `**texte**` y devient du gras et
+/// `[libellé](https://adresse)` un lien qui montre son libellé. Jamais pour un texte reçu ou cité : un libellé choisi
+/// par un tiers pourrait cacher la destination.
+#[must_use]
+pub fn authored_blocks(text: &str) -> Vec<Block> {
+    blocks_of(text, Syntax::Authored)
+}
+
+/// Le texte d'un agent pour la partie texte brut d'un email (P1-T19c) : le gras sans ses étoiles, un lien avec libellé
+/// écrit « libellé (adresse) ». Lignes, marques de liste et espaces sont gardés tels quels.
+#[must_use]
+pub fn authored_plain(text: &str) -> String {
+    let part = |inline: Inline| match inline {
+        Inline::Text(s) | Inline::Link(s) | Inline::Bold(s) => s,
+        Inline::Named { label, url } => format!("{label} ({url})"),
+    };
+    let line = |line: &str| inline(line, Syntax::Authored).into_iter().map(part).collect::<String>();
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// Qui a écrit le texte : seul celui d'un agent connaît le gras et le lien avec libellé.
+#[derive(Clone, Copy)]
+enum Syntax {
+    Received,
+    Authored,
+}
+
+fn blocks_of(text: &str, syntax: Syntax) -> Vec<Block> {
+    let inline = |line: &str| inline(line, syntax);
     let mut out: Vec<Block> = Vec::new();
     // Une ligne vide ferme le paragraphe en cours.
     let mut open = false;
@@ -123,19 +163,83 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(token.len()).filter(|_| ok)
 }
 
-fn inline(line: &str) -> Line {
+/// L'adresse web qui commence `rest`, et ce qui la suit.
+fn link(rest: &str) -> Option<(&str, &str)> {
+    link_len(rest).and_then(|len| rest.split_at_checked(len.get()))
+}
+
+/// `**texte**` au début de `rest` : le gras et ce qui le suit. Le texte tient sur la ligne, sans étoile, sans blanc
+/// au bord, et ne dépasse pas `RICH_BOLD_MAX_CHARS`.
+fn bold(rest: &str) -> Option<(Inline, &str)> {
+    let inner = rest.strip_prefix("**")?;
+    let (content, tail) = inner.split_at_checked(inner.find('*')?)?;
+    let tail = tail.strip_prefix("**")?;
+    let ok = !content.is_empty() && content.trim() == content && content.chars().count() <= limits::RICH_BOLD_MAX_CHARS;
+    ok.then(|| (Inline::Bold(content.to_owned()), tail))
+}
+
+/// Un libellé qui pourrait se lire comme une adresse (`://`, `www.`, `@`, ou un point entre deux lettres comme dans
+/// `site.org`) est refusé : il ferait croire à une autre destination que celle du lien.
+fn label_ok(label: &str) -> bool {
+    let lower = label.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let dotted = chars.windows(3).any(|w| matches!(w, [a, '.', b] if a.is_alphabetic() && b.is_alphabetic()));
+    !label.is_empty()
+        && label.trim() == label
+        && chars.len() <= limits::RICH_LABEL_MAX_CHARS
+        // Caractère invisible ou marque de sens d'écriture ; guillemets et chevrons sont échappés à l'affichage.
+        && !label.contains(|c: char| c.is_control() || (!c.is_ascii() && UNSAFE.contains(&c)))
+        && !["://", "www.", "@"].iter().any(|mark| lower.contains(mark))
+        && !dotted
+}
+
+/// L'adresse d'un lien avec libellé et ce qui suit sa parenthèse fermante. L'adresse va jusqu'à la parenthèse qui
+/// ferme le lien (celles de l'adresse vont par paires), sans blanc, et doit être tout entière une adresse reconnue.
+fn named_url(after: &str) -> Option<(&str, &str)> {
+    let mut depth = 0_usize;
+    for (at, c) in after.char_indices().take(limits::RICH_LINK_MAX_CHARS + 1) {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                let (url, tail) = after.split_at_checked(at)?;
+                let whole = link_len(url).is_some_and(|len| len.get() == url.len());
+                return tail.strip_prefix(')').filter(|_| whole).map(|tail| (url, tail));
+            }
+            ')' => depth -= 1,
+            c if c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `[libellé](https://adresse)` au début de `rest` : le lien et ce qui le suit. L'adresse suit les règles de
+/// `link_len` et doit être fermée par la parenthèse ; le libellé ne contient pas de crochet.
+fn named(rest: &str) -> Option<(Inline, &str)> {
+    let inner = rest.strip_prefix('[')?;
+    let (label, tail) = inner.split_at_checked(inner.find(['[', ']'])?)?;
+    let (url, tail) = named_url(tail.strip_prefix("](")?)?;
+    label_ok(label).then(|| (Inline::Named { label: label.to_owned(), url: url.to_owned() }, tail))
+}
+
+fn inline(line: &str, syntax: Syntax) -> Line {
     let mut out = Vec::new();
     let mut text = String::new();
     let mut rest = line;
     let mut after_word = false;
     while let Some(c) = rest.chars().next() {
-        let found = if after_word { None } else { link_len(rest) };
-        if let Some((url, tail)) = found.and_then(|len| rest.split_at_checked(len.get())) {
+        let marked = match syntax {
+            Syntax::Authored => bold(rest).or_else(|| named(rest)),
+            Syntax::Received => None,
+        };
+        let plain_link = || link(rest).filter(|_| !after_word).map(|(url, tail)| (Inline::Link(url.to_owned()), tail));
+        if let Some((part, tail)) = marked.or_else(plain_link) {
             if !text.is_empty() {
                 out.push(Inline::Text(std::mem::take(&mut text)));
             }
-            out.push(Inline::Link(url.to_owned()));
+            out.push(part);
             rest = tail;
+            after_word = false;
         } else {
             text.push(c);
             rest = rest.get(c.len_utf8()..).unwrap_or_default();
@@ -349,12 +453,179 @@ mod tests {
         assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
+    fn b(s: &str) -> Inline {
+        Inline::Bold(s.to_owned())
+    }
+    fn n(label: &str, url: &str) -> Inline {
+        Inline::Named { label: label.to_owned(), url: url.to_owned() }
+    }
+    fn para(line: Vec<Inline>) -> Vec<Block> {
+        vec![Block::Paragraph(vec![line])]
+    }
+
+    /// P1-T19c : dans le texte d'un agent, `**texte**` devient du gras, y compris dans une liste et en arabe.
+    #[test]
+    fn ac_p1_t19c_bold_in_agent_text() {
+        assert_eq!(
+            authored_blocks("Appuyez sur **Enregistrer**, puis **Fermer la page**."),
+            para(vec![t("Appuyez sur "), b("Enregistrer"), t(", puis "), b("Fermer la page"), t(".")])
+        );
+        assert_eq!(authored_blocks("- **مهم** جدا"), vec![Block::Bullets(vec![vec![b("مهم"), t(" جدا")]])]);
+        assert_eq!(authored_blocks("**Important**"), para(vec![b("Important")]));
+        // Une adresse dans du gras reste du texte en gras : un seul habillage à la fois.
+        assert_eq!(authored_blocks("**https://example.org/a**"), para(vec![b("https://example.org/a")]));
+    }
+
+    /// Des étoiles qui n'encadrent pas un texte restent écrites telles quelles.
+    #[test]
+    fn ac_p1_t19c_stray_stars_stay_text() {
+        for plain in ["**", "****", "** espace**", "**espace **", "**sans fin", "2 * 3 * 4", "a**b*c**"] {
+            assert_eq!(authored_blocks(plain), para(vec![t(plain)]), "{plain}");
+        }
+        // Le gras ne passe pas d'une ligne à l'autre.
+        assert_eq!(authored_blocks("**un\ndeux**"), vec![Block::Paragraph(vec![vec![t("**un")], vec![t("deux**")]])]);
+        let fits = "a".repeat(limits::RICH_BOLD_MAX_CHARS);
+        assert_eq!(authored_blocks(&format!("**{fits}**")), para(vec![b(&fits)]));
+        let long = format!("**{fits}a**");
+        assert_eq!(authored_blocks(&long), para(vec![t(&long)]));
+    }
+
+    /// P1-T19c : `[libellé](adresse)` devient un lien qui montre le libellé ; l'adresse suit les règles de T19a.
+    #[test]
+    fn ac_p1_t19c_link_with_label_in_agent_text() {
+        assert_eq!(
+            authored_blocks("Suivez [le guide d'installation](https://example.org/aide?a=1&b=2), puis écrivez-nous."),
+            para(vec![
+                t("Suivez "),
+                n("le guide d'installation", "https://example.org/aide?a=1&b=2"),
+                t(", puis écrivez-nous."),
+            ])
+        );
+        assert_eq!(
+            authored_blocks("[الدليل](https://example.org/wiki/Salle_(lieu))."),
+            para(vec![n("الدليل", "https://example.org/wiki/Salle_(lieu)"), t(".")])
+        );
+        assert_eq!(
+            authored_blocks("1. [ici](http://example.net/x) et https://example.org/b"),
+            vec![Block::Numbered(vec![vec![n("ici", "http://example.net/x"), t(" et "), l("https://example.org/b")]])]
+        );
+        // Collé à la suite : la parenthèse fermante finit le lien, même sans espace ni ponctuation après elle.
+        assert_eq!(
+            authored_blocks("[a](https://example.org/x_(y)_(z))**b**[c](https://example.org/d)e"),
+            para(vec![n("a", "https://example.org/x_(y)_(z)"), b("b"), n("c", "https://example.org/d"), t("e")])
+        );
+        // Une adresse de la longueur maximale est acceptée, un caractère de plus la fait refuser.
+        let prefix = "https://example.org/";
+        let longest = format!("{prefix}{}", "a".repeat(limits::RICH_LINK_MAX_CHARS - prefix.len()));
+        assert_eq!(authored_blocks(&format!("[ici]({longest})")), para(vec![n("ici", &longest)]));
+        let too_long = format!("[ici]({longest}a)");
+        assert_eq!(authored_blocks(&too_long), para(vec![t(&too_long)]));
+        let fits = "a".repeat(limits::RICH_LABEL_MAX_CHARS);
+        assert_eq!(
+            authored_blocks(&format!("[{fits}](https://example.org/)")),
+            para(vec![n(&fits, "https://example.org/")])
+        );
+    }
+
+    /// Un libellé qui ressemble à une adresse ferait croire à une autre destination : rien n'est habillé, l'adresse
+    /// écrite reste visible en entier (et reste un lien vers elle-même).
+    #[test]
+    fn ac_p1_t19c_label_that_looks_like_an_address_is_refused() {
+        let url = "https://autre.example.net/login";
+        for label in [
+            "https://connu.example.org",
+            "HTTP://connu.example.org",
+            "www.connu.example.org",
+            "WWW.connu.example.org",
+            "connu.example.org",
+            "voir connu.org ici",
+            "aide@connu.example.org",
+            "le\u{202E}guide",
+            "le\u{200B}guide",
+            " guide",
+            "guide ",
+            "",
+            &"a".repeat(limits::RICH_LABEL_MAX_CHARS + 1),
+        ] {
+            let text = format!("[{label}]({url})");
+            // Lu comme un texte reçu : rien n'est habillé.
+            assert_eq!(authored_blocks(&text), blocks(&text), "{label:?}");
+        }
+        assert_eq!(
+            authored_blocks(&format!("[connu.example.org]({url})")),
+            para(vec![t("[connu.example.org]("), l(url), t(")")])
+        );
+        // Un nombre à virgule ou une version ne sont pas des adresses.
+        assert_eq!(authored_blocks(&format!("[version 2.1]({url})")), para(vec![n("version 2.1", url)]));
+    }
+
+    /// Sans adresse complète et sûre, ou mal fermé, le lien avec libellé reste du texte.
+    #[test]
+    fn ac_p1_t19c_malformed_labelled_links_stay_text() {
+        for plain in [
+            "[guide](javascript:alert(1))",
+            "[guide](www.example.org)",
+            "[guide](example.org/aide)",
+            "[guide]()",
+            "[guide] (x)",
+            "[un [deux](x)",
+            "[guide](",
+        ] {
+            assert_eq!(authored_blocks(plain), para(vec![t(plain)]), "{plain}");
+        }
+        // Parenthèse absente, ponctuation avant elle, parenthèse de l'adresse jamais fermée : lu comme un texte reçu.
+        for plain in
+            ["[guide](https://example.org/a", "[guide](https://example.org/a.)", "[guide](https://example.org/(a)"]
+        {
+            assert_eq!(authored_blocks(plain), blocks(plain), "{plain}");
+        }
+        assert_eq!(
+            authored_blocks("[guide](https://example.org/a suite)"),
+            para(vec![t("[guide]("), l("https://example.org/a"), t(" suite)")])
+        );
+        assert_eq!(
+            authored_blocks("[guide](https://connu.example@autre.example.net/x)"),
+            para(vec![t("[guide](https://connu.example@autre.example.net/x)")])
+        );
+    }
+
+    /// Le gras et le libellé n'existent que pour le texte d'un agent : un texte reçu qui les écrit reste tel quel
+    /// (un libellé choisi par un tiers pourrait cacher la destination).
+    #[test]
+    fn ac_p1_t19c_received_text_never_gets_bold_or_label() {
+        assert_eq!(
+            blocks("**Urgent** [votre banque](https://evil.example.net/x)"),
+            para(vec![t("**Urgent** [votre banque]("), l("https://evil.example.net/x"), t(")")])
+        );
+    }
+
+    /// Partie texte brut de l'email : le gras perd ses étoiles, le lien s'écrit « libellé (adresse) », tout le reste
+    /// (lignes, marques de liste, espaces) est gardé tel quel.
+    #[test]
+    fn ac_p1_t19c_plain_text_of_agent_text() {
+        assert_eq!(
+            authored_plain("Salam,\r\n\n- **Ouvrez** [le guide](https://example.org/aide).\n  2 * 3\n"),
+            "Salam,\r\n\n- Ouvrez le guide (https://example.org/aide).\n  2 * 3\n"
+        );
+    }
+
+    /// Une longue ligne de crochets ou d'étoiles sans fin ne coûte pas un parcours entier à chaque essai.
+    #[test]
+    fn ac_p1_t19c_long_unclosed_marks_stay_fast() {
+        for unit in ["[a", "**a ", "[a](", "[a](https://"] {
+            let line = unit.repeat(20_000);
+            let started = std::time::Instant::now();
+            assert_eq!(authored_blocks(&line).len(), 1);
+            assert!(started.elapsed().as_secs() < 5, "{unit} : {:?}", started.elapsed());
+        }
+    }
+
     fn visible(blocks: &[Block]) -> String {
         let mut out = String::new();
         for block in blocks {
             let (Block::Paragraph(lines) | Block::Bullets(lines) | Block::Numbered(lines)) = block;
             for inline in lines.iter().flatten() {
-                let (Inline::Text(s) | Inline::Link(s)) = inline;
+                let (Inline::Text(s) | Inline::Link(s) | Inline::Bold(s) | Inline::Named { label: s, .. }) = inline;
                 out.extend(s.chars().filter(|c| !c.is_whitespace()));
             }
         }
@@ -389,6 +660,43 @@ mod tests {
                     }
                 }
             }
+        }
+        /// P1-T19c : sans étoile ni crochet, le texte d'un agent se lit comme un texte reçu, et sa partie texte brut
+        /// est le texte lui-même.
+        #[test]
+        fn ac_p1_t19c_agent_text_without_marks_is_unchanged(text in "[a-zé :/.?&=\n\rhtps(),0-9-]{0,200}") {
+            prop_assert_eq!(authored_blocks(&text), blocks(&text));
+            prop_assert_eq!(authored_plain(&text), text);
+        }
+
+        /// P1-T19c : un lien avec libellé mène toujours à une adresse complète et sûre, et son libellé ne contient
+        /// jamais de quoi passer pour une adresse ; aucune lettre n'est perdue.
+        #[test]
+        fn ac_p1_t19c_named_links_are_always_safe(text in "([a-z]{0,5}|\\[|\\]\\(|\\)|\\*\\*|https?://|www\\.|@|\\.| |\n|\u{202E}){0,40}") {
+            let got = authored_blocks(&text);
+            for block in &got {
+                let (Block::Paragraph(lines) | Block::Bullets(lines) | Block::Numbered(lines)) = block;
+                for inline in lines.iter().flatten() {
+                    if let Inline::Named { label, url } = inline {
+                        prop_assert!(url.starts_with("https://") || url.starts_with("http://"));
+                        prop_assert!(!url.chars().any(|c| c.is_whitespace() || UNSAFE.contains(&c)));
+                        prop_assert!(!label.contains("://") && !label.contains("www.") && !label.contains('@'));
+                        prop_assert!(!label.is_empty() && !label.contains(|c: char| !c.is_ascii() && UNSAFE.contains(&c)));
+                    }
+                }
+            }
+            let letters = |s: &str| s.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+            let mut shown = String::new();
+            for block in &got {
+                let (Block::Paragraph(lines) | Block::Bullets(lines) | Block::Numbered(lines)) = block;
+                for inline in lines.iter().flatten() {
+                    match inline {
+                        Inline::Text(s) | Inline::Link(s) | Inline::Bold(s) => shown.push_str(s),
+                        Inline::Named { label, url } => { shown.push_str(label); shown.push_str(url); }
+                    }
+                }
+            }
+            prop_assert_eq!(letters(&shown), letters(&text));
         }
     }
 }

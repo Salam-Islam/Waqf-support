@@ -131,6 +131,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   (carreau et nom masqués par le style ; le script les remontre si le jour local change entre les deux).
 - Heures : le serveur écrit l'heure UTC (affichée telle quelle sans script) ; `waqf-time.js` la remplace par l'heure
   du navigateur, sur 24 heures, et recalcule les séparateurs de jour dans ce fuseau.
+- Champ de réponse (P1-T19c) : trois boutons sous le texte (gras, liste, lien), nommés, de 28 px, montrés par
+  `waqf-compose.js` (sans script ils restent cachés et la syntaxe se tape à la main). Ils écrivent dans le texte
+  `**gras**`, `- ` en début de ligne et `[libellé](https://)` ; Ctrl B met en gras ; Ctrl Z annule. Une réponse
+  d'agent affiche le gras et le lien avec son libellé ; un texte reçu qui écrit la même chose reste tel quel.
 - Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de

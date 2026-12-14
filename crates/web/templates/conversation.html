@@ -1,5 +1,5 @@
 {% extends "screen.html" %}
-{% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% endmatch %}{% endfor %}{% endmacro %}
+{% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
 {% block screen_class %} has-details{% endblock %}
 {% block main %}
@@ -109,7 +109,11 @@
 {%- endif %}
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
 <textarea id="reply-body" name="body" dir="auto" rows="3" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
-<div class="reply-bar"><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
+<div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
+<button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
+<button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
+<button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
+</div><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
 </form>
 {%- endif %}
 {% endblock %}

@@ -307,6 +307,10 @@ pub const RESEND_FORM_MAX_BYTES: usize = KIB;
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
 /// Mise en forme d'un texte (P1-T19) : une adresse web plus longue reste du texte, sans lien, en caractères.
 pub const RICH_LINK_MAX_CHARS: usize = 2_000;
+/// Texte d'un agent (P1-T19c) : un passage en gras plus long reste du texte avec ses étoiles, en caractères.
+pub const RICH_BOLD_MAX_CHARS: usize = 200;
+/// Texte d'un agent (P1-T19c) : un libellé de lien plus long n'est pas reconnu, en caractères.
+pub const RICH_LABEL_MAX_CHARS: usize = 200;
 /// Affichage d'un message dans la demande (P1-T19b) : au-delà de ce nombre de lignes ou de caractères, le message est
 /// raccourci à l'écran, avec une commande pour afficher la suite.
 pub const MESSAGE_FOLD_LINES: usize = 15;

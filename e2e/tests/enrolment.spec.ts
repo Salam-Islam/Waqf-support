@@ -1031,7 +1031,7 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi'");
   problems.length = 0;
   await page.goto(`/c/WS-${number}`);
-  await page.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam,\n<b>c'est corrigé</b>.");
+  await page.getByLabel("Répondre au contact").fill("Wa alaykum salam,\n<b>c'est corrigé</b>.");
   const posted = page.waitForResponse((r) => r.url().endsWith("/reply"));
   await page.getByRole("button", { name: "Envoyer", exact: true }).click();
   expect((await posted).status()).toBe(200);
@@ -1039,6 +1039,61 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   await expect(page.locator(".rich p", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
   expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
   expect(problems).toEqual([]);
+});
+
+test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {
+  // P1-T19c : les boutons du champ de réponse écrivent la syntaxe dans le texte (gras au clavier par Ctrl B, liste
+  // et lien par leur bouton, activés au clavier) ; la réponse envoyée s'affiche avec du gras, une liste et un lien
+  // qui montre son libellé.
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-ter@example.org', 'reply-ter.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support-ter', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia-forme@example.net', id FROM c)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Boutons de mise en forme', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Boutons de mise en forme'");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  const tools = tab.getByRole("group", { name: "Mise en forme" });
+  await expect(tools).toBeVisible();
+  const select = (text: string) =>
+    field.evaluate((el: HTMLTextAreaElement, part) => {
+      const at = el.value.indexOf(part);
+      el.setSelectionRange(at, at + part.length);
+    }, text);
+  await field.fill("Appuyez sur Enregistrer\nouvrir\nrégler\nle guide");
+  await select("Enregistrer");
+  await field.press("Control+b");
+  await expect(field).toHaveValue("Appuyez sur **Enregistrer**\nouvrir\nrégler\nle guide");
+  // Une seconde fois sur la même sélection : le gras est retiré ; Ctrl Z le rend.
+  await field.press("Control+b");
+  await expect(field).toHaveValue("Appuyez sur Enregistrer\nouvrir\nrégler\nle guide");
+  await field.press("Control+z");
+  await expect(field).toHaveValue("Appuyez sur **Enregistrer**\nouvrir\nrégler\nle guide");
+  await select("ouvrir\nrég");
+  await tools.getByRole("button", { name: "Liste" }).press("Enter");
+  await expect(field).toHaveValue("Appuyez sur **Enregistrer**\n- ouvrir\n- régler\nle guide");
+  await expect(field).toBeFocused();
+  await select("le guide");
+  await tools.getByRole("button", { name: "Lien" }).press("Enter");
+  await expect(field).toHaveValue("Appuyez sur **Enregistrer**\n- ouvrir\n- régler\n[le guide](https://)");
+  // L'adresse à remplacer est sélectionnée : la saisie la remplace.
+  await tab.keyboard.type("https://example.org/aide");
+  await expect(field).toHaveValue("Appuyez sur **Enregistrer**\n- ouvrir\n- régler\n[le guide](https://example.org/aide)");
+  // Sans sélection : le bouton Gras pose les étoiles et place le curseur entre elles.
+  await field.press("Control+End");
+  await tools.getByRole("button", { name: "Gras" }).click();
+  await tab.keyboard.type("Merci");
+  await expect(field).toHaveValue(/\(https:\/\/example\.org\/aide\)\*\*Merci\*\*$/);
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.getByText("en file d'envoi")).toBeVisible();
+  const reply = tab.locator(".thread .message").last();
+  await expect(reply.locator(".rich strong").first()).toHaveText("Enregistrer");
+  await expect(reply.locator(".rich ul li")).toHaveText(["ouvrir", "régler"]);
+  await expect(reply.getByRole("link", { name: "le guide" })).toHaveAttribute("href", "https://example.org/aide");
+  await context.close();
 });
 
 test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
@@ -1056,7 +1111,7 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.clock.install();
   await tab.goto(`/c/WS-${number}`);
-  await tab.getByLabel("Répondre au contact (texte brut)").fill("Wa alaykum salam.");
+  await tab.getByLabel("Répondre au contact").fill("Wa alaykum salam.");
   await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
   const form = tab.locator("form[data-hide-after-ms]");
   await expect(form).toBeVisible();

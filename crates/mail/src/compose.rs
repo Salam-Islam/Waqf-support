@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, format_reply_tag};
-use domain::richtext::{Block, Inline, Line, blocks};
+use domain::richtext::{Block, Inline, Line, authored_blocks, authored_plain};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
 use lettre::Message;
 use lettre::message::header::{Header, HeaderName, HeaderValue};
@@ -198,12 +198,18 @@ fn paragraphs(text: &str) -> String {
 /// Police du message : celles du système, aucune n'est téléchargée.
 const FONT: &str = "font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
 
-/// Une ligne mise en forme : le texte est échappé, une adresse écrite par l'agent devient un lien vers elle-même.
+/// Une ligne mise en forme : le texte est échappé, une adresse écrite par l'agent devient un lien vers elle-même,
+/// `**texte**` du gras et `[libellé](adresse)` un lien qui montre son libellé (P1-T19c).
 fn line_html(line: &Line) -> String {
     let part = |inline: &Inline| match inline {
         Inline::Text(text) => escape(text),
         // `dir="ltr"` : dans un message en arabe, l'adresse se lit dans l'ordre où elle est suivie.
         Inline::Link(url) => format!("<a href=\"{0}\" dir=\"ltr\" style=\"color:#2a3c9c\">{0}</a>", escape(url)),
+        Inline::Bold(text) => format!("<strong>{}</strong>", escape(text)),
+        // Le libellé a été écrit par l'agent et ne ressemble pas à une adresse (`domain::richtext`).
+        Inline::Named { label, url } => {
+            format!("<a href=\"{}\" style=\"color:#2a3c9c\">{}</a>", escape(url), escape(label))
+        }
     };
     line.iter().map(part).collect::<Vec<_>>().concat()
 }
@@ -226,7 +232,7 @@ fn body_html(text: &str, rtl: bool) -> String {
         Block::Bullets(lines) => format!("<ul style=\"margin:0 0 14px;padding:{pad}\">\n{}</ul>\n", items(lines)),
         Block::Numbered(lines) => format!("<ol style=\"margin:0 0 14px;padding:{pad}\">\n{}</ol>\n", items(lines)),
     };
-    blocks(text).iter().map(block).collect::<Vec<_>>().concat()
+    authored_blocks(text).iter().map(block).collect::<Vec<_>>().concat()
 }
 
 /// Le message HTML (EMAIL §4.1) : une carte de 600 px au plus, en tableaux et styles en ligne (seule mise en page lue
@@ -295,7 +301,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
 
     let signature = format!("{}\n{agent}\n{BRAND}", t.closing);
     let quote = reply.quoted.map(quote_of).filter(|q| !q.is_empty());
-    let mut plain = format!("{}\n\n{signature}", reply.body.as_str());
+    let mut plain = format!("{}\n\n{signature}", authored_plain(reply.body.as_str()));
     if let Some(quote) = &quote {
         let prefixed: Vec<String> = quote.lines().map(|l| format!("> {l}")).collect();
         plain.push_str(&format!("\n\n{}\n{}", t.quote_intro, prefixed.join("\n")));
