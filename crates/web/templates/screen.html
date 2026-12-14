@@ -62,7 +62,7 @@
 </details>
 {%- endif %}
 {%- if !screen.chips.is_empty() %}
-<ul class="filter-chips" aria-label='{{ tr.msg("filter-active") }}'>
+<ul class="filter-chips" aria-label="{{ tr.msg("filter-active") }}">
 {%- for chip in screen.chips %}
 <li><a class="chip" href="{{ chip.href }}" aria-label="{{ chip.label }}"><span class="chip-kind">{{ tr.msg(chip.kind) }}</span> <bdi>{{ chip.value }}</bdi></a></li>
 {%- endfor %}

@@ -401,6 +401,7 @@ async fn ac_p1_t14_chips_remove_one_filter_each(pool: PgPool) -> R<()> {
     assert!(html.contains(r#"aria-label="Retirer le filtre Priorité haute""#), "{html}");
     let (_, one) = get(&app, "/inbox?view=mine&priority=low", &me, "ar").await?;
     assert_eq!(chips(&one), vec![("الأولوية منخفضة".to_owned(), "/inbox?view=mine".to_owned())]);
+    assert!(one.contains(r#"aria-label="إزالة عامل التصفية: الأولوية منخفضة""#), "{one}");
     let (_, en) = get(&app, "/inbox?view=open&assignee=unassigned", &me, "en").await?;
     assert_eq!(chips(&en), vec![("Assignee Unassigned".to_owned(), "/inbox?view=open".to_owned())]);
     Ok(())
@@ -440,6 +441,20 @@ async fn ac_p1_t14_open_request_keeps_filters(pool: PgPool) -> R<()> {
     );
     assert!(page.contains(&format!(r#"<a href="/c/{all}?view=open">Retirer les filtres</a>"#)), "{page}");
     assert!(!page.contains("list-filter"), "pas de formulaire de filtres à côté d'une demande");
+    assert!(page.contains(r#"<ul class="filter-chips" aria-label="Filtres actifs">"#), "{page}");
+    // Une autre demande du même contact : son lien, dans les détails, garde aussi les filtres.
+    let other: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, 'email', 'Autre demande', 'pending', now() FROM conversations
+         WHERE 'WS-' || number = $1 RETURNING number",
+    )
+    .bind(&all)
+    .fetch_one(&pool)
+    .await?;
+    let (_, page) = get(&app, &link, &me, "fr").await?;
+    let recent = format!(r#"href="/c/{}?view=open"#, ws(other));
+    let recent = page.split(&recent).nth(1).and_then(|s| s.split('"').next()).ok_or("pas de demande récente")?;
+    assert_eq!(attr(recent), "&priority=high&assignee=me&tag=billing");
     Ok(())
 }
 
