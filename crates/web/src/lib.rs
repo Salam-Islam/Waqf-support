@@ -1,6 +1,7 @@
 //! Interface web. Squelette sécurisé (P0-T7) : santé du service, en-têtes de sécurité de SECURITY §5 sur toutes les réponses,
 //! journal de chaque requête sans contenu ni donnée personnelle, CSRF, langue de l'interface (Fluent), htmx servi localement.
 
+mod access_log;
 mod add_passkey;
 mod admin_emails;
 mod admin_tags;
@@ -34,18 +35,16 @@ use std::sync::Arc;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::middleware::{from_fn_with_state, map_response};
+use axum::middleware::{from_fn, from_fn_with_state, map_response};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use domain::limits;
 use domain::ports::{Clock, TaskHealth};
 use sqlx::PgPool;
 use tower_http::limit::RequestBodyLimitLayer;
-use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::Level;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
 
 pub use clock::SystemClock;
@@ -144,13 +143,6 @@ fn build(
         adding: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         reauth: Arc::new(pending::Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX)),
     };
-    // Le span ne contient que la méthode et le gabarit de route (jamais l'URL réelle, qui peut porter un jeton ou une adresse).
-    let trace = TraceLayer::new_for_http()
-        .make_span_with(|req: &Request| {
-            let route = req.extensions().get::<MatchedPath>().map_or("(aucune)", MatchedPath::as_str);
-            tracing::info_span!("http", method = %req.method(), route)
-        })
-        .on_response(DefaultOnResponse::new().level(Level::INFO));
     Ok(Router::new()
         .route("/", get(index))
         .route("/ping", post(ping))
@@ -219,7 +211,8 @@ fn build(
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
         .layer(from_fn_with_state(state.clone(), csrf::guard))
         .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
-        .layer(trace)
+        // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
+        .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))
         .with_state(state))
 }
