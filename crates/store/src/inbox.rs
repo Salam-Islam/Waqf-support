@@ -1,9 +1,10 @@
 //! Liste de l'inbox (P1-T8a, SPEC F-INBOX-1 et 2), en lecture seule. Tri par priorité, puis par ancienneté de la
 //! dernière activité ; pagination par clé `(priorité, updated_at, id)` après une conversation donnée par son numéro.
+//! Tri « récentes » (P1-T14) : dernière activité d'abord, clé `(updated_at, id)` décroissante.
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, InboxView};
+use domain::inbox::{AssigneeFilter, InboxSort, InboxView, ReplyFilter};
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
@@ -50,6 +51,9 @@ pub struct ListFilter {
     pub assignee: Option<AssigneeFilter>,
     /// Seulement les demandes créées avant cet instant (`AgeFilter::cutoff`).
     pub created_before: Option<Timestamp>,
+    pub reply: Option<ReplyFilter>,
+    /// `None` : le tri par défaut, par priorité puis par ancienneté de la dernière activité.
+    pub sort: Option<InboxSort>,
 }
 
 pub async fn list(
@@ -96,9 +100,14 @@ pub async fn list(
            AND (NOT $8 OR c.assignee_id IS NULL)
            AND ($9::uuid IS NULL OR c.assignee_id = $9::uuid)
            AND ($10::bigint IS NULL OR c.created_at < 'epoch'::timestamptz + $10::bigint * interval '1 microsecond')
-           AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
-                OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))))
-         ORDER BY c.priority DESC, c.updated_at, c.id
+           AND (NOT $11 OR (c.status = 'open' AND p.kind = 'inbound'))
+           AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE CASE WHEN $12
+                THEN (c.updated_at, c.id) < (k.updated_at, k.id)
+                ELSE c.priority < k.priority OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))
+              END))
+         ORDER BY CASE WHEN $12 THEN NULL ELSE c.priority END DESC,
+                  CASE WHEN $12 THEN c.updated_at END DESC, CASE WHEN $12 THEN c.id END DESC,
+                  c.updated_at, c.id
          LIMIT $4",
     )
     .bind(view.as_str())
@@ -115,6 +124,8 @@ pub async fn list(
         Some(AssigneeFilter::Unassigned) | None => None,
     })
     .bind(filter.created_before.map(|t| t.as_unix_micros()))
+    .bind(filter.reply == Some(ReplyFilter::Awaited))
+    .bind(filter.sort == Some(InboxSort::Recent))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

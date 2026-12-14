@@ -231,17 +231,25 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Sur la liste de l'inbox, la palette ne propose que de naviguer entre les vues.
+/// Sur la liste de l'inbox, la palette propose de naviguer entre les vues et de régler les filtres de la liste
+/// (P1-T14) ; aucune action sur une demande, et chaque commande désigne un élément présent.
 #[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_palette_on_inbox_has_only_navigation(pool: PgPool) -> R<()> {
+async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, html) = get(&app, "/inbox?view=open", &agent).await?;
     let p = palette(&html).ok_or("pas de palette")?;
     let all = options(p);
-    assert_eq!(all.len(), 6, "{p}");
-    assert!(all.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
-    assert!(all.iter().all(|(_, attrs, _)| attr(attrs, "data-target").is_some_and(|t| t.starts_with("#view-"))), "{p}");
-    assert!(p.contains("Aller à") && !p.contains(">Actions<"), "{p}");
+    let target = |attrs: &str| attr(attrs, "data-target").map(str::to_owned).unwrap_or_default();
+    let (views, filters): (Vec<_>, Vec<_>) = all.iter().partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
+    assert_eq!((views.len(), filters.len()), (6, 5), "{p}");
+    assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
+    for (_, attrs, key) in filters {
+        let target = target(attrs);
+        assert!(attr(attrs, "data-run") == Some("focus") && key.is_none() && target.ends_with("-filter"), "{p}");
+        let id = target.trim_start_matches('#');
+        assert!(html.contains(&format!(r#"<select id="{id}""#)), "{id} absent de la page");
+    }
+    assert!(p.contains("Aller à") && p.contains(">Actions<"), "{p}");
     Ok(())
 }

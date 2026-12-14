@@ -55,6 +55,13 @@
 <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
 {%- endfor %}
 </select></p>
+<p><label for="reply-filter">{{ tr.msg("filter-reply") }}</label>
+<select id="reply-filter" name="reply" autocomplete="off">
+<option value="">{{ tr.msg("filter-reply-all") }}</option>
+{%- for (value, key, selected) in screen.reply_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></p>
 {%- if !screen.tag_options.is_empty() %}
 <p><label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
 <select id="tag-filter" name="tag" autocomplete="off">
@@ -64,6 +71,13 @@
 {%- endfor %}
 </select></p>
 {%- endif %}
+<p><label for="sort-filter">{{ tr.msg("filter-sort") }}</label>
+<select id="sort-filter" name="sort" autocomplete="off">
+<option value="">{{ tr.msg("filter-sort-default") }}</option>
+{%- for (value, key, selected) in screen.sort_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></p>
 <p class="list-filter-actions"><button class="button-neutral">{{ tr.msg("filter-apply") }}</button></p>
 </form>
 </details>
@@ -73,7 +87,7 @@
 {%- for chip in screen.chips %}
 <li><a class="chip" href="{{ chip.href }}" aria-label="{{ chip.label }}"><span class="chip-kind">{{ tr.msg(chip.kind) }}</span> <bdi>{{ chip.value }}</bdi></a></li>
 {%- endfor %}
-<li><a href="{{ screen.base }}?view={{ screen.view }}">{{ tr.msg("filter-clear") }}</a></li>
+<li><a id="filter-clear" href="{{ screen.base }}?view={{ screen.view }}">{{ tr.msg("filter-clear") }}</a></li>
 </ul>
 {%- endif %}
 {%- if screen.rows.is_empty() %}
