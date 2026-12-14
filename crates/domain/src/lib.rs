@@ -4,6 +4,7 @@ pub mod attachment;
 pub mod audit;
 pub mod auth;
 pub mod authz;
+pub mod canary;
 pub mod classify;
 pub mod conversation;
 pub mod conversation_number;

@@ -32,6 +32,11 @@ pub const PROCESS_MAX_ATTEMPTS: u32 = 3;
 /// relecture du brut (P1-T18c). Compte durable en base ; un traitement qui revient, même en erreur, n'y reste pas.
 /// Doit rester sous 100 (`CHECK` de la table `inbound_starts`).
 pub const PROCESS_MAX_STARTS: u32 = 3;
+/// Email canari (P2-T17) : taille du jeton aléatoire d'une sonde, en octets. Il tient en hexadécimal dans le sujet.
+pub const CANARY_TOKEN_BYTES: usize = 32;
+/// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
+/// devient une demande ordinaire, visible des agents.
+pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);
 /// Pause entre deux lots du traitement quand le précédent n'était pas plein.
 pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
