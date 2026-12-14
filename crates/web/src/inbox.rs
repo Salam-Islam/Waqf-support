@@ -135,11 +135,80 @@ pub(crate) struct PaletteAction {
 }
 
 /// Filtres de la liste lus dans l'adresse (F-INBOX-2), déjà convertis en types du domaine.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Filters {
     pub(crate) tag: Option<TagSlug>,
     pub(crate) priority: Option<Priority>,
     pub(crate) assignee: Option<AssigneeFilter>,
+}
+
+/// Ce que l'adresse dit de chaque filtre : `Some(None)` sans filtre, `None` pour une valeur illisible.
+pub(crate) struct FiltersRead {
+    tag: Option<Option<TagSlug>>,
+    priority: Option<Option<Priority>>,
+    assignee: Option<Option<AssigneeFilter>>,
+}
+
+impl FiltersRead {
+    pub(crate) fn of(query: &str) -> Self {
+        let mut read = Self { tag: Some(None), priority: Some(None), assignee: Some(None) };
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            match key.as_ref() {
+                // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
+                "tag" => read.tag = if value.is_empty() { Some(None) } else { TagSlug::parse(&value).ok().map(Some) },
+                "priority" => read.priority = read.priority.and(filter_value(&value, Priority::parse)),
+                "assignee" => read.assignee = read.assignee.and(filter_value(&value, AssigneeFilter::parse)),
+                _ => {}
+            }
+        }
+        read
+    }
+}
+
+impl Filters {
+    /// Lecture indulgente, pour la liste à côté d'une demande ouverte : un filtre illisible est abandonné, la demande
+    /// reste lisible. Aucune pastille ne l'annonce, donc l'agent ne croit pas la liste filtrée.
+    pub(crate) fn readable(query: &str) -> Self {
+        let read = FiltersRead::of(query);
+        Self { tag: read.tag.flatten(), priority: read.priority.flatten(), assignee: read.assignee.flatten() }
+    }
+
+    /// Suite d'une adresse, `&priority=…&assignee=…&tag=…` : seules des formes canoniques (énumérations, identifiant
+    /// court d'étiquette déjà validé), jamais la valeur reçue.
+    pub(crate) fn query(&self) -> String {
+        let pairs = [
+            ("priority", self.priority.map(Priority::as_str)),
+            ("assignee", self.assignee.map(AssigneeFilter::as_str)),
+            ("tag", self.tag.as_ref().map(TagSlug::as_str)),
+        ];
+        pairs.iter().filter_map(|(key, value)| value.map(|v| format!("&{key}={v}"))).collect()
+    }
+}
+
+fn priority_label(priority: Priority) -> &'static str {
+    match priority {
+        Priority::Urgent => "priority-urgent",
+        Priority::High => "priority-high",
+        Priority::Normal => "priority-normal",
+        Priority::Low => "priority-low",
+    }
+}
+
+fn assignee_label(assignee: AssigneeFilter) -> &'static str {
+    match assignee {
+        AssigneeFilter::Me => "filter-assignee-me",
+        AssigneeFilter::Unassigned => "details-unassigned",
+    }
+}
+
+/// Pastille d'un filtre posé : la suivre retire ce filtre et garde les autres.
+pub(crate) struct Chip {
+    /// Clé de traduction du nom du filtre, puis sa valeur déjà dans la langue de l'agent.
+    pub(crate) kind: &'static str,
+    pub(crate) value: String,
+    pub(crate) href: String,
+    /// Nom accessible du lien : « Retirer le filtre », puis le texte visible.
+    pub(crate) label: String,
 }
 
 /// Valeur d'un filtre de l'adresse : vide, pas de filtre (le formulaire envoie `priority=` pour « Toutes ») ; sinon une
@@ -171,11 +240,13 @@ pub(crate) struct Screen {
     pub(crate) tag_catalogue: Option<Vec<CatalogueTag>>,
     /// Choix du filtre par étiquette : (slug, libellé, choisi). Vide : ce champ n'est pas affiché.
     pub(crate) tag_options: Vec<(String, String, bool)>,
-    /// Filtres par priorité et par agent en cours (valeurs canoniques), repris dans l'adresse de la page suivante.
-    pub(crate) priority: Option<&'static str>,
-    pub(crate) assignee: Option<&'static str>,
-    /// Un filtre au moins agit sur la liste : le panneau des filtres s'affiche déplié, avec le lien pour tout retirer.
-    pub(crate) filtered: bool,
+    /// Filtres qui agissent sur la liste, et leur suite d'adresse (`Filters::query`) pour les liens de la liste.
+    pub(crate) filters: Filters,
+    pub(crate) filter_query: String,
+    /// Page où mènent les pastilles : `/inbox`, ou la demande ouverte à côté de la liste.
+    pub(crate) base: String,
+    /// Une pastille par filtre posé, remplies par `localise`.
+    pub(crate) chips: Vec<Chip>,
     /// Choix de ces deux filtres. Vides à côté d'une conversation : pas de barre de filtres.
     pub(crate) priority_options: Vec<FilterOption>,
     pub(crate) assignee_options: Vec<FilterOption>,
@@ -207,25 +278,27 @@ pub(crate) async fn load_screen(
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
         let tag_id = match &filters.tag {
-            Some(slug) => match store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)? {
-                Some(id) => Some(id),
-                None => return Ok(None),
-            },
+            Some(slug) => store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)?,
             None => None,
         };
+        // Étiquette inconnue : page introuvable pour la liste seule ; à côté d'une demande, le filtre est abandonné.
+        if filters.tag.is_some() && tag_id.is_none() && current.is_none() {
+            return Ok(None);
+        }
         let filter = ListFilter { tag: tag_id, priority: filters.priority, assignee: filters.assignee };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter).await?;
         let counts = inbox::counts(&mut conn, principal.agent()).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
-        // Le choix du filtre n'est offert que sur la liste de l'inbox, pas à côté d'une conversation.
-        let catalogue = if current.is_none() {
+        // Le choix du filtre n'est offert que sur la liste de l'inbox ; à côté d'une conversation, le catalogue ne sert
+        // qu'à nommer l'étiquette de la pastille.
+        let catalogue = if current.is_none() || tag_id.is_some() {
             Some(store::tags::list(&mut conn).await.map_err(|_| RepoError::Corrupt)?)
         } else {
             None
         };
-        Ok::<_, RepoError>(Some((page, counts, agent, catalogue)))
+        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some())))
     };
-    let Some((page, counts, agent, catalogue)) = loaded.await.map_err(|error| {
+    let Some((page, counts, agent, catalogue, tag_known)) = loaded.await.map_err(|error| {
         tracing::error!(%error, "inbox illisible");
         StatusCode::INTERNAL_SERVER_ERROR
     })?
@@ -253,21 +326,15 @@ pub(crate) async fn load_screen(
     let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
     let secondary = group(&[InboxView::Pending, InboxView::Resolved, InboxView::Spam]);
     let agent = neutralize_bidi(&agent.unwrap_or_default());
+    let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
     let priorities = [Priority::Urgent, Priority::High, Priority::Normal, Priority::Low];
-    let priority_keys = ["priority-urgent", "priority-high", "priority-normal", "priority-low"];
-    let assignee_keys = ["filter-assignee-me", "details-unassigned"];
     let (priority_options, assignee_options) = if current.is_none() {
         (
-            priorities
-                .iter()
-                .zip(priority_keys)
-                .map(|(p, key)| (p.as_str(), key, filters.priority == Some(*p)))
-                .collect(),
+            priorities.iter().map(|p| (p.as_str(), priority_label(*p), filters.priority == Some(*p))).collect(),
             AssigneeFilter::ALL
                 .iter()
-                .zip(assignee_keys)
-                .map(|(a, key)| (a.as_str(), key, filters.assignee == Some(*a)))
+                .map(|a| (a.as_str(), assignee_label(*a), filters.assignee == Some(*a)))
                 .collect(),
         )
     } else {
@@ -285,9 +352,10 @@ pub(crate) async fn load_screen(
         next,
         actions: Vec::new(),
         tag: filters.tag.as_ref().map(|slug| slug.as_str().to_owned()),
-        filtered: filters.tag.is_some() || filters.priority.is_some() || filters.assignee.is_some(),
-        priority: filters.priority.map(Priority::as_str),
-        assignee: filters.assignee.map(AssigneeFilter::as_str),
+        filter_query: filters.query(),
+        base: current.map_or_else(|| "/inbox".to_owned(), |number| format!("/c/{number}")),
+        chips: Vec::new(),
+        filters,
         priority_options,
         assignee_options,
         tag_catalogue: catalogue,
@@ -299,42 +367,80 @@ pub(crate) async fn load_screen(
     })
 }
 
+impl Screen {
+    /// Ce qui dépend de la langue de l'agent : les choix du filtre par étiquette et les pastilles des filtres posés.
+    pub(crate) fn localise(&mut self, tr: &i18n::Tr<'_>) {
+        let catalogue = self.tag_catalogue.take().unwrap_or_default();
+        let chosen = self.tag.as_deref();
+        if !self.priority_options.is_empty() {
+            // Les étiquettes actives, plus celle du filtre en cours même archivée (ses demandes restent à retrouver).
+            self.tag_options = catalogue
+                .iter()
+                .filter(|t| t.state == TagState::Active || chosen == Some(t.slug.as_str()))
+                .map(|t| (t.slug.as_str().to_owned(), tag_label(t, tr.lang()), chosen == Some(t.slug.as_str())))
+                .collect();
+        }
+        let all = &self.filters;
+        let tag = catalogue.iter().find(|t| chosen == Some(t.slug.as_str())).map(|t| tag_label(t, tr.lang()));
+        let chips = [
+            (
+                "triage-priority",
+                all.priority.map(|p| tr.msg(priority_label(p))),
+                Filters { priority: None, ..all.clone() },
+            ),
+            (
+                "filter-assignee",
+                all.assignee.map(|a| tr.msg(assignee_label(a))),
+                Filters { assignee: None, ..all.clone() },
+            ),
+            ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
+        ];
+        self.chips = chips
+            .into_iter()
+            .filter_map(|(kind, value, rest)| {
+                let value = value?;
+                let label = format!("{} {} {value}", tr.msg("filter-remove"), tr.msg(kind));
+                Some(Chip { kind, value, href: format!("{}?view={}{}", self.base, self.view, rest.query()), label })
+            })
+            .collect();
+    }
+}
+
 fn nav_view(view: InboxView, count: Option<i64>) -> NavView {
     (view.as_str(), format!("view-{}", view.as_str()), count.map(domain::inbox::count_label))
 }
 
 /// Adresse où renvoyer après une action sur la conversation `number` (déjà au format `WS-12`) : la même page, avec la
-/// vue de la liste que l'agent regardait (`HX-Current-URL`, envoyé par htmx) si elle est connue.
-/// La valeur reçue n'est jamais recopiée : seule la forme canonique de l'énumération (`as_str`) entre dans l'adresse.
+/// vue et les filtres de la liste que l'agent regardait (`HX-Current-URL`, envoyé par htmx) s'ils sont lisibles.
+/// La valeur reçue n'est jamais recopiée : seules des formes canoniques (`as_str`) entrent dans l'adresse.
 pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option<HeaderValue> {
     let current =
         headers.get("HX-Current-URL").and_then(|value| value.to_str().ok()).and_then(|text| url::Url::parse(text).ok());
-    let view = current
-        .iter()
-        .flat_map(|url| url.query_pairs())
+    let query = current.as_ref().and_then(url::Url::query).unwrap_or_default();
+    let view = url::form_urlencoded::parse(query.as_bytes())
         .find(|(key, _)| key == "view")
-        .and_then(|(_, value)| InboxView::parse(&value));
-    match view {
-        Some(view) => HeaderValue::from_str(&format!("/c/{number}?view={}", view.as_str())).ok(),
-        None => HeaderValue::from_str(&format!("/c/{number}")).ok(),
-    }
+        .and_then(|(_, value)| InboxView::parse(&value))
+        .map(|view| format!("&view={}", view.as_str()));
+    let kept = format!("{}{}", view.unwrap_or_default(), Filters::readable(query).query());
+    // `kept` est vide, ou commence par « & » : le premier devient « ? ».
+    let location = match kept.strip_prefix('&') {
+        Some(rest) => format!("/c/{number}?{rest}"),
+        None => format!("/c/{number}"),
+    };
+    HeaderValue::from_str(&location).ok()
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let prefix = &state.settings.conversation_prefix;
-    let (mut view, mut after, mut tag) = (Some(InboxView::Unassigned), None, Some(None));
-    let (mut priority, mut assignee) = (Some(None), Some(None));
+    let (mut view, mut after) = (Some(InboxView::Unassigned), None);
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         match key.as_ref() {
             "view" => view = InboxView::parse(&value),
             "after" => after = Some(ConversationNumber::parse(&value, prefix).ok()),
-            // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
-            "tag" => tag = if value.is_empty() { Some(None) } else { TagSlug::parse(&value).ok().map(Some) },
-            "priority" => priority = priority.and(filter_value(&value, Priority::parse)),
-            "assignee" => assignee = assignee.and(filter_value(&value, AssigneeFilter::parse)),
             _ => {}
         }
     }
+    let read = FiltersRead::of(uri.query().unwrap_or_default());
     let principal = match signed_in(&state, &headers).await {
         Ok(Some((_, principal))) => principal,
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
@@ -343,11 +449,11 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let (Some(view), Some(after), Some(tag)) = (view, after.map_or(Some(None), |a| a.map(Some)), tag) else {
+    let (Some(view), Some(after), Some(tag)) = (view, after.map_or(Some(None), |a| a.map(Some)), read.tag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
-    let (Some(priority), Some(assignee)) = (priority, assignee) else {
+    let (Some(priority), Some(assignee)) = (read.priority, read.assignee) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     let screen = match load_screen(&state, &principal, view, after, &Filters { tag, priority, assignee }, None).await {
@@ -362,15 +468,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     ];
     with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
-        // Les étiquettes actives, plus celle du filtre en cours même archivée (ses demandes restent à retrouver).
-        let catalogue = screen.tag_catalogue.take().unwrap_or_default();
-        screen.tag_options = catalogue
-            .iter()
-            .filter(|t| t.state == TagState::Active || screen.tag.as_deref() == Some(t.slug.as_str()))
-            .map(|t| {
-                (t.slug.as_str().to_owned(), tag_label(t, tr.lang()), screen.tag.as_deref() == Some(t.slug.as_str()))
-            })
-            .collect();
+        screen.localise(&tr);
         render(&InboxPage { tr, csrf_token, screen, shortcuts })
     })
 }
@@ -397,5 +495,21 @@ mod tests {
         let base = "https://support.example.org/c/WS-7";
         assert_eq!(location(&format!("{base}?view=pending")).as_deref(), Some("/c/WS-7?view=pending"));
         assert_eq!(location(&format!("{base}?view=sensitive")).as_deref(), Some("/c/WS-7"));
+    }
+
+    /// Après une action, la liste à côté de la demande garde ses filtres : seules les formes canoniques sont recopiées,
+    /// un filtre illisible est abandonné.
+    #[test]
+    fn ac_p1_t14_action_keeps_readable_filters() {
+        let base = "https://support.example.org/c/WS-7";
+        assert_eq!(
+            location(&format!("{base}?view=open&tag=billing&assignee=me&priority=high")).as_deref(),
+            Some("/c/WS-7?view=open&priority=high&assignee=me&tag=billing")
+        );
+        assert_eq!(
+            location(&format!("{base}?view=open&priority=%3Cb%3E&assignee=unassigned&tag=A%20B")).as_deref(),
+            Some("/c/WS-7?view=open&assignee=unassigned")
+        );
+        assert_eq!(location(&format!("{base}?priority=low")).as_deref(), Some("/c/WS-7?priority=low"));
     }
 }

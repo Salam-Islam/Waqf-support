@@ -196,7 +196,7 @@
 <h3 id="recent-title">{{ tr.msg("details-recent") }}</h3>
 <ul class="recent">
 {%- for r in recent %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}</li>
 {%- endfor %}
 </ul>
 </section>
