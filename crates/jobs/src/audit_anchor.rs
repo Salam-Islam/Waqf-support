@@ -17,6 +17,7 @@ use store::audit_anchor::Head;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
+use crate::pass_log;
 use crate::reception::Pause;
 
 /// Bilan d'un passage.
@@ -141,6 +142,7 @@ pub async fn run<S, F, C, P>(
     P: Pause,
 {
     loop {
+        let timed = pass_log::start("empreinte_audit");
         match pass(rw, ro, &open, to, clock).await {
             Ok(done) => {
                 if done.gap() {
@@ -150,10 +152,12 @@ pub async fn run<S, F, C, P>(
                     );
                 }
                 verdict.set(done.missing, done.send_failed);
+                timed.done(u64::from(done.sent));
             }
             Err(error) => {
                 tracing::error!(%error, "empreinte d'audit : passage impossible, nouvel essai");
                 verdict.set_broken();
+                timed.failed(0);
             }
         }
         if !pause.pause(AUDIT_ANCHOR_POLL_INTERVAL).await {

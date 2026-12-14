@@ -24,6 +24,7 @@ use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
 
+use crate::pass_log;
 use crate::reception::Pause;
 use crate::supervise::unless_panic;
 
@@ -289,6 +290,7 @@ pub async fn run<B, C, P>(
     P: Pause,
 {
     loop {
+        let timed = pass_log::start("traitement");
         let full = match mailboxes::enabled(pool).await {
             Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
                 Ok(done) => {
@@ -298,15 +300,18 @@ pub async fn run<B, C, P>(
                             "aucun email traité : verrous ou délais répétés en base"
                         );
                     }
+                    timed.done(pass_log::count(done.settled()));
                     done.full()
                 }
                 Err(error) => {
                     tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai");
+                    timed.failed(0);
                     false
                 }
             },
             Err(error) => {
                 tracing::warn!(%error, "boîtes mail illisibles, traitement reporté");
+                timed.failed(0);
                 false
             }
         };

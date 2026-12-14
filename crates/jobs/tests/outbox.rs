@@ -159,6 +159,26 @@ async fn ac_p1_t9b_worker_sends_composed_reply(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// P2-T19 : un passage d'envoi rend le nombre de lignes qu'il a prises en main, puis zéro quand il n'y a plus rien.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_send_batch_counts_what_it_handled(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    assert_eq!((handled, end.is_ok()), (1, true));
+    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    assert_eq!((handled, end.is_ok()), (0, true));
+    assert_eq!(fake.calls().len(), 1);
+    app.close().await;
+    let (handled, end) = jobs::outbox::run_batch(&app, keys.signer(), &prefix, open, &clock).await;
+    assert_eq!((handled, end.is_err()), (0, true), "base fermée : le passage rend son erreur");
+    Ok(())
+}
+
 /// Boîte sans adresses « + » (réglage par défaut, EMAIL §3) : la réponse part sans `Reply-To` signé, le contact
 /// répond donc à l'adresse de la boîte. Le réglage lu est celui de la base au moment de l'envoi.
 #[sqlx::test(migrations = "../store/migrations")]

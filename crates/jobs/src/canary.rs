@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
+use crate::pass_log;
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -171,6 +172,7 @@ where
     P: Pause,
 {
     loop {
+        let timed = pass_log::start("canari");
         match pass(pool, &open, &mut tokens, clock).await {
             Ok(done) => {
                 if should_alert(&done, verdict.lost()) {
@@ -183,10 +185,12 @@ where
                     tracing::info!("canari revenu : la dernière sonde de chaque boîte est arrivée");
                 }
                 verdict.set(done.lost, done.broken());
+                timed.done(u64::from(done.sent));
             }
             Err(error) => {
                 tracing::error!(%error, "canari en panne : passage impossible, nouvel essai");
                 verdict.set_broken();
+                timed.failed(0);
             }
         }
         if !pause.pause(CANARY_POLL_INTERVAL).await {

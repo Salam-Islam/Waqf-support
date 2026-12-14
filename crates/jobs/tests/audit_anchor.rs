@@ -1,6 +1,8 @@
 //! P2-T18 : tâche de l'empreinte d'audit (`jobs::audit_anchor`). Faux expéditeur en mémoire, base jetable ; le journal
 //! se lit au rôle `app_ro`, le relevé s'écrit au rôle `app_rw`. Données inventées, domaines `example.*`.
 
+mod support;
+
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -187,6 +189,28 @@ impl jobs::reception::Pause for Scripted {
         let go = if self.answers.is_empty() { false } else { self.answers.remove(0) };
         std::future::ready(go)
     }
+}
+
+/// P2-T19 : le passage qui envoie l'empreinte écrit sa ligne ; le suivant, qui n'a rien à envoyer, n'écrit rien ; un
+/// passage impossible écrit la sienne en avertissement.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_anchor_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    append(&rw).await?;
+    mailbox(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let (clock, verdict) = (fixed(Duration::ZERO)?, Verdict::default());
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "empreinte_audit")], "un envoi en deux passages");
+    ro.close().await;
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "empreinte_audit")]);
+    Ok(())
 }
 
 /// La tâche fait un passage par heure jusqu'à l'arrêt et publie son verdict : écart entre le relevé et le journal,

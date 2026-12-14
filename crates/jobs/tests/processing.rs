@@ -1,6 +1,8 @@
 //! P1-T5c : traitement des emails stockés (brut → analyse → classement → fil → `commit_inbound`), de bout en bout sur
 //! `MemorySource`, le vrai stockage des bruts et une base jetable. Emails synthétiques, domaines `example.*`.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 
 use domain::ConversationPrefix;
@@ -495,6 +497,20 @@ async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
     jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, None, &clock, &mut pause).await;
     assert_eq!(pause.0, [domain::limits::PROCESS_POLL_INTERVAL]);
     assert_eq!(f.threads().await?, [(1000, "open".to_owned())]);
+    Ok(())
+}
+
+/// P2-T19 : le passage qui traite un email écrit sa ligne, avec le nombre d'emails sortis de la file.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_processing_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "ligne").await?;
+    f.source.deliver(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    let clock = testkit::FakeClock::new(now()?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::processing::run(&f.pool, &f.blobs, &ConversationPrefix::parse("WS")?, None, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     Ok(())
 }
 
