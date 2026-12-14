@@ -178,6 +178,11 @@ pub fn app_pool_options() -> PgPoolOptions {
     pool_options(limits::DB_MAX_CONNECTIONS)
 }
 
+/// Pool de lecture seule (rôle `app_ro`, seul à lire le journal d'audit) : mêmes contrôles, deux connexions au plus.
+pub fn read_only_pool_options() -> PgPoolOptions {
+    pool_options(limits::DB_READ_ONLY_MAX_CONNECTIONS)
+}
+
 /// Pool des tâches de fond : mêmes contrôles, groupe de connexions à part.
 pub fn jobs_pool_options() -> PgPoolOptions {
     pool_options(limits::DB_JOBS_MAX_CONNECTIONS)
