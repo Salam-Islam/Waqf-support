@@ -1,0 +1,206 @@
+//! P2-T19 : une seule ligne de journal par requête, faite de champs fixes. Aucun champ ne recopie un texte choisi par
+//! le client (URL réelle, méthode inventée, en-tête) : la ligne ne peut donc porter ni adresse, ni jeton, ni contenu.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use tower::ServiceExt;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Event, Metadata, Subscriber};
+use web::client_ip::ClientIpSource;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+type Line = BTreeMap<String, String>;
+
+const ORIGIN: &str = "https://support.example.org";
+
+/// Abonné minimal : garde, pour chaque événement, son niveau, le nom et la valeur de chacun de ses champs ; et pour
+/// chaque span, son nom et ses champs (le journal de production recopie le span courant dans chaque ligne).
+#[derive(Clone, Default)]
+struct Capture(Arc<Mutex<Vec<Line>>>, Arc<Mutex<Vec<Line>>>);
+
+struct Fields<'a>(&'a mut Line);
+
+impl Visit for Fields<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.insert(field.name().to_owned(), format!("{value:?}"));
+    }
+}
+
+impl Subscriber for Capture {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, span: &Attributes<'_>) -> Id {
+        let mut line = Line::from([("span".to_owned(), span.metadata().name().to_owned())]);
+        span.record(&mut Fields(&mut line));
+        if let Ok(mut spans) = self.1.lock() {
+            spans.push(line);
+        }
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, event: &Event<'_>) {
+        let mut line = Line::from([("level".to_owned(), event.metadata().level().to_string())]);
+        event.record(&mut Fields(&mut line));
+        if let Ok(mut lines) = self.0.lock() {
+            lines.push(line);
+        }
+    }
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
+
+fn app() -> R<Router> {
+    let options = sqlx::postgres::PgPoolOptions::new().acquire_timeout(std::time::Duration::from_millis(50));
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
+    Ok(web::router(settings, pool, Arc::new(web::SystemClock))?)
+}
+
+/// Joue une requête et rend son statut avec les lignes « requete » qu'elle a écrites.
+async fn lines_of(capture: &Capture, method: &str, uri: &str) -> R<(StatusCode, Vec<Line>)> {
+    for kept in [&capture.0, &capture.1] {
+        if let Ok(mut lines) = kept.lock() {
+            lines.clear();
+        }
+    }
+    let request = Request::builder().method(Method::from_bytes(method.as_bytes())?).uri(uri).body(Body::empty())?;
+    let status = app()?.oneshot(request).await?.status();
+    let lines = capture.0.lock().map_err(|_| "verrou")?.clone();
+    Ok((status, lines.into_iter().filter(|l| l.get("message").is_some_and(|m| m == "requete")).collect()))
+}
+
+fn fixed(line: &Line) -> Vec<(&str, &str)> {
+    line.iter().filter(|(k, _)| k.as_str() != "duration_ms").map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
+#[tokio::test]
+async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+
+    let (status, lines) = lines_of(&capture, "GET", "/healthz").await?;
+    let [line] = lines.as_slice() else { return Err(format!("une ligne attendue, {} reçues", lines.len()).into()) };
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        fixed(line),
+        [
+            ("level", "INFO"),
+            ("message", "requete"),
+            ("method", "\"GET\""),
+            ("outcome", "\"ok\""),
+            ("route", "\"/healthz\""),
+            ("status", "200")
+        ]
+    );
+    let duration: u64 = line.get("duration_ms").ok_or("durée absente")?.parse()?;
+    assert!(duration < 60_000, "durée en millisecondes");
+
+    // Le gabarit de route, jamais l'URL réelle ; une redirection, un refus et une panne ont chacun leur issue.
+    let (status, lines) = lines_of(&capture, "GET", "/c/WS-12?jeton=secret-abc").await?;
+    let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+    assert_eq!(line.get("route").map(String::as_str), Some("\"/c/{number}\""));
+    assert_eq!(line.get("status"), Some(&status.as_u16().to_string()));
+    let (status, lines) = lines_of(&capture, "GET", "/").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lines.len(), 1);
+    let (status, lines) = lines_of(&capture, "POST", "/logout").await?;
+    let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+    assert_eq!(status, StatusCode::FORBIDDEN, "sans jeton CSRF");
+    assert_eq!(
+        (line.get("outcome").map(String::as_str), line.get("status").map(String::as_str)),
+        (Some("\"client_error\""), Some("403"))
+    );
+    let (status, lines) = lines_of(&capture, "GET", "/readyz").await?;
+    let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "base injoignable");
+    assert_eq!(line.get("outcome").map(String::as_str), Some("\"server_error\""));
+    assert_eq!(line.get("level").map(String::as_str), Some("ERROR"), "une panne se voit même à log_level = error");
+
+    // Rien de ce que le client choisit n'entre dans la ligne : chemin inconnu, paramètres, méthode inventée.
+    let (status, lines) = lines_of(&capture, "FOUILLE-secret.abc", "/zzz/a@example.org?token=secret-abc").await?;
+    let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+    assert_eq!(status, StatusCode::FORBIDDEN, "méthode qui écrit, sans jeton CSRF");
+    assert_eq!(
+        fixed(line),
+        [
+            ("level", "INFO"),
+            ("message", "requete"),
+            ("method", "\"AUTRE\""),
+            ("outcome", "\"client_error\""),
+            ("route", "\"(aucune)\""),
+            ("status", "403")
+        ]
+    );
+    // Le span du traitement, recopié dans chaque ligne écrite par un écran : mêmes mots fixes, rien du client.
+    let spans = capture.1.lock().map_err(|_| "verrou")?.clone();
+    let http: Vec<&Line> = spans.iter().filter(|s| s.get("span").is_some_and(|n| n == "http")).collect();
+    let [span] = http.as_slice() else { return Err(format!("un span http attendu, {} reçus", http.len()).into()) };
+    assert_eq!(
+        span.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(),
+        [("method", "\"AUTRE\""), ("route", "\"(aucune)\""), ("span", "http")]
+    );
+    for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        let (_, lines) = lines_of(&capture, method, "/zzz").await?;
+        let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+        assert_eq!(line.get("method"), Some(&format!("{method:?}")));
+    }
+    Ok(())
+}
+
+/// Une redirection a son issue propre (ni succès ni erreur).
+#[tokio::test]
+async fn ac_p2_t19_redirect_has_its_own_outcome() -> R<()> {
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let (status, lines) = lines_of(&capture, "GET", "/inbox").await?;
+    let [line] = lines.as_slice() else { return Err("une ligne attendue".into()) };
+    assert!(status.is_redirection(), "sans session : renvoi vers la connexion ({status})");
+    assert_eq!(line.get("outcome").map(String::as_str), Some("\"redirect\""));
+    Ok(())
+}
+
+/// Une requête abandonnée avant sa réponse (client parti) écrit quand même sa ligne, avec une issue à part.
+#[tokio::test]
+async fn ac_p2_t19_abandoned_request_still_writes_its_line() -> R<()> {
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    // `/readyz` attend la base : au premier tour, la connexion n'est pas encore refusée. La requête est lâchée là.
+    let request = Request::get("/readyz").body(Body::empty())?;
+    {
+        let mut call = std::pin::pin!(app()?.oneshot(request));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(call.as_mut().poll(&mut context).is_pending(), "la requête devait être en cours");
+    }
+    let lines = capture.0.lock().map_err(|_| "verrou")?.clone();
+    let lines: Vec<&Line> = lines.iter().filter(|l| l.get("message").is_some_and(|m| m == "requete")).collect();
+    let [line] = lines.as_slice() else { return Err(format!("une ligne attendue, {} reçues", lines.len()).into()) };
+    assert_eq!(
+        fixed(line),
+        [
+            ("level", "INFO"),
+            ("message", "requete"),
+            ("method", "\"GET\""),
+            ("outcome", "\"abandoned\""),
+            ("route", "\"/readyz\""),
+            ("status", "0")
+        ]
+    );
+    Ok(())
+}
