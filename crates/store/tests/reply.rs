@@ -535,3 +535,48 @@ async fn ac_p1_t9c_resend_unknown_requeues_once_found(pool: PgPool) -> TestResul
     assert_eq!(rows, 2, "une ligne remise en file");
     Ok(())
 }
+
+/// P1-T19c2 : l'aperçu lit, en `app_rw` et sans rien écrire, la langue de la conversation et le texte qui serait
+/// cité, avec les règles de l'envoi : le texte nouveau du dernier message du contact, sinon son texte complet ; rien
+/// sans message, sans identifiant de message, ou si le message n'est pas écrit par un humain.
+#[sqlx::test]
+async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote(pool: PgPool) -> TestResult {
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    // Le texte cité par l'aperçu, après avoir vérifié que l'envoi citerait le même.
+    let quoted = || async {
+        let mut conn = app.acquire().await?;
+        let preview = send::preview_context(&mut conn, &id).await?.ok_or("conversation absente")?;
+        let sent = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
+        assert_eq!(preview.quoted, sent.quoted, "aperçu et envoi citent la même chose");
+        assert_eq!(preview.language, sent.language);
+        Ok::<_, Box<dyn std::error::Error>>((preview.language, preview.quoted))
+    };
+    assert_eq!(quoted().await?, (None, None), "aucun message reçu");
+
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                    SELECT id, 'inbound', contact_id, 'Texte complet' FROM conversations RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category,
+                                 rfc_message_id)
+         SELECT id, sha256('a'), sha256('b'), 'nadia@example.net', '{}', 'human', 'c1@example.net' FROM m",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(quoted().await?.1.as_deref(), Some("Texte complet"));
+    sqlx::query("UPDATE messages SET body_new_text = 'Texte nouveau' WHERE kind = 'inbound'").execute(&pool).await?;
+    assert_eq!(quoted().await?.1.as_deref(), Some("Texte nouveau"));
+    sqlx::query("UPDATE email_meta SET rfc_message_id = NULL").execute(&pool).await?;
+    assert_eq!(quoted().await?.1, None, "sans identifiant de message");
+    sqlx::query("UPDATE email_meta SET rfc_message_id = 'c1@example.net', category = 'bulk'").execute(&pool).await?;
+    assert_eq!(quoted().await?.1, None, "envoi en masse");
+    sqlx::query("UPDATE email_meta SET category = 'human'").execute(&pool).await?;
+    sqlx::query("UPDATE conversations SET language = 'ar'").execute(&pool).await?;
+    assert_eq!(quoted().await?, (Some("ar".to_owned()), Some("Texte nouveau".to_owned())));
+
+    let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+    assert_eq!(send::preview_context(&mut *app.acquire().await?, &unknown).await?, None);
+    Ok(())
+}
