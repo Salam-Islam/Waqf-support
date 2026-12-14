@@ -7,6 +7,7 @@ use std::panic::catch_unwind;
 
 use domain::EmailAddress;
 use domain::authz::CanIngest;
+use domain::canary::ProbeToken;
 use domain::classify::classify;
 use domain::conversation_number::ConversationPrefix;
 use domain::limits;
@@ -69,10 +70,36 @@ pub struct Processed {
     pub duplicates: usize,
     pub refused: usize,
     pub failed: usize,
+    /// Sondes de l'email canari reconnues (P2-T17) : ni message ni conversation.
+    pub probes: usize,
     /// Emails laissés en attente par une gêne passagère (verrou, délai) : retentés au passage suivant, sans essai compté.
     pub deferred: usize,
     /// Adresses `+r.` au MAC faux : seulement comptées, jamais journalisées (ni jeton, ni adresse).
     pub invalid_tokens: usize,
+}
+
+impl Processed {
+    /// Emails sortis de la file par ce lot, quelle qu'en soit l'issue (les sondes du canari en font partie).
+    pub fn settled(&self) -> usize {
+        self.ingested + self.duplicates + self.refused + self.failed + self.probes
+    }
+
+    /// Tout le lot a été gêné sans qu'aucun email sorte de la file : ce n'est plus passager, quelqu'un doit regarder.
+    pub fn stuck(&self) -> bool {
+        self.deferred > 0 && self.settled() == 0
+    }
+
+    /// Lot plein : d'autres emails attendent sans doute, le lot suivant part sans pause.
+    pub fn full(&self) -> bool {
+        self.settled() >= usize::from(limits::PROCESS_BATCH_MAX)
+    }
+}
+
+/// Ce qu'est devenu un email traité : une sonde du canari reconnue (P2-T17), ou un email ordinaire avec son issue
+/// (`None` : refusé par l'analyse).
+enum Done {
+    Probe,
+    Email(Option<Ingested>),
 }
 
 /// Ce qui vaut pour tout le lot : nos adresses (boucles), leurs domaines (protégés, P1-T3 D2), le préfixe des numéros.
@@ -133,11 +160,12 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
         if let Ok((_, RecipientToken::Invalid)) = result {
             done.invalid_tokens += 1;
         }
-        match result.map(|(ingested, _)| ingested) {
-            Ok(Some(Ingested::Message { .. })) => done.ingested += 1,
-            Ok(Some(Ingested::Duplicate)) => done.duplicates += 1,
-            Ok(Some(Ingested::AlreadyDone)) => {}
-            Ok(None) => done.refused += 1,
+        match result.map(|(one, _)| one) {
+            Ok(Done::Probe) => done.probes += 1,
+            Ok(Done::Email(Some(Ingested::Message { .. }))) => done.ingested += 1,
+            Ok(Done::Email(Some(Ingested::Duplicate))) => done.duplicates += 1,
+            Ok(Done::Email(Some(Ingested::AlreadyDone))) => {}
+            Ok(Done::Email(None)) => done.refused += 1,
             Err(error) if error.contention() => {
                 tracing::warn!(%error, inbound = email.id(), "email gêné par un verrou ou un délai : retenté au prochain passage");
                 done.deferred += 1;
@@ -164,7 +192,7 @@ async fn returned(pool: &sqlx::PgPool, email: &Pending) {
     }
 }
 
-/// `None` : email refusé par l'analyse, inscrit `refused`. Avec le jeton de réponse lu dans les destinataires.
+/// Avec le jeton de réponse lu dans les destinataires. Un email refusé par l'analyse est inscrit `refused`.
 async fn process_one<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -172,16 +200,23 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     keys: Option<&ReplyKeys>,
     batch: &Batch,
     pending: &Pending,
-) -> Result<(Option<Ingested>, RecipientToken), ProcessError> {
+) -> Result<(Done, RecipientToken), ProcessError> {
     let raw = get(blobs, pending.raw).await?.ok_or(ProcessError::BlobMissing)?;
     let email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
         ParseOutcome::Parsed(email) => email,
         ParseOutcome::Refused(reason) => {
             let sender = mail::parse::sender_hint(&raw);
             ingest::record(pool, pending, NotIngested::Refused(reason), sender.as_deref()).await?;
-            return Ok((None, RecipientToken::Absent));
+            return Ok((Done::Email(None), RecipientToken::Absent));
         }
     };
+    // Sonde du canari (P2-T17) : reconnue à son sujet, et seulement si l'outil a bien envoyé ce jeton depuis cette boîte
+    // et ne l'a pas encore vu revenir. Tout autre cas suit le chemin ordinaire : l'email reste visible des agents.
+    if let Some(probe) = ProbeToken::from_subject(&email.subject)
+        && store::canary::seen(pool, pending, &probe, batch.now).await?
+    {
+        return Ok((Done::Probe, RecipientToken::Absent));
+    }
     let mut conn = pool.acquire().await?;
     let from = email.from.address.as_ref().map(EmailAddress::as_str).or(email.from.raw.as_deref()).unwrap_or_default();
     let aligned = domain::auth::dmarc_aligned(&email.auth, email.from.domain().as_deref());
@@ -236,7 +271,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
             tracing::error!(%error, inbound = pending.id(), "pièces jointes non rangées : brut gardé");
         }
     }
-    Ok((Some(ingested), token))
+    Ok((Done::Email(Some(ingested)), token))
 }
 
 /// Traite les emails stockés jusqu'à l'arrêt : un lot, puis une pause de `PROCESS_POLL_INTERVAL`, sauf après un lot
@@ -257,15 +292,13 @@ pub async fn run<B, C, P>(
         let full = match mailboxes::enabled(pool).await {
             Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
                 Ok(done) => {
-                    // Tout un lot gêné sans rien traiter : ce n'est plus passager, quelqu'un doit regarder.
-                    if done.deferred > 0 && done.ingested + done.duplicates + done.refused + done.failed == 0 {
+                    if done.stuck() {
                         tracing::error!(
                             deferred = done.deferred,
                             "aucun email traité : verrous ou délais répétés en base"
                         );
                     }
-                    done.ingested + done.duplicates + done.refused + done.failed
-                        >= usize::from(limits::PROCESS_BATCH_MAX)
+                    done.full()
                 }
                 Err(error) => {
                     tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai");

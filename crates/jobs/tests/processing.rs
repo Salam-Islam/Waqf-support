@@ -750,3 +750,73 @@ async fn ac_p1_t2_unlinked_raw_keeps_sender_hash(pool: PgPool) -> TestResult {
     assert_eq!(hashes, wanted.map(|(o, h)| (o.to_owned(), h)));
     Ok(())
 }
+
+fn probe_email(token: &domain::canary::ProbeToken, id: &str) -> String {
+    format!(
+        "From: support@example.org\r\nTo: support@example.org\r\nSubject: {}\r\nMessage-ID: <{id}>\r\n\
+         Date: Fri, 04 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nsonde\r\n",
+        token.subject()
+    )
+}
+
+/// P2-T17 : l'email d'une sonde envoyée par l'outil est reconnu à son sujet ; il marque la sonde vue et n'ouvre ni
+/// message ni conversation (rien dans la liste des agents). Il n'est pas retraité ensuite.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t17_probe_email_opens_no_conversation(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "probe").await?;
+    let token = domain::canary::ProbeToken::from_bytes([7; domain::limits::CANARY_TOKEN_BYTES]);
+    store::canary::record_sent(&f.pool, f.id, &token, now()?).await?;
+    let done = f.receive(MailFolder::Inbox, probe_email(&token, "sonde-1@example.org")).await?;
+    assert_eq!(done, Processed { probes: 1, ..Processed::default() });
+    assert!(f.threads().await?.is_empty(), "aucune conversation");
+    let outcome: String = sqlx::query_scalar("SELECT outcome FROM inbound_outcomes").fetch_one(&f.pool).await?;
+    assert_eq!(outcome, "canary");
+    let seen: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM canary_probes WHERE seen_at IS NOT NULL").fetch_one(&f.pool).await?;
+    assert_eq!(seen, 1);
+    assert_eq!(f.process().await?, Processed::default());
+    Ok(())
+}
+
+/// P2-T17 : un sujet de sonde ne cache jamais un email aux agents. Avec un jeton que l'outil n'a pas envoyé (email
+/// forgé), ou déjà vu (email rejoué), l'email devient une demande ordinaire.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t17_forged_or_replayed_probe_becomes_a_request(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "probe-forged").await?;
+    let forged = domain::canary::ProbeToken::from_bytes([8; domain::limits::CANARY_TOKEN_BYTES]);
+    let done = f.receive(MailFolder::Inbox, probe_email(&forged, "faux-1@example.net")).await?;
+    assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    let real = domain::canary::ProbeToken::from_bytes([9; domain::limits::CANARY_TOKEN_BYTES]);
+    store::canary::record_sent(&f.pool, f.id, &real, now()?).await?;
+    let done = f.receive(MailFolder::Inbox, probe_email(&real, "sonde-2@example.org")).await?;
+    assert_eq!(done, Processed { probes: 1, ..Processed::default() });
+    let done = f.receive(MailFolder::Inbox, probe_email(&real, "rejoue-2@example.net")).await?;
+    assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+    assert_eq!(f.threads().await?.len(), 2, "les deux emails qui ne sont pas des sondes sont visibles");
+    Ok(())
+}
+
+/// P2-T17 : une sonde reconnue compte parmi les emails sortis de la file, comme toute autre issue ; ni un email laissé en
+/// attente ni un jeton de réponse faux n'en font partie.
+#[test]
+fn ac_p2_t17_probes_count_as_settled_emails() {
+    let done =
+        Processed { ingested: 1, duplicates: 2, refused: 4, failed: 8, probes: 16, deferred: 32, invalid_tokens: 64 };
+    assert_eq!(done.settled(), 31);
+    assert_eq!(Processed::default().settled(), 0);
+}
+
+/// P2-T17 : un lot est « bloqué » seulement si des emails ont été gênés et qu'aucun n'est sorti de la file ; une sonde
+/// reconnue suffit à dire que le lot a avancé. Il est « plein » à partir de `PROCESS_BATCH_MAX` emails sortis.
+#[test]
+fn ac_p2_t17_stuck_and_full_batches() {
+    let max = usize::from(domain::limits::PROCESS_BATCH_MAX);
+    assert!(Processed { deferred: 1, ..Processed::default() }.stuck());
+    assert!(!Processed::default().stuck(), "rien de gêné");
+    assert!(!Processed { deferred: 1, probes: 1, ..Processed::default() }.stuck(), "une sonde est sortie");
+    assert!(!Processed { probes: 1, ..Processed::default() }.stuck());
+    assert!(!Processed { probes: max - 1, ..Processed::default() }.full());
+    assert!(Processed { probes: max, ..Processed::default() }.full());
+    assert!(Processed { ingested: 1, probes: max, ..Processed::default() }.full());
+    assert!(!Processed { deferred: max, invalid_tokens: max, ..Processed::default() }.full());
+}

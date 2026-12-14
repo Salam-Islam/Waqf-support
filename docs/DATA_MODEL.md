@@ -189,10 +189,10 @@ CREATE TABLE inbound_emails (
 -- sans limite pour l'instant (décision du propriétaire du 8 déc. 2026), réglage à offrir.
 
 -- Issue du traitement d'un email stocké (P1-T5b, 0015) : une seule par email, ajoutée sans modifier le registre.
--- État : Existe (migration 0015, modifiée par 0027).
+-- État : Existe (migration 0015, modifiée par 0027 et 0030).
 CREATE TABLE inbound_outcomes (
   inbound_id     uuid PRIMARY KEY REFERENCES inbound_emails(id),   -- [DB] deux traitements du même email : une seule issue
-  outcome        text NOT NULL CHECK (outcome IN ('ingested','duplicate','refused','failed')),
+  outcome        text NOT NULL CHECK (outcome IN ('ingested','duplicate','refused','failed','canary')),   -- canary : sonde du canari (P2-T17), ni message ni conversation
   refuse_reason  text CHECK (refuse_reason IN ('mime_too_deep','too_many_parts','unparsable')),
   message_id     uuid REFERENCES messages(id),
   decided_at     timestamptz NOT NULL DEFAULT now(),
@@ -213,6 +213,22 @@ CREATE TABLE inbound_starts (
   starts      smallint NOT NULL CHECK (starts BETWEEN 0 AND 100)   -- le code s'arrête à PROCESS_MAX_STARTS + 1
 );
 -- app_rw : SELECT, INSERT, UPDATE (starts) ; pas de DELETE. app_ro : rien. Rejouer un email : `migrator` supprime la ligne.
+
+-- Sondes de l'email canari (P2-T17, 0030) : une ligne par email que l'outil s'envoie par la vraie boîte pour vérifier
+-- qu'il lui revient. Le jeton voyage dans le sujet de l'email ; la base n'en garde que l'empreinte (lire la table ne
+-- permet pas de forger une sonde). Aucune donnée personnelle.
+-- État : Existe (migration 0030) ; l'envoi des sondes et la sonde de santé : Prévu (P2-T17b).
+CREATE TABLE canary_probes (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  mailbox_id  uuid NOT NULL REFERENCES mailboxes(id),
+  token_hash  bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),   -- SHA-256 du jeton
+  sent_at     timestamptz NOT NULL,                                          -- inscrite AVANT l'envoi
+  seen_at     timestamptz,                                                   -- posés ensemble quand l'email est relevé
+  inbound_id  uuid UNIQUE REFERENCES inbound_emails(id),
+  CHECK ((seen_at IS NULL) = (inbound_id IS NULL))
+);
+-- [DB] déclencheur : une sonde vue ne se modifie plus.
+-- app_rw : SELECT, INSERT, DELETE, UPDATE (seen_at, inbound_id). app_ro : id, mailbox_id, sent_at, seen_at (pas l'empreinte).
 
 -- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
 -- État : Existe (migration 0027).

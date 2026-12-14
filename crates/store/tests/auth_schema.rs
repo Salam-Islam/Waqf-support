@@ -89,7 +89,12 @@ async fn ac_p0_t5a_roles_least_privilege(pool: PgPool) -> sqlx::Result<()> {
 #[sqlx::test]
 async fn ac_p0_t5a_tokens_stored_hashed(pool: PgPool) -> sqlx::Result<()> {
     // INV-9 : les colonnes qui identifient un secret sont des empreintes SHA-256 (bytea de 32 octets).
-    let hashed = [("sessions", "id_hash"), ("agent_invitations", "token_hash"), ("agent_recovery_codes", "code_hash")];
+    let hashed = [
+        ("sessions", "id_hash"),
+        ("agent_invitations", "token_hash"),
+        ("agent_recovery_codes", "code_hash"),
+        ("canary_probes", "token_hash"),
+    ];
     for (table, column) in hashed {
         let data_type: String = sqlx::query_scalar(
             "SELECT data_type::text FROM information_schema.columns
