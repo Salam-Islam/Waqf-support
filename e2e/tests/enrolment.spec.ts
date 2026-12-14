@@ -273,10 +273,15 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      // Avec un filtre posé, le panneau « Filtres » est déplié (P1-T14) : ses champs sont analysés aussi.
+      // Avec un filtre posé (P1-T14) : la pastille, et les champs du panneau « Filtres » une fois déplié, sont analysés aussi.
       for (const path of ["/inbox?view=open", "/inbox?view=open&priority=normal", `/c/WS-${number}`]) {
         const response = await tab.goto(path);
         expect(response?.status(), path).toBe(200);
+        if (path.includes("priority=")) {
+          await expect(tab.locator(".chip")).toHaveCount(1);
+          await tab.locator(".list-filter-panel summary").click();
+          await expect(tab.locator("#priority-filter")).toBeVisible();
+        }
         const results = await new AxeBuilder({ page: tab })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();

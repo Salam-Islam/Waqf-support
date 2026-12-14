@@ -207,7 +207,7 @@ async fn ac_p1_t11_filter_survives_pagination(pool: PgPool) -> R<()> {
     let next =
         page1.split(r#"<a class="button" href=""#).nth(1).and_then(|s| s.split('"').next()).ok_or("pas de suite")?;
     assert!(next.contains("tag=billing") && next.contains("view=open"), "{next}");
-    let (_, page2) = get(&app, &next.replace("&amp;", "&"), &agent, "fr").await?;
+    let (_, page2) = get(&app, &next.replace("&amp;", "&").replace("&#38;", "&"), &agent, "fr").await?;
     assert_eq!(listed(&page2).len(), 1, "51 demandes étiquetées : 50 puis 1");
     Ok(())
 }
