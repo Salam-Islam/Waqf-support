@@ -6,6 +6,7 @@ Règles :
 - **Une tâche = une session Claude Code = une PR** d'au plus 400 lignes de code de production hors `Cargo.lock` (règle du propriétaire, 2 déc. 2026 ; le plafond de 900 lignes au total est retiré le 7 déc. 2026 ; voir CLAUDE.md). Si c'est plus gros, découper en `a`, `b`…
 - **Ordre révisé le 7 déc. 2026** (revue des décisions) : P1-T8d (socle ergonomique), T11b, T10 (notes), T12 (macros), T7 (pièces jointes), puis P2-T5 (recherche) et P2-T10 (marche parallèle) **avant** P2-T1 à P2-T4. Le reste de P2, P4 (centre d'aide, bulletins) et P6/P7 (IA) viennent après la bascule, sauf décision contraire.
 - **Ordre révisé le 9 déc. 2026** (accord du conseil d'experts, validé par le propriétaire ; pas de date butoir, la qualité d'abord). Avant la marche parallèle : réveil des demandes reportées (P2-T4a, fait), surveillance des tâches de fond (P1-T18), notes internes (P1-T10), sauvegarde chiffrée hors serveur (propriétaire). Avant la bascule : bibliothèque de réponses puis macros (P1-T12), recherche avec l'arabe (P2-T5), mode ombre avec envoi coupé (P2-T10). La bascule (P8) vient juste après P2-T10 ; P3 à P7 et le reste de P2 viennent après elle. Cet ordre l'emporte sur celui du 7 déc. là où ils diffèrent.
+- **Ordre complété le 14 déc. 2026** (propositions tirées des meilleures pratiques d'architecture, validées par le propriétaire le même jour). Avant la marche parallèle : email canari (P2-T17), empreinte de l'audit hors serveur (P2-T18), ligne de journal unique (P2-T19). Avec la marche parallèle : rapprochement permanent (P2-T10) et budget de vitesse (P2-T20). Le reste est noté sur sa tâche (P2-T1, P2-T8b, P6) ou sous « Après la bascule ». Jusqu'à la bascule, aucune technologie nouvelle (`docs/DECISIONS.md`).
 - Ordre : on ne commence une phase que si la précédente est **verte** (CI) et validée par le propriétaire.
 - Pour chaque tâche : écrire d'abord les tests listés (« Tests d'abord »), montrer qu'ils échouent, puis implémenter.
 - Statut à tenir à jour dans ce fichier : `[ ]` à faire · `[~]` en cours · `[x]` fait (avec lien de PR).
@@ -467,6 +468,7 @@ Non fait : la date du message cité (le fuseau du contact est inconnu) ; l'essai
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
 
 **[ ] P2-T1 — Simulation déterministe** : crate `sim` (VERIFICATION §4), `MemoryRepo` passant la batterie de contrat de `PgRepo` (+ sous-ensemble nocturne sur PostgreSQL), invariants déjà implémentés à cette date (INV-1 à INV-6, INV-8, INV-9, INV-11 ; INV-7 ajouté en P2-T8b, INV-10 en P5-T1), `regressions.txt`, 200 graines en CI, 1 000 la nuit tant que le dépôt est privé (10 000 ensuite).
+Ajout du 14 déc. 2026 à P2-T1 : version légère d'abord, sans bibliothèque de simulation (l'horloge et l'aléa sont déjà injectés) ; ajouter la panne brutale (arrêt à un instant quelconque, puis reprise : aucune demande perdue, aucun envoi en double). D'ici là, ne plus ajouter de logique métier dans `store`.
 **[x] P2-T2a — Mutation sur chaque PR et TESTING honnête** (demande du propriétaire, 9 déc. 2026) : job CI `mutants` et recette `just mutants-diff` (`cargo-mutants --in-diff`, sur le seul code Rust modifié par la PR ; un mutant manqué fait échouer) ; TESTING.md dit pour chaque couche si elle est en place, prévue (avec sa tâche) ou non planifiée. Tests : `ac_p2_t2a_mutants_on_pr_diff`, `ac_p2_t2a_testing_doc_matches_reality`.
 **[ ] P2-T2b — Preuves et mutation complète** : preuves K8, K9 (le job Kani existe depuis P0-T1), `cargo-mutants` sur tout `domain`, `mail::thread`, `ai::verify` avec seuils (TESTING §2), chaque semaine.
 **[ ] P2-T3 — Fuzzing** : cibles (parseur email, nettoyeur, normalisation arabe, jeton de réponse), corpus versionné, workflow de nuit.
@@ -480,11 +482,12 @@ Non fait : la date du message cité (le fuseau du contact est inconnu) ; l'essai
 borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello).
 
 **[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
+Ajout du 14 déc. 2026 à P2-T8b : la liste des identifiants effacés (sans donnée personnelle) est gardée et rejouée après toute restauration de sauvegarde, pour qu'une personne effacée ne revienne pas. Test : `ac_p2_t8b_erasure_replayed_after_restore`.
 **P2-T9 — Demandes sensibles : retirée le 9 déc. 2026** (décision du propriétaire) : ces demandes sont traitées par toute
 l'équipe comme les autres, une étiquette ordinaire suffit (SPEC §9). Le dispositif déjà codé (visibilité réservée, audit des
 lectures, refus de résolution, `CanResolveSensitive`) est retiré (PR #106) ; la colonne `sensitive` est supprimée ensuite par
 la migration 0028 (OPERATIONS §2) ; seul l'interdit pour le bot et l'IA reste.
-**[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts.
+**[ ] P2-T10 — Mode marche parallèle** : envoi désactivé par boîte, rapport quotidien de comparaison (Message-ID reçus vs attendus), tableau d'écarts. Ajout du 14 déc. 2026 : cette comparaison de la boîte et du registre des emails reçus reste en service après la bascule (rapprochement permanent), elle ne sert pas qu'à l'essai.
 **[retirée] P2-T11 — Spécification Quint** (décision de Bello du 7 déc. 2026 : la valeur ne justifie pas le coût ; le protocole reste couvert par les preuves K4, les tests sur modèle et la simulation ciblée).
 **[ ] P2-T12 — Notifications aux agents** (F-NOTIF-1) : mention, assignation, SLA proche ; résumé par email via l'outbox ; Web Push facultatif. Tests : `ac_p2_t12_sla_warning_notified_once`.
 **[ ] P2-T13 — Export complet de portabilité** (F-GDPR-3) : base + fichiers, format documenté, réservé à l'admin avec ré-authentification. Tests : `ac_p2_t13_export_roundtrip` (export puis import sur une base vide : mêmes comptes).
@@ -506,6 +509,10 @@ un dossier d'archive ou les supprimer de la boîte IMAP, pour tenir la rétentio
 90 jours (P2-T8b) supprime le blob et garde la ligne du registre avec un statut `purged`. Tests : `ac_p2_t16_old_emails_leave_mailbox`,
 `ac_p2_t8b_purged_email_never_resurrected` (une relecture complète de la boîte ne recrée pas un email effacé).
 **[ ] P2-T15 — (facultatif) CSAT** (F-REPORT-1) : enquête de satisfaction 1 à 5 après résolution, sans pixel de suivi.
+**[ ] P2-T17 — Email canari** (ajoutée le 14 déc. 2026, avant la marche parallèle) : à rythme fixe, l'outil s'envoie un email par la vraie boîte du support et vérifie qu'il est devenu un email reçu et traité dans le délai fixé ; sinon la sonde interne le dit et une alerte part. Le canari ne crée pas de demande visible des agents. But : prouver de bout en bout, comme le vit une mosquée, que rien ne se perd (DNS, boîte, relève, traitement, base). Limites et délais dans `domain::limits`. Tests : `ac_p2_t17_*`.
+**[ ] P2-T18 — Empreinte de l'audit hors serveur** (ajoutée le 14 déc. 2026, avant la marche parallèle) : chaque jour, la dernière empreinte de la chaîne d'audit (numéro de ligne et empreinte, aucune donnée personnelle) part vers un endroit que le serveur ne peut pas réécrire ; la vérification compare la chaîne en service aux empreintes déjà parties. Complète P2-T14 sans la remplacer : l'export complet en stockage verrouillé reste prévu. Tests : `ac_p2_t18_*`.
+**[ ] P2-T19 — Ligne de journal unique** (ajoutée le 14 déc. 2026, avant la marche parallèle) : une ligne par requête web et par passage de tâche de fond (route ou tâche, issue, durée, temps passé en base, nombre de requêtes SQL, rôle), sans aucun champ de texte libre. Elle donne latence, trafic, erreurs et saturation sans outil en plus. Tests : `ac_p2_t19_*`, dont un test qui refuse tout champ libre.
+**[ ] P2-T20 — Budget de vitesse des écrans** (ajoutée le 14 déc. 2026, avec la marche parallèle) : un test échoue si la liste des demandes ou une demande dépasse le temps de réponse fixé sur le jeu de démonstration ; le seuil est mesuré avant d'être fixé. Tests : `ac_p2_t20_*`.
 
 > **Point de décision (fin de P2)** : marche parallèle de 2 semaines sans perte ? Sinon, réévaluer l'option Chatwoot (ADR 0011).
 > **Critère d'arrêt (ADR 0011)** : si P1 n'est pas vert après 30 sessions consacrées à P1, on réévalue Chatwoot avant de continuer.
@@ -538,6 +545,8 @@ un dossier d'archive ou les supprimer de la boîte IMAP, pour tenir la rétentio
 
 Préalable : **AIPD réalisée** et fournisseur LLM inscrit au registre des traitements (SECURITY §7).
 
+Règle ajoutée le 14 déc. 2026 (à écrire dans `docs/AI.md` au début de P6) : aucune fonction d'IA ne réunit données privées, contenu venu de l'extérieur et moyen de sortie vers l'extérieur ; un test prouve qu'un brouillon produit par l'IA ne fait jamais charger une adresse externe.
+
 **[ ] P6-T1 — Port LLM et adaptateurs** (API Anthropic, Bedrock EU, `ScriptedLlm`), budgets, délais, masquage. Tests : `prop_redact_reversible_and_complete`, `ac_p6_t1_budget_cutoff`.
 **[ ] P6-T2 — Retriever v1 et assemblage du contexte** (AI §3), cache de prompt. Tests : Hit@5 sur un mini jeu doré (30 cas).
 **[ ] P6-T3 — Traduction (A1) et résumé (A2)** dans la page conversation.
@@ -562,6 +571,8 @@ Préalable : **AIPD réalisée** et fournisseur LLM inscrit au registre des trai
 ## Après la bascule (non planifié)
 
 - F-CONV-5 — Fusion de conversations (réversible 24 h).
+- Installation en une commande pour une autre association (ADR 0014) : une question (le nom de domaine), puis certificat, sauvegarde quotidienne et mises à jour automatiques. Règle à tenir d'ici là : tout l'état de l'outil tient dans un seul dossier du serveur.
+- Décodage des emails dans le processus isolé `render` (sans réseau ni secret) : à réexaminer après le test d'intrusion (P8-T1).
 
 ---
 
