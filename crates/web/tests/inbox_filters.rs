@@ -159,8 +159,10 @@ async fn ac_p1_t14_filter_by_priority(pool: PgPool) -> R<()> {
         let uri = format!("/inbox?view=open&priority={priority}");
         assert_eq!(shown(&app, &uri, &agent).await?, (StatusCode::OK, expected), "{uri}");
     }
-    let (status, all) = shown(&app, "/inbox?view=open&priority=", &agent).await?;
-    assert_eq!((status, all.len()), (StatusCode::OK, 5), "vide : pas de filtre");
+    for uri in ["/inbox?view=open&priority=", "/inbox?view=open&priority=high&priority="] {
+        let (status, all) = shown(&app, uri, &agent).await?;
+        assert_eq!((status, all.len()), (StatusCode::OK, 5), "{uri} : vide, pas de filtre (la dernière valeur compte)");
+    }
     Ok(())
 }
 
@@ -256,12 +258,14 @@ async fn ac_p1_t14_filters_survive_pagination(pool: PgPool) -> R<()> {
     for i in 0..52 {
         conv(&pool, &format!("x{i}")).await?;
     }
-    // 51 demandes hautes et non assignées, 1 basse.
+    // 51 demandes hautes et non assignées, 1 basse, puis 1 haute assignée (la plus récente : elle tomberait en page 2).
     sqlx::query(
         "UPDATE conversations SET priority = CASE WHEN subject = 'Sujet x0' THEN 'low' ELSE 'high' END::conv_priority",
     )
     .execute(&pool)
     .await?;
+    let taken = conv(&pool, "prise").await?;
+    set(&pool, taken, "high", Some("a@example.org")).await?;
     let (_, page1) = get(&app, "/inbox?view=open&priority=high&assignee=unassigned", &agent, "fr").await?;
     assert_eq!(listed(&page1).len(), 50);
     let next =
@@ -270,7 +274,8 @@ async fn ac_p1_t14_filters_survive_pagination(pool: PgPool) -> R<()> {
         assert!(next.contains(kept), "{kept} absent de {next}");
     }
     let (_, page2) = get(&app, &next.replace("&amp;", "&"), &agent, "fr").await?;
-    assert_eq!(listed(&page2).len(), 1, "51 demandes hautes : 50 puis 1");
+    assert_eq!(listed(&page2).len(), 1, "51 demandes hautes non assignées : 50 puis 1");
+    assert!(!listed(&page2).contains(&ws(taken)), "la demande assignée reste filtrée en page 2");
     Ok(())
 }
 
@@ -288,7 +293,14 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     assert!(none.contains(r#"<select id="priority-filter" name="priority""#), "{none}");
     assert!(none.contains(r#"<select id="assignee-filter" name="assignee""#), "{none}");
     assert!(none.contains(r#"<option value="urgent">urgente</option>"#), "{none}");
-    assert!(none.contains(r#"<option value="me">Moi</option>"#), "{none}");
+    assert!(none.contains(r#"<label for="assignee-filter">Assignation</label>"#), "{none}");
+    assert!(none.contains(r#"<option value="">Toutes les priorités</option>"#), "{none}");
+    assert!(none.contains(r#"<option value="">Tous les agents</option>"#), "{none}");
+    assert!(none.contains(r#"<option value="me">À moi</option>"#), "{none}");
+    // Du plus pressant au moins pressant, comme le tri de la liste.
+    let order: Vec<Option<usize>> =
+        ["urgent", "high", "normal", "low"].iter().map(|p| none.find(&format!(r#"<option value="{p}">"#))).collect();
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{order:?}");
     assert!(!none.contains(" selected>") && !none.contains("Retirer les filtres"), "{none}");
     // Repliée tant qu'aucun filtre n'est posé (la liste d'abord), dépliée dès qu'un filtre agit : il reste visible.
     assert!(none.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#), "{none}");
@@ -303,6 +315,8 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     }
     let (_, ar) = get(&app, "/inbox?view=open&priority=urgent", &agent, "ar").await?;
     assert!(ar.contains(r#"<option value="urgent" selected>عاجلة</option>"#), "{ar}");
+    assert!(ar.contains("<summary>التصفية</summary>") && ar.contains(r#"<option value="me">إليّ</option>"#), "{ar}");
+    assert!(ar.contains(">كل الأولويات</option>") && ar.contains(">كل الوكلاء</option>"), "{ar}");
     let (_, en) = get(&app, "/inbox?view=open&assignee=me", &agent, "en").await?;
     assert!(en.contains(r#"<option value="me" selected>Me</option>"#), "{en}");
     Ok(())

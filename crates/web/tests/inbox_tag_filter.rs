@@ -238,7 +238,7 @@ async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Pas d'étiquette au catalogue : pas de barre de filtre.
+/// Pas d'étiquette au catalogue : pas de champ de filtre par étiquette (les autres filtres restent, P1-T14).
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t11_filter_bar_hidden_without_tags(pool: PgPool) -> R<()> {
     let app = app(&pool)?;

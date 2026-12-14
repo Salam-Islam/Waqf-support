@@ -169,7 +169,7 @@ pub(crate) struct Screen {
     pub(crate) tag: Option<String>,
     /// Catalogue lu pour le choix du filtre (la liste de l'inbox seulement) ; les libellés sont choisis à l'affichage.
     pub(crate) tag_catalogue: Option<Vec<CatalogueTag>>,
-    /// Choix du filtre : (slug, libellé, choisi). Vide : pas de barre de filtre.
+    /// Choix du filtre par étiquette : (slug, libellé, choisi). Vide : ce champ n'est pas affiché.
     pub(crate) tag_options: Vec<(String, String, bool)>,
     /// Filtres par priorité et par agent en cours (valeurs canoniques), repris dans l'adresse de la page suivante.
     pub(crate) priority: Option<&'static str>,

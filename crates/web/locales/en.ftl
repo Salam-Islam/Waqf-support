@@ -188,6 +188,7 @@ filter-apply = Filter
 filter-clear = Clear filters
 filter-priority-all = All priorities
 filter-assignee-all = All agents
+filter-assignee = Assignee
 filter-assignee-me = Me
 palette-tag = Tag
 shortcut-tag = Choose the tag
