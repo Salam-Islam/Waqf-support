@@ -41,11 +41,15 @@ pub const CANARY_PERIOD: Duration = Duration::from_hours(1);
 pub const CANARY_MAX_DELAY: Duration = Duration::from_mins(15);
 /// Email canari : pause entre deux passages de la tâche (verdict, envoi s'il est dû, purge).
 pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
-/// Email canari : les sondes plus vieilles sont supprimées (table bornée : une sonde par heure et par boîte).
-/// Le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou un arrêt long,
-/// une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
+/// Email canari : le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou
+/// un arrêt long, une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
 pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
+/// Email canari : les sondes plus vieilles (7 jours) sont supprimées (table bornée : une sonde par heure et par boîte).
 pub const CANARY_KEEP: Duration = Duration::from_hours(168);
+/// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
+pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
+/// Empreinte de l'audit : le contrôle relit les dernières empreintes parties (400 : plus d'un an d'envois quotidiens).
+pub const AUDIT_ANCHORS_CHECKED: u32 = 400;
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);

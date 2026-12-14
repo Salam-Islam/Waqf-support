@@ -1,0 +1,175 @@
+//! P2-T18 : tâche de l'empreinte d'audit (`jobs::audit_anchor`). Faux expéditeur en mémoire, base jetable ; le journal
+//! se lit au rôle `app_ro`, le relevé s'écrit au rôle `app_rw`. Données inventées, domaines `example.*`.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use domain::EmailAddress;
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
+use domain::limits::AUDIT_ANCHOR_PERIOD;
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::timestamp::Timestamp;
+use jobs::audit_anchor::{Pass, due, pass};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use store::send::MailboxSmtp;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+/// Dans le passé : la base refuse une empreinte datée de plus d'un jour après son horloge.
+const T0: i64 = 1_764_583_200_000_000;
+
+fn at(after: Duration) -> Result<Timestamp, Error> {
+    Ok(Timestamp::from_unix_micros(T0)?.checked_add(after)?)
+}
+
+fn fixed(after: Duration) -> Result<testkit::FakeClock, Error> {
+    Ok(testkit::FakeClock::new(at(after)?))
+}
+
+struct Fake {
+    script: Mutex<Vec<Result<(), SendFailure>>>,
+    sent: Mutex<Vec<OutgoingMail>>,
+}
+
+impl Fake {
+    fn new(script: Vec<Result<(), SendFailure>>) -> Self {
+        Self { script: Mutex::new(script), sent: Mutex::new(Vec::new()) }
+    }
+    fn calls(&self) -> Vec<OutgoingMail> {
+        self.sent.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+struct Shared<'a>(&'a Fake);
+
+impl OutboundMail for Shared<'_> {
+    async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
+        if let Ok(mut sent) = self.0.sent.lock() {
+            sent.push(mail.clone());
+        }
+        let mut script = self.0.script.lock().map_err(|_| SendFailure::Network)?;
+        if script.is_empty() { Ok(()) } else { script.remove(0) }
+    }
+}
+
+async fn role(pool: &PgPool, role: &str) -> Result<PgPool, Error> {
+    let options = pool.connect_options().as_ref().clone().options([("role", role)]);
+    Ok(PgPoolOptions::new().max_connections(2).connect_with(options).await?)
+}
+
+async fn mailbox(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn append(rw: &PgPool) -> Result<i64, Error> {
+    let entry = AuditEntry {
+        actor: AuditActor::System,
+        action: AuditCode::from_static("agent.login")?,
+        target: None,
+        ip_hash: None,
+        details: AuditDetails::new(),
+    };
+    let mut tx = rw.begin().await?;
+    let seq = store::audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(seq)
+}
+
+async fn anchors(pool: &PgPool) -> Result<Vec<i64>, Error> {
+    Ok(sqlx::query_scalar("SELECT seq FROM audit_anchors ORDER BY sent_at, id").fetch_all(pool).await?)
+}
+
+/// Un envoi est dû sans envoi précédent, ou une période entière après le dernier ; pas avant, ni si l'horloge a reculé.
+#[test]
+fn ac_p2_t18_anchor_is_due_once_per_period() -> TestResult {
+    let second = Duration::from_secs(1);
+    let last = at(Duration::ZERO)?;
+    assert!(due(None, last));
+    assert!(!due(Some(last), last));
+    assert!(!due(Some(last), at(AUDIT_ANCHOR_PERIOD)?.checked_sub(second)?));
+    assert!(due(Some(last), at(AUDIT_ANCHOR_PERIOD)?));
+    assert!(!due(Some(at(second)?), last), "horloge reculée");
+    Ok(())
+}
+
+/// Une fois par jour, la tête du journal part par la boîte du support vers l'adresse réglée, puis elle est inscrite au
+/// relevé. Le lendemain, la nouvelle tête part. Entre les deux, rien.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t18_head_is_sent_once_a_day_then_recorded(pool: PgPool) -> TestResult {
+    mailbox(&pool).await?;
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    assert_eq!(
+        pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?,
+        Pass::default(),
+        "journal vide : rien à envoyer"
+    );
+    append(&rw).await?;
+    let first = append(&rw).await?;
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?, Pass { sent: true, ..Pass::default() });
+    let [mail] = fake.calls().try_into().map_err(|_| "un email attendu")?;
+    assert_eq!((mail.from.as_str(), mail.to.as_str()), ("support@example.org", "garde@example.net"));
+    let text = String::from_utf8(mail.raw)?;
+    let hash: String = sqlx::query_scalar("SELECT encode(hash, 'hex') FROM audit.audit_log WHERE seq = $1")
+        .bind(first)
+        .fetch_one(&pool)
+        .await?;
+    assert!(text.contains(&format!("Ligne : {first}\r\n")) && text.contains(&hash), "{text}");
+    assert_eq!(anchors(&pool).await?, [first]);
+    let second = append(&rw).await?;
+    let hour = Duration::from_hours(1);
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(hour)?).await?, Pass::default(), "pas avant le lendemain");
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(AUDIT_ANCHOR_PERIOD)?).await?, Pass { sent: true, ..Pass::default() });
+    assert_eq!(anchors(&pool).await?, [first, second]);
+    assert_eq!(fake.calls().len(), 2);
+    Ok(())
+}
+
+/// Un envoi refusé n'inscrit rien : il est signalé et retenté au passage suivant. Sans boîte activée, pareil.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t18_failed_send_is_reported_and_retried(pool: PgPool) -> TestResult {
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    let seq = append(&rw).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Network)]);
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let failed = Pass { send_failed: true, ..Pass::default() };
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?, failed, "aucune boîte activée");
+    assert!(fake.calls().is_empty());
+    mailbox(&pool).await?;
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?, failed, "serveur injoignable");
+    assert!(anchors(&pool).await?.is_empty());
+    let refused = |_: &MailboxSmtp| Err::<Shared, _>(SendFailure::Tls);
+    assert_eq!(pass(&rw, &ro, refused, &to, &fixed(Duration::ZERO)?).await?, failed, "secret refusé");
+    let hour = Duration::from_hours(1);
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(hour)?).await?, Pass { sent: true, ..Pass::default() });
+    assert_eq!(anchors(&pool).await?, [seq]);
+    Ok(())
+}
+
+/// Une ligne du relevé sans ligne de journal identique est comptée à chaque passage, envoi dû ou non.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t18_anchor_without_matching_log_line_is_counted(pool: PgPool) -> TestResult {
+    mailbox(&pool).await?;
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    let seq = append(&rw).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?;
+    let forged = store::audit_anchor::Head { seq, hash: [9; 32] };
+    store::audit_anchor::record(&rw, &forged, at(Duration::from_secs(5))?).await?;
+    let hour = Duration::from_hours(1);
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(hour)?).await?, Pass { missing: 1, ..Pass::default() });
+    Ok(())
+}
