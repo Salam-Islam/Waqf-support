@@ -379,3 +379,25 @@ fn ac_p2_t17_probe_email_carries_the_token_in_its_subject() -> Result<(), Box<dy
     assert_eq!(text.matches(&"5a".repeat(domain::limits::CANARY_TOKEN_BYTES)).count(), 1, "{text}");
     Ok(())
 }
+
+/// P2-T18 : l'email de l'empreinte d'audit va de la boîte à l'adresse réglée ; il porte le numéro de la ligne et son
+/// empreinte en hexadécimal, dans le sujet (numéro) et dans le corps, et rien d'autre du journal.
+#[test]
+fn ac_p2_t18_anchor_email_carries_the_line_number_and_its_hash() -> Result<(), Box<dyn std::error::Error>> {
+    use domain::parsed::ParseOutcome;
+    let mailbox = domain::EmailAddress::parse("support@example.org")?;
+    let to = domain::EmailAddress::parse("garde@example.net")?;
+    let now = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    let raw = mail::compose::audit_anchor(&mailbox, "example.org", &to, 4_217, &[0xab; 32], now)?.raw;
+    let ParseOutcome::Parsed(email) = mail::parse::parse(&raw, None, &[]) else { return Err("email illisible".into()) };
+    assert_eq!(email.subject, "Empreinte d'audit, ligne 4217");
+    assert_eq!(email.from.raw.as_deref(), Some("support@example.org"));
+    assert_eq!(email.recipients, ["garde@example.net"]);
+    assert_eq!(email.date, Some(1_796_205_600));
+    assert_eq!(email.message_id.as_deref(), Some("audit-4217-1796205600@example.org"));
+    let text = String::from_utf8(raw)?;
+    assert_eq!(text.matches(&"ab".repeat(32)).count(), 1, "{text}");
+    assert!(text.contains("Ligne : 4217\r\n"), "{text}");
+    assert!(text.contains("Auto-Submitted: auto-generated\r\n"), "aucun répondeur ne doit y répondre : {text}");
+    Ok(())
+}

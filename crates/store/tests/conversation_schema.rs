@@ -158,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 22] = [
+    let more_objects: [(&str, &str, &str); 24] = [
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -175,6 +175,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "inbound_starts", "INSERT SELECT"),
         // Sondes de l'email canari (P2-T17, 0030) : inscrites, marquées vues, les anciennes supprimées.
         ("app_rw", "canary_probes", "DELETE SELECT"),
+        // Relevé des empreintes d'audit parties (P2-T18, 0031) : ajouté et relu, jamais modifié ni supprimé.
+        ("app_rw", "audit_anchors", "SELECT"),
+        ("app_ro", "audit_anchors", "SELECT"),
         // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
         ("app_rw", "inbound_purges", "SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
@@ -200,7 +203,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 21] = [
+    let columns: [(&str, &str, &str, String); 22] = [
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
@@ -214,6 +217,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "inbound_starts", "UPDATE", "starts".to_string()),
         ("app_rw", "canary_probes", "UPDATE", "seen_at inbound_id".to_string()),
         ("app_rw", "canary_probes", "INSERT", "mailbox_id token_hash sent_at".to_string()),
+        ("app_rw", "audit_anchors", "INSERT", "seq hash sent_at".to_string()),
         // Rapports : les heures des sondes, sans l'empreinte du jeton.
         ("app_ro", "canary_probes", "SELECT", "id mailbox_id sent_at seen_at".to_string()),
         // Rapports (P1-T5b) : issues et catégories, sans adresse, sujet ni Message-ID.

@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod attachments;
 pub mod audit;
+pub mod audit_anchor;
 pub mod blobs;
 pub mod canary;
 pub mod conversation;
