@@ -1,0 +1,37 @@
+// Heures d'une conversation dans le fuseau du navigateur (P1-T19b) : le serveur ne connaît pas ce fuseau et écrit
+// l'heure UTC, qui reste affichée sans script. Ici, chaque heure et chaque séparateur de jour sont recalculés à partir
+// de l'attribut `datetime` des messages.
+"use strict";
+document.addEventListener("DOMContentLoaded", () => {
+  const thread = document.querySelector(".thread");
+  if (!thread) return;
+  const locale = `${document.documentElement.lang || "fr"}-u-nu-latn`;
+  const hour = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short", hourCycle: "h23" });
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "long" });
+  const dayOf = (at) => `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;
+  const today = dayOf(new Date());
+  const separators = Array.from(thread.querySelectorAll(".day"));
+  const model = separators[0];
+  const entries = Array.from(thread.querySelectorAll(".message"), (message) => {
+    const time = message.querySelector(".message-meta time[datetime]");
+    return { message, time, at: new Date(time ? time.dateTime : NaN) };
+  });
+  // Une heure illisible : on garde tout l'affichage du serveur.
+  if (entries.some((entry) => Number.isNaN(entry.at.getTime()))) return;
+  let previous = "";
+  for (const { message, time, at } of entries) {
+    time.textContent = hour.format(at);
+    time.title = full.format(at);
+    const day = dayOf(at);
+    if (day !== previous && model) {
+      const separator = model.cloneNode(true);
+      const label = document.createElement("span");
+      label.textContent = day === today ? thread.dataset.today : date.format(at);
+      separator.replaceChildren(separator.firstElementChild, label, separator.lastElementChild);
+      message.before(separator);
+    }
+    previous = day;
+  }
+  for (const separator of separators) separator.remove();
+});

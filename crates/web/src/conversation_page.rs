@@ -7,9 +7,10 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ConversationNumber;
 use domain::authz::{can_admin, can_assign, can_reply};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
+use domain::richtext::{Block, Inline, blocks};
+use domain::{ConversationNumber, limits};
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
 use store::tags::{CatalogueTag, TagState};
@@ -36,9 +37,21 @@ struct Message {
     datetime: Option<String>,
     inbound: bool,
     author: String,
+    /// Première lettre de l'auteur, pour son carreau.
+    initial: String,
+    /// Suit un message du même auteur, le même jour : ni carreau ni nom, l'heure seule (P1-T19b).
+    grouped: bool,
     from_address: String,
-    body: String,
-    new_text: Option<String>,
+    /// Texte affiché (le texte nouveau, sinon tout le texte), mis en forme par nous : paragraphes, listes, liens.
+    blocks: Vec<Block>,
+    /// Long message : raccourci à l'écran, avec « Afficher la suite ».
+    long: bool,
+    /// Les adresses écrites sont des liens ; jamais dans un message signalé par un avertissement.
+    links: bool,
+    /// Sous le bouton « ••• » : le reste du texte d'origine (signature, message cité), jamais mis en forme.
+    rest: Option<String>,
+    /// Libellé du bouton « ••• », s'il a quelque chose à ouvrir (reste du texte ou version HTML).
+    more: Option<&'static str>,
     has_html: bool,
     /// Clé du libellé d'une réponse de l'agent : en file, envoyée ou en échec.
     delivery: Option<&'static str>,
@@ -58,7 +71,30 @@ impl Message {
             (suspicion("display_name_impersonation"), "warn-impersonation"),
             (row.from_junk, "warn-from-junk"),
         ];
+        let shown = row.new_text.as_deref().unwrap_or(&row.body);
+        let blocks = blocks(shown);
+        let lines: usize =
+            blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
+        // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.
+        let rest = row.new_text.as_deref().map(|new| match row.body.trim().strip_prefix(new.trim()) {
+            Some(after) => (after.trim().to_owned(), "conversation-show-quoted"),
+            None => (row.body.clone(), "conversation-show-all"),
+        });
+        let rest = rest.filter(|(text, _)| !text.is_empty());
+        let author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
+        let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
+            initial: author
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .map(|c| c.to_uppercase().collect())
+                .unwrap_or_default(),
+            grouped: false,
+            long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
+            links: warnings.is_empty(),
+            more: rest.as_ref().map(|(_, key)| *key).or(row.has_html.then_some("conversation-show-html")),
+            rest: rest.map(|(text, _)| text),
+            blocks,
             id: row.id,
             resend: false,
             cancel: None,
@@ -69,10 +105,8 @@ impl Message {
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             inbound: row.kind == "inbound",
-            author: neutralize_bidi(row.author_name.as_deref().unwrap_or_default()),
+            author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
-            body: row.body,
-            new_text: row.new_text,
             has_html: row.has_html,
             delivery: match row.delivery.as_str() {
                 "queued" => Some("reply-queued"),
@@ -82,7 +116,7 @@ impl Message {
                 "cancelled" => Some("reply-cancelled"),
                 _ => None,
             },
-            warnings: warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect(),
+            warnings,
         }
     }
 }
@@ -327,6 +361,7 @@ pub(crate) async fn page(
     let now = state.clock.now();
     let today = utc_day(now.as_unix_micros());
     let mut previous_day = None;
+    let mut previous_author = None;
     let messages = page
         .messages
         .into_iter()
@@ -337,7 +372,9 @@ pub(crate) async fn page(
             let mut message = Message::of(row);
             let date = || message.at.get(..10).unwrap_or_default().to_owned();
             message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
-            previous_day = Some(day);
+            let author = Some((message.inbound, message.author.clone()));
+            message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
+            (previous_day, previous_author) = (Some(day), author);
             message.resend = can && message.delivery == Some("reply-unknown");
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());

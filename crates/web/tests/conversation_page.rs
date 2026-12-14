@@ -107,7 +107,7 @@ async fn ac_p1_t8b_body_is_text_only(pool: PgPool) -> R<()> {
     for active in ["<script>alert", "<b>gras", "<iframe"] {
         assert!(!body.contains(active), "{active} actif");
     }
-    assert!(body.contains("Salam,\n&#60;script&#62;") || body.contains("Salam,\n&lt;script&gt;"), "{body}");
+    assert!(body.contains("Salam,<br>&#60;script&#62;") || body.contains("Salam,<br>&lt;script&gt;"), "{body}");
     Ok(())
 }
 
@@ -119,7 +119,7 @@ async fn ac_p1_t8b_arabic_body_dir_auto(pool: PgPool) -> R<()> {
     inbound(&pool, n, "السلام عليكم", false, &[], false).await?;
     inbound(&pool, n, "", false, &[], false).await?;
     let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
-    assert!(body.contains("<pre dir=\"auto\">السلام عليكم</pre>"), "{body}");
+    assert!(body.contains("<p dir=\"auto\">السلام عليكم</p>"), "{body}");
     assert!(body.contains("<bdi>مواقيت الصلاة</bdi>"));
     assert!(body.contains("pas de texte brut"), "un email en HTML seul le dit");
     Ok(())

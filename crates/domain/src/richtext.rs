@@ -101,7 +101,12 @@ fn without_trailing(token: &str) -> &str {
 /// Longueur, en octets, de l'adresse web qui commence `rest`, ou rien.
 fn link_len(rest: &str) -> Option<usize> {
     let scheme = ["https://", "http://"].iter().find(|s| rest.starts_with(**s))?;
-    let token = without_trailing(rest.split(char::is_whitespace).next()?);
+    // Seul le début est lu : au-delà de la borne, ce n'est plus un lien, et une longue ligne sans espace ne coûte
+    // pas un parcours entier à chaque essai.
+    let end = rest.char_indices().nth(limits::RICH_LINK_MAX_CHARS + 1).map_or(rest.len(), |(at, _)| at);
+    let head = rest.get(..end)?;
+    let token = head.split(char::is_whitespace).next().filter(|token| end == rest.len() || token.len() < head.len())?;
+    let token = without_trailing(token);
     let host = token.get(scheme.len()..)?.split(['/', '?', '#']).next()?;
     // Un `@` dans l'hôte ferait lire un nom de site avant le vrai (`https://connu@autre`).
     let ok = host.chars().next().is_some_and(char::is_alphanumeric)
@@ -316,6 +321,16 @@ mod tests {
         assert_eq!(blocks(&fits), vec![Block::Paragraph(vec![vec![l(&fits)]])]);
         let long = format!("{fits}a");
         assert_eq!(blocks(&long), vec![Block::Paragraph(vec![vec![t(&long)]])]);
+    }
+
+    /// Un message reçu peut tenir en une seule très longue ligne : chaque essai de lien ne lit qu'un jeton borné,
+    /// le temps reste donc proportionnel à la longueur (il était quadratique).
+    #[test]
+    fn ac_p1_t19_long_unbroken_line_stays_fast() {
+        let line = "https://@".repeat(10_000);
+        let started = std::time::Instant::now();
+        assert_eq!(blocks(&line), vec![Block::Paragraph(vec![vec![t(&line)]])]);
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     fn visible(blocks: &[Block]) -> String {

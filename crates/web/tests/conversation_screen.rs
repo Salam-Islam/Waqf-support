@@ -249,7 +249,7 @@ async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
     assert!(days[1].contains("Aujourd'hui") || days[1].contains("Aujourd&#39;hui"), "{days:?}");
     let star = r#"<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>"#;
     assert!(days.iter().all(|d| d.matches(star).count() == 2), "{days:?}");
-    let (first, today, second) = (at("premier-message")?, at("Aujourd")?, at("réponse-envoyée")?);
+    let (first, today, second) = (at("premier-message")?, at("</svg>Aujourd")?, at("réponse-envoyée")?);
     assert!(at("<p class=\"day\">")? < first && first < today && today < second && second < at("dernier-message")?);
     Ok(())
 }
@@ -383,5 +383,112 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     assert!(html.contains("<label class=\"visually-hidden\" for=\"reply-body\">"), "{html}");
     assert!(html.contains("placeholder=\"Répondre à nadia@example.net…\""), "{html}");
     assert!(html.contains(">Envoyer</button>"), "{html}");
+    Ok(())
+}
+
+/// Les `<article …>` de la zone principale, dans l'ordre.
+fn articles(page: &str) -> Vec<&str> {
+    let main = page.split_once("<main id=\"main\">").map_or(page, |(_, main)| main);
+    main.split("<article ").skip(1).filter_map(|a| a.split("</article>").next()).collect()
+}
+
+/// P1-T19b : le texte d'un message devient paragraphes, listes et liens fabriqués par nous ; rien de ce qui est reçu
+/// n'est interprété. Un lien s'ouvre dans un autre onglet, sans référent, et son texte est son adresse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19_message_text_is_formatted(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    let body = "Salam,\nvoici <b>deux</b> points :\n\n- un\n- deux\n\n1. ouvrir\n2. régler\n\nVoir https://example.org/aide?page=2.";
+    msg(&pool, n, "inbound", body, 120, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let all = articles(&page);
+    let a = all.first().ok_or("message")?;
+    assert!(a.contains("<p dir=\"auto\">Salam,<br>voici "), "{a}");
+    assert!(!a.contains("<b>") && a.contains("deux"), "balise reçue échappée : {a}");
+    assert!(a.contains("<ul dir=\"auto\"><li>un</li><li>deux</li></ul>"), "{a}");
+    assert!(a.contains("<ol dir=\"auto\"><li>ouvrir</li><li>régler</li></ol>"), "{a}");
+    let link = "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\"><bdi dir=\"ltr\">https://example.org/aide?page=2</bdi></a>.";
+    assert!(a.contains(link), "{a}");
+    assert!(!a.contains("<pre"), "plus de bloc de texte brut pour le message affiché : {a}");
+    Ok(())
+}
+
+/// P1-T19b : dans un message signalé (expéditeur douteux), une adresse reste du texte : aucun lien à cliquer.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19_flagged_message_has_no_clickable_link(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    msg(&pool, n, "inbound", "Cliquez sur https://example.org/piege vite", 120, "none", true).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let all = articles(&page);
+    let a = all.first().ok_or("message")?;
+    assert!(a.contains("role=\"note\""), "le message est bien signalé : {a}");
+    assert!(!a.contains("<a "), "{a}");
+    assert!(a.contains("Cliquez sur <bdi dir=\"ltr\">https://example.org/piege</bdi> vite"), "{a}");
+    Ok(())
+}
+
+/// P1-T19b : au-dessus du message, l'initiale, le nom, l'heure et le canal ; deux messages qui se suivent du même
+/// auteur, le même jour, sont groupés (le second ne répète ni l'initiale ni le nom, il garde son heure).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    msg(&pool, n, "inbound", "veille", 86_400 + 400, "none", false).await?;
+    msg(&pool, n, "inbound", "premier", 400, "none", false).await?;
+    msg(&pool, n, "inbound", "second", 300, "none", false).await?;
+    msg(&pool, n, "public_reply", "réponse", 200, "sent", false).await?;
+    msg(&pool, n, "inbound", "signalé", 100, "none", true).await?;
+    msg(&pool, n, "inbound", "après", 50, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let all = articles(&page);
+    let [day_before, first, second, reply, flagged, after] = all.as_slice() else {
+        return Err(format!("six messages attendus : {}", all.len()).into());
+    };
+    let avatar = "<span class=\"avatar\" aria-hidden=\"true\">I</span>";
+    for a in [day_before, first, flagged] {
+        assert!(a.starts_with("class=\"message message-inbound\">"), "{a}");
+        assert!(a.contains(avatar) && a.contains("<bdi>imam Youssef</bdi>"), "{a}");
+    }
+    // L'en-tête précède la bulle ; un message reçu dit son canal.
+    let (head, _) = first.split_once("<div class=\"bubble\">").ok_or("bulle")?;
+    assert!(head.contains("<p class=\"message-meta\">") && head.contains("#mail\"/></svg>email</span>"), "{head}");
+    for a in [second, after] {
+        assert!(a.starts_with("class=\"message message-inbound message-grouped\">"), "{a}");
+        assert!(!a.contains("class=\"avatar") && !a.contains("<bdi>imam Youssef</bdi>"), "{a}");
+        assert!(a.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {a}");
+    }
+    assert!(reply.starts_with("class=\"message message-outbound\">"), "{reply}");
+    assert!(reply.contains("<span class=\"avatar avatar-agent\" aria-hidden=\"true\">A</span>"), "{reply}");
+    assert!(!reply.contains("#mail"), "{reply}");
+    Ok(())
+}
+
+/// P1-T19b : un long message est raccourci, avec une commande « Afficher la suite » ; un message court ne l'a pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19_long_message_is_folded(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    let lines = |count: usize| (0..count).map(|i| format!("ligne {i}")).collect::<Vec<_>>().join("\n");
+    msg(&pool, n, "inbound", &lines(domain::limits::MESSAGE_FOLD_LINES), 300, "none", false).await?;
+    msg(&pool, n, "inbound", &lines(domain::limits::MESSAGE_FOLD_LINES + 1), 200, "none", false).await?;
+    msg(&pool, n, "inbound", &"mot ".repeat(domain::limits::MESSAGE_FOLD_CHARS / 4 + 1), 100, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let all = articles(&page);
+    let [short, many_lines, many_chars] = all.as_slice() else { return Err("trois messages attendus".into()) };
+    assert!(short.contains("<div class=\"rich\">") && !short.contains("Afficher la suite"), "{short}");
+    for a in [many_lines, many_chars] {
+        assert!(a.contains("<div class=\"rich rich-long\">"), "{a}");
+        assert!(a.contains("<input type=\"checkbox\"") && a.contains("Afficher la suite"), "{a}");
+        assert!(a.contains("Réduire"), "{a}");
+    }
     Ok(())
 }

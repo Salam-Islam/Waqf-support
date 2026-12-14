@@ -143,12 +143,43 @@ async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame(pool: PgPool) -> R<()>
     let (n, id) = with_message(&pool, full, Some("Merci."), "<p>Merci.</p>").await?;
     let (status, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("<pre dir=\"auto\">Merci.</pre>"), "{body}");
-    assert!(body.contains("<summary>Afficher tout</summary>"), "{body}");
+    assert!(body.contains("<p dir=\"auto\">Merci.</p>"), "{body}");
+    assert!(body.contains("Signature et message cité</summary>"), "{body}");
     let frame = format!(
         "<iframe src=\"/c/WS-{n}/m/{id}/html\" sandbox=\"allow-popups allow-popups-to-escape-sandbox\" referrerpolicy=\"no-referrer\""
     );
     assert!(body.contains(&frame), "{body}");
     assert!(!body.contains("allow-scripts") && !body.contains("allow-same-origin"));
+    Ok(())
+}
+
+/// P1-T19b : la signature et le message cité (le texte d'origine moins le texte nouveau) et la version HTML sont
+/// réunis sous un seul bouton ; le texte cité n'est jamais mis en forme.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19_signature_and_quote_under_one_button(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let full = "Merci.\n\nLe 4 déc. 2026, Support a écrit :\n> Voir https://example.org/x";
+    let (n, id) = with_message(&pool, full, Some("Merci."), "<p>Merci.</p>").await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    let (_, article) = body.split_once("<article ").ok_or("message")?;
+    assert!(article.contains("<p dir=\"auto\">Merci.</p>"), "{article}");
+    assert_eq!(article.matches("<details class=\"more\">").count(), 1, "{article}");
+    let (_, more) = article.split_once("<details class=\"more\">").ok_or("bouton")?;
+    assert!(more.contains("#more\"/></svg>Signature et message cité</summary>"), "{more}");
+    assert!(more.contains("<pre dir=\"auto\">Le 4 déc. 2026, Support a écrit :\n&"), "reste du texte, brut : {more}");
+    assert!(!more.contains("<a "), "aucun lien dans le texte cité : {more}");
+    assert!(more.contains(&format!("<iframe src=\"/c/WS-{n}/m/{id}/html\"")), "{more}");
+    // Sans texte cité : le même bouton n'ouvre que la version HTML.
+    let (n, _) = with_message(&pool, "Salam", None, "<p>Salam</p>").await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    let (_, article) = body.split_once("<article ").ok_or("message")?;
+    assert_eq!(article.matches("<details").count(), 1, "{article}");
+    assert!(article.contains("#more\"/></svg>Afficher la mise en forme (HTML)</summary>"), "{article}");
+    // Texte nouveau qui n'ouvre pas le message (réponse intercalée) : tout le texte d'origine, sous « Afficher tout ».
+    let (n, _) = with_message(&pool, "> Question ?\nOui.", Some("Oui."), "").await?;
+    let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert!(body.contains("#more\"/></svg>Afficher tout</summary>"), "{body}");
+    assert!(body.contains("Question ?\nOui.</pre>"), "{body}");
     Ok(())
 }

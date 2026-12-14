@@ -125,8 +125,17 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   sacré. Ils sont décoratifs : `aria-hidden`, sans prise sur la souris, dessinés en SVG dans la page (pas d'image
   externe), discrets en clair comme en sombre. Avatars en carreau à huit côtés ; double filet (trait puis or) sous
   l'en-tête de la conversation et autour du champ de réponse ; une étoile de chaque côté des séparateurs de jour.
-- Conversation : un séparateur par jour (UTC, « Aujourd'hui » pour le jour courant) ; sous chaque message, l'auteur,
-  l'heure seule et l'état d'envoi, sans point médian.
+- Conversation : un séparateur par jour (« Aujourd'hui » pour le jour courant) ; au-dessus de chaque message, le
+  carreau de l'auteur, son nom, l'heure seule, le canal (message reçu) ou l'état d'envoi (réponse), sans point médian.
+  Deux messages qui se suivent du même auteur, le même jour, sont groupés : le second ne garde que son heure.
+- Heures : le serveur écrit l'heure UTC (affichée telle quelle sans script) ; `waqf-time.js` la remplace par l'heure
+  du navigateur, sur 24 heures, et recalcule les séparateurs de jour dans ce fuseau.
+- Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,
+  sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
+  référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de
+  `MESSAGE_FOLD_CHARS` caractères, le message est coupé à 15 rem avec « Afficher la suite » (une case à cocher, sans
+  script). Un seul bouton « ••• » ouvre la signature et le message cité (texte brut, jamais mis en forme) et la
+  version HTML isolée.
 - Icônes : au trait, dans un seul fichier `waqf-icons.svg` servi par l'application et appelé par `<use href>`. Ce
   fichier ne contient ni script, ni style, ni adresse externe. Une icône accompagne un texte ; un bouton réduit à une
   icône (28 px) porte toujours un nom accessible (`aria-label`) et une infobulle. Jamais d'emoji comme repère.

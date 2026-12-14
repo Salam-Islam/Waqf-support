@@ -140,7 +140,7 @@ Heuristiques combinées, testées sur le corpus :
   `-----Original Message-----` ; `De : … Envoyé : …` (Outlook) ; blocs `>` en fin de message ; `<blockquote type="cite">` ; `div.gmail_quote` ; `#divRplyFwdMsg`.
 - Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … ».
 - Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
-- Le corps complet reste toujours accessible (« Afficher tout »).
+- Le corps complet reste toujours accessible : le bouton « ••• » du message montre ce qui suit le texte nouveau (« Signature et message cité ») ou, si le texte nouveau n'ouvre pas le message, tout le texte d'origine (« Afficher tout »). Ce texte n'est jamais mis en forme.
 - Garde-fous (P1-T6a, `domain::quote`) : on ne coupe qu'en début de ligne et on ne retire qu'une fin du corps. Un en-tête « Le … a écrit : »
   doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la première contient l'adresse (coupure de Gmail).
   Les blocs `>` intercalés avec des réponses sont gardés. Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
