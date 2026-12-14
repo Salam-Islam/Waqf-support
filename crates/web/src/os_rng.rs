@@ -1,5 +1,7 @@
 //! Adaptateur de production du port `SecretRng` : l'aléa du système d'exploitation (`getrandom`), jamais une graine.
 
+use domain::canary::ProbeToken;
+use domain::limits::CANARY_TOKEN_BYTES;
 use domain::ports::{SecretRng, SecretRngError};
 
 pub(crate) struct OsSecretRng;
@@ -8,4 +10,12 @@ impl SecretRng for OsSecretRng {
     fn fill_secret(&mut self, buf: &mut [u8]) -> Result<(), SecretRngError> {
         getrandom::fill(buf).map_err(|_| SecretRngError::Unavailable)
     }
+}
+
+/// Jeton neuf d'une sonde du canari (P2-T17), tiré de l'aléa du système : la tâche de fond n'a pas d'autre accès à
+/// `OsSecretRng`, seule source de secrets admise.
+pub fn probe_token() -> Result<ProbeToken, SecretRngError> {
+    let mut bytes = [0; CANARY_TOKEN_BYTES];
+    OsSecretRng.fill_secret(&mut bytes)?;
+    Ok(ProbeToken::from_bytes(bytes))
 }

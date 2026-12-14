@@ -18,6 +18,7 @@ pub mod login;
 mod login_recovery;
 mod message_action;
 mod os_rng;
+pub use os_rng::probe_token;
 mod passkeys;
 pub mod pending;
 pub mod rate_limit;
@@ -229,7 +230,7 @@ async fn tasksz(State(state): State<AppState>) -> Response {
     if stalled.is_empty() {
         return "ok".into_response();
     }
-    tracing::warn!(tasks = ?stalled, "tâches de fond muettes");
+    tracing::warn!(tasks = ?stalled, "sonde des tâches de fond : boucles muettes ou canari à voir");
     (StatusCode::SERVICE_UNAVAILABLE, stalled.join(",")).into_response()
 }
 

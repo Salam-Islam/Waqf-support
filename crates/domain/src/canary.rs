@@ -3,7 +3,8 @@
 //! qu'aucun fournisseur ne réécrit ; la base ne garde que l'empreinte du jeton, donc lire la base ne permet pas de
 //! fabriquer un email qui se ferait passer pour une sonde.
 
-use crate::limits::CANARY_TOKEN_BYTES;
+use crate::limits::{CANARY_PERIOD, CANARY_TOKEN_BYTES};
+use crate::timestamp::Timestamp;
 
 /// Début du sujet d'une sonde, suivi d'une espace et du jeton en hexadécimal minuscule.
 const SUBJECT_PREFIX: &str = "waqf-canari";
@@ -52,6 +53,15 @@ impl ProbeToken {
             *byte = digits.next()?? * 16 + digits.next()??;
         }
         Some(Self(bytes))
+    }
+}
+
+/// Faut-il envoyer une sonde ? Oui s'il n'y en a jamais eu, ou si la dernière a au moins `CANARY_PERIOD`. Une dernière
+/// sonde datée du futur (horloge reculée) n'en déclenche pas d'autre : on attend que l'heure la rattrape.
+pub fn due(last_sent: Option<Timestamp>, now: Timestamp) -> bool {
+    match last_sent {
+        None => true,
+        Some(last) => now.duration_since(last).is_some_and(|since| since >= CANARY_PERIOD),
     }
 }
 
@@ -118,5 +128,20 @@ mod tests {
     fn ac_p2_t17_token_is_hidden_from_debug_output() {
         let shown = format!("{:?}", ProbeToken::from_bytes([0xab; CANARY_TOKEN_BYTES]));
         assert_eq!(shown, "ProbeToken(…)");
+    }
+
+    /// Une sonde est due sans sonde précédente, ou une période entière après la dernière ; pas une seconde avant, ni
+    /// quand la dernière est datée du futur.
+    #[test]
+    fn ac_p2_t17_probe_is_due_once_per_period() -> Result<(), crate::timestamp::TimestampError> {
+        let last = Timestamp::from_unix_micros(1_800_000_000_000_000)?;
+        let second = std::time::Duration::from_secs(1);
+        assert!(due(None, last));
+        assert!(!due(Some(last), last));
+        assert!(!due(Some(last), last.checked_add(CANARY_PERIOD)?.checked_sub(second)?));
+        assert!(due(Some(last), last.checked_add(CANARY_PERIOD)?));
+        assert!(due(Some(last), last.checked_add(CANARY_PERIOD + second)?));
+        assert!(!due(Some(last), last.checked_sub(second)?), "horloge reculée");
+        Ok(())
     }
 }

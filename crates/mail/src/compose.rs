@@ -4,6 +4,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use domain::canary::ProbeToken;
 use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
 use domain::reply_token::{ReplySigner, format_reply_tag};
@@ -324,5 +325,32 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         .singlepart(SinglePart::plain(plain))
         .singlepart(SinglePart::html(html));
     let message = builder.multipart(body).map_err(|_| ComposeError::Build)?;
+    Ok(ComposedEmail { raw: message.formatted() })
+}
+
+/// Corps d'une sonde : pour un humain qui ouvrirait la boîte à la main.
+const PROBE_BODY: &str =
+    "Sonde automatique de l'outil de support : elle vérifie que les emails arrivent. Ne pas répondre.\n";
+
+/// L'email d'une sonde du canari (P2-T17) : la boîte s'écrit à elle-même. Le jeton est dans le sujet, seul en-tête lu
+/// au retour ; `probe_id` (identifiant de la sonde en base, sans secret) fait le `Message-ID`. Aucun texte d'un tiers.
+pub fn probe(
+    mailbox: &EmailAddress,
+    reply_domain: &str,
+    probe_id: &str,
+    token: &ProbeToken,
+    now: Timestamp,
+) -> Result<ComposedEmail, ComposeError> {
+    let address = || mailbox.as_str().parse().map(|a| Mailbox::new(None, a)).map_err(|_| ComposeError::Address);
+    let micros = u64::try_from(now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
+    let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
+    let message = Message::builder()
+        .date(date)
+        .from(address()?)
+        .to(address()?)
+        .subject(token.subject())
+        .message_id(Some(format!("<canari-{}@{reply_domain}>", one_line(probe_id, 36))))
+        .singlepart(SinglePart::plain(PROBE_BODY.to_owned()))
+        .map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
 }

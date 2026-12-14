@@ -320,3 +320,25 @@ fn ac_p1_t9b_loop_header_short_and_per_message() -> R<()> {
     assert_ne!(first, value(&build(&f, |r| r.message_id = &other)?)?);
     Ok(())
 }
+
+/// P2-T17 : l'email d'une sonde va de la boîte à elle-même ; relu par notre analyse, son sujet redonne le jeton et son
+/// `Message-ID` porte l'identifiant de la sonde. Le jeton n'apparaît nulle part ailleurs que dans le sujet.
+#[test]
+fn ac_p2_t17_probe_email_carries_the_token_in_its_subject() -> Result<(), Box<dyn std::error::Error>> {
+    use domain::canary::ProbeToken;
+    use domain::parsed::ParseOutcome;
+    let token = ProbeToken::from_bytes([0x5a; domain::limits::CANARY_TOKEN_BYTES]);
+    let mailbox = domain::EmailAddress::parse("support@example.org")?;
+    let now = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+    let id = "0190a8f0-0000-7000-8000-0000000000aa";
+    let raw = mail::compose::probe(&mailbox, "example.org", id, &token, now)?.raw;
+    let ParseOutcome::Parsed(email) = mail::parse::parse(&raw, None, &[]) else { return Err("sonde illisible".into()) };
+    assert_eq!(ProbeToken::from_subject(&email.subject), Some(token));
+    assert_eq!(email.message_id.as_deref(), Some("canari-0190a8f0-0000-7000-8000-0000000000aa@example.org"));
+    assert_eq!(email.from.raw.as_deref(), Some("support@example.org"));
+    assert_eq!(email.recipients, ["support@example.org"]);
+    assert_eq!(email.date, Some(1_796_205_600));
+    let text = String::from_utf8(raw)?;
+    assert_eq!(text.matches(&"5a".repeat(domain::limits::CANARY_TOKEN_BYTES)).count(), 1, "{text}");
+    Ok(())
+}

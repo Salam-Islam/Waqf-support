@@ -507,3 +507,12 @@ async fn ac_p1_t18_tasks_probe_names_stalled_tasks() -> R<()> {
     assert_eq!(tasksz(with(2_000_000)?).await?, (StatusCode::SERVICE_UNAVAILABLE, b"releve,envoi".to_vec()));
     Ok(())
 }
+
+/// Jeton du canari (P2-T17) : tiré de l'aléa du système, donc jamais nul et jamais deux fois le même.
+#[test]
+fn ac_p2_t17_probe_tokens_come_from_the_system_rng() -> R<()> {
+    let (first, second) = (web::probe_token()?, web::probe_token()?);
+    assert_ne!(first.as_bytes(), second.as_bytes());
+    assert_ne!(first.as_bytes(), &[0; domain::limits::CANARY_TOKEN_BYTES]);
+    Ok(())
+}
