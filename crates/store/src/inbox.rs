@@ -4,7 +4,7 @@
 
 use domain::conversation::Priority;
 use domain::inbox::{AssigneeFilter, InboxView};
-use domain::{AgentId, ConversationNumber, TagId, limits};
+use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::RepoError;
@@ -48,6 +48,8 @@ pub struct ListFilter {
     pub tag: Option<TagId>,
     pub priority: Option<Priority>,
     pub assignee: Option<AssigneeFilter>,
+    /// Seulement les demandes créées avant cet instant (`AgeFilter::cutoff`).
+    pub created_before: Option<Timestamp>,
 }
 
 pub async fn list(
@@ -91,7 +93,9 @@ pub async fn list(
                END
            AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
            AND ($7::text IS NULL OR c.priority = $7::conv_priority)
-           AND ($8::text IS NULL OR ($8 = 'me' AND c.assignee_id = $2::uuid) OR ($8 = 'unassigned' AND c.assignee_id IS NULL))
+           AND (NOT $8 OR c.assignee_id IS NULL)
+           AND ($9::uuid IS NULL OR c.assignee_id = $9::uuid)
+           AND ($10::bigint IS NULL OR c.created_at < 'epoch'::timestamptz + $10::bigint * interval '1 microsecond')
            AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
                 OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))))
          ORDER BY c.priority DESC, c.updated_at, c.id
@@ -104,7 +108,13 @@ pub async fn list(
     .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
     .bind(filter.tag.map(|t| t.as_uuid().to_string()))
     .bind(filter.priority.map(Priority::as_str))
-    .bind(filter.assignee.map(AssigneeFilter::as_str))
+    .bind(filter.assignee == Some(AssigneeFilter::Unassigned))
+    .bind(match filter.assignee {
+        Some(AssigneeFilter::Me) => Some(me.to_string()),
+        Some(AssigneeFilter::Agent(agent)) => Some(agent.to_string()),
+        Some(AssigneeFilter::Unassigned) | None => None,
+    })
+    .bind(filter.created_before.map(|t| t.as_unix_micros()))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

@@ -8,9 +8,10 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, InboxView, RelativeTime, neutralize_bidi, relative_time};
+use domain::inbox::{AgeFilter, AssigneeFilter, InboxView, RelativeTime, neutralize_bidi, relative_time};
 use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
+use store::agents::Assignable;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter};
 use store::tags::{CatalogueTag, TagState};
@@ -140,24 +141,28 @@ pub(crate) struct Filters {
     pub(crate) tag: Option<TagSlug>,
     pub(crate) priority: Option<Priority>,
     pub(crate) assignee: Option<AssigneeFilter>,
+    pub(crate) age: Option<AgeFilter>,
 }
 
-/// Ce que l'adresse dit de chaque filtre : `Some(None)` sans filtre, `None` pour une valeur illisible.
+/// Ce que l'adresse dit de chaque filtre : `Some(None)` sans filtre, `None` pour une valeur illisible. Paramètre
+/// répété : une seule valeur illisible rend le filtre illisible, quelle que soit sa place ; sinon la dernière l'emporte.
 pub(crate) struct FiltersRead {
     tag: Option<Option<TagSlug>>,
     priority: Option<Option<Priority>>,
     assignee: Option<Option<AssigneeFilter>>,
+    age: Option<Option<AgeFilter>>,
 }
 
 impl FiltersRead {
     pub(crate) fn of(query: &str) -> Self {
-        let mut read = Self { tag: Some(None), priority: Some(None), assignee: Some(None) };
+        let mut read = Self { tag: Some(None), priority: Some(None), assignee: Some(None), age: Some(None) };
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
             match key.as_ref() {
                 // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
-                "tag" => read.tag = if value.is_empty() { Some(None) } else { TagSlug::parse(&value).ok().map(Some) },
+                "tag" => read.tag = read.tag.and(filter_value(&value, |slug| TagSlug::parse(slug).ok())),
                 "priority" => read.priority = read.priority.and(filter_value(&value, Priority::parse)),
                 "assignee" => read.assignee = read.assignee.and(filter_value(&value, AssigneeFilter::parse)),
+                "older" => read.age = read.age.and(filter_value(&value, AgeFilter::parse)),
                 _ => {}
             }
         }
@@ -170,18 +175,24 @@ impl Filters {
     /// reste lisible. Aucune pastille ne l'annonce, donc l'agent ne croit pas la liste filtrée.
     pub(crate) fn readable(query: &str) -> Self {
         let read = FiltersRead::of(query);
-        Self { tag: read.tag.flatten(), priority: read.priority.flatten(), assignee: read.assignee.flatten() }
+        Self {
+            tag: read.tag.flatten(),
+            priority: read.priority.flatten(),
+            assignee: read.assignee.flatten(),
+            age: read.age.flatten(),
+        }
     }
 
-    /// Suite d'une adresse, `&priority=…&assignee=…&tag=…` : seules des formes canoniques (énumérations, identifiant
-    /// court d'étiquette déjà validé), jamais la valeur reçue.
+    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&tag=…` : seules des formes canoniques (énumérations,
+    /// identifiant d'agent réécrit, identifiant court d'étiquette déjà validé), jamais la valeur reçue.
     pub(crate) fn query(&self) -> String {
         let pairs = [
-            ("priority", self.priority.map(Priority::as_str)),
-            ("assignee", self.assignee.map(AssigneeFilter::as_str)),
-            ("tag", self.tag.as_ref().map(TagSlug::as_str)),
+            ("priority", self.priority.map(|p| p.as_str().to_owned())),
+            ("assignee", self.assignee.map(AssigneeFilter::param)),
+            ("older", self.age.map(|age| age.as_str().to_owned())),
+            ("tag", self.tag.as_ref().map(|slug| slug.as_str().to_owned())),
         ];
-        pairs.iter().filter_map(|(key, value)| value.map(|v| format!("&{key}={v}"))).collect()
+        pairs.into_iter().filter_map(|(key, value)| value.map(|v| format!("&{key}={v}"))).collect()
     }
 }
 
@@ -194,10 +205,21 @@ fn priority_label(priority: Priority) -> &'static str {
     }
 }
 
-fn assignee_label(assignee: AssigneeFilter) -> &'static str {
+/// Clé de traduction d'un choix à nom fixe ; `None` pour un agent précis, montré par son nom.
+fn assignee_label(assignee: AssigneeFilter) -> Option<&'static str> {
     match assignee {
-        AssigneeFilter::Me => "filter-assignee-me",
-        AssigneeFilter::Unassigned => "details-unassigned",
+        AssigneeFilter::Me => Some("filter-assignee-me"),
+        AssigneeFilter::Unassigned => Some("details-unassigned"),
+        AssigneeFilter::Agent(_) => None,
+    }
+}
+
+fn age_label(age: AgeFilter) -> &'static str {
+    match age {
+        AgeFilter::Day1 => "filter-older-1d",
+        AgeFilter::Days3 => "filter-older-3d",
+        AgeFilter::Days7 => "filter-older-7d",
+        AgeFilter::Days30 => "filter-older-30d",
     }
 }
 
@@ -213,7 +235,7 @@ pub(crate) struct Chip {
 
 /// Valeur d'un filtre de l'adresse : vide, pas de filtre (le formulaire envoie `priority=` pour « Toutes ») ; sinon une
 /// des écritures exactes. `None` : valeur inconnue, à refuser plutôt qu'à ignorer.
-fn filter_value<T>(value: &str, parse: fn(&str) -> Option<T>) -> Option<Option<T>> {
+fn filter_value<T>(value: &str, parse: impl Fn(&str) -> Option<T>) -> Option<Option<T>> {
     if value.is_empty() { Some(None) } else { parse(value).map(Some) }
 }
 
@@ -247,9 +269,14 @@ pub(crate) struct Screen {
     pub(crate) base: String,
     /// Une pastille par filtre posé, remplies par `localise`.
     pub(crate) chips: Vec<Chip>,
-    /// Choix de ces deux filtres. Vides à côté d'une conversation : pas de barre de filtres.
+    /// Choix de ces filtres. Vides à côté d'une conversation : pas de barre de filtres.
     pub(crate) priority_options: Vec<FilterOption>,
-    pub(crate) assignee_options: Vec<FilterOption>,
+    pub(crate) age_options: Vec<FilterOption>,
+    /// Choix du filtre par agent : (valeur, libellé, choisi), remplis par `localise` à partir de `agents`.
+    pub(crate) assignee_options: Vec<(String, String, bool)>,
+    /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
+    pub(crate) agents: Vec<Assignable>,
+    pub(crate) assignee_name: Option<String>,
     /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
     pub(crate) admin_links: Vec<(&'static str, &'static str)>,
 }
@@ -275,6 +302,7 @@ pub(crate) async fn load_screen(
     current: Option<&str>,
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
+    let now = state.clock.now();
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
         let tag_id = match &filters.tag {
@@ -285,7 +313,20 @@ pub(crate) async fn load_screen(
         if filters.tag.is_some() && tag_id.is_none() && current.is_none() {
             return Ok(None);
         }
-        let filter = ListFilter { tag: tag_id, priority: filters.priority, assignee: filters.assignee };
+        // Agent précis inconnu, ou dont le rôle ne traite pas les demandes : même règle que l'étiquette inconnue. Un
+        // compte désactivé garde son nom et ses demandes.
+        let named = match filters.assignee {
+            Some(AssigneeFilter::Agent(id)) => store::agents::assignee_name(&mut conn, id).await?,
+            _ => None,
+        };
+        let assignee = match filters.assignee {
+            Some(AssigneeFilter::Agent(_)) if named.is_none() && current.is_none() => return Ok(None),
+            Some(AssigneeFilter::Agent(_)) if named.is_none() => None,
+            other => other,
+        };
+        let created_before = filters.age.map(|age| age.cutoff(now));
+        let filter = ListFilter { tag: tag_id, priority: filters.priority, assignee, created_before };
+        let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter).await?;
         let counts = inbox::counts(&mut conn, principal.agent()).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
@@ -296,17 +337,18 @@ pub(crate) async fn load_screen(
         } else {
             None
         };
-        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some())))
+        Ok::<_, RepoError>(Some((page, counts, agent, catalogue, tag_id.is_some(), assignee, named, agents)))
     };
-    let Some((page, counts, agent, catalogue, tag_known)) = loaded.await.map_err(|error| {
-        tracing::error!(%error, "inbox illisible");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?
+    let Some((page, counts, agent, catalogue, tag_known, assignee, assignee_name, agents)) =
+        loaded.await.map_err(|error| {
+            tracing::error!(%error, "inbox illisible");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
     else {
         return Err(StatusCode::NOT_FOUND);
     };
     let next = page.next.and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok()).map(|n| n.to_text(prefix));
-    let now = state.clock.now().as_unix_micros();
+    let now = now.as_unix_micros();
     let rows = page.rows.into_iter().map(|row| Row::of(row, prefix, now)).collect::<Option<Vec<_>>>();
     let Some(mut rows) = rows else {
         tracing::error!("inbox : conversation incohérente en base");
@@ -326,20 +368,18 @@ pub(crate) async fn load_screen(
     let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
     let secondary = group(&[InboxView::Pending, InboxView::Resolved, InboxView::Spam]);
     let agent = neutralize_bidi(&agent.unwrap_or_default());
-    let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), ..filters.clone() };
+    let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
     let priorities = [Priority::Urgent, Priority::High, Priority::Normal, Priority::Low];
-    let (priority_options, assignee_options) = if current.is_none() {
+    let (priority_options, age_options) = if current.is_none() {
         (
             priorities.iter().map(|p| (p.as_str(), priority_label(*p), filters.priority == Some(*p))).collect(),
-            AssigneeFilter::ALL
-                .iter()
-                .map(|a| (a.as_str(), assignee_label(*a), filters.assignee == Some(*a)))
-                .collect(),
+            AgeFilter::ALL.iter().map(|a| (a.as_str(), age_label(*a), filters.age == Some(*a))).collect(),
         )
     } else {
         (Vec::new(), Vec::new())
     };
+    let me = principal.agent().to_string();
     let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     Ok(Screen {
         view: view.as_str(),
@@ -357,7 +397,11 @@ pub(crate) async fn load_screen(
         chips: Vec::new(),
         filters,
         priority_options,
-        assignee_options,
+        age_options,
+        assignee_options: Vec::new(),
+        // « À moi » me désigne déjà.
+        agents: agents.into_iter().filter(|a| a.id != me).collect(),
+        assignee_name: assignee_name.map(|name| neutralize_bidi(&name)),
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
         admin_links: match domain::authz::can_admin(principal) {
@@ -368,7 +412,8 @@ pub(crate) async fn load_screen(
 }
 
 impl Screen {
-    /// Ce qui dépend de la langue de l'agent : les choix du filtre par étiquette et les pastilles des filtres posés.
+    /// Ce qui dépend de la langue de l'agent : les choix des filtres par étiquette et par agent, et les pastilles des
+    /// filtres posés.
     pub(crate) fn localise(&mut self, tr: &i18n::Tr<'_>) {
         let catalogue = self.tag_catalogue.take().unwrap_or_default();
         let chosen = self.tag.as_deref();
@@ -381,6 +426,28 @@ impl Screen {
                 .collect();
         }
         let all = &self.filters;
+        // Nom du choix en cours : traduit pour un nom fixe, sinon le nom de l'agent précis.
+        let assignee =
+            all.assignee.and_then(|a| assignee_label(a).map(|key| tr.msg(key)).or(self.assignee_name.clone()));
+        if !self.priority_options.is_empty() {
+            let chosen = all.assignee.map(AssigneeFilter::param);
+            let fixed = AssigneeFilter::FIXED.into_iter().filter_map(|a| Some((a.param(), tr.msg(assignee_label(a)?))));
+            let named = self.agents.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name)));
+            let mut options: Vec<(String, String)> = fixed.chain(named).collect();
+            // Le choix en cours reste offert même s'il n'est plus assignable (compte désactivé) ou si c'est moi.
+            if let (Some(value), Some(name)) = (&chosen, &self.assignee_name)
+                && !options.iter().any(|(v, _)| v == value)
+            {
+                options.push((value.clone(), name.clone()));
+            }
+            self.assignee_options = options
+                .into_iter()
+                .map(|(value, label)| {
+                    let selected = chosen.as_deref() == Some(value.as_str());
+                    (value, label, selected)
+                })
+                .collect();
+        }
         let tag = catalogue.iter().find(|t| chosen == Some(t.slug.as_str())).map(|t| tag_label(t, tr.lang()));
         let chips = [
             (
@@ -388,11 +455,8 @@ impl Screen {
                 all.priority.map(|p| tr.msg(priority_label(p))),
                 Filters { priority: None, ..all.clone() },
             ),
-            (
-                "filter-assignee",
-                all.assignee.map(|a| tr.msg(assignee_label(a))),
-                Filters { assignee: None, ..all.clone() },
-            ),
+            ("filter-assignee", assignee, Filters { assignee: None, ..all.clone() }),
+            ("filter-older", all.age.map(|a| tr.msg(age_label(a))), Filters { age: None, ..all.clone() }),
             ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
         ];
         self.chips = chips
@@ -432,11 +496,12 @@ pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let prefix = &state.settings.conversation_prefix;
-    let (mut view, mut after) = (Some(InboxView::Unassigned), None);
+    let (mut view, mut after) = (Some(InboxView::Unassigned), Some(None));
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         match key.as_ref() {
-            "view" => view = InboxView::parse(&value),
-            "after" => after = Some(ConversationNumber::parse(&value, prefix).ok()),
+            // Paramètre répété : même règle que les filtres (`FiltersRead`), une valeur illisible suffit à refuser.
+            "view" => view = view.and(InboxView::parse(&value)),
+            "after" => after = after.and(ConversationNumber::parse(&value, prefix).ok().map(Some)),
             _ => {}
         }
     }
@@ -449,17 +514,18 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let (Some(view), Some(after), Some(tag)) = (view, after.map_or(Some(None), |a| a.map(Some)), read.tag) else {
+    let (Some(view), Some(after), Some(tag)) = (view, after, read.tag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
-    let (Some(priority), Some(assignee)) = (read.priority, read.assignee) else {
+    let (Some(priority), Some(assignee), Some(age)) = (read.priority, read.assignee, read.age) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let screen = match load_screen(&state, &principal, view, after, &Filters { tag, priority, assignee }, None).await {
-        Ok(screen) => screen,
-        Err(code) => return code.into_response(),
-    };
+    let screen =
+        match load_screen(&state, &principal, view, after, &Filters { tag, priority, assignee, age }, None).await {
+            Ok(screen) => screen,
+            Err(code) => return code.into_response(),
+        };
     let shortcuts = vec![
         ("j", "shortcut-next"),
         ("k", "shortcut-previous"),

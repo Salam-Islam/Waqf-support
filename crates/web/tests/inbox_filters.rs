@@ -236,6 +236,7 @@ async fn ac_p1_t14_invalid_value_is_400_not_ignored(pool: PgPool) -> R<()> {
         "assignee=ME",
         "assignee=nobody",
         "assignee=00000000-0000-0000-0000-000000000000",
+        "assignee=0195B7C27A107C3E8F000123456789AB",
         "assignee=%3Cb%3E",
         // Une seule valeur fausse suffit, même à côté d'une valeur juste.
         "priority=high&priority=bogus",
@@ -296,7 +297,7 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     assert!(none.contains(r#"<label for="assignee-filter">Assignation</label>"#), "{none}");
     assert!(none.contains(r#"<option value="">Toutes les priorités</option>"#), "{none}");
     assert!(none.contains(r#"<option value="">Tous les agents</option>"#), "{none}");
-    assert!(none.contains(r#"<option value="me">À moi</option>"#), "{none}");
+    assert!(none.contains(r#"<option value="me" dir="auto">À moi</option>"#), "{none}");
     // Du plus pressant au moins pressant, comme le tri de la liste.
     let order: Vec<Option<usize>> =
         ["urgent", "high", "normal", "low"].iter().map(|p| none.find(&format!(r#"<option value="{p}">"#))).collect();
@@ -306,7 +307,7 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     assert!(none.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#), "{none}");
     let (_, fr) = get(&app, "/inbox?view=open&priority=urgent&assignee=unassigned", &agent, "fr").await?;
     assert!(fr.contains(r#"<option value="urgent" selected>urgente</option>"#), "{fr}");
-    assert!(fr.contains(r#"<option value="unassigned" selected>Non assignée</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="unassigned" dir="auto" selected>Non assignée</option>"#), "{fr}");
     assert!(fr.contains(r#"<a href="/inbox?view=open">Retirer les filtres</a>"#), "{fr}");
     assert!(
         fr.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#),
@@ -318,10 +319,13 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     }
     let (_, ar) = get(&app, "/inbox?view=open&priority=urgent", &agent, "ar").await?;
     assert!(ar.contains(r#"<option value="urgent" selected>عاجلة</option>"#), "{ar}");
-    assert!(ar.contains("<summary>التصفية</summary>") && ar.contains(r#"<option value="me">إليّ</option>"#), "{ar}");
+    assert!(
+        ar.contains("<summary>التصفية</summary>") && ar.contains(r#"<option value="me" dir="auto">إليّ</option>"#),
+        "{ar}"
+    );
     assert!(ar.contains(">كل الأولويات</option>") && ar.contains(">كل الوكلاء</option>"), "{ar}");
     let (_, en) = get(&app, "/inbox?view=open&assignee=me", &agent, "en").await?;
-    assert!(en.contains(r#"<option value="me" selected>Me</option>"#), "{en}");
+    assert!(en.contains(r#"<option value="me" dir="auto" selected>Me</option>"#), "{en}");
     Ok(())
 }
 
@@ -475,5 +479,200 @@ async fn ac_p1_t14_unreadable_filter_beside_request_is_dropped(pool: PgPool) -> 
     // Le filtre lisible à côté d'un filtre illisible reste appliqué.
     let (_, page) = get(&app, &format!("/c/{one}?view=open&priority=high&assignee=nobody"), &me, "fr").await?;
     assert_eq!((listed(&page), chips(&page).len()), (vec![one.clone()], 1));
+    Ok(())
+}
+
+/// Fixe la date de création d'une demande, en secondes avant l'heure de l'horloge du test.
+async fn aged(pool: &PgPool, n: i64, seconds: i64) -> R<()> {
+    sqlx::query("UPDATE conversations SET created_at = to_timestamp($2::bigint) WHERE number = $1")
+        .bind(n)
+        .bind(NOW / 1_000_000 - seconds)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Un autre agent, sans session ; renvoie son identifiant.
+async fn colleague(pool: &PgPool, email: &str, name: &str, role: &str) -> R<String> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, $2, $3::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(role)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// « Reçue il y a plus de » : la date de création comparée à l'horloge de l'application (durée écoulée, UTC), jamais
+/// à celle de la base. Le seuil exact n'est pas « plus de ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_filter_older_than_threshold(pool: PgPool) -> R<()> {
+    const DAY: i64 = 24 * 3600;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let mut numbers = Vec::new();
+    for (name, age) in [
+        ("h2", 2 * 3600),
+        ("j1", DAY + 1),
+        ("j3pile", 3 * DAY),
+        ("j3", 3 * DAY + 1),
+        ("j8", 8 * DAY),
+        ("j31", 31 * DAY),
+    ] {
+        let n = conv(&pool, name).await?;
+        aged(&pool, n, age).await?;
+        numbers.push(ws(n));
+    }
+    let from = |skip: usize| sorted(numbers.iter().skip(skip).cloned().collect());
+    for (older, skip) in [("", 0), ("1d", 1), ("3d", 3), ("7d", 4), ("30d", 5)] {
+        let (status, got) = shown(&app, &format!("/inbox?view=open&older={older}"), &agent).await?;
+        assert_eq!((status, got), (StatusCode::OK, from(skip)), "older={older}");
+    }
+    // Cumulé avec un autre filtre : une demande doit tout passer.
+    let j8 = numbers.get(4).ok_or("j8")?.clone();
+    set(&pool, j8.trim_start_matches("WS-").parse()?, "high", None).await?;
+    let (_, got) = shown(&app, "/inbox?view=open&older=3d&priority=high", &agent).await?;
+    assert_eq!(got, vec![j8.clone()]);
+    for bad in ["older=2d", "older=3D", "older=3", "older=7d%20", "older=3d&older=x", "older=x&older=3d"] {
+        let (status, html) = get(&app, &format!("/inbox?view=open&{bad}"), &agent, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::BAD_REQUEST, 0), "{bad}");
+    }
+    // Le choix, la pastille et les liens de la liste.
+    let (_, fr) = get(&app, "/inbox?view=open&older=7d&priority=high", &agent, "fr").await?;
+    assert!(fr.contains(r#"<label for="older-filter">Reçue</label>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="">Toutes les dates</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="7d" selected>il y a plus de 7 jours</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="1d">il y a plus d&#39;un jour</option>"#), "{fr}");
+    assert_eq!(
+        chips(&fr),
+        vec![
+            ("Priorité haute".to_owned(), "/inbox?view=open&older=7d".to_owned()),
+            ("Reçue il y a plus de 7 jours".to_owned(), "/inbox?view=open&priority=high".to_owned()),
+        ]
+    );
+    assert!(attr(&fr).contains(&format!(r#"href="/c/{j8}?view=open&priority=high&older=7d""#)), "{fr}");
+    let (_, ar) = get(&app, "/inbox?view=open&older=30d", &agent, "ar").await?;
+    assert_eq!(chips(&ar), vec![("تاريخ الاستلام قبل أكثر من 30 يومًا".to_owned(), "/inbox?view=open".to_owned())]);
+    let (_, en) = get(&app, "/inbox?view=open&older=1d", &agent, "en").await?;
+    assert_eq!(chips(&en), vec![("Received more than 1 day ago".to_owned(), "/inbox?view=open".to_owned())]);
+    // À côté d'une demande : appliqué s'il est lisible, abandonné sinon.
+    let (_, beside) = get(&app, &format!("/c/{j8}?view=open&older=7d"), &agent, "fr").await?;
+    assert_eq!((listed(&beside).len(), chips(&beside).len()), (2, 1));
+    let (status, beside) = get(&app, &format!("/c/{j8}?view=open&older=bogus"), &agent, "fr").await?;
+    assert_eq!((status, listed(&beside).len(), chips(&beside).len()), (StatusCode::OK, 6, 0));
+    Ok(())
+}
+
+/// Choix d'un agent précis dans le filtre ; `dir="auto"` : un nom latin garde sa ponctuation en place dans une page arabe.
+fn agent_option(id: &str, selected: &str, name: &str) -> String {
+    format!("<option value=\"{id}\" dir=\"auto\"{selected}>{name}</option>")
+}
+
+/// Filtre par un agent précis : `?assignee=<identifiant>`, choisi par son nom dans la liste des agents assignables.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_filter_by_named_agent(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let bilal = colleague(&pool, "bilal@example.org", "Bilal <b>", "agent").await?;
+    let viewer = colleague(&pool, "lecteur@example.org", "Lecteur", "viewer").await?;
+    let gone = colleague(&pool, "partie@example.org", "Partie", "agent").await?;
+    let numbers = seeded(
+        &pool,
+        &[
+            ("a-bilal", "high", Some("bilal@example.org"), false),
+            ("a-moi", "normal", Some("moi@example.org"), false),
+            ("a-personne", "normal", None, false),
+            ("a-partie", "low", Some("partie@example.org"), false),
+        ],
+    )
+    .await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'partie@example.org'").execute(&pool).await?;
+    let nth = |i: usize| numbers.get(i).cloned().ok_or("demande");
+    let (status, got) = shown(&app, &format!("/inbox?view=open&assignee={bilal}"), &me).await?;
+    assert_eq!((status, got), (StatusCode::OK, vec![nth(0)?]));
+    let (_, got) = shown(&app, &format!("/inbox?view=open&assignee={bilal}&priority=low"), &me).await?;
+    assert!(got.is_empty(), "cumulé avec la priorité : {got:?}");
+    // Le choix : les agents assignables par leur nom (échappé), sans moi (« À moi » existe), sans lecteur ni compte désactivé.
+    let (_, none) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert!(none.contains(&agent_option(&bilal, "", "Bilal &#60;b&#62;")), "{none}");
+    assert!(!none.contains(&viewer) && !none.contains(&gone) && !none.contains(">Aïcha</option>"), "{none}");
+    let (_, html) = get(&app, &format!("/inbox?view=open&assignee={bilal}"), &me, "fr").await?;
+    assert!(html.contains(&agent_option(&bilal, " selected", "Bilal &#60;b&#62;")), "{html}");
+    assert_eq!(chips(&html), vec![("Assignation Bilal &#60;b&#62;".to_owned(), "/inbox?view=open".to_owned())]);
+    assert_eq!(html.matches(&format!(r#"<option value="{bilal}""#)).count(), 1, "un seul choix par agent");
+    assert!(attr(&html).contains(&format!(r#"href="/c/{}?view=open&assignee={bilal}""#, nth(0)?)), "{html}");
+    // Mon propre identifiant : le même filtre que « À moi », montré par mon nom.
+    let mine: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'moi@example.org'").fetch_one(&pool).await?;
+    let (_, html) = get(&app, &format!("/inbox?view=open&assignee={mine}"), &me, "fr").await?;
+    assert_eq!(listed(&html), vec![nth(1)?]);
+    assert!(html.contains(&agent_option(&mine, " selected", "Aïcha")), "{html}");
+    // Un compte désactivé garde ses demandes : son filtre marche, et le choix en cours reste dans la liste.
+    let (_, html) = get(&app, &format!("/inbox?view=open&assignee={gone}"), &me, "fr").await?;
+    assert_eq!(listed(&html), vec![nth(3)?]);
+    assert!(html.contains(&agent_option(&gone, " selected", "Partie")), "{html}");
+    // Identifiant bien formé mais d'aucun agent, ou d'un lecteur (à qui rien ne s'assigne) : introuvable sur la liste
+    // seule, abandonné à côté d'une demande.
+    for unknown in ["0195b7c2-7a10-7c3e-8f00-0123456789ab", viewer.as_str()] {
+        let (status, html) = get(&app, &format!("/inbox?view=open&assignee={unknown}"), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::NOT_FOUND, 0), "{unknown}");
+        assert!(!html.contains("Lecteur"), "aucun nom rendu pour un identifiant refusé");
+        let (status, page) = get(&app, &format!("/c/{}?view=open&assignee={unknown}", nth(0)?), &me, "fr").await?;
+        assert_eq!((status, listed(&page).len(), chips(&page).len()), (StatusCode::OK, 4, 0), "{unknown}");
+        assert!(!page.contains("assignee="), "le filtre abandonné ne repart pas dans les liens");
+    }
+    // Toute l'équipe filtre de la même façon (SPEC §9) : un lecteur a le même choix d'agents et le même résultat.
+    let reader = signed_in(&app, &pool, "lectrice@example.org", "viewer").await?;
+    let (status, html) = get(&app, &format!("/inbox?view=open&assignee={bilal}"), &reader, "fr").await?;
+    assert_eq!((status, listed(&html)), (StatusCode::OK, vec![nth(0)?]));
+    assert!(html.contains(&agent_option(&bilal, " selected", "Bilal &#60;b&#62;")), "{html}");
+    let (_, page) = get(&app, &format!("/c/{}?view=open&assignee={bilal}", nth(0)?), &me, "fr").await?;
+    assert_eq!((listed(&page), chips(&page).len()), (vec![nth(0)?], 1));
+    Ok(())
+}
+
+/// Un paramètre répété suit une seule règle, pour la vue comme pour chaque filtre : une valeur illisible parmi les
+/// répétitions suffit à tout refuser, quelle que soit sa place ; sinon la dernière valeur l'emporte.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_repeated_parameter_one_rule(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let numbers = seeded(&pool, &[("un", "high", None, true), ("deux", "low", None, false)]).await?;
+    let (one, two) = (numbers.first().ok_or("un")?.clone(), numbers.get(1).ok_or("deux")?.clone());
+    for (bad, code) in [
+        ("tag=A%20B&tag=billing", StatusCode::NOT_FOUND),
+        ("tag=billing&tag=A%20B", StatusCode::NOT_FOUND),
+        ("view=bogus&view=open", StatusCode::NOT_FOUND),
+        ("view=open&view=bogus", StatusCode::NOT_FOUND),
+        ("view=open&after=zz&after=WS-1", StatusCode::NOT_FOUND),
+        ("view=open&after=WS-1&after=zz", StatusCode::NOT_FOUND),
+        ("view=open&priority=bogus&priority=high", StatusCode::BAD_REQUEST),
+        ("view=open&assignee=me&assignee=bogus", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, html) = get(&app, &format!("/inbox?{bad}"), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (code, 0), "{bad}");
+    }
+    let (only_one, only_two, both) = (vec![one.clone()], vec![two.clone()], sorted(numbers.clone()));
+    for (last_wins, want) in [
+        ("view=open&priority=high&priority=low", &only_two),
+        ("view=open&priority=low&priority=high", &only_one),
+        ("view=spam&view=open&tag=billing", &only_one),
+        ("view=open&tag=billing&tag=", &both),
+        ("view=open&tag=&tag=billing", &only_one),
+        ("view=open&older=30d&older=", &both),
+        ("view=open&older=&older=30d", &Vec::new()),
+        ("view=open&assignee=me&assignee=unassigned", &both),
+        ("view=open&assignee=unassigned&assignee=me", &Vec::new()),
+        // Après la première de la liste (la plus prioritaire) : il reste la seconde.
+        (&format!("view=open&after={two}&after={one}"), &only_two),
+        (&format!("view=open&after={one}&after={two}"), &Vec::new()),
+    ] {
+        let (status, got) = shown(&app, &format!("/inbox?{last_wins}"), &me).await?;
+        assert_eq!((status, &got), (StatusCode::OK, want), "{last_wins}");
+    }
+    // À côté d'une demande : la même lecture, mais l'illisible est abandonné au lieu d'être refusé.
+    let (status, page) = get(&app, &format!("/c/{one}?view=open&tag=A%20B&tag=billing"), &me, "fr").await?;
+    assert_eq!((status, listed(&page).len(), chips(&page).len()), (StatusCode::OK, 2, 0));
     Ok(())
 }

@@ -76,6 +76,17 @@ pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx
     .await
 }
 
+/// Nom d'un agent dont le rôle traite les conversations, compte désactivé compris (ses demandes restent à retrouver) :
+/// celui qu'on peut nommer dans le filtre de la liste. `None` pour un `viewer` ou un identifiant d'aucun agent.
+pub async fn assignee_name(conn: &mut PgConnection, agent: AgentId) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT display_name FROM agents WHERE id = $1::uuid AND role IN ('admin', 'agent', 'kb_editor')",
+    )
+    .bind(agent.to_string())
+    .fetch_optional(conn)
+    .await
+}
+
 /// Nom affiché d'un agent (pied de la zone des vues) ; `None` si le compte n'existe plus.
 pub async fn display_name(conn: &mut PgConnection, agent: AgentId) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT display_name FROM agents WHERE id = $1::uuid")
