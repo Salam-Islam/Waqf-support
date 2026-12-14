@@ -218,7 +218,7 @@ fn ac_p1_t19_email_has_paragraphs_lists_and_links() -> R<()> {
     assert_eq!((ol.matches("<li ").count(), ol.contains(">Ouvrir</li>"), ol.contains(">Régler</li>")), (2, true, true));
     let ul = html.split("<ul ").nth(1).and_then(|s| s.split("</ul>").next()).ok_or("pas de liste à puces")?;
     assert_eq!((ul.matches("<li ").count(), ul.contains(">deux</li>")), (2, true));
-    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2a3c9c\">https://example.org/aide?a=1&amp;b=2</a>.";
+    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" dir=\"ltr\" style=\"color:#2a3c9c\">https://example.org/aide?a=1&amp;b=2</a>.";
     assert!(html.contains(link), "{html}");
     assert_eq!(html.matches("<a ").count(), 1);
     Ok(())

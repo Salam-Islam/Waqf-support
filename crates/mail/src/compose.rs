@@ -202,7 +202,8 @@ const FONT: &str = "font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif
 fn line_html(line: &Line) -> String {
     let part = |inline: &Inline| match inline {
         Inline::Text(text) => escape(text),
-        Inline::Link(url) => format!("<a href=\"{0}\" style=\"color:#2a3c9c\">{0}</a>", escape(url)),
+        // `dir="ltr"` : dans un message en arabe, l'adresse se lit dans l'ordre où elle est suivie.
+        Inline::Link(url) => format!("<a href=\"{0}\" dir=\"ltr\" style=\"color:#2a3c9c\">{0}</a>", escape(url)),
     };
     line.iter().map(part).collect::<Vec<_>>().concat()
 }
