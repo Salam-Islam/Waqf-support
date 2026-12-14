@@ -585,14 +585,60 @@ async fn shutdown_signal() {
 }
 
 /// Filtre des journaux : `level` partout, mais au plus `warn` pour webauthn-rs, qui journalise l'état des cérémonies
-/// (défis, identifiants) en `debug`, et pour sqlx (texte des requêtes), quel que soit `log_level` (relecture P0, B2).
+/// (défis, identifiants) en `debug`, et pour sqlx, quel que soit `log_level` (relecture P0, B2). Les lignes de sqlx sur
+/// ses requêtes (`sqlx::query`) ne s'écrivent jamais : même en `warn`, une requête lente y recopie son texte SQL.
 fn log_filter(level: Level) -> Targets {
     let quiet = LevelFilter::from_level(level.min(Level::WARN));
     Targets::new().with_default(level).with_targets([
         ("webauthn_rs_core", quiet),
         ("webauthn_rs", quiet),
         ("sqlx", quiet),
+        (SQL_TARGET, LevelFilter::OFF),
     ])
+}
+
+/// Cible sous laquelle sqlx signale chaque requête SQL finie.
+const SQL_TARGET: &str = "sqlx::query";
+
+/// Porte la durée de chaque requête SQL finie à `note` (le compte de la requête web en cours, P2-T19c). De l'événement
+/// de sqlx, seule la durée est lue : jamais le texte de la requête.
+struct QueryTally(fn(std::time::Duration));
+
+/// Ne garde que le champ `elapsed_secs` d'un événement.
+struct Elapsed(Option<f64>);
+
+impl tracing::field::Visit for Elapsed {
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        if field.name() == "elapsed_secs" {
+            self.0 = Some(value);
+        }
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for QueryTally {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() == SQL_TARGET {
+            let mut elapsed = Elapsed(None);
+            event.record(&mut elapsed);
+            let seconds = elapsed.0.unwrap_or_default();
+            (self.0)(std::time::Duration::try_from_secs_f64(seconds).unwrap_or_default());
+        }
+    }
+}
+
+/// Journal du service : les lignes écrites suivent `log_filter`, au plus bavard en `info` comme pour les autres
+/// commandes (`log_level = "debug"` n'écrit rien de plus) ; à côté, `QueryTally` reçoit les événements de sqlx sur ses
+/// requêtes, lentes ou non, pour les compter sans rien en écrire.
+fn serve_logs<W>(level: Level, writer: W, note: fn(std::time::Duration)) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'writer> tracing_subscriber::fmt::MakeWriter<'writer> + Send + Sync + 'static,
+{
+    use tracing_subscriber::Layer;
+    let lines = tracing_subscriber::fmt::layer().json().with_current_span(true).with_writer(writer);
+    let queries = QueryTally(note).with_filter(Targets::new().with_target(SQL_TARGET, Level::DEBUG));
+    tracing_subscriber::registry().with(lines.with_filter(log_filter(level.min(Level::INFO)))).with(queries)
 }
 
 #[tokio::main]
@@ -625,7 +671,7 @@ async fn main() -> Result<ExitCode> {
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
         }
-        Command::Serve => logs.finish().with(log_filter(level)).init(),
+        Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
     }
 
     let settings = web::Settings {
@@ -724,7 +770,7 @@ async fn main() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, audit_anchor_setup, audit_check_report, check_found,
-        check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from,
+        check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from, serve_logs,
         spawn_supervised,
     };
     use tracing::Level;
@@ -763,6 +809,62 @@ mod tests {
         Ok(())
     }
 
+    thread_local! {
+        static NOTED: std::cell::RefCell<Vec<std::time::Duration>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn note(elapsed: std::time::Duration) {
+        NOTED.with(|noted| noted.borrow_mut().push(elapsed));
+    }
+
+    /// P2-T19 : le journal du service compte chaque requête SQL finie (sa durée seulement) quel que soit `log_level`,
+    /// et n'en écrit jamais la ligne ; les autres lignes ne sont pas comptées et s'écrivent comme avant.
+    #[test]
+    fn ac_p2_t19_query_events_are_counted_and_never_written() -> anyhow::Result<()> {
+        for (level, ordinary_written) in [(Level::DEBUG, true), (Level::ERROR, false)] {
+            let captured = Captured::default();
+            let writer = captured.clone();
+            NOTED.with(|noted| noted.borrow_mut().clear());
+            tracing::subscriber::with_default(serve_logs(level, move || writer.clone(), note), || {
+                tracing::debug!(target: "sqlx::query", summary = "SELECT secret", elapsed_secs = 0.25, other = 9.0);
+                tracing::info!(target: "web::login", elapsed_secs = 3.0, "ligne ordinaire");
+                tracing::debug!(target: "web::login", "ligne bavarde");
+                tracing::debug!(target: "sqlx::query", "sans durée");
+                // Une requête lente : sqlx la signale en `warn`, avec son texte.
+                tracing::warn!(target: "sqlx::query", summary = "SELECT lent", elapsed_secs = 2.0, "slow statement");
+            });
+            let noted = NOTED.with(|noted| noted.borrow().clone());
+            assert_eq!(noted, [Duration::from_millis(250), Duration::ZERO, Duration::from_secs(2)], "{level}");
+            let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
+            assert!(!text.contains("sqlx") && !text.contains("SELECT") && !text.contains("sans durée"), "{text}");
+            assert!(!text.contains("slow statement") && !text.contains("ligne bavarde"), "{text}");
+            assert_eq!(text.contains("ligne ordinaire"), ordinary_written, "{level} : {text}");
+        }
+        Ok(())
+    }
+
+    /// P2-T19 : le vrai sqlx, sous le vrai journal du service. Une requête SQL jouée est comptée, et son texte n'est
+    /// pas écrit (une montée de version de sqlx qui renommerait ses champs ferait tomber ce test).
+    #[tokio::test]
+    async fn ac_p2_t19_real_queries_reach_the_tally_without_their_text() -> anyhow::Result<()> {
+        use sqlx::Connection;
+        let url = std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL exigée pour ce test"))?;
+        let mut connection = sqlx::PgConnection::connect(&url).await?;
+        let captured = Captured::default();
+        let writer = captured.clone();
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        {
+            let _guard = tracing::subscriber::set_default(serve_logs(Level::DEBUG, move || writer.clone(), note));
+            sqlx::query("SELECT pg_sleep(0.02), 'texte-de-la-requete'").execute(&mut connection).await?;
+        }
+        let noted = NOTED.with(|noted| noted.borrow().clone());
+        let [elapsed] = noted.as_slice() else { anyhow::bail!("une requête comptée attendue : {noted:?}") };
+        assert!(*elapsed >= Duration::from_millis(20) && *elapsed < Duration::from_secs(30), "{elapsed:?}");
+        let text = String::from_utf8(captured.0.lock().map_err(|_| anyhow::anyhow!("tampon"))?.clone())?;
+        assert!(!text.contains("texte-de-la-requete") && !text.contains("pg_sleep"), "{text}");
+        Ok(())
+    }
+
     /// P1-T18 : la surveillance rattrape une panique à la frontière de la tâche. Avec `panic = "abort"`, le processus
     /// entier s'arrêterait à la place : ce réglage ne doit pas apparaître dans les profils du workspace.
     #[test]
@@ -780,7 +882,10 @@ mod tests {
     #[test]
     fn ac_p0_t8b_logs_quiet_for_webauthn_and_sqlx() {
         let debug = log_filter(Level::DEBUG);
-        for target in ["webauthn_rs_core::core", "webauthn_rs::interface", "sqlx::query"] {
+        for level in [Level::ERROR, Level::WARN, Level::DEBUG] {
+            assert!(!log_filter(level).would_enable("sqlx::query", &Level::ERROR), "texte SQL jamais écrit ({level})");
+        }
+        for target in ["webauthn_rs_core::core", "webauthn_rs::interface", "sqlx::pool"] {
             assert!(!debug.would_enable(target, &Level::INFO), "{target}");
             assert!(debug.would_enable(target, &Level::WARN), "{target}");
         }

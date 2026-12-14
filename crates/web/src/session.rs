@@ -85,7 +85,11 @@ pub(crate) async fn signed_in(
 ) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
     let Some(hash) = session_hash(headers) else { return Ok(None) };
     let mut conn = state.pool.acquire().await?;
-    Ok(authn::authenticate(&mut conn, &hash, state.clock.now()).await?.map(|principal| (hash, principal)))
+    let principal = authn::authenticate(&mut conn, &hash, state.clock.now()).await?;
+    Ok(principal.map(|principal| {
+        crate::access_log::note_role(principal.role());
+        (hash, principal)
+    }))
 }
 
 /// Révoque toutes les autres sessions de l'agent connecté ; la session courante reste ouverte.
