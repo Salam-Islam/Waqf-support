@@ -7,11 +7,12 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::inbox::{InboxView, RelativeTime, neutralize_bidi, relative_time};
+use domain::conversation::Priority;
+use domain::inbox::{AssigneeFilter, InboxView, RelativeTime, neutralize_bidi, relative_time};
 use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
 use store::conversation::RepoError;
-use store::inbox::{self, InboxRow};
+use store::inbox::{self, InboxRow, ListFilter};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{priority_key, tag_label};
@@ -133,6 +134,23 @@ pub(crate) struct PaletteAction {
     pub(crate) key: Option<&'static str>,
 }
 
+/// Filtres de la liste lus dans l'adresse (F-INBOX-2), déjà convertis en types du domaine.
+#[derive(Default)]
+pub(crate) struct Filters {
+    pub(crate) tag: Option<TagSlug>,
+    pub(crate) priority: Option<Priority>,
+    pub(crate) assignee: Option<AssigneeFilter>,
+}
+
+/// Valeur d'un filtre de l'adresse : vide, pas de filtre (le formulaire envoie `priority=` pour « Toutes ») ; sinon une
+/// des écritures exactes. `None` : valeur inconnue, à refuser plutôt qu'à ignorer.
+fn filter_value<T>(value: &str, parse: fn(&str) -> Option<T>) -> Option<Option<T>> {
+    if value.is_empty() { Some(None) } else { parse(value).map(Some) }
+}
+
+/// Un choix d'un filtre : (valeur dans l'adresse, clé de traduction, choisi).
+type FilterOption = (&'static str, &'static str, bool);
+
 /// Zones communes à l'inbox et à la page d'une conversation : la zone des vues et la liste de la vue.
 pub(crate) struct Screen {
     pub(crate) view: &'static str,
@@ -153,6 +171,14 @@ pub(crate) struct Screen {
     pub(crate) tag_catalogue: Option<Vec<CatalogueTag>>,
     /// Choix du filtre : (slug, libellé, choisi). Vide : pas de barre de filtre.
     pub(crate) tag_options: Vec<(String, String, bool)>,
+    /// Filtres par priorité et par agent en cours (valeurs canoniques), repris dans l'adresse de la page suivante.
+    pub(crate) priority: Option<&'static str>,
+    pub(crate) assignee: Option<&'static str>,
+    /// Un filtre au moins agit sur la liste : le panneau des filtres s'affiche déplié, avec le lien pour tout retirer.
+    pub(crate) filtered: bool,
+    /// Choix de ces deux filtres. Vides à côté d'une conversation : pas de barre de filtres.
+    pub(crate) priority_options: Vec<FilterOption>,
+    pub(crate) assignee_options: Vec<FilterOption>,
     /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
     pub(crate) admin_links: Vec<(&'static str, &'static str)>,
 }
@@ -174,20 +200,21 @@ pub(crate) async fn load_screen(
     principal: &domain::authz::Principal,
     view: InboxView,
     after: Option<ConversationNumber>,
-    tag: Option<&TagSlug>,
+    filters: &Filters,
     current: Option<&str>,
 ) -> Result<Screen, StatusCode> {
     let prefix = &state.settings.conversation_prefix;
     let loaded = async {
         let mut conn = state.pool.acquire().await?;
-        let tag_id = match tag {
+        let tag_id = match &filters.tag {
             Some(slug) => match store::tags::id_of(&mut conn, slug).await.map_err(|_| RepoError::Corrupt)? {
                 Some(id) => Some(id),
                 None => return Ok(None),
             },
             None => None,
         };
-        let page = inbox::list(&mut conn, view, principal.agent(), after, tag_id).await?;
+        let filter = ListFilter { tag: tag_id, priority: filters.priority, assignee: filters.assignee };
+        let page = inbox::list(&mut conn, view, principal.agent(), after, filter).await?;
         let counts = inbox::counts(&mut conn, principal.agent()).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
         // Le choix du filtre n'est offert que sur la liste de l'inbox, pas à côté d'une conversation.
@@ -226,6 +253,26 @@ pub(crate) async fn load_screen(
     let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
     let secondary = group(&[InboxView::Pending, InboxView::Resolved, InboxView::Spam]);
     let agent = neutralize_bidi(&agent.unwrap_or_default());
+    // Du plus pressant au moins pressant, comme le tri de la liste.
+    let priorities = [Priority::Urgent, Priority::High, Priority::Normal, Priority::Low];
+    let priority_keys = ["priority-urgent", "priority-high", "priority-normal", "priority-low"];
+    let assignee_keys = ["filter-assignee-me", "details-unassigned"];
+    let (priority_options, assignee_options) = if current.is_none() {
+        (
+            priorities
+                .iter()
+                .zip(priority_keys)
+                .map(|(p, key)| (p.as_str(), key, filters.priority == Some(*p)))
+                .collect(),
+            AssigneeFilter::ALL
+                .iter()
+                .zip(assignee_keys)
+                .map(|(a, key)| (a.as_str(), key, filters.assignee == Some(*a)))
+                .collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     Ok(Screen {
         view: view.as_str(),
@@ -237,7 +284,12 @@ pub(crate) async fn load_screen(
         rows,
         next,
         actions: Vec::new(),
-        tag: tag.map(|slug| slug.as_str().to_owned()),
+        tag: filters.tag.as_ref().map(|slug| slug.as_str().to_owned()),
+        filtered: filters.tag.is_some() || filters.priority.is_some() || filters.assignee.is_some(),
+        priority: filters.priority.map(Priority::as_str),
+        assignee: filters.assignee.map(AssigneeFilter::as_str),
+        priority_options,
+        assignee_options,
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
         admin_links: match domain::authz::can_admin(principal) {
@@ -271,12 +323,15 @@ pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let (mut view, mut after, mut tag) = (Some(InboxView::Unassigned), None, Some(None));
+    let (mut priority, mut assignee) = (Some(None), Some(None));
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         match key.as_ref() {
             "view" => view = InboxView::parse(&value),
             "after" => after = Some(ConversationNumber::parse(&value, prefix).ok()),
             // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
             "tag" => tag = if value.is_empty() { Some(None) } else { TagSlug::parse(&value).ok().map(Some) },
+            "priority" => priority = priority.and(filter_value(&value, Priority::parse)),
+            "assignee" => assignee = assignee.and(filter_value(&value, AssigneeFilter::parse)),
             _ => {}
         }
     }
@@ -291,7 +346,11 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     let (Some(view), Some(after), Some(tag)) = (view, after.map_or(Some(None), |a| a.map(Some)), tag) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let screen = match load_screen(&state, &principal, view, after, tag.as_ref(), None).await {
+    // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
+    let (Some(priority), Some(assignee)) = (priority, assignee) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let screen = match load_screen(&state, &principal, view, after, &Filters { tag, priority, assignee }, None).await {
         Ok(screen) => screen,
         Err(code) => return code.into_response(),
     };

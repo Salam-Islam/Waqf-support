@@ -14,7 +14,7 @@ use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
 use store::tags::{CatalogueTag, TagState};
 
-use crate::inbox::{PaletteAction, Screen, load_screen};
+use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -344,10 +344,11 @@ pub(crate) async fn page(
             message
         })
         .collect();
-    let mut screen = match load_screen(&state, &principal, list_view(&uri), None, None, Some(&number)).await {
-        Ok(screen) => screen,
-        Err(code) => return code.into_response(),
-    };
+    let mut screen =
+        match load_screen(&state, &principal, list_view(&uri), None, &Filters::default(), Some(&number)).await {
+            Ok(screen) => screen,
+            Err(code) => return code.into_response(),
+        };
     screen.actions = actions;
     let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
