@@ -2,7 +2,8 @@
 //! dernière activité ; pagination par clé `(priorité, updated_at, id)` après une conversation donnée par son numéro.
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
-use domain::inbox::InboxView;
+use domain::conversation::Priority;
+use domain::inbox::{AssigneeFilter, InboxView};
 use domain::{AgentId, ConversationNumber, TagId, limits};
 use sqlx::PgConnection;
 
@@ -41,12 +42,20 @@ pub struct InboxPage {
     pub next: Option<i64>,
 }
 
+/// Filtres de la liste (F-INBOX-2), tous facultatifs et cumulés entre eux et avec la vue : une demande doit les passer tous.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ListFilter {
+    pub tag: Option<TagId>,
+    pub priority: Option<Priority>,
+    pub assignee: Option<AssigneeFilter>,
+}
+
 pub async fn list(
     conn: &mut PgConnection,
     view: InboxView,
     me: AgentId,
     after: Option<ConversationNumber>,
-    tag: Option<TagId>,
+    filter: ListFilter,
 ) -> Result<InboxPage, RepoError> {
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     let mut rows: Vec<InboxRow> = sqlx::query_as(
@@ -81,6 +90,8 @@ pub async fn list(
                  ELSE false
                END
            AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
+           AND ($7::text IS NULL OR c.priority = $7::conv_priority)
+           AND ($8::text IS NULL OR ($8 = 'me' AND c.assignee_id = $2::uuid) OR ($8 = 'unassigned' AND c.assignee_id IS NULL))
            AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
                 OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))))
          ORDER BY c.priority DESC, c.updated_at, c.id
@@ -91,7 +102,9 @@ pub async fn list(
     .bind(after)
     .bind(i64::from(limits::INBOX_PAGE_MAX) + 1)
     .bind(i32::from(limits::INBOX_PREVIEW_CHARS))
-    .bind(tag.map(|t| t.as_uuid().to_string()))
+    .bind(filter.tag.map(|t| t.as_uuid().to_string()))
+    .bind(filter.priority.map(Priority::as_str))
+    .bind(filter.assignee.map(AssigneeFilter::as_str))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

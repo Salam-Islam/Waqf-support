@@ -276,7 +276,8 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send(pool: PgPool) -> Te
     let page = inbox::conversation(&mut conn, number).await?.ok_or("absente")?;
     assert_eq!(page.head.contact_email.as_deref(), Some("b-bonne@example.net"));
     assert!(page.head.contact_email_verified);
-    let list = inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, None).await?;
+    let list =
+        inbox::list(&mut conn, InboxView::Open, AgentId::parse(AGENT)?, None, inbox::ListFilter::default()).await?;
     assert_eq!(list.rows.first().and_then(|r| r.contact_email.as_deref()), Some("b-bonne@example.net"));
     // Si la bonne adresse se met à rebondir, tout suit la suivante.
     sqlx::query("UPDATE contact_emails SET status = 'bouncing' WHERE email = 'b-bonne@example.net'")

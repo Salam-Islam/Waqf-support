@@ -30,21 +30,39 @@
 </div>
 <section class="zone zone-list" aria-labelledby="list-title">
 <h2 id="list-title">{{ tr.msg(screen.title) }}</h2>
-{%- if !screen.tag_options.is_empty() %}
-<form class="tag-filter" method="get" action="/inbox">
+{%- if !screen.priority_options.is_empty() %}
+<details class="list-filter-panel"{% if screen.filtered %} open{% endif %}><summary>{{ tr.msg("filter-title") }}</summary>
+<form class="list-filter" method="get" action="/inbox">
 <input type="hidden" name="view" value="{{ screen.view }}">
-<label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
+<p><label for="priority-filter">{{ tr.msg("triage-priority") }}</label>
+<select id="priority-filter" name="priority" autocomplete="off">
+<option value="">{{ tr.msg("filter-priority-all") }}</option>
+{%- for (value, key, selected) in screen.priority_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></p>
+<p><label for="assignee-filter">{{ tr.msg("filter-assignee") }}</label>
+<select id="assignee-filter" name="assignee" autocomplete="off">
+<option value="">{{ tr.msg("filter-assignee-all") }}</option>
+{%- for (value, key, selected) in screen.assignee_options %}
+<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
+{%- endfor %}
+</select></p>
+{%- if !screen.tag_options.is_empty() %}
+<p><label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
 <select id="tag-filter" name="tag" autocomplete="off">
 <option value="">{{ tr.msg("filter-tag-all") }}</option>
 {%- for (slug, label, selected) in screen.tag_options %}
 <option value="{{ slug }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
-</select>
-<button class="button-neutral">{{ tr.msg("filter-apply") }}</button>
-{%- if screen.tag.is_some() %}
-<a href="/inbox?view={{ screen.view }}">{{ tr.msg("filter-clear") }}</a>
+</select></p>
 {%- endif %}
+<p class="list-filter-actions"><button class="button-neutral">{{ tr.msg("filter-apply") }}</button>
+{%- if screen.filtered %}
+<a href="/inbox?view={{ screen.view }}">{{ tr.msg("filter-clear") }}</a>
+{%- endif %}</p>
 </form>
+</details>
 {%- endif %}
 {%- if screen.rows.is_empty() %}
 <p class="list-empty">{{ tr.msg("inbox-empty") }}</p>
@@ -68,7 +86,7 @@
 </ul>
 {%- endif %}
 {%- if let Some(next) = screen.next %}
-<p class="list-more"><a class="button" href="/inbox?view={{ screen.view }}&amp;after={{ next }}{% if let Some(t) = screen.tag %}&amp;tag={{ t }}{% endif %}">{{ tr.msg("inbox-next") }}</a></p>
+<p class="list-more"><a class="button" href="/inbox?view={{ screen.view }}&amp;after={{ next }}{% if let Some(t) = screen.tag %}&amp;tag={{ t }}{% endif %}{% if let Some(p) = screen.priority %}&amp;priority={{ p }}{% endif %}{% if let Some(a) = screen.assignee %}&amp;assignee={{ a }}{% endif %}">{{ tr.msg("inbox-next") }}</a></p>
 {%- endif %}
 </section>
 <main id="main">

@@ -32,6 +32,32 @@ impl InboxView {
     }
 }
 
+/// Filtre de la liste par agent assigné (F-INBOX-2, P1-T14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssigneeFilter {
+    /// Les demandes assignées à l'agent qui regarde.
+    Me,
+    Unassigned,
+}
+
+impl AssigneeFilter {
+    pub const ALL: [Self; 2] = [Self::Me, Self::Unassigned];
+
+    /// Nom dans l'URL (`?assignee=`) et dans la requête SQL.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Me => "me",
+            Self::Unassigned => "unassigned",
+        }
+    }
+
+    /// Une des écritures exactes, rien d'autre.
+    pub fn parse(input: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|filter| filter.as_str() == input)
+    }
+}
+
 /// Compteur d'une vue tel qu'affiché : le nombre, ou « 999+ » au-delà de `INBOX_COUNT_DISPLAY_MAX` ; un nombre négatif (impossible) donne 0.
 #[must_use]
 pub fn count_label(count: i64) -> String {

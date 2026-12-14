@@ -220,15 +220,15 @@ async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
     conv(&pool, "un").await?;
     tag(&pool, "billing", "Facturation", false).await?;
     let (_, none) = get(&app, "/inbox?view=open", &agent, "fr").await?;
-    assert!(none.contains(r#"<form class="tag-filter" method="get" action="/inbox""#), "{none}");
+    assert!(none.contains(r#"<form class="list-filter" method="get" action="/inbox""#), "{none}");
     assert!(none.contains(r#"<input type="hidden" name="view" value="open">"#), "{none}");
     assert!(
-        none.contains(r#"<option value="billing">Facturation</option>"#) && !none.contains("Retirer le filtre"),
+        none.contains(r#"<option value="billing">Facturation</option>"#) && !none.contains("Retirer les filtres"),
         "{none}"
     );
     let (_, fr) = get(&app, "/inbox?view=open&tag=billing", &agent, "fr").await?;
     assert!(
-        fr.contains(r#"<option value="billing" selected>Facturation</option>"#) && fr.contains("Retirer le filtre"),
+        fr.contains(r#"<option value="billing" selected>Facturation</option>"#) && fr.contains("Retirer les filtres"),
         "{fr}"
     );
     let (_, ar) = get(&app, "/inbox?view=open&tag=billing", &agent, "ar").await?;
@@ -238,7 +238,7 @@ async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// Pas d'étiquette au catalogue : pas de barre de filtre.
+/// Pas d'étiquette au catalogue : pas de champ de filtre par étiquette (les autres filtres restent, P1-T14).
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t11_filter_bar_hidden_without_tags(pool: PgPool) -> R<()> {
     let app = app(&pool)?;

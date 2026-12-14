@@ -273,7 +273,8 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      for (const path of ["/inbox?view=open", `/c/WS-${number}`]) {
+      // Avec un filtre posé, le panneau « Filtres » est déplié (P1-T14) : ses champs sont analysés aussi.
+      for (const path of ["/inbox?view=open", "/inbox?view=open&priority=normal", `/c/WS-${number}`]) {
         const response = await tab.goto(path);
         expect(response?.status(), path).toBe(200);
         const results = await new AxeBuilder({ page: tab })
