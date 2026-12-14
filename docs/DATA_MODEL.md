@@ -204,6 +204,16 @@ CREATE TABLE inbound_outcomes (
 );
 -- app_rw : SELECT, INSERT ; ni UPDATE ni DELETE. app_ro : inbound_id, outcome, refuse_reason, decided_at (pas l'empreinte d'adresse).
 
+-- Débuts de traitement d'un email stocké (P1-T18c, 0029). Inscrit AVANT la lecture du brut, effacé du compte dès que le
+-- traitement revient (issue, verrou, panne) : ce qui reste compte les traitements jamais revenus (processus mort en chemin).
+-- Au-delà de PROCESS_MAX_STARTS, l'email passe en `failed` sans être relu. Aucune donnée personnelle.
+-- État : Existe (migration 0029).
+CREATE TABLE inbound_starts (
+  inbound_id  uuid PRIMARY KEY REFERENCES inbound_emails(id),
+  starts      smallint NOT NULL CHECK (starts BETWEEN 0 AND 100)   -- le code s'arrête à PROCESS_MAX_STARTS + 1
+);
+-- app_rw : SELECT, INSERT, UPDATE (starts) ; pas de DELETE. app_ro : rien. Rejouer un email : `migrator` supprime la ligne.
+
 -- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
 -- État : Existe (migration 0027).
 CREATE TABLE inbound_purges (
@@ -622,7 +632,7 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
-| `inbound_emails` | **Fait (0027, `erase_mail_traces`)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| `inbound_emails` | **Fait (0027, `erase_mail_traces`)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
 | Blobs `.eml` bruts | **Aujourd'hui** : fichiers supprimés à la main, d'après la liste d'empreintes renvoyée par `erase_mail_traces` (OPERATIONS §3) ; job en P2-T8b. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité |
 | `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

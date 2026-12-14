@@ -291,6 +291,164 @@ async fn ac_p1_t18_poison_email_fails_without_blocking_the_next(pool: PgPool) ->
     Ok(())
 }
 
+/// Stockage qui note, à chaque lecture d'un brut, les débuts de traitement déjà inscrits en base, et qui peut être en panne.
+#[derive(Clone)]
+struct WatchedBlobs {
+    inner: FsBlobStore,
+    pool: PgPool,
+    runtime: tokio::runtime::Handle,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<Vec<i16>>>>,
+    down: bool,
+}
+
+impl WatchedBlobs {
+    fn new(f: &Fixture, down: bool) -> Self {
+        let runtime = tokio::runtime::Handle::current();
+        Self { inner: f.blobs.clone(), pool: f.pool.clone(), runtime, seen: Default::default(), down }
+    }
+
+    fn seen(&self) -> Result<Vec<Vec<i16>>, Error> {
+        Ok(self.seen.lock().map_err(|_| "verrou du témoin")?.clone())
+    }
+}
+
+impl domain::ports::BlobStore for WatchedBlobs {
+    fn put(&self, raw: &[u8]) -> Result<domain::ports::RawSha256, domain::ports::BlobError> {
+        self.inner.put(raw)
+    }
+    fn get(&self, key: domain::ports::RawSha256) -> Result<Option<Vec<u8>>, domain::ports::BlobError> {
+        // Lecture bloquante, hors de la boucle asynchrone (`spawn_blocking`) : on peut y attendre une requête.
+        let starts = self.runtime.block_on(starts(&self.pool)).map_err(|_| domain::ports::BlobError::Unavailable)?;
+        self.seen.lock().map_err(|_| domain::ports::BlobError::Unavailable)?.push(starts);
+        if self.down { Err(domain::ports::BlobError::Unavailable) } else { self.inner.get(key) }
+    }
+    fn delete(&self, key: domain::ports::RawSha256) -> Result<(), domain::ports::BlobError> {
+        self.inner.delete(key)
+    }
+}
+
+/// Débuts de traitement inscrits, dans l'ordre d'arrivée des emails.
+async fn starts(pool: &PgPool) -> Result<Vec<i16>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT s.starts FROM inbound_starts s JOIN inbound_emails e ON e.id = s.inbound_id ORDER BY e.uid",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Inscrit `count` débuts sans retour pour l'email d'UID `uid` : ce que laisse un processus tué `count` fois en le traitant.
+async fn killed_while_processing(pool: &PgPool, uid: i64, count: u32) -> TestResult {
+    sqlx::query("INSERT INTO inbound_starts (inbound_id, starts) SELECT id, $2 FROM inbound_emails WHERE uid = $1")
+        .bind(uid)
+        .bind(i16::try_from(count)?)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Deux emails relevés, pas encore traités.
+async fn two_stored(pool: PgPool, test: &str) -> Result<Fixture, Error> {
+    let mut f = Fixture::new(pool, test).await?;
+    f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "premier").into_bytes())?;
+    f.source.deliver(MailFolder::Inbox, email("b@example.net", "2@example.net", "", "second").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    Ok(f)
+}
+
+async fn process_with(f: &Fixture, blobs: &WatchedBlobs) -> Result<Processed, jobs::processing::ProcessError> {
+    let prefix = ConversationPrefix::parse("WS").map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
+    let now = now().map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
+    process_batch(&f.pool, blobs, std::slice::from_ref(&f.config), &prefix, None, now).await
+}
+
+/// P1-T18c : le début du traitement d'un email est inscrit en base AVANT que son brut soit lu. Si le processus est tué
+/// pendant le traitement (mémoire épuisée), la trace reste : `unless_panic` ne voit pas cette mort-là.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_start_is_recorded_before_the_email_is_read(pool: PgPool) -> TestResult {
+    let f = two_stored(pool, "start-first").await?;
+    let blobs = WatchedBlobs::new(&f, false);
+    assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 2, ..Processed::default() });
+    assert_eq!(blobs.seen()?, [vec![1], vec![0, 1]], "début inscrit avant la lecture du brut, effacé au retour");
+    assert_eq!(starts(&f.pool).await?, [0, 0], "tout est revenu : plus aucun début compté");
+    Ok(())
+}
+
+/// P1-T18c : un email dont le traitement a commencé `PROCESS_MAX_STARTS` fois sans jamais revenir finit en `failed`
+/// sans que son brut soit relu (c'est sa lecture qui tue), et l'email suivant est traité. Avant, il était repris à
+/// chaque redémarrage, sans fin, et bloquait toute la file.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_email_that_kills_the_process_fails_unread(pool: PgPool) -> TestResult {
+    let f = two_stored(pool, "killer").await?;
+    killed_while_processing(&f.pool, 1, domain::limits::PROCESS_MAX_STARTS).await?;
+    let blobs = WatchedBlobs::new(&f, false);
+    assert_eq!(process_with(&f, &blobs).await?, Processed { failed: 1, ingested: 1, ..Processed::default() });
+    assert_eq!(blobs.seen()?.len(), 1, "seul le brut du second email est lu");
+    let outcomes: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT e.uid, o.outcome FROM inbound_outcomes o JOIN inbound_emails e ON e.id = o.inbound_id ORDER BY e.uid",
+    )
+    .fetch_all(&f.pool)
+    .await?;
+    assert_eq!(outcomes, [(1, "failed".to_owned()), (2, "ingested".to_owned())]);
+    assert_eq!(process_with(&f, &blobs).await?, Processed::default(), "un échec n'est pas retraité");
+    let unread: bool =
+        sqlx::query_scalar("SELECT sender_sha256 IS NULL FROM inbound_outcomes WHERE outcome = 'failed'")
+            .fetch_one(&f.pool)
+            .await?;
+    assert!(unread, "l'adresse de l'expéditeur n'a pas été lue non plus");
+    // Rejouer (OPERATIONS §3) : sans remise à zéro des débuts, l'email retombe en échec aussitôt, toujours sans être relu.
+    sqlx::query("DELETE FROM inbound_outcomes WHERE outcome = 'failed'").execute(&f.pool).await?;
+    assert_eq!(process_with(&f, &blobs).await?, Processed { failed: 1, ..Processed::default() });
+    assert_eq!(blobs.seen()?.len(), 1);
+    // Avec les deux suppressions de la procédure, il est traité.
+    sqlx::query("DELETE FROM inbound_outcomes WHERE outcome = 'failed'").execute(&f.pool).await?;
+    sqlx::query("DELETE FROM inbound_starts WHERE starts > 0").execute(&f.pool).await?;
+    assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 1, ..Processed::default() });
+    Ok(())
+}
+
+/// P1-T18c : un email en échec ordinaire (brut disparu) est revenu de chaque essai : aucun début ne reste compté, et il
+/// peut être rejoué autant de fois qu'il faut sans jamais être pris pour un email qui tue le processus.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_ordinary_failure_leaves_no_start(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "ordinary").await?;
+    f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "perdu").into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
+    std::fs::remove_dir_all(&f.dir)?;
+    std::fs::create_dir_all(&f.dir)?;
+    std::fs::set_permissions(&f.dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    for _ in 0..domain::limits::PROCESS_MAX_STARTS + 2 {
+        assert_eq!(f.process().await?, Processed { failed: 1, ..Processed::default() });
+        assert_eq!(starts(&f.pool).await?, [0]);
+        sqlx::query("DELETE FROM inbound_outcomes").execute(&f.pool).await?;
+    }
+    Ok(())
+}
+
+/// P1-T18c : juste sous le plafond, l'email a encore droit à un essai (un redémarrage pendant un traitement, cela arrive).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_email_below_the_start_limit_is_still_processed(pool: PgPool) -> TestResult {
+    let f = two_stored(pool, "below").await?;
+    killed_while_processing(&f.pool, 1, domain::limits::PROCESS_MAX_STARTS - 1).await?;
+    let blobs = WatchedBlobs::new(&f, false);
+    assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 2, ..Processed::default() });
+    Ok(())
+}
+
+/// P1-T18c : une panne du stockage arrête le lot, mais le traitement est revenu : ce début ne compte pas. Sinon trois
+/// pannes de disque suffiraient à mettre en échec un email sain.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t18_outage_does_not_count_a_start(pool: PgPool) -> TestResult {
+    let f = two_stored(pool, "outage").await?;
+    let blobs = WatchedBlobs::new(&f, true);
+    for _ in 0..domain::limits::PROCESS_MAX_STARTS + 1 {
+        assert!(process_with(&f, &blobs).await.is_err(), "la panne arrête le lot");
+        assert_eq!(starts(&f.pool).await?, [0]);
+    }
+    let blobs = WatchedBlobs::new(&f, false);
+    assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 2, ..Processed::default() });
+    Ok(())
+}
+
 /// Audit du 9 déc. 2026 (M1, M9) : un email dont le traitement attend un verrou tenu ailleurs n'est ni mis en échec ni
 /// bloquant. L'attente est bornée par le délai de la base, l'email reste en attente sans essai compté, le suivant est
 /// traité, et il passe dès que le verrou tombe. Pool des tâches de fond, rôle de l'application.
@@ -310,6 +468,7 @@ async fn ac_p1_t5_locked_email_deferred_not_failed(pool: PgPool) -> TestResult {
     let outcomes: i64 =
         sqlx::query_scalar("SELECT count(*) FROM inbound_outcomes WHERE outcome = 'failed'").fetch_one(&pool).await?;
     assert_eq!(outcomes, 0, "aucun échec définitif pour un verrou");
+    assert_eq!(starts(&pool).await?, [0, 0], "P1-T18c : revenu sans issue, le début du premier email ne compte pas");
     holder.rollback().await?;
     assert_eq!(f.process().await?, Processed { ingested: 1, ..Processed::default() }, "traité dès le verrou tombé");
     Ok(())
