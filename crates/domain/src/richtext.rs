@@ -163,11 +163,6 @@ fn link_len(rest: &str) -> Option<NonZeroUsize> {
     NonZeroUsize::new(token.len()).filter(|_| ok)
 }
 
-/// L'adresse web qui commence `rest`, et ce qui la suit.
-fn link(rest: &str) -> Option<(&str, &str)> {
-    link_len(rest).and_then(|len| rest.split_at_checked(len.get()))
-}
-
 /// `**texte**` au début de `rest` : le gras et ce qui le suit. Le texte tient sur la ligne, sans étoile, sans blanc
 /// au bord, et ne dépasse pas `RICH_BOLD_MAX_CHARS`.
 fn bold(rest: &str) -> Option<(Inline, &str)> {
@@ -241,7 +236,12 @@ fn inline(line: &str, syntax: Syntax) -> Line {
             Syntax::Authored => bold(rest).filter(|_| !after_word).or_else(|| named(rest)),
             Syntax::Received => None,
         };
-        let plain_link = || link(rest).filter(|_| !after_word).map(|(url, tail)| (Inline::Link(url.to_owned()), tail));
+        // `link_len` n'est jamais nul : la boucle avance toujours.
+        let plain_link = || {
+            let (url, tail) =
+                link_len(rest).filter(|_| !after_word).and_then(|len| rest.split_at_checked(len.get()))?;
+            Some((Inline::Link(url.to_owned()), tail))
+        };
         if let Some((part, tail)) = marked.or_else(plain_link) {
             if !text.is_empty() {
                 out.push(Inline::Text(std::mem::take(&mut text)));
