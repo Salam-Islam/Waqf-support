@@ -228,17 +228,19 @@ fn ac_p1_t19_email_has_paragraphs_lists_and_links() -> R<()> {
 /// libellé (échappé) ; la partie texte brut les écrit sans étoiles et sous la forme « libellé (adresse) ».
 #[test]
 fn ac_p1_t19c_email_has_bold_and_labelled_link() -> R<()> {
-    let body = "Appuyez sur **Enregistrer**.\n\n- [Le guide <i>complet</i>](https://example.org/aide?a=1&b=2)";
+    let body = "Appuyez sur **Enregistrer**.\n\n- [Le guide \"complet\" & l'aide](https://example.org/aide?a=1&b=2)";
     let email = build(&fixture("fr", body)?, |_| {})?;
     let html = html_of(&email)?;
     assert!(html.contains(">Appuyez sur <strong>Enregistrer</strong>.</p>"), "{html}");
-    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2a3c9c\">Le guide &lt;i&gt;complet&lt;/i&gt;</a></li>";
+    let link = "<a href=\"https://example.org/aide?a=1&amp;b=2\" style=\"color:#2a3c9c\">Le guide &quot;complet&quot; &amp; l&#39;aide</a></li>";
     assert!(html.contains(link), "{html}");
     assert!(!html.contains("**") && !html.contains("]("), "{html}");
     let parsed = MessageParser::default().parse(&email.raw).ok_or("email illisible")?;
     let plain = parsed.body_text(0).ok_or("pas de texte")?.replace("\r\n", "\n");
     assert!(
-        plain.starts_with("Appuyez sur Enregistrer.\n\n- Le guide <i>complet</i> (https://example.org/aide?a=1&b=2)\n"),
+        plain.starts_with(
+            "Appuyez sur Enregistrer.\n\n- Le guide \"complet\" & l'aide (https://example.org/aide?a=1&b=2)\n"
+        ),
         "{plain}"
     );
     Ok(())

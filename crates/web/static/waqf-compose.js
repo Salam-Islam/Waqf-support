@@ -12,17 +12,22 @@
     area.setSelectionRange(from, to);
   };
   const actions = {
-    // Chaque ligne choisie est encadrée d'étoiles (le gras ne passe pas d'une ligne à l'autre) ; une ligne déjà en
-    // gras les perd.
+    // Chaque ligne choisie est encadrée d'étoiles (le gras ne passe pas d'une ligne à l'autre), après sa marque de
+    // liste ; une ligne déjà en gras, ou un texte choisi entre ses étoiles, les perd.
     bold(area) {
       const { value, selectionStart: start, selectionEnd: end } = area;
       if (start === end) return put(area, start, end, "****", start + 2, start + 2);
+      const chosen = value.slice(start, end);
+      if (!/[*\n]/.test(chosen) && value.slice(start - 2, start) === "**" && value.slice(end, end + 2) === "**") {
+        return put(area, start - 2, end + 2, chosen, start - 2, end - 2);
+      }
       const wrap = (all, before, body, after) => {
         if (!body) return all;
-        const inner = /^\*\*(.+)\*\*$/.exec(body);
+        const inner = /^\*\*([^*]+)\*\*$/.exec(body);
         return before + (inner ? inner[1] : `**${body}**`) + after;
       };
-      const text = value.slice(start, end).split("\n").map((line) => line.replace(/^(\s*)(.*?)(\s*)$/, wrap)).join("\n");
+      const line = /^(\s*(?:[-*•] |\d+[.)] )?)(.*?)(\s*)$/;
+      const text = chosen.split("\n").map((part) => part.replace(line, wrap)).join("\n");
       return put(area, start, end, text, start, start + text.length);
     },
     // Les lignes touchées par la sélection reçoivent un tiret ; si toutes en ont déjà un, il est retiré.
@@ -41,11 +46,13 @@
       const text = lines.map(mark).join("\n");
       return put(area, start, end, text, start + text.length, start + text.length);
     },
-    // Le texte choisi devient le libellé ; le curseur va là où il reste à écrire (le libellé, sinon l'adresse).
+    // Le texte choisi devient le libellé (sans ses blancs de bord) ; le curseur va là où il reste à écrire : le
+    // libellé, sinon l'adresse. Une sélection sur plusieurs lignes ou avec un crochet ne peut pas être un libellé.
     link(area) {
-      const end = area.selectionEnd;
-      const start = area.value.slice(area.selectionStart, end).includes("\n") ? end : area.selectionStart;
-      const chosen = area.value.slice(start, end);
+      const raw = area.value.slice(area.selectionStart, area.selectionEnd);
+      const chosen = /[\n[\]]/.test(raw) ? "" : raw.trim();
+      const start = chosen ? area.selectionStart + raw.indexOf(chosen) : area.selectionEnd;
+      const end = start + chosen.length;
       if (/^https?:\/\/\S+$/.test(chosen)) return put(area, start, end, `[](${chosen})`, start + 1, start + 1);
       const text = `[${chosen}](https://)`;
       if (!chosen) return put(area, start, end, text, start + 1, start + 1);
@@ -60,7 +67,7 @@
   });
   // Ctrl B (Cmd B sur Mac) dans le champ : gras. La touche est lue aussi par sa position (clavier arabe).
   document.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
+    const key = (event.key || "").toLowerCase();
     const isB = key === "b" || (!/^[a-z]$/.test(key) && event.code === "KeyB");
     if (!isB || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
     if (event.target !== field()) return;

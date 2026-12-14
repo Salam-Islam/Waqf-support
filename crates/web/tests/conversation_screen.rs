@@ -510,7 +510,7 @@ async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link(pool: PgPool) -> R<
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
     let n = conv(&pool, &c, "Horaires", "open", 100).await?;
-    let body = "Appuyez sur **Enregistrer**, puis lisez [le guide <complet>](https://example.org/aide?page=2).";
+    let body = "Appuyez sur **Enregistrer**, puis lisez [le guide \"complet\"](https://example.org/aide?page=2).";
     msg(&pool, n, "inbound", body, 120, "none", false).await?;
     msg(&pool, n, "public_reply", body, 60, "sent", false).await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
@@ -518,7 +518,7 @@ async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link(pool: PgPool) -> R<
     let (received, reply) = (all.first().ok_or("message reçu")?, all.get(1).ok_or("réponse")?);
     assert!(reply.contains("Appuyez sur <strong>Enregistrer</strong>, puis lisez "), "{reply}");
     let link = "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\">le guide ";
-    assert!(reply.contains(link) && reply.contains("complet") && !reply.contains("<complet>"), "{reply}");
+    assert!(reply.contains(link) && !reply.contains("\"complet\"") && reply.contains("complet"), "{reply}");
     assert!(!reply.contains("**") && !reply.contains("]("), "{reply}");
     assert!(!received.contains("<strong>Enregistrer") && received.contains("**Enregistrer**"), "{received}");
     assert!(received.contains("](<a href=\"https://example.org/aide?page=2\""), "l'adresse reste visible : {received}");

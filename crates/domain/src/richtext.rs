@@ -178,23 +178,32 @@ fn bold(rest: &str) -> Option<(Inline, &str)> {
     ok.then(|| (Inline::Bold(content.to_owned()), tail))
 }
 
-/// Un libellé qui pourrait se lire comme une adresse (`://`, `www.`, `@`, ou un point entre deux lettres comme dans
-/// `site.org`) est refusé : il ferait croire à une autre destination que celle du lien.
+/// Ponctuation admise dans un libellé, en plus des lettres, des chiffres, du point et des voyelles brèves de l'arabe.
+const LABEL_PUNCTUATION: &str = " '’-–,;:!?()«»\"&+%#/،؛؟";
+
+/// Un libellé ne contient que des lettres, des chiffres et une ponctuation courante : aucun caractère invisible, aucune
+/// marque de sens d'écriture, aucun faux point. Il ne peut pas non plus se lire comme une adresse : pas de `://`, pas
+/// de `@`, et un point n'est jamais suivi d'une lettre ou d'un chiffre (`site.org`), sauf dans un seul nombre à
+/// virgule (`version 2.1`). Sinon il ferait croire à une autre destination que celle du lien.
 fn label_ok(label: &str) -> bool {
-    let lower = label.to_lowercase();
-    let chars: Vec<char> = lower.chars().collect();
-    let dotted = chars.windows(3).any(|w| matches!(w, [a, '.', b] if a.is_alphabetic() && b.is_alphabetic()));
+    let chars: Vec<char> = label.chars().collect();
+    let allowed = |c: &char| {
+        c.is_alphanumeric() || *c == '.' || LABEL_PUNCTUATION.contains(*c) || ('\u{064B}'..='\u{0652}').contains(c)
+    };
+    let glued = |w: &[char]| matches!(w, [a, '.', b] if b.is_alphanumeric() && !(a.is_numeric() && b.is_numeric()));
+    let decimals = chars.windows(3).filter(|w| matches!(w, [a, '.', b] if a.is_numeric() && b.is_numeric())).count();
     !label.is_empty()
         && label.trim() == label
         && chars.len() <= limits::RICH_LABEL_MAX_CHARS
-        // Caractère invisible ou marque de sens d'écriture ; guillemets et chevrons sont échappés à l'affichage.
-        && !label.contains(|c: char| c.is_control() || (!c.is_ascii() && UNSAFE.contains(&c)))
-        && !["://", "www.", "@"].iter().any(|mark| lower.contains(mark))
-        && !dotted
+        && chars.iter().all(allowed)
+        && !label.contains("://")
+        && !label.starts_with('.')
+        && !chars.windows(3).any(glued)
+        && decimals <= 1
 }
 
 /// L'adresse d'un lien avec libellé et ce qui suit sa parenthèse fermante. L'adresse va jusqu'à la parenthèse qui
-/// ferme le lien (celles de l'adresse vont par paires), sans blanc, et doit être tout entière une adresse reconnue.
+/// ferme le lien (celles de l'adresse vont par paires) et doit être tout entière une adresse reconnue.
 fn named_url(after: &str) -> Option<(&str, &str)> {
     let mut depth = 0_usize;
     for (at, c) in after.char_indices().take(limits::RICH_LINK_MAX_CHARS + 1) {
@@ -206,7 +215,6 @@ fn named_url(after: &str) -> Option<(&str, &str)> {
                 return tail.strip_prefix(')').filter(|_| whole).map(|tail| (url, tail));
             }
             ')' => depth -= 1,
-            c if c.is_whitespace() => return None,
             _ => {}
         }
     }
@@ -229,7 +237,8 @@ fn inline(line: &str, syntax: Syntax) -> Line {
     let mut after_word = false;
     while let Some(c) = rest.chars().next() {
         let marked = match syntax {
-            Syntax::Authored => bold(rest).or_else(|| named(rest)),
+            // Collées à un mot ou à un chiffre (`2**3**4`), les étoiles restent des étoiles.
+            Syntax::Authored => bold(rest).filter(|_| !after_word).or_else(|| named(rest)),
             Syntax::Received => None,
         };
         let plain_link = || link(rest).filter(|_| !after_word).map(|(url, tail)| (Inline::Link(url.to_owned()), tail));
@@ -479,7 +488,7 @@ mod tests {
     /// Des étoiles qui n'encadrent pas un texte restent écrites telles quelles.
     #[test]
     fn ac_p1_t19c_stray_stars_stay_text() {
-        for plain in ["**", "****", "** espace**", "**espace **", "**sans fin", "2 * 3 * 4", "a**b*c**"] {
+        for plain in ["**", "****", "** espace**", "**espace **", "**sans fin", "2 * 3 * 4", "a**b*c**", "2**3**4"] {
             assert_eq!(authored_blocks(plain), para(vec![t(plain)]), "{plain}");
         }
         // Le gras ne passe pas d'une ligne à l'autre.
@@ -540,6 +549,19 @@ mod tests {
             "connu.example.org",
             "voir connu.org ici",
             "aide@connu.example.org",
+            "aide@connu",
+            "http://connu",
+            "paypa1.com",
+            "étape 2.b",
+            ".org",
+            "192.168.1.1",
+            "2.1 ou 2.2",
+            "connu\u{FF0E}org",
+            "connu\u{2024}org",
+            "http:\u{2215}\u{2215}connu",
+            "connu\u{2063}.org",
+            "le\tguide",
+            "le\u{00A0}guide",
             "le\u{202E}guide",
             "le\u{200B}guide",
             " guide",
@@ -555,8 +577,12 @@ mod tests {
             authored_blocks(&format!("[connu.example.org]({url})")),
             para(vec![t("[connu.example.org]("), l(url), t(")")])
         );
-        // Un nombre à virgule ou une version ne sont pas des adresses.
-        assert_eq!(authored_blocks(&format!("[version 2.1]({url})")), para(vec![n("version 2.1", url)]));
+        // Un nombre à virgule, un point de fin de phrase ou d'abréviation, une ponctuation courante, des voyelles
+        // brèves en arabe : ce ne sont pas des adresses.
+        for label in ["version 2.1", "voir p. 12", "Lire la suite.", "l'aide (étape 2) : écran & son", "الدَّلِيل"]
+        {
+            assert_eq!(authored_blocks(&format!("[{label}]({url})")), para(vec![n(label, url)]), "{label}");
+        }
     }
 
     /// Sans adresse complète et sûre, ou mal fermé, le lien avec libellé reste du texte.
@@ -680,7 +706,7 @@ mod tests {
                     if let Inline::Named { label, url } = inline {
                         prop_assert!(url.starts_with("https://") || url.starts_with("http://"));
                         prop_assert!(!url.chars().any(|c| c.is_whitespace() || UNSAFE.contains(&c)));
-                        prop_assert!(!label.contains("://") && !label.contains("www.") && !label.contains('@'));
+                        prop_assert!(!label.contains("://") && !label.contains('@') && !label.contains("www."));
                         prop_assert!(!label.is_empty() && !label.contains(|c: char| !c.is_ascii() && UNSAFE.contains(&c)));
                     }
                 }
