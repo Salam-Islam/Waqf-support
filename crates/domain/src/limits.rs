@@ -34,6 +34,18 @@ pub const PROCESS_MAX_ATTEMPTS: u32 = 3;
 pub const PROCESS_MAX_STARTS: u32 = 3;
 /// Email canari (P2-T17) : taille du jeton aléatoire d'une sonde, en octets. Il tient en hexadécimal dans le sujet.
 pub const CANARY_TOKEN_BYTES: usize = 32;
+/// Email canari : une sonde part de chaque boîte à ce rythme.
+pub const CANARY_PERIOD: Duration = Duration::from_hours(1);
+/// Email canari : temps laissé à une sonde pour revenir. Au-delà, elle est « perdue » et le canari le signale. Large
+/// exprès : un fournisseur qui retarde une livraison de quelques minutes ne doit pas donner une fausse alerte.
+pub const CANARY_MAX_DELAY: Duration = Duration::from_mins(15);
+/// Email canari : pause entre deux passages de la tâche (verdict, envoi s'il est dû, purge).
+pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Email canari : les sondes plus vieilles sont supprimées (table bornée : une sonde par heure et par boîte).
+/// Le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou un arrêt long,
+/// une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
+pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
+pub const CANARY_KEEP: Duration = Duration::from_hours(168);
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);

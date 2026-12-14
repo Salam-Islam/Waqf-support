@@ -217,7 +217,7 @@ CREATE TABLE inbound_starts (
 -- Sondes de l'email canari (P2-T17, 0030) : une ligne par email que l'outil s'envoie par la vraie boîte pour vérifier
 -- qu'il lui revient. Le jeton voyage dans le sujet de l'email ; la base n'en garde que l'empreinte (lire la table ne
 -- permet pas de forger une sonde). Aucune donnée personnelle.
--- État : Existe (migration 0030) ; l'envoi des sondes et la sonde de santé : Prévu (P2-T17b).
+-- État : Existe (migration 0030). Sondes de plus de 7 jours effacées par la tâche `canari` (`CANARY_KEEP`).
 CREATE TABLE canary_probes (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),
   mailbox_id  uuid NOT NULL REFERENCES mailboxes(id),

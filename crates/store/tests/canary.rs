@@ -174,3 +174,69 @@ async fn ac_p2_t17_app_cannot_insert_a_seen_probe(pool: PgPool) -> R<()> {
     assert_eq!(error.as_database_error().and_then(|e| e.code()).as_deref(), Some("42501"));
     Ok(())
 }
+
+/// État du canari de chaque boîte activée : jamais de sonde, sonde encore dans son délai, sonde perdue (délai passé
+/// sans retour), puis de nouveau sain dès qu'une sonde plus récente a eu son délai et est revenue. Une boîte désactivée
+/// n'est pas surveillée.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t17_watched_mailboxes_report_last_probe_and_loss(pool: PgPool) -> R<()> {
+    let delay = i64::try_from(domain::limits::CANARY_MAX_DELAY.as_secs())?;
+    let mailbox = mailbox(&pool, "support").await?;
+    let off = self::mailbox(&pool, "ancienne").await?;
+    sqlx::query("UPDATE mailboxes SET enabled = false WHERE id = $1::uuid")
+        .bind(off.to_string())
+        .execute(&pool)
+        .await?;
+    let (app, pending) = stored(&pool, mailbox, 1).await?;
+    let [email] = pending.as_slice() else { return Err("un email attendu".into()) };
+    let state = |w: Vec<canary::Watched>| w.into_iter().map(|w| (w.mailbox, w.last_sent, w.lost)).collect::<Vec<_>>();
+    assert_eq!(state(canary::watched(&app, at(0)?).await?), [(mailbox, None, false)]);
+    let smtp = canary::watched(&app, at(0)?).await?.into_iter().next().ok_or("boîte attendue")?.smtp;
+    assert_eq!((smtp.address.as_str(), smtp.host.as_str(), smtp.port), ("support@example.org", "smtp", 465));
+    assert_eq!((smtp.reply_domain.as_str(), smtp.secret_ref.as_str()), ("example.org", "mailbox-support"));
+    canary::record_sent(&app, mailbox, &token(1), at(0)?).await?;
+    assert_eq!(state(canary::watched(&app, at(delay - 1)?).await?), [(mailbox, Some(at(0)?), false)], "dans le délai");
+    assert_eq!(state(canary::watched(&app, at(delay)?).await?), [(mailbox, Some(at(0)?), true)], "délai passé");
+    // Une sonde plus récente part ; tant qu'elle est dans son délai, le verdict reste celui de la précédente.
+    canary::record_sent(&app, mailbox, &token(2), at(3600)?).await?;
+    assert_eq!(state(canary::watched(&app, at(3600 + 5)?).await?), [(mailbox, Some(at(3600)?), true)]);
+    assert!(canary::seen(&app, email, &token(2), at(3600 + 30)?).await?);
+    assert_eq!(state(canary::watched(&app, at(3600 + delay)?).await?), [(mailbox, Some(at(3600)?), false)], "revenue");
+    Ok(())
+}
+
+/// Après une extinction ou un arrêt long, une vieille sonde jamais revenue ne déclenche pas d'alerte : le verdict ne juge
+/// que les sondes de moins de `CANARY_VERDICT_WINDOW`. Une sonde datée du futur (horloge qui a sauté) ne compte pas
+/// comme la dernière envoyée : elle bloquerait les envois sans que rien ne le dise.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t17_stale_and_future_probes_do_not_mislead(pool: PgPool) -> R<()> {
+    let window = i64::try_from(domain::limits::CANARY_VERDICT_WINDOW.as_secs())?;
+    let mailbox = mailbox(&pool, "support").await?;
+    let (app, _) = stored(&pool, mailbox, 1).await?;
+    let state = |w: Vec<canary::Watched>| w.into_iter().map(|w| (w.last_sent, w.lost)).collect::<Vec<_>>();
+    canary::record_sent(&app, mailbox, &token(1), at(0)?).await?;
+    assert_eq!(state(canary::watched(&app, at(window - 1)?).await?), [(Some(at(0)?), true)], "encore jugée");
+    assert_eq!(state(canary::watched(&app, at(window)?).await?), [(Some(at(0)?), false)], "trop vieille pour juger");
+    canary::record_sent(&app, mailbox, &token(2), at(window + 9000)?).await?;
+    assert_eq!(state(canary::watched(&app, at(window)?).await?), [(Some(at(0)?), false)], "sonde du futur ignorée");
+    assert_eq!(state(canary::watched(&app, at(window + 9000)?).await?), [(Some(at(window + 9000)?), false)]);
+    Ok(())
+}
+
+/// La purge supprime les sondes plus vieilles que `CANARY_KEEP`, vues ou non, et garde les autres.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t17_old_probes_are_purged(pool: PgPool) -> R<()> {
+    let keep = i64::try_from(domain::limits::CANARY_KEEP.as_secs())?;
+    let mailbox = mailbox(&pool, "support").await?;
+    let (app, pending) = stored(&pool, mailbox, 1).await?;
+    let [email] = pending.as_slice() else { return Err("un email attendu".into()) };
+    canary::record_sent(&app, mailbox, &token(1), at(0)?).await?;
+    canary::record_sent(&app, mailbox, &token(2), at(1)?).await?;
+    canary::record_sent(&app, mailbox, &token(3), at(2)?).await?;
+    assert!(canary::seen(&app, email, &token(1), at(60)?).await?);
+    assert_eq!(canary::purge(&app, at(keep)?).await?, 0, "à la limite, rien n'est encore trop vieux");
+    assert_eq!(canary::purge(&app, at(keep + 2)?).await?, 2);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM canary_probes").fetch_one(&pool).await?;
+    assert_eq!(left, 1);
+    Ok(())
+}

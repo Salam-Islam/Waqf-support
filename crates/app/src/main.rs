@@ -54,6 +54,10 @@ struct Config {
     /// Envoi des réponses des agents (P1-T9b) : éteint par défaut. Exige `$CREDENTIALS_DIRECTORY` et le secret `reply_key`.
     #[serde(default)]
     send_replies: bool,
+    /// Email canari (P2-T17) : éteint par défaut. Chaque boîte activée s'envoie une sonde par heure ; exige
+    /// `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi de la boîte).
+    #[serde(default)]
+    canary: bool,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -384,6 +388,18 @@ async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
     Exit::Stopped
 }
 
+/// Email canari (P2-T17b) : sonde horaire de chaque boîte activée et verdict publié pour `/tasksz`, jusqu'à l'arrêt.
+async fn canary(
+    pool: sqlx::PgPool,
+    credentials_dir: PathBuf,
+    verdict: Arc<jobs::canary::Verdict>,
+    mut pause: StopPause,
+) -> Exit {
+    let open = jobs::outbox::smtp_opener(&credentials_dir);
+    jobs::canary::run(&pool, open, web::probe_token, &web::SystemClock, &verdict, &mut pause).await;
+    Exit::Stopped
+}
+
 /// Lance une tâche de fond sous surveillance (P1-T18) : morte, elle est journalisée puis relancée, jusqu'à l'arrêt.
 /// `start` reçoit à chaque lancement sa propre copie de la pause interrompue par l'arrêt, qui bat sous le nom de la tâche
 /// (P1-T18b). L'attente avant une relance, elle, ne bat pas : une tâche qui meurt à chaque relance avant d'avoir fait un
@@ -566,6 +582,16 @@ async fn main() -> Result<()> {
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     }
+    let verdict = Arc::new(jobs::canary::Verdict::default());
+    match (config.canary, credentials_dir()) {
+        (false, _) => {}
+        (true, Some(dir)) => {
+            let (pool, verdict) = (jobs_pool.clone(), verdict.clone());
+            let start = move |pause| canary(pool.clone(), dir.clone(), verdict.clone(), pause);
+            tasks.push(("canari", spawn_supervised("canari", start, pause.clone())));
+        }
+        (true, None) => anyhow::bail!("canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
+    }
     {
         let pool = jobs_pool.clone();
         let start = move |pause| wake_snoozed(pool.clone(), pause);
@@ -577,7 +603,8 @@ async fn main() -> Result<()> {
         let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
-    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(beats))?;
+    let health = jobs::canary::Health { beats, canary: verdict };
+    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health))?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");
@@ -667,6 +694,18 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P2-T17 : le canari est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
+    #[test]
+    fn ac_p2_t17_canary_disabled_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert!(!config.canary, "la configuration de staging n'active pas le canari");
+        let (config, _, _, _) = parse_config(&format!("{staging}\ncanary = true\n"))?;
+        assert!(config.canary);
+        assert!(parse_config(&format!("{staging}\ncanari = true\n")).is_err());
+        Ok(())
     }
 
     /// P1-T9b3 : l'envoi des réponses est éteint tant que la configuration ne le demande pas ; une faute de frappe est refusée.
