@@ -30,7 +30,7 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
   3. Parser (mail-parser) : RFC 5322, 2045-2049, 2047 (en-têtes encodés), 2231 ; jeux de caractères dont Windows-1256 / ISO-8859-6 ;
      profondeur MIME ≤ 20 et parties ≤ 200 (limites de mail-parser) → sinon refusé, brut gardé pour un humain, aucune réponse automatique
   ·  Sonde du canari (P2-T17) : un email dont le sujet porte un jeton que l'outil a envoyé depuis cette boîte et n'a pas encore vu
-     revenir marque la sonde vue et s'arrête là (issue `canary`, ni message ni conversation). Jeton inconnu, déjà vu ou d'une autre
+     revenir (sonde de moins de 24 h) marque la sonde vue et s'arrête là (issue `canary`, ni message ni conversation). Jeton inconnu, déjà vu ou d'une autre
      boîte : l'email continue comme tout autre et reste visible des agents
   4. Authentification : SPF, DKIM, DMARC, ARC lus dans l'Authentication-Results du seul serveur de confiance de la boîte (authserv_id ; tout
      autre Authentication-Results est ignoré, ADR 0015) → auth_results ; sans en-tête de confiance : « inconnu » ; suspicious si domaine protégé sans DMARC pass

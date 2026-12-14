@@ -820,3 +820,16 @@ fn ac_p2_t17_stuck_and_full_batches() {
     assert!(Processed { ingested: 1, probes: max, ..Processed::default() }.full());
     assert!(!Processed { deferred: max, invalid_tokens: max, ..Processed::default() }.full());
 }
+
+/// P2-T17 : un serveur peut replier la ligne du sujet à son unique espace ; la sonde est reconnue quand même.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t17_folded_subject_is_still_a_probe(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "probe-folded").await?;
+    let token = domain::canary::ProbeToken::from_bytes([10; domain::limits::CANARY_TOKEN_BYTES]);
+    store::canary::record_sent(&f.pool, f.id, &token, now()?).await?;
+    let folded = probe_email(&token, "sonde-3@example.org").replace("waqf-canari ", "waqf-canari\r\n ");
+    assert!(folded.contains("waqf-canari\r\n "), "le sujet est bien replié");
+    let done = f.receive(MailFolder::Inbox, folded).await?;
+    assert_eq!(done, Processed { probes: 1, ..Processed::default() });
+    Ok(())
+}

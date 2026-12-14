@@ -141,3 +141,36 @@ async fn ac_p2_t17_app_cannot_rewrite_a_probe(pool: PgPool) -> R<()> {
     assert_eq!(error.as_database_error().and_then(|e| e.code()).as_deref(), Some("23000"));
     Ok(())
 }
+
+/// Une sonde plus vieille que `CANARY_PROBE_MAX_AGE` n'est plus reconnue : l'email qui porte son jeton suit le chemin
+/// ordinaire. Juste avant la limite, elle l'est encore.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t17_probe_older_than_the_limit_is_not_seen(pool: PgPool) -> R<()> {
+    let age = i64::try_from(domain::limits::CANARY_PROBE_MAX_AGE.as_secs())?;
+    let mailbox = mailbox(&pool, "support").await?;
+    let (app, pending) = stored(&pool, mailbox, 2).await?;
+    let [first, second] = pending.as_slice() else { return Err("deux emails attendus".into()) };
+    canary::record_sent(&app, mailbox, &token(6), at(0)?).await?;
+    canary::record_sent(&app, mailbox, &token(7), at(0)?).await?;
+    assert!(!canary::seen(&app, first, &token(6), at(age)?).await?, "à la limite : trop vieille");
+    assert!(outcomes(&pool).await?.is_empty());
+    assert!(canary::seen(&app, second, &token(7), at(age - 1)?).await?, "une seconde avant la limite");
+    Ok(())
+}
+
+/// L'application n'inscrit qu'une sonde jamais vue : elle ne peut pas en créer une déjà « vue ».
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t17_app_cannot_insert_a_seen_probe(pool: PgPool) -> R<()> {
+    let mailbox = mailbox(&pool, "support").await?;
+    let (app, _) = stored(&pool, mailbox, 1).await?;
+    let error = sqlx::query(
+        "INSERT INTO canary_probes (mailbox_id, token_hash, sent_at, seen_at, inbound_id)
+         SELECT mailbox_id, sha256('x'), now(), now(), id FROM inbound_emails",
+    )
+    .execute(&app)
+    .await
+    .err()
+    .ok_or("sonde déjà vue inscrite")?;
+    assert_eq!(error.as_database_error().and_then(|e| e.code()).as_deref(), Some("42501"));
+    Ok(())
+}

@@ -30,8 +30,10 @@ REVOKE ALL ON FUNCTION public.canary_probe_seen_once() FROM PUBLIC;
 CREATE TRIGGER canary_probe_seen_once BEFORE UPDATE ON public.canary_probes
   FOR EACH ROW EXECUTE FUNCTION public.canary_probe_seen_once();
 
--- app_rw inscrit une sonde, la marque vue (deux colonnes seulement) et supprime les anciennes (table bornée).
-GRANT SELECT, INSERT, DELETE ON public.canary_probes TO app_rw;
+-- app_rw inscrit une sonde jamais vue (trois colonnes), la marque vue (deux colonnes) et supprime les anciennes (table
+-- bornée) ; la suppression vaut aussi pour une sonde vue.
+GRANT SELECT, DELETE ON public.canary_probes TO app_rw;
+GRANT INSERT (mailbox_id, token_hash, sent_at) ON public.canary_probes TO app_rw;
 GRANT UPDATE (seen_at, inbound_id) ON public.canary_probes TO app_rw;
 -- Rapports : les heures, sans l'empreinte.
 GRANT SELECT (id, mailbox_id, sent_at, seen_at) ON public.canary_probes TO app_ro;

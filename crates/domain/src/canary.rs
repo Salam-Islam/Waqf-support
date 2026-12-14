@@ -67,6 +67,7 @@ mod tests {
             let token = ProbeToken::from_bytes(bytes);
             let subject = token.subject();
             prop_assert_eq!(ProbeToken::from_subject(&subject), Some(token));
+            prop_assert_eq!(token.as_bytes(), &bytes);
             prop_assert_eq!(ProbeToken::from_subject(&format!("  {subject}\t")), Some(token));
             prop_assert_eq!(subject.len(), SUBJECT_PREFIX.len() + 1 + 2 * CANARY_TOKEN_BYTES);
         }
@@ -76,6 +77,13 @@ mod tests {
         fn ac_p2_t17_arbitrary_subject_is_not_a_probe(subject in ".{0,120}") {
             prop_assume!(!subject.trim().starts_with(SUBJECT_PREFIX));
             prop_assert_eq!(ProbeToken::from_subject(&subject), None);
+        }
+
+        /// Le bon début suivi d'un jeton de mauvaise longueur n'est pas une sonde ; de la bonne longueur, c'en est une.
+        #[test]
+        fn ac_p2_t17_only_a_full_length_token_is_a_probe(hex in "[0-9a-f]{0,80}") {
+            let subject = format!("{SUBJECT_PREFIX} {hex}");
+            prop_assert_eq!(ProbeToken::from_subject(&subject).is_some(), hex.len() == 2 * CANARY_TOKEN_BYTES);
         }
     }
 

@@ -228,7 +228,8 @@ CREATE TABLE canary_probes (
   CHECK ((seen_at IS NULL) = (inbound_id IS NULL))
 );
 -- [DB] déclencheur : une sonde vue ne se modifie plus.
--- app_rw : SELECT, INSERT, DELETE, UPDATE (seen_at, inbound_id). app_ro : id, mailbox_id, sent_at, seen_at (pas l'empreinte).
+-- app_rw : SELECT, DELETE, INSERT (mailbox_id, token_hash, sent_at : jamais une sonde déjà vue), UPDATE (seen_at, inbound_id).
+-- app_ro : id, mailbox_id, sent_at, seen_at (pas l'empreinte). Une sonde de plus de CANARY_PROBE_MAX_AGE (24 h) n'est plus reconnue.
 
 -- Brut purgé (G7, 0027) : une ligne par brut effacé ou expiré. Le brut purgé n'est plus proposé au traitement.
 -- État : Existe (migration 0027).

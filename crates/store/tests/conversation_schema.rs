@@ -174,7 +174,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Débuts de traitement (P1-T18c, 0029) : comptés et oubliés, jamais supprimés.
         ("app_rw", "inbound_starts", "INSERT SELECT"),
         // Sondes de l'email canari (P2-T17, 0030) : inscrites, marquées vues, les anciennes supprimées.
-        ("app_rw", "canary_probes", "DELETE INSERT SELECT"),
+        ("app_rw", "canary_probes", "DELETE SELECT"),
         // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
         ("app_rw", "inbound_purges", "SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
@@ -200,7 +200,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 20] = [
+    let columns: [(&str, &str, &str, String); 21] = [
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
@@ -213,6 +213,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "inbound_emails", "INSERT", inbound_insert.to_string()),
         ("app_rw", "inbound_starts", "UPDATE", "starts".to_string()),
         ("app_rw", "canary_probes", "UPDATE", "seen_at inbound_id".to_string()),
+        ("app_rw", "canary_probes", "INSERT", "mailbox_id token_hash sent_at".to_string()),
         // Rapports : les heures des sondes, sans l'empreinte du jeton.
         ("app_ro", "canary_probes", "SELECT", "id mailbox_id sent_at seen_at".to_string()),
         // Rapports (P1-T5b) : issues et catégories, sans adresse, sujet ni Message-ID.
