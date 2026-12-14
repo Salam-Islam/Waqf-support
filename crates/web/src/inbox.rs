@@ -8,7 +8,9 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::conversation::Priority;
-use domain::inbox::{AgeFilter, AssigneeFilter, InboxView, RelativeTime, neutralize_bidi, relative_time};
+use domain::inbox::{
+    AgeFilter, AssigneeFilter, InboxSort, InboxView, RelativeTime, ReplyFilter, neutralize_bidi, relative_time,
+};
 use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
@@ -142,6 +144,9 @@ pub(crate) struct Filters {
     pub(crate) priority: Option<Priority>,
     pub(crate) assignee: Option<AssigneeFilter>,
     pub(crate) age: Option<AgeFilter>,
+    pub(crate) reply: Option<ReplyFilter>,
+    /// Le tri voyage avec les filtres : même lecture, mêmes liens, même pastille.
+    pub(crate) sort: Option<InboxSort>,
 }
 
 /// Ce que l'adresse dit de chaque filtre : `Some(None)` sans filtre, `None` pour une valeur illisible. Paramètre
@@ -151,11 +156,20 @@ pub(crate) struct FiltersRead {
     priority: Option<Option<Priority>>,
     assignee: Option<Option<AssigneeFilter>>,
     age: Option<Option<AgeFilter>>,
+    reply: Option<Option<ReplyFilter>>,
+    sort: Option<Option<InboxSort>>,
 }
 
 impl FiltersRead {
     pub(crate) fn of(query: &str) -> Self {
-        let mut read = Self { tag: Some(None), priority: Some(None), assignee: Some(None), age: Some(None) };
+        let mut read = Self {
+            tag: Some(None),
+            priority: Some(None),
+            assignee: Some(None),
+            age: Some(None),
+            reply: Some(None),
+            sort: Some(None),
+        };
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
             match key.as_ref() {
                 // Vide : pas de filtre (le formulaire envoie `tag=` quand « Toutes les étiquettes » est choisi).
@@ -163,6 +177,8 @@ impl FiltersRead {
                 "priority" => read.priority = read.priority.and(filter_value(&value, Priority::parse)),
                 "assignee" => read.assignee = read.assignee.and(filter_value(&value, AssigneeFilter::parse)),
                 "older" => read.age = read.age.and(filter_value(&value, AgeFilter::parse)),
+                "reply" => read.reply = read.reply.and(filter_value(&value, ReplyFilter::parse)),
+                "sort" => read.sort = read.sort.and(filter_value(&value, InboxSort::parse)),
                 _ => {}
             }
         }
@@ -180,17 +196,21 @@ impl Filters {
             priority: read.priority.flatten(),
             assignee: read.assignee.flatten(),
             age: read.age.flatten(),
+            reply: read.reply.flatten(),
+            sort: read.sort.flatten(),
         }
     }
 
-    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&tag=…` : seules des formes canoniques (énumérations,
+    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&tag=…&sort=…` : seules des formes canoniques (énumérations,
     /// identifiant d'agent réécrit, identifiant court d'étiquette déjà validé), jamais la valeur reçue.
     pub(crate) fn query(&self) -> String {
         let pairs = [
             ("priority", self.priority.map(|p| p.as_str().to_owned())),
             ("assignee", self.assignee.map(AssigneeFilter::param)),
             ("older", self.age.map(|age| age.as_str().to_owned())),
+            ("reply", self.reply.map(|reply| reply.as_str().to_owned())),
             ("tag", self.tag.as_ref().map(|slug| slug.as_str().to_owned())),
+            ("sort", self.sort.map(|sort| sort.as_str().to_owned())),
         ];
         pairs.into_iter().filter_map(|(key, value)| value.map(|v| format!("&{key}={v}"))).collect()
     }
@@ -272,6 +292,8 @@ pub(crate) struct Screen {
     /// Choix de ces filtres. Vides à côté d'une conversation : pas de barre de filtres.
     pub(crate) priority_options: Vec<FilterOption>,
     pub(crate) age_options: Vec<FilterOption>,
+    pub(crate) reply_options: Vec<FilterOption>,
+    pub(crate) sort_options: Vec<FilterOption>,
     /// Choix du filtre par agent : (valeur, libellé, choisi), remplis par `localise` à partir de `agents`.
     pub(crate) assignee_options: Vec<(String, String, bool)>,
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
@@ -325,7 +347,14 @@ pub(crate) async fn load_screen(
             other => other,
         };
         let created_before = filters.age.map(|age| age.cutoff(now));
-        let filter = ListFilter { tag: tag_id, priority: filters.priority, assignee, created_before };
+        let filter = ListFilter {
+            tag: tag_id,
+            priority: filters.priority,
+            assignee,
+            created_before,
+            reply: filters.reply,
+            sort: filters.sort,
+        };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let page = inbox::list(&mut conn, view, principal.agent(), after, filter).await?;
         let counts = inbox::counts(&mut conn, principal.agent()).await?;
@@ -371,13 +400,15 @@ pub(crate) async fn load_screen(
     let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
     let priorities = [Priority::Urgent, Priority::High, Priority::Normal, Priority::Low];
-    let (priority_options, age_options) = if current.is_none() {
+    let (priority_options, age_options, reply_options, sort_options) = if current.is_none() {
         (
             priorities.iter().map(|p| (p.as_str(), priority_label(*p), filters.priority == Some(*p))).collect(),
             AgeFilter::ALL.iter().map(|a| (a.as_str(), age_label(*a), filters.age == Some(*a))).collect(),
+            vec![(ReplyFilter::Awaited.as_str(), "filter-reply-awaited", filters.reply.is_some())],
+            vec![(InboxSort::Recent.as_str(), "filter-sort-recent", filters.sort.is_some())],
         )
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
     let me = principal.agent().to_string();
     let agent_initial = agent.trim().chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
@@ -398,6 +429,8 @@ pub(crate) async fn load_screen(
         filters,
         priority_options,
         age_options,
+        reply_options,
+        sort_options,
         assignee_options: Vec::new(),
         // « À moi » me désigne déjà.
         agents: agents.into_iter().filter(|a| a.id != me).collect(),
@@ -457,16 +490,43 @@ impl Screen {
             ),
             ("filter-assignee", assignee, Filters { assignee: None, ..all.clone() }),
             ("filter-older", all.age.map(|a| tr.msg(age_label(a))), Filters { age: None, ..all.clone() }),
+            ("filter-reply", all.reply.map(|_| tr.msg("filter-reply-awaited")), Filters { reply: None, ..all.clone() }),
             ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
+            ("filter-sort", all.sort.map(|_| tr.msg("filter-sort-recent")), Filters { sort: None, ..all.clone() }),
         ];
         self.chips = chips
             .into_iter()
             .filter_map(|(kind, value, rest)| {
                 let value = value?;
-                let label = format!("{} {} {value}", tr.msg("filter-remove"), tr.msg(kind));
+                // Le tri n'est pas un filtre : sa pastille s'annonce « Revenir au tri par défaut ».
+                let label = if kind == "filter-sort" {
+                    tr.msg("filter-sort-reset")
+                } else {
+                    format!("{} {} {value}", tr.msg("filter-remove"), tr.msg(kind))
+                };
                 Some(Chip { kind, value, href: format!("{}?view={}{}", self.base, self.view, rest.query()), label })
             })
             .collect();
+        // Commandes « Filtrer par… » de la palette : chacune désigne un champ présent du panneau de filtres.
+        if !self.priority_options.is_empty() {
+            let fields = [
+                (true, "filter-priority", "palette-filter-priority", "focus", "#priority-filter"),
+                (true, "filter-assignee", "palette-filter-assignee", "focus", "#assignee-filter"),
+                (true, "filter-older", "palette-filter-older", "focus", "#older-filter"),
+                (true, "filter-reply", "palette-filter-reply", "focus", "#reply-filter"),
+                (true, "filter-sort", "palette-filter-sort", "focus", "#sort-filter"),
+                (!self.tag_options.is_empty(), "filter-tag", "palette-filter-tag", "focus", "#tag-filter"),
+                (!self.chips.is_empty(), "filter-clear", "filter-clear", "click", "#filter-clear"),
+            ];
+            let offered = fields.into_iter().filter(|(shown, ..)| *shown);
+            self.actions.extend(offered.map(|(_, id, label, run, target)| PaletteAction {
+                id,
+                label,
+                run,
+                target,
+                key: None,
+            }));
+        }
     }
 }
 
@@ -518,14 +578,24 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         return StatusCode::NOT_FOUND.into_response();
     };
     // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
-    let (Some(priority), Some(assignee), Some(age)) = (read.priority, read.assignee, read.age) else {
+    let (Some(priority), Some(assignee), Some(age), Some(reply), Some(sort)) =
+        (read.priority, read.assignee, read.age, read.reply, read.sort)
+    else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let screen =
-        match load_screen(&state, &principal, view, after, &Filters { tag, priority, assignee, age }, None).await {
-            Ok(screen) => screen,
-            Err(code) => return code.into_response(),
-        };
+    let screen = match load_screen(
+        &state,
+        &principal,
+        view,
+        after,
+        &Filters { tag, priority, assignee, age, reply, sort },
+        None,
+    )
+    .await
+    {
+        Ok(screen) => screen,
+        Err(code) => return code.into_response(),
+    };
     let shortcuts = vec![
         ("j", "shortcut-next"),
         ("k", "shortcut-previous"),

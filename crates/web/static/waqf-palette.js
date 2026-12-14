@@ -51,7 +51,12 @@
       dialog.close();
       if (!(target instanceof HTMLElement)) return;
       if (option.dataset.run === "click") target.click();
-      else if (option.dataset.run === "focus") target.focus();
+      else if (option.dataset.run === "focus") {
+        // Un champ rangé dans un panneau replié (les filtres de la liste) ne prend pas le focus : le panneau s'ouvre d'abord.
+        const panel = target.closest("details");
+        if (panel) panel.open = true;
+        target.focus();
+      }
     }
 
     function open() {

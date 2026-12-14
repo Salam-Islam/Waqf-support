@@ -308,7 +308,7 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
     let (_, fr) = get(&app, "/inbox?view=open&priority=urgent&assignee=unassigned", &agent, "fr").await?;
     assert!(fr.contains(r#"<option value="urgent" selected>urgente</option>"#), "{fr}");
     assert!(fr.contains(r#"<option value="unassigned" dir="auto" selected>Non assignée</option>"#), "{fr}");
-    assert!(fr.contains(r#"<a href="/inbox?view=open">Retirer les filtres</a>"#), "{fr}");
+    assert!(fr.contains(r#"<a id="filter-clear" href="/inbox?view=open">Retirer les filtres</a>"#), "{fr}");
     assert!(
         fr.contains(r#"<details class="list-filter-panel"><summary>Filtres</summary>"#),
         "replié : les pastilles disent ce qui est posé"
@@ -443,7 +443,10 @@ async fn ac_p1_t14_open_request_keeps_filters(pool: PgPool) -> R<()> {
         ],
         "les pastilles gardent la demande ouverte"
     );
-    assert!(page.contains(&format!(r#"<a href="/c/{all}?view=open">Retirer les filtres</a>"#)), "{page}");
+    assert!(
+        page.contains(&format!(r#"<a id="filter-clear" href="/c/{all}?view=open">Retirer les filtres</a>"#)),
+        "{page}"
+    );
     assert!(!page.contains("list-filter"), "pas de formulaire de filtres à côté d'une demande");
     assert!(page.contains(r#"<ul class="filter-chips" aria-label="Filtres actifs">"#), "{page}");
     // Une autre demande du même contact : son lien, dans les détails, garde aussi les filtres.
@@ -674,5 +677,151 @@ async fn ac_p1_t14_repeated_parameter_one_rule(pool: PgPool) -> R<()> {
     // À côté d'une demande : la même lecture, mais l'illisible est abandonné au lieu d'être refusé.
     let (status, page) = get(&app, &format!("/c/{one}?view=open&tag=A%20B&tag=billing"), &me, "fr").await?;
     assert_eq!((status, listed(&page).len(), chips(&page).len()), (StatusCode::OK, 2, 0));
+    Ok(())
+}
+
+/// Ajoute à une demande un message reçu du contact (`inbound`) ou une réponse envoyée.
+async fn message(pool: &PgPool, n: i64, inbound: bool) -> R<()> {
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery, created_at)
+         SELECT id, CASE WHEN $2 THEN 'inbound' ELSE 'public_reply' END::message_kind,
+                CASE WHEN $2 THEN contact_id END, CASE WHEN NOT $2 THEN (SELECT id FROM agents LIMIT 1) END, 'Texte',
+                CASE WHEN $2 THEN 'none' ELSE 'sent' END::message_delivery,
+                now() + (SELECT count(*) FROM messages) * interval '1 second'
+         FROM conversations WHERE number = $1",
+    )
+    .bind(n)
+    .bind(inbound)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// « Attend notre réponse » : demande ouverte dont le dernier message vient du contact (la pastille bleue de la liste).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_filter_awaiting_reply(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let (awaited, answered, silent, pending) = (
+        conv(&pool, "attend").await?,
+        conv(&pool, "repondu").await?,
+        conv(&pool, "vide").await?,
+        conv(&pool, "relance").await?,
+    );
+    message(&pool, awaited, true).await?;
+    message(&pool, answered, true).await?;
+    message(&pool, answered, false).await?;
+    message(&pool, pending, true).await?;
+    sqlx::query("UPDATE conversations SET status = 'pending' WHERE number = $1").bind(pending).execute(&pool).await?;
+    let (status, got) = shown(&app, "/inbox?view=open&reply=awaited", &me).await?;
+    assert_eq!((status, got), (StatusCode::OK, vec![ws(awaited)]));
+    let (_, got) = shown(&app, "/inbox?view=open&reply=", &me).await?;
+    assert_eq!(got, sorted(vec![ws(awaited), ws(answered), ws(silent)]));
+    let (_, got) = shown(&app, "/inbox?view=pending&reply=awaited", &me).await?;
+    assert!(got.is_empty(), "une demande en attente du contact n'attend pas notre réponse : {got:?}");
+    for bad in ["reply=yes", "reply=1", "reply=Awaited", "reply=awaited&reply=x"] {
+        let (status, html) = get(&app, &format!("/inbox?view=open&{bad}"), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::BAD_REQUEST, 0), "{bad}");
+    }
+    let (_, fr) = get(&app, "/inbox?view=open&reply=awaited", &me, "fr").await?;
+    assert!(fr.contains(r#"<label for="reply-filter">Réponse</label>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="">Toutes les demandes</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="awaited" selected>Attend notre réponse</option>"#), "{fr}");
+    assert_eq!(chips(&fr), vec![("Réponse Attend notre réponse".to_owned(), "/inbox?view=open".to_owned())]);
+    assert!(attr(&fr).contains(&format!(r#"href="/c/{}?view=open&reply=awaited""#, ws(awaited))), "{fr}");
+    let (_, ar) = get(&app, "/inbox?view=open&reply=awaited", &me, "ar").await?;
+    assert_eq!(chips(&ar), vec![("الرد بانتظار ردّنا".to_owned(), "/inbox?view=open".to_owned())]);
+    let (_, en) = get(&app, "/inbox?view=open&reply=awaited", &me, "en").await?;
+    assert_eq!(chips(&en), vec![("Reply Awaiting our reply".to_owned(), "/inbox?view=open".to_owned())]);
+    Ok(())
+}
+
+/// Tri « plus récentes d'abord » : la dernière activité en tête, sans regarder la priorité ; la page suivante le garde.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_sort_recent_first(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let mut numbers = Vec::new();
+    for i in 0..52 {
+        numbers.push(conv(&pool, &format!("x{i}")).await?);
+    }
+    let first = *numbers.first().ok_or("une demande")?;
+    // La plus ancienne activité est urgente : en tête par défaut, en dernier par « récentes ».
+    sqlx::query(
+        "UPDATE conversations SET updated_at = to_timestamp(1795000000 + (number - $1) * 60),
+                priority = CASE WHEN number = $1 THEN 'urgent' ELSE 'normal' END::conv_priority",
+    )
+    .bind(first)
+    .execute(&pool)
+    .await?;
+    let (_, default) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    let oldest_first: Vec<String> = numbers.iter().take(50).map(|n| ws(*n)).collect();
+    assert_eq!(listed(&default), oldest_first);
+    let (status, page1) = get(&app, "/inbox?view=open&sort=recent", &me, "fr").await?;
+    let recent_first: Vec<String> = numbers.iter().rev().take(50).map(|n| ws(*n)).collect();
+    assert_eq!((status, listed(&page1)), (StatusCode::OK, recent_first));
+    let next =
+        page1.split(r#"<a class="button" href=""#).nth(1).and_then(|s| s.split('"').next()).ok_or("pas de suite")?;
+    assert!(attr(next).contains("&sort=recent"), "{next}");
+    let (_, page2) = get(&app, &attr(next), &me, "fr").await?;
+    let rest: Vec<String> = numbers.iter().rev().skip(50).map(|n| ws(*n)).collect();
+    assert_eq!(listed(&page2), rest, "la suite, toujours de la plus récente à la plus ancienne");
+    for bad in ["sort=bogus", "sort=priority", "sort=Recent", "sort=recent&sort=x"] {
+        let (status, _) = get(&app, &format!("/inbox?view=open&{bad}"), &me, "fr").await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert!(page1.contains(r#"<label for="sort-filter">Tri</label>"#), "{page1}");
+    assert!(page1.contains(r#"<option value="">Priorité, puis les plus anciennes</option>"#), "{page1}");
+    assert!(page1.contains(r#"<option value="recent" selected>Les plus récentes d&#39;abord</option>"#), "{page1}");
+    assert_eq!(chips(&page1), vec![("Tri Les plus récentes d&#39;abord".to_owned(), "/inbox?view=open".to_owned())]);
+    assert!(page1.contains(r#"aria-label="Revenir au tri par défaut""#), "le tri n'est pas annoncé comme un filtre");
+    // À côté d'une demande, la liste garde le tri.
+    let (_, beside) = get(&app, &format!("/c/{}?view=open&sort=recent", ws(first)), &me, "fr").await?;
+    assert_eq!(listed(&beside).first(), numbers.last().map(|n| ws(*n)).as_ref());
+    Ok(())
+}
+
+/// Identifiants des commandes de la palette (groupe « Actions ») avec leur cible, dans l'ordre de la page.
+fn palette_actions(html: &str) -> Vec<(String, String)> {
+    html.split(r#"id="palette-action-"#)
+        .skip(1)
+        .filter_map(|p| {
+            let id = p.split('"').next()?;
+            let run = p.split(r#"data-run=""#).nth(1)?.split('"').next()?;
+            let target = p.split(r#"data-target=""#).nth(1)?.split('"').next()?;
+            Some((id.to_owned(), format!("{run} {target}")))
+        })
+        .collect()
+}
+
+/// Commandes « Filtrer par… » de la palette : une par champ du panneau de filtres, qui le désigne ; « Retirer les
+/// filtres » seulement quand un filtre est posé ; aucune à côté d'une demande (le panneau n'y est pas).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_palette_filter_commands(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let n = conv(&pool, "un").await?;
+    let fields = ["priority", "assignee", "older", "reply", "sort"];
+    let expected = |extra: &[&str]| -> Vec<(String, String)> {
+        let field = |f: &&str| (format!("filter-{f}"), format!("focus #{f}-filter"));
+        fields.iter().chain(extra).map(field).collect()
+    };
+    let (_, none) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert_eq!(palette_actions(&none), expected(&[]), "sans étiquette au catalogue : pas de commande d'étiquette");
+    assert!(none.contains(r#"<span class="palette-label">Filtrer par priorité</span>"#), "{none}");
+    assert!(none.contains(r#"<span class="palette-label">Trier la liste</span>"#), "{none}");
+    for f in fields {
+        assert_eq!(none.matches(&format!(r#" id="{f}-filter""#)).count(), 1, "la cible {f} existe, une seule fois");
+    }
+    tag(&pool, "billing", "Facturation", false).await?;
+    let (_, tagged) = get(&app, "/inbox?view=open", &me, "fr").await?;
+    assert_eq!(palette_actions(&tagged), expected(&["tag"]));
+    let (_, set) = get(&app, "/inbox?view=open&priority=high", &me, "fr").await?;
+    let mut with_clear = expected(&["tag"]);
+    with_clear.push(("filter-clear".to_owned(), "click #filter-clear".to_owned()));
+    assert_eq!(palette_actions(&set), with_clear);
+    assert!(set.contains(r#"<a id="filter-clear" href="/inbox?view=open">Retirer les filtres</a>"#), "{set}");
+    let (_, beside) = get(&app, &format!("/c/WS-{n}?view=open&priority=high"), &me, "fr").await?;
+    assert!(!beside.contains("palette-action-filter-"), "pas de commande de filtre à côté d'une demande");
     Ok(())
 }

@@ -104,6 +104,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   ligne rappelle sa touche directe. **La palette ne crée aucune action** : chaque commande clique ou focalise un
   élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Les macros
   et les étiquettes y entreront avec P1-T12 et P1-T11b2.
+  Sur la liste, elle offre une commande par champ du panneau de filtres (« Filtrer par priorité », « Trier la liste »…) :
+  la commande ouvre le panneau replié et pose le focus sur le champ ; « Retirer les filtres » n'y figure que si un filtre est posé.
+  Comme sur une demande, ces commandes viennent avant les vues : à l'ouverture, Entrée lance la première (« Filtrer par priorité »).
 - « Reporter » et « Résoudre » sont dans l'en-tête de la conversation : ce ne sont pas des actions rares. La palette
   ne fait que les rappeler, avec leur touche directe.
 - Une liste de choix (« Assignée à », « Priorité ») n'envoie **rien** au changement de sa valeur : au clavier, chaque

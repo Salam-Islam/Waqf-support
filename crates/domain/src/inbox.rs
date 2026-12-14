@@ -113,6 +113,48 @@ impl AgeFilter {
     }
 }
 
+/// Filtre de la liste par réponse attendue (F-INBOX-2, P1-T14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyFilter {
+    /// Demande ouverte dont le dernier message vient du contact : elle attend notre réponse.
+    Awaited,
+}
+
+impl ReplyFilter {
+    /// Nom dans l'URL (`?reply=`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Awaited => "awaited",
+        }
+    }
+
+    pub fn parse(input: &str) -> Option<Self> {
+        (input == Self::Awaited.as_str()).then_some(Self::Awaited)
+    }
+}
+
+/// Tri de la liste autre que le tri par défaut (priorité, puis la plus ancienne activité d'abord).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxSort {
+    /// La dernière activité d'abord, sans regarder la priorité.
+    Recent,
+}
+
+impl InboxSort {
+    /// Nom dans l'URL (`?sort=`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+        }
+    }
+
+    pub fn parse(input: &str) -> Option<Self> {
+        (input == Self::Recent.as_str()).then_some(Self::Recent)
+    }
+}
+
 /// Compteur d'une vue tel qu'affiché : le nombre, ou « 999+ » au-delà de `INBOX_COUNT_DISPLAY_MAX` ; un nombre négatif (impossible) donne 0.
 #[must_use]
 pub fn count_label(count: i64) -> String {
