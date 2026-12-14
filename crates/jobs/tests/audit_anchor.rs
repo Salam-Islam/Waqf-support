@@ -9,7 +9,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::limits::AUDIT_ANCHOR_PERIOD;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
-use jobs::audit_anchor::{Pass, due, pass};
+use jobs::audit_anchor::{Pass, Verdict, due, pass, run};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::send::MailboxSmtp;
@@ -171,5 +171,59 @@ async fn ac_p2_t18_anchor_without_matching_log_line_is_counted(pool: PgPool) -> 
     store::audit_anchor::record(&rw, &forged, at(Duration::from_secs(5))?).await?;
     let hour = Duration::from_hours(1);
     assert_eq!(pass(&rw, &ro, open, &to, &fixed(hour)?).await?, Pass { missing: 1, ..Pass::default() });
+    Ok(())
+}
+
+/// Pause simulée : note les délais, rend les réponses de `answers`, puis demande l'arrêt.
+struct Scripted {
+    delays: Vec<Duration>,
+    answers: Vec<bool>,
+}
+
+impl jobs::reception::Pause for Scripted {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        self.delays.push(delay);
+        assert!(self.delays.len() < 10, "la tâche ne s'arrête pas quand la pause le demande");
+        let go = if self.answers.is_empty() { false } else { self.answers.remove(0) };
+        std::future::ready(go)
+    }
+}
+
+/// La tâche fait un passage par heure jusqu'à l'arrêt et publie son verdict : écart entre le relevé et le journal,
+/// envoi dû qui n'est pas parti, passage impossible. Un passage réussi efface la panne.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t18_task_publishes_its_verdict_until_stop(pool: PgPool) -> TestResult {
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    let seq = append(&rw).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let clock = fixed(Duration::ZERO)?;
+    let verdict = Verdict::default();
+    assert_eq!((verdict.missing(), verdict.broken()), (0, false));
+    // Aucune boîte activée : l'envoi dû ne part pas.
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    let hour = domain::limits::AUDIT_ANCHOR_POLL_INTERVAL;
+    assert_eq!(pause.delays, [hour, hour], "deux passages, puis l'arrêt");
+    assert_eq!((verdict.missing(), verdict.broken()), (0, true));
+    // La boîte existe : l'envoi part, la panne s'efface.
+    mailbox(&pool).await?;
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    assert_eq!((verdict.missing(), verdict.broken()), (0, false));
+    assert_eq!(fake.calls().len(), 1);
+    // Une ligne du relevé sans ligne de journal identique : écart.
+    let forged = store::audit_anchor::Head { seq, hash: [9; 32] };
+    store::audit_anchor::record(&rw, &forged, at(Duration::ZERO)?).await?;
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    assert_eq!((verdict.missing(), verdict.broken()), (1, false));
+    // Base fermée : passage impossible, publié comme une panne ; le dernier écart connu reste.
+    ro.close().await;
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    run(&rw, &ro, open, &to, &clock, &verdict, &mut pause).await;
+    assert_eq!((verdict.missing(), verdict.broken()), (1, true));
+    assert!(Pass { missing: 1, ..Pass::default() }.gap() && !Pass { sent: true, send_failed: true, missing: 0 }.gap());
     Ok(())
 }

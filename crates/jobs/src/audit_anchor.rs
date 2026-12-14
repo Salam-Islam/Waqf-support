@@ -6,14 +6,18 @@
 //! n'en reçoit aucun de plus. L'envoi ne passe pas par l'outbox : l'empreinte n'est inscrite au relevé qu'après un
 //! envoi réussi, un envoi raté est retenté au passage suivant, et un doublon est sans effet.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
 use domain::EmailAddress;
-use domain::limits::AUDIT_ANCHOR_PERIOD;
+use domain::limits::{AUDIT_ANCHOR_PERIOD, AUDIT_ANCHOR_POLL_INTERVAL};
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 use store::audit_anchor::Head;
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
+
+use crate::reception::Pause;
 
 /// Bilan d'un passage.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,6 +28,13 @@ pub struct Pass {
     pub sent: bool,
     /// Un envoi était dû et n'est pas parti (aucune boîte activée, secret refusé, serveur injoignable ou qui refuse).
     pub send_failed: bool,
+}
+
+impl Pass {
+    /// Le relevé et le journal ne concordent pas.
+    pub fn gap(&self) -> bool {
+        self.missing > 0
+    }
 }
 
 /// Faut-il envoyer ? Sans envoi précédent, ou une période entière après le dernier.
@@ -81,4 +92,72 @@ where
     let sender = open(smtp).map_err(|failure| failure.error_code())?;
     let mail = OutgoingMail { from: mailbox, to: to.clone(), raw: composed.raw };
     sender.send(&mail).await.map_err(|failure| failure.error_code())
+}
+
+/// Dernier verdict publié par la tâche, lu par la sonde interne `/tasksz`. Il ne dit jamais « journal intact » : zéro
+/// écart ne prouve rien, la preuve est la comparaison d'un email reçu avec le journal.
+#[derive(Debug, Default)]
+pub struct Verdict {
+    missing: AtomicU32,
+    broken: AtomicBool,
+}
+
+impl Verdict {
+    pub fn set(&self, missing: u32, broken: bool) {
+        self.missing.store(missing, Ordering::Relaxed);
+        self.broken.store(broken, Ordering::Relaxed);
+    }
+
+    /// Passage impossible : le dernier écart connu reste.
+    pub fn set_broken(&self) {
+        self.broken.store(true, Ordering::Relaxed);
+    }
+
+    /// Lignes du relevé que le journal ne porte pas à l'identique.
+    pub fn missing(&self) -> u32 {
+        self.missing.load(Ordering::Relaxed)
+    }
+
+    /// Un envoi dû n'est pas parti, ou le passage a été impossible.
+    pub fn broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+}
+
+/// La tâche de l'empreinte d'audit : un passage, le verdict publié, une pause de `AUDIT_ANCHOR_POLL_INTERVAL`, jusqu'à
+/// l'arrêt.
+pub async fn run<S, F, C, P>(
+    rw: &PgPool,
+    ro: &PgPool,
+    open: F,
+    to: &EmailAddress,
+    clock: &C,
+    verdict: &Verdict,
+    pause: &mut P,
+) where
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
+    P: Pause,
+{
+    loop {
+        match pass(rw, ro, &open, to, clock).await {
+            Ok(done) => {
+                if done.gap() {
+                    tracing::error!(
+                        lines = done.missing,
+                        "audit : le relevé des empreintes parties et le journal ne concordent pas (journal retouché ou relevé faussé)"
+                    );
+                }
+                verdict.set(done.missing, done.send_failed);
+            }
+            Err(error) => {
+                tracing::error!(%error, "empreinte d'audit : passage impossible, nouvel essai");
+                verdict.set_broken();
+            }
+        }
+        if !pause.pause(AUDIT_ANCHOR_POLL_INTERVAL).await {
+            return;
+        }
+    }
 }

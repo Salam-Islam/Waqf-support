@@ -5,7 +5,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::audit_anchor::{self, Head};
+use store::audit_anchor::{self, Head, Verification};
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -142,5 +142,53 @@ async fn ac_p2_t18_app_cannot_rewrite_sent_anchors(pool: PgPool) -> R<()> {
     );
     let read: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_anchors").fetch_one(&ro).await?;
     assert_eq!(read, 1);
+    Ok(())
+}
+
+/// Vérification d'un email reçu : le numéro et l'empreinte qu'il porte se relisent, et la base dit si le journal en
+/// service porte encore cette ligne à l'identique. Une saisie mal formée est refusée, jamais devinée.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t18_received_anchor_is_checked_against_the_log(pool: PgPool) -> R<()> {
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    append(&rw, "agent.login").await?;
+    let head = audit_anchor::head(&ro).await?.ok_or("tête attendue")?;
+    let hex: String = sqlx::query_scalar("SELECT encode(hash, 'hex') FROM audit.audit_log WHERE seq = $1")
+        .bind(head.seq)
+        .fetch_one(&pool)
+        .await?;
+    let typed = Head::parse(&head.seq.to_string(), &hex).ok_or("saisie valide attendue")?;
+    assert_eq!(typed, head);
+    assert_eq!(Head::parse(&head.seq.to_string(), &hex.to_uppercase()), Some(head.clone()), "majuscules admises");
+    assert!(audit_anchor::holds(&ro, &typed).await?);
+    assert!(!audit_anchor::holds(&ro, &Head { seq: head.seq, hash: [3; 32] }).await?, "empreinte différente");
+    assert!(!audit_anchor::holds(&ro, &Head { seq: head.seq + 1, hash: head.hash }).await?, "ligne absente");
+    for (seq, hash) in [("0", hex.as_str()), ("-4", hex.as_str()), ("x", hex.as_str()), ("1", "abcd"), ("1", "zz")] {
+        assert_eq!(Head::parse(seq, hash), None, "{seq} {hash}");
+    }
+    let (short, long) = (hex.get(2..).unwrap_or_default(), format!("{hex}00"));
+    assert_eq!((Head::parse("1", short), Head::parse("1", &long)), (None, None));
+    Ok(())
+}
+
+/// La vérification d'un email reçu ne se contente pas de l'empreinte gardée : la base recalcule la chaîne. Un contenu
+/// modifié sous une empreinte laissée en place est vu, s'il est à cette ligne ou avant ; après elle, l'email n'en dit rien.
+#[sqlx::test(migrations = "./migrations")]
+async fn ac_p2_t18_verification_recomputes_the_chain(pool: PgPool) -> R<()> {
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let first = append(&rw, "agent.login").await?;
+    append(&rw, "agent.logout").await?;
+    let second = audit_anchor::head(&ro).await?.ok_or("tête attendue")?;
+    let third = append(&rw, "audit.exported").await?;
+    assert_eq!(audit_anchor::verify(&ro, &second).await?, Verification::Conforms);
+    assert_eq!(audit_anchor::verify(&ro, &Head { seq: second.seq, hash: [3; 32] }).await?, Verification::LineDiffers);
+    // Un superutilisateur coupe le garde-fou et réécrit un contenu sans toucher aux empreintes.
+    sqlx::query("ALTER TABLE audit.audit_log DISABLE TRIGGER no_update_delete").execute(&pool).await?;
+    let rewrite = "UPDATE audit.audit_log SET action = 'agent.invited' WHERE seq = $1";
+    sqlx::query(rewrite).bind(third).execute(&pool).await?;
+    assert_eq!(audit_anchor::verify(&ro, &second).await?, Verification::Conforms, "retouche après la ligne vérifiée");
+    sqlx::query(rewrite).bind(second.seq).execute(&pool).await?;
+    assert_eq!(audit_anchor::verify(&ro, &second).await?, Verification::ChainBrokenAt(second.seq));
+    sqlx::query(rewrite).bind(first).execute(&pool).await?;
+    assert_eq!(audit_anchor::verify(&ro, &second).await?, Verification::ChainBrokenAt(first));
     Ok(())
 }
