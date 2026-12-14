@@ -45,7 +45,7 @@
 <select id="assignee-filter" name="assignee" autocomplete="off">
 <option value="">{{ tr.msg("filter-assignee-all") }}</option>
 {%- for (value, label, selected) in screen.assignee_options %}
-<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>
+<option value="{{ value }}" dir="auto"{% if *selected %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
 </select></p>
 <p><label for="older-filter">{{ tr.msg("filter-older") }}</label>

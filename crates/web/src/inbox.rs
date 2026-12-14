@@ -313,9 +313,10 @@ pub(crate) async fn load_screen(
         if filters.tag.is_some() && tag_id.is_none() && current.is_none() {
             return Ok(None);
         }
-        // Agent précis inconnu : même règle que l'étiquette inconnue. Un compte désactivé garde son nom et ses demandes.
+        // Agent précis inconnu, ou dont le rôle ne traite pas les demandes : même règle que l'étiquette inconnue. Un
+        // compte désactivé garde son nom et ses demandes.
         let named = match filters.assignee {
-            Some(AssigneeFilter::Agent(id)) => store::agents::display_name(&mut conn, id).await?,
+            Some(AssigneeFilter::Agent(id)) => store::agents::assignee_name(&mut conn, id).await?,
             _ => None,
         };
         let assignee = match filters.assignee {
@@ -431,16 +432,13 @@ impl Screen {
         if !self.priority_options.is_empty() {
             let chosen = all.assignee.map(AssigneeFilter::param);
             let fixed = AssigneeFilter::FIXED.into_iter().filter_map(|a| Some((a.param(), tr.msg(assignee_label(a)?))));
-            // Un `<option>` n'accepte pas de `<bdi>` : le nom est isolé par U+2068 et U+2069, pour qu'un nom latin garde
-            // son point final à sa place dans une page arabe (et l'inverse).
-            let isolated = |name: &str| format!("\u{2068}{name}\u{2069}");
-            let named = self.agents.iter().map(|a| (a.id.clone(), isolated(&neutralize_bidi(&a.display_name))));
+            let named = self.agents.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name)));
             let mut options: Vec<(String, String)> = fixed.chain(named).collect();
             // Le choix en cours reste offert même s'il n'est plus assignable (compte désactivé) ou si c'est moi.
             if let (Some(value), Some(name)) = (&chosen, &self.assignee_name)
                 && !options.iter().any(|(v, _)| v == value)
             {
-                options.push((value.clone(), isolated(name)));
+                options.push((value.clone(), name.clone()));
             }
             self.assignee_options = options
                 .into_iter()

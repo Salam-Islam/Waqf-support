@@ -44,6 +44,26 @@ async fn ac_p1_t14_list_filters_by_agent_and_age(pool: PgPool) -> TestResult {
     let mine = conv(&pool, Some(ME), 10).await?;
     let hers = conv(&pool, Some(OTHER), 3600).await?;
     let nobody = conv(&pool, None, 7200).await?;
+    // Nommable dans le filtre : un rôle qui traite les demandes, même désactivé ; jamais un lecteur ni un inconnu.
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role, disabled_at) VALUES
+         ('0190a8f0-0000-7000-8000-00000000000c', 'lecteur@example.org', 'Lecteur', 'viewer', NULL),
+         ('0190a8f0-0000-7000-8000-00000000000d', 'partie@example.org', 'Partie', 'kb_editor', now())",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let mut names = Vec::new();
+    for id in [
+        ME,
+        "0190a8f0-0000-7000-8000-00000000000c",
+        "0190a8f0-0000-7000-8000-00000000000d",
+        "0190a8f0-0000-7000-8000-00000000000e",
+    ] {
+        names.push(store::agents::assignee_name(&mut conn, AgentId::parse(id)?).await?);
+    }
+    assert_eq!(names, [Some("Agent".to_owned()), None, Some("Partie".to_owned()), None]);
+    drop(conn);
     let by = |assignee| ListFilter { assignee: Some(assignee), ..ListFilter::default() };
     assert_eq!(numbers(&pool, ListFilter::default()).await?, [mine, hers, nobody]);
     assert_eq!(numbers(&pool, by(AssigneeFilter::Me)).await?, [mine]);
