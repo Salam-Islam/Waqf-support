@@ -1,5 +1,9 @@
 //! Vues de l'inbox (SPEC F-INBOX-1, P1-T8a) et texte reçu affiché sur une ligne, sans contrôle bidirectionnel.
 
+use std::time::Duration;
+
+use crate::{AgentId, Timestamp};
+
 /// *En retard (SLA)* arrivera avec les SLA (P1-T12, décision D1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxView {
@@ -38,23 +42,74 @@ pub enum AssigneeFilter {
     /// Les demandes assignées à l'agent qui regarde.
     Me,
     Unassigned,
+    /// Les demandes assignées à cet agent.
+    Agent(AgentId),
 }
 
 impl AssigneeFilter {
-    pub const ALL: [Self; 2] = [Self::Me, Self::Unassigned];
+    /// Les deux choix à nom fixe ; un agent précis s'écrit par son identifiant.
+    pub const FIXED: [Self; 2] = [Self::Me, Self::Unassigned];
 
-    /// Nom dans l'URL (`?assignee=`) et dans la requête SQL.
+    /// Valeur dans l'URL (`?assignee=`) : un nom fixe, ou l'identifiant de l'agent sous sa forme canonique.
+    #[must_use]
+    pub fn param(self) -> String {
+        match self {
+            Self::Me => "me".to_owned(),
+            Self::Unassigned => "unassigned".to_owned(),
+            Self::Agent(agent) => agent.to_string(),
+        }
+    }
+
+    /// Un des noms fixes, ou un identifiant d'agent à tirets ; rien d'autre.
+    pub fn parse(input: &str) -> Option<Self> {
+        let fixed = Self::FIXED.into_iter().find(|filter| filter.param() == input);
+        fixed.or_else(|| AgentId::parse(input).ok().map(Self::Agent))
+    }
+}
+
+/// Filtre de la liste par ancienneté (F-INBOX-2, P1-T14) : la demande a été reçue il y a plus de tant de jours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgeFilter {
+    Day1,
+    Days3,
+    Days7,
+    Days30,
+}
+
+impl AgeFilter {
+    pub const ALL: [Self; 4] = [Self::Day1, Self::Days3, Self::Days7, Self::Days30];
+
+    /// Nom dans l'URL (`?older=`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Me => "me",
-            Self::Unassigned => "unassigned",
+            Self::Day1 => "1d",
+            Self::Days3 => "3d",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
         }
     }
 
     /// Une des écritures exactes, rien d'autre.
     pub fn parse(input: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|filter| filter.as_str() == input)
+        Self::ALL.into_iter().find(|age| age.as_str() == input)
+    }
+
+    #[must_use]
+    pub fn days(self) -> u32 {
+        match self {
+            Self::Day1 => 1,
+            Self::Days3 => 3,
+            Self::Days7 => 7,
+            Self::Days30 => 30,
+        }
+    }
+
+    /// Instant avant lequel la demande doit avoir été créée : `now` moins autant de fois 24 heures (durée écoulée,
+    /// sans calendrier) ; le plus petit instant représentable si le calcul passe en dessous (rien n'est aussi ancien).
+    #[must_use]
+    pub fn cutoff(self, now: Timestamp) -> Timestamp {
+        now.checked_sub(Duration::from_hours(u64::from(self.days()) * 24)).unwrap_or(Timestamp::EPOCH)
     }
 }
 
