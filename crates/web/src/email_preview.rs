@@ -30,6 +30,12 @@ struct Frame<'a> {
     number: String,
 }
 
+#[derive(Template)]
+#[template(path = "email_preview_gone.html")]
+struct Gone<'a> {
+    tr: i18n::Tr<'a>,
+}
+
 /// Refus expliqué dans le message d'état du formulaire de réponse, pas dans le dialogue.
 fn refused(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
     let text = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id);
@@ -112,7 +118,19 @@ pub(crate) async fn frame(State(state): State<AppState>, headers: HeaderMap, Pat
         }
     };
     match state.previews.take(&(*session.as_bytes(), number.get()), state.clock.now()) {
-        Some(html) => frame::document(html),
-        None => StatusCode::NOT_FOUND.into_response(),
+        // Seul ajout à l'email : un lien cliqué s'ouvre dans un autre onglet. Sans cela il remplacerait l'aperçu, ce
+        // que la CSP de la page interdit (`frame-src 'self'`).
+        Some(html) => frame::document(html.replacen("<head>", "<head><base target=\"_blank\">", 1)),
+        // Aperçu périmé, déjà servi ou jamais demandé : une explication lisible dans l'iframe, pas une page d'erreur
+        // du navigateur (un 404 ordinaire interdit tout affichage en iframe).
+        None => {
+            let tr = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE));
+            let mut gone = match (Gone { tr }).render() {
+                Ok(html) => frame::document(html),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            };
+            *gone.status_mut() = StatusCode::NOT_FOUND;
+            gone
+        }
     }
 }

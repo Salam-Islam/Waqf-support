@@ -322,6 +322,8 @@ pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
 pub const RESEND_FORM_MAX_BYTES: usize = KIB;
 /// Sujet d'origine repris dans `Re: … [WS-n]`, en caractères.
 pub const REPLY_SUBJECT_MAX_CHARS: usize = 200;
+/// Numéro affiché d'une demande (`WS-1234`) dans un email, en caractères.
+pub const REPLY_NUMBER_MAX_CHARS: usize = 20;
 /// Aperçu de l'email avant l'envoi (P1-T19c2) : temps laissé à l'iframe pour charger l'aperçu demandé.
 pub const PREVIEW_VALIDITY: Duration = Duration::from_secs(60);
 /// Aperçus en attente d'affichage, gardés en mémoire au plus ; au-delà, le plus ancien cède sa place.

@@ -1146,6 +1146,9 @@ test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   const seen: string[] = [];
   tab.on("console", (msg) => {
+    // L'iframe de l'aperçu n'exécute aucun script : le navigateur le note quand Playwright y clique (son propre
+    // script d'action). L'email, lui, n'a pas de script (`ac_p1_t9b_html_has_no_script_or_tracking`).
+    if (msg.text().startsWith("Blocked script execution in ")) return;
     if (msg.type() === "error" || msg.type() === "warning") seen.push(`${msg.type()}: ${msg.text()}`);
   });
   tab.on("pageerror", (err) => seen.push(`exception: ${err.message}`));
@@ -1165,15 +1168,23 @@ test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
   await expect(email.getByText(`WS-${number}`)).toBeVisible();
   // Les styles en ligne de l'email sont appliqués : la CSP de la page (sans style en ligne) ne s'y étend pas.
   expect(await email.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(239, 237, 232)");
+  // Un lien cliqué dans l'aperçu s'ouvre dans un autre onglet : l'aperçu reste en place.
+  // (La page visée est simulée : le test ne sort pas sur le réseau.)
+  await context.route("https://example.org/**", (route) => route.fulfill({ contentType: "text/plain", body: "guide" }));
+  const [popup] = await Promise.all([context.waitForEvent("page"), email.getByRole("link", { name: "الدليل" }).click()]);
+  await popup.waitForURL("https://example.org/aide");
+  await popup.close();
+  await expect(email.locator("strong", { hasText: "حفظ" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Fermer" }).focus();
   await tab.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(open).toBeFocused();
   await expect(tab.locator("#email-preview iframe")).toHaveCount(0);
   await expect(field).toHaveValue(draft);
   expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`)).toBe("1");
-  // Un second aperçu, après une retouche, montre le nouveau texte.
+  // Un second aperçu, après une retouche, montre le nouveau texte ; un double clic n'en demande qu'un.
   await field.fill("نص جديد");
-  await open.click();
+  await open.dblclick();
   await expect(tab.frameLocator("#email-preview iframe").getByText("نص جديد")).toBeVisible();
   await dialog.getByRole("button", { name: "Fermer" }).click();
   await expect(dialog).toBeHidden();
@@ -1184,6 +1195,13 @@ test("ac_p1_t19c_email_preview_e2e", async ({ browser }, info) => {
   await open.click();
   await expect(tab.locator("#reply-status")).toHaveText("La réponse est vide.");
   await expect(dialog).toBeHidden();
+  // Demande refusée (ici un jeton CSRF abîmé, comme sur une page périmée) : rien ne s'ouvre, et c'est dit.
+  await field.fill("نص جديد");
+  await tab.evaluate(() => document.querySelector('meta[name="csrf-token"]')?.setAttribute("content", "x"));
+  await open.click();
+  await expect(tab.locator("#reply-status")).toContainText("L'aperçu n'a pas pu être préparé.");
+  await expect(dialog).toBeHidden();
+  await expect(tab.locator("#email-preview-body")).toBeEmpty();
   await context.close();
 });
 

@@ -77,9 +77,21 @@
   // « Aperçu de l'email » (P1-T19c2) : htmx place l'iframe de l'aperçu dans le dialogue, qui s'ouvre alors. Un refus
   // (texte vide) va dans le message d'état du formulaire et n'ouvre rien. À la fermeture, l'aperçu est retiré : le
   // dialogue ne montre jamais celui d'un texte plus ancien.
-  document.addEventListener("htmx:after:swap", () => {
+  // Toute autre réponse (page périmée, session finie, panne) ne laisse rien dans le dialogue et le dit.
+  document.addEventListener("htmx:after:swap", (event) => {
+    const button = event.detail?.ctx?.sourceElement;
     const dialog = document.getElementById("email-preview");
-    if (dialog instanceof HTMLDialogElement && !dialog.open && dialog.querySelector("iframe")) dialog.showModal();
+    const body = document.getElementById("email-preview-body");
+    const status = document.getElementById("reply-status");
+    if (!(button instanceof Element) || !button.matches(".reply-preview")) return;
+    if (!(dialog instanceof HTMLDialogElement) || !body || !status) return;
+    if (body.querySelector(":scope > iframe:only-child")) {
+      status.textContent = "";
+      if (!dialog.open) dialog.showModal();
+    } else {
+      body.replaceChildren();
+      if (!event.detail.ctx.hx?.retarget) status.textContent = button.dataset.failed ?? "";
+    }
   });
   document.addEventListener("DOMContentLoaded", () => {
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;

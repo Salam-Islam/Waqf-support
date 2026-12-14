@@ -153,7 +153,12 @@ async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame(pool: PgPool) -
     assert_eq!(header_of(&shown, "cache-control"), "no-store");
     assert_eq!(header_of(&shown, "referrer-policy"), "no-referrer");
     let html = &shown.body;
-    assert!(html.starts_with("<!DOCTYPE html>\n<html lang=\"fr\" dir=\"ltr\">"), "{html}");
+    // Seul ajout à l'email : un lien cliqué dans l'aperçu s'ouvre dans un autre onglet.
+    assert!(
+        html.starts_with("<!DOCTYPE html>\n<html lang=\"fr\" dir=\"ltr\"><head><base target=\"_blank\"><meta"),
+        "{html}"
+    );
+    assert_eq!(html.matches("<base").count(), 1);
     assert!(html.contains("<strong>Enregistrer</strong>"), "{html}");
     assert!(html.contains("<a href=\"https://example.org/g\" style=\"color:#2a3c9c\">le guide</a>"), "{html}");
     assert!(html.contains("Aïcha</strong><br>Waqf Support"), "signature : {html}");
@@ -251,7 +256,11 @@ async fn ac_p1_t19c_preview_is_private_single_use_and_short_lived(pool: PgPool) 
     assert_eq!(frame(&app, elsewhere, &agent).await?.status, StatusCode::NOT_FOUND, "autre conversation");
     // La demande pour une autre conversation n'a pas consommé l'aperçu ; la lecture, si.
     assert!(frame(&app, n, &agent).await?.body.contains("Premier texte"));
-    assert_eq!(frame(&app, n, &agent).await?.status, StatusCode::NOT_FOUND, "déjà servi");
+    // Déjà servi : 404, avec une explication lisible dans l'iframe (même CSP), sans rien de l'aperçu.
+    let gone = frame(&app, n, &agent).await?;
+    assert_eq!((gone.status, header_of(&gone, "content-security-policy")), (StatusCode::NOT_FOUND, FRAME_CSP));
+    assert!(gone.body.contains("<p>Cet aperçu n&#39;est plus disponible."), "{}", gone.body);
+    assert!(!gone.body.contains("Premier texte"), "{}", gone.body);
 
     assert_eq!(ask(&app, n, &agent, "Premier texte").await?.status, StatusCode::OK);
     assert_eq!(ask(&app, n, &agent, "Second texte").await?.status, StatusCode::OK);
@@ -304,10 +313,12 @@ async fn ac_p1_t19c_reply_field_offers_the_email_preview(pool: PgPool) -> R<()> 
         send(&app, Request::get(format!("/c/WS-{n}")).header(header::COOKIE, &agent.cookies).body(Body::empty())?)
             .await?
             .body;
+    // `hx-sync` : un double clic ne demande qu'un aperçu ; `data-failed` : le texte montré si la demande échoue.
     let button = format!(
         "<button type=\"button\" class=\"button-link reply-preview\" hx-post=\"/c/WS-{n}/preview\" \
-         hx-target=\"#email-preview-body\" hidden>Aperçu de l&#39;email</button>"
+         hx-target=\"#email-preview-body\" hx-sync=\"this:drop\" data-failed=\"L&#39;aperçu n&#39;a pas pu être préparé."
     );
+    assert!(page.contains(">Aperçu de l&#39;email</button>"), "{page}");
     assert!(page.contains(&button), "{page}");
     assert!(page.contains("<dialog id=\"email-preview\" aria-labelledby=\"email-preview-title\">"), "{page}");
     assert!(page.contains("<h2 id=\"email-preview-title\">Aperçu de l&#39;email</h2>"), "{page}");

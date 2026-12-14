@@ -142,7 +142,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   natif qui montre, dans une iframe isolée, l'email tel que le contact le recevra (dans la langue de l'email, pas
   celle de l'interface). Le bouton « Fermer » est placé avant l'iframe et reçoit le focus à l'ouverture : Échap ne
   ferme pas un dialogue dont le focus est dans une iframe isolée. À la fermeture, l'aperçu est retiré et le focus
-  revient au lien ; le brouillon ne change pas. Sur téléphone, la barre sous le champ passe à la ligne.
+  revient au lien ; le brouillon ne change pas. Sur téléphone, la barre sous le champ passe à la ligne. Un lien
+  cliqué dans l'aperçu s'ouvre dans un autre onglet (seul ajout à l'email : `<base target="_blank">`). Un double
+  clic ne demande qu'un aperçu ; un échec (page périmée, session finie) s'écrit dans le message d'état du champ.
+  L'aperçu montre l'email même si l'envoi serait refusé ensuite (demande fermée, contact sans adresse).
 - Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de

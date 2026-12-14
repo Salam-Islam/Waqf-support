@@ -65,7 +65,7 @@ impl<K: Eq + Hash + Clone, T> Pending<K, T> {
     }
 
     /// Range un état sans jamais refuser pour cause de table pleine : le plus ancien cède alors sa place. Pour un
-    /// état que son propriétaire peut redemander (aperçu d'email) ; `false` seulement si la table est inutilisable.
+    /// état que son propriétaire peut redemander (aperçu d'email) : une table pleine ne bloque personne durablement ; `false` seulement si la table est inutilisable.
     pub fn put_evicting(&self, key: K, value: T, now: Timestamp) -> bool {
         let Ok(mut map) = self.map.lock() else { return false };
         map.retain(|_, entry| self.live(entry.started, now));

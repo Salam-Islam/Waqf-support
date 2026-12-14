@@ -294,7 +294,7 @@ pub struct EmailPreview<'a> {
 #[must_use]
 pub fn preview_html(preview: &EmailPreview<'_>) -> String {
     let agent = one_line(preview.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
-    let number = one_line(preview.number, 20);
+    let number = one_line(preview.number, limits::REPLY_NUMBER_MAX_CHARS);
     let quote = preview.quoted.map(quote_of).filter(|q| !q.is_empty());
     html_of(&texts(preview.locale), &agent, &number, preview.body.as_str(), quote.as_deref())
 }
@@ -302,7 +302,7 @@ pub fn preview_html(preview: &EmailPreview<'_>) -> String {
 pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<ComposedEmail, ComposeError> {
     let t = texts(reply.locale);
     let agent = one_line(reply.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
-    let number = one_line(reply.number, 20);
+    let number = one_line(reply.number, limits::REPLY_NUMBER_MAX_CHARS);
     let (local, _) = reply.mailbox.as_str().split_once('@').ok_or(ComposeError::Address)?;
     let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
     let from = Mailbox::new(Some(format!("{agent} — {BRAND}")), address(reply.mailbox.as_str())?);
