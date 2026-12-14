@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{can_admin, can_assign, can_reply};
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
-use domain::richtext::{Block, Inline, blocks};
+use domain::richtext::{Block, Inline, authored_blocks, blocks};
 use domain::{ConversationNumber, limits};
 use store::conversation::RepoError;
 use store::inbox::{self, MessageRow, RecentRequest};
@@ -72,7 +72,8 @@ impl Message {
             (row.from_junk, "warn-from-junk"),
         ];
         let shown = row.new_text.as_deref().unwrap_or(&row.body);
-        let blocks = blocks(shown);
+        // Gras et lien avec libellé : seulement dans une réponse écrite par un agent (P1-T19c), jamais dans un texte reçu.
+        let blocks = if row.kind == "public_reply" { authored_blocks(shown) } else { blocks(shown) };
         let lines: usize =
             blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
         // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.

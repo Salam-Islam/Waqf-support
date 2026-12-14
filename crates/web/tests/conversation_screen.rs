@@ -501,3 +501,53 @@ async fn ac_p1_t19_long_message_is_folded(pool: PgPool) -> R<()> {
     }
     Ok(())
 }
+
+/// P1-T19c : dans une réponse écrite par un agent, `**texte**` s'affiche en gras et `[libellé](adresse)` en lien qui
+/// montre son libellé. Le même texte reçu d'un contact reste écrit tel quel : ni gras, ni libellé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    let body = "Appuyez sur **Enregistrer**, puis lisez [le guide \"complet\"](https://example.org/aide?page=2).";
+    msg(&pool, n, "inbound", body, 120, "none", false).await?;
+    msg(&pool, n, "public_reply", body, 60, "sent", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let all = articles(&page);
+    let (received, reply) = (all.first().ok_or("message reçu")?, all.get(1).ok_or("réponse")?);
+    assert!(reply.contains("Appuyez sur <strong>Enregistrer</strong>, puis lisez "), "{reply}");
+    let link = "<a href=\"https://example.org/aide?page=2\" target=\"_blank\" rel=\"noopener noreferrer\">le guide ";
+    assert!(reply.contains(link) && !reply.contains("\"complet\"") && reply.contains("complet"), "{reply}");
+    assert!(!reply.contains("**") && !reply.contains("]("), "{reply}");
+    assert!(!received.contains("<strong>Enregistrer") && received.contains("**Enregistrer**"), "{received}");
+    assert!(received.contains("](<a href=\"https://example.org/aide?page=2\""), "l'adresse reste visible : {received}");
+    Ok(())
+}
+
+/// P1-T19c : le champ de réponse porte trois boutons de mise en forme (gras, liste, lien), nommés pour un lecteur
+/// d'écran, qui n'envoient pas le formulaire ; cachés tant que le script ne les a pas montrés. Un lecteur seul
+/// (sans droit de répondre) ne les a pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t19c_reply_field_has_format_buttons(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 100).await?;
+    msg(&pool, n, "inbound", "Salam", 120, "none", false).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let tools =
+        page.split("<div class=\"reply-tools\"").nth(1).and_then(|s| s.split("</div>").next()).ok_or("boutons")?;
+    assert!(tools.starts_with(" role=\"group\" aria-label=\"Mise en forme\" hidden>"), "{tools}");
+    for (format, name) in [("bold", "Gras"), ("list", "Liste"), ("link", "Lien")] {
+        let button =
+            format!("<button type=\"button\" class=\"icon-button\" data-format=\"{format}\" aria-label=\"{name}\"");
+        assert!(tools.contains(&button), "{format} : {tools}");
+    }
+    assert_eq!(tools.matches("<button ").count(), 3);
+    assert!(page.contains("/static/waqf-compose.js"), "le script des boutons est servi par l'application");
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
+    assert!(!page.contains("reply-tools"), "pas de champ de réponse, pas de boutons");
+    Ok(())
+}
