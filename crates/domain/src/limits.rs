@@ -45,7 +45,7 @@ pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Le verdict ne juge que les sondes envoyées depuis moins longtemps que cela : après une extinction ou un arrêt long,
 /// une vieille sonde jamais revenue ne déclenche pas d'alerte avant que la sonde neuve ait eu sa chance.
 pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
-pub const CANARY_KEEP: Duration = Duration::from_hours(7 * 24);
+pub const CANARY_KEEP: Duration = Duration::from_hours(168);
 /// Email canari : au-delà de cet âge, une sonde jamais revenue n'est plus reconnue. Un email qui porterait son jeton
 /// devient une demande ordinaire, visible des agents.
 pub const CANARY_PROBE_MAX_AGE: Duration = Duration::from_hours(24);

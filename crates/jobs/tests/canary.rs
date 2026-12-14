@@ -291,6 +291,7 @@ struct Scripted {
 impl jobs::reception::Pause for Scripted {
     fn pause(&mut self, delay: std::time::Duration) -> impl Future<Output = bool> + Send {
         self.delays.push(delay);
+        assert!(self.delays.len() < 10, "la tâche ne s'arrête pas quand la pause le demande");
         let go = if self.answers.is_empty() { false } else { self.answers.remove(0) };
         std::future::ready(go)
     }
