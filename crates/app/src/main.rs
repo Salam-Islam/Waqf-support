@@ -309,17 +309,23 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
         imap_source(mailbox, secret)
     };
     jobs::supervise::every(&mut pause, limits::SETTLE_POLL_INTERVAL, || async {
+        let timed = jobs::pass_log::start("controle_envoyes");
         match jobs::outbox::settle_unknown(&pool, connect, web::SystemClock.now()).await {
-            Ok(settled) if settled != jobs::outbox::Settled::default() => {
-                tracing::info!(
-                    found = settled.found,
-                    absent = settled.absent,
-                    deferred = settled.deferred,
-                    "Envoyés contrôlé"
-                );
+            Ok(settled) => {
+                if settled.any() {
+                    tracing::info!(
+                        found = settled.found,
+                        absent = settled.absent,
+                        deferred = settled.deferred,
+                        "Envoyés contrôlé"
+                    );
+                }
+                timed.done(u64::from(settled.checked()));
             }
-            Ok(_) => {}
-            Err(error) => tracing::error!(%error, "contrôle d'Envoyés : base illisible"),
+            Err(error) => {
+                tracing::error!(%error, "contrôle d'Envoyés : base illisible");
+                timed.failed(0);
+            }
         }
     })
     .await;
@@ -334,17 +340,14 @@ async fn send_replies(
     prefix: ConversationPrefix,
     mut pause: StopPause,
 ) -> Exit {
-    use domain::ports::Clock;
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
-        for _ in 0..limits::OUTBOX_BATCH_MAX {
-            match jobs::outbox::run_once(&pool, keys.signer(), &prefix, &open, web::SystemClock.now()).await {
-                Ok(jobs::outbox::Outcome::Idle) => break,
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::error!(%error, "envoi des réponses : base illisible");
-                    break;
-                }
+        let timed = jobs::pass_log::start("envoi");
+        match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, &open, &web::SystemClock).await {
+            (handled, Ok(())) => timed.done(handled),
+            (handled, Err(error)) => {
+                tracing::error!(%error, "envoi des réponses : base illisible");
+                timed.failed(handled);
             }
         }
     })

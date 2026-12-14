@@ -6,6 +6,7 @@ pub mod canary;
 pub mod health;
 pub mod heartbeat;
 pub mod outbox;
+pub mod pass_log;
 pub mod processing;
 pub mod reception;
 pub mod render;

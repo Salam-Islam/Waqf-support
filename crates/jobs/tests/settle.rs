@@ -83,6 +83,15 @@ async fn fixture(pool: &PgPool) -> Result<(), Error> {
     Ok(())
 }
 
+/// P2-T19 : les contrôles menés au bout sont ceux qui ont trouvé la copie et ceux qui ne l'ont pas trouvée.
+#[test]
+fn ac_p2_t19_settled_counts_checks_done() {
+    assert_eq!(Settled { found: 2, absent: 1, deferred: 4 }.checked(), 3);
+    assert!(!Settled::default().any(), "rien à contrôler");
+    assert!(Settled { found: 0, absent: 0, deferred: 1 }.any(), "un contrôle impossible compte aussi");
+    assert!(Settled { found: 1, absent: 0, deferred: 0 }.any());
+}
+
 async fn settle(app: &PgPool, folder: &Folder, at: i64) -> Result<Settled, Error> {
     let connect = |_: &MailboxConfig| Ok::<_, SourceError>(Shared(folder));
     Ok(settle_unknown(app, connect, Timestamp::from_unix_micros(at)?).await?)
