@@ -232,7 +232,7 @@ effaçables (SPEC F-CONTACT-4). C'est ce qui rend l'effacement RGPD compatible a
 
 **Existe** — écriture standard (`store::conversation::PgRepo::commit`), worker d'envoi (`jobs::outbox`), ingestion idempotente, audit dans la transaction.
 Le `NOTIFY conv_changed` est bien émis, mais personne ne l'écoute (**Prévu**, P1-T8c).
-**Prévu** — table `presence` et son battement (P1-T11c) ; aucune table `presence` n'existe.
+**Existe** — table `presence` et son battement (P1-T11c, `store::presence`).
 
 **Écriture standard (dans `app`) :**
 ```
@@ -260,7 +260,9 @@ une tentative dont le résultat est inconnu sans vérifier d'abord le dossier «
 hachage, lit le dernier `hash`, calcule le suivant et insère la ligne. L'audit est ainsi écrit dans la même transaction que l'état, sans donner à l'application
 le droit d'écrire directement dans la table.
 
-**Soft-locks (Prévu, P1-T11c) :** table `presence` (TTL de 30 s), mise à jour par battement htmx, purgée par un job. Purement informative ;
+**Présence (Existe, P1-T11c) :** table `presence` (TTL de 30 s), mise à jour par un battement htmx toutes les 10 s (`viewing`, ou `composing`
+quand le champ de réponse n'est pas vide) ; chaque battement efface au plus 100 lignes expirées, sans tâche de fond. Un collègue qui écrit
+(`composing`) fait confirmer l'envoi d'une réponse à la même demande. Purement informative ;
 la sécurité contre les doubles réponses vient du **verrou optimiste** (`version`).
 
 ## 8. Recherche multilingue
@@ -307,7 +309,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
 | POST | `/c/{number}/note` | agent | Note interne | **Prévu** (P1-T10) : pas de route |
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
-| POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
+| POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
 | GET/POST | `/kb/…` | kb_editor | Articles, bulletins, arbre | **Prévu** (P4-T1) |
 | GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |

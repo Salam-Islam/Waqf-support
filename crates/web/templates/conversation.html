@@ -116,6 +116,10 @@
 </article>
 {%- endfor %}
 </div>
+{#- Présence (P1-T11c) : battement à l'ouverture, toutes les 10 s, et dès que le champ de réponse se remplit ou se vide
+(`waqf-compose.js` change `kind` et lance `presencechange`). Un refus ou une panne ne change rien au bandeau. #}
+<form id="presence" hx-post="/c/{{ number }}/presence" hx-trigger="load, every {{ domain::limits::PRESENCE_BEAT_SECS }}s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>
+<div id="presence-list" class="presence-list"></div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" role="status"></p>
 <form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-restored="{{ tr.msg("reply-restored") }}">

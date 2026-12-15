@@ -144,6 +144,15 @@ pub const MAX_EVENTS_PER_COMMAND: usize = 2;
 /// Tags posés sur une même conversation (borne de `Conversation::tags`).
 pub const MAX_TAGS_PER_CONVERSATION: usize = 20;
 
+/// Présence sur une demande (P1-T11c, F-COLLAB-4) : un battement vaut 30 s ; la page en envoie un toutes les 10 s
+/// (`PRESENCE_BEAT_SECS`, lu par le gabarit), donc une présence survit à deux battements perdus.
+pub const PRESENCE_TTL: Duration = Duration::from_secs(30);
+pub const PRESENCE_BEAT_SECS: u64 = 10;
+/// Autres agents nommés sur une page (le reste n'est pas affiché).
+pub const PRESENCE_SHOWN_MAX: u16 = 10;
+/// Présences expirées effacées par battement : chaque battement en écrit au plus une, la table ne grossit donc pas.
+pub const PRESENCE_PURGE_MAX: u16 = 100;
+
 // Compteurs stockés en `bigint` (DATA_MODEL.md) : numéro de conversation `<préfixe>-n` et version (verrou optimiste).
 pub const CONVERSATION_NUMBER_MAX: u64 = i64::MAX.unsigned_abs();
 /// Préfixe des numéros de conversation (`config.toml`, ADR 0014) : 1 à 5 lettres majuscules ASCII.

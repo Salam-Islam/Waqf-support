@@ -4,11 +4,11 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
+> Tables **Prévues** (12) : `macros`, `drafts`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
-> et `presence_kind` sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
+> Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
 - Les migrations sont gérées par `sqlx migrate`, numérotées, **jamais modifiées après fusion**. Une évolution suit le schéma *expand → migrate → contract* : 3 migrations, aucune interruption de service.
@@ -426,12 +426,15 @@ CREATE TABLE drafts (
 );
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
--- État : Prévu (P1-T11c). Aucune migration ne la crée.
+-- État : Existe (migration 0036, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et
+-- par demande, remplacée à chaque battement (toutes les 10 s), valable 30 s (`limits::PRESENCE_TTL`, heure de l'application).
+-- Pas de tâche de purge : chaque battement efface au plus 100 lignes expirées (`limits::PRESENCE_PURGE_MAX`).
+-- app_rw : SELECT, INSERT, DELETE, UPDATE (kind, expires_at) ; app_ro : SELECT. Aucune donnée personnelle.
 CREATE TABLE presence (
-  conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
-  agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   kind            presence_kind NOT NULL,
-  expires_at      timestamptz NOT NULL,
+  expires_at      timestamptz NOT NULL,                -- index presence_expires_at_idx
   PRIMARY KEY (conversation_id, agent_id)
 );
 
