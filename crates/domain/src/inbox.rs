@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::{AgentId, Timestamp};
+use crate::{AgentId, Locale, Timestamp};
 
 /// *En retard (SLA)* arrivera avec les SLA (P1-T12, décision D1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +131,34 @@ impl ReplyFilter {
 
     pub fn parse(input: &str) -> Option<Self> {
         (input == Self::Awaited.as_str()).then_some(Self::Awaited)
+    }
+}
+
+/// Filtre de la liste par langue de la demande (F-INBOX-2, P1-T14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageFilter {
+    /// Les demandes de cette langue.
+    Is(Locale),
+    /// Les demandes dont la langue n'est pas connue (ni reconnue à la réception, ni donnée par un agent).
+    Unknown,
+}
+
+impl LanguageFilter {
+    /// Nom dans l'URL (`?language=`) : le code de la langue, ou `und` (« indéterminée », BCP 47) pour une langue inconnue.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Is(locale) => locale.as_str(),
+            Self::Unknown => "und",
+        }
+    }
+
+    /// `und`, ou un code de langue déjà écrit sous sa forme canonique (`fr`, pas `FR` ni `fr-FR`) ; rien d'autre.
+    pub fn parse(input: &str) -> Option<Self> {
+        if input == Self::Unknown.as_str() {
+            return Some(Self::Unknown);
+        }
+        Locale::parse(input).ok().filter(|locale| locale.as_str() == input).map(Self::Is)
     }
 }
 

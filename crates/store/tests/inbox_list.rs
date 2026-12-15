@@ -1,7 +1,8 @@
-//! P1-T14 : filtres de la liste de l'inbox par agent et par ancienneté, au niveau de la requête. Données inventées.
+//! P1-T14 : filtres de la liste de l'inbox par agent, par ancienneté et par langue, au niveau de la requête.
+//! Données inventées.
 
-use domain::inbox::{AssigneeFilter, InboxSort, InboxView, ReplyFilter};
-use domain::{AgentId, Timestamp};
+use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::{AgentId, Locale, Timestamp};
 use sqlx::PgPool;
 use store::inbox::{self, ListFilter};
 
@@ -154,5 +155,42 @@ async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent(pool: PgPool) -> TestR
             assert_eq!(Some(rest.as_slice()), full.get(at + 1..), "après {number}, {filter:?}");
         }
     }
+    Ok(())
+}
+
+/// Langue : une demande dont la langue est ce code exact ; « inconnue » : une demande sans langue, jamais une demande
+/// d'une autre langue. Le filtre se cumule avec les autres.
+#[sqlx::test]
+async fn ac_p1_t14_list_filters_by_language(pool: PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
+    )
+    .bind(ME)
+    .execute(&pool)
+    .await?;
+    let french = conv(&pool, Some(ME), 10).await?;
+    let arabic = conv(&pool, None, 20).await?;
+    let arabic_mine = conv(&pool, Some(ME), 30).await?;
+    let unknown = conv(&pool, None, 40).await?;
+    let russian = conv(&pool, None, 50).await?;
+    for (number, code) in [(french, "fr"), (arabic, "ar"), (arabic_mine, "ar"), (russian, "ru")] {
+        sqlx::query("UPDATE conversations SET language = $2 WHERE number = $1")
+            .bind(number)
+            .bind(code)
+            .execute(&pool)
+            .await?;
+    }
+    let by = |language| ListFilter { language: Some(language), ..ListFilter::default() };
+    let is = |code: &str| -> TestResult<ListFilter> { Ok(by(LanguageFilter::Is(Locale::parse(code)?))) };
+    assert_eq!(numbers(&pool, ListFilter::default()).await?, [french, arabic, arabic_mine, unknown, russian]);
+    assert_eq!(numbers(&pool, is("fr")?).await?, [french]);
+    assert_eq!(numbers(&pool, is("ar")?).await?, [arabic, arabic_mine]);
+    assert_eq!(numbers(&pool, is("ru")?).await?, [russian]);
+    assert!(numbers(&pool, is("en")?).await?.is_empty());
+    assert_eq!(numbers(&pool, by(LanguageFilter::Unknown)).await?, [unknown]);
+    let mine_in_arabic = ListFilter { assignee: Some(AssigneeFilter::Me), ..is("ar")? };
+    assert_eq!(numbers(&pool, mine_in_arabic).await?, [arabic_mine]);
+    let unknown_mine = ListFilter { assignee: Some(AssigneeFilter::Me), ..by(LanguageFilter::Unknown) };
+    assert!(numbers(&pool, unknown_mine).await?.is_empty());
     Ok(())
 }

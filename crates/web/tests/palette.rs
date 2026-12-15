@@ -243,7 +243,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
     let all = options(p);
     let target = |attrs: &str| attr(attrs, "data-target").map(str::to_owned).unwrap_or_default();
     let (views, filters): (Vec<_>, Vec<_>) = all.iter().partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
-    assert_eq!((views.len(), filters.len()), (6, 5), "{p}");
+    assert_eq!((views.len(), filters.len()), (6, 6), "{p}");
     assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     for (_, attrs, key) in filters {
         let target = target(attrs);

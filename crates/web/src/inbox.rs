@@ -9,7 +9,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::conversation::Priority;
 use domain::inbox::{
-    AgeFilter, AssigneeFilter, InboxSort, InboxView, RelativeTime, ReplyFilter, neutralize_bidi, relative_time,
+    AgeFilter, AssigneeFilter, InboxSort, InboxView, LanguageFilter, RelativeTime, ReplyFilter, neutralize_bidi,
+    relative_time,
 };
 use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
@@ -18,7 +19,7 @@ use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter};
 use store::tags::{CatalogueTag, TagState};
 
-use crate::conversation_page::{priority_key, tag_label};
+use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
@@ -145,6 +146,7 @@ pub(crate) struct Filters {
     pub(crate) assignee: Option<AssigneeFilter>,
     pub(crate) age: Option<AgeFilter>,
     pub(crate) reply: Option<ReplyFilter>,
+    pub(crate) language: Option<LanguageFilter>,
     /// Le tri voyage avec les filtres : même lecture, mêmes liens, même pastille.
     pub(crate) sort: Option<InboxSort>,
 }
@@ -157,6 +159,7 @@ pub(crate) struct FiltersRead {
     assignee: Option<Option<AssigneeFilter>>,
     age: Option<Option<AgeFilter>>,
     reply: Option<Option<ReplyFilter>>,
+    language: Option<Option<LanguageFilter>>,
     sort: Option<Option<InboxSort>>,
 }
 
@@ -168,6 +171,7 @@ impl FiltersRead {
             assignee: Some(None),
             age: Some(None),
             reply: Some(None),
+            language: Some(None),
             sort: Some(None),
         };
         for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -178,6 +182,7 @@ impl FiltersRead {
                 "assignee" => read.assignee = read.assignee.and(filter_value(&value, AssigneeFilter::parse)),
                 "older" => read.age = read.age.and(filter_value(&value, AgeFilter::parse)),
                 "reply" => read.reply = read.reply.and(filter_value(&value, ReplyFilter::parse)),
+                "language" => read.language = read.language.and(filter_value(&value, LanguageFilter::parse)),
                 "sort" => read.sort = read.sort.and(filter_value(&value, InboxSort::parse)),
                 _ => {}
             }
@@ -197,18 +202,21 @@ impl Filters {
             assignee: read.assignee.flatten(),
             age: read.age.flatten(),
             reply: read.reply.flatten(),
+            language: read.language.flatten(),
             sort: read.sort.flatten(),
         }
     }
 
-    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&tag=…&sort=…` : seules des formes canoniques (énumérations,
-    /// identifiant d'agent réécrit, identifiant court d'étiquette déjà validé), jamais la valeur reçue.
+    /// Suite d'une adresse, `&priority=…&assignee=…&older=…&reply=…&language=…&tag=…&sort=…` : seules des formes
+    /// canoniques (énumérations, identifiant d'agent réécrit, code de langue et identifiant court d'étiquette déjà
+    /// validés), jamais la valeur reçue.
     pub(crate) fn query(&self) -> String {
         let pairs = [
             ("priority", self.priority.map(|p| p.as_str().to_owned())),
             ("assignee", self.assignee.map(AssigneeFilter::param)),
             ("older", self.age.map(|age| age.as_str().to_owned())),
             ("reply", self.reply.map(|reply| reply.as_str().to_owned())),
+            ("language", self.language.map(|language| language.as_str().to_owned())),
             ("tag", self.tag.as_ref().map(|slug| slug.as_str().to_owned())),
             ("sort", self.sort.map(|sort| sort.as_str().to_owned())),
         ];
@@ -251,6 +259,8 @@ pub(crate) struct Chip {
     pub(crate) href: String,
     /// Nom accessible du lien : « Retirer le filtre », puis le texte visible.
     pub(crate) label: String,
+    /// Langue de la valeur quand elle est écrite dans une autre langue que celle de l'agent (nom d'une langue).
+    pub(crate) lang: Option<String>,
 }
 
 /// Valeur d'un filtre de l'adresse : vide, pas de filtre (le formulaire envoie `priority=` pour « Toutes ») ; sinon une
@@ -294,6 +304,8 @@ pub(crate) struct Screen {
     pub(crate) age_options: Vec<FilterOption>,
     pub(crate) reply_options: Vec<FilterOption>,
     pub(crate) sort_options: Vec<FilterOption>,
+    /// Choix du filtre par langue : (code, nom, choisi), remplis par `localise`.
+    pub(crate) language_options: Vec<(String, String, bool)>,
     /// Choix du filtre par agent : (valeur, libellé, choisi), remplis par `localise` à partir de `agents`.
     pub(crate) assignee_options: Vec<(String, String, bool)>,
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
@@ -353,6 +365,7 @@ pub(crate) async fn load_screen(
             assignee,
             created_before,
             reply: filters.reply,
+            language: filters.language,
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
@@ -431,6 +444,7 @@ pub(crate) async fn load_screen(
         age_options,
         reply_options,
         sort_options,
+        language_options: Vec::new(),
         assignee_options: Vec::new(),
         // « À moi » me désigne déjà.
         agents: agents.into_iter().filter(|a| a.id != me).collect(),
@@ -481,6 +495,30 @@ impl Screen {
                 })
                 .collect();
         }
+        // Chaque langue dans sa propre langue, « Inconnue » dans celle de l'agent ; une langue reçue hors de la liste
+        // reste nommée par son code.
+        let language = all.language.map(|l| match l {
+            LanguageFilter::Is(_) => known_language(l.as_str()).map_or(l.as_str(), |(_, name)| name).to_owned(),
+            LanguageFilter::Unknown => tr.msg("details-language-unknown"),
+        });
+        if !self.priority_options.is_empty() {
+            let chosen = all.language.map(|l| l.as_str().to_owned());
+            let mut options: Vec<(String, String)> =
+                LANGUAGES.iter().map(|(code, name)| ((*code).to_owned(), (*name).to_owned())).collect();
+            options.push((LanguageFilter::Unknown.as_str().to_owned(), tr.msg("details-language-unknown")));
+            if let (Some(value), Some(name)) = (&chosen, &language)
+                && !options.iter().any(|(v, _)| v == value)
+            {
+                options.push((value.clone(), name.clone()));
+            }
+            self.language_options = options
+                .into_iter()
+                .map(|(value, label)| {
+                    let selected = chosen.as_deref() == Some(value.as_str());
+                    (value, label, selected)
+                })
+                .collect();
+        }
         let tag = catalogue.iter().find(|t| chosen == Some(t.slug.as_str())).map(|t| tag_label(t, tr.lang()));
         let chips = [
             (
@@ -491,6 +529,7 @@ impl Screen {
             ("filter-assignee", assignee, Filters { assignee: None, ..all.clone() }),
             ("filter-older", all.age.map(|a| tr.msg(age_label(a))), Filters { age: None, ..all.clone() }),
             ("filter-reply", all.reply.map(|_| tr.msg("filter-reply-awaited")), Filters { reply: None, ..all.clone() }),
+            ("filter-language", language, Filters { language: None, ..all.clone() }),
             ("filter-tag", tag, Filters { tag: None, ..all.clone() }),
             ("filter-sort", all.sort.map(|_| tr.msg("filter-sort-recent")), Filters { sort: None, ..all.clone() }),
         ];
@@ -504,7 +543,12 @@ impl Screen {
                 } else {
                     format!("{} {} {value}", tr.msg("filter-remove"), tr.msg(kind))
                 };
-                Some(Chip { kind, value, href: format!("{}?view={}{}", self.base, self.view, rest.query()), label })
+                let lang = match all.language {
+                    Some(LanguageFilter::Is(locale)) if kind == "filter-language" => Some(locale.as_str().to_owned()),
+                    _ => None,
+                };
+                let href = format!("{}?view={}{}", self.base, self.view, rest.query());
+                Some(Chip { kind, value, href, label, lang })
             })
             .collect();
         // Commandes « Filtrer par… » de la palette : chacune désigne un champ présent du panneau de filtres.
@@ -514,6 +558,7 @@ impl Screen {
                 (true, "filter-assignee", "palette-filter-assignee", "focus", "#assignee-filter"),
                 (true, "filter-older", "palette-filter-older", "focus", "#older-filter"),
                 (true, "filter-reply", "palette-filter-reply", "focus", "#reply-filter"),
+                (true, "filter-language", "palette-filter-language", "focus", "#language-filter"),
                 (true, "filter-sort", "palette-filter-sort", "focus", "#sort-filter"),
                 (!self.tag_options.is_empty(), "filter-tag", "palette-filter-tag", "focus", "#tag-filter"),
                 (!self.chips.is_empty(), "filter-clear", "filter-clear", "click", "#filter-clear"),
@@ -578,8 +623,8 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         return StatusCode::NOT_FOUND.into_response();
     };
     // Un filtre illisible est refusé : l'ignorer montrerait une liste non filtrée que l'agent croirait filtrée.
-    let (Some(priority), Some(assignee), Some(age), Some(reply), Some(sort)) =
-        (read.priority, read.assignee, read.age, read.reply, read.sort)
+    let (Some(priority), Some(assignee), Some(age), Some(reply), Some(language), Some(sort)) =
+        (read.priority, read.assignee, read.age, read.reply, read.language, read.sort)
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -588,7 +633,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         &principal,
         view,
         after,
-        &Filters { tag, priority, assignee, age, reply, sort },
+        &Filters { tag, priority, assignee, age, reply, language, sort },
         None,
     )
     .await

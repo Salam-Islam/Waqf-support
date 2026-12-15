@@ -686,7 +686,7 @@ tâches `AutoResolve` et `AutoClose`, alerte externe qui lit `/tasksz` (P2-T7), 
 Présent en partie seulement :
 
 - **Notes internes** : `domain` sait décider `AddNote` (événement `InternalNoteAdded`) et la base a le type `internal_note`, mais aucune route ni aucun écran n'en écrit.
-- **Recherche** : aucune colonne ni requête de recherche plein texte ; la liste se filtre par vue et par étiquette.
+- **Recherche** : aucune colonne ni requête de recherche plein texte ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue.
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 

@@ -223,7 +223,7 @@ fn status_actions(status: &str, admin: bool) -> Vec<(&'static str, &'static str)
 
 /// Langues qu'un agent peut donner à une demande (P1-T13c3) : celles que la réception sait reconnaître
 /// (`domain::language`), chacune nommée dans sa propre langue, les plus fréquentes d'abord.
-const LANGUAGES: [(&str, &str); 9] = [
+pub(crate) const LANGUAGES: [(&str, &str); 9] = [
     ("fr", "Français"),
     ("ar", "العربية"),
     ("en", "English"),
