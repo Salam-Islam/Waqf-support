@@ -113,3 +113,36 @@ async fn ac_p1_t15_history_of_unverified_contact_is_count_only(pool: PgPool) -> 
     assert_eq!(address_history(&mut conn, current, None).await?, Some(AddressHistory::Hidden { others: 2 }));
     Ok(())
 }
+
+#[sqlx::test]
+async fn ac_p1_t15_history_cursor_is_stable_on_ties_and_new_arrivals(pool: PgPool) -> TestResult {
+    let page = usize::from(limits::HISTORY_PAGE_MAX);
+    let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
+    // `page + 5` demandes reçues au même instant : seul l'identifiant les départage.
+    sqlx::query(
+        "INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
+         SELECT $1::uuid, 'email', 'meme-instant-' || g, 'open', now(), '2026-01-01T00:00:00Z'
+         FROM generate_series(1, $2) g",
+    )
+    .bind(&nadia)
+    .bind(i32::try_from(page + 5)?)
+    .execute(&pool)
+    .await?;
+    let current = ConversationNumber::new(u64::try_from(
+        sqlx::query_scalar::<_, i64>("SELECT min(number) FROM conversations").fetch_one(&pool).await?,
+    )?)?;
+    let mut conn = pool.acquire().await?;
+    let (_, first, next) = listed(address_history(&mut conn, current, None).await?)?;
+    let after = ConversationNumber::new(u64::try_from(next.ok_or("page suivante")?)?)?;
+    // Une demande arrive entre deux pages : elle ne décale pas la page suivante.
+    conversation(&pool, &nadia, "nouvelle", 0).await?;
+    let (total, second, next) = listed(address_history(&mut conn, current, Some(after)).await?)?;
+    assert_eq!(total, i64::try_from(page + 6)?);
+    assert_eq!(next, None);
+    let mut all: Vec<String> = first.into_iter().chain(second).map(|(s, _)| s).collect();
+    assert!(!all.contains(&"nouvelle".to_owned()), "{all:?}");
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), page + 5, "ni trou ni répétition : {all:?}");
+    Ok(())
+}

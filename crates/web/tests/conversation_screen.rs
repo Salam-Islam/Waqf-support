@@ -697,9 +697,10 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let page = usize::from(domain::limits::HISTORY_PAGE_MAX);
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    // Reçues dans l'ordre d'insertion (`created_at` par défaut) : `courante` est la plus ancienne.
     let current = conv(&pool, &nadia, "courante", "open", 10).await?;
     for i in 0..page + 1 {
-        conv(&pool, &nadia, &format!("ancienne-{i:02}"), "resolved", 100).await?;
+        conv(&pool, &nadia, &format!("suivante-{i:02}"), "resolved", 10).await?;
     }
     let omar = new_contact(&pool, "Omar", "omar@example.net", false).await?;
     conv(&pool, &omar, "omar-secret", "open", 10).await?;
@@ -714,7 +715,10 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
     assert!(first.contains("<span class=\"count\">27</span>"), "nombre exact : {first}");
     assert!(!first.contains("omar-secret"), "{first}");
     assert_eq!(first.matches("<tr class=\"history-row").count(), page, "page bornée : {first}");
-    assert!(first.contains(&format!("ancienne-{:02}", page)), "plus récente d'abord : {first}");
+    let (_, body) = first.split_once("<tbody>").ok_or("tableau")?;
+    let newest = body.find(&format!("suivante-{page:02}")).ok_or("plus récente")?;
+    let next_one = body.find(&format!("suivante-{:02}", page - 1)).ok_or("suivante")?;
+    assert!(newest < next_one, "plus récente d'abord");
     assert!(!first.contains("courante"), "la plus ancienne est en page 2 : {first}");
     let (_, rest) = first.split_once(&format!("href=\"{history}?before=WS-")).ok_or("page suivante")?;
     let (cursor, _) = rest.split_once('"').ok_or("curseur")?;

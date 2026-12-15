@@ -24,7 +24,7 @@
 </thead>
 <tbody>
 {%- for r in rows %}
-<tr class="history-row">
+<tr class="history-row"{% if r.current %} aria-current="true"{% endif %}>
 <td><time dir="ltr">{{ r.received }}</time></td>
 <td>{% if r.current %}<bdi>{{ r.subject }}</bdi> · <strong>{{ tr.msg("history-current") }}</strong>{% else %}<a href="/c/{{ r.number }}"><bdi>{{ r.subject }}</bdi></a>{% endif %} <bdi dir="ltr" class="hint">{{ r.number }}</bdi>{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</td>
 <td>{{ tr.msg(r.status) }}</td>

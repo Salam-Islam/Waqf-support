@@ -428,7 +428,8 @@ pub enum AddressHistory {
 }
 
 /// Toutes les demandes de la personne de la demande `number` (même règle que `address_requests`), par pages
-/// de `limits::HISTORY_PAGE_MAX`, après la demande `before` (curseur inconnu : page vide). Demande inconnue : `None`.
+/// de `limits::HISTORY_PAGE_MAX`, après la demande `before` (n'importe quelle demande, qui ne sert que de repère
+/// `(created_at, id)` ; inconnue ou supprimée : page vide). Demande inconnue : `None`.
 pub async fn address_history(
     conn: &mut PgConnection,
     number: ConversationNumber,
