@@ -145,6 +145,8 @@ struct ConversationPage<'a> {
     older: i64,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
+    /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
+    reply_owner: String,
     /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
@@ -479,6 +481,7 @@ pub(crate) async fn page(
             messages,
             older,
             reply_version,
+            reply_owner: me.clone().unwrap_or_default(),
             email_verified,
             triage,
             shortcuts,

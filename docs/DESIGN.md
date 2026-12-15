@@ -146,6 +146,11 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   cliqué dans l'aperçu s'ouvre dans un autre onglet (seul ajout à l'email : `<base target="_blank">`). Un double
   clic ne demande qu'un aperçu ; un échec (page périmée, session finie) s'écrit dans le message d'état du champ.
   L'aperçu montre l'email même si l'envoi serait refusé ensuite (demande fermée, contact sans adresse).
+- Champ compact et brouillon (P1-T20) : vide, le champ a deux lignes et laisse au moins 60 % de la colonne au fil,
+  même sur un portable à 529 px utiles ; il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile. Outils,
+  aperçu et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque ; l'avertissement d'adresse
+  non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
+  accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
   changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
   rechargement, la réponse revient dans le champ (qui reçoit le focus) avec « Relisez les nouveaux messages avant
