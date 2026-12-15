@@ -286,10 +286,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     let contact = contact(&mut tx, claimed_sender(r.email), r.email.from.display_name.as_deref()).await?;
     let status = effects(r.category).status;
     // Langue (P1-T13c) : celle du message est toujours gardée avec lui ; `for_request` dit s'il peut la donner à la
-    // demande. Celui qui ouvre une demande en est le contact.
+    // demande.
     let language = r.email.language.as_ref();
     let spoken = |sender| for_request(language, r.category, sender).map(domain::Locale::as_str);
-    let opening = spoken(SenderCheck::Contact);
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -316,12 +315,10 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
             (conversation, sender == SenderCheck::Mismatch)
         }
         ThreadDecision::NewLinked { previous, sender } => {
-            (open(&mut tx, &r, &contact, Some(previous), opening, caps).await?, sender == SenderCheck::Mismatch)
+            (open(&mut tx, &r, &contact, Some(previous), caps).await?, sender == SenderCheck::Mismatch)
         }
         // Un expéditeur illisible (D4) ou dont DMARC échoue n'est le contact de personne : rien d'automatique ne lui répond.
-        ThreadDecision::New => {
-            (open(&mut tx, &r, &contact, None, opening, caps).await?, claimed_sender(r.email).is_none())
-        }
+        ThreadDecision::New => (open(&mut tx, &r, &contact, None, caps).await?, claimed_sender(r.email).is_none()),
     };
     let id = conversation.to_string();
     sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
@@ -417,7 +414,6 @@ async fn open(
     r: &Received<'_>,
     contact: &str,
     previous: Option<ConversationId>,
-    language: Option<&str>,
     caps: ReceptionCaps,
 ) -> Result<ConversationId, RepoError> {
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
@@ -440,7 +436,8 @@ async fn open(
     .bind(r.now.as_unix_micros())
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
-    .bind(language)
+    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
+    .bind(for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact).map(domain::Locale::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;
