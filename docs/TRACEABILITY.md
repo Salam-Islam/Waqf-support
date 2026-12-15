@@ -42,8 +42,14 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-WIDGET-4 | P3-T3 | `prop_ack_never_echoes_input` |
 | AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` |
 | AC-WIDGET-6 | P3-T1 | `ac_p3_t1_unverified_not_linked_to_contact` |
-| AC-BOT-1 | P5-T2 | `prop_bot_tree_human_exit` |
-| AC-BOT-2 | P5-T1 | `ac_p5_t1_invalid_tree_rejected`, preuve K10 |
+| AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit`) |
+| AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |
+| AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published`, `ac_p5_t3_macro_of_cited_response_uses_live_text`, `ac_p5_t6_save_has_no_public_effect` |
+| AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
+| AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
+| AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
+| AC-BOT-7 | P5-T3 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries` |
+| AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` |
 | AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` |
@@ -61,7 +67,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-CONV-4 | P2-T4 |
 | F-CONV-5 | **Après la bascule** (non planifié) |
 | F-COLLAB-1 à F-COLLAB-5 | P1-T10, P1-T11, P1-T12 |
-| F-MACRO-1 à F-MACRO-4 | P1-T12, P5-T4 |
+| F-MACRO-1 à F-MACRO-4 | P1-T12 (bibliothèque de réponses), P5-T3 (texte d'une réponse citée par la version en ligne) |
 | F-CONTACT-1 à F-CONTACT-3 | P1-T16 |
 | F-CONTACT-4, F-CONTACT-5, F-GDPR-1 | P2-T8b |
 | F-GDPR-2 | Textes fournis par l'association (hors code) |
@@ -69,8 +75,11 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-SENSITIVE-1, F-SENSITIVE-2 | P1-T8a, P1-T11 (étiquettes) ; justificatifs : P1-T7 |
 | F-SENSITIVE-3 | P6-T5, P7-T1 |
 | F-WIDGET-1 à F-WIDGET-7, F-WIDGET-4b | P3-T1 à P3-T4 |
-| F-WIDGET-8 | P5-T2 |
-| F-BOT-1 à F-BOT-4 | P5-T1 à P5-T4 |
+| F-WIDGET-8 | P5-T4 |
+| F-BOT-1 à F-BOT-4 | P5-T1, P5-T2, P5-T4 |
+| F-BOT-6, F-BOT-7, F-BOT-9 | P5-T3, P5-T5, P5-T6 |
+| F-BOT-8 | P5-T5, P5-T6, P5-T7 ; essai d'usage de chaque palier (BOT §2) ; import du vrai contenu : P5-T9 |
+| F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
 | F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
 | F-BULLETIN-1 à F-BULLETIN-3 | P4-T4 |

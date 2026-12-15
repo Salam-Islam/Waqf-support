@@ -1,0 +1,337 @@
+# BOT — le bot à boutons et son éditeur
+
+Ce document décrit le bot de qualification (SPEC §11) et l'écran qui permet à l'équipe de le lire, de le corriger et de le mettre en ligne sans code.
+Il a été validé par le propriétaire le 15 décembre 2026 (décisions V1 à V6 de la §12). L'architecture est fixée par l'ADR 0016, les tâches sont
+P5-T1 à P5-T9 du PLAN, les critères sont `AC-BOT-…` de SPEC §11. Tous les libellés de ce document sont inventés : le dépôt ne contient aucun
+contenu réel de bot (le seul bot du dépôt est l'exemple neutre de `docs/BOT_TREE.yaml`, converti en JSON par P5-T2).
+
+**En une phrase** : seul un bot qui a passé la vérification peut devenir une version, seule une version figée peut être en ligne, et seule la
+version en ligne atteint le public.
+
+## 1. Cinq règles
+
+1. Le bot est un **plan indenté** (accueil, thèmes, sujets, réponses), pas un dessin à flèches.
+2. Rien n'arrive au public sans le geste **« Mettre en ligne »**, signé par la clé d'accès (passkey) de la personne. Chaque mise en ligne crée
+   une **version figée, textes compris**.
+3. Une mise en ligne ne passe que si la **vérification automatique** ne trouve aucune erreur.
+4. On revient à une ancienne version en un geste, et **tout agent peut arrêter le bot** en urgence : le formulaire de contact reste.
+5. Les réponses viennent de la **bibliothèque partagée avec les macros** (P1-T12). L'arabe et l'anglais sont écrits par des humains, jamais par
+   une machine. Aucun modèle d'IA n'est appelé dans l'éditeur ni dans le parcours (l'IA du bot, F-BOT-5, reste en P7).
+
+## 2. Trois paliers
+
+| Palier | Ce que l'équipe peut faire | Essai avant le palier suivant (5 personnes) |
+|---|---|---|
+| 1. Voir (P5-T5) | Lire le plan dans chaque langue, cliquer dans l'aperçu comme un visiteur, signaler une réponse, arrêter le bot | 4 sur 5 trouvent ce que le bot répond sur un sujet donné, en arabe, en moins d'une minute (médiane) |
+| 2. Corriger (P5-T6) | Corriger un texte et le mettre en ligne, mettre à jour une traduction, revenir à une version, retirer un sujet tout de suite | Correction mise en ligne en 2 minutes de médiane (4 au plus) ; 5 sur 5 réussissent le retour arrière ; aucune mise en ligne dans la mauvaise langue |
+| 3. Réorganiser (P5-T7) | Ajouter, renommer, déplacer, retirer des thèmes et des sujets | 4 sur 5 ajoutent et déplacent un sujet sans aide ; aucun sujet perdu |
+
+Le palier 3 est spécifié mais **décidé après l'essai du palier 2** (V2) ; en attendant, l'administrateur change la structure par un fichier
+importé et vérifié (§8). L'essai réunit deux rédacteurs pressentis, une personne arabophone qui traduit et deux personnes qui n'ont jamais vu
+l'outil ; le questionnaire SUS sert de signal d'alerte (personne sous 68, médiane d'au moins 80). Un palier n'est clos qu'après son essai, noté
+dans `DECISIONS.md`.
+
+## 3. Ce que voit le visiteur
+
+| Écran | Boutons, dans l'ordre |
+|---|---|
+| Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
+| Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
+| Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
+| Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
+
+- Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
+  question libre : elle ouvrirait la collecte de données personnelles.
+- Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
+  le thème, et il est compté à part. Le libellé de la demande d'identifiant vient d'une liste fermée de la configuration.
+- Un sujet peut être marqué « pour tout le reste » ; la vérification conseille de le placer en dernier.
+- Un visiteur dont la langue n'est pas servie choisit parmi les langues servies.
+
+## 4. Règles du bot
+
+Trois niveaux. **Bien formé** vaut toujours : on ne peut pas enregistrer autre chose, même par une requête forgée ou un import. **Prêt** n'est
+exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
+
+| Règle | Bien formé (refus à l'enregistrement) | Prêt (erreur à la mise en ligne) | Conseil |
+|---|---|---|---|
+| Sujets par thème (boutons fixes non comptés) | 9 au plus | 2 au moins | Au-delà de 7 |
+| Niveaux | Accueil, thèmes, sujets : pas de troisième niveau de liste | | |
+| Texte d'un bouton | 60 caractères au plus, non vide | Présent dans chaque langue servie | Au-delà de 40 |
+| Message d'un thème | 300 caractères au plus | Présent dans chaque langue servie | |
+| Texte d'une réponse pour le bot | 1 200 caractères au plus | Présent dans chaque langue servie | Au-delà de 600 |
+| Liens par réponse | 3 au plus | | |
+| Lignes du plan | 100 au plus (91 possibles avec 9 thèmes de 9 sujets) | | |
+| Caractères | Écritures admises par langue ; aucun caractère de contrôle, de direction ou invisible ; 4 signes diacritiques au plus par lettre | | |
+| Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
+| Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
+| Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
+| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3) | |
+| Table d'écrans d'une langue | | 256 Kio au plus | |
+| Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
+
+- Ces limites sont des constantes de `domain::limits` (préfixe `BOT_`), créées par P5-T1a. Elles ne sont pas réglables : une limite réglable ne
+  serait plus couverte par la preuve K10.
+- Les longueurs se comptent en **points de code Unicode après normalisation** : c'est la seule mesure identique côté serveur et côté
+  navigateur. Chaque signe de vocalisation arabe compte pour un. Un fichier d'exemples commun au serveur et au navigateur fixe les cas.
+- La détection des coordonnées travaille sur une **copie repliée** du texte (formes compatibles, chiffres de toutes les écritures ramenés aux
+  chiffres latins, séparateurs retirés) : un numéro écrit en chiffres arabes orientaux ou espacé ne passe pas.
+- Un lien est **stocké en parties** (hôte pris dans la liste, chemin limité aux lettres, chiffres et `/ _ . -`) et reconstruit par le serveur.
+  Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
+- Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
+  24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
+- La normalisation Unicode demande une bibliothèque aujourd'hui présente seulement de façon indirecte : son ajout en dépendance directe sera
+  proposé au propriétaire au moment de P5-T1a, selon la règle du dépôt.
+
+## 5. Architecture
+
+| Brique | Où | Rôle |
+|---|---|---|
+| Modèle et règles | `domain::bot` | Types sans I/O. Le plan est une liste de lignes avec une profondeur : un cycle ou une ligne orpheline ne peuvent pas s'écrire. Fonctions pures : décider d'une modification, vérifier, calculer l'écran suivant, compiler la table d'écrans, comparer deux plans |
+| Fichier d'échange | `kb::bot_format` | JSON canonique numéroté par format. Tout ancien format reste lisible ; un format futur est refusé en bloc. Le lecteur d'un nouveau format est livré une version avant son écrivain |
+| Stockage | `store::bot` | Changements en attente, versions en ajout seul, pointeur, compteurs, signalements |
+| Écran | `web::kb_bot` | Gabarits askama, htmx, un script court sans dépendance |
+| Composant de parcours | `widget/` | Suit la table d'écrans reçue ; ne contient aucune règle de parcours |
+| Bibliothèque | `store::responses` (P1-T12) | Réponses partagées avec les macros |
+
+- Seule la vérification (`domain::bot`) crée un bot « prêt » ; aucun décodage ne le peut (type à champs privés, comme `Decided`).
+- Les modifications du bot ne passent pas par l'énumération des commandes de conversation (exhaustive et couverte par les preuves K1 à K11).
+  Elles en gardent la forme : décider, appliquer, événements sans texte libre.
+- Un seul moteur : l'aperçu de l'éditeur et le bouton public utilisent la même fonction de compilation et le même composant. Le calcul du pas
+  suivant côté serveur n'est pas construit avant la phase IA (P7).
+
+### Deux magasins, un seul chemin vers le public
+
+Le plan et les textes courts (boutons, messages des thèmes, accueil, boutons fixes) vivent dans le document des changements en attente. Les
+textes des réponses vivent dans la bibliothèque.
+
+| | Plan et textes courts | Texte d'une réponse |
+|---|---|---|
+| « Enregistrer » écrit | Le document des changements en attente | Une nouvelle révision de la réponse dans la bibliothèque |
+| Effet immédiat | Aucun pour le public | Aucun pour le public ; les macros gardent le texte de la version en ligne tant que la réponse y est citée |
+| Conflit | Refus si le même texte, dans la même langue, a changé depuis la lecture | Idem, par révision et par langue |
+| Annuler un changement | Remet le texte de la version en ligne | Ajoute une révision égale au texte de la version en ligne |
+| À la mise en ligne | Copié dans la version | La dernière révision de chaque langue servie est copiée dans la version |
+
+Une réponse citée par aucune version en ligne (macro réservée aux agents, ou réponse pas encore utilisée par le bot) se comporte comme une macro
+ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la bibliothèque doit tenir est dans PLAN P1-T12.
+
+### Données (créées par P5-T3a ; détail des colonnes dans `DATA_MODEL.md` avec la migration)
+
+| Table | Contenu | Garanties |
+|---|---|---|
+| `bot_draft` | Une seule ligne : plan et textes courts en attente, numéro de révision, format, version de départ | Bien formé à tout instant ; 512 Kio au plus |
+| `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (déclencheurs) |
+| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt | Au plus une version en ligne. État initial : aucune version, bot arrêté |
+| `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
+| `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
+| `bot_reviews` | Revues mensuelles closes | |
+| `conversations` | Version suivie, à côté du chemin `bot_path` | |
+| `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
+
+Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
+version qui cesse d'être en ligne n'est donc pas modifiée.
+
+Deux empreintes : celle du **contenu** (plan, textes de chaque langue servie, textes fixes, liens, langues) peut se répéter, par exemple après un
+retour arrière ; celle de l'**enregistrement** ajoute le numéro, l'origine et la note, et c'est elle qui entre dans le journal d'audit chaîné.
+Au chargement, l'empreinte recalculée est comparée à celle de l'audit : une ligne réécrite en base est détectée. Le public ne reçoit qu'un jeton
+opaque propre à la version, jamais son numéro.
+
+## 6. Vie d'une version
+
+1. **Relire et mettre en ligne.** L'empreinte du contenu de la future version est calculée à l'affichage de la page de relecture. À la
+   confirmation, **dans une seule transaction** : verrou, reconstruction de la version (plan en attente et dernières révisions des réponses),
+   vérification complète, comparaison avec l'empreinte affichée, contrôle de la clé d'accès liée à cette empreinte, contrôle de l'accord si le
+   changement est à risque, création de la version, déplacement du pointeur, audit, alerte (outbox). Tout réussit ou rien. Un texte de la
+   bibliothèque changé après la relecture fait donc échouer la mise en ligne.
+2. **Mettre en ligne une correction.** Même transaction. La nouvelle version part de la version en ligne et remplace un seul élément, toutes
+   langues : une réponse, ou les textes courts d'un sujet. Le dialogue montre l'avant et l'après de chaque langue et demande la note. Le reste
+   demeure en attente.
+3. **Retirer un sujet maintenant.** Correction particulière : le sujet reste à sa place et mène à l'équipe ; la vérification passe toujours.
+4. **Mettre en ligne sans un sujet incomplet.** La version est construite sans les sujets ajoutés que la personne écarte ; ils restent en attente.
+5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
+   avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
+   arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un. Les macros reviennent aussi.
+6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
+   mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
+   servie et la version désignée ; la clé d'accès de l'administrateur est liée à l'empreinte de celle-ci.
+7. **Caviarder.** Un administrateur, avec sa clé d'accès, peut effacer les textes d'une version qui n'est plus en ligne (donnée personnelle ou
+   contenu illicite publiés par erreur). L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise en ligne. C'est
+   la seule exception à l'ajout seul, faite par une fonction SQL réservée.
+
+- **Première mise en service** : le contenu entre par import dans les changements en attente ; la première version est créée par une commande
+  d'administration lancée sur le serveur, après vérification. Le bot démarre arrêté ; l'administrateur le relance quand l'équipe a relu.
+- De deux mises en ligne simultanées, une seule réussit. Une action rejouée (double clic, renvoi après coupure) porte un identifiant
+  d'opération et n'a pas de second effet.
+- **Quota** : 20 mises en ligne par compte sur 24 heures écoulées ; revenir à la version précédente et retirer un sujet n'y sont pas soumis.
+- Après chaque mise en ligne, toute l'équipe voit « X a mis en ligne la version N ». Les administrateurs reçoivent un email qui ne contient
+  aucun texte du bot, seulement des codes : langues touchées, traduction changée sans changement du français, chiffres ajoutés, lien touché.
+
+## 7. Gestes d'urgence
+
+| Situation | Geste | Qui |
+|---|---|---|
+| Une réponse en ligne est fausse | « Retirer ce sujet maintenant » : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
+| La dernière mise en ligne a cassé quelque chose | « Revenir à la version d'avant » | Rédacteur ou administrateur, clé d'accès |
+| Doute sérieux, compte peut-être volé | « Arrêter le bot » : le public ne voit plus que le formulaire | Tout agent, sans clé d'accès (V4) ; motif en liste fermée ; un deuxième arrêt du même compte en 24 h exige sa clé d'accès |
+| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur seul, clé d'accès ; il faut au moins deux administrateurs |
+
+Les quatre gestes fonctionnent sur téléphone (390 px).
+
+## 8. Fichier d'échange, import, export
+
+- Format **JSON** (pas YAML : aucune bibliothèque YAML n'est approuvée). Le fichier porte le plan, les textes courts et les réponses citées avec
+  leurs textes et leur identifiant : tout sort en un fichier.
+- **Import** : administrateur seul, avec clé d'accès. Il n'écrit que des changements en attente : le plan remplace celui en attente ; une
+  réponse absente de la bibliothèque est créée ; une réponse déjà citée par la version en ligne reçoit une nouvelle révision, sans effet avant
+  la mise en ligne ; une réponse existante qui sert de macro sans être citée par le bot n'est pas modifiée et figure dans la liste des écarts à
+  régler à la main. Rejouer le même import ne change rien.
+- Un fichier de plus de 512 Kio, d'un format futur, avec une clé inconnue ou en double, ou mal formé, est refusé en bloc ; l'erreur ne répète
+  aucune valeur du fichier.
+- Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
+- « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
+- **Export** : administrateur seul, avec clé d'accès, tracé, jamais mis en cache.
+- La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
+  convertisseur public décrirait la forme du contenu privé.
+
+## 9. Service au public et aperçu
+
+- Le serveur compile, pour chaque langue servie, une **table d'écrans** (écran, boutons, écran suivant, boutons fixes compris), une fois par
+  changement du pointeur. Le composant de parcours la reçoit en une fois et la suit.
+- L'adresse publique ne sert que la version désignée et non arrêtée, n'accepte aucun paramètre de version et ignore tout cookie. Réponse à
+  revalider à chaque ouverture, sans copie périmée ; débit borné.
+- Toute réponse autre qu'une table fraîche (arrêt, absence, erreur, réseau coupé) fait afficher le formulaire de contact ; le composant ne suit
+  jamais une table gardée en mémoire après un refus. Une erreur publique ne révèle ni libellé, ni numéro de version, ni message interne.
+- Si, au chargement, la version désignée cite un site ou une coordonnée sortis des listes, ou si son empreinte ne correspond pas à l'audit, le
+  bot passe à l'arrêt avec une alerte. Rien n'est retiré en silence d'une version. Après toute restauration de la base, le service démarre bot
+  arrêté.
+- Un parcours commencé sur une version qui vient d'être remplacée se termine sur la table déjà reçue ; ses compteurs sont acceptés 24 heures.
+- Le chemin joint à une demande n'est accepté que pour la version en ligne ou celle remplacée depuis moins de 24 heures ; sinon il est écarté,
+  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et en déduit le chemin ; l'agent le voit
+  « déclaré par le visiteur ».
+- La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
+  production. Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
+- **Aperçu** : même composant et même compilation que le bouton public, dans un cadre isolé, sans accès à la page de l'éditeur ni à la session,
+  sans droit d'appeler le réseau ; la table lui est fournie au rendu. Il ne compte rien et ne crée rien. La page de relecture ne charge aucun
+  script du composant. Un essai technique au début du palier 1 confirme ce montage sous la CSP actuelle ; en cas d'échec, l'aperçu est rendu
+  par le serveur à partir de la même table et un test compare les deux rendus.
+- La page publique `/demo` du site d'essai montre un site fictif avec le bouton, dans trois langues ; elle ne charge que le bot d'exemple et ne
+  crée aucune demande.
+
+## 10. Droits
+
+| Geste | Observateur | Agent | Rédacteur | Administrateur |
+|---|---|---|---|---|
+| Voir le plan et l'aperçu de la version en ligne, les chiffres | oui | oui | oui | oui |
+| Voir les changements en attente, l'historique, la page de relecture | non | oui | oui | oui |
+| Signaler une réponse | non | oui | oui | oui |
+| Écarter un signalement | non | non | oui | oui |
+| Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | non | non | oui | oui |
+| Mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version | non | non | clé d'accès | clé d'accès |
+| Donner son accord à la mise en ligne d'un autre | non | non | clé d'accès | clé d'accès |
+| Arrêter le bot | non | oui | oui | oui |
+| Relancer le bot | non | non | non | clé d'accès |
+| Importer, exporter le bot, caviarder une version | non | non | non | clé d'accès |
+| Exporter les chiffres (masqués) | non | oui | oui | oui |
+
+Rôles de SPEC §0 : observateur = `viewer`, rédacteur = `kb_editor`, administrateur = `admin`. Pas de nouveau rôle : la personne qui traduit est
+une rédactrice. Modifier un texte et modifier la structure sont deux capacités typées distinctes, pour qu'un droit « traduire » puisse être
+ajouté sans réécriture. Les règles de sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du
+serveur) sont dans `SECURITY.md` §4bis.
+
+## 11. Chiffres et vie privée
+
+- Compteurs par jour, sans cookie, sans identifiant, sans texte saisi, conservés 25 mois (recommandation de la CNIL pour la mesure d'audience
+  exemptée de consentement). L'adresse IP sert en mémoire, sous forme d'empreinte, à limiter le débit ; elle n'est jamais stockée.
+- Événements en liste fermée, lots de 20 événements et 4 Kio au plus, débit borné, aucun lot journalisé. Un événement hors liste, incohérent
+  avec le sujet, ou d'une version remplacée depuis plus de 24 heures est ignoré, avec la même réponse qu'un succès. Au-delà d'un plafond
+  journalier par sujet, les chiffres sont marqués « douteux » et sortent de « À faire ».
+- Affichage : treize semaines entières pour un sujet, quatre ou treize pour un thème, jamais au jour près ; trois issues (réglé, transmis à
+  l'équipe, parti sans répondre) ; « moins de 5 » sous 5 et aucun pourcentage sous 20 affichages, export compris ; à côté des clics, le nombre de
+  demandes réellement créées depuis ce sujet. Les chiffres suivent le sujet renommé ou déplacé ; l'aperçu et la démonstration n'y entrent pas.
+- L'identifiant numérique demandé au visiteur ne vit que dans la demande créée.
+- Aucun texte du bot, aucune note, aucune saisie n'entre dans les journaux, l'audit, les messages d'erreur publics ni les emails : seulement des
+  numéros et des codes.
+- Deux lignes sont à ajouter à la politique de confidentialité de l'association (compteurs anonymes, empreinte d'IP en mémoire) avant l'import
+  du vrai contenu.
+
+## 12. Décisions du propriétaire (15 déc. 2026)
+
+| N° | Décision |
+|---|---|
+| V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
+| V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
+| V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
+| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs |
+| V5 | Un responsable du bot et un suppléant nommés, revue mensuelle de 30 minutes guidée par la vue « À faire » |
+| V6 | Le bot de l'ancien outil reste en service jusqu'à la réussite de l'essai du palier 2, avec un plafond en mois fixé par le propriétaire |
+
+Préalables à l'import du vrai contenu (P5-T9), fournis par le propriétaire : sauvegarde chiffrée hors du serveur ; liste des sites vers lesquels
+le bot a le droit de pointer et des coordonnées officielles ; les deux lignes de confidentialité ; les noms du responsable, du suppléant et d'un
+deuxième administrateur (hors dépôt).
+
+## 13. Écrans
+
+L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception. Quatre vues : **Plan** (ouverture des observateurs et des agents),
+**À faire** (ouverture des rédacteurs), **Historique**, **Chiffres**.
+
+- **Plan** : trois zones (plan, panneau du sujet, aperçu) ; une bande du haut avec la version en ligne et les changements en attente, un seul
+  sélecteur de langue pour les trois zones (indépendant de la langue de l'interface), « Relire et mettre en ligne… » seul bouton plein,
+  « Arrêter le bot… » neutre et à l'écart. Une ligne par thème et par sujet, dans l'ordre vu par le visiteur, avec une marque écrite pour
+  l'exception seulement (« à corriger », « arabe à mettre à jour », « modifié », « souvent transmis »), jamais une couleur seule. La première
+  ligne, « Accueil et boutons fixes », porte l'accueil, la question de fin et les textes des boutons fixes. Recherche dans la page (rien dans
+  l'adresse), sans casse, accents ni voyelles brèves, dans les trois langues. L'observateur voit la version en ligne, sans marque.
+- **Corriger** : « Enregistrer » répond « Enregistré. Le public et les macros ne changent qu'à la mise en ligne. » ; « Mettre en ligne cette
+  correction… » n'apparaît que pour un texte déjà en ligne et montre l'avant et l'après dans chaque langue, y compris le changement en attente
+  d'une collègue sur ce texte, avec son nom. La case « Simple correction de forme » évite de signaler les traductions ; elle est tracée et
+  montrée à la mise en ligne. Avant de modifier une réponse qui sert à plusieurs sujets, le panneau l'annonce et propose une copie.
+- **Traduire** : le français est rappelé au-dessus, en lecture seule ; chaque traduction retient la révision du français qu'elle traduit et
+  passe seule à « à mettre à jour » quand le français change. Chaque champ porte sa langue et son sens d'écriture ; un texte du bot placé dans
+  une phrase de l'interface est isolé.
+- **Deux personnes en même temps** : refus seulement si le même texte, dans la même langue, a changé (pour la structure, si l'ordre du plan a
+  changé) ; l'écran montre les deux textes, garde la saisie, propose « Garder mon texte » ou « Garder le texte de X ». Une saisie non
+  enregistrée survit à un rechargement et à une session expirée, pour le même compte et le même onglet seulement, et s'efface à la déconnexion.
+- **Relire et mettre en ligne** : cinq parties (à corriger, à vérifier sans blocage, accord d'une deuxième personne, ce que les visiteurs verront
+  de différent avec tous les auteurs, note pour l'équipe). Le bouton reste visible quand la mise en ligne est bloquée, et dit pourquoi. La note
+  est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
+  Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
+- **Historique** : retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
+- **Réorganiser** (palier 3) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
+  « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
+  modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
+  dialogue, qui compte ses sujets.
+- **À faire** : signalements, traductions à mettre à jour (au-delà de 14 jours en tête), réponses non vérifiées depuis six mois et thèmes
+  souvent transmis à l'équipe, changements en attente. Close par « Revue faite » ; sinon rappel à 7 puis 14 jours. Signale une seule personne
+  ayant mis en ligne en 90 jours, ou moins de deux administrateurs actifs.
+- **Vocabulaire** : thème, sujet, réponse, changement en attente, version en ligne, mettre en ligne, clé d'accès. Les mots « nœud », « arbre »,
+  « orphelin », « brouillon », « fiche » et les noms techniques des rôles n'apparaissent pas à l'écran (un test le vérifie). Messages en phrases
+  complètes qui nomment le sujet, disent la règle et proposent une action ; jamais « OK », « Oui », « Non » ni « erreur » seule ; pluriels
+  arabes (duel, 3 à 10).
+- **Clavier** : tout au clavier seul et à la souris seule. Le plan suit le modèle « Tree View » des pratiques WAI-ARIA (un seul arrêt de
+  tabulation, niveaux et positions annoncés, flèches gauche et droite inversées en arabe). Aucun raccourci à une seule lettre (inopérant avec un
+  clavier arabe) : Ctrl K, F2, Alt ↑ et Alt ↓, Suppr, Ctrl Entrée, Échap. Après chaque geste, le curseur est à un endroit prévu et le résultat est
+  annoncé.
+- **Petits écrans** : sous 60 rem, une zone à la fois par trois onglets ; tout reste faisable sans défilement horizontal jusqu'à 320 px.
+  Corriger, revenir à la version d'avant, retirer un sujet et arrêter le bot sont essayés sur téléphone à chaque livraison. Contrôle
+  d'accessibilité WCAG 2.2 AA en clair et en sombre, en français, arabe et anglais.
+
+## 14. Ce qui ne sera pas construit
+
+| Fonction | Verdict |
+|---|---|
+| Dessin à flèches modifiable | Non |
+| Traduction automatique mise en ligne | Non |
+| Tests A/B, mise en ligne progressive, programmée, ou délai d'annulation après mise en ligne | Non à ce volume |
+| Conditions (pays, appareil, heure) | Non, sauf cas réel d'une autre association |
+| Annonce temporaire dans le bot | Non : les bulletins (F-BULLETIN) la portent |
+| Glisser-déposer | Plus tard, si trois testeurs sur cinq ne trouvent pas « Déplacer » en 30 secondes |
+| Question libre au visiteur | Plus tard, si un sujet exige un identifiant dans une demande sur cinq |
+| Dates de début et de fin par sujet | Plus tard, si deux sujets saisonniers par an le demandent |
+| Commentaires entre rédacteurs, présence en direct | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
+| Suggestions par l'IA | Plus tard, hors de l'éditeur, après trois mois de chiffres |
+
+## 15. Réutilisation par d'autres associations
+
+Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source, listes de sites et de coordonnées
+dans la configuration du serveur. Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
+l'association.

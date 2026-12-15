@@ -11,7 +11,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | Comptes des agents | Accès à tout le reste |
 | Capacité d'envoyer des emails au nom de l'association | Phishing, réputation du domaine |
 | Procédures « propriété de mosquée » | Prise de contrôle de l'affichage des horaires dans une mosquée |
-| Base de connaissances et arbre du bot | Désinformation à grande échelle si elle est modifiée |
+| Base de connaissances et bot | Désinformation à grande échelle si elle est modifiée : le bot est une surface de diffusion de masse vers le public (§4bis) |
 | Clés (DKIM, HMAC, API LLM, stockage) | Usurpation, coûts |
 
 ## 2. Modèle de menaces (STRIDE) et contrôles
@@ -36,11 +36,51 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
   (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions.
 - Ré-authentification (passkey) exigée pour : changer un rôle, exporter des données, effacer un contact, gérer les clés, désactiver l'IA ou une boîte mail.
+  Et pour les gestes du bot listés au §4bis, avec un jeton lié au geste et à l'empreinte du contenu visé.
 - Protection contre l'énumération : réponses identiques que l'email existe ou non.
 
 ## 4. Autorisation (ASVS V8)
 - Refus par défaut. Capacités typées (ARCHITECTURE §4). Test exhaustif rôle × commande.
 - Les jetons de suivi du widget ne donnent accès qu'aux messages **publics** d'une seule conversation, révocables, expirant 90 jours après la dernière activité.
+
+## 4bis. Bot et éditeur du bot (ajouté le 15 déc. 2026, ADR 0016, détails dans BOT.md)
+
+Le bot parle au public au nom de l'association, pour moitié en arabe : un compte de rédacteur volé pourrait y diffuser un faux lien ou un faux
+numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
+
+- **Gestes à clé d'accès** : mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version, donner son accord
+  (rédacteur ou administrateur) ; relancer le bot, importer, exporter, caviarder une version (administrateur seul). Le jeton de
+  ré-authentification existant (`ReauthPurpose`, trois gestes du compte) est **étendu** : une valeur par geste du bot, et l'empreinte du contenu
+  visé dans ce qu'il couvre. Un jeton émis pour un geste ou une empreinte est refusé pour un autre. L'empreinte est recalculée dans la
+  transaction de mise en ligne : un texte de la bibliothèque changé entre la relecture et la signature fait échouer la mise en ligne.
+- **Blocage de 24 heures** : aucun geste à clé d'accès du bot, ni accord, pendant 24 heures écoulées après l'ajout d'une clé d'accès, l'usage
+  d'un code de récupération, la création du compte ou un changement de rôle. Chacun de ces événements alerte le titulaire et les
+  administrateurs.
+- **Deuxième personne** (décision du propriétaire V1) : réglage du serveur, hors de portée de l'écran (`changements à risque` par défaut,
+  `toujours`, `jamais`). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
+  la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. L'accord vient d'un autre rédacteur ou
+  administrateur, hors blocage, que le demandeur n'a ni créé ni promu ; il vaut pour une empreinte précise et toute modification l'annule. Les
+  chemins courts (correction seule, retrait d'un sujet) y sont soumis.
+- **Arrêt d'urgence** : tout agent, sans clé d'accès, motif en liste fermée ; un deuxième arrêt du même compte en 24 heures exige sa clé
+  d'accès. Relance par un administrateur seul, après lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins
+  deux administrateurs.
+- **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
+  réglage de la deuxième personne, source publique. Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
+  liste vide empêchent le démarrage.
+- **Contenu** : liens stockés en parties et reconstruits par le serveur ; coordonnées refusées sur une copie repliée du texte ; caractères de
+  contrôle, de direction et invisibles refusés ; tous les textes affichés comme du texte ; le composant de parcours ne contient aucune fonction
+  d'insertion de HTML et revérifie protocole et hôte avant d'afficher un lien.
+- **Aperçu** : cadre isolé, sans session ni réseau ; la page de relecture ne charge aucun script du composant.
+- **Intégrité** : versions en ajout seul pour le rôle SQL de l'application (seul le caviardage par une fonction réservée efface des textes) ;
+  empreinte de chaque version inscrite à l'audit chaîné et comparée au chargement ; en cas d'écart, ou d'un site sorti des listes, le bot
+  s'arrête avec une alerte, rien n'est retiré en silence ; après une restauration de la base, le bot démarre arrêté.
+- **Quota** : 20 mises en ligne par compte sur 24 heures écoulées (retour à la version précédente et retrait d'un sujet hors quota).
+- **Confidentialité** : adresse publique aveugle à la session ; le site d'essai ne sert que le bot d'exemple et son import refuse tout autre
+  fichier ; le dépôt public ne contient que le bot d'exemple (test) ; aucun texte du bot, aucune note ni saisie dans les journaux, l'audit, les
+  erreurs publiques ou les emails ; export réservé à l'administrateur, tracé, jamais mis en cache.
+- Limite connue : un site autorisé peut lui-même héberger une redirection ou une page écrite par un tiers ; la liste ne doit contenir que des
+  adresses tenues par l'association.
+- Les lots P5-T3b, c, d, P5-T4b, P5-T5c, P5-T6a, b, c, e et P5-T8a passent une relecture de sécurité séparée.
 
 ## 5. Web : en-têtes, CSRF, XSS (ASVS V3, V4, V5)
 - CSP (inbox et centre d'aide) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests; require-trusted-types-for 'script'; trusted-types htmx`
@@ -110,6 +150,8 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 - Journaux structurés sans donnée personnelle (identifiants internes uniquement, IP hachée par HMAC).
 - Alertes : connexion d'un admin, nouvelle passkey, utilisation d'un code de récupération, export, effacement, désactivation de l'IA,
   plus de 20 refus 403 en 5 minutes, pic d'envois sortants, taux de bounce > 2 %, outbox morte, coût LLM > 80 % du budget, échec de sauvegarde.
+- Alertes du bot (codes seulement, jamais de texte) : mise en ligne (langues touchées, traduction changée sans le français, chiffres ajoutés,
+  lien touché), retour arrière, arrêt et relance, version refusée au chargement, import, export, caviardage.
 
 ## 12. Sécurité de l'IA (OWASP LLM 2025)
 | Risque | Contrôle |

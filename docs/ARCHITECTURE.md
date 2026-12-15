@@ -24,7 +24,7 @@ flowchart LR
       WEB[web : inbox htmx, API widget, centre d'aide]
       DOM[domain : décisions pures]
       MAIL[mail : IMAP/SMTP, MIME, threading, nettoyage HTML]
-      KB[kb : articles, bulletins, arbre du bot, recherche]
+      KB[kb : articles, bulletins, fichier du bot, recherche]
       AI[ai : contexte, LLM, vérifications, évaluation]
       JOBS[jobs : outbox, SLA, rétention, sauvegarde d'audit]
     end
@@ -309,12 +309,14 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
-| GET/POST | `/kb/…` | kb_editor | Articles, bulletins, arbre | **Prévu** (P4-T1) |
+| GET/POST | `/kb/…` | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
+| GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |
-| POST | `/w/v1/bot/step` | public | Widget (arbre et IA) | **Prévu** (P5-T2) |
+| GET | `/w/v1/bot?lang` | public | Table d'écrans de la version en ligne (BOT §9) ; aucun paramètre de version, aucune session | **Prévu** (P5-T4) |
+| POST | `/w/v1/bot/step` | public | Pas suivant calculé par le serveur, pour l'IA seulement (le bot à boutons suit la table) | **Prévu** (P7-T1) |
 | POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 

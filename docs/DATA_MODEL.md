@@ -541,7 +541,7 @@ CREATE TABLE bulletins (
 );
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
--- État : Prévu (P5-T1). Aucune migration ne la crée.
+-- État : Prévu, mais REMPLACÉE par les tables bot_* de P5-T3a (ADR 0016, BOT §5) : elle ne sera pas créée.
 CREATE TABLE bot_trees (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   version      int NOT NULL UNIQUE,
@@ -646,7 +646,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 | INV-7 | Un contact effacé n'a plus aucune donnée personnelle, dans toutes les tables et tous les blobs de la liste d'effacement ci-dessous |
 | INV-8 | Au moins un admin actif existe toujours |
 | INV-9 | Tout jeton (session, invitation, suivi, réponse) n'est stocké que haché |
-| INV-10 | Le bot ne sert qu'un arbre validé (aucun cycle, chaque feuille mène à une issue humaine) |
+| INV-10 | Le public ne reçoit que la version désignée et non arrêtée du bot, qui a passé la vérification « prêt » (formulaire à un clic de tout écran, BOT §6) |
 | INV-11 | Aucun `conversation_events.payload` ni `audit_log.details` ne contient de donnée personnelle |
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)
