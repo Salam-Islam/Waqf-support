@@ -1495,7 +1495,14 @@ test("ac_p1_t20_snooze_menu_with_keyboard", async ({ browser }, info) => {
   await tab.keyboard.press("Enter");
   const choices = tab.locator(".snooze-choices button");
   await expect(choices).toHaveText(["1 heure", "4 heures", "1 jour", "3 jours", "1 semaine"]);
-  await choices.nth(1).focus();
+  // Échap referme le menu et rend le focus à « Reporter » ; on le rouvre, puis Tab mène aux délais.
+  await tab.keyboard.press("Escape");
+  await expect(choices.first()).toBeHidden();
+  await expect(summary).toBeFocused();
+  await tab.keyboard.press("Enter");
+  await tab.keyboard.press("Tab");
+  await tab.keyboard.press("Tab");
+  await expect(choices.nth(1)).toBeFocused();
   await tab.keyboard.press("Enter");
   await expect(tab.locator(".badge-status")).toHaveText("En pause");
   await expect(tab.locator(".snoozed-until time")).toBeVisible();

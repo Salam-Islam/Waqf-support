@@ -276,7 +276,7 @@ async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-/// P1-T20b : une demande reportée n'était dans aucune vue sauf « Ma boîte » de son agent ; la vue « Reportées » les
+/// P1-T20b : une demande reportée n'était dans aucune vue sauf « Ma boîte » de son agent ; la vue « En pause » les
 /// montre toutes, avec un compteur, et n'en montre pas d'autres.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t20_snoozed_view_lists_and_counts(pool: PgPool) -> R<()> {

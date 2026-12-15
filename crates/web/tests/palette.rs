@@ -144,7 +144,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Répondre",
             "Assigner",
             "Me l'assigner",
-            "Reporter",
+            "Reporter d'un jour",
             "Résoudre",
             "Priorité",
             "Langue",
@@ -176,7 +176,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
         [
             key("Répondre"),
             key("Assigner"),
-            key("Reporter"),
+            key("Reporter d'un jour"),
             key("Résoudre"),
             key("Priorité"),
             key("Raccourcis clavier")
@@ -197,7 +197,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
     let labels: Vec<_> =
         options(palette(&html).ok_or("pas de palette")?).into_iter().map(|(label, ..)| label).collect();
     assert!(labels.contains(&"Rouvrir".to_owned()), "{labels:?}");
-    for gone in ["Résoudre", "Reporter", "Me l'assigner", "Classer en spam"] {
+    for gone in ["Résoudre", "Reporter d'un jour", "Me l'assigner", "Classer en spam"] {
         assert!(!labels.contains(&gone.to_owned()), "{gone} : {labels:?}");
     }
     Ok(())

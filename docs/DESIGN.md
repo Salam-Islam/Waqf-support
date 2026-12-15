@@ -151,7 +151,7 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   aperçu et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque ; l'avertissement d'adresse
   non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
-- Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>`, utilisable au clavier) « Reporter de » 1 heure,
+- Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'échéance s'écrit sous le statut dans le panneau
   Détails (l'en-tête est trop étroit sur un portable). Les demandes reportées ont leur vue « En pause » (lune).
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a

@@ -311,9 +311,9 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
     // Actions : « Reporter » (menu de délais sous un bouton-icône nommé ; 1 jour porte le raccourci z, P1-T20b) et
     // « Résoudre » (pastille sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
-    let snooze = r#"<summary class="icon-button" aria-label="Reporter" title="Reporter">"#;
-    let one_day =
-        r#"<button id="status-snooze" data-shortcut="z" aria-keyshortcuts="z" class="button-link">1 jour</button>"#;
+    let snooze =
+        r#"<summary class="icon-button" aria-label="Reporter" aria-keyshortcuts="z" title="Reporter (Z : 1 jour)">"#;
+    let one_day = r#"<button id="status-snooze" data-shortcut="z" class="button-link">1 jour</button>"#;
     assert!(html.contains(snooze) && html.contains(one_day), "{html}");
     assert!(html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
     let page = without_palette(&html);

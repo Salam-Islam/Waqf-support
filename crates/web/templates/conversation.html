@@ -14,14 +14,14 @@
 {%- for (value, key, class) in t.head %}
 {%- if *value == "snooze" %}
 <details class="snooze-menu">
-<summary class="icon-button" aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
-<div class="snooze-choices" role="group" aria-label="{{ tr.msg("snooze-for") }}">
-<p>{{ tr.msg("snooze-for") }}</p>
+<summary class="icon-button" aria-label="{{ tr.msg(key) }}" aria-keyshortcuts="z" title="{{ tr.msg(key) }} (Z : {{ tr.msg("snooze-1d") }})"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
+<div class="snooze-choices" role="group" aria-labelledby="snooze-for">
+<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
 {%- for (choice, label) in t.snooze %}
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ choice }}">
-<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z" aria-keyshortcuts="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
+<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
 </form>
 {%- endfor %}
 </div>
