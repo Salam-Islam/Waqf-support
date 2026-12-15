@@ -159,10 +159,16 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         html.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
     );
     let subject = bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS);
-    // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML seul ; `Content-Language` en dernier.
-    let content_language = header_values(&message, "content-language").next();
-    let from_html = || html.as_deref().map(mail_parser::decoders::html::html_to_text);
-    let readable = text.clone().or_else(from_html).unwrap_or_default();
+    // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML ; `Content-Language` en dernier, s'il
+    // n'est écrit qu'une fois.
+    let mut declared = header_values(&message, "content-language");
+    let content_language = match (declared.next(), declared.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    };
+    let written = text.as_deref().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+    let from_html = || html.as_deref().map(|h| mail_parser::decoders::html::html_to_text(before_quote(h)));
+    let readable = written.or_else(from_html).unwrap_or_default();
     let language = domain::language::detect(&subject, &readable, content_language.as_deref());
     let attachments = file_parts(&message)
         .map(|part| Attachment {
@@ -273,6 +279,13 @@ fn addresses(list: Option<AddressList<'_>>) -> Vec<String> {
 }
 
 /// Valeurs brutes d'un en-tête, dépliées, du haut vers le bas.
+/// HTML avant sa première citation (`<blockquote>`) : ce qui suit est le message auquel la personne répond, souvent
+/// le nôtre, et ne dit pas sa langue. Le texte tiré du HTML n'a plus les marques `>` que `domain::quote` reconnaît.
+fn before_quote(html: &str) -> &str {
+    let cut = html.to_ascii_lowercase().find("<blockquote");
+    cut.and_then(|at| html.get(..at)).unwrap_or(html)
+}
+
 fn header_values<'m>(message: &'m Message<'_>, name: &'m str) -> impl Iterator<Item = String> + 'm {
     message.headers().iter().filter(move |h| h.raw_name().eq_ignore_ascii_case(name)).map(|h| raw_text(h.raw_value()))
 }

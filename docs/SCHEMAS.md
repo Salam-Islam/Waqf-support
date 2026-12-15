@@ -260,7 +260,7 @@ Une panne entre deux étapes fait relire le lot : l'empreinte du brut et l'UID �
 le serveur, sans réponse automatique. Deux cas particuliers : un email pendant lequel le processus est mort trois fois
 (`PROCESS_MAX_STARTS`) passe en échec sans être relu ; un email dont le sujet porte le jeton d'une sonde du canari est noté « revenu »
 (`canary_probes`) et ne crée aucune demande. La langue lue à l'analyse (`domain::language`, EMAIL §5bis) est gardée avec chaque
-message ; celle de la demande est fixée une fois, par le premier message concluant d'une personne.
+message ; celle de la demande est fixée une fois, par le premier message concluant de son contact.
 
 ### Images jointes : copie reconstruite
 

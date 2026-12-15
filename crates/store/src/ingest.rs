@@ -288,7 +288,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     // Langue (P1-T13c) : celle du message est toujours gardée avec lui ; `for_request` dit s'il peut la donner à la
     // demande.
     let language = r.email.language.as_ref();
-    let spoken = |sender| for_request(language, r.category, sender).map(domain::Locale::as_str);
+    let unproven = attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref());
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -307,11 +307,13 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
                 }
             }
             // Fixée une fois, par le premier message concluant du contact : elle ne change plus ensuite.
-            sqlx::query("UPDATE conversations SET language = coalesce(language, $2) WHERE id = $1::uuid")
-                .bind(&id)
-                .bind(spoken(sender))
-                .execute(&mut *tx)
-                .await?;
+            if let Some(spoken) = for_request(language, r.category, sender, unproven) {
+                sqlx::query("UPDATE conversations SET language = coalesce(language, $2) WHERE id = $1::uuid")
+                    .bind(&id)
+                    .bind(spoken.as_str())
+                    .execute(&mut *tx)
+                    .await?;
+            }
             (conversation, sender == SenderCheck::Mismatch)
         }
         ThreadDecision::NewLinked { previous, sender } => {
@@ -367,7 +369,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(category_name(r.category))
     .bind(r.pending.folder == MailFolder::Junk)
     .bind(r.now.as_unix_micros())
-    .bind(attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref()))
+    .bind(unproven)
     .execute(&mut *tx)
     .await?;
     attachments::insert(&mut tx, &message, r.files, r.now).await?;
@@ -437,7 +439,7 @@ async fn open(
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
     // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
-    .bind(for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact).map(domain::Locale::as_str))
+    .bind(for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false).map(domain::Locale::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;

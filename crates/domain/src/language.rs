@@ -208,11 +208,16 @@ pub fn resolve(chosen: Option<Locale>, detected: Option<Locale>, contact: Option
 }
 
 /// Langue qu'un message reçu peut donner à sa demande : seulement celle d'une personne (une réponse automatique ou un
-/// avis de non-remise parle la langue d'un logiciel), et seulement du contact de la demande (pas d'un tiers qui écrit
-/// dans le fil).
+/// avis de non-remise parle la langue d'un logiciel), seulement du contact de la demande (pas d'un tiers qui écrit
+/// dans le fil), et jamais d'un message rattaché sans preuve de son expéditeur (`threading::attached_unverified`).
 #[must_use]
-pub fn for_request(message: Option<&Locale>, category: Category, sender: SenderCheck) -> Option<&Locale> {
-    message.filter(|_| category == Category::Human && sender == SenderCheck::Contact)
+pub fn for_request(
+    message: Option<&Locale>,
+    category: Category,
+    sender: SenderCheck,
+    unproven: bool,
+) -> Option<&Locale> {
+    message.filter(|_| category == Category::Human && sender == SenderCheck::Contact && !unproven)
 }
 
 /// Début de ce que la personne a écrit elle-même, sans les lignes citées (`>`) qui restent.

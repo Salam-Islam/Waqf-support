@@ -379,23 +379,30 @@ async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request(pool: PgPool) -
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t13c_language_is_filled_once_and_never_flips(pool: PgPool) -> TestResult {
     let app = app_pool(&pool).await?;
-    let inbound = stored(&pool, "inbox", 4).await?;
-    let (Some(a), Some(b), Some(c), Some(d)) = (inbound.first(), inbound.get(1), inbound.get(2), inbound.get(3)) else {
-        return Err("quatre emails".into());
-    };
+    let inbound = stored(&pool, "inbox", 5).await?;
+    let [a, b, c, d, e] = inbound.as_slice() else { return Err("cinq emails".into()) };
     let id = opened(ingest(&app, a, &email_in("1@example.net", None), Category::Human, ThreadDecision::New).await?)?;
-    let by = |sender| ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender };
+    let by = |via, sender| ThreadDecision::Attach { conversation: id, via, sender };
     // Un tiers qui répond dans le fil ne dit pas la langue du contact.
-    ingest(&app, b, &email_in("2@example.net", Some("en")), Category::Human, by(SenderCheck::Mismatch)).await?;
+    let third = by(ThreadVia::Token, SenderCheck::Mismatch);
+    ingest(&app, b, &email_in("2@example.net", Some("en")), Category::Human, third).await?;
     assert_eq!(languages(&pool, id).await?.0, None);
-    // Le premier message concluant du contact la fixe ; les suivants ne la changent plus.
-    ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, by(SenderCheck::Contact)).await?;
+    // Rattaché par ses seuls en-têtes, sans preuve de l'expéditeur (ni DMARC `pass`, ni adresse de réponse signée) :
+    // n'importe qui peut recopier un Message-ID ou un numéro de demande, la langue n'est pas fixée.
+    let unproven = by(ThreadVia::Headers, SenderCheck::Contact);
+    ingest(&app, c, &email_in("3@example.net", Some("ar")), Category::Human, unproven).await?;
+    assert_eq!(languages(&pool, id).await?.0, None);
+    // Le premier message concluant du contact, arrivé par son adresse de réponse signée, la fixe ; les suivants ne
+    // la changent plus.
+    let proven = by(ThreadVia::Token, SenderCheck::Contact);
+    ingest(&app, d, &email_in("4@example.net", Some("fr")), Category::Human, proven).await?;
     assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
-    ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, by(SenderCheck::Contact)).await?;
+    ingest(&app, e, &email_in("5@example.net", Some("en")), Category::Human, proven).await?;
     let (conversation, messages) = languages(&pool, id).await?;
     assert_eq!(conversation, Some("fr".into()));
     // Chaque message garde sa propre langue.
-    assert_eq!(messages, vec![None, Some("en".into()), Some("fr".into()), Some("en".into())]);
+    let kept = [None, Some("en"), Some("ar"), Some("fr"), Some("en")].map(|l| l.map(String::from));
+    assert_eq!(messages, kept);
     Ok(())
 }
 
@@ -410,7 +417,7 @@ async fn ac_p1_t13c_automatic_email_does_not_set_the_language(pool: PgPool) -> T
     let auto = Category::AutoReply(AutoReplySignal::Header);
     let id = opened(ingest(&app, a, &email_in("1@example.net", Some("en")), auto, ThreadDecision::New).await?)?;
     assert_eq!(languages(&pool, id).await?, (None, vec![Some("en".into())]));
-    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Token, sender: SenderCheck::Contact };
     ingest(&app, b, &email_in("2@example.net", Some("en")), Category::Bounce, attach).await?;
     assert_eq!(languages(&pool, id).await?.0, None);
     ingest(&app, c, &email_in("3@example.net", Some("ar")), Category::Human, attach).await?;

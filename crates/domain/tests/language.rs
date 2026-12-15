@@ -243,10 +243,12 @@ fn ac_p1_t13c_explicit_choice_beats_detection() -> R<()> {
 fn ac_p1_t13c_only_a_person_who_is_the_contact_sets_the_request_language() -> R<()> {
     let fr = Locale::parse("fr")?;
     let (contact, other) = (SenderCheck::Contact, SenderCheck::Mismatch);
-    assert_eq!(for_request(Some(&fr), Category::Human, contact), Some(&fr));
-    assert_eq!(for_request(None, Category::Human, contact), None);
+    assert_eq!(for_request(Some(&fr), Category::Human, contact, false), Some(&fr));
+    assert_eq!(for_request(None, Category::Human, contact, false), None);
     // Un tiers qui écrit dans le fil ne dit pas la langue du contact.
-    assert_eq!(for_request(Some(&fr), Category::Human, other), None);
+    assert_eq!(for_request(Some(&fr), Category::Human, other, false), None);
+    // Rattaché par un sujet ou un en-tête que n'importe qui peut recopier, sans preuve de l'expéditeur : rien.
+    assert_eq!(for_request(Some(&fr), Category::Human, contact, true), None);
     // Un email automatique parle la langue d'un logiciel.
     let automatic = [
         Category::AutoReply(AutoReplySignal::Header),
@@ -258,7 +260,7 @@ fn ac_p1_t13c_only_a_person_who_is_the_contact_sets_the_request_language() -> R<
         Category::Loop,
     ];
     for category in automatic {
-        assert_eq!(for_request(Some(&fr), category, contact), None, "{category:?}");
+        assert_eq!(for_request(Some(&fr), category, contact, false), None, "{category:?}");
     }
     Ok(())
 }
