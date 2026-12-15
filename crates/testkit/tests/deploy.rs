@@ -46,6 +46,8 @@ impl Sandbox {
         fs::create_dir_all(dir.join("scripts"))?;
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/deploy.sh");
         fs::copy(real, dir.join("scripts/deploy.sh"))?;
+        // La configuration lue par défaut (celle du dossier du script) : sans adresse d'empreinte d'audit.
+        fs::write(dir.join("scripts/config.toml"), "log_level = \"info\"\n")?;
         let backup = format!(
             "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
             log.display()
@@ -290,5 +292,44 @@ fn ac_p0_t9b_deploy_without_any_base_skips_backup() -> TestResult {
     assert!(!sandbox.calls().iter().any(|c| c.starts_with("backup ")), "{:?}", sandbox.calls());
     assert!(String::from_utf8_lossy(&out.stderr).contains("aucune base encore créée"), "ligne d'information");
     assert_eq!(sandbox.current(), Some(new));
+    Ok(())
+}
+
+/// P2-T18 : l'option de l'empreinte d'audit entre dans la pile si, et seulement si, la configuration règle
+/// `audit_anchor_to` : un seul réglage, donc jamais une adresse sans le secret qu'elle exige. L'option est alors dans
+/// toutes les commandes, retour arrière compris. Une configuration illisible est refusée avant Docker.
+#[test]
+fn ac_p2_t18_deploy_adds_the_audit_overlay_only_when_asked() -> TestResult {
+    let (previous, new) = (digest('e'), digest('d'));
+    let composed = |sandbox: &Sandbox| -> Vec<String> {
+        sandbox.calls().into_iter().filter(|c| c.starts_with("docker ") && c.contains(" compose ")).collect()
+    };
+    let config = |sandbox: &Sandbox, text: &str| -> Result<String, Box<dyn Error>> {
+        let path = sandbox.0.join("config.toml");
+        fs::write(&path, text)?;
+        Ok(path.display().to_string())
+    };
+    // Adresse absente, ou seulement en commentaire : la pile ordinaire.
+    let plain = Sandbox::new("audit-off")?;
+    let path = config(&plain, "log_level = \"info\"\n# audit_anchor_to = \"garde@example.net\"\n")?;
+    assert!(plain.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &path)])?.status.success());
+    assert!(!composed(&plain).is_empty() && composed(&plain).iter().all(|c| !c.contains("compose.audit.yaml")));
+
+    // Adresse réglée : l'option est dans chaque commande, y compris quand la livraison échoue et revient en arrière.
+    let with = Sandbox::new("audit-on")?;
+    let path = config(&with, "log_level = \"info\"\n  audit_anchor_to = \"garde@example.net\"\n")?;
+    fs::write(with.0.join("state/current-digest"), format!("{previous}\n"))?;
+    let out = with.run(&new, &[("FAKE_HEALTHY", &previous), ("WAQF_CONFIG", &path)])?;
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("version précédente rétablie"));
+    let calls = composed(&with);
+    assert_eq!(calls.iter().filter(|c| c.contains(" up --detach --wait app")).count(), 2, "{calls:?}");
+    assert!(calls.iter().all(|c| c.contains("/compose.yaml --file ")), "{calls:?}");
+    assert!(calls.iter().all(|c| c.contains("/compose.audit.yaml ")), "{calls:?}");
+
+    let unreadable = Sandbox::new("audit-noconfig")?;
+    let missing = unreadable.0.join("absente.toml").display().to_string();
+    let out = unreadable.run(&new, &[("FAKE_HEALTHY", &new), ("WAQF_CONFIG", &missing)])?;
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("configuration illisible"));
+    assert!(!unreadable.calls().iter().any(|c| c.starts_with("docker ")), "refusé avant toute commande Docker");
     Ok(())
 }

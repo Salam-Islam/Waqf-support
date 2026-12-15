@@ -1,0 +1,42 @@
+# Option de la pile de staging : empreinte quotidienne du journal d'audit (P2-T18, OPERATIONS §2). Ajoutée à compose.yaml
+# par deploy.sh quand la configuration règle `audit_anchor_to` ; sans elle, la pile n'exige pas le secret
+# `db_ro_password`, et une livraison ordinaire ne peut pas échouer parce qu'il manque.
+# Le rôle `app_ro` est le seul qui lit le journal d'audit : son mot de passe va à l'application (tâche
+# `empreinte_audit`) et à la commande de vérification, et à personne d'autre.
+services:
+  app:
+    secrets:
+      - db_ro_password
+
+  # Vérifie un email d'empreinte reçu contre le journal en service :
+  # `docker compose … run --rm audit-check <ligne> <empreinte> /etc/waqf/config.toml` (OPERATIONS §4).
+  audit-check:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    image: ghcr.io/salam-islam/waqf-support@${WAQF_APP_DIGEST:?digest sha256 de l'image signée exigé}
+    entrypoint: ["/usr/local/bin/app", "audit-check"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Utilisateur 65532 de l'image ; groupe 999 (postgres) pour joindre le socket, 10999 (waqf-secrets) pour lire
+    # son secret.
+    group_add: ["999", "10999"]
+    environment:
+      CREDENTIALS_DIRECTORY: /run/secrets
+    networks: [internal]
+    mem_limit: 1g
+    pids_limit: 256
+    profiles: [tools]
+    volumes:
+      - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
+      - pgsocket:/run/waqf-pg
+    secrets:
+      - db_ro_password
+
+secrets:
+  db_ro_password:
+    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password

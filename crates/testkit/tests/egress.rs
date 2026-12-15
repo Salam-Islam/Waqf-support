@@ -206,7 +206,7 @@ fn ac_p0_t9c_mail_secrets_for_app_only() -> TestResult {
     let setup = read("setup-server.sh")?;
     assert!(has_line(
         &setup,
-        "for name in csrf_key db_password ip_hash_key migrator_password superuser_password reply_key; do"
+        "for name in csrf_key db_password db_ro_password ip_hash_key migrator_password superuser_password reply_key; do"
     ));
     assert!(has_line(
         &setup,
