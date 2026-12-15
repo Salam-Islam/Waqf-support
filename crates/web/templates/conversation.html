@@ -21,6 +21,7 @@
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ choice }}">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
 <button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
 </form>
 {%- endfor %}
@@ -30,6 +31,7 @@
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
+{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
 <button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#wake"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
 </form>
 {%- endif %}
@@ -272,6 +274,7 @@
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
+{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
 <button id="status-{{ value }}" class="button-neutral">{{ tr.msg(key) }}</button>
 </form>
 {%- endfor %}
