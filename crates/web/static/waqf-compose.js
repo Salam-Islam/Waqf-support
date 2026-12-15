@@ -8,7 +8,10 @@
   const put = (area, start, end, text, from, to) => {
     area.focus();
     area.setSelectionRange(start, end);
-    if (!document.execCommand("insertText", false, text)) area.setRangeText(text, start, end, "end");
+    if (!document.execCommand("insertText", false, text)) {
+      area.setRangeText(text, start, end, "end");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    }
     area.setSelectionRange(from, to);
   };
   const actions = {
@@ -94,13 +97,13 @@
     }
   });
   // Brouillon de l'onglet (P1-T11d, P1-T20) : le texte du champ est gardé dans le `sessionStorage` de l'onglet, par
-  // demande, à chaque saisie. Il survit donc à toute action qui recharge la page (priorité, assignation, langue,
-  // « Recharger en gardant ma réponse », F5) et il est remis dans le champ au chargement. Il est effacé quand l'envoi
-  // est accepté ; le texte envoyé est alors gardé à part jusqu'à l'échéance de l'annulation, pour qu'« Annuler l'envoi »
-  // le remette dans le champ. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
-  const draftKey = () => `waqf.draft:${location.pathname}`;
-  const sentKey = () => `waqf.sent:${location.pathname}`;
-  const staleKey = () => `waqf.stale:${location.pathname}`;
+  // agent et par demande, à chaque saisie. Il survit donc à toute action qui recharge la page (priorité, assignation,
+  // langue, « Recharger en gardant ma réponse », F5) et il revient dans le champ au chargement. Il est effacé quand
+  // l'envoi est accepté ; le texte envoyé est alors rattaché à son bouton « Annuler l'envoi » (par l'identifiant du
+  // message) tant que ce bouton est sur la page, pour qu'une annulation remette ce texte-là dans le champ. Les clés d'un
+  // autre agent sont effacées au chargement. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
+  const owner = () => field()?.form?.dataset.owner ?? "";
+  const keyOf = (kind, extra = "") => `waqf.${kind}:${owner()}:${location.pathname}${extra}`;
   const store = {
     get: (key) => {
       try {
@@ -118,48 +121,77 @@
         return false;
       }
     },
+    keys: () => {
+      try {
+        return Object.keys(window.sessionStorage).filter((key) => key.startsWith("waqf."));
+      } catch {
+        return [];
+      }
+    },
   };
   document.addEventListener("input", (event) => {
-    if (event.target === field()) store.set(draftKey(), event.target.value);
+    if (event.target === field()) store.set(keyOf("draft"), event.target.value);
   });
   // Collision à l'envoi : le texte est déjà gardé ; s'il ne peut pas l'être, la page n'est pas rechargée.
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("#reply-status [data-keep-draft]") : null;
     const area = field();
     if (!button || !area) return;
-    if (store.set(draftKey(), area.value) && store.set(staleKey(), "1")) location.reload();
+    if (store.set(keyOf("draft"), area.value) && store.set(keyOf("stale"), "1")) location.reload();
   });
-  // Réponse du serveur : `HX-Redirect` veut dire « accepté » (réponse mise en file, ou envoi annulé).
+  // Réponse du serveur : `HX-Redirect` veut dire « accepté » (réponse mise en file, ou envoi annulé). Le texte gardé
+  // pour l'annulation est celui de la requête, pas celui du champ.
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
     if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 400) return;
     if (!ctx.response.headers?.get("HX-Redirect")) return;
     const area = field();
+    const cancel = source.closest("form[data-hide-after-ms]");
     if (source.closest("form.reply") && area) {
-      store.set(sentKey(), area.value);
-      store.set(draftKey(), "");
+      const body = ctx.request?.body;
+      const sent = typeof body?.get === "function" ? body.get("body") : null;
+      store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
+      store.set(keyOf("draft"), "");
       area.value = "";
-    } else if (source.closest("form[data-hide-after-ms]")) {
-      const sent = store.get(sentKey()) ?? "";
-      const draft = store.get(draftKey()) ?? "";
-      store.set(draftKey(), draft && sent ? `${sent}\n\n${draft}` : sent || draft);
-      store.set(sentKey(), "");
+    } else if (cancel) {
+      const id = cancel.querySelector('input[name="message"]')?.value ?? "";
+      const sent = store.get(keyOf("sent", `:${id}`)) ?? "";
+      const draft = store.get(keyOf("draft")) ?? "";
+      store.set(keyOf("draft"), draft && sent ? `${sent}\n\n${draft}` : sent || draft);
+      store.set(keyOf("sent", `:${id}`), "");
+      if (sent) store.set(keyOf("focus"), "1");
     }
   });
-  // Au chargement : le texte gardé revient dans le champ (s'il est vide), sans message, sauf après une collision où il
-  // faut relire les nouveaux messages. Sans bouton « Annuler l'envoi » sur la page, le texte envoyé est oublié.
+  // Au chargement : le dernier texte envoyé est rattaché au dernier bouton « Annuler l'envoi » ; un texte rattaché à un
+  // bouton disparu est oublié. Le brouillon revient dans le champ s'il est vide. Le focus ne va dans le champ qu'après
+  // une collision (avec le message « Relisez… ») ou une annulation : sinon l'agent garde sa place dans la page.
   const restoreDraft = () => {
-    if (!document.querySelector("form[data-hide-after-ms]")) store.set(sentKey(), "");
     const area = field();
-    const kept = store.get(draftKey());
-    if (!area || !kept || area.value) return;
-    area.value = kept;
+    if (!area) return;
+    const cancels = Array.from(document.querySelectorAll('form[data-hide-after-ms] input[name="message"]'), (i) => i.value);
+    const pending = store.get(keyOf("sent"));
+    const last = cancels.at(-1);
+    if (pending && last && !store.get(keyOf("sent", `:${last}`))) store.set(keyOf("sent", `:${last}`), pending);
+    store.set(keyOf("sent"), "");
+    const prefix = keyOf("sent", ":");
+    for (const key of store.keys()) {
+      const foreign = !key.includes(`:${owner()}:`);
+      const gone = key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length));
+      if (foreign || gone) store.set(key, "");
+    }
+    const stale = store.get(keyOf("stale"));
+    const focus = store.get(keyOf("focus"));
+    store.set(keyOf("stale"), "");
+    store.set(keyOf("focus"), "");
+    const kept = store.get(keyOf("draft"));
+    if (kept && !area.value) area.value = kept;
     const status = document.getElementById("reply-status");
-    if (status && store.get(staleKey())) status.textContent = area.form?.dataset.restored ?? "";
-    store.set(staleKey(), "");
-    area.focus();
-    area.setSelectionRange(kept.length, kept.length);
+    if (status && stale) status.textContent = area.form?.dataset.restored ?? "";
+    if (stale || focus) {
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    }
   };
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();

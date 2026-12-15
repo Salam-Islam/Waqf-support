@@ -1382,10 +1382,16 @@ test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   const field = tab.getByLabel("Répondre au contact");
   await field.fill("Wa alaykum salam,\nmerci, nous regardons.");
   await tab.locator("#triage-priority").selectOption("high");
-  await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" }).click();
-  await expect.poll(() => sql(`SELECT priority FROM conversations WHERE number = ${number}`)).toBe("high");
-  await expect(tab.locator("#triage-priority")).toHaveValue("high");
+  const save = tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" });
+  const reloaded = tab.waitForEvent("load");
+  await save.click();
+  await reloaded;
+  // Page rechargée : « Enregistrer » est caché car la valeur du serveur est maintenant « haute ».
+  await expect(save).toBeHidden();
+  expect(sql(`SELECT priority FROM conversations WHERE number = ${number}`)).toBe("high");
   await expect(field).toHaveValue("Wa alaykum salam,\nmerci, nous regardons.");
+  // Le texte revient sans prendre le focus : l'agent garde sa place dans la page.
+  await expect(field).not.toBeFocused();
   // Un rechargement de la page (F5) ne le perd pas non plus.
   await tab.reload();
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Wa alaykum salam,\nmerci, nous regardons.");
@@ -1411,6 +1417,30 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
                                 JOIN conversations c ON c.id = m.conversation_id
                                 WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Réponse **annulée** ensuite.");
+  await expect(tab.getByLabel("Répondre au contact")).toBeFocused();
+  // Une réponse partie ne revient jamais dans le champ, même après F5.
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();
+  await tab.reload();
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
+test("ac_p1_t20_cancel_gives_back_the_cancelled_text", async ({ browser }, info) => {
+  // Deux réponses envoyées dans les 10 s : annuler la première remet la première, jamais la seconde (déjà partie).
+  const number = replyableConversation("Deux envois, une annulation");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  await field.fill("Première réponse.");
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+  await field.fill("Seconde réponse.");
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(2);
+  await tab.locator("form[data-hide-after-ms]").first().getByRole("button").click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+  await expect(field).toHaveValue("Première réponse.");
   await context.close();
 });
 

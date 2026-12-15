@@ -30,7 +30,7 @@
       if (!moved) thread.scrollTop = thread.scrollHeight;
     };
     bottom();
-    for (const name of ["wheel", "touchstart", "keydown"]) thread.addEventListener(name, () => (moved = true), { once: true });
+    for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) thread.addEventListener(name, () => (moved = true), { once: true });
     document.fonts?.ready.then(bottom);
     window.addEventListener("load", bottom, { once: true });
   });

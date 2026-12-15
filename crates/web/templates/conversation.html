@@ -118,7 +118,7 @@
 </div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" role="status"></p>
-<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 {%- if !email_verified %}
