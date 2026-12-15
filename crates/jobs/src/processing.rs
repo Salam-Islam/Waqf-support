@@ -236,7 +236,11 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, claimed_sender(&email)).await?;
     drop(conn);
     let thread = resolve_thread(&lookup.input, &lookup.known);
-    let caps = ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() };
+    let caps = ReceptionCaps {
+        open: CanIngest::for_reception_job(),
+        status: CanIngest::for_reception_job(),
+        language: CanIngest::for_reception_job(),
+    };
     // HTML nettoyé (P1-T6b) ; trop grand, il n'est pas gardé et seul le texte s'affiche.
     let html = match email.html.as_deref().map(mail::html::sanitize) {
         Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),

@@ -18,8 +18,13 @@ pub enum LocaleError {
 const RTL_LANGUAGES: [&str; 10] = ["ar", "fa", "he", "ur", "ps", "sd", "ug", "ckb", "dv", "yi"];
 
 /// Code de langue de 2 ou 3 lettres. Les langues inconnues mais plausibles (`zz`) sont acceptées : il n'y a pas de liste à tenir.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Locale(String);
+/// Gardé sans allocation (`Copy`) : la langue fait partie de l'état d'une conversation, que les preuves Kani explorent.
+/// Les octets inutilisés valent 0, donc l'ordre est celui du texte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Locale {
+    code: [u8; 3],
+    len: u8,
+}
 
 impl Locale {
     /// Accepte une étiquette BCP 47 simple (`fr`, `fr-FR`, `ar_MA`, `zh-Hant-TW`) et ne garde que la langue, en minuscules.
@@ -38,23 +43,28 @@ impl Locale {
         if !parts.all(subtag_ok) {
             return Err(LocaleError::InvalidSubtag);
         }
-        Ok(Self(language.to_ascii_lowercase()))
+        let mut code = [0; 3];
+        for (slot, byte) in code.iter_mut().zip(language.bytes()) {
+            *slot = byte.to_ascii_lowercase();
+        }
+        Ok(Self { code, len: u8::try_from(language.len()).map_err(|_| LocaleError::InvalidLanguage)? })
     }
 
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        let code = self.code.get(..usize::from(self.len)).unwrap_or_default();
+        std::str::from_utf8(code).unwrap_or_default()
     }
 
     /// Vrai si la langue s'écrit de droite à gauche.
     #[must_use]
     pub fn is_rtl(&self) -> bool {
-        RTL_LANGUAGES.contains(&self.0.as_str())
+        RTL_LANGUAGES.contains(&self.as_str())
     }
 }
 
 impl fmt::Display for Locale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }

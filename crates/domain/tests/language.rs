@@ -230,11 +230,11 @@ fn ac_p1_t13c_close_languages_are_not_guessed() {
 fn ac_p1_t13c_explicit_choice_beats_detection() -> R<()> {
     let (ar, fr, en) = (Locale::parse("ar")?, Locale::parse("fr")?, Locale::parse("en")?);
     let detected = detect("", "Bonjour, les horaires de la mosquée ne sont pas à jour depuis hier.", None);
-    assert_eq!(detected, Some(fr.clone()));
+    assert_eq!(detected, Some(fr));
     // Ordre : langue choisie, puis langue détectée, puis langue du contact, sinon inconnue.
-    assert_eq!(resolve(Some(ar.clone()), detected.clone(), Some(en.clone())), Some(ar));
-    assert_eq!(resolve(None, detected, Some(en.clone())), Some(fr));
-    assert_eq!(resolve(None, None, Some(en.clone())), Some(en));
+    assert_eq!(resolve(Some(ar), detected, Some(en)), Some(ar));
+    assert_eq!(resolve(None, detected, Some(en)), Some(fr));
+    assert_eq!(resolve(None, None, Some(en)), Some(en));
     assert_eq!(resolve(None, None, None), None);
     Ok(())
 }

@@ -147,6 +147,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Reporter",
             "Résoudre",
             "Priorité",
+            "Langue",
             "Classer en spam",
             "Raccourcis clavier",
             "Ma boîte",

@@ -50,7 +50,11 @@ fn email(message_id: &str, from: &str) -> ParsedEmail {
 }
 
 fn caps() -> ReceptionCaps {
-    ReceptionCaps { open: CanIngest::for_reception_job(), status: CanIngest::for_reception_job() }
+    ReceptionCaps {
+        open: CanIngest::for_reception_job(),
+        status: CanIngest::for_reception_job(),
+        language: CanIngest::for_reception_job(),
+    }
 }
 
 /// Le pool de l'application : chaque connexion agit en `app_rw`.
@@ -422,5 +426,40 @@ async fn ac_p1_t13c_automatic_email_does_not_set_the_language(pool: PgPool) -> T
     assert_eq!(languages(&pool, id).await?.0, None);
     ingest(&app, c, &email_in("3@example.net", Some("ar")), Category::Human, attach).await?;
     assert_eq!(languages(&pool, id).await?.0, Some("ar".into()));
+    Ok(())
+}
+
+/// P1-T13c3 : quand la réception fixe la langue d'une demande, elle le dit dans le journal de la demande
+/// (`LanguageChanged`, au nom du système), une seule fois : à l'ouverture, ou par le premier message concluant. Une
+/// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t13c_reception_records_the_language_event(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 4).await?;
+    let [a, b, c, d] = inbound.as_slice() else { return Err("quatre emails".into()) };
+    let journal = |id: ConversationId| {
+        let pool = pool.clone();
+        async move {
+            let rows: Vec<(serde_json::Value, String, i64)> = sqlx::query_as(
+                "SELECT e.payload, e.actor_kind, c.version FROM conversation_events e
+                 JOIN conversations c ON c.id = e.conversation_id
+                 WHERE e.conversation_id = $1::uuid AND e.type = 'LanguageChanged' ORDER BY e.id",
+            )
+            .bind(id.to_string())
+            .fetch_all(&pool)
+            .await?;
+            TestResult::Ok(rows)
+        }
+    };
+    let ar =
+        opened(ingest(&app, a, &email_in("1@example.net", Some("ar")), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(journal(ar).await?, vec![(serde_json::json!({ "language": "ar" }), "system".to_owned(), 1)]);
+    let id = opened(ingest(&app, b, &email_in("2@example.net", None), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(journal(id).await?, vec![]);
+    let proven = ThreadDecision::Attach { conversation: id, via: ThreadVia::Token, sender: SenderCheck::Contact };
+    ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, proven).await?;
+    ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, proven).await?;
+    assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 1)]);
+    assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
     Ok(())
 }

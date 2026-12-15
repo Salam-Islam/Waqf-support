@@ -205,17 +205,17 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 9 événements (`domain::decide::Event`) : `ConversationOpened`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
-`StatusChanged`, `PublicReplyQueued`, `PublicReplySent`. (`InternalNoteAdded` existe dans le domaine, mais aucune route ne le produit.)
+**Existe** — 10 événements (`domain::decide::Event`) : `ConversationOpened`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+`LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`. (`InternalNoteAdded` existe dans le domaine, mais aucune route ne le produit.)
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
 
 `ConversationOpened`, `MessageReceived`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`,
 `PublicReplyCancelled`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `StatusChanged`,
-`PriorityChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
+`PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 9 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 10 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
 n'écrit qu'un `StatusChanged`, et seulement si le statut change.
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
