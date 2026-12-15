@@ -542,6 +542,9 @@ fn ac_p1_t11_priority_changes_only_priority() {
 #[test]
 fn ac_p1_t13c_language_set_once_by_reception_then_corrected_by_agent() {
     let (ar, fr) = (Locale::parse("ar").unwrap(), Locale::parse("fr").unwrap());
+    // Code de 3 octets sans allocation : il s'écrit et se compare comme son texte.
+    assert_eq!((ar.to_string(), Locale::parse("FRA-be").unwrap().to_string()), ("ar".to_owned(), "fra".to_owned()));
+    assert!(Locale::parse("ar").unwrap() < Locale::parse("ara").unwrap() && ar < fr);
     let state = opened();
     assert_eq!(conversation(&state).language(), None);
     let detected = |language| Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language };
