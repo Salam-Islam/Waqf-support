@@ -39,6 +39,9 @@ fn ac_p1_t6_new_text_never_empty() {
     {
         assert_eq!(new_text(body), NewText::Whole, "{body:?}");
     }
+    // Limite exacte : un seul caractère visible ne fait pas un message, deux suffisent.
+    assert_eq!(new_text("x\n> a"), NewText::Whole);
+    assert_eq!(new_text("ok\n> a"), NewText::Trimmed("ok".to_owned()));
 }
 
 proptest! {

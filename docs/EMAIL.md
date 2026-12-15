@@ -149,6 +149,25 @@ Heuristiques combinées, testées sur le corpus :
   doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la première contient l'adresse (coupure de Gmail).
   Les blocs `>` intercalés avec des réponses sont gardés. Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
 
+## 5bis. Langue de la demande (P1-T13c)
+
+`domain::language::detect(objet, corps, Content-Language)` est pure et sans dépendance. Elle lit l'objet, puis ce que la personne a écrit
+elle-même (`quote::own_text` : ni citation, ni signature ; les lignes `>` restantes, les adresses et les liens sont écartés), 4 000 caractères au plus.
+
+1. **Écriture.** Plus de la moitié des lettres sont arabes : c'est de l'arabe (`ar`), sauf si au moins 3 % de ces lettres sont propres au
+   persan ou à l'ourdou (ک ی ے ہ پ چ گ…) : la langue reste alors inconnue. Plus de la moitié sont latines : étape 2. Sinon : inconnue.
+2. **Mots courants** (écriture latine) : français, anglais, italien, espagnol, allemand, néerlandais, portugais, turc. La langue retenue a
+   au moins 3 mots courants, qui font au moins 20 % des mots du texte, et moitié plus que la langue suivante. Sinon : inconnue.
+3. **Moins de 20 lettres** : inconnue, quelle que soit l'écriture.
+4. **`Content-Language`** : seulement si le texte n'a pas conclu, si l'en-tête nomme une seule langue et s'il ne contredit pas l'écriture
+   (un texte en lettres arabes n'est jamais `en`). Un logiciel de messagerie y écrit souvent sa propre langue : le texte passe avant.
+
+Ordre de priorité (`language::resolve`) : langue choisie par la personne (widget, plus tard) > langue détectée > langue du contact > inconnue.
+Les seuils sont dans `domain::limits` (`LANGUAGE_*`). Corpus : `fixtures/language/corpus.txt`, textes inventés, avec des langues qui doivent
+rester inconnues (indonésien, suédois, polonais, arabe écrit en lettres latines, russe, persan, ourdou). Limite connue : une langue latine
+hors de la liste reste inconnue, et un texte très court ou sans mots de liaison aussi (« écran noir mosquée »).
+La réception n'appelle pas encore cette fonction (T13c2) : `conversations.language` reste vide jusque-là.
+
 ## 6. Rendu sécurisé du HTML reçu
 - `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
 - Affichage (P1-T6c) dans `<iframe sandbox src="/c/WS-n/m/{id}/html">` **sans** `allow-scripts` ni `allow-same-origin`, repliée par défaut.

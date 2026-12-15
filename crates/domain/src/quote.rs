@@ -39,6 +39,18 @@ const MOBILE_SIGNATURES: [&str; 7] = [
 
 #[must_use]
 pub fn new_text(body: &str) -> NewText {
+    let text = own_text(body);
+    if text.trim().chars().count() < 2 || text == body.trim_end() {
+        NewText::Whole
+    } else {
+        NewText::Trimmed(text.to_owned())
+    }
+}
+
+/// Début du corps écrit par la personne elle-même, sans la citation ni la signature de fin ; vide s'il n'en reste
+/// rien (un email qui ne fait que citer). Sert à ce qui ne doit lire que ses mots, comme la détection de langue.
+#[must_use]
+pub fn own_text(body: &str) -> &str {
     let mut lines = Vec::new();
     let mut start = 0;
     for raw in body.split_inclusive('\n') {
@@ -61,12 +73,7 @@ pub fn new_text(body: &str) -> NewText {
         end = drop_trailing_quote(&lines, dash);
     }
     let cut = lines.get(end).map_or(body.len(), |(start, _)| *start);
-    let text = body.get(..cut).unwrap_or(body).trim_end();
-    if text.trim().chars().count() < 2 || text == body.trim_end() {
-        NewText::Whole
-    } else {
-        NewText::Trimmed(text.to_owned())
-    }
+    body.get(..cut).unwrap_or(body).trim_end()
 }
 
 /// Recule `end` tant que la dernière ligne gardée est vide ou citée (`>`).

@@ -382,3 +382,18 @@ pub const TAG_FORM_MAX_BYTES: usize = 4 * KIB;
 pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
+
+/// Détection de langue (P1-T13c) : lettres au moins, objet et texte nouveau réunis ; en dessous, langue inconnue.
+pub const LANGUAGE_MIN_LETTERS: usize = 20;
+/// Détection de langue : caractères lus au plus (objet puis texte nouveau) ; la suite ne compte pas.
+pub const LANGUAGE_DETECT_MAX_CHARS: usize = 4_000;
+/// Détection de langue : part des lettres arabes propres au persan ou à l'ourdou à partir de laquelle le texte n'est
+/// pas de l'arabe (un nom propre isolé reste en dessous).
+pub const LANGUAGE_NOT_ARABIC_PERCENT: usize = 3;
+/// Détection de langue, écriture latine : mots courants de la langue au moins.
+pub const LANGUAGE_MIN_COMMON_WORDS: usize = 3;
+/// Détection de langue, écriture latine : part des mots du texte qui sont des mots courants de la langue, au moins.
+pub const LANGUAGE_MIN_COMMON_PERCENT: usize = 20;
+/// Détection de langue, écriture latine : avance de la première langue sur la deuxième (150 = moitié plus de mots
+/// courants) ; en dessous, deux langues voisines ne sont pas départagées.
+pub const LANGUAGE_LEAD_PERCENT: usize = 150;
