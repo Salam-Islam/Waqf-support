@@ -309,3 +309,6 @@ responses-error-links = lien mal écrit, hors des sites autorisés, ou plus de 3
 responses-error-details = adresse web hors d'un lien, adresse email ou numéro (plus de 6 chiffres à la suite) : ces coordonnées ne vont pas dans une réponse partagée.
 responses-error-variable = variable inconnue, ou variable hors du texte de l'email.
 responses-error-denied = seuls les rédacteurs créent une réponse publique ou une procédure officielle.
+profile-menu = Profil et langue
+profile-language = Langue de l'interface
+profile-logout = Se déconnecter

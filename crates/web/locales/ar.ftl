@@ -309,3 +309,6 @@ responses-error-links = رابط مكتوب بشكل خاطئ، أو خارج ا
 responses-error-details = عنوان ويب خارج رابط، أو عنوان بريد إلكتروني، أو رقم (أكثر من 6 أرقام متتالية): لا مكان لبيانات الاتصال في رد مشترك.
 responses-error-variable = متغير غير معروف، أو متغير خارج نص البريد الإلكتروني.
 responses-error-denied = لا ينشئ ردًا عامًا أو إجراءً رسميًا إلا المحررون.
+profile-menu = الملف الشخصي واللغة
+profile-language = لغة الواجهة
+profile-logout = تسجيل الخروج
