@@ -8,13 +8,14 @@ use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle,
 use domain::role::Role;
 use domain::{AgentId, Locale, ResponseId, Timestamp, limits};
 use sqlx::PgPool;
-use store::responses::{self, Editor, ResponsesError};
+use store::responses::{self, Change, Editor, ResponseState, ResponsesError, Revise};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000b";
 const OTHER: &str = "0190a8f0-0000-7000-8000-00000000000c";
+const KB_UNKNOWN: &str = "0190a8f0-0000-7000-8000-00000000000d";
 const NOW: i64 = 1_796_205_600_000_000;
 
 fn now() -> R<Timestamp> {
@@ -71,7 +72,10 @@ async fn ac_p1_t12_create_and_read(pool: PgPool) -> R {
     let mut conn = pool.acquire().await?;
     let response = responses::get(&mut conn, id).await?;
     assert_eq!(response.title, title()?);
-    assert_eq!((response.scope, response.official, response.archived), (ResponseScope::Public, true, false));
+    assert_eq!(
+        (response.scope, response.official, response.state),
+        (ResponseScope::Public, true, ResponseState::Active)
+    );
     assert_eq!(response.owner, AgentId::parse(KB)?);
     let [fr] = response.revisions.as_slice() else { return Err("une seule langue attendue".into()) };
     assert_eq!((fr.lang, fr.revision, fr.source_fr_revision), (locale("fr")?, 1, None));
@@ -179,5 +183,215 @@ async fn ac_p1_t12_languages_bounded_on_read(pool: PgPool) -> R {
     let extra = codes.get(limits::RESPONSE_LANGUAGES_MAX - 1).ok_or("code")?;
     sqlx::query(insert).bind(extra).execute(&pool).await?;
     assert_eq!(responses::get(&mut conn, id).await, Err(ResponsesError::Corrupt));
+    Ok(())
+}
+
+async fn revise(
+    pool: &PgPool,
+    editor: Editor<'_>,
+    id: ResponseId,
+    lang: &str,
+    expected: Option<u32>,
+    source_fr: Option<u32>,
+) -> Result<u32, ResponsesError> {
+    let mut conn = pool.acquire().await.map_err(|_| ResponsesError::Database { code: None })?;
+    let lang = Locale::parse(lang).map_err(|_| ResponsesError::Corrupt)?;
+    let text = translation(&format!("Texte {lang} {expected:?}"), None).map_err(|_| ResponsesError::Corrupt)?;
+    let change = Revise { lang, expected, translation: text, source_fr_revision: source_fr };
+    responses::revise(&mut conn, editor, id, &change, now().map_err(|_| ResponsesError::Corrupt)?).await
+}
+
+#[sqlx::test]
+async fn ac_p1_t12_revise_with_expected_revision(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
+    // Une seconde personne qui avait lu la révision 1 est refusée : rien n'est écrasé.
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await, Err(ResponsesError::Conflict));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", None, None).await, Err(ResponsesError::Conflict));
+    let mut conn = pool.acquire().await?;
+    let response = responses::get(&mut conn, id).await?;
+    assert_eq!(response.revisions.iter().map(|r| r.revision).collect::<Vec<_>>(), [2]);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM response_revisions").fetch_one(&pool).await?;
+    assert_eq!(kept, 2);
+    let action: String =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log ORDER BY seq DESC LIMIT 1").fetch_one(&pool).await?;
+    assert_eq!(action, "response.revised");
+    assert_eq!(
+        revise(&pool, Editor::Kb(&kb), ResponseId::parse(OTHER)?, "fr", Some(2), None).await,
+        Err(ResponsesError::UnknownResponse)
+    );
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t12_translation_records_fr_source(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", None, None).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", None, Some(9)).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), Some(1)).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", None, Some(1)).await?, 1);
+    let mut conn = pool.acquire().await?;
+    let response = responses::get(&mut conn, id).await?;
+    let ar = response.revisions.iter().find(|r| r.lang == Locale::parse("ar").unwrap_or(r.lang));
+    assert_eq!(ar.map(|r| (r.revision, r.source_fr_revision)), Some((1, Some(1))));
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t12_revise_rights_and_archive(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let other = agent(&pool, OTHER).await?;
+    let agent = agent(&pool, AGENT).await?;
+    let public = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    assert_eq!(revise(&pool, Editor::Agent(&agent), public, "fr", Some(1), None).await, Err(ResponsesError::Denied));
+    // Sa réponse réservée aux agents : il la modifie, un autre agent non, un rédacteur oui.
+    let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
+    assert_eq!(revise(&pool, Editor::Agent(&agent), own, "fr", Some(1), None).await?, 2);
+    assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(2), None).await, Err(ResponsesError::Denied));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), own, "fr", Some(2), None).await?, 3);
+    // Archivée : plus aucune révision, jusqu'à sa restauration ; rien n'est supprimé.
+    let mut conn = pool.acquire().await?;
+    assert_eq!(
+        responses::set_state(&mut conn, Editor::Agent(&agent), own, ResponseState::Archived, now()?).await?,
+        Change::Changed
+    );
+    assert_eq!(
+        responses::set_state(&mut conn, Editor::Agent(&agent), own, ResponseState::Archived, now()?).await?,
+        Change::Unchanged
+    );
+    assert_eq!(responses::get(&mut conn, own).await?.state, ResponseState::Archived);
+    assert_eq!(revise(&pool, Editor::Kb(&kb), own, "fr", Some(3), None).await, Err(ResponsesError::Archived));
+    assert_eq!(
+        responses::set_state(&mut conn, Editor::Agent(&agent), public, ResponseState::Archived, now()?).await,
+        Err(ResponsesError::Denied)
+    );
+    assert_eq!(
+        responses::set_state(&mut conn, Editor::Kb(&kb), own, ResponseState::Active, now()?).await?,
+        Change::Changed
+    );
+    assert_eq!(revise(&pool, Editor::Kb(&kb), own, "fr", Some(3), None).await?, 4);
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'response.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert!(actions.ends_with(&["response.archived".into(), "response.restored".into(), "response.revised".into()]));
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t12_owner_verification_and_scope(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let other = agent(&pool, OTHER).await?;
+    let agent = agent(&pool, AGENT).await?;
+    let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
+    let mut conn = pool.acquire().await?;
+    let later = Timestamp::from_unix_micros(NOW + 86_400_000_000)?;
+    assert_eq!(responses::get(&mut conn, own).await?.verified_at, now()?);
+    // Le responsable marque sa réponse vérifiée ; un autre agent non.
+    responses::mark_verified(&mut conn, Editor::Agent(&agent), own, later).await?;
+    assert_eq!(responses::get(&mut conn, own).await?.verified_at, later);
+    assert_eq!(
+        responses::mark_verified(&mut conn, Editor::Agent(&other), own, later).await,
+        Err(ResponsesError::Denied)
+    );
+    // Seul un rédacteur transfère le responsable ou rend une réponse publique et officielle.
+    responses::set_owner(&mut conn, &kb, own, AgentId::parse(OTHER)?).await?;
+    assert_eq!(responses::get(&mut conn, own).await?.owner, AgentId::parse(OTHER)?);
+    assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(1), None).await?, 2);
+    assert_eq!(revise(&pool, Editor::Agent(&agent), own, "fr", Some(2), None).await, Err(ResponsesError::Denied));
+    assert_eq!(
+        responses::set_owner(&mut conn, &kb, own, AgentId::parse(KB_UNKNOWN)?).await,
+        Err(ResponsesError::UnknownAgent)
+    );
+    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true).await?;
+    let response = responses::get(&mut conn, own).await?;
+    assert_eq!((response.scope, response.official), (ResponseScope::Public, true));
+    assert_eq!(revise(&pool, Editor::Agent(&other), own, "fr", Some(2), None).await, Err(ResponsesError::Denied));
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'response.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    let tail = ["response.verified", "response.owner_changed", "response.revised", "response.scope_changed"];
+    assert!(actions.ends_with(&tail.map(String::from)), "{actions:?}");
+    Ok(())
+}
+
+/// Relecture de T12b2 : responsable sans droit refusé, réponse archivée figée, audit qui dit ce qui a changé.
+#[sqlx::test]
+async fn ac_p1_t12_owner_must_be_active_and_archive_freezes(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let agent = agent(&pool, AGENT).await?;
+    insert_agent(&pool, OTHER, "viewer").await?;
+    let own = create(&pool, Editor::Agent(&agent), ResponseScope::Agents, false).await?;
+    let mut conn = pool.acquire().await?;
+    let set_owner = |id: &'static str| {
+        let kb = &kb;
+        let pool = pool.clone();
+        async move {
+            let mut conn = pool.acquire().await.map_err(|_| ResponsesError::Corrupt)?;
+            responses::set_owner(&mut conn, kb, own, AgentId::parse(id).map_err(|_| ResponsesError::Corrupt)?).await
+        }
+    };
+    assert_eq!(set_owner(OTHER).await, Err(ResponsesError::UnknownAgent));
+    sqlx::query("UPDATE agents SET role = 'agent', disabled_at = now() WHERE id = $1::uuid")
+        .bind(OTHER)
+        .execute(&pool)
+        .await?;
+    assert_eq!(set_owner(OTHER).await, Err(ResponsesError::UnknownAgent));
+    sqlx::query("UPDATE agents SET disabled_at = NULL WHERE id = $1::uuid").bind(OTHER).execute(&pool).await?;
+    set_owner(OTHER).await?;
+    let details: String = sqlx::query_scalar("SELECT details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await?;
+    assert!(details.contains(OTHER), "{details}");
+    responses::set_scope(&mut conn, &kb, own, ResponseScope::Public, true).await?;
+    let details: String = sqlx::query_scalar("SELECT details::text FROM audit.audit_log ORDER BY seq DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await?;
+    assert!(details.contains("public") && details.contains("true"), "{details}");
+    responses::set_state(&mut conn, Editor::Kb(&kb), own, ResponseState::Archived, now()?).await?;
+    // Une transaction refusée est annulée à la réutilisation de sa connexion : chaque essai prend la sienne.
+    drop(conn);
+    let mut conn = pool.acquire().await?;
+    assert_eq!(responses::mark_verified(&mut conn, Editor::Kb(&kb), own, now()?).await, Err(ResponsesError::Archived));
+    drop(conn);
+    let mut conn = pool.acquire().await?;
+    assert_eq!(
+        responses::set_scope(&mut conn, &kb, own, ResponseScope::Agents, false).await,
+        Err(ResponsesError::Archived)
+    );
+    drop(conn);
+    assert_eq!(set_owner(AGENT).await, Err(ResponsesError::Archived));
+    Ok(())
+}
+
+/// Erreurs de la base à l'écriture d'une révision : numéro pris entre-temps = `Conflict`, toute autre reste
+/// `Database` (un déclencheur de test lève le code voulu).
+#[sqlx::test]
+async fn ac_p1_t12_revise_maps_database_errors(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    sqlx::query("CREATE TABLE test_code (code text)").execute(&pool).await?;
+    sqlx::query("GRANT SELECT ON test_code TO PUBLIC").execute(&pool).await?;
+    sqlx::query(
+        "CREATE FUNCTION test_raise() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'test' USING ERRCODE = (SELECT code FROM test_code); END $$",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER test_raise BEFORE INSERT ON response_revisions FOR EACH ROW EXECUTE FUNCTION test_raise()",
+    )
+    .execute(&pool)
+    .await?;
+    for (code, expected) in
+        [("23505", ResponsesError::Conflict), ("23514", ResponsesError::Database { code: Some("23514".to_owned()) })]
+    {
+        sqlx::query("DELETE FROM test_code").execute(&pool).await?;
+        sqlx::query("INSERT INTO test_code VALUES ($1)").bind(code).execute(&pool).await?;
+        assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await, Err(expected), "{code}");
+    }
     Ok(())
 }

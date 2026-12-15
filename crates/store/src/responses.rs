@@ -1,10 +1,10 @@
 //! Bibliothèque de réponses (P1-T12b, BOT §5, contrat de PLAN P1-T12) : une réponse a un identifiant stable et des
 //! révisions immuables par langue ; une traduction note la révision du français qu'elle traduit. Une réponse publique
 //! ne se crée et ne se modifie qu'avec `CanEditKb` ; une réponse réservée aux agents, aussi par son responsable.
-//! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. T12b1 :
-//! créer et relire ; réviser, archiver et transférer viennent avec T12b2.
+//! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. Une
+//! réponse archivée ne change plus, sauf pour être restaurée.
 
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditKb, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::{AgentId, IdError, Locale, ResponseId, Timestamp, limits};
@@ -42,6 +42,19 @@ pub enum ResponsesError {
     Denied,
     #[error("réponse inconnue")]
     UnknownResponse,
+    /// La révision lue n'est plus la dernière dans cette langue : rien n'est écrasé.
+    #[error("révision périmée")]
+    Conflict,
+    #[error("agent inconnu")]
+    UnknownAgent,
+    /// La réponse est verrouillée par une autre écriture au-delà du délai d'attente.
+    #[error("réponse occupée")]
+    Busy,
+    #[error("réponse archivée")]
+    Archived,
+    /// Révision du français absente pour une traduction, inconnue, ou donnée pour le français lui-même.
+    #[error("révision du français traduite invalide")]
+    Source,
     #[error("entrée d'audit invalide")]
     AuditEntry(#[from] AuditError),
     #[error("journal d'audit indisponible")]
@@ -60,6 +73,9 @@ impl From<sqlx::Error> for ResponsesError {
             return Self::Corrupt;
         }
         let code = error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned());
+        if code.as_deref() == Some("55P03") {
+            return Self::Busy;
+        }
         Self::Database { code }
     }
 }
@@ -74,6 +90,20 @@ impl From<IdError> for ResponsesError {
     fn from(_: IdError) -> Self {
         Self::Corrupt
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseState {
+    Active,
+    Archived,
+}
+
+/// Résultat d'un archivage ou d'une restauration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Changed,
+    /// Déjà dans l'état demandé : rien n'est écrit ni audité.
+    Unchanged,
 }
 
 /// Dernière révision de chaque langue.
@@ -93,18 +123,33 @@ pub struct Response {
     pub scope: ResponseScope,
     pub official: bool,
     pub owner: AgentId,
-    pub archived: bool,
+    pub verified_at: Timestamp,
+    pub state: ResponseState,
     /// Dernière révision de chaque langue, triées par code de langue.
     pub revisions: Vec<Revision>,
 }
 
 fn entry(editor: Editor<'_>, action: &'static str, id: ResponseId) -> Result<AuditEntry, AuditError> {
+    entry_with(editor, action, id, &[])
+}
+
+/// Entrée d'audit avec ce qui a changé (identifiants, codes, nombres : jamais de texte libre).
+fn entry_with(
+    editor: Editor<'_>,
+    action: &'static str,
+    id: ResponseId,
+    changes: &[(&'static str, AuditValue)],
+) -> Result<AuditEntry, AuditError> {
+    let mut details = AuditDetails::new();
+    for (key, value) in changes {
+        details.insert(AuditCode::from_static(key)?, value.clone())?;
+    }
     Ok(AuditEntry {
         actor: AuditActor::Agent(editor.agent()),
         action: AuditCode::from_static(action)?,
         target: Some(AuditTarget::new("response", id.as_uuid())?),
         ip_hash: None,
-        details: AuditDetails::new(),
+        details,
     })
 }
 
@@ -193,13 +238,15 @@ fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
 pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, ResponsesError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let meta: Option<(String, String, bool, String, bool)> = sqlx::query_as(
-        "SELECT title, scope, official, owner_id::text, archived_at IS NOT NULL FROM responses WHERE id = $1::uuid",
+    let meta: Option<(String, String, bool, String, i64, bool)> = sqlx::query_as(
+        "SELECT title, scope, official, owner_id::text, (extract(epoch FROM verified_at) * 1000000)::bigint,
+                archived_at IS NOT NULL
+         FROM responses WHERE id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
     .fetch_optional(&mut *tx)
     .await?;
-    let (title, scope, official, owner, archived) = meta.ok_or(ResponsesError::UnknownResponse)?;
+    let (title, scope, official, owner, verified_at, archived) = meta.ok_or(ResponsesError::UnknownResponse)?;
     const SQL: &str = "SELECT DISTINCT ON (lang) lang, revision::bigint, body,
             ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
             ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
@@ -221,7 +268,201 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
         scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
         official,
         owner: AgentId::parse(&owner)?,
-        archived,
+        verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
+        state: if archived { ResponseState::Archived } else { ResponseState::Active },
         revisions: rows.into_iter().map(revision).collect::<Result<_, _>>()?,
     })
+}
+
+/// Nouvelle révision dans une langue, sur la dernière révision lue (`expected`, `None` si la langue n'existe pas).
+pub struct Revise {
+    pub lang: Locale,
+    pub expected: Option<u32>,
+    pub translation: Translation,
+    pub source_fr_revision: Option<u32>,
+}
+
+/// Ligne d'une réponse verrouillée pour une écriture, après contrôle du droit ; renvoie son état.
+async fn lock(tx: &mut PgConnection, editor: Editor<'_>, id: ResponseId) -> Result<ResponseState, ResponsesError> {
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    let row: Option<(String, bool, String, bool)> = sqlx::query_as(
+        "SELECT scope, official, owner_id::text, archived_at IS NOT NULL FROM responses WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (scope, official, owner, archived) = row.ok_or(ResponsesError::UnknownResponse)?;
+    let scope = ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?;
+    if !editor.may_edit(scope, official, AgentId::parse(&owner)?) {
+        return Err(ResponsesError::Denied);
+    }
+    Ok(if archived { ResponseState::Archived } else { ResponseState::Active })
+}
+
+/// Ajoute une révision dans une langue (`response.revised`) et renvoie son numéro. Refusée sans le droit de modifier
+/// la réponse, si elle est archivée, ou si la dernière révision de cette langue n'est plus `expected` (même en cas
+/// d'écritures simultanées : la clé primaire départage). Une traduction cite une révision existante du français.
+pub async fn revise(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    change: &Revise,
+    now: Timestamp,
+) -> Result<u32, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == ResponseState::Archived {
+        return Err(ResponsesError::Archived);
+    }
+    let current: Option<i64> = sqlx::query_scalar(
+        "SELECT max(revision)::bigint FROM response_revisions WHERE response_id = $1::uuid AND lang = $2",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(change.lang.as_str())
+    .fetch_one(&mut *tx)
+    .await?;
+    if current != change.expected.map(i64::from) {
+        return Err(ResponsesError::Conflict);
+    }
+    if (change.lang.as_str() == "fr") != change.source_fr_revision.is_none() {
+        return Err(ResponsesError::Source);
+    }
+    // La colonne est un `integer` : au-delà, la réponse ne prend plus de révision dans cette langue.
+    let revision = change.expected.map_or(Some(1), |n| n.checked_add(1)).filter(|n| i32::try_from(*n).is_ok());
+    let revision = revision.ok_or(ResponsesError::Conflict)?;
+    let (common, email) = (change.translation.common(), change.translation.email());
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links,
+                                         source_fr_revision, author_id, created_at)
+         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $10::uuid,
+                 to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')",
+    )
+    .bind(now.as_unix_micros())
+    .bind(id.as_uuid().to_string())
+    .bind(change.lang.as_str())
+    .bind(i64::from(revision))
+    .bind(common.template())
+    .bind(links_json(common.links()))
+    .bind(email.map(ResponseText::template))
+    .bind(email.map(|email| links_json(email.links())))
+    .bind(change.source_fr_revision.map(i64::from))
+    .bind(editor.agent().as_uuid().to_string())
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| match ResponsesError::from(error) {
+        // Même numéro écrit entre-temps par une autre personne ; révision du français inexistante.
+        ResponsesError::Database { code: Some(code) } if code == "23505" => ResponsesError::Conflict,
+        ResponsesError::Database { code: Some(code) } if code == "23503" => ResponsesError::Source,
+        other => other,
+    })?;
+    let changes = [
+        ("revision", AuditValue::Int(i64::from(revision))),
+        ("translation", AuditValue::Bool(change.source_fr_revision.is_some())),
+    ];
+    audit::append(&mut tx, &entry_with(editor, "response.revised", id, &changes)?).await?;
+    tx.commit().await?;
+    Ok(revision)
+}
+
+/// Archive (`response.archived`) ou restaure (`response.restored`) une réponse, sans rien supprimer.
+pub async fn set_state(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    wanted: ResponseState,
+    now: Timestamp,
+) -> Result<Change, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == wanted {
+        return Ok(Change::Unchanged);
+    }
+    let archived = wanted == ResponseState::Archived;
+    sqlx::query(
+        "UPDATE responses SET archived_at = CASE WHEN $3 THEN
+             to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond' END
+         WHERE id = $2::uuid",
+    )
+    .bind(now.as_unix_micros())
+    .bind(id.as_uuid().to_string())
+    .bind(archived)
+    .execute(&mut *tx)
+    .await?;
+    let action = if archived { "response.archived" } else { "response.restored" };
+    audit::append(&mut tx, &entry(editor, action, id)?).await?;
+    tx.commit().await?;
+    Ok(Change::Changed)
+}
+
+/// Change une colonne d'une réponse non archivée sous son verrou, après contrôle du droit, et l'audite.
+async fn update(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    action: (&'static str, &[(&'static str, AuditValue)]),
+    query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+) -> Result<(), ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == ResponseState::Archived {
+        return Err(ResponsesError::Archived);
+    }
+    // Aucune ligne modifiée : le nouveau responsable n'est pas un compte actif qui peut tenir une réponse.
+    if query.execute(&mut *tx).await?.rows_affected() == 0 {
+        return Err(ResponsesError::UnknownAgent);
+    }
+    audit::append(&mut tx, &entry_with(editor, action.0, id, action.1)?).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Marque la réponse vérifiée à cet instant (`response.verified`) : son responsable ou un rédacteur.
+pub async fn mark_verified(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    now: Timestamp,
+) -> Result<(), ResponsesError> {
+    let query = sqlx::query(
+        "UPDATE responses SET verified_at =
+             to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond'
+         WHERE id = $2::uuid",
+    )
+    .bind(now.as_unix_micros())
+    .bind(id.as_uuid().to_string());
+    update(conn, editor, id, ("response.verified", &[]), query).await
+}
+
+/// Transfère la réponse à un autre responsable (`response.owner_changed`) : rédacteur seulement ; le nouveau
+/// responsable est un compte actif d'agent, de rédacteur ou d'administrateur (`UnknownAgent` sinon).
+pub async fn set_owner(
+    conn: &mut PgConnection,
+    kb: &CanEditKb,
+    id: ResponseId,
+    owner: AgentId,
+) -> Result<(), ResponsesError> {
+    let query = sqlx::query(
+        "UPDATE responses SET owner_id = $2::uuid WHERE id = $1::uuid AND EXISTS (
+           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin'))",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(owner.as_uuid().to_string());
+    let changes = [("owner", AuditValue::Id(owner.as_uuid()))];
+    update(conn, Editor::Kb(kb), id, ("response.owner_changed", &changes), query).await
+}
+
+/// Change la portée et la marque « procédure officielle » (`response.scope_changed`) : rédacteur seulement.
+pub async fn set_scope(
+    conn: &mut PgConnection,
+    kb: &CanEditKb,
+    id: ResponseId,
+    scope: ResponseScope,
+    official: bool,
+) -> Result<(), ResponsesError> {
+    let query = sqlx::query("UPDATE responses SET scope = $2, official = $3 WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .bind(scope.as_str())
+        .bind(official);
+    let changes = [
+        ("scope", AuditValue::Code(AuditCode::from_static(scope.as_str())?)),
+        ("official", AuditValue::Bool(official)),
+    ];
+    update(conn, Editor::Kb(kb), id, ("response.scope_changed", &changes), query).await
 }
