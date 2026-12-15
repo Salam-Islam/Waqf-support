@@ -58,4 +58,10 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::DB_STATEMENT_TIMEOUT.as_secs(), 30);
     assert_eq!(limits::DB_LOCK_TIMEOUT.as_secs(), 5);
     assert_eq!(limits::DB_IDLE_IN_TRANSACTION_TIMEOUT.as_secs(), 60);
+    assert_eq!(
+        (limits::RESPONSE_TEXT_MAX_CHARS, limits::RESPONSE_EMAIL_TEXT_MAX_CHARS, limits::RESPONSE_LINKS_MAX),
+        (1_200, 5_000, 3)
+    ); // BOT §4, PLAN P1-T12a
+    assert_eq!((limits::RESPONSE_MARKS_MAX, limits::RESPONSE_DIGITS_MAX), (4, 6)); // BOT §4
+    assert_eq!(limits::RESPONSE_ALLOWED_LINKS_MAX, 50); // PLAN P1-T12a
 }
