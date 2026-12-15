@@ -1,201 +1,133 @@
 # Waqf Support
 
-Une boîte de support partagée, par email, pour une association à but non lucratif (un Waqf). Des bénévoles y répondent
-aux mosquées et aux fidèles, en français, en arabe (de droite à gauche) et en anglais. Le projet est auto-hébergé, sans
-fournisseur imposé, et pensé pour être repris par d'autres associations.
+[![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE)
 
-> **État : en construction, pas encore en production.** Une pile de recette (staging) tourne. Cette page dit ce qui
-> existe aujourd'hui et ce qui manque encore, sans embellir. Pourquoi le projet existe : [`docs/VISION.md`](docs/VISION.md).
+**L'outil de support par email d'une association.** Une boîte partagée où une équipe de bénévoles répond aux mosquées et
+aux fidèles, en français, en arabe et en anglais. L'association l'héberge elle-même : ses données ne quittent pas son serveur.
 
-## Ce que l'outil fait aujourd'hui
+![Une demande ouverte dans Waqf Support : la liste des demandes à gauche, l'échange au centre, les détails à droite](docs/images/apercu-demande-fr.png)
 
-- **Recevoir** : relève d'une boîte mail (IMAP), chaque email rangé tel que reçu avant tout traitement, puis rattaché à la
-  bonne demande. Le HTML est nettoyé et affiché dans un cadre isolé ; les images jointes sont recopiées par un service sans réseau.
-- **Traiter** : liste des demandes, assignation, statut, priorité, report à plus tard, étiquettes.
-- **Répondre** : réponse par email avec annulation possible pendant 10 secondes, relances bornées, résultat d'envoi vérifié.
-- **Se connecter** : passkeys uniquement (pas de mot de passe), codes de secours, invitations.
-- **Rendre des comptes** : journal d'audit chaîné que l'application ne peut ni modifier ni effacer.
+> **En construction.** L'outil tourne sur un serveur de recette avec des données inventées. Il n'est pas encore en
+> production : ce qui manque est listé plus bas, sans détour.
 
-Pas encore construit : widget et centre d'aide, base de connaissances, bot, assistance par IA, recherche, notes internes,
-consultation des pièces jointes à l'écran, mise à jour de l'écran en temps réel. Le détail est dans [`docs/PLAN.md`](docs/PLAN.md).
+## Pourquoi
+
+Le projet est né dans un Waqf qui aide les musulmans à connaître les horaires de prière de leur mosquée. Son équipe de
+support, cinq ou six bénévoles, traite environ 3 000 demandes par mois sur un outil commercial facturé par siège. Waqf
+Support vise trois choses :
+
+- **ne perdre aucune demande** : chaque email reçu est conservé, rattaché au bon échange et suivi jusqu'à sa réponse ;
+- **faire gagner du temps aux bénévoles** : une interface sobre, pensée pour le clavier, en trois langues dont l'arabe ;
+- **garder la maîtrise** : code ouvert, hébergement au choix, aucun fournisseur imposé.
+
+Il est écrit pour être repris par d'autres associations.
+
+## Ce que l'outil fait déjà
+
+- **Recevoir** : relève d'une boîte mail ordinaire (IMAP) ; chaque email est d'abord rangé tel quel, puis rattaché à la bonne demande.
+- **Lire sans risque** : contenu HTML nettoyé et isolé, images reconstruites par un service sans réseau, expéditeurs douteux signalés.
+- **Organiser** : boîtes « à moi », « non assignées », « en attente » ; assignation, priorité, étiquettes, report à plus tard.
+- **Répondre** : mise en forme simple, aperçu de l'email, annulation possible pendant 10 secondes, envoi vérifié et relancé si besoin.
+- **Se connecter** : par passkey (empreinte, visage ou clé de sécurité), sans mot de passe ; invitations et codes de secours.
+- **Garder une trace** : journal d'audit chaîné, que l'application elle-même ne peut ni modifier ni effacer.
+
+L'interface existe en français, en anglais et en arabe (de droite à gauche), en clair et en sombre :
+
+<p align="center"><img src="docs/images/apercu-demande-ar.png" width="720" alt="La même demande en arabe, de droite à gauche"></p>
+
+## Feuille de route
+
+**Avant la mise en production**
+
+- [ ] Copie chiffrée des sauvegardes hors du serveur (aujourd'hui, elles sont sur le même serveur que la base)
+- [ ] Alerte automatique quand une tâche de fond s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
+- [ ] Notes internes entre bénévoles, réponses enregistrées (macros), recherche
+- [ ] Pièces jointes consultables à l'écran, avec analyse antivirus
+- [ ] Mise à jour de l'écran en temps réel quand un collègue agit
+- [ ] Clôture automatique des demandes restées sans réponse
+- [ ] Effacement d'un contact sur demande (RGPD)
+- [ ] Deux semaines d'essai en parallèle de l'outil actuel, avec deux bénévoles, dont un arabophone
+
+**Ensuite** : formulaire de contact sur le site et dans l'application mobile, centre d'aide, bot qui oriente vers la bonne
+réponse, suggestions de réponse par IA toujours relues par un humain.
+
+Le détail, tâche par tâche : [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Architecture
 
-Quatre briques, sur un seul serveur :
-
-| Brique | Rôle |
-|---|---|
-| **Caddy** | proxy HTTPS, seul point d'entrée public |
-| **`app`** | un seul binaire Rust : les pages web et les tâches de fond |
-| **PostgreSQL 18** | toutes les données, y compris la file d'envoi ; aucun accès réseau |
-| **`render`** | recopie les images reçues ; ni réseau, ni secret |
-
-Il n'y a ni Redis, ni file de messages, ni moteur de recherche, ni microservice. C'est un choix : pour quelques
-milliers de demandes par mois et une équipe de bénévoles, chaque service en plus est une chose de plus à sécuriser, à
-sauvegarder et à réparer. La file d'envoi est une table PostgreSQL (`outbox`), écrite dans la même transaction que la
-décision qui la provoque : un email ne peut pas être « décidé mais jamais mis en file ».
-
-Les trois schémas ci-dessous décrivent ce qui existe dans le code, pas la cible. Ils viennent de
-[`docs/SCHEMAS.md`](docs/SCHEMAS.md), qui détaille aussi la réception d'un email, la réponse d'un agent, la machine à
-états, le modèle de données, les rôles SQL et la livraison.
-
-### 1. Qui parle à quoi
-
 ```mermaid
 flowchart LR
-  contact["Fidèle ou mosquée"]
-  mailbox[("Boîte mail du support<br/>chez un fournisseur")]
-  agent["Agent bénévole<br/>navigateur, passkey"]
-  ws["Waqf Support<br/>un serveur, un binaire, une base"]
-  widget["Widget et centre d'aide"]
-  llm["Modèle de langue"]
-
-  contact <-->|email| mailbox
-  ws -->|"relève (IMAP)"| mailbox
-  ws -->|"envoi (SMTP)"| mailbox
-  agent -->|HTTPS| ws
-  widget -.->|prévu| ws
-  ws -.->|prévu| llm
-```
-
-Trait plein : en service. Trait pointillé : prévu, pas encore construit.
-
-### 2. Les services sur le serveur
-
-```mermaid
-flowchart TB
-  agent["Agent (navigateur)"]
-  subgraph host["Un serveur Linux, Docker Compose"]
-    subgraph stack["Conteneurs"]
-      caddy["caddy<br/>proxy HTTPS, seul port public"]
-      app["app<br/>pages web et tâches de fond"]
-      postgres[("postgres<br/>aucun réseau")]
-      render["render<br/>copie des images, aucun réseau"]
-      subgraph oneshot["Lancés à la livraison, puis arrêtés"]
-        migrate["migrate<br/>schéma de la base"]
-        bootstrap["bootstrap<br/>première installation"]
-      end
-    end
-    disk[/"Disque du serveur<br/>emails bruts, pièces jointes, sauvegardes"/]
-    egress["Pare-feu de sortie<br/>courrier et DNS seulement"]
-  end
+  contact["Fidèles et mosquées"]
+  agent["Bénévoles du support<br/>navigateur, passkey"]
   mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
 
-  agent -->|HTTPS| caddy
-  caddy -->|HTTP interne| app
-  app -->|socket Unix| postgres
-  app <-->|dossier en mémoire| render
-  migrate -.-> postgres
-  bootstrap -.-> postgres
-  app --> disk
-  postgres -->|sauvegarde chaque nuit| disk
-  app --> egress
-  egress --> mailbox
-```
-
-- PostgreSQL et `render` n'ont aucun réseau : l'application joint la base par un socket Unix.
-- L'application ne sort vers Internet que pour le courrier et le DNS ; un pare-feu sur l'hôte jette le reste.
-- Tous les conteneurs sont en lecture seule, sans privilège, et tournent sur une image signée, désignée par son empreinte.
-
-### 3. Ce qui tourne dans l'application
-
-```mermaid
-flowchart TB
-  subgraph proc["Processus app"]
-    web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Neuf tâches de fond, surveillées et relancées"]
-      direction LR
-      subgraph watch["Échéances et contrôles"]
-        direction TB
-        reveil["reveil"]
-        canari["canari"]
-        empreinte_audit["empreinte_audit"]
-      end
-      subgraph outbound["Courrier envoyé"]
-        direction TB
-        envoi["envoi"]
-        controle_envoyes["controle_envoyes"]
-      end
-      subgraph inbound["Courrier reçu"]
-        direction TB
-        releve["releve"]
-        traitement["traitement"]
-        copie_images["copie_images"]
-        purge_pieces_jointes["purge_pieces_jointes"]
-      end
-    end
+  subgraph server["Serveur de l'association (Docker Compose)"]
+    caddy["Caddy<br/>HTTPS"]
+    app["Waqf Support<br/>pages web et tâches de fond"]
+    db[("PostgreSQL<br/>données et file d'envoi")]
+    render["render<br/>images reçues, isolées"]
   end
-  pg[("PostgreSQL")]
-  box[("Boîte mail")]
-  web --> pg
-  tasks --> pg
-  tasks --> box
+
+  contact <-->|email| mailbox
+  agent -->|HTTPS| caddy
+  caddy --> app
+  app --> db
+  app <--> render
+  app <-->|"relève et envoi"| mailbox
 ```
 
-| Tâche | Rôle |
+Un seul programme, une seule base de données, sur un seul serveur. Il n'y a ni Redis, ni file de messages, ni
+microservice, et c'est voulu : pour quelques milliers de demandes par mois, chaque service de plus est une chose de plus à
+sécuriser, à sauvegarder et à réparer, par des bénévoles. C'est la voie que suivent aujourd'hui des équipes réputées :
+Rails 8 a remplacé Redis par la base de données pour ses files de tâches, et des outils comme Oban (Elixir) ou River (Go)
+font de PostgreSQL une file fiable.
+
+Les choix qui comptent :
+
+| Choix | Pourquoi |
 |---|---|
-| `releve` | lit la boîte mail et range chaque email tel que reçu |
-| `traitement` | transforme chaque email rangé en message d'une demande |
-| `copie_images` | fait recopier les images jointes par `render` |
-| `purge_pieces_jointes` | supprime le contenu des pièces jointes après 90 jours |
-| `envoi` | envoie les réponses en file |
-| `controle_envoyes` | tranche les envois au résultat incertain en lisant le dossier « Envoyés » |
-| `reveil` | rouvre les demandes reportées arrivées à échéance |
-| `canari` | envoie un email témoin chaque heure et vérifie qu'il revient (désactivé par défaut) |
-| `empreinte_audit` | envoie chaque jour hors du serveur l'empreinte du journal d'audit (désactivé par défaut) |
+| Un monolithe modulaire en Rust | un seul binaire à livrer ; les erreurs de mémoire et une grande partie des bugs sont refusées à la compilation |
+| PostgreSQL pour tout, y compris la file d'envoi | la décision et l'email à envoyer sont écrits dans la même transaction : un email ne peut pas être « décidé puis oublié » |
+| Un cœur métier pur, sans accès réseau ni horloge | les règles se testent sans base ni serveur ; la machine à états des demandes est prouvée formellement (Kani) |
+| Pages rendues par le serveur (htmx) | pas d'application JavaScript lourde à maintenir ; l'interface reste rapide sur un vieux portable |
+| Droits vérifiés par le compilateur | une action sensible exige une preuve de droit que seule la couche d'autorisation sait fabriquer |
+| Base, images et secrets cloisonnés | la base n'a aucun accès réseau ; le service qui ouvre les images reçues n'a ni réseau ni secret |
 
-Une tâche qui meurt est relancée ; une tâche bloquée est signalée par une sonde interne.
+Chaque choix est argumenté dans un [registre de décisions](docs/adr/) (ADR) et un [journal](docs/DECISIONS.md).
+Les schémas détaillés (réception d'un email, réponse, états d'une demande, modèle de données, droits SQL, livraison) sont
+dans [`docs/SCHEMAS.md`](docs/SCHEMAS.md) ; des tests vérifient qu'ils restent fidèles au code.
 
-## Limites connues
+## Sécurité
 
-Ce qui sépare encore cet outil d'un service de production. Rien de ceci n'est caché dans le code :
-
-| Limite | Conséquence | Prévu |
-|---|---|---|
-| Un seul serveur | une panne du serveur arrête le support jusqu'à sa remise en route | accepté à cette échelle |
-| Sauvegardes sur le même serveur | la perte du serveur emporte la base et ses sauvegardes ; seuls les emails restent, dans la boîte mail | copie chiffrée hors serveur, avant la production |
-| Aucune alerte automatique | la sonde des tâches de fond existe, mais personne n'est prévenu si elle passe au rouge | P2-T7 |
-| Web et tâches de fond dans le même processus | un arrêt du processus coupe les deux à la fois ; il redémarre seul | accepté à cette échelle |
-| Pas d'antivirus | les pièces jointes autres que les images ne sont pas analysées | P1-T7 |
-| Pas de temps réel | l'écran d'un agent ne se met pas à jour seul quand un collègue agit | P1-T8c |
-| Clôture automatique non branchée | la règle existe et est prouvée, aucune tâche ne l'applique encore | P2-T4 |
-| Effacement d'un contact (RGPD) | les tables sont prêtes, la fonction n'existe pas | P2-T8b |
-| Briques vides | les modules `kb`, `ai` et `sim` sont réservés mais vides | phases P4, P6, P2 |
-
-## Sécurité, en bref
-
-- Connexion par passkeys seulement ; sessions bornées (12 h d'inactivité, 7 jours au plus), protection CSRF, limites de débit.
-- Chaque action sensible exige une preuve de droit que seule la couche d'autorisation peut créer (vérifié à la compilation).
-- L'application ne peut pas modifier le schéma de la base, ni réécrire le journal d'audit.
-- Image signée et analysée avant chaque livraison ; dépendances contrôlées (licences, alertes, ancienneté).
-- La machine à états des demandes est prouvée formellement (Kani).
+- Connexion par passkey uniquement ; sessions bornées, protection contre la falsification de requêtes, limites de débit.
+- L'application ne peut ni modifier le schéma de la base, ni réécrire son journal d'audit.
+- Le serveur n'accepte que HTTPS et ne sort vers Internet que pour le courrier.
+- Chaque version est une image signée et analysée ; la livraison refuse une image non signée et revient seule en arrière si elle échoue.
+- Les dépendances sont contrôlées (licence, alertes de sécurité, trois jours d'ancienneté au moins).
 
 Modèle de menaces et règles : [`docs/SECURITY.md`](docs/SECURITY.md).
 
-## Documentation
+## Qualité
 
-| Document | Contenu |
-|---|---|
-| [`docs/SCHEMAS.md`](docs/SCHEMAS.md) | tous les schémas de ce qui est construit, vérifiés par des tests |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | la cible, les principes, ce qui existe et ce qui est prévu |
-| [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) | les tables en détail |
-| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | installer, livrer, sauvegarder, surveiller |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/adr/`](docs/adr/) | pourquoi chaque choix a été fait |
-| [`docs/PLAN.md`](docs/PLAN.md) | ce qui reste à faire, tâche par tâche |
+Chaque modification passe par une revue et une intégration continue qui exécute : les tests sur un vrai PostgreSQL, les
+tests de bout en bout dans un navigateur, des tests de mutation sur le code modifié, les preuves formelles, la recherche de
+secrets et l'analyse de l'image. Méthode : [`docs/TESTING.md`](docs/TESTING.md).
 
-## Développer
+## Installer et développer
 
-Il faut Rust stable, Docker (PostgreSQL 18 de développement) et [`just`](https://github.com/casey/just).
+- **Installer sur un serveur** : [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (Debian, Docker Compose, un nom de domaine, une boîte mail IMAP et SMTP).
+- **Développer** : il faut Rust stable, Docker et [`just`](https://github.com/casey/just).
 
 ```sh
-just db-up    # démarre la base de développement
-just check    # tout ce que la CI vérifie : format, lints, tests sur un vrai PostgreSQL, dépendances
+just db-up      # démarre la base de développement
+just check      # tout ce que la CI vérifie : format, lints, tests, dépendances
 ```
 
-Les règles de contribution sont dans [`CLAUDE.md`](CLAUDE.md).
+Les règles du dépôt sont dans [`CLAUDE.md`](CLAUDE.md) : le code est écrit avec l'aide d'une IA, sous ces règles et
+avec une revue à chaque modification.
 
 ## Licence
 
-[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). Chacun peut utiliser, modifier et redistribuer ce
-code ; qui le fait tourner comme service en ligne pour d'autres doit aussi leur donner le code source, modifications
-comprises. Les améliorations restent ainsi ouvertes, au profit de toutes les associations.
+[GNU Affero General Public License v3.0](LICENSE). Chacun peut utiliser, modifier et redistribuer ce code ; qui le fait
+tourner comme service en ligne pour d'autres doit aussi leur donner le code source, modifications comprises. Les
+améliorations restent ainsi ouvertes, au profit de toutes les associations.
