@@ -13,7 +13,7 @@
 <div class="conv-actions">
 {%- for (value, key, class) in t.head %}
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 <button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{% if *value == "snooze" %}snooze{% else %}wake{% endif %}"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
 </form>
@@ -118,8 +118,9 @@
 </div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" role="status"></p>
-<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status">
-<input type="hidden" name="version" value="{{ version }}">
+<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-restored="{{ tr.msg("reply-restored") }}">
+{#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 {%- if !email_verified %}
 <p class="badge badge-warn" role="note">{{ tr.msg("reply-unverified") }}</p>
 {%- endif %}
@@ -151,7 +152,7 @@
 <dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
 <dd>
 <form hx-post="/c/{{ number }}/assign" data-save-when-changed autocomplete="off" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-assignee" name="value">
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
 {%- for (id, name) in t.agents %}
@@ -162,7 +163,7 @@
 </form>
 {%- if t.assignee.is_none() %}
 <form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ t.me }}">
 <button id="assign-me" class="button-link">{{ tr.msg("triage-assign-me") }}</button>
 </form>
@@ -171,7 +172,7 @@
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
 <form hx-post="/c/{{ number }}/priority" data-save-when-changed autocomplete="off" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-priority" name="value">
 {%- for (value, key) in t.priorities %}
 <option value="{{ value }}"{% if t.priority == *value %} selected{% endif %}>{{ tr.msg(key) }}</option>
@@ -183,7 +184,7 @@
 <dt><label for="triage-language">{{ tr.msg("details-language") }}</label></dt>
 <dd>
 <form hx-post="/c/{{ number }}/language" data-save-when-changed autocomplete="off" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-language" name="value">
 {%- if let Some(code) = t.unlisted %}
 <option value="" disabled selected>{{ code }}</option>
@@ -217,7 +218,7 @@
 <li><span class="tag-name"><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
 {%- if let Some(t) = triage %}
 <form hx-post="/c/{{ number }}/untag" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ tg.id }}">
 <button class="button-link">{{ tr.msg("triage-tag-remove") }}<span class="visually-hidden"> <bdi>{{ tg.label }}</bdi></span></button>
 </form>
@@ -229,7 +230,7 @@
 {%- if let Some(t) = triage %}
 {%- if !addable.is_empty() %}
 <form class="tag-add" hx-post="/c/{{ number }}/tag" autocomplete="off" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <label class="visually-hidden" for="triage-tag">{{ tr.msg("triage-tag-choose") }}</label>
 <select id="triage-tag" name="value" required>
 <option value="" disabled selected>{{ tr.msg("triage-tag-choose") }}</option>
@@ -253,7 +254,7 @@
 <h3 id="more-title">{{ tr.msg("details-more-actions") }}</h3>
 {%- for (value, key) in t.more %}
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 <button id="status-{{ value }}" class="button-neutral">{{ tr.msg(key) }}</button>
 </form>

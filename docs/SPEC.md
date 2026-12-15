@@ -98,7 +98,7 @@ Conventions :
 - **F-COLLAB-3 — Tags** : un catalogue géré par les admins, avec couleurs et descriptions. Un agent ne peut pas créer de tag à la volée (pour éviter les doublons), mais peut en proposer. Une conversation porte au plus `limits::MAX_TAGS_PER_CONVERSATION` = 20 tags.
 - **F-COLLAB-4 — Présence et collision** :
   - un indicateur « X consulte » et « X est en train d'écrire » (soft-lock `composing`, TTL de 30 s renouvelé par battement) ;
-  - à l'envoi, un **verrou optimiste** : si la conversation a changé depuis l'ouverture du brouillon (nouveau message, autre réponse), l'envoi est refusé avec « Nouveau message reçu : relisez avant d'envoyer » et le brouillon est conservé ;
+  - à l'envoi, un **verrou optimiste** : si la conversation a changé depuis l'ouverture du brouillon (nouveau message, autre réponse), l'envoi est refusé avec « La demande a changé pendant que vous écriviez (…). Relisez-la avant d'envoyer. » et le brouillon est conservé (bouton « Recharger en gardant ma réponse », P1-T11d) ;
   - si un autre agent a le soft-lock `composing`, l'envoi demande une confirmation explicite.
 - **F-COLLAB-5 — Brouillons** : sauvegarde automatique toutes les 5 s, par agent et par conversation.
 - **AC-COLLAB-1** : E2E : deux agents répondent simultanément, il y a exactement 1 envoi et l'autre agent voit l'avertissement avec son brouillon intact.

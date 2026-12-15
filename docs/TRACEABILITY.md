@@ -31,7 +31,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-INBOX-2 | P1-T8b, P1-T8d | `ac_p1_t8b_axe_main_screens` (WCAG 2.2 AA, thème clair et sombre, FR et AR) |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4 | `ac_p2_t4_autoresolve_after_168h` |
-| AC-COLLAB-1 | P1-T11 | `ac_p1_t11_concurrent_replies_e2e` |
+| AC-COLLAB-1 | P1-T11 | `ac_p1_t11_concurrent_replies_e2e`, `ac_p1_t11_concurrent_replies_exactly_one_queued` |
 | AC-COLLAB-2 | P2-T1 | `sim` : invariant INV-4 sur 10 000 graines (1 000 tant que le dépôt est privé) |
 | AC-MACRO-1 | P1-T12 | `prop_macro_render_no_placeholders` |
 | AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL) |

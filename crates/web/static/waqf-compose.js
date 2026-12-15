@@ -93,7 +93,40 @@
       if (!event.detail.ctx.hx?.retarget) status.textContent = button.dataset.failed ?? "";
     }
   });
+  // Collision à l'envoi (P1-T11d) : la demande a changé pendant la saisie. « Recharger en gardant ma réponse » garde le
+  // texte pour cet onglet seulement (sessionStorage), recharge la page à jour, puis le remet dans le champ une seule
+  // fois. Si le stockage est refusé, la page n'est pas rechargée : le texte reste dans le champ.
+  const draftKey = () => `waqf.draft:${location.pathname}`;
+  document.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("#reply-status [data-keep-draft]") : null;
+    const area = field();
+    if (!button || !area) return;
+    try {
+      window.sessionStorage.setItem(draftKey(), area.value);
+    } catch {
+      return;
+    }
+    location.reload();
+  });
+  // Le texte n'est effacé qu'une fois remis : si la page rechargée n'a pas de champ (session finie, demande fermée),
+  // il attend la prochaine page de cette demande qui en a un, dans cet onglet.
+  const restoreDraft = () => {
+    const area = field();
+    if (!area) return;
+    try {
+      const kept = window.sessionStorage.getItem(draftKey());
+      if (kept === null) return;
+      area.value = kept;
+      window.sessionStorage.removeItem(draftKey());
+    } catch {
+      return;
+    }
+    const status = document.getElementById("reply-status");
+    if (status) status.textContent = area.form?.dataset.restored ?? "";
+    area.focus();
+  };
   document.addEventListener("DOMContentLoaded", () => {
+    restoreDraft();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;
     const dialog = document.getElementById("email-preview");
     dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
