@@ -1165,7 +1165,7 @@ test("ac_p1_t15_send_confirmation_e2e", async ({ browser }, info) => {
   const status = tab.locator("#reply-status");
   await expect(status).toContainText("Cette personne a une autre demande en cours");
   await expect(status.getByRole("link", { name: `WS-${other}` })).toHaveAttribute("target", "_blank");
-  await expect(status).toContainText("assignée à Leila");
+  await expect(status).toContainText("Assignée à Leila");
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Wa alaykum salam Imane");
   const sentNow = tab.waitForResponse((r) => r.url().endsWith("/reply"));
   await status.getByRole("button", { name: "Envoyer quand même" }).click();

@@ -729,11 +729,8 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     let (status, redirect, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
     assert_eq!((status, redirect), (StatusCode::CONFLICT, None), "{body}");
     assert!(body.contains("Cette personne a une autre demande en cours"), "{body}");
-    assert!(
-        body.contains(&format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener">WS-{other}</a>"#)),
-        "{body}"
-    );
-    assert!(body.contains("assignée à <bdi>Karim</bdi>"), "{body}");
+    let link = format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener"><bdi>WS-{other}</bdi></a>"#);
+    assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
     assert!(
         body.contains(r#"<button class="button-accent" name="confirm" value="1">Envoyer quand même</button>"#),
         "{body}"
@@ -751,9 +748,19 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     let version = form_version(&app, other, &me).await?;
     let (status, _, body) = post(&app, other, &me, form(&version, "Salam"), true).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.contains(&format!("WS-{n}</a> : une réponse attend son envoi")), "{body}");
-    // Assignée à moi, ou terminée : l'envoi part sans question.
+    assert!(body.contains(&format!("WS-{n}</bdi></a> · Une réponse attend son envoi")), "{body}");
+    assert_eq!(queued(&pool).await?, (1, 1), "rien d'écrit après la question");
+    // Fermée : refusée sans question (le contrôle vient après `decide`).
+    sqlx::query("UPDATE conversations SET status = 'closed' WHERE number = $1").bind(other).execute(&pool).await?;
+    let version = form_version(&app, other, &me).await?;
+    let (status, _, body) = post(&app, other, &me, form(&version, "Salam"), true).await?;
+    assert_eq!((status, body.contains("fermée")), (StatusCode::CONFLICT, true), "{body}");
+    sqlx::query("UPDATE conversations SET status = 'open' WHERE number = $1").bind(other).execute(&pool).await?;
+    // Non assignée, assignée à moi, ou terminée : l'envoi part sans question.
     sqlx::query("UPDATE outbox SET sent_at = now()").execute(&pool).await?;
+    sqlx::query("UPDATE messages SET delivery = 'sent' WHERE delivery = 'queued'").execute(&pool).await?;
+    let version = form_version(&app, n, &me).await?;
+    assert_eq!(post(&app, n, &me, form(&version, "Non assignée"), true).await?.0, StatusCode::OK);
     sqlx::query("UPDATE messages SET delivery = 'sent' WHERE delivery = 'queued'").execute(&pool).await?;
     assign(agent_id(&pool, "a@example.org").await?).await?;
     let version = form_version(&app, n, &me).await?;
@@ -766,5 +773,31 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     sqlx::query("UPDATE messages SET delivery = 'sent' WHERE delivery = 'queued'").execute(&pool).await?;
     let version = form_version(&app, n, &me).await?;
     assert_eq!(post(&app, n, &me, form(&version, "Enfin"), true).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+/// P1-T15c et F-WIDGET-4b : une demande d'un contact provisoire de la même adresse (n'importe qui peut taper l'adresse
+/// d'un autre dans le widget), assignée à un autre agent, ne fait rien confirmer et n'est jamais nommée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    signed_in(&app, &pool, "k@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let other: i64 = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name, unverified_email) VALUES ('Inconnu', 'nadia@example.net') RETURNING id)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, assignee_id)
+         SELECT c.id, (SELECT mailbox_id FROM conversations WHERE number = $1), 'email', 'Provisoire', 'open', now(),
+                (SELECT id FROM agents WHERE email = 'k@example.org') FROM c
+         RETURNING number",
+    )
+    .bind(n)
+    .fetch_one(&pool)
+    .await?;
+    let version = form_version(&app, n, &me).await?;
+    let (status, redirect, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
+    assert_eq!((status, redirect.is_some()), (StatusCode::OK, true), "{body}");
+    assert!(!body.contains(&format!("WS-{other}")), "{body}");
+    assert_eq!(queued(&pool).await?, (1, 1));
     Ok(())
 }

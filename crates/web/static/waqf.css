@@ -314,6 +314,7 @@ bdi { overflow-wrap: anywhere; }
 .reply-bar #reply-status { flex: 1; padding-inline-start: 0.75rem; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
 .reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline-start: 0; }
+.reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
 #cancel-expired { margin: 0 1.5rem; }
 
 /* Panneau de détails. */

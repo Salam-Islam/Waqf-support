@@ -155,14 +155,10 @@ pub(crate) async fn post(
             return Ok(Outcome::NotFound);
         };
         let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(Outcome::NotFound) };
-        if !confirmed {
-            let others = others_to_confirm(&state, &id.to_string(), cap.agent()).await?;
-            if !others.is_empty() {
-                return Ok(Outcome::Confirm(others));
-            }
-        }
+
         // La réponse est décidée sur cette version ; `queue_public_reply` refuse une version périmée sous le verrou.
         let message = new_message_id(&state.pool).await?;
+        let me = cap.agent();
         let command = Command::SendPublicReply { cap, expected, message };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
@@ -170,6 +166,13 @@ pub(crate) async fn post(
             Err(DomainError::ReplyNotAllowed) => return Ok(Outcome::Refused(StatusCode::CONFLICT, "reply-closed")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
+        // Après `decide` : une demande fermée ou une page périmée est refusée avant toute question (P1-T15c).
+        if !confirmed {
+            let others = others_to_confirm(&state, &id.to_string(), me).await?;
+            if !others.is_empty() {
+                return Ok(Outcome::Confirm(others));
+            }
+        }
         queue_public_reply(&state.pool, QueuedReply { decided: &decided, body: &body, now }).await?;
         Ok::<_, RepoError>(Outcome::Queued)
     };

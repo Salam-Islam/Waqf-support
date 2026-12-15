@@ -370,7 +370,8 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                       UNION SELECT ct.id FROM contacts ct WHERE ct.unverified_email IN (SELECT email FROM addr)),
               other AS (SELECT c.id, c.number, c.subject, c.status, c.updated_at, c.created_at, c.assignee_id,
                                c.status IN ('open', 'pending', 'snoozed') AS in_progress,
-                               ct.unverified_email IS NULL AS confirmed
+                               ct.unverified_email IS NULL AS confirmed,
+                               EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.delivery = 'queued') AS reply_queued
                         FROM conversations c JOIN kin ON kin.id = c.contact_id JOIN contacts ct ON ct.id = c.contact_id
                         WHERE c.id <> (SELECT id FROM me))
          SELECT me.provisional, (extract(epoch FROM me.created_at) * 1000000)::bigint AS me_created_us,
@@ -379,11 +380,11 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                 CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress, NOT o.confirmed AS unconfirmed,
                 CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
                 CASE WHEN me.provisional THEN NULL ELSE o.assignee_id::text END AS assignee_id,
-                CASE WHEN me.provisional THEN NULL
-                     ELSE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = o.id AND m.delivery = 'queued') END AS reply_queued,
+                CASE WHEN me.provisional THEN NULL ELSE o.reply_queued END AS reply_queued,
                 CASE WHEN me.provisional THEN NULL ELSE (extract(epoch FROM o.created_at) * 1000000)::bigint END AS created_us
          FROM me LEFT JOIN other o ON true LEFT JOIN agents a ON a.id = o.assignee_id
-         ORDER BY (o.in_progress AND o.confirmed) DESC NULLS LAST, o.updated_at DESC, o.id DESC LIMIT $2",
+         ORDER BY (o.in_progress AND o.confirmed) DESC NULLS LAST, (o.assignee_id IS NOT NULL OR o.reply_queued) DESC,
+                  o.updated_at DESC, o.id DESC LIMIT $2",
     )
     .bind(id)
     .bind(i64::from(limits::RECENT_REQUESTS_MAX))
@@ -396,25 +397,33 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
         return Ok(AddressRequests::Hidden { total: first.total });
     }
     let (created_us, total, in_progress) = (first.me_created_us, first.total, first.in_progress);
-    let requests = rows
-        .into_iter()
-        .filter_map(|r| {
-            Some(OtherRequest {
-                number: r.number?,
-                subject: r.subject?,
-                status: r.status?,
-                in_progress: r.other_in_progress?,
-                unconfirmed: r.unconfirmed?,
-                assignee_name: r.assignee_name,
-                assignee_id: match r.assignee_id {
-                    Some(id) => Some(AgentId::parse(&id).ok()?),
-                    None => None,
-                },
-                reply_queued: r.reply_queued?,
-                created_us: r.created_us?,
-            })
-        })
-        .collect();
+    let mut requests = Vec::with_capacity(rows.len());
+    for r in rows {
+        let assignee_id = r.assignee_id.as_deref().map(AgentId::parse).transpose().map_err(|_| RepoError::Corrupt)?;
+        let (
+            Some(number),
+            Some(subject),
+            Some(status),
+            Some(in_progress),
+            Some(unconfirmed),
+            Some(reply_queued),
+            Some(created_us),
+        ) = (r.number, r.subject, r.status, r.other_in_progress, r.unconfirmed, r.reply_queued, r.created_us)
+        else {
+            continue;
+        };
+        requests.push(OtherRequest {
+            number,
+            subject,
+            status,
+            in_progress,
+            unconfirmed,
+            assignee_name: r.assignee_name,
+            assignee_id,
+            reply_queued,
+            created_us,
+        });
+    }
     Ok(AddressRequests::Listed { created_us, total, in_progress, requests })
 }
 
