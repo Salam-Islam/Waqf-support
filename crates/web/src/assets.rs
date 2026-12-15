@@ -13,7 +13,7 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, réponse gardée au rechargement après une collision).
+/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet, texte rendu après « Annuler l'envoi »).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion.
 pub(crate) const SCRIPTS: [Asset; 8] = [
     Asset {
@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-rxqy1i11shWngHtVNXrV68PyCFCCYPSI4v2+89txmfxivxsY4DtvqJRvtNCufGum",
+        integrity: "sha384-w6gx3SPMQI7Bpxm1cUVw5GFqP54ckH7Uv/OoGbLgnO84t4MYUBFnp9GfAz1QfdfM",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-L9vdhfPasu+xrfg42mFy3q44sFky0wnu2ud13kh2Qs6EHDcdbpaxnuRoe2KEx3xH",
+        integrity: "sha384-xMwMSmNhOh7E902daKQUGEYkY7T+FN44DF9ayD/8ZwI1PtH8SuIF+1Ub5WBo2UX1",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -62,7 +62,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-KOqflRqaia2EKWGiGXWgIC1SyJ2j+hadTr8M/Pb5y9hOd62ua53xV/54XlF/KsFY",
+    integrity: "sha384-aVUvpkFJkP0FEoOj5Ra2qmrlODaLEhpszzHFeLHi1KjsqztJA9pBPuV1N8rlOlwY",
     body: include_bytes!("../static/waqf.css"),
 };
 

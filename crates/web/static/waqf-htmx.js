@@ -18,11 +18,21 @@
     },
   });
   // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
-  // liste est amenée dans la zone visible.
+  // liste est amenée dans la zone visible. Les polices et les images arrivent après DOMContentLoaded et allongent le
+  // fil : il est ramené en bas une fois les polices prêtes et la page chargée, sauf si l'agent a déjà fait défiler.
+  // Ainsi « Annuler l'envoi », sous la dernière réponse, est entièrement visible (P1-T20).
   document.addEventListener("DOMContentLoaded", () => {
     const thread = document.querySelector(".thread");
-    if (thread) thread.scrollTop = thread.scrollHeight;
     document.querySelector('.conversation[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+    if (!thread) return;
+    let moved = false;
+    const bottom = () => {
+      if (!moved) thread.scrollTop = thread.scrollHeight;
+    };
+    bottom();
+    for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) thread.addEventListener(name, () => (moved = true), { once: true });
+    document.fonts?.ready.then(bottom);
+    window.addEventListener("load", bottom, { once: true });
   });
   // Listes « Assignée à » et « Priorité » : rien ne part au changement (WCAG 3.2.2, les flèches du clavier changent la
   // valeur). Le bouton « Enregistrer » n'apparaît que si la valeur diffère de celle d'origine, et se remasque si on y

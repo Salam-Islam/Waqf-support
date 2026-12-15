@@ -118,14 +118,14 @@
 </div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" role="status"></p>
-<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 {%- if !email_verified %}
 <p class="badge badge-warn" role="note">{{ tr.msg("reply-unverified") }}</p>
 {%- endif %}
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body" name="body" dir="auto" rows="3" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
+<textarea id="reply-body" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
 <div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
