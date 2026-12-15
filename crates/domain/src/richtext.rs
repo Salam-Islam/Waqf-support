@@ -588,8 +588,15 @@ mod tests {
         );
         // Un nombre à virgule, un point de fin de phrase ou d'abréviation, une ponctuation courante, des voyelles
         // brèves en arabe : ce ne sont pas des adresses.
-        for label in ["version 2.1", "voir p. 12", "Lire la suite.", "l'aide (étape 2) : écran & son", "الدَّلِيل"]
-        {
+        for label in [
+            "version 2.1",
+            "voir p. 12",
+            "Lire la suite.",
+            "l'aide (étape 2) : écran & son",
+            "الدَّلِيل",
+            "الإصدار ٢.١",
+            "نسخه ۲.۱",
+        ] {
             assert_eq!(authored_blocks(&format!("[{label}]({url})")), para(vec![n(label, url)]), "{label}");
         }
     }
