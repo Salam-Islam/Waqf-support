@@ -73,7 +73,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | `prop_arabic_normalize_idempotent` | `n(n(s)) == n(s)` et `n` ne change pas un texte ASCII |
 | `prop_macro_render_no_placeholders` | Le rendu d'une macro valide ne contient jamais `{{` |
 | `prop_ack_never_echoes_input` | L'accusé de réception ne contient aucune sous-chaîne de ≥ 8 caractères du message entrant |
-| `prop_bot_tree_human_exit` | Depuis tout nœud d'un arbre valide, une issue humaine est atteignable en ≤ 3 étapes |
+| `prop_bot_tree_human_exit` | Pour tout plan « prêt », « Écrire à l'équipe » mène au formulaire en un clic depuis tout écran, et toute marche en avant atteint une réponse ou le formulaire en 3 clics au plus (K10) |
 | `prop_verify_rejects_fake_quotes` | Toute citation qui n'est pas une sous-chaîne de la source fait échouer V3 |
 | `prop_time_guard` | Toute sortie contenant une heure absente des citations est bloquée (V5) |
 | `prop_redact_reversible_and_complete` | Après masquage, aucun email ni téléphone du corpus de test ne subsiste ; la réinjection redonne l'original |
@@ -84,7 +84,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 3. Collision : deux navigateurs, deux agents, réponses simultanées → 1 envoi, 1 avertissement, brouillon conservé.
 4. Note interne avec mention → notification → jamais visible dans l'email ni sur la page de suivi.
 5. Widget en arabe (RTL) : recherche → bot → formulaire → lien de suivi → réponse de l'agent visible → réponse du client.
-6. Demande de changement d'administrateur : le bot ne donne que le lien vers la procédure officielle (F-SENSITIVE-3).
+6. Demande de changement d'administrateur : le sujet délicat mène à l'équipe ou à la réponse « procédure officielle » (F-SENSITIVE-3, BOT §4).
 7. Effacement RGPD : plus aucune trace recherchable.
 8. Bulletin publié → visible dans le widget en moins de 60 s.
 

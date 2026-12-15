@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
+> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`

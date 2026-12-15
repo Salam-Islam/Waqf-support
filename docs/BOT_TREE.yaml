@@ -1,5 +1,9 @@
 # BOT_TREE.yaml — arbre de qualification du bot (exemple neutre)
 #
+# FORMAT OBSOLÈTE : remplacé par le plan indenté en JSON de l'ADR 0016 (docs/BOT.md). P5-T2 convertit et complète cet
+# exemple, puis retire ce fichier. Les règles ci-dessous (sortes `menu`, `external_link`, `a_completer`, `ai_followup`) ne
+# sont plus celles de SPEC F-BOT-3.
+#
 # Contenu d'exemple, écrit pour illustrer le schéma et servir de jeu de test à l'import (PLAN P5-T1) : il ne reprend
 # aucun texte d'un autre service. L'association le remplace par son propre arbre (édition dans l'interface ou import).
 # Les nœuds marqués `status: a_completer` n'ont pas encore leur texte.

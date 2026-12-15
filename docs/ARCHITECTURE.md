@@ -309,7 +309,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
-| GET/POST | `/kb/…` | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
+| GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |

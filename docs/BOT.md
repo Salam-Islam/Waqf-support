@@ -126,7 +126,7 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 | `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
-| `conversations` | Version suivie, à côté du chemin `bot_path` | |
+| `conversations` | Dernier sujet et version suivie (remplacent `bot_path`) | |
 | `bot_stats_daily` | Jour, version, langue, canal, sujet, événement, nombre | Ni heure, ni adresse, ni identifiant ; purge à 25 mois |
 
 Ces tables remplacent la table `bot_trees` prévue jusqu'ici. « En ligne » n'est pas un état écrit dans la version : c'est le pointeur ; une
@@ -207,7 +207,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   arrêté.
 - Un parcours commencé sur une version qui vient d'être remplacée se termine sur la table déjà reçue ; ses compteurs sont acceptés 24 heures.
 - Le chemin joint à une demande n'est accepté que pour la version en ligne ou celle remplacée depuis moins de 24 heures ; sinon il est écarté,
-  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et en déduit le chemin ; l'agent le voit
+  la demande est créée et la réponse publique est la même. Le serveur ne garde que le dernier sujet et la version (ils remplacent `conversations.bot_path`, P5-T4c) et en déduit le chemin ; l'agent le voit
   « déclaré par le visiteur ».
 - La **source publique** se règle par environnement : « exemple » sur le site d'essai, quelle que soit la base ; « version en ligne » en
   production. Le vrai contenu ne va jamais sur le site d'essai : il se relit en production, dans l'aperçu réservé à l'équipe, bot arrêté.
