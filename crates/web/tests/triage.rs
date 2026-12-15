@@ -474,3 +474,70 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration(pool: PgPool) -> R<()> {
     assert_eq!(row(&pool, n).await?.0, "open");
     Ok(())
 }
+
+/// Essai du 15 déc. : après « Résoudre », l'agent restait sur la demande fermée et devait revenir à la liste. Comme dans
+/// Intercom, résoudre, reporter ou classer en spam ouvre la demande suivante de la même vue (filtres gardés) ; sans
+/// suivante, on reste sur la demande. Le numéro suivant vient de la liste affichée et passe par le même contrôle que
+/// l'adresse de la page (`ConversationNumber`).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let m: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Deuxième', 'open', now() FROM conversations WHERE number = $1
+         RETURNING number",
+    )
+    .bind(n)
+    .fetch_one(&pool)
+    .await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+    let resolve = page.split("<button id=\"status-resolve\"").next().ok_or("bouton Résoudre")?;
+    let resolve = resolve.rsplit("<form").next().ok_or("formulaire")?;
+    assert!(resolve.contains(&format!("<input type=\"hidden\" name=\"next\" value=\"WS-{m}\">")), "{resolve}");
+    let from = format!("{ORIGIN}/c/WS-{n}?view=open");
+    let version = form_version(&app, n, &agent).await?;
+    // Mal formés (`ConversationNumber::parse`), et un second `next` (doublon refusé par `fields`).
+    for bad in ["WS-0", "ws-1", "WS-01", "WS-1%0D%0ALocation:x", "%2Fadmin", "WS-1&next=WS-2"] {
+        let body = format!("{}&next={bad}", form(&version, "resolve"));
+        assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Reporter ouvre aussi la suivante ; réveiller (la demande reste dans la vue) ne le peut pas.
+    let body = format!("{}&next=WS-{m}", form(&version, "snooze-1h"));
+    let (code, redirect, _) = post_from(&app, n, "status", &agent, body, &from).await?;
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{m}?view=open"))));
+    let version = form_version(&app, n, &agent).await?;
+    let body = format!("{}&next=WS-{m}", form(&version, "unsnooze"));
+    assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "réveiller");
+    // Version mal écrite, même lisible comme nombre : signe « + » ou plus de 19 chiffres (zéros devant).
+    for bad in [format!("%2B{version}"), format!("{version:0>20}")] {
+        let body = format!("{}&next=WS-{m}", form(&bad, "resolve"));
+        assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Une autre route que le statut ne prend pas de suivante.
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let body = format!("{}&next=WS-{m}", form(&version, &other));
+    assert_eq!(post_from(&app, n, "assign", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "assigner");
+    assert_eq!(post(&app, n, "status", &agent, form(&version, "unsnooze"), true).await?.0, StatusCode::OK);
+    assert_eq!(row(&pool, n).await?.0, "open");
+    // Dernière ligne de la liste (réveillée, elle passe après m) : la suivante est celle d'avant.
+    let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+    assert!(page.contains(&format!("<input type=\"hidden\" name=\"next\" value=\"WS-{m}\">")), "{page}");
+    let version = form_version(&app, n, &agent).await?;
+    let body = format!("{}&next=WS-{m}", form(&version, "resolve"));
+    let (code, redirect, _) = post_from(&app, n, "status", &agent, body, &from).await?;
+    let expected = format!("/c/WS-{m}?view=open");
+    assert_eq!((code, redirect.as_deref()), (StatusCode::OK, Some(expected.as_str())));
+    assert_eq!(row(&pool, n).await?.0, "resolved");
+    // Plus aucune autre demande dans la vue : pas de suivante, on reste sur la demande.
+    let (_, page) = get(&app, &format!("/c/WS-{m}?view=open"), &agent).await?;
+    assert!(!page.contains("name=\"next\""), "{page}");
+    // Classer en spam ouvre aussi la demande donnée.
+    let version = form_version(&app, m, &agent).await?;
+    let body = format!("{}&next=WS-{n}", form(&version, "spam"));
+    let (code, redirect, _) =
+        post_from(&app, m, "status", &agent, body, &format!("{ORIGIN}/c/WS-{m}?view=open")).await?;
+    assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=open"))));
+    Ok(())
+}
