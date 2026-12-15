@@ -9,6 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const hour = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const full = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short", hourCycle: "h23" });
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long" });
+  const brief = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const dayOf = (at) => `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`;
   const today = dayOf(new Date());
   const separators = Array.from(thread.querySelectorAll(".day"));
@@ -35,4 +36,11 @@ document.addEventListener("DOMContentLoaded", () => {
     previous = day;
   }
   for (const separator of separators) separator.remove();
+  // Fin de la pause d'une demande reportée (P1-T20b) : date et heure du navigateur.
+  const until = document.querySelector(".snoozed-until time[datetime]");
+  const end = new Date(until ? until.dateTime : NaN);
+  if (until && !Number.isNaN(end.getTime())) {
+    until.textContent = brief.format(end);
+    until.title = full.format(end);
+  }
 });

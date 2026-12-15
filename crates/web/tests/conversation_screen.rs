@@ -309,15 +309,18 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     assert!(html.contains("Adresse vérifiée") && !html.contains("Adresse non vérifiée"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
-    // Actions : « Reporter » (bouton-icône nommé, raccourci z) et « Résoudre » (pastille sombre, raccourci e) en
-    // en-tête ; le reste dans « Autres actions ».
-    let snooze = r#"<button id="status-snooze" class="icon-button" data-shortcut="z" aria-label="Reporter" title="Reporter (Z)">"#;
-    assert!(html.contains(snooze) && html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
+    // Actions : « Reporter » (menu de délais sous un bouton-icône nommé ; 1 jour porte le raccourci z, P1-T20b) et
+    // « Résoudre » (pastille sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
+    let snooze = r#"<summary class="icon-button" aria-label="Reporter" title="Reporter">"#;
+    let one_day =
+        r#"<button id="status-snooze" data-shortcut="z" aria-keyshortcuts="z" class="button-link">1 jour</button>"#;
+    assert!(html.contains(snooze) && html.contains(one_day), "{html}");
+    assert!(html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
     let page = without_palette(&html);
     let (head, side) = page.split_once("<aside ").ok_or("aside")?;
     assert!(head.contains("Reporter") && head.contains("Résoudre") && !head.contains("Classer en spam"), "en-tête");
     assert!(side.contains("Autres actions") && side.contains("Classer en spam"), "{side}");
-    assert!(head.matches("/status\"").count() == 2, "au plus deux actions de statut en en-tête");
+    assert!(head.matches("/status\"").count() == 6, "Résoudre et les cinq délais de Reporter en en-tête");
     let (_, html) = get(&app, &format!("/c/WS-{done}?view=open"), &agent).await?;
     assert!(html.contains(">Rouvrir</button>") && !html.contains("Autres actions"), "{html}");
     // Un viewer : rien à modifier.

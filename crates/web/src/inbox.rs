@@ -404,11 +404,12 @@ pub(crate) async fn load_screen(
         InboxView::Mine => Some(counts.mine),
         InboxView::Pending => Some(counts.pending),
         InboxView::Open => Some(counts.open),
+        InboxView::Snoozed => Some(counts.snoozed),
         InboxView::Resolved | InboxView::Spam => None,
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
     let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
-    let secondary = group(&[InboxView::Pending, InboxView::Resolved, InboxView::Spam]);
+    let secondary = group(&[InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam]);
     let agent = neutralize_bidi(&agent.unwrap_or_default());
     let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
