@@ -211,6 +211,25 @@ fn ac_p1_t12_disguised_details_rejected() {
     assert!(common("Voir [aide](https://example.org/aide) 123456").is_ok());
 }
 
+/// Test de mutation de T12a : bornes et replis que les autres tests ne touchaient pas.
+#[test]
+fn ac_p1_t12_rules_edges() {
+    let entries: Vec<String> = (0..51).map(|n| format!("site{n}.example.org/")).collect();
+    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+    assert!(AllowedLinks::parse(entries.get(..50).unwrap_or_default()).is_ok());
+    assert_eq!(AllowedLinks::parse(&entries), Err(ResponseError::AllowedLink));
+    for c in ['\u{FFFE}', '\u{1FFFE}', '\u{1FFFF}'] {
+        assert_eq!(common(&format!("Bon{c}jour")).unwrap_err(), ResponseError::ForbiddenChar, "{:04X}", c as u32);
+    }
+    for dot in ['\u{2024}', '\u{3002}', '\u{FE12}', '\u{FE52}', '\u{FF61}'] {
+        assert_eq!(common(&format!("Voir exemple{dot}com")).unwrap_err(), ResponseError::WebAddress);
+    }
+    assert_eq!(common("Écrire à a\u{FE6B}b").unwrap_err(), ResponseError::EmailAddress);
+    // Une lettre ou un retour à la ligne coupe une suite de chiffres.
+    assert!(common("Code 1234 et 5678").is_ok());
+    assert!(common("1234\n5678").is_ok());
+}
+
 fn piece() -> impl Strategy<Value = String> {
     prop_oneof![
         Just("Bonjour ".to_owned()),
