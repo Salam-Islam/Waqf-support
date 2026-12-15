@@ -139,6 +139,11 @@ mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     mkdir -p target
     git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
     if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
+    # Un diff Rust sans fonction à muter (constantes seules, comme les empreintes SRI) ne produit aucun bilan :
+    # on le constate avec la même liste que le vrai passage, plutôt que de le confondre avec un échec.
+    if [ -z "$(cargo mutants --in-diff target/mutants.diff --exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --list {{ARGS}})" ]; then
+        echo "mutants : aucun mutant dans le code modifié depuis {{BASE}}"; exit 0
+    fi
     status=0
     rm -rf target/mutants.out
     cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs \
