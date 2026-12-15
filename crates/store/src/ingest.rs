@@ -7,6 +7,7 @@ use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
 use domain::conversation::DomainError;
 use domain::decide::{Command, State, apply, decide};
+use domain::language::for_request;
 use domain::mailbox::MailFolder;
 use domain::parsed::ParseRefusal;
 use domain::parsed::{ParsedEmail, SuspicionReason};
@@ -284,10 +285,11 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     }
     let contact = contact(&mut tx, claimed_sender(r.email), r.email.from.display_name.as_deref()).await?;
     let status = effects(r.category).status;
-    // Langue (P1-T13c) : celle du message, toujours gardée avec lui ; celle de la demande ne vient que d'une personne
-    // (une réponse automatique ou un avis de non-remise parle la langue d'un logiciel).
-    let language = r.email.language.as_ref().map(domain::Locale::as_str);
-    let spoken = language.filter(|_| r.category == Category::Human);
+    // Langue (P1-T13c) : celle du message est toujours gardée avec lui ; `for_request` dit s'il peut la donner à la
+    // demande. Celui qui ouvre une demande en est le contact.
+    let language = r.email.language.as_ref();
+    let spoken = |sender| for_request(language, r.category, sender).map(domain::Locale::as_str);
+    let opening = spoken(SenderCheck::Contact);
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -305,24 +307,24 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
                     Err(e) => return Err(e.into()),
                 }
             }
+            // Fixée une fois, par le premier message concluant du contact : elle ne change plus ensuite.
+            sqlx::query("UPDATE conversations SET language = coalesce(language, $2) WHERE id = $1::uuid")
+                .bind(&id)
+                .bind(spoken(sender))
+                .execute(&mut *tx)
+                .await?;
             (conversation, sender == SenderCheck::Mismatch)
         }
         ThreadDecision::NewLinked { previous, sender } => {
-            (open(&mut tx, &r, &contact, Some(previous), spoken, caps).await?, sender == SenderCheck::Mismatch)
+            (open(&mut tx, &r, &contact, Some(previous), opening, caps).await?, sender == SenderCheck::Mismatch)
         }
         // Un expéditeur illisible (D4) ou dont DMARC échoue n'est le contact de personne : rien d'automatique ne lui répond.
         ThreadDecision::New => {
-            (open(&mut tx, &r, &contact, None, spoken, caps).await?, claimed_sender(r.email).is_none())
+            (open(&mut tx, &r, &contact, None, opening, caps).await?, claimed_sender(r.email).is_none())
         }
     };
     let id = conversation.to_string();
-    // La langue d'une demande est fixée une fois, par le premier message concluant de son contact : elle ne change
-    // plus ensuite (un tiers qui écrit dans le fil ne la fixe pas).
-    sqlx::query("UPDATE conversations SET updated_at = now(), language = coalesce(language, $2) WHERE id = $1::uuid")
-        .bind(&id)
-        .bind(spoken.filter(|_| !mismatch))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
     // Texte nouveau (P1-T6a) : gardé seulement s'il diffère du corps complet.
     let body = r.email.text.as_deref().unwrap_or_default();
     let message: String = sqlx::query_scalar(
@@ -342,7 +344,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         NewText::Whole => None,
     })
     .bind(r.html_clean)
-    .bind(language)
+    .bind(language.map(domain::Locale::as_str))
     .fetch_one(&mut *tx)
     .await?;
     let from = r.email.from.address.as_ref().map(EmailAddress::as_str);

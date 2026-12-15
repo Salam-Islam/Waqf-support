@@ -6,7 +6,9 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Instant;
 
-use domain::language::{detect, resolve};
+use domain::classify::{AutoReplySignal, Category};
+use domain::language::{detect, for_request, resolve};
+use domain::threading::SenderCheck;
 use domain::{Locale, limits};
 use proptest::prelude::*;
 
@@ -234,6 +236,30 @@ fn ac_p1_t13c_explicit_choice_beats_detection() -> R<()> {
     assert_eq!(resolve(None, detected, Some(en.clone())), Some(fr));
     assert_eq!(resolve(None, None, Some(en.clone())), Some(en));
     assert_eq!(resolve(None, None, None), None);
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t13c_only_a_person_who_is_the_contact_sets_the_request_language() -> R<()> {
+    let fr = Locale::parse("fr")?;
+    let (contact, other) = (SenderCheck::Contact, SenderCheck::Mismatch);
+    assert_eq!(for_request(Some(&fr), Category::Human, contact), Some(&fr));
+    assert_eq!(for_request(None, Category::Human, contact), None);
+    // Un tiers qui écrit dans le fil ne dit pas la langue du contact.
+    assert_eq!(for_request(Some(&fr), Category::Human, other), None);
+    // Un email automatique parle la langue d'un logiciel.
+    let automatic = [
+        Category::AutoReply(AutoReplySignal::Header),
+        Category::AutoReply(AutoReplySignal::Subject),
+        Category::Bulk,
+        Category::Bounce,
+        Category::ReadReceipt,
+        Category::Spam,
+        Category::Loop,
+    ];
+    for category in automatic {
+        assert_eq!(for_request(Some(&fr), category, contact), None, "{category:?}");
+    }
     Ok(())
 }
 
