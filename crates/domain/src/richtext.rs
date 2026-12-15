@@ -178,20 +178,24 @@ const LABEL_PUNCTUATION: &str = " '’-–,;:!?()«»\"&+%#/،؛؟";
 
 /// Un libellé ne contient que des lettres, des chiffres et une ponctuation courante : aucun caractère invisible, aucune
 /// marque de sens d'écriture, aucun faux point. Il ne peut pas non plus se lire comme une adresse : pas de `://`, pas
-/// de `@`, et un point n'est jamais suivi d'une lettre ou d'un chiffre (`site.org`), sauf dans un seul nombre à
-/// virgule (`version 2.1`). Sinon il ferait croire à une autre destination que celle du lien.
+/// de `@`, pas de `www.` (même suivi d'une espace ou seul), et un point n'est jamais suivi d'une lettre ou d'un chiffre
+/// (`site.org`), sauf dans un seul nombre à virgule (`version 2.1`, chiffres ASCII ou arabes seulement : un chiffre romain
+/// Unicode comme `ⅽ` s'affiche comme une lettre). Sinon il ferait croire à une autre destination que celle du lien.
 fn label_ok(label: &str) -> bool {
     let chars: Vec<char> = label.chars().collect();
     let allowed = |c: &char| {
         c.is_alphanumeric() || *c == '.' || LABEL_PUNCTUATION.contains(*c) || ('\u{064B}'..='\u{0652}').contains(c)
     };
-    let glued = |w: &[char]| matches!(w, [a, '.', b] if b.is_alphanumeric() && !(a.is_numeric() && b.is_numeric()));
-    let decimals = chars.windows(3).filter(|w| matches!(w, [a, '.', b] if a.is_numeric() && b.is_numeric())).count();
+    let digit =
+        |c: &char| c.is_ascii_digit() || ('\u{0660}'..='\u{0669}').contains(c) || ('\u{06F0}'..='\u{06F9}').contains(c);
+    let glued = |w: &[char]| matches!(w, [a, '.', b] if b.is_alphanumeric() && !(digit(a) && digit(b)));
+    let decimals = chars.windows(3).filter(|w| matches!(w, [a, '.', b] if digit(a) && digit(b))).count();
     !label.is_empty()
         && label.trim() == label
         && chars.len() <= limits::RICH_LABEL_MAX_CHARS
         && chars.iter().all(allowed)
         && !label.contains("://")
+        && !label.to_lowercase().contains("www.")
         && !label.starts_with('.')
         && !chars.windows(3).any(glued)
         && decimals <= 1
@@ -546,6 +550,11 @@ mod tests {
             "HTTP://connu.example.org",
             "www.connu.example.org",
             "WWW.connu.example.org",
+            "www.",
+            "voir www.",
+            "Www. connu",
+            "banque1.\u{217D}\u{217E}",
+            "\u{217D}\u{2170}\u{2174}\u{2170}\u{217C}.\u{217F}\u{217E}",
             "connu.example.org",
             "voir connu.org ici",
             "aide@connu.example.org",
@@ -579,8 +588,15 @@ mod tests {
         );
         // Un nombre à virgule, un point de fin de phrase ou d'abréviation, une ponctuation courante, des voyelles
         // brèves en arabe : ce ne sont pas des adresses.
-        for label in ["version 2.1", "voir p. 12", "Lire la suite.", "l'aide (étape 2) : écran & son", "الدَّلِيل"]
-        {
+        for label in [
+            "version 2.1",
+            "voir p. 12",
+            "Lire la suite.",
+            "l'aide (étape 2) : écran & son",
+            "الدَّلِيل",
+            "الإصدار ٢.١",
+            "نسخه ۲.۱",
+        ] {
             assert_eq!(authored_blocks(&format!("[{label}]({url})")), para(vec![n(label, url)]), "{label}");
         }
     }
@@ -707,7 +723,7 @@ mod tests {
                     if let Inline::Named { label, url } = inline {
                         prop_assert!(url.starts_with("https://") || url.starts_with("http://"));
                         prop_assert!(!url.chars().any(|c| c.is_whitespace() || UNSAFE.contains(&c)));
-                        prop_assert!(!label.contains("://") && !label.contains('@') && !label.contains("www."));
+                        prop_assert!(!label.contains("://") && !label.contains('@') && !label.to_lowercase().contains("www."));
                         prop_assert!(!label.is_empty() && !label.contains(|c: char| !c.is_ascii() && UNSAFE.contains(&c)));
                     }
                 }
