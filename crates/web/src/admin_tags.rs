@@ -132,7 +132,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
 }
 
 /// Valeur du champ `name` (la première), vide s'il manque ; au plus `FORM_MAX_FIELDS` champs lus.
-fn field(form: &[u8], name: &str) -> String {
+pub(crate) fn field(form: &[u8], name: &str) -> String {
     url::form_urlencoded::parse(form)
         .take(limits::FORM_MAX_FIELDS)
         .find(|(key, _)| key == name)

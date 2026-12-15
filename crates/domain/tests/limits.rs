@@ -67,4 +67,5 @@ fn ac_p0_t2_limits_match_docs() {
         (limits::RESPONSE_ALLOWED_LINKS_MAX, limits::RESPONSE_TITLE_MAX_CHARS, limits::RESPONSE_LANGUAGES_MAX),
         (50, 80, 30)
     ); // PLAN P1-T12
+    assert_eq!((limits::RESPONSE_LIST_MAX, limits::RESPONSE_FORM_MAX_BYTES), (500, 96 * 1024)); // PLAN P1-T12c
 }

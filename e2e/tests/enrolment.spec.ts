@@ -1516,3 +1516,32 @@ test("ac_p1_t20_snooze_menu_with_keyboard", async ({ browser }, info) => {
   await expect(tab.locator(".conversation", { hasText: "Reporter au clavier" })).toBeVisible();
   await context.close();
 });
+
+test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
+  // Bibliothèque de réponses (P1-T12c1) : on y arrive depuis la boîte de réception, on crée une réponse au clavier ; un
+  // refus dit le champ et garde la saisie ; aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/inbox");
+  await tab.getByRole("link", { name: "Réponses" }).click();
+  await expect(tab.getByRole("heading", { level: 1, name: "Réponses" })).toBeVisible();
+  await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
+  await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
+  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await expect(tab.getByRole("alert")).toContainText("Texte en français : lien");
+  await expect(tab.getByLabel("Titre")).toHaveValue("Changer l'heure de la prière");
+  await expect(tab.getByRole("alert")).toBeFocused();
+  await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
+  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await expect(tab.getByRole("cell", { name: "Changer l'heure de la prière" })).toBeVisible();
+  await expect(tab.getByLabel("Titre")).toHaveValue("");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto("/responses"))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});

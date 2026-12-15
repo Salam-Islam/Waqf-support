@@ -22,6 +22,7 @@ pub mod login;
 mod login_recovery;
 mod message_action;
 mod os_rng;
+mod responses_page;
 pub use os_rng::probe_token;
 mod passkeys;
 pub mod pending;
@@ -201,6 +202,12 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
         )
         .route("/admin/emails", get(admin_emails::page))
+        .route(
+            "/responses",
+            get(responses_page::page)
+                .post(responses_page::create)
+                .layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
         .route(
             "/admin/tags",
             get(admin_tags::page).post(admin_tags::create).layer(DefaultBodyLimit::max(limits::TAG_FORM_MAX_BYTES)),

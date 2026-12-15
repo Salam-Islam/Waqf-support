@@ -30,6 +30,7 @@ fn app_with(pool: sqlx::PgPool) -> R<Router> {
         csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
     };
     Ok(web::router(settings, pool, std::sync::Arc::new(web::SystemClock))?)
 }
@@ -503,6 +504,7 @@ async fn ac_p1_t18_tasks_probe_names_stalled_tasks() -> R<()> {
             csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
             csrf_key_previous: None,
             conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+            allowed_links: domain::response::AllowedLinks::default(),
         };
         let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
         let clock = std::sync::Arc::new(testkit::FakeClock::new(at(now)?));

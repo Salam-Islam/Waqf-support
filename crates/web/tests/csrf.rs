@@ -25,6 +25,7 @@ fn app(current: &str, previous: Option<&str>) -> R<Router> {
         csrf_key: CsrfKey::from_hex(&current.repeat(32))?,
         csrf_key_previous: previous.map(|p| CsrfKey::from_hex(&p.repeat(32))).transpose()?,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
     };
     let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
     Ok(web::router(settings, pool, std::sync::Arc::new(web::SystemClock))?)

@@ -7,3 +7,4 @@ client_ip = "peer"
 database_url = "postgres://app_rw@127.0.0.1:5432/waqf_e2e?sslmode=disable"
 log_level = "info"
 conversation_prefix = "WS"
+allowed_links = ["example.org/aide"]

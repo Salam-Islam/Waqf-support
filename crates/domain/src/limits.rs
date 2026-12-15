@@ -430,3 +430,7 @@ pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
+/// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
+pub const RESPONSE_LIST_MAX: usize = 500;
+/// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
+pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;

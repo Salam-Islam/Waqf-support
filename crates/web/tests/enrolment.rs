@@ -32,6 +32,7 @@ fn app(pool: &PgPool, clock: &Arc<FakeClock>) -> R<Router> {
         csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
     };
     Ok(web::router(settings, pool.clone(), clock.clone())?)
 }
