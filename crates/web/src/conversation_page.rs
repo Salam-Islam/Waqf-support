@@ -149,6 +149,9 @@ struct ConversationPage<'a> {
     reply_owner: String,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
     snoozed_until: Option<(String, String)>,
+    /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
+    /// précédente ; aucune si la demande est seule.
+    next: Option<String>,
     /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
@@ -441,6 +444,12 @@ pub(crate) async fn page(
         Err(code) => return code.into_response(),
     };
     screen.actions = actions;
+    let next = screen
+        .rows
+        .iter()
+        .position(|row| row.current)
+        .and_then(|at| screen.rows.get(at + 1).or_else(|| screen.rows.get(at.checked_sub(1)?)))
+        .map(|row| row.number.clone());
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
             let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
@@ -492,6 +501,7 @@ pub(crate) async fn page(
                 .as_deref()
                 .filter(|_| head.status == "snoozed")
                 .and_then(|at| Some((crate::inbox::iso_minute(at)?, at.to_owned()))),
+            next,
             email_verified,
             triage,
             shortcuts,

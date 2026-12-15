@@ -158,6 +158,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   ligne du panneau ; le destinataire est une ligne fine « À adresse » au-dessus du champ, suivie de « adresse pas
   vérifiée » en or s'il y a lieu ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
+- Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
+  dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
+  vue, la demande reste affichée avec sa pastille.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
   changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
   rechargement, la réponse revient dans le champ (qui reçoit le focus) avec « Relisez les nouveaux messages avant
