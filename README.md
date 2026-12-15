@@ -161,7 +161,6 @@ Ce qui sépare encore cet outil d'un service de production. Rien de ceci n'est c
 | Clôture automatique non branchée | la règle existe et est prouvée, aucune tâche ne l'applique encore | P2-T4 |
 | Effacement d'un contact (RGPD) | les tables sont prêtes, la fonction n'existe pas | P2-T8b |
 | Briques vides | les modules `kb`, `ai` et `sim` sont réservés mais vides | phases P4, P6, P2 |
-| Licence | l'AGPL-3.0 est proposée (ADR 0010) mais aucun fichier de licence n'est publié : en droit, le code n'est donc pas encore réutilisable | décision du propriétaire |
 
 ## Sécurité, en bref
 
@@ -194,3 +193,9 @@ just check    # tout ce que la CI vérifie : format, lints, tests sur un vrai Po
 ```
 
 Les règles de contribution sont dans [`CLAUDE.md`](CLAUDE.md).
+
+## Licence
+
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). Chacun peut utiliser, modifier et redistribuer ce
+code ; qui le fait tourner comme service en ligne pour d'autres doit aussi leur donner le code source, modifications
+comprises. Les améliorations restent ainsi ouvertes, au profit de toutes les associations.
