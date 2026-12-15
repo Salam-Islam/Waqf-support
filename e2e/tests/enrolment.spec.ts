@@ -627,8 +627,8 @@ test("ac_p1_t8d_shortcuts_move_and_act", async () => {
   await page.getByRole("heading", { level: 1 }).click();
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
   await page.keyboard.press("e");
-  await page.waitForURL(new RegExp(`/c/WS-${number}(\\?|$)`));
-  await expect(page.locator(".badge-status")).toHaveText("Résolue");
+  // Résolue, elle quitte la vue : la demande suivante de la liste s'ouvre (P1-T20, comme Intercom).
+  await page.waitForURL((url) => url.pathname + url.search === hrefs[1]);
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Sur la liste : k sans focus prend la dernière ligne.
   await page.goto("/inbox?view=open");
@@ -813,10 +813,10 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   await input.fill("reso");
   await expect(page.locator("#palette-status")).toHaveText("");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
-  await page.keyboard.press("Enter");
+  // Résolue, elle quitte la vue : la page passe à la demande suivante (P1-T20).
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
   await expect(dialog).toBeHidden();
-  await page.waitForURL(new RegExp(`/c/WS-${number}(\\?|$)`));
-  await expect(page.locator(".badge-status")).toHaveText("Résolue");
+  expect(page.url()).not.toMatch(new RegExp(`/c/WS-${number}(\\?|$)`));
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Un clic exécute aussi : « Toutes ouvertes » mène à la vue.
   await page.keyboard.press("Control+k");
@@ -937,9 +937,11 @@ test("ac_p1_t8d_shortcuts_z_and_p", async () => {
   await page.keyboard.press("p");
   await expect(page.locator("#triage-priority")).toBeFocused();
   await page.getByRole("heading", { level: 1 }).click();
-  await page.keyboard.press("z");
-  await expect(page.locator(".badge-status")).toHaveText("En pause");
+  // Reportée, elle quitte la vue et la suivante s'ouvre (P1-T20) : on y revient pour la réveiller.
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("z")]);
   expect(status()).toBe("snoozed");
+  await page.goto(`/c/WS-${number}`);
+  await expect(page.locator(".badge-status")).toHaveText("En pause");
   await page.getByRole("heading", { level: 1 }).click();
   await page.keyboard.press("z");
   await expect(page.locator(".badge-status")).toHaveCount(0);
@@ -1503,7 +1505,9 @@ test("ac_p1_t20_snooze_menu_with_keyboard", async ({ browser }, info) => {
   await tab.keyboard.press("Tab");
   await tab.keyboard.press("Tab");
   await expect(choices.nth(1)).toBeFocused();
-  await tab.keyboard.press("Enter");
+  // La demande reportée quitte la vue et la suivante s'ouvre (P1-T20) : on y revient.
+  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+  await tab.goto(`/c/WS-${number}`);
   await expect(tab.locator(".badge-status")).toHaveText("En pause");
   await expect(tab.locator(".snoozed-until time")).toBeVisible();
   // Sur un portable, l'échéance se lit en entier : dans l'en-tête, elle passait sous le bouton « Reprendre ».

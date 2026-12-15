@@ -33,8 +33,8 @@ pub(crate) enum Kind {
     Untag,
 }
 
-/// Champs `version` et `value`, chacun présent une seule fois, et rien d'autre.
-fn fields(form: &[u8]) -> Option<(Version, String)> {
+/// Champs `version` et `value`, chacun présent une seule fois, et `next` au plus une fois (P1-T20), rien d'autre.
+fn fields(form: &[u8]) -> Option<(Version, String, Option<String>)> {
     let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
@@ -43,10 +43,11 @@ fn fields(form: &[u8]) -> Option<(Version, String)> {
             _ => None,
         }
     };
-    (pairs.len() == 2).then_some(())?;
+    let next = one("next");
+    (pairs.len() == 2 + usize::from(next.is_some())).then_some(())?;
     let version = one("version")?;
     let digits = !version.is_empty() && version.len() <= 19 && version.bytes().all(|b| b.is_ascii_digit());
-    Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?))
+    Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?, next))
 }
 
 /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, secondes, libellé), dans l'ordre de
@@ -164,7 +165,15 @@ async fn run(
         }
     };
     let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
-    let Some((expected, value)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((expected, value, next)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    // Demande suivante : seulement après résoudre, reporter ou spam (la demande quitte d'ordinaire la vue ; « Mes
+    // demandes » garde les reportées, on passe quand même à la suivante, comme Intercom), et un numéro bien formé.
+    let closes = matches!(kind, Kind::Status) && (value == "resolve" || value == "spam" || value.starts_with("snooze"));
+    let next = match next.map(|text| ConversationNumber::parse(&text, prefix)) {
+        None => None,
+        Some(Ok(next)) if closes => Some(next),
+        Some(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
     let admin = can_admin(&principal).ok();
     if matches!(kind, Kind::Status) && value == "not-spam" && admin.is_none() {
         return StatusCode::FORBIDDEN.into_response();
@@ -204,7 +213,7 @@ async fn run(
         Ok::<_, RepoError>(Outcome::Done)
     };
     match done.await {
-        Ok(Outcome::Done) => match conversation_location(&headers, &number.to_text(prefix)) {
+        Ok(Outcome::Done) => match conversation_location(&headers, &next.unwrap_or(number).to_text(prefix)) {
             Some(to) => no_store([("HX-Redirect", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
