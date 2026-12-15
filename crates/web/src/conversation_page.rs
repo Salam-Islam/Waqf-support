@@ -194,6 +194,8 @@ struct Recent {
     assignee: String,
     /// En cours : ouverte, en attente ou en pause.
     open: bool,
+    /// Demande d'un contact provisoire de la même adresse : signalée, jamais dans le bandeau.
+    unconfirmed: bool,
     /// Reçue à moins de 24 h de la demande lue, ou même objet (`domain::history::possible_duplicate`).
     duplicate: bool,
 }
@@ -440,7 +442,7 @@ pub(crate) async fn page(
         Some(AddressRequests::Hidden { total }) => (Vec::new(), 0, Some(total)),
         None => (Vec::new(), 0, None),
     };
-    let others_open = recent.iter().filter(|r: &&Recent| r.open).cloned().collect();
+    let others_open = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
@@ -500,6 +502,7 @@ fn recent_request(
         subject: neutralize_bidi(&row.subject),
         status: crate::inbox::status_key(&row.status)?,
         open: row.in_progress,
+        unconfirmed: row.unconfirmed,
         assignee: neutralize_bidi(row.assignee_name.as_deref().unwrap_or_default()),
         duplicate,
     })

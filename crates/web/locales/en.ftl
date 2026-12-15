@@ -129,6 +129,7 @@ details-recent = Recent requests
 history-open-title = This person has other requests in progress:
 history-assigned-to = Assigned to
 history-duplicate = Possible duplicate
+history-unconfirmed = unconfirmed address
 history-hidden = Other requests from this address:
 history-hidden-note = Unconfirmed address: their content is hidden.
 triage-assign-me = Assign to me

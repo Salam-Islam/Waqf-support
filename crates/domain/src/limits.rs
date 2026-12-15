@@ -285,7 +285,7 @@ pub const INBOX_PAGE_MAX: u16 = 50;
 pub const INBOX_PREVIEW_CHARS: u16 = 140;
 /// Inbox (P1-T8d) : un compteur de vue au-delà de ce nombre s'affiche « 999+ ».
 pub const INBOX_COUNT_DISPLAY_MAX: u16 = 999;
-/// Panneau de détails (P1-T8d) : autres demandes du même contact affichées, les plus récentes d'abord.
+/// Panneau de détails (P1-T8d, P1-T15) : autres demandes de la même personne affichées (en cours d'abord).
 pub const RECENT_REQUESTS_MAX: u8 = 5;
 /// Page d'une conversation (P1-T8b) : derniers messages affichés.
 pub const CONVERSATION_PAGE_MAX_MESSAGES: u16 = 200;

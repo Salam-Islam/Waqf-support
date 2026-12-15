@@ -1,5 +1,5 @@
-//! P1-T8d : « Demandes récentes » du panneau de détails, au niveau de la requête : les autres demandes du même contact
-//! seulement, avec leur sujet. Données inventées.
+//! P1-T8d et P1-T15 : autres demandes de la même personne (panneau de détails et bandeau), au niveau de la requête :
+//! même contact, ou contact qui porte une de ses adresses. Données inventées.
 
 use sqlx::PgPool;
 use store::inbox::{AddressRequests, address_requests};
@@ -85,8 +85,13 @@ async fn ac_p1_t15_same_address_lists_other_requests_across_contacts(pool: PgPoo
     let found = address_requests(&mut conn, &current).await?;
     // Les demandes de la fiche et du contact provisoire de la même adresse ; jamais une autre adresse ni la courante.
     assert_eq!(subjects(&found), ["fiche", "provisoire"], "{found:?}");
-    let AddressRequests::Listed { total, in_progress, .. } = found else { return Err("liste attendue".into()) };
-    assert_eq!((total, in_progress), (2, 2));
+    let AddressRequests::Listed { total, in_progress, requests, .. } = found else {
+        return Err("liste attendue".into());
+    };
+    // Celle du contact provisoire est marquée et ne compte pas parmi les demandes en cours de « cette personne ».
+    assert_eq!((total, in_progress), (2, 1));
+    let flags: Vec<(&str, bool)> = requests.iter().map(|r| (r.subject.as_str(), r.unconfirmed)).collect();
+    assert_eq!(flags, [("fiche", false), ("provisoire", true)], "confirmées d'abord");
     Ok(())
 }
 

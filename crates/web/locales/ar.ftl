@@ -129,6 +129,7 @@ details-recent = طلبات حديثة
 history-open-title = لهذا الشخص طلبات أخرى قيد المعالجة:
 history-assigned-to = مُسندة إلى
 history-duplicate = تكرار محتمل
+history-unconfirmed = عنوان غير مؤكد
 history-hidden = طلبات أخرى من هذا العنوان:
 history-hidden-note = العنوان غير مؤكد: محتواها مخفي.
 triage-assign-me = أسندها إليّ

@@ -446,12 +446,12 @@ P1-T14 est terminée. Le filtre par **canal** reste reporté avec le widget (P3-
 
 **[~] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
 Tests d'abord : `ac_p1_t15_same_address_lists_other_requests_across_contacts`, `ac_p1_t15_unverified_contact_sees_count_only`.
-**[x] T15a** : `store::inbox::address_requests` (remplace `recent_requests`) : autres demandes du contact et de tout contact, fiche ou provisoire, qui porte une de ses adresses (casse ignorée), en cours d'abord, au plus 5, totaux exacts ; contact provisoire : `Hidden { total }`, rien d'autre. `domain::history::possible_duplicate` (24 h, ou même objet sans préfixes). Bandeau « autres demandes en cours » au-dessus du fil (agent assigné, doublon possible), compteur seul pour une adresse non confirmée. Tests : `ac_p1_t15_*` de `store/tests/recent_requests.rs`, `domain::history`, `web/tests/conversation_screen.rs`.
+**[x] T15a** : `store::inbox::address_requests` (remplace `recent_requests`) : autres demandes du contact et de tout contact, fiche ou provisoire, qui porte une de ses adresses (casse ignorée), en cours d'abord, au plus 5, totaux exacts ; contact provisoire : `Hidden { total }`, rien d'autre ; vues d'une fiche, les demandes d'un contact provisoire sont marquées « adresse non confirmée » et hors du bandeau ; index partiel `contacts (unverified_email)` (migration 0034). `domain::history::possible_duplicate` (24 h, ou même objet sans préfixes). Bandeau « autres demandes en cours » au-dessus du fil (agent assigné, doublon possible), compteur seul pour une adresse non confirmée. Tests : `ac_p1_t15_*` de `store/tests/recent_requests.rs`, `domain::history`, `web/tests/conversation_screen.rs`.
 **[ ] T15b** : page d'historique de l'adresse, paginée (`ac_p1_t15_history_is_bounded_and_paginated`), lien « voir tout » depuis « Détails ».
 **[ ] T15c** : confirmation avant envoi quand une autre demande en cours est assignée à un autre agent ou a une réponse en file (`ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_elsewhere`), avec T11d.
 
 **[ ] P1-T16 — Contacts et accusé de réception** (ancien second « P1-T13 » : l'identifiant était porté par deux tâches, renuméroté le 13 déc. 2026)
-Fiche, historique, fusion ; accusé automatique (EMAIL §4.2).
+Fiche, historique, fusion ; accusé automatique (EMAIL §4.2). La fusion devra suivre `contacts.merged_into` dans `store::inbox::address_requests` (P1-T15).
 Tests d'abord : `prop_ack_never_echoes_input`, `ac_p1_t16_no_ack_to_autoreply_or_noreply`, `ac_p1_t16_one_ack_per_24h`.
 
 **[ ] P1-T17 — Corpus email complet** (ancien second « P1-T14 », renuméroté le 13 déc. 2026)

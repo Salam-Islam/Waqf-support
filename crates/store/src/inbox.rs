@@ -317,6 +317,8 @@ pub struct OtherRequest {
     pub status: String,
     /// En cours : ouverte, en attente ou en pause.
     pub in_progress: bool,
+    /// Demande d'un contact provisoire (adresse non confirmée) : rien ne prouve que c'est la même personne.
+    pub unconfirmed: bool,
     pub assignee_name: Option<String>,
     /// Réception, en microsecondes UTC.
     pub created_us: i64,
@@ -327,7 +329,8 @@ pub struct OtherRequest {
 pub enum AddressRequests {
     /// Demande d'un contact provisoire (adresse non confirmée) : leur nombre seulement, rien de leur contenu.
     Hidden { total: i64 },
-    /// Les `RECENT_REQUESTS_MAX` premières (en cours d'abord, puis les plus récentes), et les totaux exacts.
+    /// Les `RECENT_REQUESTS_MAX` premières (confirmées en cours d'abord, puis les plus récentes), et les totaux exacts ;
+    /// `in_progress` ne compte que les demandes en cours d'adresse confirmée.
     Listed { created_us: i64, total: i64, in_progress: i64, requests: Vec<OtherRequest> },
 }
 
@@ -341,6 +344,7 @@ struct AddressRow {
     subject: Option<String>,
     status: Option<String>,
     other_in_progress: Option<bool>,
+    unconfirmed: Option<bool>,
     assignee_name: Option<String>,
     created_us: Option<i64>,
 }
@@ -359,17 +363,18 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                       UNION SELECT ce.contact_id FROM contact_emails ce WHERE ce.email IN (SELECT email FROM addr)
                       UNION SELECT ct.id FROM contacts ct WHERE ct.unverified_email IN (SELECT email FROM addr)),
               other AS (SELECT c.id, c.number, c.subject, c.status, c.updated_at, c.created_at, c.assignee_id,
-                               c.status IN ('open', 'pending', 'snoozed') AS in_progress
-                        FROM conversations c JOIN kin ON kin.id = c.contact_id
+                               c.status IN ('open', 'pending', 'snoozed') AS in_progress,
+                               ct.unverified_email IS NULL AS confirmed
+                        FROM conversations c JOIN kin ON kin.id = c.contact_id JOIN contacts ct ON ct.id = c.contact_id
                         WHERE c.id <> (SELECT id FROM me))
          SELECT me.provisional, (extract(epoch FROM me.created_at) * 1000000)::bigint AS me_created_us,
-                count(o.id) OVER () AS total, count(o.id) FILTER (WHERE o.in_progress) OVER () AS in_progress,
-                o.number, CASE WHEN me.provisional THEN NULL ELSE o.subject END AS subject,
-                CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress,
+                count(o.id) OVER () AS total, count(o.id) FILTER (WHERE o.in_progress AND o.confirmed) OVER () AS in_progress,
+                CASE WHEN me.provisional THEN NULL ELSE o.number END AS number, CASE WHEN me.provisional THEN NULL ELSE o.subject END AS subject,
+                CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress, NOT o.confirmed AS unconfirmed,
                 CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
-                (extract(epoch FROM o.created_at) * 1000000)::bigint AS created_us
+                CASE WHEN me.provisional THEN NULL ELSE (extract(epoch FROM o.created_at) * 1000000)::bigint END AS created_us
          FROM me LEFT JOIN other o ON true LEFT JOIN agents a ON a.id = o.assignee_id
-         ORDER BY o.in_progress DESC NULLS LAST, o.updated_at DESC, o.id DESC LIMIT $2",
+         ORDER BY (o.in_progress AND o.confirmed) DESC NULLS LAST, o.updated_at DESC, o.id DESC LIMIT $2",
     )
     .bind(id)
     .bind(i64::from(limits::RECENT_REQUESTS_MAX))
@@ -390,6 +395,7 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                 subject: r.subject?,
                 status: r.status?,
                 in_progress: r.other_in_progress?,
+                unconfirmed: r.unconfirmed?,
                 assignee_name: r.assignee_name,
                 created_us: r.created_us?,
             })

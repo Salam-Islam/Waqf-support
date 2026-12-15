@@ -587,10 +587,28 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R
     // Résolue : dans le panneau, pas dans le bandeau.
     let done = conv(&pool, &nadia, "Ancienne", "resolved", 500).await?;
     received(&pool, done, 1).await?;
+    // En pause depuis 10 jours : en cours.
+    let paused = conv(&pool, &nadia, "En pause", "open", 150).await?;
+    received(&pool, paused, 240).await?;
+    sqlx::query(
+        "UPDATE conversations SET status = 'snoozed', snoozed_until = now() + interval '1 day' WHERE number = $1",
+    )
+    .bind(paused)
+    .execute(&pool)
+    .await?;
+    // Contact provisoire de la même adresse : signalé dans le panneau, jamais compté comme « cette personne ».
+    let widget: String = sqlx::query_scalar(
+        "INSERT INTO contacts (display_name, unverified_email) VALUES ('Inconnu', 'NADIA@example.net') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let stranger = conv(&pool, &widget, "Texte d'un inconnu", "open", 20).await?;
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     let (_, banner) = html.split_once("class=\"warnings history\"").ok_or("bandeau absent")?;
     let (banner, _) = banner.split_once("</div>").ok_or("bandeau")?;
-    assert!(banner.contains("d&#39;autres demandes en cours"), "{banner}");
+    assert!(banner.contains("d&#39;autres demandes en cours : <span class=\"count\">3</span>"), "{banner}");
+    assert!(banner.contains(&format!("href=\"/c/WS-{paused}?view=open\"")), "{banner}");
+    assert!(!banner.contains(&format!("WS-{stranger}")), "adresse non confirmée hors du bandeau : {banner}");
     assert!(banner.contains(&format!("href=\"/c/WS-{assigned}?view=open\"")), "{banner}");
     assert!(banner.contains(&format!("href=\"/c/WS-{twin}?view=open\"")), "{banner}");
     assert!(!banner.contains(&format!("WS-{done}")), "une demande résolue n'alerte pas : {banner}");
@@ -601,6 +619,9 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R
     assert!(twin_item.contains("Non assignée") && twin_item.contains("Doublon possible"), "{twin_item}");
     let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
     assert!(aside.contains(&format!("WS-{done}?view=open")), "le panneau garde l'historique : {aside}");
+    let marked = aside.split("<li").find(|li| li.contains(&format!("WS-{stranger}?"))).ok_or("provisoire")?;
+    assert!(marked.contains("adresse non confirmée"), "{marked}");
+    assert_eq!(aside.matches("adresse non confirmée").count(), 1, "{aside}");
     // Arabe : numéros et noms isolés du sens de lecture.
     let req = axum::http::Request::get(format!("/c/WS-{current}?view=open"))
         .header(axum::http::header::COOKIE, &agent)
@@ -630,13 +651,38 @@ async fn ac_p1_t15_unverified_contact_page_shows_count_only(pool: PgPool) -> R<(
     .fetch_one(&pool)
     .await?;
     let current = conv(&pool, &widget, "courante", "open", 10).await?;
+    let fiche: Vec<i64> = sqlx::query_scalar("SELECT number FROM conversations WHERE contact_id = $1::uuid")
+        .bind(&nadia)
+        .fetch_all(&pool)
+        .await?;
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     // La liste de gauche montre toute la vue (droits de l'agent) ; la demande et son panneau ne relient rien.
     let (_, html) = html.split_once("<header class=\"conv-header\">").ok_or("demande")?;
-    for secret in ["secret-de-la-fiche", "autre-secret", "Nadia", "d&#39;autres demandes en cours"] {
+    for secret in ["secret-de-la-fiche", "autre-secret", "d&#39;autres demandes en cours", "Résolue"] {
         assert!(!html.contains(secret), "{secret} : {html}");
     }
-    assert!(html.contains("Autres demandes de cette adresse") && html.contains(">2<"), "{html}");
+    for n in fiche {
+        assert!(!html.contains(&format!("WS-{n}?")), "aucun lien vers la fiche : {html}");
+    }
+    assert!(html.contains("Autres demandes de cette adresse : <span class=\"count\">2</span>"), "{html}");
     assert!(html.contains("Adresse non confirmée"), "{html}");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t15_banner_count_is_exact_beyond_the_list(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    let current = conv(&pool, &nadia, "courante", "open", 10).await?;
+    for i in 0..7 {
+        conv(&pool, &nadia, &format!("en-cours-{i}"), "open", 100 + i).await?;
+    }
+    let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
+    let (_, banner) = html.split_once("class=\"warnings history\"").ok_or("bandeau absent")?;
+    let (banner, _) = banner.split_once("</div>").ok_or("bandeau")?;
+    // Cinq listées au plus, mais le nombre exact.
+    assert!(banner.contains("<span class=\"count\">7</span>"), "{banner}");
+    assert_eq!(banner.matches("<li>").count(), 5, "{banner}");
     Ok(())
 }

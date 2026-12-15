@@ -129,6 +129,7 @@ details-recent = Demandes récentes
 history-open-title = Cette personne a d'autres demandes en cours :
 history-assigned-to = Assignée à
 history-duplicate = Doublon possible
+history-unconfirmed = adresse non confirmée
 history-hidden = Autres demandes de cette adresse :
 history-hidden-note = Adresse non confirmée : leur contenu est masqué.
 triage-assign-me = Me l'assigner
