@@ -12,11 +12,27 @@
 {%- if !t.head.is_empty() %}
 <div class="conv-actions">
 {%- for (value, key, class) in t.head %}
+{%- if *value == "snooze" %}
+<details class="snooze-menu">
+<summary class="icon-button" aria-label="{{ tr.msg(key) }}" aria-keyshortcuts="z" title="{{ tr.msg(key) }} (Z : {{ tr.msg("snooze-1d") }})"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
+<div class="snooze-choices" role="group" aria-labelledby="snooze-for">
+<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
+{%- for (choice, label) in t.snooze %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ choice }}">
+<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
+</form>
+{%- endfor %}
+</div>
+</details>
+{%- else %}
 <form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
-<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{% if *value == "snooze" %}snooze{% else %}wake{% endif %}"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
+<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#wake"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
 </form>
+{%- endif %}
 {%- endfor %}
 </div>
 {%- endif %}
@@ -207,7 +223,7 @@
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
 <dt>{{ tr.msg("details-status") }}</dt>
-<dd>{{ tr.msg(status) }}</dd>
+<dd>{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %}<span class="snoozed-until">{{ tr.msg("snoozed-until") }} <time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}</dd>
 <dt class="facts-wide">{{ tr.msg("details-tags") }}</dt>
 <dd class="facts-wide">
 {%- if tags.is_empty() %}

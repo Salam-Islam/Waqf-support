@@ -147,6 +147,8 @@ struct ConversationPage<'a> {
     reply_version: Option<i64>,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
+    /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
+    snoozed_until: Option<(String, String)>,
     /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
     email_verified: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
@@ -219,6 +221,8 @@ struct Triage {
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
     agents: Vec<(String, String)>,
+    /// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, libellé).
+    snooze: Vec<(&'static str, &'static str)>,
 }
 
 /// Actions de statut offertes depuis un statut (la table d'états en refuse d'autres : le serveur décide). « Pas un spam »
@@ -359,6 +363,7 @@ pub(crate) async fn page(
             unlisted: head.language.clone().filter(|code| known_language(code).is_none()),
             assignee: head.assignee_id.clone(),
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
+            snooze: crate::triage::SNOOZE_CHOICES.map(|(value, _, label)| (value, label)).to_vec(),
         })
     });
     let can_triage = triage.is_some();
@@ -391,7 +396,7 @@ pub(crate) async fn page(
         (can, "reply", "palette-reply", "focus", "#reply-body", Some("r")),
         (triage.is_some(), "assign", "palette-assign", "focus", "#triage-assignee", Some("a")),
         (assignable, "assign-me", "triage-assign-me", "click", "#assign-me", None),
-        (offers("snooze"), "snooze", "action-snooze", "click", "#status-snooze", Some("z")),
+        (offers("snooze"), "snooze", "palette-snooze", "click", "#status-snooze", Some("z")),
         (offers("unsnooze"), "unsnooze", "action-unsnooze", "click", "#status-unsnooze", Some("z")),
         (offers("resolve"), "resolve", "action-resolve", "click", "#status-resolve", Some("e")),
         (offers("reopen"), "reopen", "action-reopen", "click", "#status-reopen", None),
@@ -482,6 +487,11 @@ pub(crate) async fn page(
             older,
             reply_version,
             reply_owner: me.clone().unwrap_or_default(),
+            snoozed_until: head
+                .snoozed_until
+                .as_deref()
+                .filter(|_| head.status == "snoozed")
+                .and_then(|at| Some((crate::inbox::iso_minute(at)?, at.to_owned()))),
             email_verified,
             triage,
             shortcuts,

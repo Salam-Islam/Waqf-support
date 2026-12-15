@@ -1483,3 +1483,36 @@ test("ac_p1_t20_reply_field_leaves_room_to_read", async ({ browser }, info) => {
   expect(await height(".reply")).toBeLessThanOrEqual(column * 0.4 + 120);
   await context.close();
 });
+
+test("ac_p1_t20_snooze_menu_with_keyboard", async ({ browser }, info) => {
+  // « Reporter » s'ouvre au clavier et propose des délais ; la demande dit jusqu'à quand, et la vue « En pause » la montre.
+  const number = urgentConversation("Reporter au clavier");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const summary = tab.locator(".snooze-menu > summary");
+  await expect(summary).toHaveAccessibleName("Reporter");
+  await summary.focus();
+  await tab.keyboard.press("Enter");
+  const choices = tab.locator(".snooze-choices button");
+  await expect(choices).toHaveText(["1 heure", "4 heures", "1 jour", "3 jours", "1 semaine"]);
+  // Échap referme le menu et rend le focus à « Reporter » ; on le rouvre, puis Tab mène aux délais.
+  await tab.keyboard.press("Escape");
+  await expect(choices.first()).toBeHidden();
+  await expect(summary).toBeFocused();
+  await tab.keyboard.press("Enter");
+  await tab.keyboard.press("Tab");
+  await tab.keyboard.press("Tab");
+  await expect(choices.nth(1)).toBeFocused();
+  await tab.keyboard.press("Enter");
+  await expect(tab.locator(".badge-status")).toHaveText("En pause");
+  await expect(tab.locator(".snoozed-until time")).toBeVisible();
+  // Sur un portable, l'échéance se lit en entier : dans l'en-tête, elle passait sous le bouton « Reprendre ».
+  await tab.setViewportSize(laptop);
+  const until = tab.locator(".snoozed-until");
+  expect(await until.evaluate((node) => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  const hours = Number(sql(`SELECT round(extract(epoch FROM snoozed_until - now()) / 3600) FROM conversations WHERE number = ${number}`));
+  expect(hours).toBe(4);
+  await tab.goto("/inbox?view=snoozed");
+  await expect(tab.locator(".conversation", { hasText: "Reporter au clavier" })).toBeVisible();
+  await context.close();
+});

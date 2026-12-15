@@ -74,7 +74,7 @@ Conventions :
 
 ## 4. Boîte de réception des agents (F-INBOX)
 
-- **F-INBOX-1** : vues standard : *Non assignées*, *Mes conversations*, *En attente de réponse client*, *En retard (SLA)*, *Toutes ouvertes*, *Résolues*, *Spam*.
+- **F-INBOX-1** : vues standard : *Non assignées*, *Mes conversations*, *En attente de réponse client*, *En pause* (demandes reportées, P1-T20b), *En retard (SLA)*, *Toutes ouvertes*, *Résolues*, *Spam*.
 - **F-INBOX-2** : filtres combinables : produit, thème, langue, tag, agent, canal, dates. Tri par priorité puis par ancienneté.
 - **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).

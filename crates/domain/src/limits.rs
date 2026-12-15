@@ -374,8 +374,11 @@ pub const TAG_LABEL_MAX_CHARS: usize = 60;
 pub const TAG_CATALOGUE_MAX: usize = 500;
 /// Tri d'une conversation (P1-T11a) : agents proposés à l'assignation, au plus.
 pub const ASSIGNABLE_AGENTS_MAX: usize = 200;
-/// Tri d'une conversation : durée du report proposé (« Reporter »), en secondes (24 h).
+/// Tri d'une conversation : durée du report par défaut (« Reporter », touche z), en secondes (24 h).
 pub const SNOOZE_PRESET_SECS: u64 = 86_400;
+/// Tri d'une conversation (P1-T20b) : délais de report proposés, en secondes (1 h, 4 h, 24 h, 3 jours, 7 jours) ;
+/// le plus long est le report le plus long possible depuis l'interface.
+pub const SNOOZE_CHOICES_SECS: [u64; 5] = [3_600, 14_400, SNOOZE_PRESET_SECS, 259_200, 604_800];
 /// Tri d'une conversation : formulaire de deux champs courts (`version`, `value`).
 pub const TRIAGE_FORM_MAX_BYTES: usize = KIB;
 /// Page `/admin/tags` : formulaire de création (slug, trois libellés de 60 caractères au plus, couleur) ou corps vide.

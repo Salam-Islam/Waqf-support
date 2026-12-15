@@ -80,6 +80,7 @@ pub async fn list(
                    WHEN 'open' THEN c.status = 'open'
                    WHEN 'resolved' THEN c.status = 'resolved'
                    WHEN 'spam' THEN c.status = 'spam'
+                   WHEN 'snoozed' THEN c.status = 'snoozed'
                    ELSE false
                  END
              AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
@@ -175,6 +176,7 @@ pub struct ViewCounts {
     pub mine: i64,
     pub pending: i64,
     pub open: i64,
+    pub snoozed: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement. Mêmes
@@ -184,7 +186,8 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, 
         "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
-                count(*) FILTER (WHERE c.status = 'open') AS open
+                count(*) FILTER (WHERE c.status = 'open') AS open,
+                count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed
          FROM conversations c
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
@@ -213,6 +216,8 @@ pub struct ConversationHead {
     pub priority: String,
     /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
     pub language: Option<String>,
+    /// Fin de la pause d'une demande reportée (P1-T20b), UTC, `AAAA-MM-JJ HH:MI`.
+    pub snoozed_until: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -263,7 +268,7 @@ pub async fn conversation(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
-                c.language
+                c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          WHERE c.number = $1",
     )
