@@ -34,6 +34,8 @@ pub enum ResponseError {
     VariableNotAllowed,
     #[error("texte stocké mal formé")]
     Malformed,
+    #[error("titre invalide")]
+    Title,
     #[error("entrée invalide dans la liste des liens autorisés")]
     AllowedLink,
 }
@@ -312,6 +314,19 @@ impl ResponseText {
         Ok(Self { kind, template, links })
     }
 
+    /// Texte relu en base : les liens stockés doivent avoir la forme admise et correspondre un à un aux repères ;
+    /// toutes les autres règles sont revérifiées. La liste autorisée du jour n'intervient pas ici.
+    pub fn from_stored(template: &str, links: &[(String, String)], kind: TextKind) -> Result<Self, ResponseError> {
+        let parts: Vec<LinkParts> =
+            links.iter().map(|(host, path)| LinkParts { host: host.clone(), path: path.clone() }).collect();
+        let entries: Vec<String> = parts.iter().map(|link| format!("{}{}", link.host, link.path)).collect();
+        let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+        let allowed = AllowedLinks::parse(&entries).map_err(|_| ResponseError::Malformed)?;
+        let authored = substitute(template, &parts).ok_or(ResponseError::Malformed)?;
+        let text = Self::parse(&authored, kind, &allowed)?;
+        if text.links == parts && text.template == template { Ok(text) } else { Err(ResponseError::Malformed) }
+    }
+
     /// Texte stocké, avec les repères `[libellé](lien:N)`.
     pub fn template(&self) -> &str {
         &self.template
@@ -343,4 +358,64 @@ fn substitute(template: &str, links: &[LinkParts]) -> Option<String> {
     }
     out.push_str(rest);
     Some(out)
+}
+
+/// Titre d'une réponse : espaces de bord retirés, 1 à `RESPONSE_TITLE_MAX_CHARS` caractères sur une ligne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResponseTitle(String);
+
+impl ResponseTitle {
+    pub fn parse(input: &str) -> Result<Self, ResponseError> {
+        let title = input.trim();
+        let ok = !title.is_empty()
+            && title.chars().count() <= limits::RESPONSE_TITLE_MAX_CHARS
+            && !title.chars().any(|c| forbidden(c) || c == '\n' || c == '\t');
+        if ok { Ok(Self(title.to_owned())) } else { Err(ResponseError::Title) }
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Portée d'une réponse : publique (bot, macros ; modifiée seulement avec `CanEditKb`) ou réservée aux agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseScope {
+    Public,
+    Agents,
+}
+
+impl ResponseScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Agents => "agents",
+        }
+    }
+    pub fn parse(text: &str) -> Result<Self, ResponseError> {
+        match text {
+            "public" => Ok(Self::Public),
+            "agents" => Ok(Self::Agents),
+            _ => Err(ResponseError::Malformed),
+        }
+    }
+}
+
+/// Une révision dans une langue : le texte commun et, s'il est distinct, le texte d'email.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Translation {
+    common: ResponseText,
+    email: Option<ResponseText>,
+}
+
+impl Translation {
+    pub fn new(common: ResponseText, email: Option<ResponseText>) -> Result<Self, ResponseError> {
+        let kinds_ok = common.kind == TextKind::Common && email.as_ref().is_none_or(|e| e.kind == TextKind::Email);
+        if kinds_ok { Ok(Self { common, email }) } else { Err(ResponseError::Malformed) }
+    }
+    pub fn common(&self) -> &ResponseText {
+        &self.common
+    }
+    pub fn email(&self) -> Option<&ResponseText> {
+        self.email.as_ref()
+    }
 }

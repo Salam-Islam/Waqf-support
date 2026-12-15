@@ -420,7 +420,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 28 tables sont dessinées en cinq groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 30 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -614,6 +614,32 @@ erDiagram
   settings {
     text key PK
     jsonb value
+  }
+```
+
+**Bibliothèque de réponses** (P1-T12) : une réponse, ses révisions immuables par langue ; une traduction pointe la révision du
+français qu'elle traduit.
+
+```mermaid
+erDiagram
+  agents ||--o{ responses : "responsable"
+  responses ||--o{ response_revisions : "révisions"
+  response_revisions |o--o{ response_revisions : "traduit"
+  agents ||--o{ response_revisions : "auteur"
+
+  responses {
+    uuid id PK
+    text scope
+    boolean official
+    uuid owner_id FK
+    timestamptz archived_at
+  }
+  response_revisions {
+    uuid response_id PK
+    text lang PK
+    int revision PK
+    jsonb body_links
+    int source_fr_revision FK
   }
 ```
 
