@@ -240,6 +240,22 @@ pub fn decide(state: &State, command: Command, now: Timestamp) -> Result<Decided
     }
 }
 
+/// Langue lue par la réception (P1-T13c) : la décision à écrire, ou `None` si la demande a déjà une langue (de la
+/// réception ou d'un agent : jamais remplacée).
+pub fn language_from_email(
+    conversation: Conversation,
+    cap: CanIngest,
+    language: Locale,
+    now: Timestamp,
+) -> Result<Option<Decided>, DomainError> {
+    let command = Command::SetLanguageFromEmail { cap, language };
+    match decide(&State::Opened(Box::new(conversation)), command, now) {
+        Ok(decided) => Ok(Some(decided)),
+        Err(DomainError::NoChange) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) -> Result<Vec<Event>, DomainError> {
     conversation.version.next().map_err(|_| DomainError::VersionOverflow)?;
     let trigger = match command {

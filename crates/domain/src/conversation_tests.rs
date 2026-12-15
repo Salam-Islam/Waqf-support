@@ -9,7 +9,7 @@ use crate::authz::{
     can_note, can_reply,
 };
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
-use crate::decide::{Command, Conversation, Event, State, apply, decide};
+use crate::decide::{Command, Conversation, Event, State, apply, decide, language_from_email};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::locale::Locale;
@@ -304,6 +304,8 @@ enum Spec {
     Receive,
     Sent,
     Priority(usize),
+    Language(usize),
+    LanguageFromEmail(usize),
 }
 impl Spec {
     fn build(self) -> Command {
@@ -322,11 +324,18 @@ impl Spec {
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
             Spec::Receive => Command::ReceiveMessage { cap: CanIngest::for_reception_job() },
             Spec::Priority(n) => Command::SetPriority { cap: handler(1), priority: Priority::ALL[n % 4] },
+            Spec::Language(n) => Command::SetLanguage { cap: handler(1), language: language(n) },
+            Spec::LanguageFromEmail(n) => {
+                Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
+            }
             Spec::Sent => {
                 Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
             }
         }
     }
+}
+fn language(n: usize) -> Locale {
+    Locale::parse(["fr", "ar", "en"][n % 3]).unwrap()
 }
 fn any_command() -> impl Strategy<Value = Spec> {
     prop_oneof![
@@ -343,6 +352,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (1_u128..4).prop_map(Spec::NotSpam),
         Just(Spec::SystemSpam),
         Just(Spec::Receive),
+        (0_usize..3).prop_map(Spec::Language),
+        (0_usize..3).prop_map(Spec::LanguageFromEmail),
         Just(Spec::Sent),
         (0_usize..4).prop_map(Spec::Priority),
     ]
@@ -554,4 +565,12 @@ fn ac_p1_t13c_language_set_once_by_reception_then_corrected_by_agent() {
     let restored =
         Conversation::restore(conv_id(), c.status(), None, c.priority(), &[], Some(fr.clone()), c.version()).unwrap();
     assert_eq!(&restored, c);
+    // Ce que la réception appelle : `None` quand la langue est déjà connue, la décision sinon.
+    let from_email = |state: &State, language| {
+        let State::Opened(c) = state else { panic!("ouverte") };
+        language_from_email(c.as_ref().clone(), CanIngest::for_reception_job(), language, t(3))
+    };
+    assert_eq!(from_email(&corrected, ar.clone()), Ok(None));
+    let decided = from_email(&state, ar.clone()).unwrap().unwrap();
+    assert_eq!(decided.events(), &[Event::LanguageChanged { to: ar }][..]);
 }

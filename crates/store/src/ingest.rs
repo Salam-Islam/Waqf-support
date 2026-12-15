@@ -6,7 +6,7 @@ use domain::auth::{AuthResults, AuthVerdict};
 use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
 use domain::conversation::DomainError;
-use domain::decide::{Command, State, apply, decide};
+use domain::decide::{Command, State, apply, decide, language_from_email};
 use domain::language::for_request;
 use domain::mailbox::MailFolder;
 use domain::parsed::ParseRefusal;
@@ -17,7 +17,7 @@ use domain::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadInput, TokenCheck, attached_unverified,
     claimed_sender,
 };
-use domain::{ConversationId, ConversationNumber, EmailAddress, MailboxId, Timestamp, limits};
+use domain::{ConversationId, ConversationNumber, EmailAddress, MailboxId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
@@ -451,25 +451,26 @@ async fn open(
     Ok(id)
 }
 
-/// Langue fixée par la réception (P1-T13c), par `decide` : une langue déjà connue (de la réception ou d'un agent) ne
-/// change pas (`NoChange`, rien n'est écrit).
+/// Langue fixée par la réception (P1-T13c), par `decide` (`language_from_email`, testée dans `domain`) : une langue
+/// déjà connue, de la réception ou d'un agent, ne change pas. La ligne est verrouillée avant d'être lue : une écriture
+/// d'agent en cours fait attendre, pas échouer la réception. Rend la version (sans `Default` : le job `mutants` ne
+/// peut pas remplacer le corps par un `Ok` vide, que seuls les tests de `testkit` verraient).
 async fn set_language(
     tx: &mut PgConnection,
     id: &str,
     language: domain::Locale,
     cap: CanIngest,
     now: Timestamp,
-) -> Result<(), RepoError> {
-    let Some(current) = read(tx, id).await? else { return Err(RepoError::NotFound) };
+) -> Result<Version, RepoError> {
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    let current = read(tx, id).await?.ok_or(RepoError::NotFound)?;
     let version = current.version();
-    match decide(&State::Opened(Box::new(current)), Command::SetLanguageFromEmail { cap, language }, now) {
-        Ok(decided) => {
+    match language_from_email(current, cap, language, now)? {
+        Some(decided) => {
             let change = Change { decided: &decided, now, outbox: &[], audit: None };
-            write_change(tx, change, AuditActor::System, version).await?;
-            Ok(())
+            Ok(write_change(tx, change, AuditActor::System, version).await?.version)
         }
-        Err(DomainError::NoChange) => Ok(()),
-        Err(error) => Err(error.into()),
+        None => Ok(version),
     }
 }
 
