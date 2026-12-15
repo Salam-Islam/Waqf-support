@@ -25,6 +25,7 @@ mod os_rng;
 pub use os_rng::probe_token;
 mod passkeys;
 pub mod pending;
+mod preferences;
 pub mod rate_limit;
 mod reauth;
 pub mod recovery_code;
@@ -39,7 +40,7 @@ use std::sync::Arc;
 use askama::Template;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, map_response};
 use axum::response::{Html, IntoResponse, Response};
@@ -161,6 +162,7 @@ fn build(
         .route("/login/recovery", post(login_recovery::recover))
         .route("/logout", post(session::logout))
         .route("/sessions/others", post(session::logout_others))
+        .route("/preferences/language", post(preferences::language))
         .route("/passkeys/new", get(add_passkey::page))
         .route("/passkeys/new/options", post(add_passkey::options))
         .route("/passkeys/new/passkey", post(add_passkey::passkey))
@@ -308,7 +310,7 @@ pub(crate) fn with_csrf(
     headers: &HeaderMap,
     page: impl FnOnce(i18n::Tr<'_>, String) -> Response,
 ) -> Response {
-    let tr = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE));
+    let tr = state.i18n.negotiate(headers);
     let Some(csrf) = csrf::issue(&state.settings.csrf_key, headers, &mut os_rng::OsSecretRng) else {
         tracing::error!("aléa secret indisponible : jeton CSRF non créé");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -333,5 +335,5 @@ async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
 
 /// Échange htmx minimal du squelette (vérifié par le test E2E sous CSP), à remplacer par le premier vrai formulaire.
 async fn ping(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    render(&PingFragment { tr: state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)) })
+    render(&PingFragment { tr: state.i18n.negotiate(&headers) })
 }

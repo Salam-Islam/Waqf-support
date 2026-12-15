@@ -285,3 +285,6 @@ snooze-4h = 4 heures
 snooze-1d = 1 jour
 snooze-3d = 3 jours
 snooze-7d = 1 semaine
+profile-menu = Profil et langue
+profile-language = Langue de l'interface
+profile-logout = Se déconnecter

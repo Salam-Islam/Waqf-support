@@ -276,7 +276,7 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 
 ## 9. Interface web
 
-**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. **Prévu** — l'extension SSE (P1-T8c), le profil de langue de l'agent (la langue vient d'`Accept-Language`).
+**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. Langue choisie par l'agent dans le menu du profil (cookie, P1-T20d), sinon `Accept-Language`. **Prévu** — l'extension SSE (P1-T8c).
 **Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn et les aperçus d'email en attente (`web::pending`) vivent **en mémoire du processus** :
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
@@ -288,7 +288,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
 - Petits scripts maison seulement si indispensable (raccourcis clavier), servis en `'self'`, compatibles avec la CSP stricte (SECURITY.md §5).
 - i18n : **Fluent** (`.ftl`) pour FR, AR, EN ; la langue de l'agent est choisie dans son profil.
-  En attendant le profil (P0-T8), la langue vient d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
+  La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
 - La feuille de style `waqf.css` est servie de la même façon (`/static/waqf.css`, empreinte SRI figée dans `web::assets`, aucun style en ligne).
 - htmx 4.0.2 est servi par l'application (`/static/`, jamais un CDN) avec une empreinte SRI figée dans `web::assets`. L'extension maison `waqf-htmx.js`
   l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés,

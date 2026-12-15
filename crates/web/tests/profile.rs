@@ -1,0 +1,146 @@
+//! P1-T20d : menu du profil (langue de l'interface choisie par l'agent, déconnexion). Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+async fn send(app: &Router, req: Request<Body>) -> R<(StatusCode, axum::http::HeaderMap, String)> {
+    let res = app.clone().oneshot(req).await?;
+    let (status, headers) = (res.status(), res.headers().clone());
+    Ok((status, headers, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+fn page(cookies: &str, accept: &str) -> R<Request<Body>> {
+    Ok(Request::get("/inbox")
+        .header(header::COOKIE, cookies)
+        .header(header::ACCEPT_LANGUAGE, accept)
+        .body(Body::empty())?)
+}
+
+fn choose(who: &Agent, value: &str, current: &str) -> R<Request<Body>> {
+    Ok(Request::post("/preferences/language")
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Request", "true")
+        .header("HX-Current-URL", current)
+        .body(Body::from(format!("value={value}")))?)
+}
+
+/// Essai du 15 déc. : un navigateur en italien affichait l'interface en anglais, sans moyen d'en changer. L'agent choisit
+/// la langue dans le menu de son profil ; le choix est gardé dans un cookie du navigateur et passe avant celle du
+/// navigateur. Le retour se fait sur la même page de l'application, jamais vers une autre adresse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let italian = "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7";
+    let (_, _, html) = send(&app, page(&agent.cookies, italian)?).await?;
+    assert!(html.contains("<html lang=\"en\""), "anglais par défaut pour un navigateur italien");
+    // Le menu du profil offre les trois langues et la déconnexion.
+    let menu = html.split("<details class=\"profile-menu\"").nth(1).ok_or("menu du profil")?;
+    let menu = menu.split("</details>").next().ok_or("fin du menu")?;
+    for value in ["fr", "ar", "en"] {
+        assert!(menu.contains(&format!("name=\"value\" value=\"{value}\"")), "{value} : {menu}");
+    }
+    assert!(menu.contains("hx-post=\"/preferences/language\"") && menu.contains("hx-post=\"/logout\""), "{menu}");
+    let (code, headers, _) = send(&app, choose(&agent, "fr", &format!("{ORIGIN}/c/WS-1000?view=open"))?).await?;
+    assert_eq!(code, StatusCode::OK);
+    let cookie = headers.get(header::SET_COOKIE).ok_or("cookie de langue")?.to_str()?;
+    assert!(cookie.starts_with("__Host-waqf-lang=fr;") && cookie.contains("Secure") && cookie.contains("Path=/"));
+    assert_eq!(headers.get("hx-redirect").ok_or("retour")?, "/c/WS-1000?view=open");
+    let with_choice = format!("{}; __Host-waqf-lang=fr", agent.cookies);
+    let (_, _, html) = send(&app, page(&with_choice, italian)?).await?;
+    assert!(html.contains("<html lang=\"fr\""), "le choix passe avant le navigateur");
+    // Valeur hors liste : refusée, aucun cookie ; cookie illisible : langue du navigateur.
+    let (code, headers, _) = send(&app, choose(&agent, "it", &format!("{ORIGIN}/inbox"))?).await?;
+    assert_eq!((code, headers.get(header::SET_COOKIE).is_none()), (StatusCode::BAD_REQUEST, true));
+    let (_, _, html) = send(&app, page(&format!("{}; __Host-waqf-lang=xx", agent.cookies), italian)?).await?;
+    assert!(html.contains("<html lang=\"en\""));
+    // Retour hors de l'application (adresse sans schéma, autre page) : vers la boîte de réception.
+    for current in [format!("{ORIGIN}//evil.example/inbox"), "https://evil.example/c/WS-1".to_owned(), "x".to_owned()] {
+        let (_, headers, _) = send(&app, choose(&agent, "ar", &current)?).await?;
+        let to = headers.get("hx-redirect").ok_or("retour")?.to_str()?;
+        assert!(to == "/inbox" || to == "/c/WS-1", "{current} → {to}");
+        assert!(!to.starts_with("//"), "{to}");
+    }
+    Ok(())
+}
+
+/// La déconnexion du menu passe par htmx : la page entière part vers l'accueil, la session est révoquée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_logout_from_the_profile_menu(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let req = Request::post("/logout")
+        .header(header::COOKIE, &agent.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &agent.token)
+        .header("HX-Request", "true")
+        .body(Body::empty())?;
+    let (code, headers, _) = send(&app, req).await?;
+    assert_eq!((code, headers.get("hx-redirect").map(|v| v.as_bytes())), (StatusCode::OK, Some(&b"/"[..])));
+    assert!(headers.get(header::SET_COOKIE).ok_or("cookie effacé")?.to_str()?.contains("__Host-sid="));
+    let res =
+        app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &agent.cookies).body(Body::empty())?).await?;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER, "session révoquée");
+    Ok(())
+}

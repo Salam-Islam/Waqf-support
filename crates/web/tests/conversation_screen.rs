@@ -326,6 +326,11 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     assert!(html.contains(">Rouvrir</button>") && !html.contains("Autres actions"), "{html}");
     // Un viewer : rien à modifier.
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &viewer).await?;
+    // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
+    let html = match html.split_once("<details class=\"profile-menu\">") {
+        Some((before, rest)) => format!("{before}{}", rest.split_once("</details>").map_or("", |(_, after)| after)),
+        None => html,
+    };
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {
         assert!(!html.contains(forbidden), "{forbidden} : {html}");
     }
