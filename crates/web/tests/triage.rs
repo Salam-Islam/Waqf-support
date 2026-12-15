@@ -510,6 +510,11 @@ async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
     let version = form_version(&app, n, &agent).await?;
     let body = format!("{}&next=WS-{m}", form(&version, "unsnooze"));
     assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "réveiller");
+    // Version mal écrite, même lisible comme nombre : signe « + » ou plus de 19 chiffres (zéros devant).
+    for bad in [format!("%2B{version}"), format!("{version:0>20}")] {
+        let body = format!("{}&next=WS-{m}", form(&bad, "resolve"));
+        assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
     // Une autre route que le statut ne prend pas de suivante.
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
     let body = format!("{}&next=WS-{m}", form(&version, &other));
