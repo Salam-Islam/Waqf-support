@@ -326,7 +326,7 @@ sequenceDiagram
 
   A->>W: POST /c/{numéro}/reply (CSRF, version lue)
   W->>D: capacité CanReply, puis decide
-  opt la demande a changé depuis l'ouverture de la page (version périmée)
+  opt la demande a changé depuis l'ouverture de la page (version périmée, vue par decide ou sous le verrou en base)
     W-->>A: 409, rien n'est écrit ; la réponse reste dans le champ<br/>et revient après « Recharger en gardant ma réponse »
   end
   D-->>W: PublicReplyQueued

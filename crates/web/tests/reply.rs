@@ -197,8 +197,18 @@ async fn ac_p1_t11_concurrent_replies_exactly_one_queued(pool: PgPool) -> R<()> 
         form_html.contains(r#"data-restored="Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d&#39;envoyer.""#),
         "{form_html}"
     );
-    assert!(form_html.contains(r#"<input type="hidden" name="version" value=""#), "{form_html}");
-    assert!(form_html.contains(r#"" autocomplete="off">"#), "{form_html}");
+    let form_html = form_html.split("</form>").next().ok_or("formulaire non fermé")?;
+    let field = format!(r#"<input type="hidden" name="version" value="{version}" autocomplete="off">"#);
+    assert!(!form_html.contains(&field), "la version a changé après l'envoi : {form_html}");
+    assert!(
+        html.matches(r#"name="version" value=""#).count() == html.matches(r#"" autocomplete="off">"#).count(),
+        "{html}"
+    );
+    assert!(
+        form_html.contains(r#"<input type="hidden" name="version" value=""#)
+            && form_html.contains(r#"" autocomplete="off">"#),
+        "{form_html}"
+    );
     Ok(())
 }
 

@@ -146,6 +146,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   cliqué dans l'aperçu s'ouvre dans un autre onglet (seul ajout à l'email : `<base target="_blank">`). Un double
   clic ne demande qu'un aperçu ; un échec (page périmée, session finie) s'écrit dans le message d'état du champ.
   L'aperçu montre l'email même si l'envoi serait refusé ensuite (demande fermée, contact sans adresse).
+- Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
+  changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
+  rechargement, la réponse revient dans le champ (qui reçoit le focus) avec « Relisez les nouveaux messages avant
+  d'envoyer ». Tout message d'état non vide prend sa propre ligne au-dessus des outils du champ.
 - Texte d'un message (P1-T19b) : paragraphes, listes et liens calculés par `domain::richtext` à partir du texte seul,
   sens d'écriture par bloc (`dir="auto"`). Un lien a pour texte son adresse, s'ouvre dans un autre onglet sans
   référent, et n'existe pas dans un message qui porte un avertissement. Au-delà de `MESSAGE_FOLD_LINES` lignes ou de

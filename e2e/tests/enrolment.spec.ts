@@ -1122,7 +1122,7 @@ test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   await expect(other.locator(".rich p", { hasText: "Réponse d'Aïcha" })).toBeVisible();
   await expect(other.getByLabel("Répondre au contact")).toHaveValue(draft);
   await expect(other.locator("#reply-status")).toHaveText("Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d'envoyer.");
-  // Un nouveau rechargement ne remet plus rien : la réponse gardée ne sert qu'une fois.
+  // La réponse gardée ne sert qu'une fois : elle est effacée du stockage de l'onglet dès qu'elle est remise.
   expect(await other.evaluate(() => window.sessionStorage.length)).toBe(0);
   const again = other.waitForResponse((r) => r.url().endsWith("/reply"));
   await other.getByRole("button", { name: "Envoyer", exact: true }).click();

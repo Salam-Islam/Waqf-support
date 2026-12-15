@@ -108,18 +108,20 @@
     }
     location.reload();
   });
+  // Le texte n'est effacé qu'une fois remis : si la page rechargée n'a pas de champ (session finie, demande fermée),
+  // il attend la prochaine page de cette demande qui en a un, dans cet onglet.
   const restoreDraft = () => {
-    let kept = null;
+    const area = field();
+    if (!area) return;
     try {
-      kept = window.sessionStorage.getItem(draftKey());
+      const kept = window.sessionStorage.getItem(draftKey());
+      if (kept === null) return;
+      area.value = kept;
       window.sessionStorage.removeItem(draftKey());
     } catch {
       return;
     }
-    const area = field();
     const status = document.getElementById("reply-status");
-    if (kept === null || !area) return;
-    area.value = kept;
     if (status) status.textContent = area.form?.dataset.restored ?? "";
     area.focus();
   };
