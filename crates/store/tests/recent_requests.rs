@@ -160,3 +160,44 @@ async fn ac_p1_t15_in_progress_requests_come_first_with_assignee(pool: PgPool) -
     assert_eq!((first.subject.as_str(), first.assignee_name.as_deref()), ("en-cours", Some("Yusuf")));
     Ok(())
 }
+
+/// P1-T15c : chaque autre demande dit à qui elle est assignée (identifiant) et si une réponse y attend son envoi
+/// (`delivery = 'queued'` ; envoyée, annulée ou en échec ne compte pas).
+#[sqlx::test]
+async fn ac_p1_t15_other_requests_carry_assignee_id_and_queued_reply(pool: PgPool) -> TestResult {
+    let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
+    let current = conversation(&pool, &nadia, "courante").await?;
+    let agent: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('k@example.org', 'Karim', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let assigned = conversation(&pool, &nadia, "assignee").await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid WHERE id = $2::uuid")
+        .bind(&agent)
+        .bind(&assigned)
+        .execute(&pool)
+        .await?;
+    let queued = conversation(&pool, &nadia, "en-file").await?;
+    let sent = conversation(&pool, &nadia, "envoyee").await?;
+    for (id, delivery) in [(&queued, "queued"), (&queued, "sent"), (&sent, "sent"), (&sent, "cancelled")] {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+             VALUES ($1::uuid, 'public_reply', $2::uuid, 'x', $3::message_delivery)",
+        )
+        .bind(id)
+        .bind(&agent)
+        .bind(delivery)
+        .execute(&pool)
+        .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    let AddressRequests::Listed { requests, .. } = address_requests(&mut conn, &current).await? else {
+        return Err("liste attendue".into());
+    };
+    let mut seen: Vec<_> =
+        requests.iter().map(|r| (r.subject.as_str(), r.assignee_id.map(|a| a.to_string()), r.reply_queued)).collect();
+    seen.sort();
+    assert_eq!(seen, vec![("assignee", Some(agent.clone()), false), ("en-file", None, true), ("envoyee", None, false)]);
+    Ok(())
+}

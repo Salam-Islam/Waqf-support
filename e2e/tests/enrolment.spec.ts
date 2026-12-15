@@ -1134,6 +1134,49 @@ test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   await second.close();
 });
 
+test("ac_p1_t15_send_confirmation_e2e", async ({ browser }, info) => {
+  // P1-T15c : la même personne a une autre demande en cours, assignée à un autre agent. L'envoi demande une
+  // confirmation qui nomme l'autre demande ; « Envoyer quand même » renvoie le formulaire (même texte) et la réponse
+  // part. Données inventées, domaines example.*.
+  sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('leila@example.org', 'Leila', 'agent') RETURNING id),
+             b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-confirm@example.org', 'reply-confirm.example.org', 'imap', 993, 'smtp', 465, 'mailbox-confirm', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Imane') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'imane@example.net', id FROM c),
+             o AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, assignee_id)
+                   SELECT c.id, b.id, 'email', 'Première demande d''Imane', 'open', now(), a.id FROM c, b, a)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Seconde demande d''Imane', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Seconde demande d''Imane'");
+  const other = sql("SELECT number FROM conversations WHERE subject = 'Première demande d''Imane'");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const errors: string[] = [];
+  tab.on("console", (msg) => {
+    // Le refus 409 (confirmation demandée) est attendu : Chromium l'écrit dans la console comme une ressource en échec.
+    if ((msg.type() === "error" || msg.type() === "warning") && !msg.text().includes("409")) errors.push(msg.text());
+  });
+  tab.on("pageerror", (err) => errors.push(err.message));
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Wa alaykum salam Imane");
+  const asked = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await asked).status()).toBe(409);
+  const status = tab.locator("#reply-status");
+  await expect(status).toContainText("Cette personne a une autre demande en cours");
+  await expect(status.getByRole("link", { name: `WS-${other}` })).toHaveAttribute("target", "_blank");
+  await expect(status).toContainText("assignée à Leila");
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Wa alaykum salam Imane");
+  const sentNow = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await status.getByRole("button", { name: "Envoyer quand même" }).click();
+  const answer = await sentNow;
+  expect(answer.request().postData()).toContain("confirm=1");
+  expect(answer.status()).toBe(200);
+  await expect(tab.locator(".rich p", { hasText: "Wa alaykum salam Imane" })).toBeVisible();
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {
   // P1-T19c : les boutons du champ de réponse écrivent la syntaxe dans le texte (gras au clavier par Ctrl B, liste
   // et lien par leur bouton, activés au clavier) ; la réponse envoyée s'affiche avec du gras, une liste et un lien

@@ -329,6 +329,9 @@ sequenceDiagram
   opt la demande a changé depuis l'ouverture de la page (version périmée, vue par decide ou sous le verrou en base)
     W-->>A: 409, rien n'est écrit ; la réponse reste dans le champ<br/>et revient après « Recharger en gardant ma réponse »
   end
+  opt une autre demande en cours de la même personne est assignée à un autre agent ou a une réponse en file
+    W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
+  end
   D-->>W: PublicReplyQueued
   W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
   W-->>A: page mise à jour, annulation possible

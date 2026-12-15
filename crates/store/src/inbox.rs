@@ -320,6 +320,10 @@ pub struct OtherRequest {
     /// Demande d'un contact provisoire (adresse non confirmée) : rien ne prouve que c'est la même personne.
     pub unconfirmed: bool,
     pub assignee_name: Option<String>,
+    /// Agent assigné (P1-T15c : confirmer l'envoi quand c'est un autre agent).
+    pub assignee_id: Option<AgentId>,
+    /// Une réponse y attend son envoi (`delivery = 'queued'`).
+    pub reply_queued: bool,
     /// Réception, en microsecondes UTC.
     pub created_us: i64,
 }
@@ -346,6 +350,8 @@ struct AddressRow {
     other_in_progress: Option<bool>,
     unconfirmed: Option<bool>,
     assignee_name: Option<String>,
+    assignee_id: Option<String>,
+    reply_queued: Option<bool>,
     created_us: Option<i64>,
 }
 
@@ -372,6 +378,9 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                 CASE WHEN me.provisional THEN NULL ELSE o.number END AS number, CASE WHEN me.provisional THEN NULL ELSE o.subject END AS subject,
                 CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress, NOT o.confirmed AS unconfirmed,
                 CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
+                CASE WHEN me.provisional THEN NULL ELSE o.assignee_id::text END AS assignee_id,
+                CASE WHEN me.provisional THEN NULL
+                     ELSE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = o.id AND m.delivery = 'queued') END AS reply_queued,
                 CASE WHEN me.provisional THEN NULL ELSE (extract(epoch FROM o.created_at) * 1000000)::bigint END AS created_us
          FROM me LEFT JOIN other o ON true LEFT JOIN agents a ON a.id = o.assignee_id
          ORDER BY (o.in_progress AND o.confirmed) DESC NULLS LAST, o.updated_at DESC, o.id DESC LIMIT $2",
@@ -397,6 +406,11 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
                 in_progress: r.other_in_progress?,
                 unconfirmed: r.unconfirmed?,
                 assignee_name: r.assignee_name,
+                assignee_id: match r.assignee_id {
+                    Some(id) => Some(AgentId::parse(&id).ok()?),
+                    None => None,
+                },
+                reply_queued: r.reply_queued?,
                 created_us: r.created_us?,
             })
         })
