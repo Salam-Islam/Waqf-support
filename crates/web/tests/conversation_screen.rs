@@ -271,7 +271,8 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     let done = conv(&pool, &verified, "close", "resolved", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     let (_, aside) = html.split_once("<aside ").ok_or("panneau de détails absent")?;
-    for term in ["Assignée à", "Priorité", "Statut"] {
+    // Le statut est dans l'en-tête, plus dans le panneau (P1-T20 : chaque fait une fois).
+    for term in ["Assignée à", "Priorité"] {
         assert!(
             aside.contains(&format!(">{term}<")) || aside.contains(&format!(">{term}</label>")),
             "{term} : {aside}"
@@ -385,9 +386,15 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     for fake in ["Note interne", "Ctrl+K", "Ajouter", "Macros"] {
         assert!(!html.contains(fake), "{fake} n'existe pas encore : {html}");
     }
-    // Zone de réponse : étiquette masquée mais présente, indication « Répondre à <adresse> », bouton « Envoyer ».
+    // Zone de réponse : étiquette masquée mais présente, destinataire sur sa ligne (P1-T20), bouton « Envoyer ».
     assert!(html.contains("<label class=\"visually-hidden\" for=\"reply-body\">"), "{html}");
-    assert!(html.contains("placeholder=\"Répondre à nadia@example.net…\""), "{html}");
+    assert!(
+        html.contains(
+            "<p class=\"reply-recipient\" id=\"reply-recipient\">À <bdi dir=\"ltr\">nadia@example.net</bdi></p>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("placeholder=\"Votre réponse…\""), "{html}");
     assert!(html.contains(">Envoyer</button>"), "{html}");
     Ok(())
 }
@@ -467,7 +474,11 @@ async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
     }
     // L'en-tête précède la bulle ; un message reçu dit son canal.
     let (head, _) = first.split_once("<div class=\"bubble\">").ok_or("bulle")?;
-    assert!(head.contains("<p class=\"message-meta\">") && head.contains("#mail\"/></svg>email</span>"), "{head}");
+    assert!(
+        head.contains("<p class=\"message-meta\">")
+            && head.contains("#mail\"/></svg><span class=\"visually-hidden\">email</span></span>"),
+        "{head}"
+    );
     assert!(second.starts_with("class=\"message message-inbound message-grouped\">"), "{second}");
     assert!(second.contains("<bdi>imam Youssef</bdi>"), "le nom reste écrit, le style le masque : {second}");
     assert!(second.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {second}");
@@ -761,5 +772,55 @@ async fn ac_p1_t15_history_page_of_unverified_contact_is_count_only(pool: PgPool
     assert_eq!(code, StatusCode::OK);
     assert!(!html.contains("secret-de-la-fiche") && !html.contains("history-row"), "{html}");
     assert!(html.contains("Autres demandes de cette adresse : <span class=\"count\">1</span>"), "{html}");
+    Ok(())
+}
+
+/// Essai du 15 déc. : chaque fait se lit une fois. Le statut est dans l'en-tête (pastille), plus dans le panneau ; une
+/// demande en pause y dit seulement quand elle reprend. L'adresse du destinataire tient sur une ligne au-dessus du champ,
+/// avec la mise en garde si elle n'est pas vérifiée, et ne se répète pas dans le texte d'attente du champ. Le canal de
+/// chaque message est une icône, son nom reste lu par les lecteurs d'écran.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let bilal = new_contact(&pool, "Bilal", "bilal@example.net", false).await?;
+    let paused = conv(&pool, &bilal, "En attente", "open", 60).await?;
+    msg(&pool, paused, "inbound", "Salam", 60, "none", false).await?;
+    sqlx::query(
+        "UPDATE conversations SET status = 'snoozed', snoozed_until = to_timestamp($2::float8) WHERE number = $1",
+    )
+    .bind(paused)
+    .bind((NOW / 1_000_000 + 86_400) as f64)
+    .execute(&pool)
+    .await?;
+    let (_, html) = get(&app, &format!("/c/WS-{paused}"), &agent).await?;
+    let (_, aside) = html.split_once("<aside ").ok_or("panneau de détails absent")?;
+    assert!(!aside.contains(">Statut<") && !aside.contains("En pause"), "{aside}");
+    assert!(aside.contains(">Reprise<") && aside.contains("class=\"snoozed-until\""), "{aside}");
+    assert!(html.contains("<span class=\"badge badge-status\">En pause</span>"), "{html}");
+    let form = html.split(&format!("hx-post=\"/c/WS-{paused}/reply\"")).nth(1).ok_or("formulaire")?;
+    let form = form.split("</form>").next().ok_or("fin du formulaire")?;
+    let recipient = form.split("<p class=\"reply-recipient\"").nth(1).ok_or("ligne du destinataire")?;
+    let recipient = recipient.split("</p>").next().ok_or("fin")?;
+    assert!(
+        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && recipient.contains("pas vérifiée"),
+        "{recipient}"
+    );
+    // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
+    let line = form.find("class=\"reply-recipient\" id=\"reply-recipient\"").ok_or("id de la ligne")?;
+    let field = form.find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient\"").ok_or("champ décrit")?;
+    assert!(line < field, "{form}");
+    assert_eq!(form.matches("bilal@example.net").count(), 1, "{form}");
+    assert!(!form.contains("badge-warn"), "plus d'encadré jaune : {form}");
+    let channel = html.split("<span class=\"message-channel\"").nth(1).ok_or("canal")?;
+    let channel = channel.split("</span></span>").next().ok_or("fin du canal")?;
+    assert!(channel.contains("<span class=\"visually-hidden\">email"), "{channel}");
+    // Une adresse vérifiée : la ligne du destinataire sans mise en garde.
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let open = conv(&pool, &nadia, "Ouverte", "open", 60).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{open}"), &agent).await?;
+    let form = html.split(&format!("hx-post=\"/c/WS-{open}/reply\"")).nth(1).ok_or("formulaire")?;
+    let form = form.split("</form>").next().ok_or("fin du formulaire")?;
+    assert!(form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !form.contains("pas vérifiée"), "{form}");
     Ok(())
 }

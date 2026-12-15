@@ -252,7 +252,7 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
         .ok_or("encadré")?;
     // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
     assert_eq!(group.matches("<p>").count(), 4, "{group}");
-    assert!(page.contains("<p class=\"badge badge-warn\" role=\"note\">"), "{page}");
+    assert!(page.contains("<p class=\"reply-recipient\" id=\"reply-recipient\" role=\"note\">"), "{page}");
     assert!(page.contains("class=\"message message-inbound\""), "{page}");
     Ok(())
 }
