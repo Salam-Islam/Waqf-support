@@ -307,7 +307,9 @@ bdi { overflow-wrap: anywhere; }
 /* Champ compact (P1-T20) : deux lignes vide, il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile ; le fil
    garde la place de lire. L'avertissement d'adresse tient sur une ligne fine. */
 .reply textarea { max-inline-size: none; min-block-size: 3rem; max-block-size: 40vh; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.5rem 1rem 0.25rem; field-sizing: content; overflow-y: auto; }
-.reply [role="note"] { align-self: flex-start; margin: 0.25rem 0.75rem 0; padding: 0.0625rem 0.5rem; font-size: 0.8125rem; }
+.reply-recipient { margin: 0.375rem 1rem 0; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.reply-recipient bdi { color: var(--text); }
+.reply-recipient .unverified { font-weight: 500; }
 .reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.125rem 0.5rem 0.25rem 1rem; }
 @container (max-width: 36rem) { .reply-hint { display: none; } }
 .reply-bar p { margin: 0; }

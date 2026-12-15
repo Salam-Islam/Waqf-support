@@ -152,8 +152,12 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
-  4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'échéance s'écrit sous le statut dans le panneau
+  4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit dans le panneau
   Détails (l'en-tête est trop étroit sur un portable). Les demandes reportées ont leur vue « En pause » (lune).
+- Chaque fait une fois (P1-T20) : le statut est la pastille de l'en-tête (rien pour une demande ouverte), pas une
+  ligne du panneau ; le destinataire est une ligne fine « À adresse » au-dessus du champ, suivie de « adresse pas
+  vérifiée » en or s'il y a lieu ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
+  reçu est une icône (nom au survol et pour les lecteurs d'écran).
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
   changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
   rechargement, la réponse revient dans le champ (qui reçoit le focus) avec « Relisez les nouveaux messages avant

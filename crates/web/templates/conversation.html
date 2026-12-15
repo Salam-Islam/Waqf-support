@@ -67,7 +67,7 @@
 <span class="avatar{% if !m.inbound %} avatar-agent{% endif %}" aria-hidden="true">{{ m.initial }}</span>
 <div class="message-main">
 <p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
-{%- if m.inbound %} <span class="message-channel"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg>{{ tr.msg("channel-email") }}</span>{% endif %}
+{%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
 {%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
 <div class="warnings" role="note">
@@ -137,11 +137,9 @@
 <form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
-{%- if !email_verified %}
-<p class="badge badge-warn" role="note">{{ tr.msg("reply-unverified") }}</p>
-{%- endif %}
+<p class="reply-recipient"{% if !email_verified %} role="note"{% endif %}>{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi>{% if !email_verified %} <span class="unverified">{{ tr.msg("reply-unverified") }}</span>{% endif %}</p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-to") }} {{ email }}…"></textarea>
+<textarea id="reply-body" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 <div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
@@ -222,8 +220,10 @@
 <dt>{{ tr.msg("details-language") }}</dt>
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
-<dt>{{ tr.msg("details-status") }}</dt>
-<dd>{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %}<span class="snoozed-until">{{ tr.msg("snoozed-until") }} <time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}</dd>
+{%- if let Some((iso, shown)) = snoozed_until %}
+<dt>{{ tr.msg("details-wakes") }}</dt>
+<dd><span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span></dd>
+{%- endif %}
 <dt class="facts-wide">{{ tr.msg("details-tags") }}</dt>
 <dd class="facts-wide">
 {%- if tags.is_empty() %}
