@@ -68,11 +68,11 @@ fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Ti
         ("unsnooze", _) => Command::Unsnooze { cap },
         ("spam", _) => Command::MarkSpam { cap },
         ("not-spam", Some(cap)) => Command::NotSpam { cap },
-        (snooze, _) if snooze.starts_with("snooze") => {
-            let (_, secs, _) = SNOOZE_CHOICES.into_iter().find(|(value, ..)| *value == snooze)?;
+        // Tout autre mot n'est accepté que s'il est un délai de la liste.
+        (other, _) => {
+            let (_, secs, _) = SNOOZE_CHOICES.into_iter().find(|(value, ..)| *value == other)?;
             Command::Snooze { cap, until: now.checked_add(Duration::from_secs(secs)).ok()? }
         }
-        _ => return None,
     })
 }
 
