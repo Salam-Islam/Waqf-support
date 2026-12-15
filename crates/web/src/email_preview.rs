@@ -63,7 +63,7 @@ pub(crate) async fn post(
         return StatusCode::FORBIDDEN.into_response();
     }
     // Le bouton est dans le formulaire de réponse : htmx envoie les mêmes champs, la version n'est pas lue.
-    let Some((_, body)) = reply::fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((_, body, _)) = reply::fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let body = match ReplyBody::parse(&body) {
         Ok(body) => body,
         Err(ReplyBodyError::Empty) => return refused(&state, &headers, "reply-empty"),

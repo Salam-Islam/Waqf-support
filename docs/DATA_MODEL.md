@@ -330,6 +330,7 @@ CREATE TABLE messages (
   CHECK (kind <> 'inbound' OR delivery = 'none')                 -- [DB] un message reçu ne s'envoie pas
 );
 CREATE INDEX ON messages (conversation_id, created_at);
+CREATE INDEX ON messages (conversation_id) WHERE delivery = 'queued';  -- 0035 : réponse en file sur une autre demande (P1-T15c)
 
 -- État : Existe (migration 0015).
 CREATE TABLE email_meta (

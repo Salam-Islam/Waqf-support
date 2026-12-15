@@ -12,17 +12,21 @@ use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
 use domain::conversation::DomainError;
 use domain::decide::{Command, State as Conversation, decide};
+use domain::history::{OtherForSend, SendWarning, send_warning};
+use domain::inbox::neutralize_bidi;
 use domain::reply::{ReplyBody, ReplyBodyError};
-use domain::{ConversationNumber, Version, limits};
+use domain::{AgentId, ConversationNumber, Version, limits};
 use store::conversation::{PgRepo, RepoError};
+use store::inbox::{AddressRequests, address_requests};
 use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
 use crate::inbox::conversation_location;
 use crate::session::signed_in;
 use crate::{AppState, i18n, no_store, render};
 
-/// Champs `version` et `body`, chacun présent une seule fois, et rien d'autre.
-pub(crate) fn fields(form: &[u8]) -> Option<(String, String)> {
+/// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
+/// une autre demande en cours, P1-T15c) ; rien d'autre.
+pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
     let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
@@ -31,8 +35,12 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String)> {
             _ => None,
         }
     };
-    (pairs.len() == 2).then_some(())?;
-    Some((one("version")?, one("body")?))
+    let confirmed = match pairs.len() {
+        2 => false,
+        3 => (one("confirm")? == "1").then_some(true)?,
+        _ => return None,
+    };
+    Some((one("version")?, one("body")?, confirmed))
 }
 
 /// Version renvoyée par le formulaire : chiffres seulement (ni signe ni espace).
@@ -61,8 +69,55 @@ fn stale(state: &AppState, headers: &HeaderMap) -> Response {
     no_store(res)
 }
 
+/// Une autre demande de la même personne qui fait confirmer l'envoi (P1-T15c).
+struct Other {
+    number: String,
+    /// Raison : clé de traduction ; l'agent assigné seulement pour `AssignedElsewhere`.
+    reason: &'static str,
+    assignee: Option<String>,
+}
+
+/// Confirmation demandée avant l'envoi : le bouton, dans le formulaire, le renvoie avec `confirm=1`.
+#[derive(Template)]
+#[template(path = "reply_confirm.html")]
+struct Confirm<'a> {
+    tr: i18n::Tr<'a>,
+    others: Vec<Other>,
+}
+
+/// Les autres demandes en cours de la même personne qui font confirmer l'envoi de `me` (adresse confirmée seulement :
+/// une demande d'adresse non confirmée ne révèle rien de la fiche, F-WIDGET-4b).
+async fn others_to_confirm(state: &AppState, id: &str, me: AgentId) -> Result<Vec<Other>, RepoError> {
+    let mut conn = state.pool.acquire().await?;
+    let AddressRequests::Listed { requests, .. } = address_requests(&mut conn, id).await? else {
+        return Ok(Vec::new());
+    };
+    let prefix = &state.settings.conversation_prefix;
+    Ok(requests
+        .into_iter()
+        .filter_map(|r| {
+            let other = OtherForSend {
+                in_progress: r.in_progress,
+                unconfirmed: r.unconfirmed,
+                assignee: r.assignee_id,
+                reply_queued: r.reply_queued,
+            };
+            let number = ConversationNumber::new(u64::try_from(r.number).ok()?).ok()?.to_text(prefix);
+            Some(match send_warning(other, me)? {
+                SendWarning::ReplyQueued => Other { number, reason: "reply-other-queued", assignee: None },
+                SendWarning::AssignedElsewhere => Other {
+                    number,
+                    reason: "reply-other-assigned",
+                    assignee: Some(neutralize_bidi(r.assignee_name.as_deref().unwrap_or_default())),
+                },
+            })
+        })
+        .collect())
+}
+
 enum Outcome {
     Stale,
+    Confirm(Vec<Other>),
     Queued,
     NotFound,
     Refused(StatusCode, &'static str),
@@ -85,7 +140,7 @@ pub(crate) async fn post(
         }
     };
     let Ok(cap) = can_reply(&principal) else { return StatusCode::FORBIDDEN.into_response() };
-    let Some((expected, body)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((expected, body, confirmed)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let Some(expected) = version(&expected) else { return StatusCode::BAD_REQUEST.into_response() };
     let body = match ReplyBody::parse(&body) {
         Ok(body) => body,
@@ -100,8 +155,10 @@ pub(crate) async fn post(
             return Ok(Outcome::NotFound);
         };
         let Some(conversation) = PgRepo::new(state.pool.clone()).load(id).await? else { return Ok(Outcome::NotFound) };
+
         // La réponse est décidée sur cette version ; `queue_public_reply` refuse une version périmée sous le verrou.
         let message = new_message_id(&state.pool).await?;
+        let me = cap.agent();
         let command = Command::SendPublicReply { cap, expected, message };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
@@ -109,6 +166,13 @@ pub(crate) async fn post(
             Err(DomainError::ReplyNotAllowed) => return Ok(Outcome::Refused(StatusCode::CONFLICT, "reply-closed")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
+        // Après `decide` : une demande fermée ou une page périmée est refusée avant toute question (P1-T15c).
+        if !confirmed {
+            let others = others_to_confirm(&state, &id.to_string(), me).await?;
+            if !others.is_empty() {
+                return Ok(Outcome::Confirm(others));
+            }
+        }
         queue_public_reply(&state.pool, QueuedReply { decided: &decided, body: &body, now }).await?;
         Ok::<_, RepoError>(Outcome::Queued)
     };
@@ -121,6 +185,13 @@ pub(crate) async fn post(
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
+        Ok(Outcome::Confirm(others)) => {
+            let mut res = render(&Confirm { tr: state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)), others });
+            if res.status() == StatusCode::OK {
+                *res.status_mut() = StatusCode::CONFLICT;
+            }
+            no_store(res)
+        }
         Err(RepoError::NoMailbox) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-mailbox"),
         Err(RepoError::NoRecipient) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-recipient"),
         Err(error) => {

@@ -1,0 +1,7 @@
+{{ tr.msg("reply-other-open") }}
+<ul class="reply-others">
+{%- for o in others %}
+<li><a href="/c/{{ o.number }}" target="_blank" rel="noopener"><bdi>{{ o.number }}</bdi></a> · {% if let Some(name) = o.assignee %}{{ tr.msg(o.reason) }} <bdi>{{ name }}</bdi>{% else %}{{ tr.msg(o.reason) }}{% endif %}</li>
+{%- endfor %}
+</ul>
+<button class="button-accent" name="confirm" value="1">{{ tr.msg("reply-send-anyway") }}</button>
