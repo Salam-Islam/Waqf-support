@@ -13,10 +13,11 @@ pub enum NewText {
 
 /// En-tête de citation d'un webmail : (début de ligne, mot-clé, mot-clé juste avant le `:` final). Il faut aussi un
 /// chiffre (la date), pour ne pas couper une phrase comme « Le responsable a écrit : ».
-const QUOTE_HEADERS: [(&str, &str, bool); 6] = [
+const QUOTE_HEADERS: [(&str, &str, bool); 7] = [
     ("On ", "wrote", true),
     ("Le ", "a écrit", true),
     ("El ", "escribió", true),
+    ("Il ", "ha scritto", true),
     ("Am ", "schrieb", false),
     ("في ", "كتب", true),
     ("بتاريخ ", "كتب", false),
@@ -25,8 +26,8 @@ const QUOTE_HEADERS: [(&str, &str, bool); 6] = [
 const ORIGINAL_MESSAGE: [&str; 5] =
     ["original message", "message d'origine", "message d’origine", "mensaje original", "ursprüngliche nachricht"];
 /// Bloc d'en-têtes d'Outlook : une ligne `De :` suivie de près d'une ligne `Envoyé :`.
-const OUTLOOK_FROM: [&str; 4] = ["from:", "de:", "von:", "من:"];
-const OUTLOOK_SENT: [&str; 4] = ["sent:", "envoyé:", "gesendet:", "enviado:"];
+const OUTLOOK_FROM: [&str; 5] = ["from:", "de:", "von:", "da:", "من:"];
+const OUTLOOK_SENT: [&str; 5] = ["sent:", "envoyé:", "gesendet:", "enviado:", "inviato:"];
 const MOBILE_SIGNATURES: [&str; 7] = [
     "envoyé de mon ",
     "envoyé depuis mon ",
@@ -39,6 +40,18 @@ const MOBILE_SIGNATURES: [&str; 7] = [
 
 #[must_use]
 pub fn new_text(body: &str) -> NewText {
+    let text = own_text(body);
+    if text.trim().chars().count() < 2 || text == body.trim_end() {
+        NewText::Whole
+    } else {
+        NewText::Trimmed(text.to_owned())
+    }
+}
+
+/// Début du corps écrit par la personne elle-même, sans la citation ni la signature de fin ; vide s'il n'en reste
+/// rien (un email qui ne fait que citer). Sert à ce qui ne doit lire que ses mots, comme la détection de langue.
+#[must_use]
+pub fn own_text(body: &str) -> &str {
     let mut lines = Vec::new();
     let mut start = 0;
     for raw in body.split_inclusive('\n') {
@@ -61,12 +74,7 @@ pub fn new_text(body: &str) -> NewText {
         end = drop_trailing_quote(&lines, dash);
     }
     let cut = lines.get(end).map_or(body.len(), |(start, _)| *start);
-    let text = body.get(..cut).unwrap_or(body).trim_end();
-    if text.trim().chars().count() < 2 || text == body.trim_end() {
-        NewText::Whole
-    } else {
-        NewText::Trimmed(text.to_owned())
-    }
+    body.get(..cut).unwrap_or(body).trim_end()
 }
 
 /// Recule `end` tant que la dernière ligne gardée est vide ou citée (`>`).

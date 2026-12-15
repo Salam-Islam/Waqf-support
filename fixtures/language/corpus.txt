@@ -1,0 +1,178 @@
+# Corpus synthétique de la détection de langue (P1-T13c). Une ligne : code de langue, tabulation, texte.
+# Le code `und` veut dire « aucune langue ne doit être annoncée ». Aucun message réel : textes inventés.
+fr	Bonjour, les horaires de prière affichés sur l'écran de notre mosquée ne sont pas corrects depuis hier. Pouvez-vous nous aider ?
+fr	Je n'arrive plus à me connecter à mon compte. Le mot de passe est refusé alors que je viens de le changer.
+fr	Salam, comment modifier l'heure de la prière du vendredi dans l'application ?
+fr	Merci pour votre réponse rapide, le problème est réglé.
+fr	Nous avons changé de responsable et il faudrait transférer la gestion de la mosquée à une autre personne.
+fr	L'écran reste noir après la mise à jour, que dois-je faire ?
+fr	Est-ce que vous pouvez ajouter notre mosquée sur la carte ? Elle se trouve dans le centre de la ville.
+fr	Bonjour, je voudrais supprimer mon compte et toutes mes données.
+fr	Le boîtier ne se connecte plus au wifi depuis que nous avons changé de box internet.
+fr	Les notifications de l'adhan ne sonnent plus sur mon téléphone depuis quelques jours.
+fr	Pourriez-vous m'indiquer comment afficher un message d'information pour les fidèles pendant le ramadan ?
+fr	J'ai envoyé les justificatifs demandés la semaine dernière et je n'ai pas eu de retour.
+fr	Bonsoir, l'heure du iqama est fausse pour la prière du matin, elle a dix minutes de retard.
+fr	Il y a une erreur dans le nom de la mosquée, il manque une lettre.
+fr	Je suis le trésorier de l'association et je souhaite avoir un accès pour gérer les annonces.
+fr	Impossible de trouver ma mosquée dans la recherche, pourtant elle est inscrite depuis un an.
+fr	Nous aimerions changer la photo et l'adresse qui sont affichées sur la page de la mosquée.
+fr	Quand je clique sur le lien reçu par email, la page indique que le lien a expiré.
+fr	Peut-on régler un décalage différent pour chaque prière ? Ce serait très utile pour nous.
+fr	Je vous remercie, tout fonctionne bien maintenant.
+fr	Bonjour à toute l'équipe, l'application sur la télévision se ferme toute seule au bout de quelques minutes.
+fr	Pas de son pour l'appel à la prière sur la tablette, alors que le volume est au maximum.
+fr	Où puis-je télécharger la dernière version pour notre écran ?
+fr	Le changement d'heure n'a pas été pris en compte ce week-end, les horaires sont décalés d'une heure.
+en	Hello, the prayer times shown on the screen of our mosque have been wrong since yesterday. Can you help us?
+en	I can't log in to my account anymore. The password is rejected although I have just changed it.
+en	Salam, how do I change the Friday prayer time in the app?
+en	Thank you for the quick answer, the problem is solved.
+en	We have a new manager and we would like to transfer the mosque to another person.
+en	The screen stays black after the update, what should I do?
+en	Could you please add our mosque to the map? It is located in the city centre.
+en	Hi, I would like to delete my account and all of my data.
+en	The box does not connect to the wifi since we changed our internet provider.
+en	The adhan notifications have not been working on my phone for a few days.
+en	Please tell me how to display an information message for the worshippers during Ramadan.
+en	I sent the requested documents last week and I have not received any reply.
+en	Good evening, the iqama time is wrong for the morning prayer, it is ten minutes late.
+en	There is a mistake in the name of the mosque, one letter is missing.
+en	I am the treasurer of the association and I need access to manage the announcements.
+en	I cannot find my mosque in the search, but it was registered a year ago.
+en	We would like to change the photo and the address that are shown on the mosque page.
+en	When I click on the link I received by email, the page says that the link has expired.
+en	Is it possible to set a different offset for each prayer? That would be very useful for us.
+en	Thanks a lot, everything works fine now.
+en	Hello team, the app on the television closes by itself after a few minutes.
+en	There is no sound for the call to prayer on the tablet, even though the volume is at the maximum.
+en	Where can I download the latest version for our screen?
+en	The clock change was not applied this weekend, so the times are off by one hour.
+it	Buongiorno, gli orari di preghiera mostrati sullo schermo della nostra moschea non sono corretti da ieri. Potete aiutarci?
+it	Non riesco più ad accedere al mio account. La password viene rifiutata anche se l'ho appena cambiata.
+it	Salam, come posso modificare l'orario della preghiera del venerdì nell'applicazione?
+it	Grazie per la risposta veloce, il problema è stato risolto.
+it	Abbiamo un nuovo responsabile e vorremmo trasferire la gestione della moschea a un'altra persona.
+it	Lo schermo rimane nero dopo l'aggiornamento, che cosa devo fare?
+it	Potete aggiungere la nostra moschea sulla mappa? Si trova nel centro della città.
+it	Salve, vorrei cancellare il mio account e tutti i miei dati.
+it	Il dispositivo non si collega più al wifi da quando abbiamo cambiato il fornitore di internet.
+it	Le notifiche dell'adhan non funzionano più sul mio telefono da qualche giorno.
+it	Potreste dirmi come mostrare un messaggio di informazione per i fedeli durante il ramadan?
+it	Ho inviato i documenti richiesti la settimana scorsa e non ho ancora ricevuto una risposta.
+it	Buonasera, l'orario dell'iqama è sbagliato per la preghiera del mattino, è in ritardo di dieci minuti.
+it	C'è un errore nel nome della moschea, manca una lettera.
+it	Sono il tesoriere dell'associazione e ho bisogno di un accesso per gestire gli annunci.
+it	Non trovo la mia moschea nella ricerca, eppure è registrata da un anno.
+it	Vorremmo cambiare la foto e l'indirizzo che sono mostrati sulla pagina della moschea.
+it	Quando clicco sul link ricevuto per email, la pagina dice che il link è scaduto.
+it	È possibile impostare una differenza diversa per ogni preghiera? Sarebbe molto utile per noi.
+it	Vi ringrazio, adesso funziona tutto bene.
+it	Buongiorno a tutti, l'applicazione sulla televisione si chiude da sola dopo qualche minuto.
+it	Non c'è il suono per la chiamata alla preghiera sul tablet, anche se il volume è al massimo.
+it	Dove posso scaricare l'ultima versione per il nostro schermo?
+it	Il cambio dell'ora non è stato applicato questo fine settimana, gli orari sono spostati di un'ora.
+ar	السلام عليكم، أوقات الصلاة المعروضة على شاشة مسجدنا غير صحيحة منذ أمس. هل يمكنكم مساعدتنا؟
+ar	لا أستطيع الدخول إلى حسابي. كلمة المرور مرفوضة مع أنني غيرتها للتو.
+ar	السلام عليكم، كيف أغير وقت صلاة الجمعة في التطبيق؟
+ar	شكرا على الرد السريع، تم حل المشكلة.
+ar	لدينا مسؤول جديد ونريد نقل إدارة المسجد إلى شخص آخر.
+ar	الشاشة تبقى سوداء بعد التحديث، ماذا أفعل؟
+ar	هل يمكنكم إضافة مسجدنا إلى الخريطة؟ يقع في وسط المدينة.
+ar	مرحبا، أريد حذف حسابي وجميع بياناتي.
+ar	الجهاز لا يتصل بشبكة الواي فاي منذ أن غيرنا مزود الإنترنت.
+ar	إشعارات الأذان لا تعمل على هاتفي منذ بضعة أيام.
+ar	من فضلكم كيف أعرض رسالة للمصلين خلال شهر رمضان؟
+ar	أرسلت الوثائق المطلوبة الأسبوع الماضي ولم أتلق أي رد.
+ar	مساء الخير، وقت الإقامة خاطئ في صلاة الفجر، متأخر بعشر دقائق.
+ar	يوجد خطأ في اسم المسجد، ينقصه حرف واحد.
+ar	أنا أمين صندوق الجمعية وأحتاج إلى صلاحية لإدارة الإعلانات.
+ar	لا أجد مسجدي في البحث مع أنه مسجل منذ سنة.
+ar	نريد تغيير الصورة والعنوان المعروضين في صفحة المسجد.
+ar	عندما أضغط على الرابط الذي وصلني بالبريد تقول الصفحة إن الرابط منتهي الصلاحية.
+ar	هل يمكن ضبط فارق مختلف لكل صلاة؟ سيكون ذلك مفيدا جدا لنا.
+ar	جزاكم الله خيرا، كل شيء يعمل الآن.
+ar	السلام عليكم ورحمة الله وبركاته، التطبيق على التلفاز يغلق لوحده بعد دقائق.
+ar	لا يوجد صوت للأذان على اللوح مع أن الصوت في أعلى مستوى.
+ar	من أين أحمل آخر إصدار لشاشتنا؟ التطبيق الحالي نسخة قديمة.
+ar	لم يطبق تغيير الساعة هذا الأسبوع، والأوقات متأخرة ساعة كاملة. الرابط https://example.org/aide/horaires-de-priere
+es	Hola, los horarios de oración que se muestran en la pantalla de nuestra mezquita no son correctos desde ayer. ¿Pueden ayudarnos?
+es	No puedo entrar en mi cuenta. La contraseña es rechazada aunque la acabo de cambiar.
+es	Gracias por la respuesta rápida, el problema está resuelto.
+es	Tenemos un nuevo responsable y queremos transferir la gestión de la mezquita a otra persona.
+es	La pantalla se queda en negro después de la actualización, ¿qué debo hacer?
+es	Buenas tardes, hay un error en el nombre de la mezquita, falta una letra.
+es	Quiero borrar mi cuenta y todos mis datos, por favor.
+es	¿Dónde puedo descargar la última versión para nuestra pantalla?
+de	Hallo, die Gebetszeiten auf dem Bildschirm unserer Moschee sind seit gestern nicht mehr richtig. Können Sie uns helfen?
+de	Ich kann mich nicht mehr in mein Konto einloggen. Das Passwort wird abgelehnt, obwohl ich es gerade geändert habe.
+de	Vielen Dank für die schnelle Antwort, das Problem ist gelöst.
+de	Wir haben einen neuen Verantwortlichen und möchten die Verwaltung der Moschee an eine andere Person übergeben.
+de	Der Bildschirm bleibt nach dem Update schwarz, was soll ich tun?
+de	Guten Abend, im Namen der Moschee ist ein Fehler, es fehlt ein Buchstabe.
+de	Ich möchte mein Konto und alle meine Daten löschen.
+de	Wo kann ich die neueste Version für unseren Bildschirm herunterladen?
+nl	Hallo, de gebedstijden op het scherm van onze moskee kloppen sinds gisteren niet meer. Kunt u ons helpen?
+nl	Ik kan niet meer inloggen op mijn account. Het wachtwoord wordt geweigerd terwijl ik het net heb veranderd.
+nl	Bedankt voor het snelle antwoord, het probleem is opgelost.
+nl	Wij hebben een nieuwe beheerder en we willen het beheer van de moskee aan een andere persoon geven.
+nl	Het scherm blijft zwart na de update, wat moet ik doen?
+nl	Goedenavond, er staat een fout in de naam van de moskee, er ontbreekt een letter.
+nl	Ik wil mijn account en al mijn gegevens verwijderen.
+nl	Waar kan ik de nieuwste versie voor ons scherm downloaden?
+pt	Olá, os horários de oração mostrados no ecrã da nossa mesquita não estão corretos desde ontem. Podem ajudar-nos?
+pt	Não consigo entrar na minha conta. A palavra-passe é recusada, embora eu a tenha mudado agora mesmo.
+pt	Obrigado pela resposta rápida, o problema está resolvido.
+pt	Temos um novo responsável e queremos transferir a gestão da mesquita para outra pessoa.
+pt	O ecrã fica preto depois da atualização, o que devo fazer?
+pt	Boa tarde, há um erro no nome da mesquita, falta uma letra.
+pt	Quero apagar a minha conta e todos os meus dados, por favor.
+pt	Onde posso descarregar a última versão para o nosso ecrã?
+tr	Merhaba, camimizin ekranında gösterilen namaz vakitleri dünden beri doğru değil. Bize yardım edebilir misiniz?
+tr	Hesabıma artık giriş yapamıyorum. Şifreyi yeni değiştirdim ama kabul edilmiyor, ne yapmam gerekiyor?
+tr	Hızlı cevap için çok teşekkürler, sorun çözüldü ve her şey çalışıyor.
+tr	Yeni bir sorumlumuz var ve caminin yönetimini başka bir kişiye devretmek istiyoruz, bu mümkün mü?
+tr	Güncellemeden sonra ekran siyah kalıyor, ne yapmam lazım? Bu sorun bir haftadır var.
+tr	İyi akşamlar, caminin adında bir hata var, bir harf eksik ve bunu düzeltmek istiyoruz.
+tr	Hesabımı ve bütün verilerimi silmek istiyorum, bunun için ne yapmam gerekiyor?
+tr	Ekranımız için en son sürümü nereden indirebilirim? Şu anda çok eski bir sürüm var.
+und	Halo, jadwal sholat di layar masjid kami sudah salah sejak kemarin. Apakah Anda bisa membantu kami?
+und	Hej, bönetiderna på skärmen i vår moské stämmer inte sedan igår. Kan ni hjälpa oss med detta?
+und	Dzień dobry, godziny modlitw na ekranie naszego meczetu są błędne od wczoraj. Czy możecie nam pomóc?
+und	Salam alaykoum khouya, bghit nbeddel lwaqt dyal salat f tatbiq, kifach ndir? Barak Allah fik.
+und	Здравствуйте, время молитвы на экране нашей мечети показывается неправильно со вчерашнего дня.
+und	سلام، زمان نماز روی صفحه مسجد ما از دیروز درست نیست. آیا می‌توانید به ما کمک کنید؟ گزینه‌ای پیدا نکردم.
+und	السلام علیکم، ہماری مسجد کی اسکرین پر نماز کے اوقات کل سے غلط ہیں۔ کیا آپ ہماری مدد کر سکتے ہیں؟
+und	Xqzt vrmpl khdwj bnfgs trwqz plmkj hgfds zxcvb nmqwr typlk jhgfd.
+und	OK
+und	Merci.
+und	12345 67890 +33 6 00 00 00 00 https://example.org/a/b/c/d/e/f/g/h/i/j/k support@example.org
+und	Hyvää päivää, moskeijamme näytöllä näkyvät rukousajat ovat olleet väärin eilisestä lähtien.
+und	Jadwal sholat di masjid kami di aplikasi tidak sesuai di layar
+und	Buna ziua, nu pot sa ma conectez la contul de la moschee, ce pot sa fac?
+und	Selam alejkum, da li mi možete pomoći, ne radi aplikacija na TV-u u džamiji.
+und	Kako da promijenim vrijeme ikameta na ekranu? Ne mogu da se prijavim na svoj račun.
+und	Ba na iya shiga asusun masallaci, me ya kamata in yi? Na gode.
+und	Na nga def, man mu ngi ci jakka ji, bu ko defee ma wax la.
+und	Mi yidi waylude waktu juulde e nder application, mi waawaa naatde e konte am.
+und	el masjid el kabir fi el medina, el waqt ghalat fi el tatbiq
+und	Dzień dobry, to nie jest to, co my chcemy, czy on to ma na ekranie do jutra?
+und	سلام وقت نماز مسجد ما در برنامه غلط است لطفا درست شود
+und	با سلام و احترام، ساعت اذان در برنامه اشتباه است، لطفا اصلاح شود
+und	سلام، زمان نماز روي صفحه مسجد ما از ديروز درست نيست. آيا مي توانيد به ما كمك كنيد؟
+und	السلام عليڪم، اسان جي مسجد جا نماز جا وقت ايپ ۾ غلط آهن، مهرباني ڪري مدد ڪريو.
+und	زموږ د جومات د لمانځه وختونه سم نه دي مرسته وغواړو
+und	السلام عليكم، وقتو صلاة دمسجد كامي تيدق بتول دالم اڤليكاسي، توليڠ بتولكن.
+und	It's Ahmad's mosque's TV, here's what's shown: yesterday's Fajr
+und	Halo, jadwal sholat di masjid kami salah, mohon bantuan untuk memperbaikinya
+und	Hej, jag kan inte logga in på mitt konto, kan ni hjälpa mig?
+und	Buna ziua, nu pot sa ma conectez la contul moscheii, ce pot sa fac?
+und	Përshëndetje, oraret e namazit në ekran nuk janë të sakta
+und	Selam, namaz vakitleri u aplikaciji nisu tačni, molim vas pomozite
+und	Salam, wach kayn chi wa7ed y3awni f had lmochkil dyal lwaqt
+und	Asalaamu calaykum, waqtiga salaadda ee masjidka waa khalad
+und	Habari, nyakati za sala katika msikiti wetu si sahihi kwenye skrini
+und	Bon dia, els horaris de pregària de la nostra mesquita no són correctes
+und	Hei, bønnetidene på skjermen i moskeen vår er feil siden i går
+und	Dia duit, ta an t-am mícheart ar an scáileán
+und	Sveiki, maldos laikai mūsų mečetės ekrane yra neteisingi

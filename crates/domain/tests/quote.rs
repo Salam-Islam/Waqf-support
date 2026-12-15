@@ -23,7 +23,7 @@ fn ac_p1_t6_new_text_cuts_known_separators() -> R<()> {
         .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".in.txt").map(str::to_owned))
         .collect();
     names.sort();
-    assert!(names.len() >= 21, "corpus complet");
+    assert!(names.len() >= 23, "corpus complet");
     for name in names {
         let body = std::fs::read_to_string(dir.join(format!("{name}.in.txt")))?;
         let expected = std::fs::read_to_string(dir.join(format!("{name}.out.txt")))?;
@@ -39,6 +39,9 @@ fn ac_p1_t6_new_text_never_empty() {
     {
         assert_eq!(new_text(body), NewText::Whole, "{body:?}");
     }
+    // Limite exacte : un seul caractère visible ne fait pas un message, deux suffisent.
+    assert_eq!(new_text("x\n> a"), NewText::Whole);
+    assert_eq!(new_text("ok\n> a"), NewText::Trimmed("ok".to_owned()));
 }
 
 proptest! {
