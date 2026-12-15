@@ -404,6 +404,104 @@ pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<Addre
     Ok(AddressRequests::Listed { created_us, total, in_progress, requests })
 }
 
+/// Une demande de la page d'historique (P1-T15b) ; textes tels qu'en base, à neutraliser et échapper à l'affichage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRow {
+    pub number: i64,
+    pub subject: String,
+    pub status: String,
+    /// Demande d'un contact provisoire (adresse non confirmée).
+    pub unconfirmed: bool,
+    pub assignee_name: Option<String>,
+    /// Réception, UTC, `AAAA-MM-JJ`.
+    pub received: String,
+}
+
+/// Historique de la même adresse, vu depuis une demande (SPEC F-CONTACT-2, F-WIDGET-4b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressHistory {
+    /// Demande d'un contact provisoire : le nombre de ses autres demandes, rien de leur contenu.
+    Hidden { others: i64 },
+    /// Une page (au plus `limits::HISTORY_PAGE_MAX`), la plus récente d'abord ; `total` compte toutes les demandes,
+    /// celle d'où l'on vient comprise ; `next` : numéro de la dernière ligne s'il en reste après.
+    Listed { total: i64, rows: Vec<HistoryRow>, next: Option<i64> },
+}
+
+/// Toutes les demandes de la personne de la demande `number` (même règle que `address_requests`), par pages
+/// de `limits::HISTORY_PAGE_MAX`, après la demande `before` (n'importe quelle demande, qui ne sert que de repère
+/// `(created_at, id)` ; inconnue ou supprimée : page vide). Demande inconnue : `None`.
+pub async fn address_history(
+    conn: &mut PgConnection,
+    number: ConversationNumber,
+    before: Option<ConversationNumber>,
+) -> Result<Option<AddressHistory>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let before = before.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
+    // `kin` : même règle que `address_requests`. Curseur `(created_at, id)` ; un numéro inconnu le rend nul (page vide).
+    let mut rows: Vec<HistoryLine> = sqlx::query_as(
+        "WITH me AS (SELECT c.id, c.contact_id, ct.unverified_email IS NOT NULL AS provisional
+                     FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.number = $1),
+              addr AS (SELECT ce.email FROM contact_emails ce JOIN me ON ce.contact_id = me.contact_id
+                       UNION SELECT ct.unverified_email FROM contacts ct JOIN me ON ct.id = me.contact_id
+                       WHERE ct.unverified_email IS NOT NULL),
+              kin AS (SELECT contact_id AS id FROM me
+                      UNION SELECT ce.contact_id FROM contact_emails ce WHERE ce.email IN (SELECT email FROM addr)
+                      UNION SELECT ct.id FROM contacts ct WHERE ct.unverified_email IN (SELECT email FROM addr)),
+              mine AS (SELECT c.id, c.number, c.subject, c.status, c.created_at, c.assignee_id,
+                              ct.unverified_email IS NOT NULL AS unconfirmed
+                       FROM conversations c JOIN kin ON kin.id = c.contact_id JOIN contacts ct ON ct.id = c.contact_id),
+              cursor AS (SELECT created_at, id FROM conversations WHERE number = $2),
+              page AS (SELECT m.* FROM mine m
+                       WHERE NOT (SELECT provisional FROM me)
+                         AND ($2::bigint IS NULL OR (m.created_at, m.id) < ((SELECT k.created_at FROM cursor k), (SELECT k.id FROM cursor k)))
+                       ORDER BY m.created_at DESC, m.id DESC LIMIT $3)
+         SELECT me.provisional, (SELECT count(*) FROM mine) AS total, p.number, p.subject, p.status::text AS status,
+                p.unconfirmed, a.display_name AS assignee_name,
+                to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS received
+         FROM me LEFT JOIN page p ON true LEFT JOIN agents a ON a.id = p.assignee_id
+         ORDER BY p.created_at DESC NULLS LAST, p.id DESC",
+    )
+    .bind(number)
+    .bind(before)
+    .bind(i64::from(limits::HISTORY_PAGE_MAX) + 1)
+    .fetch_all(conn)
+    .await?;
+    let Some(first) = rows.first() else { return Ok(None) };
+    let (provisional, total) = (first.provisional, first.total);
+    if provisional {
+        return Ok(Some(AddressHistory::Hidden { others: total.saturating_sub(1) }));
+    }
+    let full = rows.len() > usize::from(limits::HISTORY_PAGE_MAX);
+    rows.truncate(usize::from(limits::HISTORY_PAGE_MAX));
+    let rows: Vec<HistoryRow> = rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(HistoryRow {
+                number: r.number?,
+                subject: r.subject?,
+                status: r.status?,
+                unconfirmed: r.unconfirmed?,
+                assignee_name: r.assignee_name,
+                received: r.received?,
+            })
+        })
+        .collect();
+    let next = if full { rows.last().map(|r| r.number) } else { None };
+    Ok(Some(AddressHistory::Listed { total, rows, next }))
+}
+
+#[derive(sqlx::FromRow)]
+struct HistoryLine {
+    provisional: bool,
+    total: i64,
+    number: Option<i64>,
+    subject: Option<String>,
+    status: Option<String>,
+    unconfirmed: Option<bool>,
+    assignee_name: Option<String>,
+    received: Option<String>,
+}
+
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.
 /// `None` : message inconnu, sans HTML, ou d'une autre conversation que `number`.
 /// `message` : UUID déjà validé par l'appelant (sinon la requête échoue, sans rien lire).

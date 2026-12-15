@@ -275,6 +275,7 @@
 <li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
+<p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
 </section>
 {%- endif %}
 </aside>

@@ -282,7 +282,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
-`/c/{number}/{reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
@@ -302,6 +302,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 | POST | `/logout` | public | Déconnexion | **Existe** |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
+| GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire) | **Existe** |
 | POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
 | POST | `/c/{number}/note` | agent | Note interne | **Prévu** (P1-T10) : pas de route |

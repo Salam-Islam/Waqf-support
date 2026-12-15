@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("history-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/c/{{ number }}">{{ tr.msg("history-back") }} <bdi dir="ltr">{{ number }}</bdi></a></p>
+<h1>{{ tr.msg("history-title") }}</h1>
+{%- if let Some(others) = hidden %}
+<p>{{ tr.msg("history-hidden") }} <span class="count">{{ others }}</span></p>
+<p class="hint">{{ tr.msg("history-hidden-note") }}</p>
+{%- else %}
+<p class="hint">{{ tr.msg("history-intro") }} <span class="count">{{ total }}</span></p>
+{%- if rows.is_empty() %}
+<p>{{ tr.msg("history-empty") }}</p>
+{%- else %}
+<table class="tags">
+<caption>{{ tr.msg("history-caption") }}</caption>
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("history-received") }}</th>
+<th scope="col">{{ tr.msg("history-request") }}</th>
+<th scope="col">{{ tr.msg("history-status") }}</th>
+<th scope="col">{{ tr.msg("history-assigned-to") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for r in rows %}
+<tr class="history-row"{% if r.current %} aria-current="true"{% endif %}>
+<td><time dir="ltr">{{ r.received }}</time></td>
+<td>{% if r.current %}<bdi>{{ r.subject }}</bdi> · <strong>{{ tr.msg("history-current") }}</strong>{% else %}<a href="/c/{{ r.number }}"><bdi>{{ r.subject }}</bdi></a>{% endif %} <bdi dir="ltr" class="hint">{{ r.number }}</bdi>{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</td>
+<td>{{ tr.msg(r.status) }}</td>
+<td>{% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}<bdi>{{ r.assignee }}</bdi>{% endif %}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- endif %}
+{%- if !first || next.is_some() %}
+<nav aria-label="{{ tr.msg("history-pages") }}"><p class="list-more">
+{%- if !first %}
+<a class="button" href="/c/{{ number }}/history">{{ tr.msg("history-newest") }}</a>
+{%- endif %}
+{%- if let Some(next) = next %}
+<a class="button" href="/c/{{ number }}/history?before={{ next }}">{{ tr.msg("history-older") }}</a>
+{%- endif %}
+</p></nav>
+{%- endif %}
+{%- endif %}
+</main>
+{% endblock %}
