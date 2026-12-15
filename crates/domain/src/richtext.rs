@@ -62,6 +62,13 @@ pub fn authored_plain(text: &str) -> String {
     text.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// Une ligne d'un texte écrit par un agent, découpée comme `authored_blocks` la découpe (bibliothèque de réponses,
+/// P1-T12) : rien n'est perdu, sauf les étoiles du gras.
+#[must_use]
+pub fn authored_line(line: &str) -> Line {
+    inline(line, Syntax::Authored)
+}
+
 /// Qui a écrit le texte : seul celui d'un agent connaît le gras et le lien avec libellé.
 #[derive(Clone, Copy)]
 enum Syntax {

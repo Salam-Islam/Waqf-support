@@ -410,3 +410,16 @@ pub const LANGUAGE_LEAD_PERCENT: usize = 150;
 /// Historique d'une adresse (P1-T15) : deux demandes de la même adresse reçues à moins de ce délai l'une de l'autre
 /// sont signalées comme doublon possible.
 pub const DUPLICATE_WINDOW: Duration = Duration::from_hours(24);
+
+/// Bibliothèque de réponses (P1-T12, BOT §4) : texte commun d'une réponse (macro et bot), en caractères au plus.
+pub const RESPONSE_TEXT_MAX_CHARS: usize = 1_200;
+/// Bibliothèque de réponses : texte d'email d'une réponse (variables, formule de politesse), en caractères au plus.
+pub const RESPONSE_EMAIL_TEXT_MAX_CHARS: usize = 5_000;
+/// Bibliothèque de réponses : liens par texte, au plus.
+pub const RESPONSE_LINKS_MAX: usize = 3;
+/// Bibliothèque de réponses : signes diacritiques à la suite sur une même lettre, au plus.
+pub const RESPONSE_MARKS_MAX: usize = 4;
+/// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
+pub const RESPONSE_DIGITS_MAX: usize = 6;
+/// Bibliothèque de réponses : entrées de la liste des liens autorisés (configuration du serveur), au plus.
+pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;

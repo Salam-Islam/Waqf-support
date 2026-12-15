@@ -1,0 +1,259 @@
+//! P1-T12a : texte d'une réponse de la bibliothèque (règles « bien formé » de BOT §4), variables fermées, rendu,
+//! choix de la langue.
+
+use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
+use proptest::prelude::*;
+
+fn allowed() -> AllowedLinks {
+    AllowedLinks::parse(&["example.org/aide", "videos.example.net/"]).unwrap_or_default()
+}
+
+fn email(text: &str) -> Result<ResponseText, ResponseError> {
+    ResponseText::parse(text, TextKind::Email, &allowed())
+}
+
+fn common(text: &str) -> Result<ResponseText, ResponseError> {
+    ResponseText::parse(text, TextKind::Common, &allowed())
+}
+
+#[test]
+fn ac_p1_t12_unknown_variable_rejected_on_save() {
+    for text in [
+        "Bonjour {{contact.nom}}",
+        "Bonjour {{ contact.prenom }}",
+        "Voir {{article:horaires}}",
+        "Bonjour {{contact.prenom",
+        "Bonjour {{",
+        "{{{contact.prenom}}",
+        "{{}}",
+    ] {
+        assert_eq!(email(text).unwrap_err(), ResponseError::UnknownVariable, "{text}");
+    }
+    assert!(email("Bonjour {{contact.prenom}}, {{agent.prenom}} ({{conversation.numero}})").is_ok());
+    assert!(email("Accolade seule { et fermeture }} acceptées").is_ok());
+}
+
+#[test]
+fn ac_p1_t12_variables_only_in_email_text() {
+    assert_eq!(common("Bonjour {{contact.prenom}}").unwrap_err(), ResponseError::VariableNotAllowed);
+    assert_eq!(common("Bonjour {{contact.nom}}").unwrap_err(), ResponseError::UnknownVariable);
+    assert!(common("Bonjour, voici la marche à suivre.").is_ok());
+}
+
+#[test]
+fn ac_p1_t12_links_stored_in_parts() {
+    let text = common(
+        "Lisez [la page d'aide](https://example.org/aide/compte) puis [la vidéo](https://videos.example.net/v/12).",
+    )
+    .unwrap();
+    let parts: Vec<(&str, &str)> = text.links().iter().map(|link| (link.host(), link.path())).collect();
+    assert_eq!(parts, [("example.org", "/aide/compte"), ("videos.example.net", "/v/12")]);
+    assert_eq!(text.template(), "Lisez [la page d'aide](lien:1) puis [la vidéo](lien:2).");
+    assert_eq!(
+        text.authored(),
+        "Lisez [la page d'aide](https://example.org/aide/compte) puis [la vidéo](https://videos.example.net/v/12)."
+    );
+    assert!(common("[Aide](https://EXAMPLE.org/aide)").is_ok());
+    assert!(common("[Aide](https://example.org/aide/)").is_ok());
+}
+
+#[test]
+fn ac_p1_t12_link_outside_list_rejected() {
+    for url in [
+        "https://example.com/aide",
+        "http://example.org/aide",
+        "https://example.org:8443/aide",
+        "https://example.org/aide?x=1",
+        "https://example.org/aide#haut",
+        "https://example.org/aidex",
+        "https://example.org/autre",
+        "https://example.org/aide/../admin",
+        "https://example.org/aide/%2e%2e",
+        "https://sous.example.org/aide",
+        "https://example.org.evil.example/aide",
+    ] {
+        assert_eq!(common(&format!("Voir [l'aide]({url})")).unwrap_err(), ResponseError::LinkNotAllowed, "{url}");
+    }
+    // Un identifiant devant l'hôte empêche de lire un lien : l'arobase est refusée comme adresse email.
+    assert!(common("Voir [l'aide](https://user@example.org/aide)").is_err());
+}
+
+#[test]
+fn ac_p1_t12_too_many_links_rejected() {
+    let link = "[aide](https://example.org/aide) ";
+    assert!(common(&link.repeat(3)).is_ok());
+    assert_eq!(common(&link.repeat(4)).unwrap_err(), ResponseError::TooManyLinks);
+}
+
+#[test]
+fn ac_p1_t12_forged_link_marker_rejected() {
+    assert_eq!(common("Voir [aide](lien:1)").unwrap_err(), ResponseError::Malformed);
+}
+
+#[test]
+fn ac_p1_t12_contact_details_rejected() {
+    for text in ["Voir https://example.org/aide", "Voir www.exemple.com", "Voir exemple.com/page", "Site : exemple.fr."]
+    {
+        assert_eq!(common(text).unwrap_err(), ResponseError::WebAddress, "{text}");
+    }
+    for text in ["Écrire à a@b.fr", "Écrire à a\u{FF20}b.fr", "Écrire à contact @ exemple"] {
+        assert_eq!(common(text).unwrap_err(), ResponseError::EmailAddress, "{text}");
+    }
+    for text in ["0612345678", "06 12 34 56 78", "06.12.34.56.78", "٠٦١٢٣٤٥٦٧٨", "۰۶ ۱۲ ۳۴ ۵۶ ۷۸", "\u{FF10}612345678"]
+    {
+        assert_eq!(common(text).unwrap_err(), ResponseError::Number, "{text}");
+    }
+    for text in
+        ["Code 123456", "Il est 13 h 45 le 15 décembre.", "Version 3.2", "Sourate 2, verset 255", "1. un\n2. deux"]
+    {
+        assert!(common(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn ac_p1_t12_invisible_and_control_chars_rejected() {
+    for c in [
+        '\u{200B}',
+        '\u{200C}',
+        '\u{200F}',
+        '\u{202E}',
+        '\u{2066}',
+        '\u{FEFF}',
+        '\u{7}',
+        '\u{AD}',
+        '\u{2028}',
+        '\u{E000}',
+        '\u{E0041}',
+    ] {
+        assert_eq!(common(&format!("Bon{c}jour")).unwrap_err(), ResponseError::ForbiddenChar, "{:04X}", c as u32);
+    }
+    assert!(common("Ligne 1\nLigne 2\tsuite\r\nLigne 3").is_ok());
+    assert!(common("السلام عليكم، كيف حالك؟").is_ok());
+}
+
+#[test]
+fn ac_p1_t12_combining_marks_bounded() {
+    assert!(common("بَُِّ").is_ok());
+    assert_eq!(common("بَُِّْ").unwrap_err(), ResponseError::TooManyMarks);
+    assert_eq!(common("e\u{301}\u{301}\u{301}\u{301}\u{301}").unwrap_err(), ResponseError::TooManyMarks);
+}
+
+#[test]
+fn ac_p1_t12_length_bounds() {
+    assert!(common(&"a".repeat(1200)).is_ok());
+    assert_eq!(common(&"a".repeat(1201)).unwrap_err(), ResponseError::TooLong);
+    assert!(email(&"a".repeat(5000)).is_ok());
+    assert_eq!(email(&"a".repeat(5001)).unwrap_err(), ResponseError::TooLong);
+    assert_eq!(common(" \n\t ").unwrap_err(), ResponseError::Empty);
+}
+
+#[test]
+fn ac_p1_t12_allowed_links_parse() {
+    for entry in [
+        "example.org",
+        "https://example.org/",
+        "example.org/a?b",
+        "Example.org/",
+        "example.org/../x",
+        "-x.org/",
+        "localhost/",
+        "example.org:80/",
+    ] {
+        assert!(AllowedLinks::parse(&[entry]).is_err(), "{entry}");
+    }
+    assert!(AllowedLinks::parse(&["example.org/", "a-b.example.org/aide_1/x.y"]).is_ok());
+    assert!(AllowedLinks::parse(&[]).is_ok());
+}
+
+/// Relecture de T12a : une variable vide ou blanche ne doit jamais compléter un lien, une adresse ou un numéro.
+#[test]
+fn ac_p1_t12_variables_cannot_build_links_or_details() {
+    for template in [
+        "Voir [le guide](https:{{contact.prenom}}//evil.example:443/x)",
+        "Voir [le guide](https:{{contact.prenom}}//intranet/x)",
+        "Appeler le 061234{{contact.prenom}}5678",
+        "Écrire à www{{contact.prenom}}.evil.example",
+    ] {
+        assert!(email(template).is_err(), "{template}");
+    }
+}
+
+#[test]
+fn ac_p1_t12_disguised_details_rejected() {
+    for text in [
+        "Voir exemple.com?x=1",
+        "exemple.com#x",
+        "Voir exemple.com:8080/x",
+        "Voir site:exemple.com",
+        "a,exemple.com",
+        "exemple.рф",
+    ] {
+        assert_eq!(common(text).unwrap_err(), ResponseError::WebAddress, "{text}");
+    }
+    for text in [
+        "06,12,34,56,78",
+        "06\u{2013}12\u{2013}34\u{2013}56\u{2013}78",
+        "06\u{2009}12\u{2009}34\u{2009}56\u{2009}78",
+        "06_12_34_56_78",
+        "+33·6·12·34·56·78",
+    ] {
+        assert_eq!(common(text).unwrap_err(), ResponseError::Number, "{text}");
+    }
+    for c in ['\u{600}', '\u{605}', '\u{FFFC}', '\u{2800}', '\u{1BCA0}', '\u{1D173}'] {
+        assert_eq!(common(&format!("Bon{c}jour")).unwrap_err(), ResponseError::ForbiddenChar, "{:04X}", c as u32);
+    }
+    let thai = format!("e{}", "\u{E49}".repeat(5));
+    let mixed = format!("e{}\u{E49}{}", "\u{301}".repeat(4), "\u{301}".repeat(4));
+    for text in [thai, mixed] {
+        assert_eq!(common(&text).unwrap_err(), ResponseError::TooManyMarks);
+    }
+    // Le repère d'un lien ne compte pas comme un chiffre.
+    assert!(common("Voir [aide](https://example.org/aide) 123456").is_ok());
+}
+
+/// Test de mutation de T12a : bornes et replis que les autres tests ne touchaient pas.
+#[test]
+fn ac_p1_t12_rules_edges() {
+    let entries: Vec<String> = (0..51).map(|n| format!("site{n}.example.org/")).collect();
+    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+    assert!(AllowedLinks::parse(entries.get(..50).unwrap_or_default()).is_ok());
+    assert_eq!(AllowedLinks::parse(&entries), Err(ResponseError::AllowedLink));
+    for c in ['\u{FFFE}', '\u{1FFFE}', '\u{1FFFF}'] {
+        assert_eq!(common(&format!("Bon{c}jour")).unwrap_err(), ResponseError::ForbiddenChar, "{:04X}", c as u32);
+    }
+    for dot in ['\u{2024}', '\u{3002}', '\u{FE12}', '\u{FE52}', '\u{FF61}'] {
+        assert_eq!(common(&format!("Voir exemple{dot}com")).unwrap_err(), ResponseError::WebAddress);
+    }
+    assert_eq!(common("Écrire à a\u{FE6B}b").unwrap_err(), ResponseError::EmailAddress);
+    // Une lettre ou un retour à la ligne coupe une suite de chiffres.
+    assert!(common("Code 1234 et 5678").is_ok());
+    assert!(common("1234\n5678").is_ok());
+}
+
+fn piece() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("Bonjour ".to_owned()),
+        Just("{{contact.prenom}}".to_owned()),
+        Just("{{agent.prenom}}".to_owned()),
+        Just("{{conversation.numero}}".to_owned()),
+        Just("{".to_owned()),
+        Just("}".to_owned()),
+        Just("}}".to_owned()),
+        Just("**gras**".to_owned()),
+        Just("[aide](https://example.org/aide/a)".to_owned()),
+        Just("\n".to_owned()),
+        Just("مرحبا ".to_owned()),
+        "[a-z {}]{0,6}",
+    ]
+}
+
+proptest! {
+    /// Un texte accepté se relit à l'identique depuis sa forme écrite (liens reconstruits).
+    #[test]
+    fn prop_response_text_authored_round_trip(pieces in proptest::collection::vec(piece(), 1..12)) {
+        let typed: String = pieces.concat();
+        if let Ok(text) = email(&typed) {
+            prop_assert_eq!(email(&text.authored()), Ok(text));
+        }
+    }
+}
