@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -51,6 +52,11 @@ impl Subscriber for Capture {
     fn event(&self, event: &Event<'_>) {
         let mut line = Line::from([("level".to_owned(), event.metadata().level().to_string())]);
         event.record(&mut Fields(&mut line));
+        // Comme le journal de production : chaque requête SQL finie est signalée à la ligne de la requête web.
+        if event.metadata().target() == "sqlx::query" {
+            let seconds = line.get("elapsed_secs").and_then(|secs| secs.parse::<f64>().ok());
+            web::note_query(seconds.and_then(|secs| Duration::try_from_secs_f64(secs).ok()).unwrap_or_default());
+        }
         if let Ok(mut lines) = self.0.lock() {
             lines.push(line);
         }
@@ -101,10 +107,13 @@ async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
     assert_eq!(
         fixed(line),
         [
+            ("db_ms", "0"),
             ("level", "INFO"),
             ("message", "requete"),
             ("method", "\"GET\""),
             ("outcome", "\"ok\""),
+            ("queries", "0"),
+            ("role", "\"aucun\""),
             ("route", "\"/healthz\""),
             ("status", "200")
         ]
@@ -140,10 +149,13 @@ async fn ac_p2_t19_one_line_per_request_with_fixed_fields_only() -> R<()> {
     assert_eq!(
         fixed(line),
         [
+            ("db_ms", "0"),
             ("level", "INFO"),
             ("message", "requete"),
             ("method", "\"AUTRE\""),
             ("outcome", "\"client_error\""),
+            ("queries", "0"),
+            ("role", "\"aucun\""),
             ("route", "\"(aucune)\""),
             ("status", "403")
         ]
@@ -194,13 +206,62 @@ async fn ac_p2_t19_abandoned_request_still_writes_its_line() -> R<()> {
     assert_eq!(
         fixed(line),
         [
+            ("db_ms", "0"),
             ("level", "INFO"),
             ("message", "requete"),
             ("method", "\"GET\""),
             ("outcome", "\"abandoned\""),
+            ("queries", "0"),
+            ("role", "\"aucun\""),
             ("route", "\"/readyz\""),
             ("status", "0")
         ]
     );
+    Ok(())
+}
+
+/// T19c : la ligne nomme le rôle de l'agent connecté et le travail fait en base pour cette requête (nombre de
+/// requêtes SQL, temps passé). Sans session, le rôle est `aucun`. Ni l'agent ni le texte des requêtes n'y entrent.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_request_line_names_the_role_and_the_database_work(pool: sqlx::PgPool) -> R<()> {
+    let now = domain::timestamp::Timestamp::from_unix_micros(1_796_000_000_000_000)?;
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+    };
+    let app = web::router(settings, pool.clone(), Arc::new(testkit::FakeClock::new(now)))?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('v@example.org', 'Aïcha', 'viewer') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let (token, hash) = web::session::new_session_token()?;
+    let mut tx = pool.begin().await?;
+    store::sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, now).await?;
+    tx.commit().await?;
+
+    let capture = Capture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let cookie = format!("__Host-sid={}", token.as_str());
+    let request = Request::get("/inbox").header("cookie", cookie).body(Body::empty())?;
+    assert_eq!(app.clone().oneshot(request).await?.status(), StatusCode::OK);
+    assert_eq!(app.oneshot(Request::get("/inbox").body(Body::empty())?).await?.status(), StatusCode::SEE_OTHER);
+    let lines = capture.0.lock().map_err(|_| "verrou")?.clone();
+    let lines: Vec<&Line> = lines.iter().filter(|l| l.get("message").is_some_and(|m| m == "requete")).collect();
+    let [signed, anonymous] = lines.as_slice() else { return Err("deux lignes attendues".into()) };
+    assert_eq!(signed.get("role").map(String::as_str), Some("\"viewer\""));
+    let queries: u32 = signed.get("queries").ok_or("nombre de requêtes absent")?.parse()?;
+    assert!((2..200).contains(&queries), "session lue puis liste : {queries} requêtes");
+    let db_ms: u64 = signed.get("db_ms").ok_or("temps en base absent")?.parse()?;
+    let total: u64 = signed.get("duration_ms").ok_or("durée absente")?.parse()?;
+    assert!(db_ms <= total, "le temps en base fait partie de la durée");
+    assert_eq!(anonymous.get("role").map(String::as_str), Some("\"aucun\""));
+    assert_eq!(anonymous.get("queries").map(String::as_str), Some("0"), "pas de cookie : la base n'est pas lue");
+    let text = format!("{signed:?}");
+    assert!(!text.contains(&id) && !text.contains("SELECT") && !text.contains("example.org"), "{text}");
     Ok(())
 }

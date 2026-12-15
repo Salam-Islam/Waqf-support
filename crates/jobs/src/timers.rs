@@ -8,6 +8,7 @@ use domain::ports::Clock;
 use domain::timestamp::Timestamp;
 use store::conversation::{Change, PgRepo, RepoError};
 
+use crate::pass_log;
 use crate::reception::Pause;
 use crate::supervise::every;
 
@@ -66,10 +67,12 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
 /// réessaie : la tâche ne meurt pas pour cela.
 pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
+        let timed = pass_log::start("reveil");
         match wake_pass(repo, clock.now(), limits::WAKE_BATCH_MAX).await {
-            Ok(_) => {}
+            Ok(done) => timed.done(pass_log::count(done.woken)),
             Err(error) => {
-                tracing::warn!(%error, "réveil des demandes reportées interrompu, nouvel essai au prochain passage")
+                tracing::warn!(%error, "réveil des demandes reportées interrompu, nouvel essai au prochain passage");
+                timed.failed(0);
             }
         }
     })

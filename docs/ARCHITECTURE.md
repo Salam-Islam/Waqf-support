@@ -277,12 +277,12 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 ## 9. Interface web
 
 **Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. **Prévu** — l'extension SSE (P1-T8c), le profil de langue de l'agent (la langue vient d'`Accept-Language`).
-**Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn en attente (`web::pending`) vivent **en mémoire du processus** :
+**Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn et les aperçus d'email en attente (`web::pending`) vivent **en mémoire du processus** :
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
-`/c/{number}/{reply,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.

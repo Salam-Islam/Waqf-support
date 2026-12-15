@@ -16,6 +16,7 @@ use domain::timestamp::Timestamp;
 use store::attachments::{self, PendingImage};
 use store::conversation::RepoError;
 
+use crate::pass_log;
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -187,10 +188,15 @@ where
     P: Pause,
 {
     loop {
+        let timed = pass_log::start("copie_images");
         let full = match render_batch(pool, blobs, dir, clock.now(), limits::RENDER_REQUEST_DEADLINE).await {
-            Ok(count) => count >= usize::from(limits::RENDER_BATCH_MAX),
+            Ok(count) => {
+                timed.done(pass_log::count(count));
+                count >= usize::from(limits::RENDER_BATCH_MAX)
+            }
             Err(error) => {
                 tracing::warn!(%error, "copie des images interrompue, nouvel essai");
+                timed.failed(0);
                 false
             }
         };

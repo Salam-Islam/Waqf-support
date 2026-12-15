@@ -58,6 +58,11 @@ pub(crate) async fn html(
          <body dir=\"auto\">{}</body></html>",
         html.as_str()
     );
+    document(body)
+}
+
+/// Un document HTML enfermé : CSP de cette route, jamais gardé en cache, aucun `Referer`.
+pub(crate) fn document(body: String) -> Response {
     let mut response = (
         [
             (CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),

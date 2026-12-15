@@ -113,8 +113,17 @@
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
 <button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
-</div><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
+</div><button type="button" class="button-link reply-preview" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><p id="reply-status" role="status"></p><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
 </form>
+<dialog id="email-preview" aria-labelledby="email-preview-title">
+<div class="email-preview-head">
+<h2 id="email-preview-title">{{ tr.msg("email-preview") }}</h2>
+{#- Avant l'iframe et avec le focus à l'ouverture : Échap ne ferme pas un dialogue dont le focus est dans une iframe isolée. #}
+<form method="dialog"><button class="button-neutral" autofocus>{{ tr.msg("shortcuts-close") }}</button></form>
+</div>
+<p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
+<div id="email-preview-body"></div>
+</dialog>
 {%- endif %}
 {% endblock %}
 {% block details %}

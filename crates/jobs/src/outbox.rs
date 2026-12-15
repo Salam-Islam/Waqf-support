@@ -11,13 +11,13 @@ use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::mailbox::SecretName;
 use domain::mailbox::{SentMessageId, SourceError};
-use domain::ports::{OutboundMail, OutgoingMail, SendFailure, SentLookup};
+use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure, SentLookup};
 use domain::reply::ReplyBody;
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, ConversationNumber, EmailAddress, Locale, MessageId};
 use mail::SecretRef;
-use mail::compose::{OutgoingReply, ReplyAddress, compose};
+use mail::compose::{DEFAULT_LOCALE, OutgoingReply, ReplyAddress, compose};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
@@ -26,9 +26,6 @@ use store::send::{self, Claimed, MailboxSmtp, SendContext};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
-
-/// Langue d'une réponse quand la conversation n'en a pas (la détection vient plus tard).
-const DEFAULT_LOCALE: &str = "fr";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -53,6 +50,32 @@ impl From<sqlx::Error> for OutboxError {
     fn from(error: sqlx::Error) -> Self {
         Self::Store(RepoError::from(error))
     }
+}
+
+/// Un passage d'envoi : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
+/// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
+/// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu).
+pub async fn run_batch<S, F, C>(
+    pool: &PgPool,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    open: F,
+    clock: &C,
+) -> (u64, Result<(), OutboxError>)
+where
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
+{
+    let mut handled = 0;
+    for _ in 0..limits::OUTBOX_BATCH_MAX {
+        match run_once(pool, signer, prefix, &open, clock.now()).await {
+            Ok(Outcome::Idle) => break,
+            Ok(_) => handled += 1,
+            Err(error) => return (handled, Err(error)),
+        }
+    }
+    (handled, Ok(()))
 }
 
 /// Une tentative d'envoi. `open` ouvre l'expéditeur de la boîte (lit son secret à chaque fois : rotation sans redémarrage).
@@ -205,6 +228,18 @@ pub struct Settled {
     pub absent: u32,
     /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) : rien n'a changé.
     pub deferred: u32,
+}
+
+impl Settled {
+    /// Contrôles menés au bout par ce passage, copie trouvée ou non.
+    pub fn checked(&self) -> u32 {
+        self.found + self.absent
+    }
+
+    /// Le passage a eu au moins un message à contrôler, que le contrôle ait pu se faire ou non.
+    pub fn any(&self) -> bool {
+        self.checked() + self.deferred > 0
+    }
 }
 
 /// Règle les résultats d'envoi inconnus d'après « Envoyés » (T9c4b, EMAIL §4.4), au plus `SETTLE_BATCH_MAX` par passage.

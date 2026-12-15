@@ -1,6 +1,8 @@
 //! P1-T7a (partie 2) : rangement des pièces jointes à la réception et purge 90 jours après. Emails et fichiers
 //! synthétiques, vrai stockage disque, base jetable.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -336,6 +338,48 @@ async fn ac_p1_t7_render_job_stores_copy_and_marks_clean(pool: PgPool) -> TestRe
     let left: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name()).collect();
     assert!(left.is_empty(), "réponse et requête supprimées : {left:?}");
     assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1)).await?, 0, "rien à refaire");
+    Ok(())
+}
+
+/// Pause simulée : note le délai demandé et arrête la boucle.
+struct StopAtFirst(Vec<Duration>);
+
+impl jobs::reception::Pause for StopAtFirst {
+    fn pause(&mut self, delay: Duration) -> impl std::future::Future<Output = bool> + Send {
+        self.0.push(delay);
+        std::future::ready(false)
+    }
+}
+
+/// P2-T19 : le passage qui purge un fichier expiré écrit sa ligne ; un lot non plein est suivi de la pause normale.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_purge_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "purge-ligne").await?;
+    f.receive(with_files("p9@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let clock = testkit::FakeClock::new(now()?.checked_add(91 * DAY)?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::attachments::run(&f.pool, &f.blobs, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "purge_pieces_jointes")]);
+    assert_eq!(pause.0, [domain::limits::ATTACHMENT_PURGE_INTERVAL]);
+    assert!(!f.present(PNG)?);
+    Ok(())
+}
+
+/// P2-T19 : le passage qui reconstruit une image écrit sa ligne ; un lot non plein est suivi de la pause normale.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_render_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let mut f = Fixture::new(pool, "render-ligne").await?;
+    f.receive(with_files("r9@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
+    let dir = exchange_dir("ligne")?;
+    let service = responder(&dir, answer_copy, 1);
+    let clock = testkit::FakeClock::new(now()?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::render::run(&f.pool, &f.blobs, &dir, &clock, &mut pause).await;
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "copie_images")]);
+    assert_eq!(pause.0, [domain::limits::RENDER_JOB_INTERVAL]);
     Ok(())
 }
 

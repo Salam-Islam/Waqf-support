@@ -4,13 +4,13 @@
 //! relance planifiée) retire le bail. Un travailleur disparu laisse un bail échu : sa ligne se termine en
 //! `unknown_result` dès la première tentative, sans renvoi automatique (le courriel est peut-être parti).
 
-use domain::MessageId;
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::CanRecordSend;
 use domain::decide::{Command, State, decide};
 use domain::limits;
 use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
+use domain::{ConversationId, MessageId};
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::{Change, RepoError, read, write_change};
@@ -220,6 +220,54 @@ type LastInbound = (Option<String>, Vec<String>, Option<String>, String, bool);
 type ContextRow =
     (String, i64, String, Option<String>, String, String, String, String, String, i32, String, bool, Option<String>);
 
+/// Le dernier message du client dans la conversation, s'il y en a un.
+async fn last_inbound(conn: &mut PgConnection, conversation_id: &str) -> Result<Option<LastInbound>, sqlx::Error> {
+    sqlx::query_as(
+        // Le fil suit le dernier email du client (EMAIL §4), jamais celui d'un tiers rattaché par jeton : ce tiers est
+        // un autre contact. `sender_mismatch` ne suffit pas à l'écarter, il marque aussi le premier email d'une
+        // conversation liée, écrit par son propre contact. Citable : cet
+        // email est aussi le dernier reçu, écrit par un humain et pas « rattaché sans authentification » (usurpation
+        // possible). On ne retombe jamais sur un message plus ancien que celui auquel l'agent répond.
+        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
+                e.category = 'human' AND NOT e.attached_unverified AND NOT EXISTS (
+                    SELECT 1 FROM messages n WHERE n.conversation_id = m.conversation_id AND n.kind = 'inbound'
+                      AND (n.created_at, n.id) > (m.created_at, m.id))
+         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
+         ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
+    )
+    .bind(conversation_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Le texte cité dans la réponse : le texte nouveau du message, sinon son texte complet ; rien s'il n'est pas citable.
+fn quoted(citable: bool, new_text: Option<String>, body_text: String) -> Option<String> {
+    citable.then(|| new_text.unwrap_or(body_text))
+}
+
+/// Ce que l'aperçu d'une réponse (P1-T19c2) lit de la conversation : sa langue et le texte qui serait cité.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewContext {
+    pub language: Option<String>,
+    pub quoted: Option<String>,
+}
+
+/// Lecture seule, avec les règles de `context` pour le texte cité. `None` : conversation inconnue.
+pub async fn preview_context(
+    conn: &mut PgConnection,
+    conversation: &ConversationId,
+) -> Result<Option<PreviewContext>, RepoError> {
+    let id = conversation.to_string();
+    let language: Option<Option<String>> = sqlx::query_scalar("SELECT language FROM conversations WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(language) = language else { return Ok(None) };
+    let (rfc_id, _, new_text, body_text, citable) = last_inbound(conn, &id).await?.unwrap_or_default();
+    Ok(Some(PreviewContext { language, quoted: quoted(citable && rfc_id.is_some(), new_text, body_text) }))
+}
+
 /// `None` : le message n'existe plus, n'est plus en file ou n'a pas de boîte.
 pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Option<SendContext>, RepoError> {
     let row: Option<ContextRow> = sqlx::query_as(
@@ -252,23 +300,7 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
     else {
         return Ok(None);
     };
-    let last: Option<LastInbound> = sqlx::query_as(
-        // Le fil suit le dernier email du client (EMAIL §4), jamais celui d'un tiers rattaché par jeton : ce tiers est
-        // un autre contact. `sender_mismatch` ne suffit pas à l'écarter, il marque aussi le premier email d'une
-        // conversation liée, écrit par son propre contact. Citable : cet
-        // email est aussi le dernier reçu, écrit par un humain et pas « rattaché sans authentification » (usurpation
-        // possible). On ne retombe jamais sur un message plus ancien que celui auquel l'agent répond.
-        "SELECT e.rfc_message_id, e.references_ids, m.body_new_text, m.body_text,
-                e.category = 'human' AND NOT e.attached_unverified AND NOT EXISTS (
-                    SELECT 1 FROM messages n WHERE n.conversation_id = m.conversation_id AND n.kind = 'inbound'
-                      AND (n.created_at, n.id) > (m.created_at, m.id))
-         FROM messages m JOIN email_meta e ON e.message_id_pk = m.id JOIN conversations c ON c.id = m.conversation_id
-         WHERE m.conversation_id = $1::uuid AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
-         ORDER BY m.created_at DESC, m.id DESC LIMIT 1",
-    )
-    .bind(&conversation_id)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let last = last_inbound(conn, &conversation_id).await?;
     let (rfc_id, references, new_text, body_text, citable) = last.unwrap_or_default();
     let angle = |id: &str| format!("<{id}>");
     let recipient = match frozen {
@@ -293,7 +325,7 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
         recipient,
         in_reply_to: rfc_id.as_deref().map(angle),
         references: references.iter().map(|r| angle(r)).collect(),
-        quoted: (citable && rfc_id.is_some()).then(|| new_text.unwrap_or(body_text)),
+        quoted: quoted(citable && rfc_id.is_some(), new_text, body_text),
     }))
 }
 

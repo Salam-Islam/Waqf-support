@@ -9,6 +9,7 @@ use domain::timestamp::Timestamp;
 use store::attachments::{self, Expired};
 use store::conversation::RepoError;
 
+use crate::pass_log;
 use crate::reception::Pause;
 
 #[derive(Debug, thiserror::Error)]
@@ -69,15 +70,15 @@ where
     P: Pause,
 {
     loop {
+        let timed = pass_log::start("purge_pieces_jointes");
         let full = match purge_batch(pool, blobs, clock.now()).await {
             Ok(count) => {
-                if count > 0 {
-                    tracing::info!(count, "pièces jointes expirées purgées");
-                }
+                timed.done(pass_log::count(count));
                 count >= usize::from(limits::ATTACHMENT_PURGE_BATCH_MAX)
             }
             Err(error) => {
                 tracing::warn!(%error, "purge des pièces jointes interrompue, nouvel essai");
+                timed.failed(0);
                 false
             }
         };

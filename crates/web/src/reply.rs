@@ -20,7 +20,7 @@ use crate::session::signed_in;
 use crate::{AppState, no_store};
 
 /// Champs `version` et `body`, chacun présent une seule fois, et rien d'autre.
-fn fields(form: &[u8]) -> Option<(String, String)> {
+pub(crate) fn fields(form: &[u8]) -> Option<(String, String)> {
     let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);

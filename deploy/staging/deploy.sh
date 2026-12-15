@@ -3,7 +3,9 @@
 # Usage : deploy.sh sha256:<64 caractères hexadécimaux>   (un digest, jamais une étiquette)
 # Environnement : WAQF_STATE (dossier où est noté le digest en service), WAQF_DOMAIN, WAQF_SECRETS et WAQF_BLOBS (compose.yaml),
 # WAQF_HTTPS_PORT (facultatif, 443 par défaut), WAQF_BACKUPS (dossier des sauvegardes ; /srv/waqf/backups par défaut, le
-# dossier que posent setup-server.sh et waqf-backup.service).
+# dossier que posent setup-server.sh et waqf-backup.service), WAQF_CONFIG (config.toml de l'application ; celui de ce
+# dossier par défaut). Si cette configuration règle `audit_anchor_to` (empreinte d'audit, docs/OPERATIONS.md §2),
+# l'option compose.audit.yaml est ajoutée à la pile : elle exige le secret db_ro_password.
 # Étapes : signature et attestation SBOM vérifiées (identité exacte du workflow de main) avant toute commande Docker ;
 # image tirée ; dès qu'une base existe, sauvegarde (backup.sh --before-migration) juste avant la migration, et sans
 # sauvegarde réussie rien n'est migré (le retour arrière remet l'ancienne image, jamais l'ancien schéma) ;
@@ -30,6 +32,15 @@ readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
 # Vérifié avant tout : sans ce dossier, compose refuserait la pile plus loin avec un message moins clair.
 [[ -d ${WAQF_BLOBS:?dossier WAQF_BLOBS exigé (brut des emails, voir docs/OPERATIONS.md)} ]] || die "WAQF_BLOBS : dossier absent"
 readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Option de l'empreinte d'audit : décidée par la configuration elle-même, jamais par un second réglage qui pourrait la
+# contredire (l'application refuse de démarrer si l'adresse est réglée sans le secret que l'option lui donne).
+readonly CONFIG=${WAQF_CONFIG:-$DIR/config.toml}
+[[ -r $CONFIG ]] || die "configuration illisible : $CONFIG"
+files=(--file "$DIR/compose.yaml")
+if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
+	files+=(--file "$DIR/compose.audit.yaml")
+fi
+readonly files
 
 ref="$IMAGE@$DIGEST"
 cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
@@ -49,7 +60,7 @@ if [[ -f $STATE/current-digest ]]; then
 fi
 
 compose() {
-	docker compose --project-directory "$DIR" --file "$DIR/compose.yaml" "$@"
+	docker compose --project-directory "$DIR" "${files[@]}" "$@"
 }
 
 # `/readyz` (base et rôle) n'est pas public : lu depuis le conteneur Caddy, sur le réseau interne. Puis `/healthz` par

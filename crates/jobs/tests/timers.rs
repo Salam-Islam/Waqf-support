@@ -1,6 +1,8 @@
 //! P2-T4a : réveil des demandes reportées. Avant, « Reporter » n'avait aucun réveil : sans nouveau message du
 //! demandeur, la demande restait reportée pour toujours. Base jetable, connexions en `app_rw` comme l'application.
 
+mod support;
+
 use domain::authz::can_assign;
 use domain::decide::{Command, State, decide};
 use domain::role::Role;
@@ -186,6 +188,20 @@ async fn ac_p2_t4_wake_worker_runs_until_stop(pool: PgPool) -> TestResult {
     jobs::timers::run(&repo, &clock, &mut pause).await;
     assert_eq!(status(&pool, id).await?, "open");
     assert_eq!(pause.0, [limits::WAKE_POLL_INTERVAL]);
+    Ok(())
+}
+
+/// P2-T19 : le passage qui réveille une demande écrit sa ligne, avec le nombre de demandes réveillées ; le passage
+/// d'après, qui n'a plus rien à réveiller, n'écrit rien.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_wake_pass_writes_its_line(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let agent = agent(&pool).await?;
+    snoozed(&pool, &repo, agent, 3600).await?;
+    let clock = testkit::FakeClock::new(at(3600)?);
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run(&repo, &clock, &mut StopAtSecond(0)).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "reveil")]);
     Ok(())
 }
 

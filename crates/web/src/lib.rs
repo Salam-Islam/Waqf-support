@@ -2,6 +2,7 @@
 //! journal de chaque requête sans contenu ni donnée personnelle, CSRF, langue de l'interface (Fluent), htmx servi localement.
 
 mod access_log;
+pub use access_log::note_query;
 mod add_passkey;
 mod admin_emails;
 mod admin_tags;
@@ -10,6 +11,7 @@ pub mod client_ip;
 mod clock;
 mod conversation_page;
 mod csrf;
+mod email_preview;
 mod enrolment;
 mod frame;
 mod i18n;
@@ -83,6 +85,8 @@ struct AppState {
     adding: Arc<pending::Pending<domain::AgentId, webauthn_rs::prelude::PasskeyRegistration>>,
     /// Ré-authentifications en cours, rangées sous l'empreinte de la session qui les a demandées.
     reauth: Arc<pending::Pending<[u8; 32], reauth::ReauthState>>,
+    /// Aperçus d'email demandés, en attente de leur iframe (P1-T19c2).
+    previews: Arc<pending::Pending<email_preview::Key, String>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -142,6 +146,7 @@ fn build(
         login,
         adding: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         reauth: Arc::new(pending::Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX)),
+        previews: Arc::new(pending::Pending::new(limits::PREVIEW_VALIDITY, limits::PREVIEW_PENDING_MAX)),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -183,6 +188,12 @@ fn build(
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
+        .route(
+            "/c/{number}/preview",
+            get(email_preview::frame)
+                .post(email_preview::post)
+                .layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
+        )
         .route("/admin/emails", get(admin_emails::page))
         .route(
             "/admin/tags",

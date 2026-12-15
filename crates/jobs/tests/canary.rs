@@ -1,6 +1,8 @@
 //! P2-T17b : tâche de l'email canari (`jobs::canary`). Faux expéditeur en mémoire, base jetable, rôle `app_rw`.
 //! Données inventées, domaines `example.*`.
 
+mod support;
+
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -315,5 +317,26 @@ async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict(pool: PgPool) 
     assert_eq!(pause.delays, [poll, poll], "deux passages, puis l'arrêt");
     assert_eq!(fake.calls().len(), 1, "une sonde due au premier passage, aucune au second");
     assert_eq!((verdict.lost(), verdict.broken()), (1, false));
+    Ok(())
+}
+
+/// P2-T19 : un passage qui envoie une sonde écrit sa ligne ; un passage sans rien à faire n'écrit rien ; un passage
+/// impossible écrit la sienne en avertissement.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t19_canary_pass_writes_its_line(pool: PgPool) -> TestResult {
+    mailbox(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let clock = fixed(std::time::Duration::ZERO)?;
+    let verdict = Verdict::default();
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = Scripted { delays: Vec::new(), answers: vec![true] };
+    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "canari")], "deux passages, une seule sonde");
+    app.close().await;
+    let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
+    jobs::canary::run(&app, open, counting(), &clock, &verdict, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "canari")]);
     Ok(())
 }

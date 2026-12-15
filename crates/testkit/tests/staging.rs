@@ -268,3 +268,37 @@ fn ac_p1_t7_render_service_isolated() -> TestResult {
     }
     Ok(())
 }
+
+/// P2-T18 : l'empreinte d'audit est une option de la pile (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle l'adresse). La
+/// pile ordinaire n'exige pas le secret du rôle de lecture : une livraison ne peut pas échouer parce qu'il manque.
+/// L'option le donne à l'application et à la commande de vérification, qui ne reçoit que lui et aucune sortie.
+#[test]
+fn ac_p2_t18_audit_overlay_adds_only_the_read_secret() -> TestResult {
+    assert!(!read("compose.yaml")?.contains("db_ro_password"), "la pile ordinaire n'exige pas ce secret");
+    let overlay = read("compose.audit.yaml")?;
+    let app = service(&overlay, "app")?;
+    assert_eq!(app.trim_end(), "  app:\n    secrets:\n      - db_ro_password", "rien d'autre ne change pour app");
+    let check = service(&overlay, "audit-check")?;
+    for line in [
+        "read_only: true",
+        "cap_drop: [ALL]",
+        "- no-new-privileges:true",
+        "networks: [internal]",
+        "profiles: [tools]",
+        "entrypoint: [\"/usr/local/bin/app\", \"audit-check\"]",
+        "- pgsocket:/run/waqf-pg",
+        "- ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro",
+        "group_add: [\"999\", \"10999\"]",
+        "CREDENTIALS_DIRECTORY: /run/secrets",
+        "mem_limit: 1g",
+        "pids_limit: 256",
+    ] {
+        assert!(has_line(&check, line), "audit-check : {line}");
+    }
+    let secrets = check.split_once("    secrets:\n").map(|(_, rest)| rest).ok_or("audit-check sans secrets")?;
+    let listed: Vec<&str> = secrets.lines().map_while(|l| l.trim().strip_prefix("- ")).collect();
+    assert_eq!(listed, ["db_ro_password"], "la commande de vérification ne lit que le secret du rôle de lecture");
+    assert!(!check.contains("mail"), "aucune sortie vers Internet");
+    assert!(overlay.contains("  db_ro_password:\n    file: ${WAQF_SECRETS:?dossier des secrets exigé}/db_ro_password"));
+    Ok(())
+}
