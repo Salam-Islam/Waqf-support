@@ -22,78 +22,78 @@
 version: 1
 languages: [fr, ar, en]
 
+# Textes volontairement sobres et sans émoji : ils illustrent le format, pas un contenu réel.
 welcome:
-  fr: "Assalāmu ʿalaykum 👋 Bienvenue. Je peux vous aider à trouver une réponse dans nos articles d'aide ; sinon, l'équipe prendra le relais."
-  ar: "السلام عليكم ورحمة الله وبركاته 👋 مرحبًا بكم. يمكنني مساعدتكم في إيجاد إجابة في مقالات المساعدة، وإلا فسيتولى الفريق الأمر."
-  en: "Assalamu alaykum 👋 Welcome. I can help you find an answer in our help articles; otherwise the team will take over."
+  fr: "Bonjour et bienvenue. Je peux vous orienter vers un article d'aide ; sinon, un membre de l'équipe vous répondra."
+  ar: "أهلًا وسهلًا. يمكنني توجيهكم إلى مقال مساعدة، وإلا فسيجيبكم أحد أعضاء الفريق."
+  en: "Hello and welcome. I can point you to a help article; otherwise a team member will reply."
 ai_disclosure:
   fr: "Assistant IA — vous pouvez demander à parler à l'équipe à tout moment."
   ar: "مساعد بالذكاء الاصطناعي — يمكنكم طلب التحدث إلى الفريق في أي وقت."
   en: "AI assistant — you can ask to talk to the team at any time."
 
 after_answer:          # proposé après chaque feuille `answer`
-  prompt: {fr: "Cette réponse vous a-t-elle aidé ?", ar: "هل ساعدكم هذا الرد؟", en: "Did this answer help you?"}
+  prompt: {fr: "Est-ce que cela répond à votre question ?", ar: "هل أجاب هذا عن سؤالكم؟", en: "Does this answer your question?"}
   options:
-    - {id: resolved, label: {fr: "✅ Oui, merci", ar: "✅ نعم، شكرًا", en: "✅ Yes, thanks"}}
-    - {id: handoff,  label: {fr: "💬 Contacter l'équipe", ar: "💬 التواصل مع الفريق", en: "💬 Contact the team"}}
-    - {id: main_menu, label: {fr: "⬅️ Menu principal", ar: "⬅️ القائمة الرئيسية", en: "⬅️ Main menu"}}
+    - {id: resolved,  label: {fr: "C'est réglé", ar: "تم الحل", en: "Solved"}}
+    - {id: handoff,   label: {fr: "Écrire à l'équipe", ar: "مراسلة الفريق", en: "Write to the team"}}
+    - {id: main_menu, label: {fr: "Retour au début", ar: "العودة إلى البداية", en: "Back to start"}}
 
 root:
   id: root
   kind: menu
-  prompt: {fr: "Comment pouvons-nous vous aider aujourd'hui ? Choisissez un sujet 👇", ar: "كيف يمكننا مساعدتكم اليوم؟ اختاروا موضوعًا 👇", en: "How can we help you today? Choose a topic 👇"}
+  prompt: {fr: "Quel est le sujet de votre question ?", ar: "ما موضوع سؤالكم؟", en: "What is your question about?"}
   children:
 
     - id: compte
       kind: menu
-      label: {fr: "👤 Compte", ar: "👤 الحساب", en: "👤 Account"}
+      label: {fr: "Mon compte", ar: "حسابي", en: "My account"}
       product: web_app
       topic: account
       children:
-        - {id: creer-compte,            kind: answer, label: {fr: "➕ Créer un compte"},               status: a_completer}
-        - {id: changer-administrateur,  kind: answer, label: {fr: "👥 Changer d'administrateur"},      sensitive: true, status: a_completer}
-        - {id: mot-de-passe,            kind: answer, label: {fr: "🔐 Mot de passe oublié"},           sensitive: true, status: a_completer}
+        - {id: ouvrir-compte,           kind: answer, label: {fr: "Ouvrir un compte"},                 status: a_completer}
+        - {id: changer-administrateur,  kind: answer, label: {fr: "Transmettre la gestion du compte"}, sensitive: true, status: a_completer}
+        - {id: connexion-impossible,    kind: answer, label: {fr: "Je n'arrive pas à me connecter"},   sensitive: true, status: a_completer}
 
     - id: reglages
       kind: menu
-      label: {fr: "⚙️ Réglages", ar: "⚙️ الإعدادات", en: "⚙️ Settings"}
+      label: {fr: "Paramètres", ar: "الإعدادات", en: "Settings"}
       product: web_app
       topic: settings
       children:
-        - {id: changer-langue,          kind: answer, label: {fr: "🌐 Changer la langue"},             status: a_completer}
-        - {id: gerer-annonces,          kind: answer, label: {fr: "📢 Gérer les annonces"},            status: a_completer}
+        - {id: changer-langue,          kind: answer, label: {fr: "Langue de l'interface"},            status: a_completer}
+        - {id: notifications,           kind: answer, label: {fr: "Notifications"},                    status: a_completer}
 
-    - id: application-mobile
+    - id: telephone
       kind: menu
-      label: {fr: "📱 Application mobile", ar: "📱 تطبيق الجوال", en: "📱 Mobile app"}
+      label: {fr: "Sur téléphone", ar: "على الهاتف", en: "On a phone"}
       product: mobile_app
       status: a_completer          # sous-thèmes à définir
 
     - id: appareil
       kind: menu
-      label: {fr: "📺 Écran / appareil", ar: "📺 الشاشة / الجهاز", en: "📺 Screen / device"}
+      label: {fr: "Appareil connecté", ar: "جهاز متصل", en: "Connected device"}
       product: device
       children:
-        - id: reinitialiser-application
+        - id: redemarrer-appareil
           kind: answer
-          label: {fr: "🧹 Réinitialiser l'application"}
+          label: {fr: "L'appareil ne répond plus"}
           topic: reset
           ai_followup: true
-          status: a_completer        # exemple de réponse avec corps et liens ; AR/EN et liens réels à importer
+          status: a_completer        # exemple de réponse avec corps et liens ; AR/EN et liens à fournir
           body:
             fr: >-
-              Ouvrez les paramètres de l'appareil, puis la liste des applications, choisissez l'application
-              et sélectionnez « Effacer les données ». Redémarrez ensuite l'appareil, reconnectez-le à Internet
-              et saisissez de nouveau votre identifiant pour terminer l'opération.
+              Débranchez l'appareil pendant une minute, puis rebranchez-le. S'il ne répond toujours pas,
+              vérifiez sa connexion au réseau, puis suivez l'article ci-dessous.
           links:
-            - {type: article, ref: "a-importer:reinitialiser-application", label: {fr: "Réinitialiser l'application"}}
-            - {type: video,   ref: "a-importer:video-reinitialiser",       label: {fr: "Réinitialiser en vidéo"}}
-        - {id: probleme-affichage,      kind: answer, label: {fr: "🖥️ Problème d'affichage"},          status: a_completer}
+            - {type: article, ref: "a-importer:appareil-ne-repond-plus", label: {fr: "L'appareil ne répond plus"}}
+            - {type: video,   ref: "a-importer:video-appareil",          label: {fr: "Pas à pas en vidéo"}}
+        - {id: ecran-illisible,         kind: answer, label: {fr: "L'affichage est illisible"},        status: a_completer}
 
-    - id: autre-demande
+    - id: autre
       kind: menu
-      label: {fr: "💬 Autre demande", ar: "💬 طلب آخر", en: "💬 Other request"}
+      label: {fr: "Autre chose", ar: "شيء آخر", en: "Something else"}
       children:
-        - {id: devenir-benevole,        kind: answer,  label: {fr: "🙋 Devenir bénévole"},             status: a_completer}
-        - {id: suggestion,              kind: answer,  label: {fr: "💡 Suggestion"},                   status: a_completer}
-        - {id: parler-equipe,           kind: handoff, label: {fr: "🗨️ Parler à l'équipe", ar: "🗨️ التحدث إلى الفريق", en: "🗨️ Talk to the team"}, status: publie}
+        - {id: proposer-aide,           kind: answer,  label: {fr: "Proposer mon aide"},               status: a_completer}
+        - {id: idee,                    kind: answer,  label: {fr: "Proposer une idée"},               status: a_completer}
+        - {id: parler-equipe,           kind: handoff, label: {fr: "Parler à l'équipe", ar: "التحدث إلى الفريق", en: "Talk to the team"}, status: publie}
