@@ -276,19 +276,19 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 
 ## 9. Interface web
 
-**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. **Prévu** — l'extension SSE (P1-T8c), le profil de langue de l'agent (la langue vient d'`Accept-Language`).
+**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. Langue choisie par l'agent dans le menu du profil (cookie, P1-T20d), sinon `Accept-Language`. **Prévu** — l'extension SSE (P1-T8c).
 **Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn et les aperçus d'email en attente (`web::pending`) vivent **en mémoire du processus** :
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
-`/logout`, `/sessions/others`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
+`/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
 `/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
 - Petits scripts maison seulement si indispensable (raccourcis clavier), servis en `'self'`, compatibles avec la CSP stricte (SECURITY.md §5).
 - i18n : **Fluent** (`.ftl`) pour FR, AR, EN ; la langue de l'agent est choisie dans son profil.
-  En attendant le profil (P0-T8), la langue vient d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
+  La langue est celle que l'agent a choisie dans le menu du profil (cookie `__Host-waqf-lang`, P1-T20d), sinon celle d'`Accept-Language` (première langue livrée citée, sinon le français) ; `dir="rtl"` suit `Locale::is_rtl`.
 - La feuille de style `waqf.css` est servie de la même façon (`/static/waqf.css`, empreinte SRI figée dans `web::assets`, aucun style en ligne).
 - htmx 4.0.2 est servi par l'application (`/static/`, jamais un CDN) avec une empreinte SRI figée dans `web::assets`. L'extension maison `waqf-htmx.js`
   l'adapte à la CSP stricte : politique Trusted Types `htmx`, aucune évaluation de code (htmx 4 n'a plus `allowEval`), scripts des réponses jamais exécutés,
@@ -299,7 +299,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 |---|---|---|---|---|
 | GET | `/login?next=` | public | Page de connexion (`next` : chemin relatif seulement, sinon `/`) | **Existe** |
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée | **Existe** |
-| POST | `/logout` | public | Déconnexion | **Existe** |
+| POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
+| POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |
