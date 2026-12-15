@@ -178,8 +178,9 @@ const LABEL_PUNCTUATION: &str = " '’-–,;:!?()«»\"&+%#/،؛؟";
 
 /// Un libellé ne contient que des lettres, des chiffres et une ponctuation courante : aucun caractère invisible, aucune
 /// marque de sens d'écriture, aucun faux point. Il ne peut pas non plus se lire comme une adresse : pas de `://`, pas
-/// de `@`, et un point n'est jamais suivi d'une lettre ou d'un chiffre (`site.org`), sauf dans un seul nombre à
-/// virgule (`version 2.1`). Sinon il ferait croire à une autre destination que celle du lien.
+/// de `@`, pas de `www.` (même suivi d'une espace ou seul), et un point n'est jamais suivi d'une lettre ou d'un chiffre
+/// (`site.org`), sauf dans un seul nombre à virgule (`version 2.1`). Sinon il ferait croire à une autre destination que
+/// celle du lien.
 fn label_ok(label: &str) -> bool {
     let chars: Vec<char> = label.chars().collect();
     let allowed = |c: &char| {
@@ -192,6 +193,7 @@ fn label_ok(label: &str) -> bool {
         && chars.len() <= limits::RICH_LABEL_MAX_CHARS
         && chars.iter().all(allowed)
         && !label.contains("://")
+        && !label.to_lowercase().contains("www.")
         && !label.starts_with('.')
         && !chars.windows(3).any(glued)
         && decimals <= 1
@@ -546,6 +548,9 @@ mod tests {
             "HTTP://connu.example.org",
             "www.connu.example.org",
             "WWW.connu.example.org",
+            "www.",
+            "voir www.",
+            "Www. connu",
             "connu.example.org",
             "voir connu.org ici",
             "aide@connu.example.org",
