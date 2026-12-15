@@ -306,12 +306,14 @@ bdi { overflow-wrap: anywhere; }
 .reply:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .reply textarea { max-inline-size: none; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.625rem 1rem; }
 .reply [role="note"] { margin: 0.5rem 1rem 0; }
-.reply-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem 0.75rem 1rem; }
+.reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem 0.75rem 1rem; }
 .reply-bar p { margin: 0; }
 .reply-tools { display: flex; flex: none; gap: 0.125rem; margin-inline-start: -0.375rem; }
 .reply-tools span { font-weight: 600; }
 .reply-hint { flex: none; color: var(--muted); font-size: 0.8125rem; }
 .reply-bar #reply-status { flex: 1; padding-inline-start: 0.75rem; }
+/* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
+.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline-start: 0; }
 #cancel-expired { margin: 0 1.5rem; }
 
 /* Panneau de détails. */

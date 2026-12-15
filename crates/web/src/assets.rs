@@ -13,7 +13,7 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme).
+/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, réponse gardée au rechargement après une collision).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion.
 pub(crate) const SCRIPTS: [Asset; 8] = [
     Asset {
@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-AOMpN9/01YZzsxv+CE0XKiteiN3cUvQTOQis8U07dVxAN2MkEVUiKDHchuupjr+I",
+        integrity: "sha384-fIR8KCukhRkzhiIHDTMpc4bpz76tQ81XimtPQsFyE9wrX7TeRutrNfTYlLMdlOWX",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -62,7 +62,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-XEEa8SqMat/EOp5qYO9qoNm8/Q3DPeorWxgRwGo82UgfrR+pKx3raWG7HpoiAgCu",
+    integrity: "sha384-vylwGWvElnEhXXCYZtxEH5GpJdPu597jNMCPF1op2EyLLX+oZMoTS1ktDLQQMwAz",
     body: include_bytes!("../static/waqf.css"),
 };
 

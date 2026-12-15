@@ -1,7 +1,9 @@
 //! Réponse publique saisie sur la page d'une conversation (P1-T9a2) : texte brut, mis en file d'envoi (outbox) ; un
 //! `viewer` reçoit 403. Le formulaire porte la version lue : si la conversation a changé depuis, 409, et le brouillon
-//! reste dans la zone de texte (seul le message d'état est remplacé). Rien du contenu n'est journalisé.
+//! reste dans la zone de texte (seul le message d'état est remplacé). Ce message offre de recharger la page en gardant
+//! la réponse saisie (P1-T11d, `waqf-compose.js`). Rien du contenu n'est journalisé.
 
+use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
@@ -17,7 +19,7 @@ use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
 use crate::inbox::conversation_location;
 use crate::session::signed_in;
-use crate::{AppState, no_store};
+use crate::{AppState, i18n, no_store, render};
 
 /// Champs `version` et `body`, chacun présent une seule fois, et rien d'autre.
 pub(crate) fn fields(form: &[u8]) -> Option<(String, String)> {
@@ -44,7 +46,23 @@ fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> 
     no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
 }
 
+/// Collision à l'envoi : la demande a changé depuis l'ouverture de la page.
+#[derive(Template)]
+#[template(path = "reply_stale.html")]
+struct Stale<'a> {
+    tr: i18n::Tr<'a>,
+}
+
+fn stale(state: &AppState, headers: &HeaderMap) -> Response {
+    let mut res = render(&Stale { tr: state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)) });
+    if res.status() == StatusCode::OK {
+        *res.status_mut() = StatusCode::CONFLICT;
+    }
+    no_store(res)
+}
+
 enum Outcome {
+    Stale,
     Queued,
     NotFound,
     Refused(StatusCode, &'static str),
@@ -87,7 +105,7 @@ pub(crate) async fn post(
         let command = Command::SendPublicReply { cap, expected, message };
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
-            Err(DomainError::StaleVersion) => return Ok(Outcome::Refused(StatusCode::CONFLICT, "reply-stale")),
+            Err(DomainError::StaleVersion) => return Ok(Outcome::Stale),
             Err(DomainError::ReplyNotAllowed) => return Ok(Outcome::Refused(StatusCode::CONFLICT, "reply-closed")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
@@ -102,7 +120,7 @@ pub(crate) async fn post(
         },
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(code, id)) => refused(code, id),
-        Err(RepoError::StaleVersion) => refused(StatusCode::CONFLICT, "reply-stale"),
+        Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
         Err(RepoError::NoMailbox) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-mailbox"),
         Err(RepoError::NoRecipient) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-recipient"),
         Err(error) => {

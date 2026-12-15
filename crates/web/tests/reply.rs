@@ -155,15 +155,50 @@ async fn ac_p1_t9a_reply_form_conflict_keeps_draft(pool: PgPool) -> R<()> {
     sqlx::query("UPDATE conversations SET version = version + 1 WHERE number = $1").bind(n).execute(&pool).await?;
     let (status, redirect, body) = post(&app, n, &agent, form(&version, "Brouillon"), true).await?;
     assert_eq!((status, redirect), (StatusCode::CONFLICT, None));
-    assert_eq!(
-        body,
-        "La conversation a changé depuis l'ouverture de la page. Copiez votre réponse, puis rechargez la page."
-    );
+    assert_eq!(body, STALE_FR);
     sqlx::query("UPDATE conversations SET status = 'closed' WHERE number = $1").bind(n).execute(&pool).await?;
     let version = form_version(&app, n, &agent).await?;
     let (status, _, body) = post(&app, n, &agent, form(&version, "Brouillon"), true).await?;
     assert_eq!((status, body.contains("fermée")), (StatusCode::CONFLICT, true), "{body}");
     assert_eq!(queued(&pool).await?, (0, 0));
+    Ok(())
+}
+
+/// Réponse à une version périmée (P1-T11d) : le message dit ce qui a pu changer et offre de recharger la page en
+/// gardant la réponse saisie (le script la remet dans le champ après le rechargement).
+const STALE_FR: &str = "La demande a changé pendant que vous écriviez (nouveau message, autre réponse ou modification). \
+     Relisez-la avant d&#39;envoyer. <button type=\"button\" class=\"button-link\" data-keep-draft>Recharger en gardant ma réponse</button>";
+
+/// AC-COLLAB-1 (côté serveur) : deux agents envoient en même temps sur la même version. Exactement une réponse part
+/// en file ; l'autre reçoit 409 avec le message de collision, et rien d'autre n'est écrit. Le formulaire empêche le
+/// navigateur de remettre une version périmée au rechargement (`autocomplete="off"`) et porte le texte affiché
+/// quand la réponse est remise dans le champ.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_concurrent_replies_exactly_one_queued(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let first = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let second = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let version = form_version(&app, n, &first).await?;
+    assert_eq!(version, form_version(&app, n, &second).await?);
+    let (one, two) = tokio::join!(
+        post(&app, n, &first, form(&version, "Réponse de A"), true),
+        post(&app, n, &second, form(&version, "Réponse de B"), true),
+    );
+    let mut outcomes = [one?, two?].map(|(status, redirect, body)| (status, redirect.is_some(), body));
+    outcomes.sort_by_key(|(status, _, _)| *status);
+    let [(ok, redirected, _), (conflict, conflict_redirected, body)] = outcomes;
+    assert_eq!((ok, redirected), (StatusCode::OK, true));
+    assert_eq!((conflict, conflict_redirected, body.as_str()), (StatusCode::CONFLICT, false, STALE_FR));
+    assert_eq!(queued(&pool).await?, (1, 1));
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &first).await?;
+    let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
+    assert!(
+        form_html.contains(r#"data-restored="Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d&#39;envoyer.""#),
+        "{form_html}"
+    );
+    assert!(form_html.contains(r#"<input type="hidden" name="version" value=""#), "{form_html}");
+    assert!(form_html.contains(r#"" autocomplete="off">"#), "{form_html}");
     Ok(())
 }
 

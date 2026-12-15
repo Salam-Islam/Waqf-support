@@ -2,6 +2,7 @@
 // l'authentificateur virtuel de Chromium (protocole CDP WebAuthn ; n'existe ni sous Firefox ni sous WebKit).
 // Les tests partagent la page et l'authentificateur : ils s'exécutent dans l'ordre.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import path from "node:path";
 import { type Browser, type CDPSession, type Page, type TestInfo, expect, request, test } from "@playwright/test";
@@ -1068,6 +1069,69 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   await expect(page.locator(".rich p", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
   expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
   expect(problems).toEqual([]);
+});
+
+test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
+  // AC-COLLAB-1 (P1-T11d) : deux agents ont la même demande ouverte et répondent. Le premier envoi part ; le second
+  // est refusé avec le message de collision et la réponse reste dans le champ. « Recharger en gardant ma réponse »
+  // montre la réponse du premier agent et remet la réponse du second dans le champ ; il peut alors l'envoyer.
+  // Second agent : session posée en base (jeton de test de faible entropie, empreinte SHA-256 comme en production).
+  const raw = Buffer.alloc(32, 0xcd);
+  const hash = createHash("sha256").update(raw).digest("hex");
+  sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('karim@example.org', 'Karim', 'agent') RETURNING id)
+        INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${hash}', 'hex'), id, now() + interval '1 day' FROM a`);
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-collision@example.org', 'reply-collision.example.org', 'imap', 993, 'smtp', 465, 'mailbox-collision', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Samir') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'samir@example.net', id FROM c)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Deux réponses en même temps', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Deux réponses en même temps'");
+  const sent = () => sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                          WHERE c.number = ${number} AND m.kind = 'public_reply'`);
+  const first = await signedInTab(browser, info, { language: "fr" });
+  const second = await browser.newContext({ baseURL: info.project.use.baseURL, locale: "fr", extraHTTPHeaders: { "Accept-Language": "fr" } });
+  // Même cookie que celui de la connexion de l'admin (domaine, drapeaux), avec le jeton du second agent.
+  const admin = (await page.context().cookies()).find((c) => c.name === "__Host-sid");
+  if (!admin) throw new Error("pas de session admin");
+  await second.addCookies([{ ...admin, value: raw.toString("base64url") }]);
+  const other = await second.newPage();
+  const errors: string[] = [];
+  for (const tab of [first.tab, other]) {
+    tab.on("console", (msg) => {
+      // Le refus 409 est attendu : Chromium l'écrit dans la console comme une ressource en échec.
+      if ((msg.type() === "error" || msg.type() === "warning") && !msg.text().includes("409")) errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.goto(`/c/WS-${number}`);
+  }
+  await first.tab.getByLabel("Répondre au contact").fill("Réponse d'Aïcha");
+  const draft = "Réponse de Karim,\nsur deux lignes.";
+  await other.getByLabel("Répondre au contact").fill(draft);
+  const ok = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await first.tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await ok).status()).toBe(200);
+  const refused = other.waitForResponse((r) => r.url().endsWith("/reply"));
+  await other.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await refused).status()).toBe(409);
+  await expect(other.locator("#reply-status")).toContainText("La demande a changé pendant que vous écriviez");
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue(draft);
+  expect(sent()).toBe("1");
+  await other.getByRole("button", { name: "Recharger en gardant ma réponse" }).click();
+  await expect(other.locator(".rich p", { hasText: "Réponse d'Aïcha" })).toBeVisible();
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue(draft);
+  await expect(other.locator("#reply-status")).toHaveText("Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d'envoyer.");
+  // Un nouveau rechargement ne remet plus rien : la réponse gardée ne sert qu'une fois.
+  expect(await other.evaluate(() => window.sessionStorage.length)).toBe(0);
+  const again = other.waitForResponse((r) => r.url().endsWith("/reply"));
+  await other.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await again).status()).toBe(200);
+  await expect(other.locator(".rich p", { hasText: "sur deux lignes." })).toBeVisible();
+  expect(sent()).toBe("2");
+  expect(errors).toEqual([]);
+  await first.context.close();
+  await second.close();
 });
 
 test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {
