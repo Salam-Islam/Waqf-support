@@ -28,26 +28,23 @@ Légende commune : trait plein = en service ; trait pointillé = prévu, pas enc
 
 Sources : `deploy/staging/compose.yaml`, `crates/web/src/lib.rs` (routes), `crates/mail/src/imap/mod.rs`, `crates/mail/src/smtp.rs`.
 
+La livraison (registre d'images, signature, propriétaire du serveur) est dessinée à part, en §11.
+
 ```mermaid
 flowchart LR
-  contact["Fidèle ou mosquée<br/>(écrit un email)"]
-  agent["Agent bénévole ou admin<br/>(navigateur, passkey)"]
-  owner["Propriétaire du serveur<br/>(SSH, livraison)"]
-  mailbox[("Boîte mail du support<br/>chez un fournisseur IMAP + SMTP")]
-  ws["Waqf Support<br/>(un serveur, un binaire, une base)"]
-  ghcr[("Registre d'images<br/>GHCR + journal Sigstore")]
+  contact["Fidèle ou mosquée"]
+  mailbox[("Boîte mail du support<br/>chez un fournisseur")]
+  agent["Agent bénévole<br/>navigateur, passkey"]
+  ws["Waqf Support<br/>un serveur, un binaire, une base"]
   widget["Widget et centre d'aide"]
-  llm["Modèle de langue (API)"]
+  llm["Modèle de langue"]
 
-  contact -->|email| mailbox
-  mailbox -->|réponse par email| contact
-  ws -->|"relève : IMAP sur TLS, port 993"| mailbox
-  ws -->|"envoi : SMTP chiffré, port 465 ou 587"| mailbox
-  agent -->|"HTTPS, TLS 1.3"| ws
-  owner -->|"deploy.sh : image signée, par digest"| ws
-  ghcr -->|"image vérifiée par cosign"| ws
+  contact <-->|email| mailbox
+  ws -->|"relève (IMAP)"| mailbox
+  ws -->|"envoi (SMTP)"| mailbox
+  agent -->|HTTPS| ws
   widget -.->|prévu| ws
-  ws -.->|"prévu : contenu masqué"| llm
+  ws -.->|prévu| llm
 ```
 
 Le serveur n'accepte aucune connexion entrante autre que HTTPS (et SSH pour le propriétaire). Il ne sort vers Internet que pour le
@@ -61,54 +58,59 @@ Sources : `deploy/staging/compose.yaml`, `Caddyfile`, `waqf-egress.sh`, `backup.
 <!-- schema: services -->
 ```mermaid
 flowchart TB
-  browser["Navigateur de l'agent"]
-  provider[("Fournisseur de la boîte mail")]
-
-  subgraph host["Serveur (Debian, Docker Compose)"]
-    egress["waqf-egress : filtre de l'hôte<br/>TCP 465, 587, 993 et DNS ; le reste est jeté"]
-    secrets[/"Dossier des secrets<br/>root:waqf-secrets, 0440"/]
-    blobs[/"Dossier blobs<br/>brut des emails et pièces jointes, 0700"/]
-    backups[/"Sauvegardes : pg_dump chaque nuit et avant chaque migration,<br/>contrôle d'ancienneté (36 h) chaque jour,<br/>essai de restauration chaque semaine"/]
-
-    subgraph stack["Pile waqf-staging : conteneurs en lecture seule, sans capacité"]
-      caddy["caddy<br/>ports 80 et 443, TLS 1.3, en-têtes de sécurité"]
-      app["app<br/>web + tâches de fond, utilisateur 65532"]
-      render["render<br/>copie des images, aucun réseau, aucun secret"]
-      postgres[("postgres 18<br/>aucun réseau, aucun port TCP")]
-      migrate["migrate<br/>ponctuel, rôle migrator"]
-      bootstrap["bootstrap<br/>ponctuel, premier déploiement"]
-      pgsocket[/"pgsocket : socket Unix en mémoire, 0770"/]
-      exchange[/"render_exchange : dossier en mémoire, 0700"/]
+  agent["Agent (navigateur)"]
+  subgraph host["Un serveur Linux, Docker Compose"]
+    subgraph stack["Conteneurs"]
+      caddy["caddy<br/>proxy HTTPS, seul port public"]
+      app["app<br/>pages web et tâches de fond"]
+      postgres[("postgres<br/>aucun réseau")]
+      render["render<br/>copie des images, aucun réseau"]
+      subgraph oneshot["Lancés à la livraison, puis arrêtés"]
+        migrate["migrate<br/>schéma de la base"]
+        bootstrap["bootstrap<br/>première installation"]
+      end
     end
+    disk[/"Disque du serveur<br/>emails bruts, pièces jointes, sauvegardes"/]
+    egress["Pare-feu de sortie<br/>courrier et DNS seulement"]
   end
+  mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
 
-  browser -->|"HTTPS (réseau edge)"| caddy
-  caddy -->|"HTTP app:8080 (réseau internal, sans sortie)<br/>/readyz et /tasksz refusés, X-Waqf-Client-Ip écrasé"| app
-  app --- pgsocket
-  migrate --- pgsocket
-  bootstrap --- pgsocket
-  pgsocket -->|"scram-sha-256"| postgres
-  app ---|"dépose .req, lit .png ou .err"| exchange
-  render --- exchange
-  app -->|"réseau mail"| egress
-  egress -->|"IMAP 993, SMTP 465 ou 587"| provider
-  secrets -.->|"montés fichier par fichier"| app
-  secrets -.-> postgres
-  app --- blobs
-  postgres -.->|"docker exec pg_dump"| backups
+  agent -->|HTTPS| caddy
+  caddy -->|HTTP interne| app
+  app -->|socket Unix| postgres
+  app <-->|dossier en mémoire| render
+  migrate -.-> postgres
+  bootstrap -.-> postgres
+  app --> disk
+  postgres -->|sauvegarde chaque nuit| disk
+  app --> egress
+  egress --> mailbox
 ```
+
+Le dessin ne montre que les briques et leurs liens. Le détail, service par service :
+
+| Service | Réseaux | Secrets lus | Stockage | Limites |
+|---|---|---|---|---|
+| `caddy` | `edge` (Internet), `internal` | aucun | certificats (volume) | 256 Mio ; seule capacité : écouter sur 80 et 443 |
+| `app` | `internal`, `mail` (sortie filtrée) | `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` | dossier blobs de l'hôte (0700), socket de la base, dossier d'échange | 1 Gio ; utilisateur 65532 ; aucune capacité |
+| `postgres` | aucun | `superuser_password`, `migrator_password`, `db_password` | données (volume), socket Unix en mémoire (0770) | 1 Gio ; utilisateur 999 ; aucune capacité |
+| `render` | aucun | aucun | dossier d'échange en mémoire (0700, 96 Mio) | 1,5 Gio, 1 processeur ; aucune capacité |
+| `migrate` | `internal` | `migrator_password` | socket de la base | lancé par `deploy.sh`, puis arrêté |
+| `bootstrap` | `internal` | `superuser_password` | socket de la base | lancé une fois, à la première installation |
 
 Points à retenir :
 
-- **Un seul point d'entrée** : `caddy`. `app` n'a pas de port publié, `postgres` et `render` n'ont aucun réseau.
-- **Même image** pour `app`, `render`, `migrate` et `bootstrap` (distroless, utilisateur 65532), désignée par son digest, jamais par une étiquette.
-- **Un secret par service** : `app` lit `csrf_key`, `db_password`, `ip_hash_key`, `reply_key`, `mailbox-support` ; `migrate` lit
-  `migrator_password` ; `bootstrap` lit `superuser_password` ; `render` n'en lit aucun.
-- **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`, filtrée
-  sur l'hôte par `waqf-egress`).
+- **Un seul point d'entrée** : `caddy` (TLS 1.3, en-têtes de sécurité). `app` n'a pas de port publié, `postgres` et `render` n'ont aucun réseau.
+- **Tous les conteneurs** sont en lecture seule, sans élévation de privilège possible (`no-new-privileges`), avec plafond de mémoire et de processus.
+- **Même image** pour `app`, `render`, `migrate` et `bootstrap` (distroless, utilisateur 65532), désignée par son digest signé, jamais par une étiquette.
+- **Base sans réseau** : `app` la joint par un socket Unix dans un dossier en mémoire, avec mot de passe (scram-sha-256).
+- **Trois réseaux** : `edge` (Caddy vers Internet), `internal` (Caddy vers `app`, sans sortie) et `mail` (sortie de `app`). Sur l'hôte,
+  `waqf-egress` ne laisse sortir de `mail` que le courrier (TCP 465, 587, 993) et le DNS ; le reste est jeté, IPv6 compris.
 - **Sondes** : `/healthz` est public ; `/readyz` (base et rôle) et `/tasksz` (tâches de fond, §4) ne se lisent que depuis le
-  réseau interne, Caddy les refuse de l'extérieur.
-- **Sauvegardes** : sur le même serveur. La copie chiffrée hors serveur n'existe pas encore (§12).
+  réseau interne : Caddy les refuse de l'extérieur. Caddy écrase aussi l'en-tête `X-Waqf-Client-Ip`.
+- **Sauvegardes** : `pg_dump` chaque nuit et avant chaque migration, contrôle d'ancienneté (36 h) chaque jour, essai de restauration
+  chaque semaine. Elles sont **sur le même serveur** : elles protègent d'une erreur, pas de la perte du serveur. Le brut des emails
+  n'a pas de copie ; la boîte mail garde les originaux. La copie chiffrée hors serveur n'existe pas encore (§12).
 
 ## 3. Crates et sens des dépendances
 
@@ -159,43 +161,41 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et neuf boucles de fond, chacune surveillée. Il n'y a pas de service
-« worker » séparé.
+Le conteneur `app` est **un seul processus** : le serveur web et neuf tâches de fond, chacune surveillée. Il n'y a pas de service
+« worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
 ```mermaid
 flowchart TB
-  subgraph proc["Processus app (un seul conteneur)"]
-    web["web<br/>pages htmx, sondes /healthz, /readyz, /tasksz"]
-    health["jobs::health<br/>battements et verdicts, en mémoire"]
-    subgraph tasks["Neuf boucles de fond, sous jobs::supervise"]
-      subgraph inbound["Courrier reçu"]
-        releve["releve<br/>IMAP vers registre et blobs"]
-        traitement["traitement<br/>registre vers demandes"]
-        copie_images["copie_images<br/>échange avec render"]
-        purge_pieces_jointes["purge_pieces_jointes<br/>contenu supprimé après 90 jours"]
+  subgraph proc["Processus app"]
+    web["Serveur web<br/>pages et sondes"]
+    subgraph tasks["Neuf tâches de fond, surveillées et relancées"]
+      direction LR
+      subgraph watch["Échéances et contrôles"]
+        direction TB
+        reveil["reveil"]
+        canari["canari"]
+        empreinte_audit["empreinte_audit"]
       end
       subgraph outbound["Courrier envoyé"]
-        envoi["envoi<br/>outbox vers SMTP, toutes les 5 s"]
-        controle_envoyes["controle_envoyes<br/>résultat inconnu : dossier Envoyés"]
+        direction TB
+        envoi["envoi"]
+        controle_envoyes["controle_envoyes"]
       end
-      subgraph watch["Échéances et contrôles"]
-        reveil["reveil<br/>demandes reportées, chaque minute"]
-        canari["canari<br/>une sonde par heure et par boîte"]
-        empreinte_audit["empreinte_audit<br/>une fois par jour"]
+      subgraph inbound["Courrier reçu"]
+        direction TB
+        releve["releve"]
+        traitement["traitement"]
+        copie_images["copie_images"]
+        purge_pieces_jointes["purge_pieces_jointes"]
       end
     end
   end
   pg[("PostgreSQL")]
-  box[("Boîte mail (IMAP, SMTP)")]
-
-  tasks -->|"un battement à chaque mise en attente"| health
-  health -->|"lu par /tasksz, réseau interne seulement"| web
+  box[("Boîte mail")]
   web --> pg
   tasks --> pg
-  inbound -->|"relève"| box
-  outbound -->|"envoi"| box
-  watch -->|"sonde et empreinte"| box
+  tasks --> box
 ```
 
 | Tâche | Lancée quand | Ce qu'elle fait |
@@ -368,7 +368,7 @@ particulier des demandes « sensibles » : une étiquette ordinaire suffit (migr
 Source : `crates/store/src/conversation.rs` (`PgRepo::commit`), `crates/store/migrations/0003_audit_log.sql`.
 
 ```mermaid
-flowchart LR
+flowchart TB
   load["Lire la conversation<br/>et sa version"] --> decide["capacité typée, puis domain::decide<br/>pur : ni horloge, ni I/O<br/>hors transaction"]
   decide --> lock["BEGIN<br/>verrou de la ligne<br/>version revérifiée"]
   lock --> state["conversations<br/>version + 1"]
@@ -389,33 +389,32 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`.
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 28 tables sont dessinées en cinq groupes ; une
+table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
+**Demandes** : qui écrit, à quel sujet, avec quelles étiquettes.
+
 ```mermaid
 erDiagram
   contacts ||--o{ contact_emails : "a pour adresses"
   contacts ||--o{ conversations : "ouvre"
-  mailboxes ||--o{ conversations : "reçoit"
-  mailboxes ||--o{ inbound_emails : "relève"
   conversations ||--o{ messages : "contient"
   conversations ||--o{ conversation_events : "journal"
   conversations ||--o{ conversation_tags : "porte"
   tags ||--o{ conversation_tags : "étiquette"
-  messages ||--o| email_meta : "en-têtes"
-  messages ||--o{ attachments : "pièces jointes"
-  inbound_emails ||--o| inbound_outcomes : "issue"
-  messages ||--o{ inbound_outcomes : "devient"
   agents ||--o{ conversations : "assigné"
   agents ||--o{ messages : "auteur"
-  messages ||--o{ outbox : "à envoyer"
-  outbox ||--o{ outbound_emails : "remises"
-  messages ||--o{ outbound_emails : "trace d'envoi"
-  inbound_emails ||--o| inbound_starts : "débuts de traitement"
-  inbound_emails ||--o| inbound_purges : "brut purgé"
-  mailboxes ||--o{ canary_probes : "sondes"
-  inbound_emails ||--o| canary_probes : "sonde revenue"
 
+  contacts {
+    uuid id PK
+    timestamptz erased_at
+  }
+  contact_emails {
+    citext email PK
+    uuid contact_id FK
+    email_status status
+  }
   conversations {
     uuid id PK
     bigint number UK
@@ -438,15 +437,37 @@ erDiagram
     int schema_version
     timestamptz at
   }
-  contacts {
+  tags {
     uuid id PK
-    timestamptz erased_at
+    jsonb label
+    timestamptz archived_at
   }
-  contact_emails {
-    citext email PK
-    uuid contact_id FK
-    email_status status
+  conversation_tags {
+    uuid conversation_id PK
+    uuid tag_id PK
   }
+  agents {
+    uuid id PK
+    citext email UK
+    agent_role role
+  }
+```
+
+**Courrier reçu** : de la boîte mail au message d'une demande.
+
+```mermaid
+erDiagram
+  mailboxes ||--o{ conversations : "reçoit"
+  mailboxes ||--o{ inbound_emails : "relève"
+  inbound_emails ||--o| inbound_outcomes : "issue"
+  inbound_emails ||--o| inbound_starts : "débuts de traitement"
+  inbound_emails ||--o| inbound_purges : "brut purgé"
+  messages ||--o{ inbound_outcomes : "devient"
+  messages ||--o| email_meta : "en-têtes"
+  messages ||--o{ attachments : "pièces jointes"
+  mailboxes ||--o{ canary_probes : "sondes"
+  inbound_emails ||--o| canary_probes : "sonde revenue"
+
   mailboxes {
     uuid id PK
     citext address UK
@@ -462,6 +483,14 @@ erDiagram
     uuid inbound_id PK
     uuid message_id FK
   }
+  inbound_starts {
+    uuid inbound_id PK
+    smallint starts
+  }
+  inbound_purges {
+    uuid inbound_id PK
+    text reason
+  }
   email_meta {
     uuid message_id_pk PK
     jsonb auth_results
@@ -473,20 +502,23 @@ erDiagram
     scan_status scan
     timestamptz expires_at
   }
-  tags {
+  canary_probes {
     uuid id PK
-    jsonb label
-    timestamptz archived_at
+    uuid mailbox_id FK
+    bytea token_hash UK
+    uuid inbound_id FK
+    timestamptz seen_at
   }
-  conversation_tags {
-    uuid conversation_id PK
-    uuid tag_id PK
-  }
-  agents {
-    uuid id PK
-    citext email UK
-    agent_role role
-  }
+```
+
+**Courrier envoyé** : la file d'envoi et la trace de chaque remise.
+
+```mermaid
+erDiagram
+  messages ||--o{ outbox : "à envoyer"
+  outbox ||--o{ outbound_emails : "remises"
+  messages ||--o{ outbound_emails : "trace d'envoi"
+
   outbox {
     uuid id PK
     outbox_kind kind
@@ -503,24 +535,9 @@ erDiagram
     bytea raw_sha256
     int attempt
   }
-  inbound_starts {
-    uuid inbound_id PK
-    smallint starts
-  }
-  inbound_purges {
-    uuid inbound_id PK
-    text reason
-  }
-  canary_probes {
-    uuid id PK
-    uuid mailbox_id FK
-    bytea token_hash UK
-    uuid inbound_id FK
-    timestamptz seen_at
-  }
 ```
 
-Comptes, sessions et tables sans lien de clé étrangère :
+**Comptes et sessions.**
 
 ```mermaid
 erDiagram
@@ -567,12 +584,12 @@ erDiagram
     text key PK
     jsonb value
   }
-  audit_anchors {
-    uuid id PK
-    bigint seq
-    bytea hash
-    timestamptz sent_at
-  }
+```
+
+**Audit** : tables sans clé étrangère.
+
+```mermaid
+erDiagram
   audit_log {
     bigint seq PK
     text action
@@ -581,6 +598,12 @@ erDiagram
   }
   chain_lock {
     boolean id PK
+  }
+  audit_anchors {
+    uuid id PK
+    bigint seq
+    bytea hash
+    timestamptz sent_at
   }
 ```
 
@@ -611,7 +634,7 @@ elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela 
 Sources : `.github/workflows/ci.yml`, `deploy/staging/deploy.sh`.
 
 ```mermaid
-flowchart LR
+flowchart TB
   pr["Pull request"] --> ci["CI : check, gitleaks, kani, mutants,<br/>e2e, image"]
   ci -->|"fusion dans main"| publish["publish : image construite,<br/>Trivy bloquant sur une archive"]
   publish --> push["GHCR, par digest"]

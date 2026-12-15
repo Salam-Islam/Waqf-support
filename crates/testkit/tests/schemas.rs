@@ -40,6 +40,27 @@ fn diagram(name: &str) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(lines)
 }
 
+/// Nœuds du sous-graphe `name` : ses lignes jusqu'au `end` qui le ferme. Les sous-groupes qu'il contient sont
+/// traversés : leurs nœuds sont gardés, pas leurs titres ni leurs réglages.
+fn subgraph(lines: &[String], name: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let opening = format!("subgraph {name}");
+    let start = lines.iter().position(|l| l.starts_with(&opening)).ok_or(format!("sous-graphe `{name}` absent"))?;
+    let (mut nodes, mut depth) = (Vec::new(), 1_u32);
+    for line in lines.iter().skip(start + 1) {
+        if line.starts_with("subgraph ") {
+            depth += 1;
+        } else if line == "end" {
+            depth -= 1;
+        } else if !line.starts_with("direction ") {
+            nodes.push(line.clone());
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    Ok(nodes)
+}
+
 fn is_name(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
@@ -116,9 +137,8 @@ fn ac_docs_schemas_services_match_staging_compose() -> TestResult {
     }
     assert!(!real.is_empty(), "aucun service lu dans deploy/staging/compose.yaml");
     let lines = diagram("services")?;
-    let start = lines.iter().position(|l| l.starts_with("subgraph stack")).ok_or("sous-graphe `stack` absent")?;
     let mut drawn = BTreeSet::new();
-    for line in lines.iter().skip(start + 1).take_while(|l| l.as_str() != "end") {
+    for line in subgraph(&lines, "stack")? {
         let id: String = line.chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
         // Les volumes (`id[/"…"/]`) ne sont pas des services.
         if !id.is_empty() && !line.get(id.len()..).is_some_and(|rest| rest.starts_with("[/")) {
@@ -173,19 +193,10 @@ fn ac_docs_schemas_tasks_match_app_main() -> TestResult {
     let real = task_names(&read("crates/app/src/main.rs")?);
     assert!(!real.is_empty(), "aucune tâche de fond lue dans crates/app/src/main.rs");
     let lines = diagram("tasks")?;
-    let start = lines.iter().position(|l| l.starts_with("subgraph tasks")).ok_or("sous-graphe `tasks` absent")?;
-    // Les tâches sont rangées en sous-groupes : on lit jusqu'au `end` qui ferme `tasks`.
-    let (mut drawn, mut depth) = (BTreeSet::new(), 1_u32);
-    for line in lines.iter().skip(start + 1) {
-        if line.starts_with("subgraph ") {
-            depth += 1;
-        } else if line == "end" {
-            depth -= 1;
-        } else if let Some((id, _)) = line.split_once('[') {
+    let mut drawn = BTreeSet::new();
+    for line in subgraph(&lines, "tasks")? {
+        if let Some((id, _)) = line.split_once('[') {
             drawn.insert(id.to_owned());
-        }
-        if depth == 0 {
-            break;
         }
     }
     assert_eq!(
