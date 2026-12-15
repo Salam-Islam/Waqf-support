@@ -138,6 +138,8 @@ struct ConversationPage<'a> {
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
     assignee_name: String,
     priority: &'static str,
+    /// Langue de la demande en lecture seule : (code, nom dans sa langue) ; `None` : inconnue.
+    language: Option<(String, String)>,
     messages: Vec<Message>,
     older: i64,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
@@ -191,6 +193,11 @@ struct Triage {
     more: Vec<(&'static str, &'static str)>,
     priority: String,
     priorities: [(&'static str, &'static str); 4],
+    /// Langue de la demande (code), et celles qu'on peut choisir : (code, nom dans sa langue).
+    language: Option<String>,
+    languages: [(&'static str, &'static str); 9],
+    /// Langue écrite avant la liste, hors d'elle : affichée par son code, sans être proposée.
+    unlisted: Option<String>,
     assignee: Option<String>,
     /// L'agent connecté : « Me l'assigner » (même route, sa propre identité).
     me: String,
@@ -212,6 +219,25 @@ fn status_actions(status: &str, admin: bool) -> Vec<(&'static str, &'static str)
         .filter(|(value, _, from)| from.contains(&status) && (admin || *value != "not-spam"))
         .map(|(value, key, _)| (value, key))
         .collect()
+}
+
+/// Langues qu'un agent peut donner à une demande (P1-T13c3) : celles que la réception sait reconnaître
+/// (`domain::language`), chacune nommée dans sa propre langue, les plus fréquentes d'abord.
+const LANGUAGES: [(&str, &str); 9] = [
+    ("fr", "Français"),
+    ("ar", "العربية"),
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("nl", "Nederlands"),
+    ("pt", "Português"),
+    ("tr", "Türkçe"),
+];
+
+/// (code, nom) d'une langue de la liste, seulement pour son code exact.
+pub(crate) fn known_language(code: &str) -> Option<(&'static str, &'static str)> {
+    LANGUAGES.into_iter().find(|(known, _)| *known == code)
 }
 
 pub(crate) fn priority_key(priority: &str) -> Option<&'static str> {
@@ -311,6 +337,9 @@ pub(crate) async fn page(
             me: principal.agent().to_string(),
             priority: head.priority.clone(),
             priorities,
+            language: head.language.clone(),
+            languages: LANGUAGES,
+            unlisted: head.language.clone().filter(|code| known_language(code).is_none()),
             assignee: head.assignee_id.clone(),
             agents: agents.into_iter().map(|a| (a.id, neutralize_bidi(&a.display_name))).collect(),
         })
@@ -350,6 +379,7 @@ pub(crate) async fn page(
         (offers("resolve"), "resolve", "action-resolve", "click", "#status-resolve", Some("e")),
         (offers("reopen"), "reopen", "action-reopen", "click", "#status-reopen", None),
         (triage.is_some(), "priority", "triage-priority", "focus", "#triage-priority", Some("p")),
+        (triage.is_some(), "language", "details-language", "focus", "#triage-language", None),
         (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
@@ -408,6 +438,11 @@ pub(crate) async fn page(
             screen,
             assignee_name: neutralize_bidi(head.assignee_name.as_deref().unwrap_or_default()),
             priority: priority_key(&head.priority).unwrap_or("priority-normal"),
+            // Une langue hors de la liste (écrite avant elle) s'affiche par son code.
+            language: head.language.as_deref().map(|code| {
+                let name = known_language(code).map_or(code, |(_, name)| name);
+                (code.to_owned(), name.to_owned())
+            }),
             open: head.status == "open",
             recent,
             number,

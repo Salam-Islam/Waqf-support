@@ -110,6 +110,8 @@ fn any_conversation(tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION]) ->
         assignee: if kani::any() { Some(any_agent()) } else { None },
         priority: Priority::ALL[usize::from(kani::any::<u8>() % 4)],
         tags,
+        // Sans allocation (Kani) : la langue ne joue sur aucun invariant prouvé ici, testée dans `conversation_tests`.
+        language: None,
         version: assumed(Version::new(kani::any())),
     }
 }

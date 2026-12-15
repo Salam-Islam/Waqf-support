@@ -5,6 +5,7 @@ use crate::authz::{CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanRe
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
+use crate::locale::Locale;
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -16,6 +17,8 @@ pub struct Conversation {
     pub(crate) priority: Priority,
     /// Emplacements fixes, sans doublon : borné par construction et sans allocation (vérifiable par Kani).
     pub(crate) tags: [Option<TagId>; limits::MAX_TAGS_PER_CONVERSATION],
+    /// Langue de la demande (P1-T13c) : inconnue tant que la réception ou un agent ne l'a pas fixée.
+    pub(crate) language: Option<Locale>,
     pub(crate) version: Version,
 }
 
@@ -28,6 +31,7 @@ impl Conversation {
         assignee: Option<AgentId>,
         priority: Priority,
         tags: &[TagId],
+        language: Option<Locale>,
         version: Version,
     ) -> Result<Self, DomainError> {
         let mut slots = [None; limits::MAX_TAGS_PER_CONVERSATION];
@@ -37,7 +41,7 @@ impl Conversation {
         for (slot, tag) in slots.iter_mut().zip(tags) {
             *slot = Some(*tag);
         }
-        Ok(Self { id, status, assignee, priority, tags: slots, version })
+        Ok(Self { id, status, assignee, priority, tags: slots, language, version })
     }
     pub fn assignee(&self) -> Option<AgentId> {
         self.assignee
@@ -47,6 +51,9 @@ impl Conversation {
     }
     pub fn tags(&self) -> impl Iterator<Item = TagId> + '_ {
         self.tags.iter().flatten().copied()
+    }
+    pub fn language(&self) -> Option<&Locale> {
+        self.language.as_ref()
     }
     pub fn status(&self) -> ConversationStatus {
         self.status
@@ -93,6 +100,16 @@ pub enum Command {
     SetPriority {
         cap: CanAssign,
         priority: Priority,
+    },
+    /// Corrige la langue de la demande (P1-T13c3) ; refusée sans effet si elle est déjà celle-là.
+    SetLanguage {
+        cap: CanAssign,
+        language: Locale,
+    },
+    /// La réception fixe la langue lue dans l'email (P1-T13c2) : une seule fois, refusée sans effet si elle est connue.
+    SetLanguageFromEmail {
+        cap: CanIngest,
+        language: Locale,
     },
     Snooze {
         cap: CanAssign,
@@ -141,6 +158,7 @@ pub enum Command {
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
+/// `LanguageChanged` ne porte qu'un code de langue (`ar`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     ConversationOpened { id: ConversationId },
@@ -149,6 +167,7 @@ pub enum Event {
     Tagged { tag: TagId },
     Untagged { tag: TagId },
     PriorityChanged { to: Priority },
+    LanguageChanged { to: Locale },
     StatusChanged { to: ConversationStatus },
     PublicReplyQueued { author: AgentId, message: MessageId },
     PublicReplySent { message: MessageId },
@@ -187,6 +206,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::MarkSpamBySystem { .. }
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. }
+        | Command::SetLanguageFromEmail { .. }
         | Command::WakeSnoozed => Actor::System,
         Command::NotSpam { cap } => Actor::Agent(cap.agent()),
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
@@ -194,6 +214,7 @@ fn command_actor(command: &Command) -> Actor {
         Command::Assign { cap, .. }
         | Command::Tag { cap, .. }
         | Command::SetPriority { cap, .. }
+        | Command::SetLanguage { cap, .. }
         | Command::Untag { cap, .. }
         | Command::Snooze { cap, .. }
         | Command::Resolve { cap }
@@ -237,6 +258,13 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
             return Err(DomainError::NoChange);
         }
         Command::SetPriority { priority, .. } => return Ok(vec![Event::PriorityChanged { to: priority }]),
+        Command::SetLanguage { language, .. } if conversation.language.as_ref() == Some(&language) => {
+            return Err(DomainError::NoChange);
+        }
+        Command::SetLanguageFromEmail { .. } if conversation.language.is_some() => return Err(DomainError::NoChange),
+        Command::SetLanguage { language, .. } | Command::SetLanguageFromEmail { language, .. } => {
+            return Ok(vec![Event::LanguageChanged { to: language }]);
+        }
         Command::Snooze { until, .. } => Trigger::Snooze { until },
         Command::Resolve { cap } => Trigger::Resolve { by: Actor::Agent(cap.agent()) },
         Command::Reopen { .. } => Trigger::Reopen,
@@ -307,6 +335,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
                 assignee: None,
                 priority: Priority::Normal,
                 tags: [None; limits::MAX_TAGS_PER_CONVERSATION],
+                language: None,
                 version: Version::INITIAL,
             })));
         }
@@ -321,6 +350,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
             Event::PriorityChanged { to } => conversation.priority = *to,
+            Event::LanguageChanged { to } => conversation.language = Some(to.clone()),
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {

@@ -117,6 +117,8 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         | Command::Assign { .. }
         | Command::Tag { .. }
         | Command::SetPriority { .. }
+        | Command::SetLanguage { .. }
+        | Command::SetLanguageFromEmail { .. }
         | Command::Untag { .. }
         | Command::SendPublicReply { .. } => None,
     }

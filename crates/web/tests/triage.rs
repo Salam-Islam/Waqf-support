@@ -369,3 +369,51 @@ async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
     assert_eq!(redirect, Some(format!("/c/WS-{n}?view=pending")));
     Ok(())
 }
+
+/// P1-T13c3 : la langue de la demande se lit dans « Détails » (inconnue tant que rien ne l'a fixée) et l'agent la
+/// corrige : un code de la liste seulement, événement `LanguageChanged` à son nom et ligne d'audit, sans autre donnée.
+/// Même langue : 409 sans rien écrire. Un `viewer` la lit sans pouvoir la changer.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t13c_agent_can_correct_language_audited(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(r#"<select id="triage-language" name="value">"#), "{html}");
+    assert!(html.contains(r#"<option value="" disabled selected>Inconnue</option>"#), "{html}");
+    let version = form_version(&app, n, &agent).await?;
+    for bad in ["", "AR", "ar-MA", "fa", "xx", "ar%20"] {
+        let code = post(&app, n, "language", &agent, form(&version, bad), true).await?.0;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(post(&app, n, "language", &viewer, form(&version, "ar"), true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, n, "language", &agent, form(&version, "ar"), true).await?.0, StatusCode::OK);
+    let (language, version_after): (Option<String>, i64) =
+        sqlx::query_as("SELECT language, version FROM conversations WHERE number = $1")
+            .bind(n)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((language.as_deref(), version_after), (Some("ar"), 1));
+    assert_eq!(events(&pool, "LanguageChanged").await?, vec![serde_json::json!({ "language": "ar" })]);
+    let actor: (String, Option<String>) =
+        sqlx::query_as("SELECT actor_kind, actor_id::text FROM conversation_events WHERE type = 'LanguageChanged'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(actor.0, "agent");
+    let audit: Vec<(String, Option<String>, serde_json::Value)> = sqlx::query_as(
+        "SELECT action, actor_id::text, details FROM audit.audit_log WHERE action = 'conversation.language_set'",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(audit, vec![("conversation.language_set".to_owned(), actor.1, serde_json::json!({ "language": "ar" }))]);
+    let fresh = form_version(&app, n, &agent).await?;
+    let (code, _, body) = post(&app, n, "language", &agent, form(&fresh, "ar"), true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(body.contains("déjà le cas"), "{body}");
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(r#"<option value="ar" lang="ar" selected>العربية</option>"#), "{html}");
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
+    assert!(html.contains(r#"<dd><bdi lang="ar">العربية</bdi></dd>"#) && !html.contains("/language"), "{html}");
+    Ok(())
+}

@@ -20,7 +20,7 @@ fn principal(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error
 
 fn state(status: ConversationStatus, assignee: Option<AgentId>) -> StateResult {
     let id = ConversationId::from_uuid(Uuid::from_u128(7))?;
-    let conversation = Conversation::restore(id, status, assignee, Priority::Normal, &[], Version::INITIAL)?;
+    let conversation = Conversation::restore(id, status, assignee, Priority::Normal, &[], None, Version::INITIAL)?;
     Ok(State::Opened(Box::new(conversation)))
 }
 

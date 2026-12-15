@@ -1,7 +1,7 @@
-//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité et étiquettes (P1-T11b2). Un formulaire de deux champs,
+//! Tri d'une conversation depuis sa page (P1-T11a) : statut, assignation, priorité, étiquettes (P1-T11b2) et langue (P1-T13c3). Un formulaire de deux champs,
 //! `version` (celle de la page) et `value` ; il faut pouvoir traiter les conversations (`can_assign`), sinon 403. La
 //! page périmée est refusée (409) sans rien écrire. Toute décision passe par `domain::decide`. « Pas un spam » est
-//! réservé à l'admin (403 sinon) et inscrit au journal d'audit.
+//! réservé à l'admin (403 sinon) et inscrit au journal d'audit, comme la correction de la langue (un code de la liste).
 
 use std::time::Duration;
 
@@ -10,14 +10,15 @@ use axum::extract::{Path, State};
 use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign};
 use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
-use domain::{AgentId, ConversationNumber, TagId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationNumber, Locale, TagId, Timestamp, Version, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
+use crate::conversation_page::known_language;
 use crate::inbox::conversation_location;
 use crate::session::signed_in;
 use crate::{AppState, no_store};
@@ -27,6 +28,7 @@ pub(crate) enum Kind {
     Assign,
     Status,
     Priority,
+    Language,
     Tag,
     Untag,
 }
@@ -89,6 +91,15 @@ pub(crate) async fn set_priority(
     run(Kind::Priority, state, headers, number, form).await
 }
 
+pub(crate) async fn set_language(
+    state: State<AppState>,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Language, state, headers, number, form).await
+}
+
 pub(crate) async fn tag(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
     run(Kind::Tag, state, headers, number, form).await
 }
@@ -97,14 +108,24 @@ pub(crate) async fn untag(state: State<AppState>, headers: HeaderMap, number: Pa
     run(Kind::Untag, state, headers, number, form).await
 }
 
-/// Ligne d'audit de « pas un spam » : l'admin et la conversation. Aucune donnée personnelle.
-fn not_spam_audit(admin: AgentId, conversation: domain::ConversationId) -> Result<AuditEntry, RepoError> {
+/// Ligne d'audit de « pas un spam » (sans détail) ou de la langue corrigée (son code) : l'agent et la conversation.
+/// Aucune donnée personnelle.
+fn triage_audit(
+    agent: AgentId,
+    conversation: domain::ConversationId,
+    language: Option<&'static str>,
+) -> Result<AuditEntry, RepoError> {
+    let code = |text| AuditCode::from_static(text).map_err(|_| RepoError::Corrupt);
+    let mut details = AuditDetails::default();
+    if let Some(language) = language {
+        details.insert(code("language")?, AuditValue::Code(code(language)?)).map_err(|_| RepoError::Corrupt)?;
+    }
     Ok(AuditEntry {
-        actor: AuditActor::Agent(admin),
-        action: AuditCode::from_static("conversation.not_spam").map_err(|_| RepoError::Corrupt)?,
+        actor: AuditActor::Agent(agent),
+        action: code(if language.is_some() { "conversation.language_set" } else { "conversation.not_spam" })?,
         target: Some(AuditTarget::new("conversation", conversation.as_uuid()).map_err(|_| RepoError::Corrupt)?),
         ip_hash: None,
-        details: AuditDetails::default(),
+        details,
     })
 }
 
@@ -142,6 +163,9 @@ async fn run(
         Kind::Assign => AgentId::parse(&value).ok().map(|agent| Command::Assign { cap, agent }),
         Kind::Status => status_command(cap, admin, &value, now),
         Kind::Priority => Priority::parse(&value).map(|priority| Command::SetPriority { cap, priority }),
+        Kind::Language => known_language(&value)
+            .and_then(|(code, _)| Locale::parse(code).ok())
+            .map(|language| Command::SetLanguage { cap, language }),
         Kind::Tag => TagId::parse(&value).ok().map(|tag| Command::Tag { cap, tag }),
         Kind::Untag => TagId::parse(&value).ok().map(|tag| Command::Untag { cap, tag }),
     };
@@ -155,7 +179,8 @@ async fn run(
         if conversation.version() != expected {
             return Ok(Outcome::Refused("triage-stale"));
         }
-        let audit = matches!(command, Command::NotSpam { .. });
+        let audit = matches!(command, Command::NotSpam { .. } | Command::SetLanguage { .. });
+        let language = known_language(&value).map(|(code, _)| code).filter(|_| matches!(kind, Kind::Language));
         let decided = match decide(&Conversation::Opened(Box::new(conversation)), command, now) {
             Ok(decided) => decided,
             Err(DomainError::NoChange) => return Ok(Outcome::Refused("triage-no-change")),
@@ -163,7 +188,7 @@ async fn run(
             Err(DomainError::TooManyTags) => return Ok(Outcome::Refused("triage-too-many-tags")),
             Err(error) => return Err(RepoError::Domain(error)),
         };
-        let entry = audit.then(|| not_spam_audit(principal.agent(), id)).transpose()?;
+        let entry = audit.then(|| triage_audit(principal.agent(), id, language)).transpose()?;
         repo.commit(Change { decided: &decided, now, outbox: &[], audit: entry.as_ref() }).await?;
         Ok::<_, RepoError>(Outcome::Done)
     };

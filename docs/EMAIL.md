@@ -171,6 +171,8 @@ Règle d'or : **dans le doute, la langue reste inconnue**. Une langue fausse est
    messagerie écrit souvent sa propre langue (`en-US`) dans cet en-tête.
 
 Ordre de priorité (`language::resolve`) : langue choisie par la personne (widget, plus tard) > langue détectée > langue du contact > inconnue.
+L'agent voit la langue de la demande dans « Détails » et la corrige (P1-T13c3, événement `LanguageChanged` et audit) ; la réception ne
+remplace jamais une langue déjà connue, donc jamais une correction.
 Les seuils sont dans `domain::limits` (`LANGUAGE_*`). Corpus : `fixtures/language/corpus.txt`, 176 textes inventés, dont 40 qui doivent
 rester inconnus (indonésien, suédois, polonais, roumain, bosniaque, albanais, haoussa, wolof, somali, arabe écrit en lettres latines,
 russe, persan, ourdou, sindhi, pachto…).

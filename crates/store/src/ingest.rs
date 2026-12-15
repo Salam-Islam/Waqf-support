@@ -246,6 +246,8 @@ pub struct Received<'a> {
 pub struct ReceptionCaps {
     pub open: CanIngest,
     pub status: CanIngest,
+    /// Langue de la demande (P1-T13c), fixée par `decide` : événement `LanguageChanged` au nom du système.
+    pub language: CanIngest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,11 +310,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
             }
             // Fixée une fois, par le premier message concluant du contact : elle ne change plus ensuite.
             if let Some(spoken) = for_request(language, r.category, sender, unproven) {
-                sqlx::query("UPDATE conversations SET language = coalesce(language, $2) WHERE id = $1::uuid")
-                    .bind(&id)
-                    .bind(spoken.as_str())
-                    .execute(&mut *tx)
-                    .await?;
+                set_language(&mut tx, &id, spoken.clone(), caps.language, r.now).await?;
             }
             (conversation, sender == SenderCheck::Mismatch)
         }
@@ -429,7 +427,7 @@ async fn open(
         "INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since, version,
                                     previous_conversation_id, language)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'email', $4, 'open', 'epoch'::timestamptz + $5 * interval '1 microsecond',
-                 $6, $7::uuid, $8)",
+                 $6, $7::uuid, NULL)",
     )
     .bind(id.to_string())
     .bind(contact)
@@ -438,8 +436,6 @@ async fn open(
     .bind(r.now.as_unix_micros())
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
-    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
-    .bind(for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false).map(domain::Locale::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;
@@ -448,7 +444,33 @@ async fn open(
         let change = Change { decided: &spam, now: r.now, outbox: &[], audit: None };
         write_change(tx, change, AuditActor::System, conversation.version()).await?;
     }
+    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
+    if let Some(spoken) = for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false) {
+        set_language(tx, &id.to_string(), spoken.clone(), caps.language, r.now).await?;
+    }
     Ok(id)
+}
+
+/// Langue fixée par la réception (P1-T13c), par `decide` : une langue déjà connue (de la réception ou d'un agent) ne
+/// change pas (`NoChange`, rien n'est écrit).
+async fn set_language(
+    tx: &mut PgConnection,
+    id: &str,
+    language: domain::Locale,
+    cap: CanIngest,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let Some(current) = read(tx, id).await? else { return Err(RepoError::NotFound) };
+    let version = current.version();
+    match decide(&State::Opened(Box::new(current)), Command::SetLanguageFromEmail { cap, language }, now) {
+        Ok(decided) => {
+            let change = Change { decided: &decided, now, outbox: &[], audit: None };
+            write_change(tx, change, AuditActor::System, version).await?;
+            Ok(())
+        }
+        Err(DomainError::NoChange) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn category_name(category: Category) -> &'static str {

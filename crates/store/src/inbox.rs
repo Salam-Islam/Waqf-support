@@ -203,6 +203,8 @@ pub struct ConversationHead {
     /// Nom affiché de l'agent assigné (lecture seule d'un `viewer`).
     pub assignee_name: Option<String>,
     pub priority: String,
+    /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -252,7 +254,8 @@ pub async fn conversation(
     let head: Option<ConversationHead> = sqlx::query_as(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
-                c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority
+                c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
+                c.language
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
          WHERE c.number = $1",
     )
