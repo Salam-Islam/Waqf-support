@@ -866,6 +866,8 @@ async fn ac_p1_t14_filter_by_language(pool: PgPool) -> R<()> {
     assert!(fr.contains(r#"<option value="und" dir="auto">Inconnue</option>"#), "{fr}");
     assert_eq!(chips(&fr), vec![("Langue العربية".to_owned(), "/inbox?view=open".to_owned())]);
     assert!(fr.contains(r#"<bdi lang="ar">العربية</bdi>"#), "le nom de la langue est lu dans sa langue : {fr}");
+    let (_, two) = get(&app, &open("language=ar&priority=normal"), &me, "fr").await?;
+    assert_eq!(two.matches("<bdi lang=").count(), 1, "seule la pastille de langue porte une langue : {two}");
     assert!(attr(&fr).contains(&format!(r#"href="/c/{}?view=open&language=ar""#, ws(arabic))), "{fr}");
     let (_, ar) = get(&app, &open("language=ar"), &me, "ar").await?;
     assert_eq!(chips(&ar), vec![("اللغة العربية".to_owned(), "/inbox?view=open".to_owned())]);
