@@ -158,6 +158,12 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         text.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
         html.map(|t| bounded(&t, limits::PARSED_MAX_BODY_CHARS)),
     );
+    let subject = bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS);
+    // Langue (P1-T13c) : lue dans le texte, sinon dans le texte tiré du HTML seul ; `Content-Language` en dernier.
+    let content_language = header_values(&message, "content-language").next();
+    let from_html = || html.as_deref().map(mail_parser::decoders::html::html_to_text);
+    let readable = text.clone().or_else(from_html).unwrap_or_default();
+    let language = domain::language::detect(&subject, &readable, content_language.as_deref());
     let attachments = file_parts(&message)
         .map(|part| Attachment {
             name: part.attachment_name().map(|n| bounded(n, limits::PARSED_MAX_NAME_CHARS)),
@@ -172,7 +178,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         references: ids(message.references()),
         from,
         recipients,
-        subject: bounded(message.subject().unwrap_or_default(), limits::PARSED_MAX_SUBJECT_CHARS),
+        subject,
         date: message.date().map(|d| d.to_timestamp()),
         classification_headers,
         report: report_kind(&message),
@@ -182,6 +188,7 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
         auth,
         suspicion,
         dsn: dsn_report(&message),
+        language,
     }))
 }
 

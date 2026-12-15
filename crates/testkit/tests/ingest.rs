@@ -45,6 +45,7 @@ fn email(message_id: &str, from: &str) -> ParsedEmail {
         auth: AuthResults::Unknown,
         suspicion: vec![],
         dsn: None,
+        language: None,
     }
 }
 
@@ -339,5 +340,80 @@ async fn ac_p1_t5_thread_index_reads_known(pool: PgPool) -> TestResult {
     assert_eq!(recent_from_sender(&mut conn, "FIDELE@example.net", false, at(1)?).await?, 1);
     assert_eq!(recent_from_sender(&mut conn, FROM, false, at(3601)?).await?, 0);
     assert_eq!(recent_from_sender(&mut conn, FROM, false, at(-1)?).await?, 0);
+    Ok(())
+}
+
+/// Email d'un contact dans la langue `language` (déjà lue à l'analyse, P1-T13c).
+fn email_in(message_id: &str, language: Option<&str>) -> ParsedEmail {
+    ParsedEmail { language: language.and_then(|l| domain::Locale::parse(l).ok()), ..email(message_id, FROM) }
+}
+
+async fn languages(pool: &PgPool, id: ConversationId) -> TestResult<(Option<String>, Vec<Option<String>>)> {
+    let conversation = sqlx::query_scalar("SELECT language FROM conversations WHERE id = $1::uuid");
+    let messages = sqlx::query_scalar("SELECT language FROM messages WHERE conversation_id = $1::uuid ORDER BY id");
+    Ok((conversation.bind(id.to_string()).fetch_one(pool).await?, messages.bind(id.to_string()).fetch_all(pool).await?))
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let arabic = email_in("1@example.net", Some("ar"));
+    let id = opened(ingest(&app, a, &arabic, Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(languages(&pool, id).await?, (Some("ar".into()), vec![Some("ar".into())]));
+    // Idempotence : le même email relu, même analysé autrement, ne change ni la langue ni les messages.
+    let again = ParsedEmail { language: domain::Locale::parse("fr").ok(), ..arabic.clone() };
+    assert_eq!(ingest(&app, b, &again, Category::Human, ThreadDecision::New).await?, Ingested::Duplicate);
+    assert_eq!(ingest(&app, a, &again, Category::Human, ThreadDecision::New).await?, Ingested::AlreadyDone);
+    assert_eq!(languages(&pool, id).await?, (Some("ar".into()), vec![Some("ar".into())]));
+    // Langue inconnue : la colonne reste vide.
+    let inbound = stored(&pool, "junk", 1).await?;
+    let Some(c) = inbound.first() else { return Err("un email".into()) };
+    let unknown =
+        opened(ingest(&app, c, &email_in("2@example.net", None), Category::Human, ThreadDecision::New).await?)?;
+    assert_eq!(languages(&pool, unknown).await?, (None, vec![None]));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t13c_language_is_filled_once_and_never_flips(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 4).await?;
+    let (Some(a), Some(b), Some(c), Some(d)) = (inbound.first(), inbound.get(1), inbound.get(2), inbound.get(3)) else {
+        return Err("quatre emails".into());
+    };
+    let id = opened(ingest(&app, a, &email_in("1@example.net", None), Category::Human, ThreadDecision::New).await?)?;
+    let by = |sender| ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender };
+    // Un tiers qui répond dans le fil ne dit pas la langue du contact.
+    ingest(&app, b, &email_in("2@example.net", Some("en")), Category::Human, by(SenderCheck::Mismatch)).await?;
+    assert_eq!(languages(&pool, id).await?.0, None);
+    // Le premier message concluant du contact la fixe ; les suivants ne la changent plus.
+    ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, by(SenderCheck::Contact)).await?;
+    assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
+    ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, by(SenderCheck::Contact)).await?;
+    let (conversation, messages) = languages(&pool, id).await?;
+    assert_eq!(conversation, Some("fr".into()));
+    // Chaque message garde sa propre langue.
+    assert_eq!(messages, vec![None, Some("en".into()), Some("fr".into()), Some("en".into())]);
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t13c_automatic_email_does_not_set_the_language(pool: PgPool) -> TestResult {
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 3).await?;
+    let (Some(a), Some(b), Some(c)) = (inbound.first(), inbound.get(1), inbound.get(2)) else {
+        return Err("trois emails".into());
+    };
+    // Une réponse automatique ou un avis de non-remise parle la langue d'un logiciel, pas celle de la personne.
+    let auto = Category::AutoReply(AutoReplySignal::Header);
+    let id = opened(ingest(&app, a, &email_in("1@example.net", Some("en")), auto, ThreadDecision::New).await?)?;
+    assert_eq!(languages(&pool, id).await?, (None, vec![Some("en".into())]));
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    ingest(&app, b, &email_in("2@example.net", Some("en")), Category::Bounce, attach).await?;
+    assert_eq!(languages(&pool, id).await?.0, None);
+    ingest(&app, c, &email_in("3@example.net", Some("ar")), Category::Human, attach).await?;
+    assert_eq!(languages(&pool, id).await?.0, Some("ar".into()));
     Ok(())
 }

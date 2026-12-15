@@ -231,6 +231,7 @@ fn ac_p1_t5_spoofed_contact_never_attaches() -> Result<(), Box<dyn std::error::E
         auth,
         suspicion: vec![],
         dsn: None,
+        language: None,
     };
     let dmarc = |v| AuthResults::Trusted(Verified { dmarc: Some(v), ..Verified::default() });
     for refused in [AuthVerdict::Fail, AuthVerdict::PermError] {

@@ -248,7 +248,7 @@ sequenceDiagram
   T->>P: lire les emails du registre sans issue
   T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
-  T->>T: analyse MIME, authentification lue, HTML nettoyé
+  T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé
   T->>D: classer, rattacher, décider (capacité CanIngest)
   D-->>T: événements à écrire
   T->>F: ranger les pièces jointes admises
@@ -259,7 +259,8 @@ sequenceDiagram
 Une panne entre deux étapes fait relire le lot : l'empreinte du brut et l'UID écartent les doublons. Un email rejeté reste non lu sur
 le serveur, sans réponse automatique. Deux cas particuliers : un email pendant lequel le processus est mort trois fois
 (`PROCESS_MAX_STARTS`) passe en échec sans être relu ; un email dont le sujet porte le jeton d'une sonde du canari est noté « revenu »
-(`canary_probes`) et ne crée aucune demande.
+(`canary_probes`) et ne crée aucune demande. La langue lue à l'analyse (`domain::language`, EMAIL §5bis) est gardée avec chaque
+message ; celle de la demande est fixée une fois, par le premier message concluant d'une personne.
 
 ### Images jointes : copie reconstruite
 

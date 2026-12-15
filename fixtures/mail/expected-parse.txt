@@ -33,3 +33,5 @@
 33-loop-header.eml : id=a33@example.net de=nadia@example.net à=support@example.org sujet="Re: [WS-7] Question" réf=0 texte=40 html=0 pj=0 inconnu suspect=false x-waqf-loop=3f9a1c
 34-display-name-impersonation.eml : id=a34@example.com de=support-team@example.com à=support@example.org sujet="Votre compte" réf=0 texte=40 html=0 pj=0 dmarc=pass suspect=true
 35-dsn-multiple.eml : id=a35@mx.example.net de=mailer-daemon@mx.example.net à=support@example.org sujet="Undelivered Mail Returned to Sender" réf=0 texte=23 html=0 pj=2 inconnu suspect=false auto-submitted=auto-replied
+36-simple-it.eml : id=a36@example.net de=paolo@example.net à=support@example.org sujet="Orari di preghiera" réf=0 texte=98 html=0 pj=0 inconnu suspect=false
+37-content-language.eml : id=a37@example.net de=paolo@example.net à=support@example.org sujet="Re: WS-1042" réf=0 texte=9 html=0 pj=0 inconnu suspect=false

@@ -284,6 +284,10 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     }
     let contact = contact(&mut tx, claimed_sender(r.email), r.email.from.display_name.as_deref()).await?;
     let status = effects(r.category).status;
+    // Langue (P1-T13c) : celle du message, toujours gardée avec lui ; celle de la demande ne vient que d'une personne
+    // (une réponse automatique ou un avis de non-remise parle la langue d'un logiciel).
+    let language = r.email.language.as_ref().map(domain::Locale::as_str);
+    let spoken = language.filter(|_| r.category == Category::Human);
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -304,19 +308,28 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
             (conversation, sender == SenderCheck::Mismatch)
         }
         ThreadDecision::NewLinked { previous, sender } => {
-            (open(&mut tx, &r, &contact, Some(previous), caps).await?, sender == SenderCheck::Mismatch)
+            (open(&mut tx, &r, &contact, Some(previous), spoken, caps).await?, sender == SenderCheck::Mismatch)
         }
         // Un expéditeur illisible (D4) ou dont DMARC échoue n'est le contact de personne : rien d'automatique ne lui répond.
-        ThreadDecision::New => (open(&mut tx, &r, &contact, None, caps).await?, claimed_sender(r.email).is_none()),
+        ThreadDecision::New => {
+            (open(&mut tx, &r, &contact, None, spoken, caps).await?, claimed_sender(r.email).is_none())
+        }
     };
     let id = conversation.to_string();
-    sqlx::query("UPDATE conversations SET updated_at = now() WHERE id = $1::uuid").bind(&id).execute(&mut *tx).await?;
+    // La langue d'une demande est fixée une fois, par le premier message concluant de son contact : elle ne change
+    // plus ensuite (un tiers qui écrit dans le fil ne la fixe pas).
+    sqlx::query("UPDATE conversations SET updated_at = now(), language = coalesce(language, $2) WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(spoken.filter(|_| !mismatch))
+        .execute(&mut *tx)
+        .await?;
     // Texte nouveau (P1-T6a) : gardé seulement s'il diffère du corps complet.
     let body = r.email.text.as_deref().unwrap_or_default();
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, raw_blob_sha256, created_at,
-                               body_new_text, body_html_clean)
-         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond', $6, $7)
+                               body_new_text, body_html_clean, language)
+         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond', $6, $7,
+                 $8)
          RETURNING id::text",
     )
     .bind(&id)
@@ -329,6 +342,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         NewText::Whole => None,
     })
     .bind(r.html_clean)
+    .bind(language)
     .fetch_one(&mut *tx)
     .await?;
     let from = r.email.from.address.as_ref().map(EmailAddress::as_str);
@@ -401,6 +415,7 @@ async fn open(
     r: &Received<'_>,
     contact: &str,
     previous: Option<ConversationId>,
+    language: Option<&str>,
     caps: ReceptionCaps,
 ) -> Result<ConversationId, RepoError> {
     let id: String = sqlx::query_scalar("SELECT uuidv7()::text").fetch_one(&mut *tx).await?;
@@ -412,9 +427,9 @@ async fn open(
     let version = i64::try_from(conversation.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since, version,
-                                    previous_conversation_id)
+                                    previous_conversation_id, language)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'email', $4, 'open', 'epoch'::timestamptz + $5 * interval '1 microsecond',
-                 $6, $7::uuid)",
+                 $6, $7::uuid, $8)",
     )
     .bind(id.to_string())
     .bind(contact)
@@ -423,6 +438,7 @@ async fn open(
     .bind(r.now.as_unix_micros())
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
+    .bind(language)
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;
