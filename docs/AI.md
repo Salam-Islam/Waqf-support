@@ -3,7 +3,7 @@
 ## 1. Principes
 1. **L'IA est une couche optionnelle.** Tout fonctionne sans elle (coupe-circuit global, mode « sans IA »).
 2. **Pas d'action.** Aucun outil, aucune écriture : le LLM produit du texte structuré, que du code vérifie avant tout usage.
-3. **Sources validées uniquement.** Les articles publiés et valides, les bulletins actifs et les réponses de l'arbre du bot. Jamais de tickets bruts.
+3. **Sources validées uniquement.** Les articles publiés et valides, les bulletins actifs et les réponses publiques de la bibliothèque citées par la version en ligne du bot. Jamais de tickets bruts.
 4. **Abstention plutôt qu'invention.** Si les sources ne couvrent pas la question : « je transmets à l'équipe », avec le contexte.
 5. **Humain dans la boucle par défaut.** Les brouillons ne sont jamais envoyés automatiquement. Les réponses autonomes du bot ne sont activées qu'après le mode ombre et des seuils chiffrés (§7).
 6. **Interchangeable.** Port `LlmClient` : Anthropic (API ou Bedrock EU), Mistral, autres. Modèle choisi **par tâche** dans `settings`.
@@ -35,7 +35,7 @@ Entrées : langue, produit, thème (issus du bot ou des attributs), question (te
 2. Articles candidats = publiés ∧ valides aujourd'hui ∧ (produit ∈ products) ∧ (version ∈ plage)
 3. Classement : FTS normalisé (ARCHITECTURE §8) + bonus thème + bonus authority=official + fraîcheur (last_reviewed_at)
 4. Sélection : articles ENTIERS (pas de découpage), top-k jusqu'à 25 000 tokens, traductions dans la langue demandée sinon EN/FR
-5. Réponse de l'arbre du bot pour ce sous-thème (si existe) → incluse comme source "macro_officielle"
+5. Réponse du bot pour ce sujet (version en ligne, si elle existe) → incluse comme source "macro_officielle"
 Sortie : paquet ordonné [ {source_id, type, titre, url, texte, date} ]
 ```
 
@@ -89,7 +89,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 ## 7. Évaluation et mise en service
 
 ### Jeu doré (`eval/golden/*.yaml`)
-- 300 cas au départ : questions réelles anonymisées issues de l'historique Intercom (après export), questions dérivées de chaque feuille de l'arbre du bot, cas hors sujet, cas religieux, cas sensibles, injections, fautes et dialectes arabes, mélanges arabe/français.
+- 300 cas au départ : questions réelles anonymisées issues de l'historique Intercom (après export), questions dérivées de chaque sujet du bot, cas hors sujet, cas religieux, cas sensibles, injections, fautes et dialectes arabes, mélanges arabe/français.
 - Chaque cas : `question`, `lang`, `product`, `topic`, `expected_decision`, `expected_sources` (ids), `must_include` / `must_not_include`, `notes`.
 
 ### Métriques

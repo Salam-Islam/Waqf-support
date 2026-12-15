@@ -10,7 +10,7 @@ chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 - `docs/SPEC.md` : ce que le produit doit faire (exigences `F-…` et critères `AC-…`).
 - `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` : comment c'est construit.
 - `docs/SCHEMAS.md` : schémas de ce qui existe dans le code. À mettre à jour **dans la même PR** que tout changement qu'il décrit (sa section 12 dit lequel).
-- Selon le sujet : `docs/EMAIL.md`, `docs/AI.md`, `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
+- Selon le sujet : `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et son éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/TRACEABILITY.md` : quelle tâche et quel test couvrent chaque critère `AC-…`.
 - `docs/DECISIONS.md` : journal de toutes les décisions (une ligne chacune : date, décision, raison, qui, référence). Le lire avant de proposer un changement de direction.
 - `docs/adr/` : décisions déjà prises. Ne les contredis pas sans proposer un nouvel ADR.

@@ -14,10 +14,11 @@ Conventions :
 |---|---|
 | `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, le catalogue des étiquettes |
 | `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros |
-| `kb_editor` | Droits `agent` + créer, modifier et publier des articles, des bulletins et l'arbre du bot |
-| `viewer` | Lecture seule des conversations et rapports (formation, observateurs) |
+| `kb_editor` | Droits `agent` + créer, modifier et publier des articles et des bulletins ; modifier le bot et le mettre en ligne (« rédacteur », BOT §10) |
+| `viewer` | Lecture seule des conversations et rapports (formation, observateurs) ; lecture du bot en ligne, de son aperçu et de ses chiffres |
 
 - **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le rôle via une capacité typée (voir ARCHITECTURE §4).
+- Bot : tout `agent` PEUT arrêter le bot en urgence ; seul un `admin` le relance, l'importe, l'exporte ou caviarde une version. La table complète des gestes est dans BOT §10.
   - **AC-RBAC-1-1** : un `viewer` qui tente `POST /c/{id}/reply` reçoit 403 et aucun événement n'est écrit.
   - **AC-RBAC-1-2** : la table des permissions est testée de façon exhaustive (rôle × commande).
 
@@ -109,7 +110,7 @@ Conventions :
 - **F-MACRO-1** : une macro a un titre, des corps par langue (FR, AR, EN…) et des actions optionnelles (ajouter des tags, changer le statut, assigner).
 - **F-MACRO-2** : variables autorisées (liste fermée) : `{{contact.prenom}}`, `{{agent.prenom}}`, `{{conversation.numero}}`, `{{article:<slug>}}`. Une variable inconnue est une erreur à la **sauvegarde**, pas à l'envoi.
 - **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais et un avertissement.
-- **F-MACRO-4** : les réponses existantes de l'arbre du bot Intercom (voir `BOT_TREE.yaml`) sont importées comme macros de départ.
+- **F-MACRO-4** : les macros et les réponses du bot viennent d'une **bibliothèque de réponses partagée** (P1-T12) : une réponse a un identifiant stable, une portée (publique ou réservée aux agents), des révisions immuables par langue. Une réponse citée par la version en ligne du bot ne change, pour les macros comme pour le public, qu'à la mise en ligne du bot (BOT §5, ADR 0016). Le contenu réel s'importe hors du dépôt (P5-T9).
 - **AC-MACRO-1** : propriété : le rendu d'une macro valide ne contient jamais `{{`.
 
 ## 8. Contacts (F-CONTACT)
@@ -165,15 +166,28 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 - **AC-WIDGET-5** : la réponse HTTP de création ne contient aucun jeton de suivi, et le widget n'écrit rien dans le stockage du site hôte (test E2E).
 - **AC-WIDGET-6** : une demande du widget avec l'email d'un contact existant n'est pas rattachée à sa fiche tant que le lien n'a pas été ouvert.
 
-## 11. Bot de qualification (F-BOT)
+## 11. Bot de qualification (F-BOT) — détails dans BOT.md
 
-- **F-BOT-1** : l'arbre est **une donnée**, pas du code : un fichier YAML versionné, importé en base, éditable par les `kb_editor` dans l'interface, avec aperçu et validation. Le contenu de départ est `docs/BOT_TREE.yaml`.
-- **F-BOT-2** : structure : langue → thème → sous-thème → réponse (texte + liens vers des articles et des vidéos) → une question de fin (réglé / écrire à l'équipe / retour au début). Chaque niveau propose le retour au début et « Je ne sais pas ».
-- **F-BOT-3** : validation de l'arbre à l'enregistrement : pas de cycle, pas de nœud orphelin, chaque feuille mène à une issue humaine, chaque texte existe dans les langues actives (sinon repli vers l'anglais signalé), liens vers des articles existants et publiés.
-- **F-BOT-4** : le parcours (chemin de nœuds) est enregistré dans la conversation créée et visible par l'agent. Le produit et le thème deviennent des attributs.
-- **F-BOT-5** : à partir de la phase P7, après le choix du sous-thème, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
-- **AC-BOT-1** : propriété : depuis n'importe quel nœud, une issue humaine est atteignable en 3 clics au plus.
-- **AC-BOT-2** : un arbre invalide est refusé avec un message précis (tests de validation).
+Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'architecture est fixée par l'ADR 0016.
+
+- **F-BOT-1** : le bot est **une donnée**, pas du code : un plan indenté (accueil, thèmes, sujets) dont chaque sujet mène à une réponse de la bibliothèque (F-MACRO-4) ou à l'équipe. Il est importé et exporté en **JSON** canonique numéroté par format, avec les réponses citées (BOT §8). Le seul bot du dépôt est l'exemple neutre `docs/BOT_TREE.yaml` (converti en JSON par P5-T2) ; le contenu réel ne va jamais dans le dépôt ni sur le site d'essai.
+- **F-BOT-2** : écrans vus par le visiteur (BOT §3) : accueil (thèmes), thème (sujets), réponse, équipe (formulaire, avec au besoin un identifiant numérique de 10 chiffres au plus). Les boutons fixes « Je ne sais pas », « Écrire à l'équipe », « Retour », « Retour au début » et « C'est réglé » sont ajoutés par le moteur.
+- **F-BOT-3** : vérification à trois niveaux (BOT §4) : **bien formé** à l'enregistrement (9 sujets par thème, 60/300/1 200 caractères, 3 liens, 100 lignes, caractères, liens limités aux sites de la configuration, aucune coordonnée hors liste officielle), **prêt** à la mise en ligne (au moins 2 sujets par thème, texte présent dans chaque langue servie, réponse existante, publique, non archivée et sans variable d'email, sujet délicat vers l'équipe ou une procédure officielle), **conseil** sans blocage (au-delà de 7 sujets, de 40 ou 600 caractères, traduction en retard).
+- **F-BOT-4** : le chemin (dernier sujet et version suivie) est enregistré dans la conversation créée et montré à l'agent comme « déclaré par le visiteur ». Le produit et le thème deviennent des attributs.
+- **F-BOT-5** : à partir de la phase P7, après le choix du sujet, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
+- **F-BOT-6** : **versions figées**. Rien n'atteint le public sans « Mettre en ligne », signé par la clé d'accès de la personne et lié à l'empreinte du contenu. Chaque mise en ligne crée une version qui copie le plan et tous ses textes, en ajout seul ; une seule version est désignée. « Enregistrer » ne change rien pour le public ni pour les macros d'une réponse citée en ligne. Retour à une version en un geste (copie exacte sous un nouveau numéro). Une deuxième personne donne son accord pour les changements à risque (BOT §12, V1).
+- **F-BOT-7** : **urgence**. Tout agent arrête le bot (le public ne voit plus que le formulaire) ; seul un administrateur le relance, après avoir vu ce qui a changé. Un rédacteur retire un sujet tout de suite (il mène alors à l'équipe). Le bot démarre arrêté sans version, et après toute restauration de la base.
+- **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px.
+- **F-BOT-9** : **langues**. Le français est la langue source ; chaque traduction retient la révision du français qu'elle traduit et passe à « à mettre à jour » quand il change. Les langues servies font partie de la version. Aucune traduction automatique n'est mise en ligne.
+- **F-BOT-10** : **chiffres anonymes** par jour et par sujet (BOT §11), sans cookie ni identifiant, conservés 25 mois, petits nombres masqués.
+- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes).
+- **AC-BOT-2** : un plan mal formé est refusé à l'enregistrement, même par une requête forgée ou un import, et un plan bien formé mais pas prêt rend toutes ses erreurs, dans l'ordre du plan, sous forme de codes sans texte du bot.
+- **AC-BOT-3** : modifier ou archiver une réponse ne change ni ce que voit le public ni la macro d'une réponse citée en ligne, jusqu'à la mise en ligne.
+- **AC-BOT-4** : la mise en ligne est refusée si le contenu a changé depuis la relecture (texte de la bibliothèque compris), sans clé d'accès, ou avec un jeton émis pour un autre geste ou une autre empreinte.
+- **AC-BOT-5** : une version ne peut être ni modifiée ni supprimée par le rôle SQL de l'application, hors caviardage ; une version dont l'empreinte ne correspond pas à l'audit arrête le bot avec une alerte.
+- **AC-BOT-6** : l'adresse publique ne sert que la version désignée et non arrêtée, ignore la session, et toute autre réponse fait afficher le formulaire de contact.
+- **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création ou un changement de rôle.
+- **AC-BOT-8** : la table des compteurs n'a que les colonnes autorisées, ignore les événements hors liste et purge après 25 mois.
 
 ## 12. Centre d'aide (F-HC) et éditeur (F-KB)
 

@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees`,
+> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
@@ -541,7 +541,7 @@ CREATE TABLE bulletins (
 );
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
--- État : Prévu (P5-T1). Aucune migration ne la crée.
+-- État : Prévu, mais REMPLACÉE par les tables bot_* de P5-T3a (ADR 0016, BOT §5) : elle ne sera pas créée.
 CREATE TABLE bot_trees (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   version      int NOT NULL UNIQUE,
@@ -646,7 +646,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 | INV-7 | Un contact effacé n'a plus aucune donnée personnelle, dans toutes les tables et tous les blobs de la liste d'effacement ci-dessous |
 | INV-8 | Au moins un admin actif existe toujours |
 | INV-9 | Tout jeton (session, invitation, suivi, réponse) n'est stocké que haché |
-| INV-10 | Le bot ne sert qu'un arbre validé (aucun cycle, chaque feuille mène à une issue humaine) |
+| INV-10 | Le public ne reçoit que la version désignée et non arrêtée du bot, qui a passé la vérification « prêt » (formulaire à un clic de tout écran, BOT §6) |
 | INV-11 | Aucun `conversation_events.payload` ni `audit_log.details` ne contient de donnée personnelle |
 
 ## Liste d'effacement RGPD (SPEC F-CONTACT-4)

@@ -41,6 +41,6 @@ Intercom a été racheté par Salesforce en septembre 2026.
 | Macro | Une réponse type multilingue, éventuellement avec des actions (tags, statut) |
 | Article | Une page du centre d'aide, versionnée et multilingue |
 | Bulletin | Un message temporaire sur un incident connu (ex. bug après une mise à jour), prioritaire partout |
-| Arbre du bot | Le parcours de boutons (langue → thème → sous-thème → réponse) |
+| Bot | Le parcours de boutons (accueil → thème → sujet → réponse ou équipe), voir `BOT.md` |
 | Outbox | La file des effets externes à exécuter (envois d'email, appels IA), avec idempotence |
 | Capacité | Un jeton typé qui prouve au compilateur qu'une autorisation a été vérifiée |
