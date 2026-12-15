@@ -168,7 +168,7 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 ## 11. Bot de qualification (F-BOT)
 
 - **F-BOT-1** : l'arbre est **une donnée**, pas du code : un fichier YAML versionné, importé en base, éditable par les `kb_editor` dans l'interface, avec aperçu et validation. Le contenu de départ est `docs/BOT_TREE.yaml`.
-- **F-BOT-2** : structure : langue → thème → sous-thème → réponse (texte + liens vers des articles et des vidéos) → « Cette réponse vous a-t-elle aidé ? » (Oui, merci / Contacter l'équipe / Menu principal). Chaque niveau a « Menu principal » et « Je ne sais pas ».
+- **F-BOT-2** : structure : langue → thème → sous-thème → réponse (texte + liens vers des articles et des vidéos) → une question de fin (réglé / écrire à l'équipe / retour au début). Chaque niveau propose le retour au début et « Je ne sais pas ».
 - **F-BOT-3** : validation de l'arbre à l'enregistrement : pas de cycle, pas de nœud orphelin, chaque feuille mène à une issue humaine, chaque texte existe dans les langues actives (sinon repli vers l'anglais signalé), liens vers des articles existants et publiés.
 - **F-BOT-4** : le parcours (chemin de nœuds) est enregistré dans la conversation créée et visible par l'agent. Le produit et le thème deviennent des attributs.
 - **F-BOT-5** : à partir de la phase P7, après le choix du sous-thème, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
