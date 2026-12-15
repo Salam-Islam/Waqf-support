@@ -23,6 +23,22 @@
 {%- endif %}
 </header>
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
+{%- if !others_open.is_empty() %}
+<div class="warnings history" role="note">
+<p>{{ tr.msg("history-open-title") }} <span class="count">{{ others_open_total }}</span></p>
+<ul>
+{%- for r in others_open %}
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ r.subject }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+</div>
+{%- else if let Some(total) = others_hidden %}{% if *total > 0 %}
+<div class="warnings history" role="note">
+<p>{{ tr.msg("history-hidden") }} <span class="count">{{ total }}</span></p>
+<p class="history-note">{{ tr.msg("history-hidden-note") }}</p>
+</div>
+{%- endif %}
+{%- endif %}
 {%- if older > 0 %}
 <p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}
@@ -256,7 +272,7 @@
 <h3 id="recent-title">{{ tr.msg("details-recent") }}</h3>
 <ul class="recent">
 {%- for r in recent %}
-<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}</li>
+<li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ r.subject }}</bdi></a> · {{ tr.msg(r.status) }}{% if r.unconfirmed %} · <span class="unverified">{{ tr.msg("history-unconfirmed") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 </section>

@@ -129,6 +129,7 @@ CREATE TABLE contacts (
   created_at    timestamptz NOT NULL DEFAULT now(),
   CHECK (erased_at IS NULL OR (display_name IS NULL AND notes IS NULL AND mosque_ref IS NULL AND unverified_email IS NULL))  -- [DB]
 );
+CREATE INDEX ON contacts (unverified_email) WHERE unverified_email IS NOT NULL;  -- 0034 : historique d'une adresse (P1-T15)
 -- [DOM] un contact provisoire (unverified_email non nul) n'a aucune ligne dans contact_emails : il ne touche pas la fiche existante du même email.
 
 CREATE TYPE email_status AS ENUM ('unverified','verified','bouncing');

@@ -1,8 +1,8 @@
-//! P1-T8d : « Demandes récentes » du panneau de détails, au niveau de la requête : les autres demandes du même contact
-//! seulement, avec leur sujet. Données inventées.
+//! P1-T8d et P1-T15 : autres demandes de la même personne (panneau de détails et bandeau), au niveau de la requête :
+//! même contact, ou contact qui porte une de ses adresses. Données inventées.
 
 use sqlx::PgPool;
-use store::inbox::recent_requests;
+use store::inbox::{AddressRequests, address_requests};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -35,10 +35,128 @@ async fn ac_p1_t8d_recent_requests_same_contact_only(pool: PgPool) -> TestResult
     conversation(&pool, &nadia, "changement-admin").await?;
     conversation(&pool, &omar, "autre-contact").await?;
     let mut conn = pool.acquire().await?;
-    let all = recent_requests(&mut conn, &current).await?;
+    let AddressRequests::Listed { requests: all, .. } = address_requests(&mut conn, &current).await? else {
+        return Err("liste attendue".into());
+    };
     let mut subjects: Vec<&str> = all.iter().map(|r| r.subject.as_str()).collect();
     subjects.sort_unstable();
     // Jamais la conversation d'un autre contact, ni la conversation courante.
     assert_eq!(subjects, ["changement-admin", "ordinaire"], "{all:?}");
+    Ok(())
+}
+
+/// Un contact `name` qui porte l'adresse `email` (fiche : ligne de `contact_emails`).
+async fn with_email(pool: &PgPool, name: &str, email: &str) -> TestResult<String> {
+    let id = contact(pool, name).await?;
+    sqlx::query("INSERT INTO contact_emails (email, contact_id) VALUES ($1, $2::uuid)")
+        .bind(email)
+        .bind(&id)
+        .execute(pool)
+        .await?;
+    Ok(id)
+}
+
+/// Un contact provisoire (SPEC F-WIDGET-4b) : adresse non confirmée, sans ligne dans `contact_emails`.
+async fn provisional(pool: &PgPool, name: &str, email: &str) -> TestResult<String> {
+    Ok(sqlx::query_scalar("INSERT INTO contacts (display_name, unverified_email) VALUES ($1, $2) RETURNING id::text")
+        .bind(name)
+        .bind(email)
+        .fetch_one(pool)
+        .await?)
+}
+
+fn subjects(found: &AddressRequests) -> Vec<String> {
+    let AddressRequests::Listed { requests, .. } = found else { return Vec::new() };
+    let mut all: Vec<String> = requests.iter().map(|r| r.subject.clone()).collect();
+    all.sort_unstable();
+    all
+}
+
+#[sqlx::test]
+async fn ac_p1_t15_same_address_lists_other_requests_across_contacts(pool: PgPool) -> TestResult {
+    let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
+    let widget = provisional(&pool, "Nadia (widget)", "nadia@example.org").await?;
+    let omar = with_email(&pool, "Omar", "omar@example.org").await?;
+    let current = conversation(&pool, &nadia, "courante").await?;
+    conversation(&pool, &nadia, "fiche").await?;
+    conversation(&pool, &widget, "provisoire").await?;
+    conversation(&pool, &omar, "autre-adresse").await?;
+    let mut conn = pool.acquire().await?;
+    let found = address_requests(&mut conn, &current).await?;
+    // Les demandes de la fiche et du contact provisoire de la même adresse ; jamais une autre adresse ni la courante.
+    assert_eq!(subjects(&found), ["fiche", "provisoire"], "{found:?}");
+    let AddressRequests::Listed { total, in_progress, requests, .. } = found else {
+        return Err("liste attendue".into());
+    };
+    // Celle du contact provisoire est marquée et ne compte pas parmi les demandes en cours de « cette personne ».
+    assert_eq!((total, in_progress), (2, 1));
+    let flags: Vec<(&str, bool)> = requests.iter().map(|r| (r.subject.as_str(), r.unconfirmed)).collect();
+    assert_eq!(flags, [("fiche", false), ("provisoire", true)], "confirmées d'abord");
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t15_address_match_is_case_insensitive_and_canonical(pool: PgPool) -> TestResult {
+    // Les adresses sont rangées en ASCII (domaine IDN en punycode, `EmailAddress::parse`) ; la casse ne compte pas.
+    let nadia = with_email(&pool, "Nadia", "nadia@xn--mosque-6ua.example").await?;
+    let widget = provisional(&pool, "Nadia (widget)", "Nadia@XN--MOSQUE-6UA.Example").await?;
+    let current = conversation(&pool, &nadia, "courante").await?;
+    conversation(&pool, &widget, "majuscules").await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(subjects(&address_requests(&mut conn, &current).await?), ["majuscules"]);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t15_unverified_contact_sees_count_only(pool: PgPool) -> TestResult {
+    let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
+    let widget = provisional(&pool, "Inconnu", "NADIA@example.org").await?;
+    conversation(&pool, &nadia, "secret-de-la-fiche").await?;
+    conversation(&pool, &nadia, "autre-secret").await?;
+    let current = conversation(&pool, &widget, "courante").await?;
+    let mut conn = pool.acquire().await?;
+    // Adresse non confirmée : le nombre seulement, aucun objet ni statut de la fiche existante.
+    assert_eq!(address_requests(&mut conn, &current).await?, AddressRequests::Hidden { total: 2 });
+    let alone = provisional(&pool, "Seul", "seul@example.org").await?;
+    let solo = conversation(&pool, &alone, "seule").await?;
+    assert_eq!(address_requests(&mut conn, &solo).await?, AddressRequests::Hidden { total: 0 });
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p1_t15_in_progress_requests_come_first_with_assignee(pool: PgPool) -> TestResult {
+    let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
+    let current = conversation(&pool, &nadia, "courante").await?;
+    let agent: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('y@example.org', 'Yusuf', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let open = conversation(&pool, &nadia, "en-cours").await?;
+    sqlx::query(
+        "UPDATE conversations SET assignee_id = $1::uuid, updated_at = now() - interval '30 days' WHERE id = $2::uuid",
+    )
+    .bind(&agent)
+    .bind(&open)
+    .execute(&pool)
+    .await?;
+    for i in 0..6 {
+        let done = conversation(&pool, &nadia, &format!("resolue-{i}")).await?;
+        sqlx::query(
+            "UPDATE conversations SET status = 'resolved', status_by_kind = 'system', updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(&done)
+        .execute(&pool)
+        .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    let AddressRequests::Listed { requests, total, in_progress, .. } = address_requests(&mut conn, &current).await?
+    else {
+        return Err("liste attendue".into());
+    };
+    // La demande en cours passe devant les résolues, même plus ancienne ; la liste reste bornée, le total exact.
+    assert_eq!((total, in_progress, requests.len()), (7, 1, 5), "{requests:?}");
+    let first = requests.first().ok_or("vide")?;
+    assert_eq!((first.subject.as_str(), first.assignee_name.as_deref()), ("en-cours", Some("Yusuf")));
     Ok(())
 }

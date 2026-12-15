@@ -8,11 +8,12 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{can_admin, can_assign, can_reply};
+use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
-use domain::{ConversationNumber, limits};
+use domain::{ConversationNumber, Timestamp, limits};
 use store::conversation::RepoError;
-use store::inbox::{self, MessageRow, RecentRequest};
+use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
@@ -151,8 +152,13 @@ struct ConversationPage<'a> {
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
     tags: Vec<TagChip>,
     addable: Vec<TagChip>,
-    /// Autres demandes du même contact (panneau de détails).
+    /// Autres demandes de la même personne (panneau de détails, P1-T15).
     recent: Vec<Recent>,
+    /// Celles qui sont en cours (bandeau au-dessus du fil), et leur nombre exact.
+    others_open: Vec<Recent>,
+    others_open_total: i64,
+    /// Adresse non confirmée (contact provisoire) : le nombre de ses autres demandes, sans rien d'autre.
+    others_hidden: Option<i64>,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
     shortcuts: Vec<(&'static str, &'static str)>,
 }
@@ -179,10 +185,19 @@ fn tag_chip(tag: &CatalogueTag, lang: &str) -> TagChip {
 }
 
 /// Autre demande du contact.
+#[derive(Clone)]
 struct Recent {
     number: String,
     subject: String,
     status: &'static str,
+    /// Nom de l'agent assigné (vide : non assignée).
+    assignee: String,
+    /// En cours : ouverte, en attente ou en pause.
+    open: bool,
+    /// Demande d'un contact provisoire de la même adresse : signalée, jamais dans le bandeau.
+    unconfirmed: bool,
+    /// Reçue à moins de 24 h de la demande lue, ou même objet (`domain::history::possible_duplicate`).
+    duplicate: bool,
 }
 
 struct Triage {
@@ -280,8 +295,8 @@ pub(crate) async fn page(
         let agents =
             if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let recent = match page.as_ref() {
-            Some(page) => inbox::recent_requests(&mut conn, &page.head.id).await?,
-            None => Vec::new(),
+            Some(page) => Some(inbox::address_requests(&mut conn, &page.head.id).await?),
+            None => None,
         };
         // Catalogue et étiquettes posées : lus seulement pour une demande trouvée.
         let (catalogue, posed) = match page.as_ref() {
@@ -419,7 +434,15 @@ pub(crate) async fn page(
         Err(code) => return code.into_response(),
     };
     screen.actions = actions;
-    let recent = recent.into_iter().filter_map(|r| recent_request(r, prefix)).collect();
+    let (recent, others_open_total, others_hidden) = match recent {
+        Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {
+            let this = (Timestamp::from_unix_micros(created_us).ok(), head.subject.as_str());
+            (requests.into_iter().filter_map(|r| recent_request(r, this, prefix)).collect(), in_progress, None)
+        }
+        Some(AddressRequests::Hidden { total }) => (Vec::new(), 0, Some(total)),
+        None => (Vec::new(), 0, None),
+    };
+    let others_open = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
@@ -445,6 +468,9 @@ pub(crate) async fn page(
             }),
             open: head.status == "open",
             recent,
+            others_open,
+            others_open_total,
+            others_hidden,
             number,
             subject,
             contact,
@@ -461,8 +487,23 @@ pub(crate) async fn page(
     })
 }
 
-fn recent_request(row: RecentRequest, prefix: &domain::ConversationPrefix) -> Option<Recent> {
+fn recent_request(
+    row: OtherRequest,
+    this: (Option<Timestamp>, &str),
+    prefix: &domain::ConversationPrefix,
+) -> Option<Recent> {
     let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?.to_text(prefix);
-    let subject = neutralize_bidi(&row.subject);
-    Some(Recent { number, subject, status: crate::inbox::status_key(&row.status)? })
+    let duplicate = match (this.0, Timestamp::from_unix_micros(row.created_us).ok()) {
+        (Some(at), Some(other)) => possible_duplicate((at, this.1), (other, &row.subject)),
+        _ => false,
+    };
+    Some(Recent {
+        number,
+        subject: neutralize_bidi(&row.subject),
+        status: crate::inbox::status_key(&row.status)?,
+        open: row.in_progress,
+        unconfirmed: row.unconfirmed,
+        assignee: neutralize_bidi(row.assignee_name.as_deref().unwrap_or_default()),
+        duplicate,
+    })
 }
