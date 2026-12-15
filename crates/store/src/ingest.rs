@@ -310,7 +310,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
             }
             // Fixée une fois, par le premier message concluant du contact : elle ne change plus ensuite.
             if let Some(spoken) = for_request(language, r.category, sender, unproven) {
-                set_language(&mut tx, &id, spoken.clone(), caps.language, r.now).await?;
+                set_language(&mut tx, &id, *spoken, caps.language, r.now).await?;
             }
             (conversation, sender == SenderCheck::Mismatch)
         }
@@ -446,7 +446,7 @@ async fn open(
     }
     // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
     if let Some(spoken) = for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false) {
-        set_language(tx, &id.to_string(), spoken.clone(), caps.language, r.now).await?;
+        set_language(tx, &id.to_string(), *spoken, caps.language, r.now).await?;
     }
     Ok(id)
 }

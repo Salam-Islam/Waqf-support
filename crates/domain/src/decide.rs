@@ -366,7 +366,7 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
             Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
             Event::PriorityChanged { to } => conversation.priority = *to,
-            Event::LanguageChanged { to } => conversation.language = Some(to.clone()),
+            Event::LanguageChanged { to } => conversation.language = Some(*to),
             Event::Tagged { tag } => {
                 tag_event(&conversation, *tag)?;
                 if let Some(slot) = conversation.tags.iter_mut().find(|slot| slot.is_none()) {

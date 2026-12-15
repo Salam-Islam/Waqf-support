@@ -112,7 +112,7 @@ proptest! {
     #[test]
     fn prop_locale_parse_idempotent(input in "[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8}){0,3}") {
         let first = Locale::parse(&input).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(Locale::parse(first.as_str()), Ok(first.clone()));
+        prop_assert_eq!(Locale::parse(first.as_str()), Ok(first));
         prop_assert_eq!(first.as_str(), first.as_str().to_ascii_lowercase());
         prop_assert!((2..=3).contains(&first.as_str().len()));
     }

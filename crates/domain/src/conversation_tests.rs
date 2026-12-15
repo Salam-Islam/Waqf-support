@@ -545,32 +545,32 @@ fn ac_p1_t13c_language_set_once_by_reception_then_corrected_by_agent() {
     let state = opened();
     assert_eq!(conversation(&state).language(), None);
     let detected = |language| Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language };
-    let decided = decide(&state, detected(ar.clone()), t(1)).unwrap();
-    assert_eq!((decided.actor(), decided.events()), (Actor::System, &[Event::LanguageChanged { to: ar.clone() }][..]));
+    let decided = decide(&state, detected(ar), t(1)).unwrap();
+    assert_eq!((decided.actor(), decided.events()), (Actor::System, &[Event::LanguageChanged { to: ar }][..]));
     let next = apply(&state, decided.events()).unwrap();
     let c = conversation(&next);
     assert_eq!((c.language(), c.status(), c.priority()), (Some(&ar), ConversationStatus::Open, Priority::Normal));
     assert_eq!(c.version(), conversation(&state).version().next().unwrap());
     // La réception ne remplace jamais une langue déjà connue, même par une autre.
-    assert_eq!(decide_events(&next, detected(fr.clone()), t(2)), Err(DomainError::NoChange));
+    assert_eq!(decide_events(&next, detected(fr), t(2)), Err(DomainError::NoChange));
     let set = |language| Command::SetLanguage { cap: handler(1), language };
-    assert_eq!(decide_events(&next, set(ar.clone()), t(2)), Err(DomainError::NoChange));
-    let decided = decide(&next, set(fr.clone()), t(2)).unwrap();
+    assert_eq!(decide_events(&next, set(ar), t(2)), Err(DomainError::NoChange));
+    let decided = decide(&next, set(fr), t(2)).unwrap();
     assert_eq!(decided.actor(), Actor::Agent(agent(1)));
-    assert_eq!(decided.events(), &[Event::LanguageChanged { to: fr.clone() }][..]);
+    assert_eq!(decided.events(), &[Event::LanguageChanged { to: fr }][..]);
     let corrected = apply(&next, decided.events()).unwrap();
     assert_eq!(conversation(&corrected).language(), Some(&fr));
     // Relue en base, la langue revient telle quelle.
     let c = conversation(&corrected);
     let restored =
-        Conversation::restore(conv_id(), c.status(), None, c.priority(), &[], Some(fr.clone()), c.version()).unwrap();
+        Conversation::restore(conv_id(), c.status(), None, c.priority(), &[], Some(fr), c.version()).unwrap();
     assert_eq!(&restored, c);
     // Ce que la réception appelle : `None` quand la langue est déjà connue, la décision sinon.
     let from_email = |state: &State, language| {
         let State::Opened(c) = state else { panic!("ouverte") };
         language_from_email(c.as_ref().clone(), CanIngest::for_reception_job(), language, t(3))
     };
-    assert_eq!(from_email(&corrected, ar.clone()), Ok(None));
-    let decided = from_email(&state, ar.clone()).unwrap().unwrap();
+    assert_eq!(from_email(&corrected, ar), Ok(None));
+    let decided = from_email(&state, ar).unwrap().unwrap();
     assert_eq!(decided.events(), &[Event::LanguageChanged { to: ar }][..]);
 }
