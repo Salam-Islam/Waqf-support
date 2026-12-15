@@ -16,7 +16,8 @@ pub struct Present {
 }
 
 /// Battement de `agent` sur `conversation` à `now` : sa présence vaut jusqu'à `now + PRESENCE_TTL` et remplace la
-/// précédente. Efface au passage au plus `PRESENCE_PURGE_MAX` présences expirées, sur toutes les demandes.
+/// précédente. Efface au passage au plus `PRESENCE_PURGE_MAX` présences expirées, sur toutes les demandes (l'échéance est
+/// revérifiée sur la ligne effacée : un battement concurrent qui vient de la renouveler la garde).
 pub async fn beat(
     pool: &PgPool,
     conversation: ConversationId,
@@ -39,7 +40,8 @@ pub async fn beat(
     sqlx::query(
         "DELETE FROM presence WHERE (conversation_id, agent_id) IN
            (SELECT conversation_id, agent_id FROM presence
-            WHERE expires_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' LIMIT $2)",
+            WHERE expires_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' LIMIT $2)
+         AND expires_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond'",
     )
     .bind(now.as_unix_micros())
     .bind(i64::from(limits::PRESENCE_PURGE_MAX))

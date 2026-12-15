@@ -150,7 +150,8 @@ pub const PRESENCE_TTL: Duration = Duration::from_secs(30);
 pub const PRESENCE_BEAT_SECS: u64 = 10;
 /// Autres agents nommés sur une page (le reste n'est pas affiché).
 pub const PRESENCE_SHOWN_MAX: u16 = 10;
-/// Présences expirées effacées par battement : chaque battement en écrit au plus une, la table ne grossit donc pas.
+/// Présences expirées effacées par battement : chaque battement en écrit au plus une et en efface jusqu'à 100, donc
+/// les lignes expirées ne s'accumulent pas tant que des pages sont ouvertes.
 pub const PRESENCE_PURGE_MAX: u16 = 100;
 
 // Compteurs stockés en `bigint` (DATA_MODEL.md) : numéro de conversation `<préfixe>-n` et version (verrou optimiste).

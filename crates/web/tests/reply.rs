@@ -842,6 +842,11 @@ async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing(pool: PgP
     let (status, redirect, _) = post(&app, n, &me, format!("{}&confirm=1", form(&version, "Salam")), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
 
+    // Page périmée et collègue qui écrit : la collision l'emporte (rien à confirmer sur une page à recharger).
+    let stale = version.clone();
+    store::presence::beat(&pool, id, bilal, PresenceKind::Composing, now).await?;
+    let (status, _, body) = post(&app, n, &me, form(&stale, "Encore"), true).await?;
+    assert_eq!((status, body.contains("confirm")), (StatusCode::CONFLICT, false), "{body}");
     store::presence::beat(&pool, id, bilal, PresenceKind::Viewing, now).await?;
     let version = form_version(&app, n, &me).await?;
     let (status, redirect, _) = post(&app, n, &me, form(&version, "Et la suite"), true).await?;

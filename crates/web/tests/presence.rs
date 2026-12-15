@@ -123,7 +123,7 @@ async fn ac_p1_t11_presence_shows_colleagues_until_30s(pool: PgPool) -> R<()> {
 }
 
 /// Un `viewer` signale qu'il consulte, jamais qu'il écrit (403). Champ inconnu, doublé ou valeur hors liste : 400.
-/// Demande inconnue : 404. Session finie : refus (403 de la protection CSRF), et rien n'est écrit.
+/// Demande inconnue : 404. Sans cookie de session : refus (403 de la protection CSRF), et rien n'est écrit.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
     let (app, _) = app(&pool)?;
@@ -140,5 +140,29 @@ async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
     assert_eq!(beat(&app, n, &csrf_only, "kind=viewing").await?.0, StatusCode::FORBIDDEN);
     let rows: Vec<String> = sqlx::query_scalar("SELECT kind::text FROM presence").fetch_all(&pool).await?;
     assert_eq!(rows, ["viewing"]);
+    Ok(())
+}
+
+/// Le battement n'est pas une activité de l'agent : il ne repousse pas la fin de session après 12 h d'inactivité
+/// (SECURITY), alors qu'une page ouverte le fait.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_presence_beat_does_not_keep_session_alive(pool: PgPool) -> R<()> {
+    let (app, clock) = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "Moi", "agent").await?;
+    let n = conversation(&pool).await?;
+    let seen = || {
+        sqlx::query_scalar::<_, i64>("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&pool)
+    };
+    let before = seen().await?;
+    clock.advance(Duration::from_secs(3600))?;
+    assert_eq!(beat(&app, n, &me, "kind=composing").await?.0, StatusCode::OK);
+    assert_eq!(seen().await?, before, "le battement ne compte pas comme une activité");
+    let res = app
+        .clone()
+        .oneshot(Request::get(format!("/c/WS-{n}")).header(header::COOKIE, &me.cookies).body(Body::empty())?)
+        .await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(seen().await? > before, "ouvrir la page compte");
     Ok(())
 }

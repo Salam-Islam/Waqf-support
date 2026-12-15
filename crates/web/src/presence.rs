@@ -16,8 +16,9 @@ use domain::presence::PresenceKind;
 use domain::{ConversationNumber, limits};
 use store::presence::{beat as record, others};
 use store::reply::find;
+use store::sessions::Activity;
 
-use crate::session::signed_in;
+use crate::session::signed_in_for;
 use crate::{AppState, i18n, no_store, render};
 
 /// Champ `kind`, présent une seule fois, et rien d'autre.
@@ -51,7 +52,8 @@ pub(crate) async fn beat(
     let Ok(number) = ConversationNumber::parse(&number, &state.settings.conversation_prefix) else {
         return no_store(StatusCode::NOT_FOUND.into_response());
     };
-    let principal = match signed_in(&state, &headers).await {
+    // Le battement part sans action de l'agent : il n'entretient pas la session (fin après 12 h d'inactivité).
+    let principal = match signed_in_for(&state, &headers, Activity::Background).await {
         Ok(Some((_, principal))) => principal,
         Ok(None) => return no_store(StatusCode::UNAUTHORIZED.into_response()),
         Err(error) => {

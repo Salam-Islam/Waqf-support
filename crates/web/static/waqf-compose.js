@@ -10,6 +10,8 @@
     area.setSelectionRange(start, end);
     if (!document.execCommand("insertText", false, text)) area.setRangeText(text, start, end, "end");
     area.setSelectionRange(from, to);
+    // `setRangeText` ne lance pas d'événement `input` : la présence est remise à jour ici (P1-T11c).
+    syncPresence();
   };
   const actions = {
     // Chaque ligne choisie est encadrée d'étoiles (le gras ne passe pas d'une ligne à l'autre), après sa marque de
