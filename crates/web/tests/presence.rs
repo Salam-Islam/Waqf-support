@@ -131,7 +131,7 @@ async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
     let n = conversation(&pool).await?;
     assert_eq!(beat(&app, n, &viewer, "kind=viewing").await?.0, StatusCode::OK);
     assert_eq!(beat(&app, n, &viewer, "kind=composing").await?.0, StatusCode::FORBIDDEN);
-    for bad in ["", "kind=typing", "kind=viewing&kind=viewing", "kind=viewing&x=1", "kind=Viewing"] {
+    for bad in ["", "kind=typing", "kind=viewing&kind=viewing", "kind=viewing&x=1", "x=viewing", "kind=Viewing"] {
         assert_eq!(beat(&app, n, &viewer, bad).await?.0, StatusCode::BAD_REQUEST, "{bad:?}");
     }
     assert_eq!(beat(&app, n + 1000, &viewer, "kind=viewing").await?.0, StatusCode::NOT_FOUND);

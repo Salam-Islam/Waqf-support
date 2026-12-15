@@ -10,10 +10,10 @@ use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::http::header::ACCEPT_LANGUAGE;
 use axum::response::{IntoResponse, Response};
+use domain::ConversationNumber;
 use domain::authz::can_reply;
 use domain::inbox::neutralize_bidi;
 use domain::presence::PresenceKind;
-use domain::{ConversationNumber, limits};
 use store::presence::{beat as record, others};
 use store::reply::find;
 use store::sessions::Activity;
@@ -21,9 +21,9 @@ use store::sessions::Activity;
 use crate::session::signed_in_for;
 use crate::{AppState, i18n, no_store, render};
 
-/// Champ `kind`, présent une seule fois, et rien d'autre.
+/// Champ `kind`, présent une seule fois, et rien d'autre (deux paires lues suffisent à refuser un champ de trop).
 fn kind(form: &[u8]) -> Option<PresenceKind> {
-    let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
+    let pairs: Vec<_> = url::form_urlencoded::parse(form).take(2).collect();
     match pairs.as_slice() {
         [(key, value)] if key == "kind" => PresenceKind::parse(value),
         _ => None,
