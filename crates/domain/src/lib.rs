@@ -11,6 +11,7 @@ pub mod conversation_number;
 pub mod decide;
 pub mod display_name;
 pub mod email;
+pub mod history;
 pub mod ids;
 pub mod inbox;
 pub mod language;

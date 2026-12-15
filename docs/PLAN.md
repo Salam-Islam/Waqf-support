@@ -444,8 +444,11 @@ Tests : `ac_p1_t14_filter_awaiting_reply`, `ac_p1_t14_sort_recent_first`, `ac_p1
 Tests : `ac_p1_t14_language_filter_names`, `ac_p1_t14_list_filters_by_language`, `ac_p1_t14_filter_by_language`, `ac_p1_t14_palette_filter_commands` (complété).
 P1-T14 est terminée. Le filtre par **canal** reste reporté avec le widget (P3-T3), comme décidé en P1-T8d : seul l'email existe, un filtre à un seul choix ne servirait à rien. Le statut est porté par les vues (pas de filtre en double sans besoin exprimé).
 
-**[ ] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
+**[~] P1-T15 — Historique par adresse email et alerte de doublons** (#61, F-CONV-2, F-CONTACT-2) : toutes les demandes d'une même adresse (contacts provisoires compris), bandeau « autre demande ouverte », confirmation avant envoi (avec T11d), page d'historique. Un contact non vérifié ne montre qu'un compteur (F-WIDGET-4b).
 Tests d'abord : `ac_p1_t15_same_address_lists_other_requests_across_contacts`, `ac_p1_t15_unverified_contact_sees_count_only`.
+**[x] T15a** : `store::inbox::address_requests` (remplace `recent_requests`) : autres demandes du contact et de tout contact, fiche ou provisoire, qui porte une de ses adresses (casse ignorée), en cours d'abord, au plus 5, totaux exacts ; contact provisoire : `Hidden { total }`, rien d'autre. `domain::history::possible_duplicate` (24 h, ou même objet sans préfixes). Bandeau « autres demandes en cours » au-dessus du fil (agent assigné, doublon possible), compteur seul pour une adresse non confirmée. Tests : `ac_p1_t15_*` de `store/tests/recent_requests.rs`, `domain::history`, `web/tests/conversation_screen.rs`.
+**[ ] T15b** : page d'historique de l'adresse, paginée (`ac_p1_t15_history_is_bounded_and_paginated`), lien « voir tout » depuis « Détails ».
+**[ ] T15c** : confirmation avant envoi quand une autre demande en cours est assignée à un autre agent ou a une réponse en file (`ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_elsewhere`), avec T11d.
 
 **[ ] P1-T16 — Contacts et accusé de réception** (ancien second « P1-T13 » : l'identifiant était porté par deux tâches, renuméroté le 13 déc. 2026)
 Fiche, historique, fusion ; accusé automatique (EMAIL §4.2).

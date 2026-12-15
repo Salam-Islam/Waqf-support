@@ -405,3 +405,6 @@ pub const LANGUAGE_MIN_COMMON_PERCENT: usize = 20;
 /// Détection de langue, écriture latine : avance de la première langue sur la deuxième (150 = moitié plus de mots
 /// courants) ; en dessous, deux langues voisines ne sont pas départagées.
 pub const LANGUAGE_LEAD_PERCENT: usize = 150;
+/// Historique d'une adresse (P1-T15) : deux demandes de la même adresse reçues à moins de ce délai l'une de l'autre
+/// sont signalées comme doublon possible.
+pub const DUPLICATE_WINDOW: Duration = Duration::from_hours(24);

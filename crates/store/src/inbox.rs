@@ -309,27 +309,93 @@ pub async fn conversation(
     Ok(Some(ConversationPage { head, messages, older }))
 }
 
-/// Une autre demande du même contact (panneau de détails).
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
-pub struct RecentRequest {
+/// Une autre demande de la même personne (P1-T15) : même contact, ou contact qui partage une de ses adresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherRequest {
     pub number: i64,
     pub subject: String,
     pub status: String,
+    /// En cours : ouverte, en attente ou en pause.
+    pub in_progress: bool,
+    pub assignee_name: Option<String>,
+    /// Réception, en microsecondes UTC.
+    pub created_us: i64,
 }
 
-/// Les `RECENT_REQUESTS_MAX` autres conversations du contact de la conversation `id`, les plus récentes d'abord.
-pub async fn recent_requests(conn: &mut PgConnection, id: &str) -> Result<Vec<RecentRequest>, RepoError> {
-    let rows = sqlx::query_as(
-        "SELECT c.number, c.subject, c.status::text AS status
-         FROM conversations c JOIN conversations me ON me.contact_id = c.contact_id
-         WHERE me.id = $1::uuid AND c.id <> me.id
-         ORDER BY c.updated_at DESC, c.id DESC LIMIT $2",
+/// Les autres demandes de la même adresse, vues depuis une demande (SPEC F-CONV-2, F-WIDGET-4b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressRequests {
+    /// Demande d'un contact provisoire (adresse non confirmée) : leur nombre seulement, rien de leur contenu.
+    Hidden { total: i64 },
+    /// Les `RECENT_REQUESTS_MAX` premières (en cours d'abord, puis les plus récentes), et les totaux exacts.
+    Listed { created_us: i64, total: i64, in_progress: i64, requests: Vec<OtherRequest> },
+}
+
+#[derive(sqlx::FromRow)]
+struct AddressRow {
+    provisional: bool,
+    me_created_us: i64,
+    total: i64,
+    in_progress: i64,
+    number: Option<i64>,
+    subject: Option<String>,
+    status: Option<String>,
+    other_in_progress: Option<bool>,
+    assignee_name: Option<String>,
+    created_us: Option<i64>,
+}
+
+/// Les autres demandes de la personne de la conversation `id` : celles de son contact et de tout contact (fiche ou
+/// provisoire) qui porte une de ses adresses, sans tenir compte de la casse. Un contact provisoire n'en voit que le
+/// nombre. Conversation inconnue : liste vide.
+pub async fn address_requests(conn: &mut PgConnection, id: &str) -> Result<AddressRequests, RepoError> {
+    let rows: Vec<AddressRow> = sqlx::query_as(
+        "WITH me AS (SELECT c.id, c.contact_id, c.created_at, ct.unverified_email IS NOT NULL AS provisional
+                     FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.id = $1::uuid),
+              addr AS (SELECT ce.email FROM contact_emails ce JOIN me ON ce.contact_id = me.contact_id
+                       UNION SELECT ct.unverified_email FROM contacts ct JOIN me ON ct.id = me.contact_id
+                       WHERE ct.unverified_email IS NOT NULL),
+              kin AS (SELECT contact_id AS id FROM me
+                      UNION SELECT ce.contact_id FROM contact_emails ce WHERE ce.email IN (SELECT email FROM addr)
+                      UNION SELECT ct.id FROM contacts ct WHERE ct.unverified_email IN (SELECT email FROM addr)),
+              other AS (SELECT c.id, c.number, c.subject, c.status, c.updated_at, c.created_at, c.assignee_id,
+                               c.status IN ('open', 'pending', 'snoozed') AS in_progress
+                        FROM conversations c JOIN kin ON kin.id = c.contact_id
+                        WHERE c.id <> (SELECT id FROM me))
+         SELECT me.provisional, (extract(epoch FROM me.created_at) * 1000000)::bigint AS me_created_us,
+                count(o.id) OVER () AS total, count(o.id) FILTER (WHERE o.in_progress) OVER () AS in_progress,
+                o.number, CASE WHEN me.provisional THEN NULL ELSE o.subject END AS subject,
+                CASE WHEN me.provisional THEN NULL ELSE o.status::text END AS status, o.in_progress AS other_in_progress,
+                CASE WHEN me.provisional THEN NULL ELSE a.display_name END AS assignee_name,
+                (extract(epoch FROM o.created_at) * 1000000)::bigint AS created_us
+         FROM me LEFT JOIN other o ON true LEFT JOIN agents a ON a.id = o.assignee_id
+         ORDER BY o.in_progress DESC NULLS LAST, o.updated_at DESC, o.id DESC LIMIT $2",
     )
     .bind(id)
     .bind(i64::from(limits::RECENT_REQUESTS_MAX))
     .fetch_all(conn)
     .await?;
-    Ok(rows)
+    let Some(first) = rows.first() else {
+        return Ok(AddressRequests::Listed { created_us: 0, total: 0, in_progress: 0, requests: Vec::new() });
+    };
+    if first.provisional {
+        return Ok(AddressRequests::Hidden { total: first.total });
+    }
+    let (created_us, total, in_progress) = (first.me_created_us, first.total, first.in_progress);
+    let requests = rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(OtherRequest {
+                number: r.number?,
+                subject: r.subject?,
+                status: r.status?,
+                in_progress: r.other_in_progress?,
+                assignee_name: r.assignee_name,
+                created_us: r.created_us?,
+            })
+        })
+        .collect();
+    Ok(AddressRequests::Listed { created_us, total, in_progress, requests })
 }
 
 /// HTML nettoyé d'un message (P1-T6c), à nettoyer de nouveau avant l'affichage.
