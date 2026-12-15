@@ -25,6 +25,7 @@ mod os_rng;
 pub use os_rng::probe_token;
 mod passkeys;
 pub mod pending;
+mod presence;
 pub mod rate_limit;
 mod reauth;
 pub mod recovery_code;
@@ -193,6 +194,7 @@ fn build(
         )
         .route("/c/{number}/tag", post(triage::tag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
+        .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
         .route(
             "/c/{number}/preview",

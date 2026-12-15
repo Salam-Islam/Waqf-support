@@ -200,12 +200,30 @@ pub(crate) fn alert_key(prefix: &str, session: &SessionHash) -> String {
     format!("{prefix}:{}", data_encoding::HEXLOWER.encode(&digest))
 }
 
+/// Ce qui amène la requête : une action de l'agent repousse la fin de session pour inactivité ; une requête que la page
+/// envoie seule (battement de présence, P1-T11c) ne la repousse pas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Agent,
+    Background,
+}
+
 /// Agent de la session si elle est utilisable à `now` ; enregistre l'activité au plus une fois par
 /// `limits::SESSION_TOUCH_INTERVAL`, seulement si la session l'est encore et jamais pour un compte désactivé.
 pub async fn find(
     conn: &mut PgConnection,
     hash: &SessionHash,
     now: Timestamp,
+) -> Result<Option<SessionAgent>, SessionError> {
+    find_for(conn, hash, now, Activity::Agent).await
+}
+
+/// Comme `find`, mais l'activité n'est enregistrée que pour `Activity::Agent`.
+pub async fn find_for(
+    conn: &mut PgConnection,
+    hash: &SessionHash,
+    now: Timestamp,
+    activity: Activity,
 ) -> Result<Option<SessionAgent>, SessionError> {
     let row: Option<(String, String, bool, i64, String, bool)> = sqlx::query_as(
         "SELECT a.id::text, a.role::text, a.disabled_at IS NOT NULL,
@@ -230,7 +248,8 @@ pub async fn find(
     };
     let state = if disabled { AccountState::Disabled } else { AccountState::Active };
     let idle = now.duration_since(Timestamp::from_unix_micros(last_seen)?);
-    if state == AccountState::Active && idle.is_some_and(|idle| idle >= limits::SESSION_TOUCH_INTERVAL) {
+    let touch = activity == Activity::Agent && state == AccountState::Active;
+    if touch && idle.is_some_and(|idle| idle >= limits::SESSION_TOUCH_INTERVAL) {
         sqlx::query("UPDATE sessions SET last_seen_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond' WHERE id_hash = $1")
             .bind(hash.0.as_slice())
             .bind(now.as_unix_micros())

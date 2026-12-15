@@ -20,6 +20,7 @@ pub mod locale;
 pub mod mailbox;
 pub mod parsed;
 pub mod ports;
+pub mod presence;
 pub mod quote;
 pub mod reply;
 pub mod reply_token;

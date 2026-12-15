@@ -322,6 +322,12 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     assert!(html.contains(">Rouvrir</button>") && !html.contains("Autres actions"), "{html}");
     // Un viewer : rien à modifier.
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &viewer).await?;
+    // Sauf le battement de présence (P1-T11c), qui dit « consulte » sans agir sur la demande.
+    let presence = format!(r#"<form id="presence" hx-post="/c/WS-{free}/presence" "#);
+    let (before, after) = html.split_once(&presence).ok_or("battement de présence")?;
+    let (beat, after) = after.split_once("</form>").ok_or("fin du battement")?;
+    assert!(!beat.contains("<form") && beat.contains(r#"name="kind" value="viewing""#), "{beat}");
+    let html = format!("{before}{after}");
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {
         assert!(!html.contains(forbidden), "{forbidden} : {html}");
     }

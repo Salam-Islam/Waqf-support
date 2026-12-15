@@ -302,6 +302,10 @@ bdi { overflow-wrap: anywhere; }
 .message-meta > bdi { color: var(--text); font-size: 0.875rem; font-weight: 600; }
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }
 .message-channel .icon { inline-size: 0.8125rem; block-size: 0.8125rem; }
+/* Présence (P1-T11c) : collègues sur la même demande, au-dessus du champ de réponse. */
+.presence-list { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0 1.5rem; color: var(--muted); font-size: 0.8125rem; }
+.presence-list:not(:empty) { margin-block: 0.5rem; }
+.presence-composing { color: var(--accent); font-weight: 600; }
 .reply { display: flex; flex-direction: column; margin: 0 0.875rem 0.875rem; padding: 0.25rem; border: 1px solid var(--field); border-radius: 0.75rem; box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px color-mix(in srgb, var(--gold) 50%, transparent); }
 .reply:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .reply textarea { max-inline-size: none; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.625rem 1rem; }

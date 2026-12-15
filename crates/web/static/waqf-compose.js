@@ -10,6 +10,8 @@
     area.setSelectionRange(start, end);
     if (!document.execCommand("insertText", false, text)) area.setRangeText(text, start, end, "end");
     area.setSelectionRange(from, to);
+    // `setRangeText` ne lance pas d'événement `input` : la présence est remise à jour ici (P1-T11c).
+    syncPresence();
   };
   const actions = {
     // Chaque ligne choisie est encadrée d'étoiles (le gras ne passe pas d'une ligne à l'autre), après sa marque de
@@ -125,8 +127,24 @@
     if (status) status.textContent = area.form?.dataset.restored ?? "";
     area.focus();
   };
+  // Présence (P1-T11c) : le battement dit « composing » tant que le champ de réponse contient du texte. Un changement
+  // part tout de suite (événement `presencechange`), sans attendre le battement suivant.
+  const syncPresence = () => {
+    const form = document.getElementById("presence");
+    const kind = form?.elements.namedItem("kind");
+    const area = field();
+    if (!(kind instanceof HTMLInputElement) || !area) return;
+    const now = area.value.trim() ? "composing" : "viewing";
+    if (kind.value === now) return;
+    kind.value = now;
+    form.dispatchEvent(new Event("presencechange"));
+  };
+  document.addEventListener("input", (event) => {
+    if (event.target === field()) syncPresence();
+  });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();
+    syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;
     const dialog = document.getElementById("email-preview");
     dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
