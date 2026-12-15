@@ -166,7 +166,8 @@ async fn run(
     };
     let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((expected, value, next)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
-    // Demande suivante : seulement après une action qui fait quitter la vue, et un numéro bien formé.
+    // Demande suivante : seulement après résoudre, reporter ou spam (la demande quitte d'ordinaire la vue ; « Mes
+    // demandes » garde les reportées, on passe quand même à la suivante, comme Intercom), et un numéro bien formé.
     let closes = matches!(kind, Kind::Status) && (value == "resolve" || value == "spam" || value.starts_with("snooze"));
     let next = match next.map(|text| ConversationNumber::parse(&text, prefix)) {
         None => None,

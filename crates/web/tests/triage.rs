@@ -498,7 +498,8 @@ async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
     assert!(resolve.contains(&format!("<input type=\"hidden\" name=\"next\" value=\"WS-{m}\">")), "{resolve}");
     let from = format!("{ORIGIN}/c/WS-{n}?view=open");
     let version = form_version(&app, n, &agent).await?;
-    for bad in ["WS-0", "ws-1", "WS-1&next=WS-2", "%2Fadmin"] {
+    // Mal formés (`ConversationNumber::parse`), et un second `next` (doublon refusé par `fields`).
+    for bad in ["WS-0", "ws-1", "WS-01", "WS-1%0D%0ALocation:x", "%2Fadmin", "WS-1&next=WS-2"] {
         let body = format!("{}&next={bad}", form(&version, "resolve"));
         assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "{bad}");
     }
@@ -509,8 +510,15 @@ async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
     let version = form_version(&app, n, &agent).await?;
     let body = format!("{}&next=WS-{m}", form(&version, "unsnooze"));
     assert_eq!(post_from(&app, n, "status", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "réveiller");
+    // Une autre route que le statut ne prend pas de suivante.
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let body = format!("{}&next=WS-{m}", form(&version, &other));
+    assert_eq!(post_from(&app, n, "assign", &agent, body, &from).await?.0, StatusCode::BAD_REQUEST, "assigner");
     assert_eq!(post(&app, n, "status", &agent, form(&version, "unsnooze"), true).await?.0, StatusCode::OK);
     assert_eq!(row(&pool, n).await?.0, "open");
+    // Dernière ligne de la liste (réveillée, elle passe après m) : la suivante est celle d'avant.
+    let (_, page) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
+    assert!(page.contains(&format!("<input type=\"hidden\" name=\"next\" value=\"WS-{m}\">")), "{page}");
     let version = form_version(&app, n, &agent).await?;
     let body = format!("{}&next=WS-{m}", form(&version, "resolve"));
     let (code, redirect, _) = post_from(&app, n, "status", &agent, body, &from).await?;

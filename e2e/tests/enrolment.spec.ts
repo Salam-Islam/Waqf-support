@@ -813,10 +813,11 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   await input.fill("reso");
   await expect(page.locator("#palette-status")).toHaveText("");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
-  await page.keyboard.press("Enter");
-  await expect(dialog).toBeHidden();
   // Résolue, elle quitte la vue : la page passe à la demande suivante (P1-T20).
-  await expect.poll(() => sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
+  await expect(dialog).toBeHidden();
+  expect(page.url()).not.toMatch(new RegExp(`/c/WS-${number}(\\?|$)`));
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("resolved");
   // Un clic exécute aussi : « Toutes ouvertes » mène à la vue.
   await page.keyboard.press("Control+k");
   await page.locator("#palette-input").fill("toutes");

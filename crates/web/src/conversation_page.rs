@@ -448,7 +448,10 @@ pub(crate) async fn page(
         .rows
         .iter()
         .position(|row| row.current)
-        .and_then(|at| screen.rows.get(at + 1).or_else(|| screen.rows.get(at.checked_sub(1)?)))
+        // Dernière ligne d'une page qui a une suite : la vraie suivante n'est pas chargée, on ne recule pas.
+        .and_then(|at| {
+            screen.rows.get(at + 1).or_else(|| screen.rows.get(at.checked_sub(1)?).filter(|_| screen.next.is_none()))
+        })
         .map(|row| row.number.clone());
     let (recent, others_open_total, others_hidden) = match recent {
         Some(AddressRequests::Listed { created_us, in_progress, requests, .. }) => {

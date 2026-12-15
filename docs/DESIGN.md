@@ -160,7 +160,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
 - Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
   dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
-  vue, la demande reste affichée avec sa pastille.
+  vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en
+  bas d'une page qui a une suite, ou pour une demande hors de cette page, la demande reste affichée.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a
   changé pendant que vous écriviez… » et offre un lien-bouton « Recharger en gardant ma réponse » ; après le
   rechargement, la réponse revient dans le champ (qui reçoit le focus) avec « Relisez les nouveaux messages avant
