@@ -13,10 +13,11 @@ pub enum NewText {
 
 /// En-tête de citation d'un webmail : (début de ligne, mot-clé, mot-clé juste avant le `:` final). Il faut aussi un
 /// chiffre (la date), pour ne pas couper une phrase comme « Le responsable a écrit : ».
-const QUOTE_HEADERS: [(&str, &str, bool); 6] = [
+const QUOTE_HEADERS: [(&str, &str, bool); 7] = [
     ("On ", "wrote", true),
     ("Le ", "a écrit", true),
     ("El ", "escribió", true),
+    ("Il ", "ha scritto", true),
     ("Am ", "schrieb", false),
     ("في ", "كتب", true),
     ("بتاريخ ", "كتب", false),
@@ -25,8 +26,8 @@ const QUOTE_HEADERS: [(&str, &str, bool); 6] = [
 const ORIGINAL_MESSAGE: [&str; 5] =
     ["original message", "message d'origine", "message d’origine", "mensaje original", "ursprüngliche nachricht"];
 /// Bloc d'en-têtes d'Outlook : une ligne `De :` suivie de près d'une ligne `Envoyé :`.
-const OUTLOOK_FROM: [&str; 4] = ["from:", "de:", "von:", "من:"];
-const OUTLOOK_SENT: [&str; 4] = ["sent:", "envoyé:", "gesendet:", "enviado:"];
+const OUTLOOK_FROM: [&str; 5] = ["from:", "de:", "von:", "da:", "من:"];
+const OUTLOOK_SENT: [&str; 5] = ["sent:", "envoyé:", "gesendet:", "enviado:", "inviato:"];
 const MOBILE_SIGNATURES: [&str; 7] = [
     "envoyé de mon ",
     "envoyé depuis mon ",

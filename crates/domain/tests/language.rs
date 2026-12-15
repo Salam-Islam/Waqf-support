@@ -59,11 +59,22 @@ fn ac_p1_t13c_detects_ar_fr_en_it_on_corpus() -> R<()> {
 }
 
 #[test]
-fn ac_p1_t13c_subject_counts_with_the_body() {
+fn ac_p1_t13c_subject_helps_only_when_the_body_is_not_enough() {
     let subject = "Les horaires de la mosquée ne sont pas à jour";
     assert_eq!(code(detect(subject, "", None)), "fr");
     assert_eq!(code(detect(subject, "Merci.", None)), "fr");
     assert_eq!(code(detect("", "Merci.", None)), "und");
+    // Le corps suffit : l'objet, parfois écrit par un formulaire ou par nous, ne le contredit pas.
+    let ours = "Your request has been received and we will answer";
+    assert_eq!(
+        code(detect(ours, "Bonjour, c'est encore cassé chez nous et nous ne savons pas quoi faire", None)),
+        "fr"
+    );
+    // L'objet d'une réponse ou d'un transfert n'a pas été écrit par la personne dans ce message.
+    for mark in ["Re: ", "RE : ", "TR: ", "Fwd: ", "FW: ", "AW: ", "R: ", "رد: "] {
+        assert_eq!(code(detect(&format!("{mark}{subject}"), "Merci.", None)), "und", "{mark}");
+    }
+    assert_eq!(code(detect(&format!("Urgent : {subject}"), "Merci.", None)), "fr");
 }
 
 #[test]
@@ -85,7 +96,8 @@ fn ac_p1_t13c_short_text_is_unknown() {
     // Moins de 20 lettres : jamais de langue devinée, même en arabe.
     assert_eq!(limits::LANGUAGE_MIN_LETTERS, 20);
     assert_eq!(of("شكرا جزيلا لكم على الرد"), "und", "19 lettres");
-    assert_eq!(of("شكرا جزيلا لكم على الردّ"), "ar", "20 lettres");
+    assert_eq!(of("شكرا جزيلا لكم على ردكما"), "ar", "20 lettres");
+    assert_eq!(of("شُكْرًا جَزِيلًا لَكُمْ عَلَى الرَّدِّ"), "und", "19 lettres : les signes de vocalisation ne comptent pas");
     assert_eq!(of("the app is not on my tv"), "und", "17 lettres");
     assert_eq!(of("and the app is not on my tv"), "en", "20 lettres");
     for body in ["", " ", "ok", "Merci !", "?????????????????????????", "1234567890 1234567890 1234567890"] {
@@ -95,20 +107,31 @@ fn ac_p1_t13c_short_text_is_unknown() {
 
 #[test]
 fn ac_p1_t13c_content_language_header_used() {
-    // Le texte ne permet pas de conclure : l'en-tête décide.
+    // Trop peu de texte pour juger : l'en-tête décide, s'il ne contredit pas l'écriture.
     assert_eq!(code(detect("", "Merci.", Some("it-IT"))), "it");
     assert_eq!(code(detect("", "", Some("ar"))), "ar");
-    assert_eq!(code(detect("", "Здравствуйте, время молитвы неправильно", Some("ru"))), "ru");
+    assert_eq!(code(detect("", "شكرا لكم", Some("fa"))), "fa");
+    assert_eq!(code(detect("", "Merci beaucoup", Some("fr-FR"))), "fr");
+    for (body, header) in [("شكرا لكم", "en-US"), ("Merci beaucoup", "ar"), ("Merci beaucoup", "he"), ("ok شكرا", "fr")]
+    {
+        assert_eq!(code(detect("", body, Some(header))), "und", "{body} / {header}");
+    }
     // Le texte suffit : il l'emporte (un logiciel de messagerie écrit souvent sa propre langue dans l'en-tête).
     let french = "Bonjour, les horaires de la mosquée ne sont pas à jour depuis hier.";
     assert_eq!(code(detect("", french, Some("en-US"))), "fr");
-    // Un en-tête qui contredit l'écriture du texte est ignoré.
-    assert_eq!(code(detect("", "شكرا لكم", Some("en-US"))), "und");
-    assert_eq!(code(detect("", "Merci beaucoup", Some("ar"))), "und");
-    assert_eq!(code(detect("", "شكرا لكم", Some("fa"))), "fa");
-    assert_eq!(code(detect("", "Merci beaucoup", Some("fr-FR"))), "fr");
-    // Plusieurs langues ou une valeur illisible : rien.
-    for header in ["fr, en", "", "x", "français", "fr;q=1"] {
+    // Un texte latin assez long que nous n'avons pas reconnu n'est pas dans une de nos langues : l'en-tête ne peut
+    // nommer qu'une langue hors de notre liste.
+    let swedish = "Hej, bönetiderna på skärmen i vår moské stämmer inte sedan igår.";
+    assert_eq!(code(detect("", swedish, Some("sv-SE"))), "sv");
+    assert_eq!(code(detect("", swedish, Some("en-US"))), "und");
+    assert_eq!(code(detect("", "Horaire faux écran mosquée, problème urgent.", Some("en-US"))), "und");
+    // Une autre écriture : l'en-tête ne peut nommer ni une langue à lettres arabes ni une de nos langues latines.
+    let russian = "Здравствуйте, время молитвы неправильно";
+    assert_eq!(code(detect("", russian, Some("ru"))), "ru");
+    assert_eq!(code(detect("", russian, Some("ar"))), "und");
+    assert_eq!(code(detect("", russian, Some("en"))), "und");
+    // Plusieurs langues, une valeur illisible ou un code qui ne nomme aucune langue : rien.
+    for header in ["fr, en", "", "x", "français", "fr;q=1", "und", "mul", "zxx", "mis"] {
         assert_eq!(code(detect("", "Merci.", Some(header))), "und", "{header:?}");
     }
 }
@@ -125,6 +148,22 @@ fn ac_p1_t13c_persian_and_urdu_are_not_called_arabic() {
     for header in ["ar", "en-US", "fr"] {
         assert_eq!(code(detect("", persian, Some(header))), "und", "{header}");
     }
+    // Persan sans ses lettres propres, ou tapé sur un clavier arabe : ses mots courants le trahissent.
+    for plain in [
+        "سلام وقت نماز مسجد ما در برنامه غلط است لطفا درست شود",
+        "سلام، زمان نماز روي صفحه مسجد ما از ديروز درست نيست. آيا مي توانيد به ما كمك كنيد؟",
+    ] {
+        assert_eq!(of(plain), "und", "{plain}");
+        assert_eq!(code(detect("", plain, Some("fa"))), "fa");
+        assert_eq!(code(detect("", plain, Some("ar"))), "und");
+    }
+    // Un seul mot courant du persan ne suffit pas à retirer l'arabe (il en faut deux différents).
+    assert_eq!(of("السلام عليكم، أوقات الصلاة في مسجدنا غير صحيحة منذ أمس است است"), "ar");
+    assert_eq!(of("السلام عليكم، أوقات الصلاة في مسجدنا غير صحيحة منذ أمس است شود"), "und");
+    // Sindhi, pachto, malais en lettres arabes : leurs lettres n'appartiennent pas à l'alphabet arabe.
+    assert_eq!(of("السلام عليڪم، اسان جي مسجد جا نماز جا وقت ايپ ۾ غلط آهن، مهرباني ڪري مدد ڪريو."), "und");
+    assert_eq!(of("زموږ د جومات د لمانځه وختونه سم نه دي مرسته وغواړو"), "und");
+    assert_eq!(of("السلام عليكم، وقتو صلاة دمسجد كامي تيدق بتول دالم اڤليكاسي، توليڠ بتولكن."), "und");
     // Un mot étranger isolé (un nom propre) ne retire pas l'arabe.
     let arabic = "السلام عليكم، أوقات الصلاة المعروضة على شاشة مسجدنا في مدينة گلميم غير صحيحة منذ أمس.";
     assert_eq!(of(arabic), "ar");
@@ -143,10 +182,19 @@ fn ac_p1_t13c_addresses_and_links_do_not_count() {
 fn ac_p1_t13c_mixed_scripts_need_a_majority() {
     // Autant de lettres arabes que latines : aucune écriture n'a plus de la moitié.
     assert_eq!(of("شكرا لكم على الرد abcdefghijklmn"), "und");
-    assert_eq!(of("شكرا لكم على الردّ abcdefghijklmn"), "ar");
+    assert_eq!(of("شكرا لكم على ردكما abcdefghijklmn"), "ar");
     // Les lettres d'une autre écriture comptent dans le total : ici les lettres latines n'ont pas la majorité.
     assert_eq!(of("the app is not on my tv and it is"), "en");
     assert_eq!(of("the app is not on my tv and it is Здравствуйте время молитвы неправильно"), "und");
+    // Limite exacte : 24 lettres latines et 24 cyrilliques, aucune n'a plus de la moitié ; l'en-tête n'y change rien.
+    let half = "the app is not on my tv and it is Здравствуйте время молитвы";
+    assert_eq!(of(half), "und");
+    assert_eq!(code(detect("", half, Some("ru"))), "und");
+    assert_eq!(code(detect("", "Здравствуйте, время молитвы неправильно на экране TV app", Some("ru"))), "ru");
+    // Quelques lettres d'une autre écriture ne retirent pas la majorité.
+    assert_eq!(of("Bonjour, les horaires de la mosquée ne sont pas à jour (الفجر) depuis hier."), "fr");
+    // Un texte arabe entièrement vocalisé reste de l'arabe : les signes ne sont pas des lettres étrangères.
+    assert_eq!(of("السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللهِ وَبَرَكَاتُهُ، أَوْقَاتُ الصَّلَاةِ غَيْرُ صَحِيحَةٍ"), "ar");
     // Une phrase arabe qui cite quelques mots latins reste arabe.
     assert_eq!(of("لا أستطيع فتح التطبيق على جهاز Android TV منذ التحديث الأخير"), "ar");
 }
@@ -164,6 +212,14 @@ fn ac_p1_t13c_close_languages_are_not_guessed() {
     assert_eq!(of(&format!("the and with{}", " qwertz".repeat(12))), "en");
     assert_eq!(of(&format!("the and with{}", " qwertz".repeat(13))), "und");
     assert_eq!(of("the and malfunctioning terribly"), "und", "2 mots courants sur 4");
+    // Il faut deux mots courants différents d'au moins trois lettres : les mots d'une ou deux lettres (`di`, `la`,
+    // `de`, `to`) existent dans trop de langues que nous ne connaissons pas.
+    assert_eq!((limits::LANGUAGE_MIN_LONG_COMMON_WORDS, limits::LANGUAGE_LONG_WORD_MIN_CHARS), (2, 3));
+    assert_eq!(of("the the the to of is in my qwertz qwertz"), "und", "un seul mot long, répété");
+    assert_eq!(of("the and to of is in my qwertz qwertz qwertz"), "en", "deux mots longs");
+    assert_eq!(of("to of is in my we it on at be qwertz qwertz"), "und", "aucun mot long");
+    assert_eq!(of("Jadwal sholat di masjid kami di aplikasi tidak sesuai di layar"), "und");
+    assert_eq!(of("Buna ziua, nu pot sa ma conectez la contul de la moschee, ce pot sa fac?"), "und");
     // Des lettres latines sans mot courant d'aucune langue.
     assert_eq!(of("Lorem ipsum dolor sit amet consectetur adipiscing elit"), "und");
 }

@@ -387,11 +387,19 @@ pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
 pub const LANGUAGE_MIN_LETTERS: usize = 20;
 /// Détection de langue : caractères lus au plus (objet puis texte nouveau) ; la suite ne compte pas.
 pub const LANGUAGE_DETECT_MAX_CHARS: usize = 4_000;
-/// Détection de langue : part des lettres arabes propres au persan ou à l'ourdou à partir de laquelle le texte n'est
-/// pas de l'arabe (un nom propre isolé reste en dessous).
+/// Détection de langue : part des lettres arabes hors de l'alphabet arabe (persan, ourdou, sindhi, pachto…) à partir
+/// de laquelle le texte n'est pas de l'arabe (un nom propre isolé reste en dessous).
 pub const LANGUAGE_NOT_ARABIC_PERCENT: usize = 3;
-/// Détection de langue, écriture latine : mots courants de la langue au moins.
+/// Détection de langue : mots courants différents du persan à partir desquels un texte en lettres arabes n'est pas
+/// de l'arabe (le persan s'écrit aussi sans aucune lettre propre).
+pub const LANGUAGE_MIN_PERSIAN_WORDS: usize = 2;
+/// Détection de langue, écriture latine : mots courants de la langue au moins, répétitions comprises.
 pub const LANGUAGE_MIN_COMMON_WORDS: usize = 3;
+/// Détection de langue, écriture latine : mots courants différents et « longs » au moins ; les mots d'une ou deux
+/// lettres existent dans trop de langues.
+pub const LANGUAGE_MIN_LONG_COMMON_WORDS: usize = 2;
+/// Détection de langue, écriture latine : lettres au moins d'un mot « long ».
+pub const LANGUAGE_LONG_WORD_MIN_CHARS: usize = 3;
 /// Détection de langue, écriture latine : part des mots du texte qui sont des mots courants de la langue, au moins.
 pub const LANGUAGE_MIN_COMMON_PERCENT: usize = 20;
 /// Détection de langue, écriture latine : avance de la première langue sur la deuxième (150 = moitié plus de mots

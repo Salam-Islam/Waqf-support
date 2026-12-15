@@ -148,3 +148,31 @@ und	OK
 und	Merci.
 und	12345 67890 +33 6 00 00 00 00 https://example.org/a/b/c/d/e/f/g/h/i/j/k support@example.org
 und	Hyvää päivää, moskeijamme näytöllä näkyvät rukousajat ovat olleet väärin eilisestä lähtien.
+und	Jadwal sholat di masjid kami di aplikasi tidak sesuai di layar
+und	Buna ziua, nu pot sa ma conectez la contul de la moschee, ce pot sa fac?
+und	Selam alejkum, da li mi možete pomoći, ne radi aplikacija na TV-u u džamiji.
+und	Kako da promijenim vrijeme ikameta na ekranu? Ne mogu da se prijavim na svoj račun.
+und	Ba na iya shiga asusun masallaci, me ya kamata in yi? Na gode.
+und	Na nga def, man mu ngi ci jakka ji, bu ko defee ma wax la.
+und	Mi yidi waylude waktu juulde e nder application, mi waawaa naatde e konte am.
+und	el masjid el kabir fi el medina, el waqt ghalat fi el tatbiq
+und	Dzień dobry, to nie jest to, co my chcemy, czy on to ma na ekranie do jutra?
+und	سلام وقت نماز مسجد ما در برنامه غلط است لطفا درست شود
+und	با سلام و احترام، ساعت اذان در برنامه اشتباه است، لطفا اصلاح شود
+und	سلام، زمان نماز روي صفحه مسجد ما از ديروز درست نيست. آيا مي توانيد به ما كمك كنيد؟
+und	السلام عليڪم، اسان جي مسجد جا نماز جا وقت ايپ ۾ غلط آهن، مهرباني ڪري مدد ڪريو.
+und	زموږ د جومات د لمانځه وختونه سم نه دي مرسته وغواړو
+und	السلام عليكم، وقتو صلاة دمسجد كامي تيدق بتول دالم اڤليكاسي، توليڠ بتولكن.
+und	It's Ahmad's mosque's TV, here's what's shown: yesterday's Fajr
+und	Halo, jadwal sholat di masjid kami salah, mohon bantuan untuk memperbaikinya
+und	Hej, jag kan inte logga in på mitt konto, kan ni hjälpa mig?
+und	Buna ziua, nu pot sa ma conectez la contul moscheii, ce pot sa fac?
+und	Përshëndetje, oraret e namazit në ekran nuk janë të sakta
+und	Selam, namaz vakitleri u aplikaciji nisu tačni, molim vas pomozite
+und	Salam, wach kayn chi wa7ed y3awni f had lmochkil dyal lwaqt
+und	Asalaamu calaykum, waqtiga salaadda ee masjidka waa khalad
+und	Habari, nyakati za sala katika msikiti wetu si sahihi kwenye skrini
+und	Bon dia, els horaris de pregària de la nostra mesquita no són correctes
+und	Hei, bønnetidene på skjermen i moskeen vår er feil siden i går
+und	Dia duit, ta an t-am mícheart ar an scáileán
+und	Sveiki, maldos laikai mūsų mečetės ekrane yra neteisingi

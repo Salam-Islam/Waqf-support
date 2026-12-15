@@ -140,8 +140,8 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 ## 5. Extraction du texte nouveau
 
 Heuristiques combinées, testées sur le corpus :
-- Couper au premier séparateur de citation reconnu : `On … wrote:` ; `Le … a écrit :` ; `El … escribió:` ; `Am … schrieb:` ; `في … كتب:` ; `بتاريخ … كتب` ;
-  `-----Original Message-----` ; `De : … Envoyé : …` (Outlook) ; blocs `>` en fin de message ; `<blockquote type="cite">` ; `div.gmail_quote` ; `#divRplyFwdMsg`.
+- Couper au premier séparateur de citation reconnu : `On … wrote:` ; `Le … a écrit :` ; `El … escribió:` ; `Il … ha scritto:` ; `Am … schrieb:` ; `في … كتب:` ; `بتاريخ … كتب` ;
+  `-----Original Message-----` ; `De : … Envoyé : …` (Outlook, aussi `Da: … Inviato: …`) ; blocs `>` en fin de message ; `<blockquote type="cite">` ; `div.gmail_quote` ; `#divRplyFwdMsg`.
 - Retirer les signatures : `-- ` standard, « Envoyé de mon iPhone » / « Sent from my … » / « أرسلت من … ».
 - Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
 - Le corps complet reste toujours accessible : le bouton « ••• » du message montre ce qui suit le texte nouveau (« Signature et message cité ») ou, si le texte nouveau n'ouvre pas le message, tout le texte d'origine (« Afficher tout »). Ce texte n'est jamais mis en forme.
@@ -151,21 +151,33 @@ Heuristiques combinées, testées sur le corpus :
 
 ## 5bis. Langue de la demande (P1-T13c)
 
-`domain::language::detect(objet, corps, Content-Language)` est pure et sans dépendance. Elle lit l'objet, puis ce que la personne a écrit
-elle-même (`quote::own_text` : ni citation, ni signature ; les lignes `>` restantes, les adresses et les liens sont écartés), 4 000 caractères au plus.
+`domain::language::detect(objet, corps, Content-Language)` est pure et sans dépendance. Elle lit ce que la personne a écrit elle-même
+(`quote::own_text` : ni citation, ni signature ; les lignes `>` restantes, les adresses et les liens sont écartés), 4 000 caractères au plus.
+Règle d'or : **dans le doute, la langue reste inconnue**. Une langue fausse est pire qu'une langue inconnue.
 
-1. **Écriture.** Plus de la moitié des lettres sont arabes : c'est de l'arabe (`ar`), sauf si au moins 3 % de ces lettres sont propres au
-   persan ou à l'ourdou (ک ی ے ہ پ چ گ…) : la langue reste alors inconnue. Plus de la moitié sont latines : étape 2. Sinon : inconnue.
+1. **Écriture.** Plus de la moitié des lettres sont arabes : c'est de l'arabe (`ar`), sauf si au moins 3 % de ces lettres n'appartiennent
+   pas à l'alphabet arabe (ک ی ے پ چ گ ڪ ږ ڤ… : persan, ourdou, sindhi, pachto, malais) ou si le texte porte deux mots courants du persan
+   (`است`, `در`, `از`…) : la langue reste alors inconnue. Les signes de vocalisation ne sont pas des lettres. Plus de la moitié des lettres
+   sont latines : étape 2. Sinon (autre écriture, mélange) : inconnue.
 2. **Mots courants** (écriture latine) : français, anglais, italien, espagnol, allemand, néerlandais, portugais, turc. La langue retenue a
-   au moins 3 mots courants, qui font au moins 20 % des mots du texte, et moitié plus que la langue suivante. Sinon : inconnue.
+   au moins 3 mots courants, qui font au moins 20 % des mots du texte, dont 2 mots différents d'au moins 3 lettres, et moitié plus de
+   mots courants que la langue suivante. Sinon : inconnue.
 3. **Moins de 20 lettres** : inconnue, quelle que soit l'écriture.
-4. **`Content-Language`** : seulement si le texte n'a pas conclu, si l'en-tête nomme une seule langue et s'il ne contredit pas l'écriture
-   (un texte en lettres arabes n'est jamais `en`). Un logiciel de messagerie y écrit souvent sa propre langue : le texte passe avant.
+4. **Objet.** Le corps décide seul s'il suffit. Sinon l'objet s'y ajoute, sauf celui d'une réponse ou d'un transfert (`Re:`, `TR:`, `Fwd:`,
+   `رد:`…), qui n'a pas été écrit dans ce message.
+5. **`Content-Language`** : seulement si le texte n'a pas conclu, si l'en-tête nomme une seule vraie langue (pas `und`, `mul`…) et s'il ne
+   contredit pas l'écriture (un texte en lettres arabes n'est jamais `en`, un texte cyrillique jamais `ar` ni `fr`). Pour un texte latin
+   de 20 lettres ou plus que l'étape 2 n'a pas reconnu, l'en-tête ne peut nommer qu'une langue hors de notre liste : un logiciel de
+   messagerie écrit souvent sa propre langue (`en-US`) dans cet en-tête.
 
 Ordre de priorité (`language::resolve`) : langue choisie par la personne (widget, plus tard) > langue détectée > langue du contact > inconnue.
-Les seuils sont dans `domain::limits` (`LANGUAGE_*`). Corpus : `fixtures/language/corpus.txt`, textes inventés, avec des langues qui doivent
-rester inconnues (indonésien, suédois, polonais, arabe écrit en lettres latines, russe, persan, ourdou). Limite connue : une langue latine
-hors de la liste reste inconnue, et un texte très court ou sans mots de liaison aussi (« écran noir mosquée »).
+Les seuils sont dans `domain::limits` (`LANGUAGE_*`). Corpus : `fixtures/language/corpus.txt`, 176 textes inventés, dont 40 qui doivent
+rester inconnus (indonésien, suédois, polonais, roumain, bosniaque, albanais, haoussa, wolof, somali, arabe écrit en lettres latines,
+russe, persan, ourdou, sindhi, pachto…).
+
+Limites connues : une langue hors de la liste reste inconnue ; un texte très court ou sans mots de liaison aussi (« écran noir
+mosquée ») ; deux langues très proches d'une des nôtres peuvent être prises pour elle (galicien pour le portugais, afrikaans pour le
+néerlandais) ; un message qui mêle deux langues reçoit celle qui domine ; une réponse écrite sous la citation reste inconnue.
 La réception n'appelle pas encore cette fonction (T13c2) : `conversations.language` reste vide jusque-là.
 
 ## 6. Rendu sécurisé du HTML reçu
