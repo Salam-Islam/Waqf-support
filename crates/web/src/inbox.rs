@@ -259,6 +259,8 @@ pub(crate) struct Chip {
     pub(crate) href: String,
     /// Nom accessible du lien : « Retirer le filtre », puis le texte visible.
     pub(crate) label: String,
+    /// Langue de la valeur quand elle est écrite dans une autre langue que celle de l'agent (nom d'une langue).
+    pub(crate) lang: Option<String>,
 }
 
 /// Valeur d'un filtre de l'adresse : vide, pas de filtre (le formulaire envoie `priority=` pour « Toutes ») ; sinon une
@@ -541,7 +543,12 @@ impl Screen {
                 } else {
                     format!("{} {} {value}", tr.msg("filter-remove"), tr.msg(kind))
                 };
-                Some(Chip { kind, value, href: format!("{}?view={}{}", self.base, self.view, rest.query()), label })
+                let lang = match all.language {
+                    Some(LanguageFilter::Is(locale)) if kind == "filter-language" => Some(locale.as_str().to_owned()),
+                    _ => None,
+                };
+                let href = format!("{}?view={}{}", self.base, self.view, rest.query());
+                Some(Chip { kind, value, href, label, lang })
             })
             .collect();
         // Commandes « Filtrer par… » de la palette : chacune désigne un champ présent du panneau de filtres.

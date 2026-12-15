@@ -56,7 +56,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-AUTH-1 à F-AUTH-6 | P0-T8a, P0-T8b, P0-T8c (premier admin) |
 | F-MAIL-IN-1 à F-MAIL-IN-9 | P1-T1a à P1-T7 |
 | F-MAIL-OUT-1 à F-MAIL-OUT-6 | P1-T9a, P1-T9b, P1-T9c, P1-T10 |
-| F-INBOX-1 à F-INBOX-5 | P1-T8a, P1-T8b, P1-T8c, P1-T8d (raccourcis `j/k/r/a/e/?` de F-INBOX-4 ; filtres de F-INBOX-2 : étiquette en P1-T11, priorité, agent, ancienneté et langue en P1-T14, canal avec le widget (P3-T3), le reste à venir, voir le PLAN), P1-T14 |
+| F-INBOX-1 à F-INBOX-5 | P1-T8a, P1-T8b, P1-T8c, P1-T8d (raccourcis `j/k/r/a/e/?` de F-INBOX-4 ; filtres de F-INBOX-2 : étiquette en P1-T11, priorité, agent, ancienneté et langue en P1-T14, canal avec le widget (P3-T3) ; produit et thème quand ces champs seront remplis, voir le PLAN), P1-T14 |
 | F-CONV-1, F-CONV-2, F-CONV-3 | P0-T3, P1-T8b, P1-T11 |
 | F-CONV-4 | P2-T4 |
 | F-CONV-5 | **Après la bascule** (non planifié) |

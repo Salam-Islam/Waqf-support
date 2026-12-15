@@ -66,7 +66,7 @@
 <select id="language-filter" name="language" autocomplete="off">
 <option value="">{{ tr.msg("filter-language-all") }}</option>
 {%- for (value, label, selected) in screen.language_options %}
-<option value="{{ value }}" dir="auto"{% if *selected %} selected{% endif %}>{{ label }}</option>
+<option value="{{ value }}" dir="auto"{% if value != "und" %} lang="{{ value }}"{% endif %}{% if *selected %} selected{% endif %}>{{ label }}</option>
 {%- endfor %}
 </select></p>
 {%- if !screen.tag_options.is_empty() %}
@@ -92,7 +92,7 @@
 {%- if !screen.chips.is_empty() %}
 <ul class="filter-chips" aria-label="{{ tr.msg("filter-active") }}">
 {%- for chip in screen.chips %}
-<li><a class="chip" href="{{ chip.href }}" aria-label="{{ chip.label }}"><span class="chip-kind">{{ tr.msg(chip.kind) }}</span> <bdi>{{ chip.value }}</bdi></a></li>
+<li><a class="chip" href="{{ chip.href }}" aria-label="{{ chip.label }}"><span class="chip-kind">{{ tr.msg(chip.kind) }}</span> <bdi{% if let Some(lang) = chip.lang %} lang="{{ lang }}"{% endif %}>{{ chip.value }}</bdi></a></li>
 {%- endfor %}
 <li><a id="filter-clear" href="{{ screen.base }}?view={{ screen.view }}">{{ tr.msg("filter-clear") }}</a></li>
 </ul>
