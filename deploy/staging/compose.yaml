@@ -9,6 +9,7 @@
 #                       reply_key et mailbox-support (mot de passe de la boîte mail, écrit par le propriétaire)
 #                       (root:waqf-secrets, GID 10999, en 0440)
 #   WAQF_CONFIG      config.toml de l'application (par défaut celui de ce dossier)
+# Option : compose.audit.yaml (empreinte d'audit, avec le secret du rôle de lecture), ajoutée par deploy.sh si la configuration règle audit_anchor_to.
 # Premier déploiement : `up -d --wait postgres`, `run --rm bootstrap`, puis `run --rm migrate` et `up -d` à chaque livraison.
 name: waqf-staging
 

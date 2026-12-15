@@ -218,8 +218,8 @@ Surveillance, en trois étages :
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
-lit à la main sur le serveur. La pile de staging ne déclare pas le secret `db_ro_password` : l'empreinte d'audit n'y est donc pas
-activable sans modifier `compose.yaml`.
+lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
+monte le secret `db_ro_password` dans `app` et déclare la commande ponctuelle `audit-check`.
 
 ## 5. Réception d'un email
 
@@ -640,7 +640,7 @@ Présent en partie seulement :
 - **Notes internes** : `domain` sait décider `AddNote` (événement `InternalNoteAdded`) et la base a le type `internal_note`, mais aucune route ni aucun écran n'en écrit.
 - **Recherche** : aucune colonne ni requête de recherche plein texte ; la liste se filtre par vue et par étiquette.
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
-- **Empreinte d'audit** : la tâche et la commande `audit-check` existent ; la pile de staging ne fournit pas encore le secret qu'elles exigent (§4).
+- **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
 

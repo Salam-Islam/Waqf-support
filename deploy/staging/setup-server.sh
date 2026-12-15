@@ -10,7 +10,7 @@
 #   4. Docker Engine + plugin compose depuis le dépôt officiel Docker (empreinte de la clé vérifiée) ;
 #   5. cosign, à la version de la CI (`COSIGN_VERSION` plus bas, test `ac_p0_t9c_server_cosign_matches_ci`), somme de contrôle SHA-256 épinglée dans ce script ;
 #   6. utilisateur `deploy` (groupe docker, pas de sudo ; le groupe docker équivaut à root : clé SSH protégée comme celle de root) ;
-#   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 6 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
+#   7. dossiers /srv/waqf/{state,secrets,backups,blobs}, les 7 secrets aléatoires (créés seulement s'ils manquent), le fichier vide du mot de passe de la boîte, le filtre de sortie du courrier (waqf-egress*), et la sauvegarde
 #      nocturne de la base (waqf-backup*.service et .timer, fournis à côté de ce script, T9c1).
 # Ce qu'il ne fait PAS : WireGuard (SSH reste ouvert sur 22 en attendant), jeton GHCR, premier déploiement (first-deploy.sh).
 set -euo pipefail
@@ -121,7 +121,7 @@ if ! getent group waqf-secrets >/dev/null; then
 fi
 [[ $(getent group waqf-secrets | cut -d: -f3) == 10999 ]] || { echo "waqf-secrets n'a pas le GID 10999" >&2; exit 1; }
 install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets
-for name in csrf_key db_password ip_hash_key migrator_password superuser_password reply_key; do
+for name in csrf_key db_password db_ro_password ip_hash_key migrator_password superuser_password reply_key; do
 	f=/srv/waqf/secrets/$name
 	if [[ ! -e $f ]]; then
 		( umask 077; printf '%s' "$(openssl rand -hex 32)" >"$f" )
