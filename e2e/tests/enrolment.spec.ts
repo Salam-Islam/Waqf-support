@@ -1122,12 +1122,15 @@ test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   await expect(other.locator(".rich p", { hasText: "Réponse d'Aïcha" })).toBeVisible();
   await expect(other.getByLabel("Répondre au contact")).toHaveValue(draft);
   await expect(other.locator("#reply-status")).toHaveText("Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d'envoyer.");
-  // La réponse gardée ne sert qu'une fois : elle est effacée du stockage de l'onglet dès qu'elle est remise.
-  expect(await other.evaluate(() => window.sessionStorage.length)).toBe(0);
+  // Depuis P1-T20, le brouillon reste gardé tant qu'il n'est pas envoyé ; le message de collision ne sert qu'une fois.
+  const drafts = () => other.evaluate(() => Object.keys(window.sessionStorage).filter((k) => k.startsWith("waqf.draft:")).length);
+  expect(await drafts()).toBe(1);
   const again = other.waitForResponse((r) => r.url().endsWith("/reply"));
   await other.getByRole("button", { name: "Envoyer", exact: true }).click();
   expect((await again).status()).toBe(200);
   await expect(other.locator(".rich p", { hasText: "sur deux lignes." })).toBeVisible();
+  await expect(other.locator("#reply-status")).toHaveText("");
+  expect(await drafts()).toBe(0);
   expect(sent()).toBe("2");
   expect(errors).toEqual([]);
   await first.context.close();
@@ -1350,5 +1353,103 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   await tab.clock.runFor(8000);
   await expect(form).toHaveCount(0);
   await expect(status).toHaveText("Délai d'annulation écoulé : la réponse est partie en file d'envoi");
+  await context.close();
+});
+
+/** Demande ouverte avec une boîte désactivée (aucun envoi réel) : on peut y répondre. Données inventées, example.*. */
+function replyableConversation(subject: string) {
+  return sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                         SELECT 'support-' || x || '@example.org', 'reply-' || x || '.example.org', 'imap', 993, 'smtp', 465,
+                                'mailbox-' || x, false
+                         FROM (SELECT substr(md5(random()::text), 1, 12) AS x) r RETURNING id),
+                   c AS (INSERT INTO contacts (display_name) VALUES ('Hafsa') RETURNING id),
+                   e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'hafsa.' || gen_random_uuid() || '@example.net', id FROM c),
+                   v AS (INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+                         SELECT c.id, b.id, 'email', '${subject}', 'open', now() FROM c, b RETURNING id, contact_id, number),
+                   m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                         SELECT id, 'inbound', contact_id, 'Salam, l''écran ne montre plus l''iqama.' FROM v)
+              SELECT number FROM v`);
+}
+
+/** Taille utile d'un ordinateur portable à 150 % (essai du 15 déc. 2026 dans le navigateur du propriétaire). */
+const laptop = { width: 1280, height: 529 };
+
+test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
+  // Essai du 15 déc. : changer la priorité rechargeait la page et le texte en cours de saisie était perdu.
+  const number = replyableConversation("Brouillon et priorité");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.getByLabel("Répondre au contact");
+  await field.fill("Wa alaykum salam,\nmerci, nous regardons.");
+  await tab.locator("#triage-priority").selectOption("high");
+  await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" }).click();
+  await expect.poll(() => sql(`SELECT priority FROM conversations WHERE number = ${number}`)).toBe("high");
+  await expect(tab.locator("#triage-priority")).toHaveValue("high");
+  await expect(field).toHaveValue("Wa alaykum salam,\nmerci, nous regardons.");
+  // Un rechargement de la page (F5) ne le perd pas non plus.
+  await tab.reload();
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Wa alaykum salam,\nmerci, nous regardons.");
+  // Le brouillon est propre à la demande : une autre demande a un champ vide.
+  const other = replyableConversation("Autre demande");
+  await tab.goto(`/c/WS-${other}`);
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
+test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browser }, info) => {
+  // Après l'envoi, le champ est vide ; « Annuler l'envoi » remet le texte annulé dans le champ (il était perdu).
+  const number = replyableConversation("Envoi puis annulation");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Réponse **annulée** ensuite.");
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("");
+  await cancel.click();
+  await expect.poll(() => sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
+                                JOIN conversations c ON c.id = m.conversation_id
+                                WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("Réponse **annulée** ensuite.");
+  await context.close();
+});
+
+test("ac_p1_t20_cancel_button_in_view_on_a_laptop", async ({ browser }, info) => {
+  // Sur un portable (529 px utiles), « Annuler l'envoi » était à moitié caché sous le champ de réponse.
+  const number = replyableConversation("Annuler visible");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Un texte assez long pour la bulle.\n\n- point un\n- point deux\n- point trois");
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  const thread = await tab.locator(".thread").boundingBox();
+  const box = await cancel.boundingBox();
+  expect(thread && box && box.y + box.height <= thread.y + thread.height).toBeTruthy();
+  await context.close();
+});
+
+test("ac_p1_t20_reply_field_leaves_room_to_read", async ({ browser }, info) => {
+  // Sur un portable, le champ de réponse vide prenait la moitié de la colonne : on ne lisait que deux messages.
+  // Vide, il laisse au moins 60 % de la hauteur de la colonne au fil ; il grandit quand on écrit, sans dépasser 40 %.
+  const number = replyableConversation("Place pour lire");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto(`/c/WS-${number}`);
+  const height = async (selector: string) => (await tab.locator(selector).boundingBox())?.height ?? 0;
+  const column = await height(".screen > main");
+  expect(await height(".thread")).toBeGreaterThanOrEqual(column * 0.6);
+  // Le bouton Envoyer tient sur la ligne des outils.
+  const tools = await tab.locator(".reply-tools").boundingBox();
+  const send = await tab.getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
+  expect(tools && send && Math.abs(tools.y + tools.height / 2 - (send.y + send.height / 2)) < 8).toBeTruthy();
+  const field = tab.getByLabel("Répondre au contact");
+  const empty = await height("#reply-body");
+  await field.fill(Array.from({ length: 6 }, (_, i) => `ligne ${i + 1}`).join("\n"));
+  expect(await height("#reply-body")).toBeGreaterThan(empty);
+  await field.fill(Array.from({ length: 60 }, (_, i) => `ligne ${i + 1}`).join("\n"));
+  expect(await height(".reply")).toBeLessThanOrEqual(column * 0.4 + 120);
   await context.close();
 });

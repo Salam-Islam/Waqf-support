@@ -93,37 +93,73 @@
       if (!event.detail.ctx.hx?.retarget) status.textContent = button.dataset.failed ?? "";
     }
   });
-  // Collision à l'envoi (P1-T11d) : la demande a changé pendant la saisie. « Recharger en gardant ma réponse » garde le
-  // texte pour cet onglet seulement (sessionStorage), recharge la page à jour, puis le remet dans le champ une seule
-  // fois. Si le stockage est refusé, la page n'est pas rechargée : le texte reste dans le champ.
+  // Brouillon de l'onglet (P1-T11d, P1-T20) : le texte du champ est gardé dans le `sessionStorage` de l'onglet, par
+  // demande, à chaque saisie. Il survit donc à toute action qui recharge la page (priorité, assignation, langue,
+  // « Recharger en gardant ma réponse », F5) et il est remis dans le champ au chargement. Il est effacé quand l'envoi
+  // est accepté ; le texte envoyé est alors gardé à part jusqu'à l'échéance de l'annulation, pour qu'« Annuler l'envoi »
+  // le remette dans le champ. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
   const draftKey = () => `waqf.draft:${location.pathname}`;
+  const sentKey = () => `waqf.sent:${location.pathname}`;
+  const staleKey = () => `waqf.stale:${location.pathname}`;
+  const store = {
+    get: (key) => {
+      try {
+        return window.sessionStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    set: (key, value) => {
+      try {
+        if (value) window.sessionStorage.setItem(key, value);
+        else window.sessionStorage.removeItem(key);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+  document.addEventListener("input", (event) => {
+    if (event.target === field()) store.set(draftKey(), event.target.value);
+  });
+  // Collision à l'envoi : le texte est déjà gardé ; s'il ne peut pas l'être, la page n'est pas rechargée.
   document.addEventListener("click", (event) => {
     const button = event.target instanceof Element ? event.target.closest("#reply-status [data-keep-draft]") : null;
     const area = field();
     if (!button || !area) return;
-    try {
-      window.sessionStorage.setItem(draftKey(), area.value);
-    } catch {
-      return;
-    }
-    location.reload();
+    if (store.set(draftKey(), area.value) && store.set(staleKey(), "1")) location.reload();
   });
-  // Le texte n'est effacé qu'une fois remis : si la page rechargée n'a pas de champ (session finie, demande fermée),
-  // il attend la prochaine page de cette demande qui en a un, dans cet onglet.
-  const restoreDraft = () => {
+  // Réponse du serveur : `HX-Redirect` veut dire « accepté » (réponse mise en file, ou envoi annulé).
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const source = ctx?.sourceElement;
+    if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 400) return;
+    if (!ctx.response.headers?.get("HX-Redirect")) return;
     const area = field();
-    if (!area) return;
-    try {
-      const kept = window.sessionStorage.getItem(draftKey());
-      if (kept === null) return;
-      area.value = kept;
-      window.sessionStorage.removeItem(draftKey());
-    } catch {
-      return;
+    if (source.closest("form.reply") && area) {
+      store.set(sentKey(), area.value);
+      store.set(draftKey(), "");
+      area.value = "";
+    } else if (source.closest("form[data-hide-after-ms]")) {
+      const sent = store.get(sentKey()) ?? "";
+      const draft = store.get(draftKey()) ?? "";
+      store.set(draftKey(), draft && sent ? `${sent}\n\n${draft}` : sent || draft);
+      store.set(sentKey(), "");
     }
+  });
+  // Au chargement : le texte gardé revient dans le champ (s'il est vide), sans message, sauf après une collision où il
+  // faut relire les nouveaux messages. Sans bouton « Annuler l'envoi » sur la page, le texte envoyé est oublié.
+  const restoreDraft = () => {
+    if (!document.querySelector("form[data-hide-after-ms]")) store.set(sentKey(), "");
+    const area = field();
+    const kept = store.get(draftKey());
+    if (!area || !kept || area.value) return;
+    area.value = kept;
     const status = document.getElementById("reply-status");
-    if (status) status.textContent = area.form?.dataset.restored ?? "";
+    if (status && store.get(staleKey())) status.textContent = area.form?.dataset.restored ?? "";
+    store.set(staleKey(), "");
     area.focus();
+    area.setSelectionRange(kept.length, kept.length);
   };
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();

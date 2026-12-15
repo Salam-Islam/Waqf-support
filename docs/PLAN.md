@@ -487,6 +487,13 @@ Non fait : l'aperçu de la liste (inbox) montre encore les étoiles et les croch
 Tests : `ac_p1_t19c_preview_is_the_html_part_of_the_email` (mail) ; `ac_p1_t19c_preview_context_quotes_what_the_send_would_quote` (store) ; `ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame`, `ac_p1_t19c_preview_writes_nothing`, `ac_p1_t19c_preview_needs_the_right_to_reply`, `ac_p1_t19c_preview_is_private_single_use_and_short_lived`, `ac_p1_t19c_preview_quotes_only_what_the_email_would_quote`, `ac_p1_t19c_preview_of_empty_or_too_long_text_is_explained`, `ac_p1_t19c_reply_field_offers_the_email_preview`, `ac_p1_t19c_preview_table_never_refuses_when_full` (web) ; `ac_p1_t19c_email_preview_e2e` (navigateur).
 Constat : la langue d'une conversation n'est pas encore remplie, donc l'email part avec les formules en français même pour un contact arabophone ; l'aperçu le montre tel quel. La détection de la langue reste à faire (P1-T9b : `fr` tant que la conversation n'a pas de langue).
 
+**[~] P1-T20 — Correctifs de l'essai en conditions réelles** (ajoutée le 15 déc. 2026 : le propriétaire a trouvé l'outil pénible à l'usage ; essai fait dans son navigateur sur le staging, fenêtre d'ordinateur portable de 1280 × 529 px utiles ; rapport hors dépôt). Par ordre de gravité, une PR par lot :
+**[x] T20a** : réponse sans perte ni gêne. Le texte du champ de réponse est gardé dans le `sessionStorage` de l'onglet, par demande, à chaque saisie : il survit à un changement du panneau (priorité, assignation, langue), à F5 et à la collision (T11d) ; il est effacé quand l'envoi est accepté, et « Annuler l'envoi » remet le texte annulé dans le champ. Le fil est ramené en bas une fois les polices et la page chargées (« Annuler l'envoi » était à moitié caché). Champ de réponse compact : deux lignes vide, il grandit avec le texte jusqu'à 40 % de la hauteur ; outils et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque.
+Tests : `ac_p1_t20_draft_survives_a_panel_change`, `ac_p1_t20_draft_cleared_after_send_and_back_after_cancel`, `ac_p1_t20_cancel_button_in_view_on_a_laptop`, `ac_p1_t20_reply_field_leaves_room_to_read`.
+**[ ] T20b** : « Reporter » avec choix du délai, échéance affichée et vue « Reportées » (aujourd'hui 24 h fixes et la demande disparaît des vues).
+**[ ] T20c** : enregistrement des champs du panneau sans rechargement de la page, passage à la demande suivante après « Résoudre ».
+**[ ] T20d** : langue de l'interface choisie par l'agent (aujourd'hui celle du navigateur, anglais pour un navigateur en italien) et menu du profil.
+
 ---
 
 ## P2 — Robustesse, exploitation, marche parallèle (≈ 20 sessions)
