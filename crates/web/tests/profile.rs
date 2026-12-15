@@ -113,6 +113,12 @@ async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
     // Valeur hors liste : refusée, aucun cookie ; cookie illisible : langue du navigateur.
     let (code, headers, _) = send(&app, choose(&agent, "it", &format!("{ORIGIN}/inbox"))?).await?;
     assert_eq!((code, headers.get(header::SET_COOKIE).is_none()), (StatusCode::BAD_REQUEST, true));
+    // Un autre nom de champ, ou un champ de trop : refusés aussi.
+    for body in ["lang=fr", "value=fr&value=en", "value=fr&x=1"] {
+        let mut req = choose(&agent, "fr", &format!("{ORIGIN}/inbox"))?;
+        *req.body_mut() = Body::from(body);
+        assert_eq!(send(&app, req).await?.0, StatusCode::BAD_REQUEST, "{body}");
+    }
     let (_, _, html) = send(&app, page(&format!("{}; __Host-waqf-lang=xx", agent.cookies), italian)?).await?;
     assert!(html.contains("<html lang=\"en\""));
     // Le choix passe aussi avant une langue livrée du navigateur ; un nom de cookie voisin est ignoré.

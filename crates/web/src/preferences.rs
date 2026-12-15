@@ -6,7 +6,6 @@ use axum::body::Bytes;
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::limits;
 
 use crate::i18n::{LANGUAGE_COOKIE, shipped};
 
@@ -27,7 +26,8 @@ fn back(headers: &HeaderMap) -> String {
 }
 
 pub(crate) async fn language(headers: HeaderMap, form: Bytes) -> Response {
-    let pairs: Vec<_> = url::form_urlencoded::parse(&form).take(limits::FORM_MAX_FIELDS + 1).collect();
+    // Un seul champ attendu : deux suffisent pour refuser un formulaire qui en a plus.
+    let pairs: Vec<_> = url::form_urlencoded::parse(&form).take(2).collect();
     let code = match pairs.as_slice() {
         [(key, value)] if key == "value" => shipped(value),
         _ => None,
