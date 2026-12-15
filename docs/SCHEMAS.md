@@ -22,6 +22,29 @@ avec la liste de la section 12.
 Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
 registre des emails reçus en est une autre, et les fichiers sont sur disque.
 
+Vue d'ensemble (reprise telle quelle dans le `README.md`) :
+
+```mermaid
+flowchart LR
+  contact["Fidèles et mosquées"]
+  agent["Bénévoles du support<br/>navigateur, passkey"]
+  mailbox[("Boîte mail du support<br/>IMAP et SMTP")]
+
+  subgraph server["Serveur de l'association (Docker Compose)"]
+    caddy["Caddy<br/>HTTPS"]
+    app["Waqf Support<br/>pages web et tâches de fond"]
+    db[("PostgreSQL<br/>données et file d'envoi")]
+    render["render<br/>images reçues, isolées"]
+  end
+
+  contact <-->|email| mailbox
+  agent -->|HTTPS| caddy
+  caddy --> app
+  app --> db
+  app <--> render
+  app <-->|"relève et envoi"| mailbox
+```
+
 Légende commune : trait plein = en service ; trait pointillé = prévu, pas encore construit.
 
 ## 1. Contexte : qui parle à quoi

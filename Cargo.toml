@@ -5,6 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 publish = false
+license = "AGPL-3.0-only"
 
 # Règles communes. Les exceptions se décident ici, une fois : jamais par `#[allow]` local.
 # `unwrap`, `expect`, `panic` et l'indexation sont tolérés dans les tests uniquement (voir clippy.toml).

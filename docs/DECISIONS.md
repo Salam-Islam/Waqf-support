@@ -174,6 +174,7 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | Date | Décision | Raison | Décidé par | Référence |
 |---|---|---|---|---|
 | 2026-12-02 | Hébergement sur un serveur privé virtuel dans l'UE ; licence ouverte | Souveraineté des données | propriétaire | ADR 0010 |
+| 2026-12-15 | Licence du dépôt : AGPL-3.0-only (fichier `LICENSE`, texte de la FSF ; champ `license` de chaque crate) | Proposée par l'ADR 0010 ; sans fichier de licence, le dépôt public n'était pas réutilisable en droit. L'AGPL garde ouvertes les améliorations, même d'une version offerte en ligne | propriétaire | ADR 0010, PR de la licence |
 | 2026-12-04 | Le staging est mis en ligne d'abord ; la mise en production attend la marche parallèle | Prudence | propriétaire | `docs/OPERATIONS.md` |
 | 2026-12-08 | Boîte mail de test gratuite pour le staging ; secret rempli par le propriétaire, jamais saisi par un assistant | Ne jamais manipuler de mot de passe | propriétaire | `docs/OPERATIONS.md` §2 |
 | 2026-12-08 | Un lien d'invitation ou de premier compte n'est jamais collé dans une conversation ni un fichier | Secret à usage unique | propriétaire | `docs/OPERATIONS.md` §2 |

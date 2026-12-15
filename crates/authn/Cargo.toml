@@ -3,6 +3,7 @@ name = "authn"
 version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # Mêmes règles que le workspace (une table `[lints]` ne peut pas être étendue), plus une exception : cette crate est
 # la couche d'authentification, seule à créer un `Principal` dans le code livré (PLAN P0-T8b, relecture de la PR #26, H1).
