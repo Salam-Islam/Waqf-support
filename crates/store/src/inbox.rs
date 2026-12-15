@@ -64,8 +64,42 @@ pub async fn list(
     filter: ListFilter,
 ) -> Result<InboxPage, RepoError> {
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
+    // `page` choisit d'abord les demandes de la page ; contact, aperçu et marques ne sont lus que pour elles, et non
+    // pour toute la vue avant le tri (budget de vitesse, P2-T20). Tri « récentes » : le curseur est une comparaison de
+    // lignes, que l'index `(status, updated_at DESC, id DESC)` sait suivre ; un numéro inconnu la rend nulle (page vide).
     let mut rows: Vec<InboxRow> = sqlx::query_as(
-        "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3)
+        "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
+         page AS (
+           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           FROM conversations c
+           WHERE CASE $1
+                   WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
+                   WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
+                   WHEN 'pending' THEN c.status = 'pending'
+                   WHEN 'open' THEN c.status = 'open'
+                   WHEN 'resolved' THEN c.status = 'resolved'
+                   WHEN 'spam' THEN c.status = 'spam'
+                   ELSE false
+                 END
+             AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
+             AND ($7::text IS NULL OR c.priority = $7::conv_priority)
+             AND (NOT $8 OR c.assignee_id IS NULL)
+             AND ($9::uuid IS NULL OR c.assignee_id = $9::uuid)
+             AND ($10::bigint IS NULL OR c.created_at < 'epoch'::timestamptz + $10::bigint * interval '1 microsecond')
+             AND (NOT $11 OR (c.status = 'open' AND 'inbound' = (
+                    SELECT m.kind::text FROM messages m
+                    WHERE m.conversation_id = c.id
+                      AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
+                    ORDER BY m.created_at DESC, m.id DESC LIMIT 1)))
+             AND ($3::bigint IS NULL OR CASE WHEN $12
+                  THEN (c.updated_at, c.id) < ((SELECT k.updated_at FROM cursor k), (SELECT k.id FROM cursor k))
+                  ELSE EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
+                               OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id)))
+                END)
+           ORDER BY CASE WHEN $12 THEN NULL ELSE c.priority END DESC,
+                    CASE WHEN $12 THEN c.updated_at END DESC, CASE WHEN $12 THEN c.id END DESC,
+                    c.updated_at, c.id
+           LIMIT $4)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
                 (SELECT ce.email::text FROM contact_emails ce WHERE ce.contact_id = c.contact_id AND ce.status <> 'bouncing'
                  ORDER BY ce.created_at, ce.email LIMIT 1) AS contact_email,
@@ -76,7 +110,7 @@ pub async fn list(
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
                 left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $5) AS preview,
                 coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply
-         FROM conversations c
+         FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
          LEFT JOIN LATERAL (SELECT em.from_junk, em.sender_mismatch, em.suspicion FROM messages m
@@ -86,29 +120,9 @@ pub async fn list(
                             WHERE m.conversation_id = c.id
                               AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
                             ORDER BY m.created_at DESC, m.id DESC LIMIT 1) p ON true
-         WHERE CASE $1
-                 WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
-                 WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
-                 WHEN 'pending' THEN c.status = 'pending'
-                 WHEN 'open' THEN c.status = 'open'
-                 WHEN 'resolved' THEN c.status = 'resolved'
-                 WHEN 'spam' THEN c.status = 'spam'
-                 ELSE false
-               END
-           AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
-           AND ($7::text IS NULL OR c.priority = $7::conv_priority)
-           AND (NOT $8 OR c.assignee_id IS NULL)
-           AND ($9::uuid IS NULL OR c.assignee_id = $9::uuid)
-           AND ($10::bigint IS NULL OR c.created_at < 'epoch'::timestamptz + $10::bigint * interval '1 microsecond')
-           AND (NOT $11 OR (c.status = 'open' AND p.kind = 'inbound'))
-           AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM cursor k WHERE CASE WHEN $12
-                THEN (c.updated_at, c.id) < (k.updated_at, k.id)
-                ELSE c.priority < k.priority OR (c.priority = k.priority AND (c.updated_at, c.id) > (k.updated_at, k.id))
-              END))
          ORDER BY CASE WHEN $12 THEN NULL ELSE c.priority END DESC,
                   CASE WHEN $12 THEN c.updated_at END DESC, CASE WHEN $12 THEN c.id END DESC,
-                  c.updated_at, c.id
-         LIMIT $4",
+                  c.updated_at, c.id",
     )
     .bind(view.as_str())
     .bind(me.to_string())

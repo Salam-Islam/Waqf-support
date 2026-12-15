@@ -30,6 +30,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
 | Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
 | Accessibilité | `@axe-core/playwright` | écran d'enrôlement seulement | CI (job `e2e`) | en place (1 écran) |
+| Budget de vitesse des écrans | `sqlx` (`crates/web/tests/speed_budget.rs`, jeu de volume `fixtures/volume.sql` : une année d'activité inventée) | liste des demandes, page d'une demande | `just check` | en place |
 | Performance | `k6` ou `oha` sur le staging | widget, inbox | avant bascule, puis mensuel | non planifié |
 | Évaluation IA | harnais `eval` | `ai` (vide aujourd'hui) | voir AI.md §7 | prévu (P6-T6) |
 | Sécurité | `cargo-deny` (dont alertes RustSec), `gitleaks`, `trivy` | tout | CI + veille quotidienne (`veille.yml`) | en place |
@@ -48,6 +49,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Kani | toutes les preuves `#[kani::proof]` vérifiées | en place |
 | Widget | ≤ 30 Ko gzip | prévu (P3-T2) |
 | Lighthouse (centre d'aide) | SEO ≥ 95, accessibilité ≥ 95 | prévu (phase P4) |
+| Vitesse d'un écran (liste, demande) sur une année d'activité inventée, temps du serveur, meilleur de 5 essais | ≤ 200 ms ; requêtes SQL : 6 pour la liste (7 avec un filtre par étiquette), 12 pour une demande, le même nombre quelle que soit la taille de la base. Mesuré le 15 déc. 2026 : 4 à 17 ms. Base plus grosse, à la main : `WAQF_SPEED_VOLUME=180000 cargo nextest run -p web ac_p2_t20_screens --no-capture` (cinq ans : 8 à 55 ms) | en place |
 | Durée de `just check` en CI | ≤ 10 min (sinon découper les jobs) | en place |
 
 ## 3. Conventions

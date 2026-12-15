@@ -132,13 +132,14 @@ CREATE TABLE contacts (
 -- [DOM] un contact provisoire (unverified_email non nul) n'a aucune ligne dans contact_emails : il ne touche pas la fiche existante du même email.
 
 CREATE TYPE email_status AS ENUM ('unverified','verified','bouncing');
--- État : Existe (migration 0002).
+-- État : Existe (migration 0002, index ajouté par 0032).
 CREATE TABLE contact_emails (
   email       citext PRIMARY KEY,                 -- [DB] une adresse = un contact
   contact_id  uuid NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
   status      email_status NOT NULL DEFAULT 'unverified',
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX ON contact_emails (contact_id);        -- 0032 : adresse d'un contact, lue par chaque écran (P2-T20)
 
 -- ===== Boîtes mail connectées =====
 -- État : Existe (migration 0002, modifiée par 0012, 0014, 0018, 0020).
@@ -262,7 +263,7 @@ CREATE TYPE conv_channel  AS ENUM ('email','widget','bot');
 
 CREATE SEQUENCE conversation_number_seq START 1000;
 
--- État : Existe (migration 0002 ; colonne `sensitive` retirée par 0028, SPEC §9).
+-- État : Existe (migration 0002 ; colonne `sensitive` retirée par 0028, SPEC §9, index ajouté par 0032).
 CREATE TABLE conversations (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   number           bigint NOT NULL UNIQUE DEFAULT nextval('conversation_number_seq'), -- <préfixe>-<number>, préfixe de config.toml (ADR 0014)
@@ -298,6 +299,7 @@ CREATE TABLE conversations (
   CHECK (status_by_kind IS DISTINCT FROM 'agent' OR status_by_agent IS NOT NULL) -- [DB]
 );
 CREATE INDEX ON conversations (status, priority DESC, updated_at);
+CREATE INDEX ON conversations (status, updated_at DESC, id DESC);  -- 0032 : tri « récentes » de la liste (P2-T20)
 CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','snoozed');
 CREATE INDEX ON conversations (contact_id);
 
