@@ -1,7 +1,10 @@
 //! P1-T12a : texte d'une réponse de la bibliothèque (règles « bien formé » de BOT §4), variables fermées, rendu,
 //! choix de la langue.
 
-use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
+use domain::ResponseId;
+use domain::response::{
+    AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation,
+};
 use proptest::prelude::*;
 
 fn allowed() -> AllowedLinks {
@@ -230,6 +233,50 @@ fn ac_p1_t12_rules_edges() {
     assert!(common("1234\n5678").is_ok());
 }
 
+#[test]
+fn ac_p1_t12_stored_text_round_trip() {
+    let typed = "Bonjour {{contact.prenom}}, voir [l'aide](https://example.org/aide/x_y-1.html).";
+    let text = email(typed).unwrap();
+    let links: Vec<(String, String)> =
+        text.links().iter().map(|link| (link.host().to_owned(), link.path().to_owned())).collect();
+    let back = ResponseText::from_stored(text.template(), &links, TextKind::Email).unwrap();
+    assert_eq!(back, text);
+    assert_eq!(back.authored(), typed);
+    // Un lien stocké qui n'a pas la forme admise, ou un repère sans lien, ne se recharge pas.
+    let bad = [("example.org".to_owned(), "/aide?x=1".to_owned())];
+    assert!(ResponseText::from_stored("[a](lien:1)", &bad, TextKind::Common).is_err());
+    assert!(ResponseText::from_stored("[a](lien:2)", &links, TextKind::Common).is_err());
+    assert!(ResponseText::from_stored("sans lien", &links, TextKind::Common).is_err());
+}
+
+#[test]
+fn ac_p1_t12_title_bounds() {
+    assert_eq!(ResponseTitle::parse("  Changer l'heure  ").unwrap().as_str(), "Changer l'heure");
+    assert!(ResponseTitle::parse(&"a".repeat(80)).is_ok());
+    assert!(ResponseTitle::parse(&"a".repeat(81)).is_err());
+    assert!(ResponseTitle::parse("  ").is_err());
+    assert!(ResponseTitle::parse("a\u{202E}b").is_err());
+    assert!(ResponseTitle::parse("a\nb").is_err());
+    assert!(ResponseTitle::parse("a\tb").is_err());
+}
+
+#[test]
+fn ac_p1_t12_translation_kinds() {
+    let c = common("Texte commun").unwrap();
+    let e = email("Bonjour {{contact.prenom}}").unwrap();
+    assert!(Translation::new(c.clone(), Some(e.clone())).is_ok());
+    let both = Translation::new(c.clone(), Some(e.clone())).unwrap();
+    assert_eq!((both.common(), both.email()), (&c, Some(&e)));
+    let id = ResponseId::parse("0193d2a8-1b2c-7d4e-8f00-123456789abc").unwrap();
+    assert_eq!(id.as_uuid().to_string(), "0193d2a8-1b2c-7d4e-8f00-123456789abc");
+    assert!(Translation::new(c.clone(), None).is_ok());
+    assert_eq!(Translation::new(e.clone(), None), Err(ResponseError::Malformed));
+    assert_eq!(Translation::new(c.clone(), Some(c)), Err(ResponseError::Malformed));
+    assert_eq!(ResponseScope::parse("public"), Ok(ResponseScope::Public));
+    assert_eq!(ResponseScope::parse(ResponseScope::Agents.as_str()), Ok(ResponseScope::Agents));
+    assert!(ResponseScope::parse("Public").is_err());
+}
+
 fn piece() -> impl Strategy<Value = String> {
     prop_oneof![
         Just("Bonjour ".to_owned()),
@@ -253,7 +300,10 @@ proptest! {
     fn prop_response_text_authored_round_trip(pieces in proptest::collection::vec(piece(), 1..12)) {
         let typed: String = pieces.concat();
         if let Ok(text) = email(&typed) {
-            prop_assert_eq!(email(&text.authored()), Ok(text));
+            prop_assert_eq!(email(&text.authored()), Ok(text.clone()));
+            let links: Vec<(String, String)> =
+                text.links().iter().map(|link| (link.host().to_owned(), link.path().to_owned())).collect();
+            prop_assert_eq!(ResponseText::from_stored(text.template(), &links, TextKind::Email), Ok(text));
         }
     }
 }

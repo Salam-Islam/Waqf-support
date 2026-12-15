@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (13) : `macros`, `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
+> Tables **Prévues** (12) : `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
@@ -404,16 +404,37 @@ CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES convers
 -- SELECT, INSERT et DELETE sur conversation_tags. app_ro : SELECT. Le catalogue est géré avec `CanAdmin` et audité par `store::tags` (T11b1b).
 -- Pas de colonne `description` : non exigée par une tâche, à ajouter par migration le jour où l'écran la demande.
 
--- État : Prévu (P1-T12). Aucune migration ne la crée.
-CREATE TABLE macros (
-  id          uuid PRIMARY KEY DEFAULT uuidv7(),
-  title       text NOT NULL,
-  owner_id    uuid REFERENCES agents(id),         -- NULL = partagée
-  bodies      jsonb NOT NULL,                     -- {"fr": "...", "ar": "...", "en": "..."} validé dans domain
-  actions     jsonb NOT NULL DEFAULT '[]',
-  archived_at timestamptz,
-  updated_at  timestamptz NOT NULL DEFAULT now()
+-- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
+-- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
+-- État : Existe (migration 0037).
+CREATE TABLE responses (
+  id           uuid PRIMARY KEY DEFAULT uuidv7(),
+  title        text NOT NULL,                       -- 1 à 80 caractères, sans contrôle ni espace de bord
+  scope        text NOT NULL CHECK (scope IN ('public','agents')),
+  official     boolean NOT NULL DEFAULT false,      -- « procédure officielle »
+  owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
+  verified_at  timestamptz NOT NULL,                -- dernière vérification
+  archived_at  timestamptz,                         -- archivée, jamais supprimée
+  created_at   timestamptz NOT NULL
 );
+-- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
+CREATE TABLE response_revisions (
+  response_id        uuid NOT NULL REFERENCES responses(id),
+  lang               text NOT NULL,                 -- code de langue (2 ou 3 lettres)
+  revision           integer NOT NULL,              -- 1, 2, 3… par langue
+  body               text NOT NULL,                 -- texte commun (1 200 car.), liens en repères `[libellé](lien:N)`
+  body_links         jsonb NOT NULL DEFAULT '[]',   -- [{"host","path"}], 3 au plus
+  email_body         text,                          -- texte d'email distinct (5 000 car.), seul à porter des variables
+  email_links        jsonb,
+  source_fr_revision integer,                       -- révision du français traduite ; NULL pour le français
+  source_lang        text GENERATED ALWAYS AS (…'fr' si source_fr_revision…) STORED,
+  author_id          uuid NOT NULL REFERENCES agents(id),
+  created_at         timestamptz NOT NULL,
+  PRIMARY KEY (response_id, lang, revision),
+  FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
+);
+-- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
+-- sur responses. app_ro : aucun droit.
 
 -- État : Prévu (P1-T12). Aucune migration ne la crée.
 CREATE TABLE drafts (

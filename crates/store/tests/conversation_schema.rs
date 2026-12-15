@@ -158,7 +158,10 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 24] = [
+    let more_objects: [(&str, &str, &str); 26] = [
+        // Bibliothèque de réponses (P1-T12b, 0037) : une réponse s'ajoute et s'archive, une révision s'ajoute (immuable).
+        ("app_rw", "responses", "INSERT SELECT"),
+        ("app_rw", "response_revisions", "INSERT SELECT"),
         // Tags (P1-T11b, 0019) : le catalogue s'ajoute et s'archive (jamais de DELETE) ; les tags d'une conversation s'ajoutent et se retirent.
         ("app_rw", "tags", "INSERT SELECT"),
         ("app_ro", "tags", "SELECT"),
@@ -203,7 +206,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 22] = [
+    let columns: [(&str, &str, &str, String); 23] = [
+        ("app_rw", "responses", "UPDATE", "title scope official owner_id verified_at archived_at".to_string()),
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
