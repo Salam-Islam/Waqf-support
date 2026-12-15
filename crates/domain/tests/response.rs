@@ -1,6 +1,7 @@
 //! P1-T12a : texte d'une réponse de la bibliothèque (règles « bien formé » de BOT §4), variables fermées, rendu,
 //! choix de la langue.
 
+use domain::ResponseId;
 use domain::response::{
     AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation,
 };
@@ -255,6 +256,8 @@ fn ac_p1_t12_title_bounds() {
     assert!(ResponseTitle::parse(&"a".repeat(81)).is_err());
     assert!(ResponseTitle::parse("  ").is_err());
     assert!(ResponseTitle::parse("a\u{202E}b").is_err());
+    assert!(ResponseTitle::parse("a\nb").is_err());
+    assert!(ResponseTitle::parse("a\tb").is_err());
 }
 
 #[test]
@@ -262,6 +265,10 @@ fn ac_p1_t12_translation_kinds() {
     let c = common("Texte commun").unwrap();
     let e = email("Bonjour {{contact.prenom}}").unwrap();
     assert!(Translation::new(c.clone(), Some(e.clone())).is_ok());
+    let both = Translation::new(c.clone(), Some(e.clone())).unwrap();
+    assert_eq!((both.common(), both.email()), (&c, Some(&e)));
+    let id = ResponseId::parse("0193d2a8-1b2c-7d4e-8f00-123456789abc").unwrap();
+    assert_eq!(id.as_uuid().to_string(), "0193d2a8-1b2c-7d4e-8f00-123456789abc");
     assert!(Translation::new(c.clone(), None).is_ok());
     assert_eq!(Translation::new(e.clone(), None), Err(ResponseError::Malformed));
     assert_eq!(Translation::new(c.clone(), Some(c)), Err(ResponseError::Malformed));

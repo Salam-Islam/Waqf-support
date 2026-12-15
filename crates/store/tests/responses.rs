@@ -6,7 +6,7 @@ use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::authz::{CanEditKb, CanReply, can_edit_kb, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::role::Role;
-use domain::{AgentId, Locale, ResponseId, Timestamp};
+use domain::{AgentId, Locale, ResponseId, Timestamp, limits};
 use sqlx::PgPool;
 use store::responses::{self, Editor, ResponsesError};
 
@@ -157,6 +157,27 @@ async fn ac_p1_t12_corrupt_rows_rejected_on_read(pool: PgPool) -> R {
     }
     sqlx::query("UPDATE responses SET title = 'Titre'").execute(&pool).await?;
     sqlx::query("UPDATE response_revisions SET body = 'Voir [a](lien:2)'").execute(&pool).await?;
+    assert_eq!(responses::get(&mut conn, id).await, Err(ResponsesError::Corrupt));
+    Ok(())
+}
+
+/// Lecture bornée : `RESPONSE_LANGUAGES_MAX` langues se lisent, une de plus rend la réponse illisible.
+#[sqlx::test]
+async fn ac_p1_t12_languages_bounded_on_read(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    let mut conn = pool.acquire().await?;
+    let insert =
+        "INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
+                  SELECT id, $1, 1, 'Texte', 1, owner_id, now() FROM responses";
+    let codes: Vec<String> = ('a'..='z').flat_map(|a| ['x', 'y'].map(|b| format!("{a}{b}"))).take(31).collect();
+    for code in codes.iter().take(limits::RESPONSE_LANGUAGES_MAX - 1) {
+        sqlx::query(insert).bind(code).execute(&pool).await?;
+    }
+    let read = responses::get(&mut conn, id).await?;
+    assert_eq!(read.revisions.len(), limits::RESPONSE_LANGUAGES_MAX);
+    let extra = codes.get(limits::RESPONSE_LANGUAGES_MAX - 1).ok_or("code")?;
+    sqlx::query(insert).bind(extra).execute(&pool).await?;
     assert_eq!(responses::get(&mut conn, id).await, Err(ResponsesError::Corrupt));
     Ok(())
 }
