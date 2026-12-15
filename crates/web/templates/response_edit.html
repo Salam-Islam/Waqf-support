@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · {{ tr.msg("responses-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/responses">{{ tr.msg("responses-title") }}</a></p>
+<h1><bdi>{{ title }}</bdi></h1>
+<p>{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}
+{%- if official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}
+{%- if archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</p>
+{%- for b in blocks %}
+<section class="response-lang" aria-labelledby="lang-{{ b.code }}">
+<h2 id="lang-{{ b.code }}" lang="{{ b.code }}">{{ b.name }}</h2>
+{%- if let Some((from, last)) = b.stale %}
+<p class="badge badge-warn" role="note">{{ tr.msg("responses-stale") }} <bdi dir="ltr">({{ from }} → {{ last }})</bdi></p>
+{%- endif %}
+{%- if let Some(r) = b.refused %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>
+{%- if !can_edit %}
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.body }}</div>
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ r.email }}</div>
+{%- endif %}
+{%- endif %}
+{%- if b.revision.is_none() %}
+<p class="hint">{{ tr.msg("responses-no-text") }}</p>
+{%- endif %}
+{%- if !can_edit || b.refused.is_some() %}
+{%- if b.revision.is_some() %}
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ b.body }}</div>
+{%- if !b.email.is_empty() %}
+<div class="response-text" lang="{{ b.code }}" dir="auto">{{ b.email }}</div>
+{%- endif %}
+{%- endif %}
+{%- endif %}
+{%- if can_edit %}
+<form class="response-form" method="post" action="/responses/{{ id }}/revise" hx-post="/responses/{{ id }}/revise" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="lang" value="{{ b.code }}">
+<input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
+{%- if b.code != "fr" %}
+<input type="hidden" name="source" value="{% if let Some(n) = fr_revision %}{{ n }}{% endif %}">
+{%- endif %}
+<label>{{ tr.msg("responses-field-body") }}
+<textarea name="body" required maxlength="1200" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.body }}{% else %}{{ b.body }}{% endif %}</textarea></label>
+<label>{{ tr.msg("responses-field-email") }}
+<textarea name="email" maxlength="5000" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.email }}{% else %}{{ b.email }}{% endif %}</textarea></label>
+<p><button class="button-dark">{{ tr.msg("responses-create") }}</button></p>
+</form>
+{%- endif %}
+</section>
+{%- endfor %}
+</main>
+{% endblock %}

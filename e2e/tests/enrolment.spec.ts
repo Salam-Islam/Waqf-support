@@ -1527,7 +1527,7 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
   await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
   await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
-  await expect(tab.getByRole("alert")).toContainText("Texte en français : lien");
+  await expect(tab.getByRole("alert")).toContainText("Texte : lien");
   await expect(tab.getByLabel("Titre")).toHaveValue("Changer l'heure de la prière");
   await expect(tab.getByRole("alert")).toBeFocused();
   await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
@@ -1539,6 +1539,34 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
       expect((await tab.goto("/responses"))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
+  // Page d'une réponse (P1-T12c2) : on l'ouvre depuis la liste, on modifie le français puis on ajoute l'arabe au
+  // clavier ; aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  await expect(tab.getByRole("heading", { level: 1, name: "Changer l'heure de la prière" })).toBeVisible();
+  const french = tab.locator("section", { has: tab.getByRole("heading", { name: "Français" }) });
+  await french.locator("textarea[name=\"body\"]").fill("Ouvrez les réglages, puis l'onglet Horaires.");
+  await Promise.all([tab.waitForEvent("load"), french.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(french.locator("textarea[name=\"body\"]")).toHaveValue("Ouvrez les réglages, puis l'onglet Horaires.");
+  const arabic = tab.locator("section", { has: tab.getByRole("heading", { name: "العربية" }) });
+  await arabic.locator("textarea[name=\"body\"]").fill("افتح الإعدادات ثم تبويب المواقيت.");
+  await Promise.all([tab.waitForEvent("load"), arabic.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(arabic.locator("textarea[name=\"body\"]")).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+  const url = tab.url();
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto(url))?.status()).toBe(200);
       const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
       await context.close();

@@ -236,6 +236,29 @@ async fn ac_p1_t12_translation_records_fr_source(pool: PgPool) -> R {
     let response = responses::get(&mut conn, id).await?;
     let ar = response.revisions.iter().find(|r| r.lang == Locale::parse("ar").unwrap_or(r.lang));
     assert_eq!(ar.map(|r| (r.revision, r.source_fr_revision)), Some((1, Some(1))));
+    // Une traduction cite la dernière révision du français, jamais une plus ancienne (relecture de T12c2).
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "en", None, Some(1)).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "en", None, Some(2)).await?, 1);
+    Ok(())
+}
+
+/// Relecture de T12c2 : une langue de plus que `RESPONSE_LANGUAGES_MAX` est refusée à l'écriture (sinon la réponse
+/// deviendrait illisible pour toujours) ; une langue déjà écrite se révise encore.
+#[sqlx::test]
+async fn ac_p1_t12_revise_bounds_languages(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    let codes: Vec<String> = ('a'..='z').flat_map(|a| ['x', 'y'].map(|b| format!("{a}{b}"))).collect();
+    for code in codes.iter().take(limits::RESPONSE_LANGUAGES_MAX - 1) {
+        revise(&pool, Editor::Kb(&kb), id, code, None, Some(1)).await?;
+    }
+    let extra = codes.get(limits::RESPONSE_LANGUAGES_MAX - 1).ok_or("code")?;
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, extra, None, Some(1)).await, Err(ResponsesError::TooManyLanguages));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ax", Some(1), Some(1)).await?, 2);
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
+    let mut conn = pool.acquire().await?;
+    assert_eq!(responses::get(&mut conn, id).await?.revisions.len(), limits::RESPONSE_LANGUAGES_MAX);
     Ok(())
 }
 
