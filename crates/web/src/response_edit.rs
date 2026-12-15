@@ -2,15 +2,18 @@
 //! modifier un formulaire par langue (français, arabe, anglais, puis les autres langues déjà écrites). Une modification
 //! part de la révision lue : si quelqu'un a écrit entre-temps, elle est refusée, la saisie reste à l'écran à côté du
 //! texte en vigueur. Une traduction note la révision du français qu'elle traduit ; elle est signalée « à revoir » quand
-//! le français a changé depuis.
+//! le français a changé depuis. La page montre aussi le responsable et la date de dernière vérification, et offre les
+//! gestes de gestion (`response_manage`) à qui peut les faire.
 
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::inbox::utc_date;
 use domain::response::{ResponseScope, Translation};
 use domain::{Locale, ResponseId};
+use store::agents::Assignable;
 use store::responses::{self, Editor, ResponseState, ResponsesError, Revise};
 
 use crate::admin_tags::field;
@@ -31,7 +34,7 @@ struct Block {
     refused: Option<Refused>,
 }
 
-struct Refused {
+pub(crate) struct Refused {
     error: (&'static str, &'static str),
     body: String,
     email: String,
@@ -50,27 +53,59 @@ struct EditPage<'a> {
     can_edit: bool,
     fr_revision: Option<u32>,
     blocks: Vec<Block>,
+    owner_id: String,
+    owner_name: String,
+    /// Dernière vérification, `AAAA-MM-JJ` (UTC).
+    verified: String,
+    /// Archiver, restaurer, marquer vérifiée : qui peut modifier la réponse, archivée ou non.
+    can_manage: bool,
+    /// Transférer, changer la portée : rédacteur, réponse non archivée ; comptes qui peuvent tenir une réponse.
+    kb_manage: bool,
+    agents: Vec<Assignable>,
+    /// Le responsable figure dans `agents` ; sinon le choix part d'une option vide (aucun transfert par mégarde).
+    owner_listed: bool,
+    /// Refus d'un geste de gestion (clé de traduction).
+    alert: Option<&'static str>,
 }
 
 fn written(translation: &Translation) -> (String, String) {
     (translation.common().authored(), translation.email().map(|e| e.authored()).unwrap_or_default())
 }
 
-/// La page, avec la saisie refusée d'une langue (`lang`) s'il y en a une.
-async fn show(
+/// Ce qu'une page montre en plus de la réponse : la saisie refusée d'une langue, ou le refus d'un geste de gestion.
+pub(crate) enum Shown {
+    Plain,
+    Refused(String, Refused),
+    Alert(&'static str),
+}
+
+/// La page, avec ce qui a été refusé s'il y a lieu.
+pub(crate) async fn show(
     state: &AppState,
     headers: &HeaderMap,
     id: ResponseId,
     status: StatusCode,
-    refused: Option<(String, Refused)>,
+    shown: Shown,
 ) -> Response {
+    let (refused, alert) = match shown {
+        Shown::Plain => (None, None),
+        Shown::Refused(lang, refused) => (Some((lang, refused)), None),
+        Shown::Alert(key) => (None, Some(key)),
+    };
     let (reply, kb) = match rights(state, headers).await {
         Ok(rights) => rights,
         Err(res) => return *res,
     };
-    let read = async { responses::get(&mut *state.pool.acquire().await.map_err(ResponsesError::from)?, id).await };
-    let response = match read.await {
-        Ok(response) => response,
+    let read = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        let response = responses::get(&mut conn, id).await?;
+        let owner = store::agents::display_name(&mut conn, response.owner).await?.unwrap_or_default();
+        // Noms des comptes pour le choix du responsable : un rédacteur seulement.
+        let agents = if kb.is_some() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+        Ok::<_, ResponsesError>((response, owner, agents))
+    };
+    let (response, owner_name, agents) = match read.await {
+        Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
     };
@@ -92,8 +127,9 @@ async fn show(
             Block { code, name, revision: current.map(|r| r.revision), body, email, stale, refused }
         })
         .collect();
-    let can_edit =
-        response.state == ResponseState::Active && editor.may_edit(response.scope, response.official, response.owner);
+    let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+    let can_edit = response.state == ResponseState::Active && can_manage;
+    let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
         render(&EditPage {
             tr,
@@ -106,6 +142,14 @@ async fn show(
             can_edit,
             fr_revision,
             blocks,
+            owner_listed: agents.iter().any(|a| a.id == response.owner.as_uuid().hyphenated().to_string()),
+            owner_id: response.owner.as_uuid().hyphenated().to_string(),
+            owner_name,
+            verified: format!("{year:04}-{month:02}-{day:02}"),
+            can_manage,
+            kb_manage: kb.is_some() && response.state == ResponseState::Active,
+            agents,
+            alert,
         })
     });
     if res.status().is_success() {
@@ -116,7 +160,7 @@ async fn show(
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    show(&state, &headers, id, StatusCode::OK, None).await
+    show(&state, &headers, id, StatusCode::OK, Shown::Plain).await
 }
 
 /// Numéro de révision d'un champ caché : vide = aucun.
@@ -147,7 +191,7 @@ pub(crate) async fn revise(
     let (body, email) = (field(&form, "body"), field(&form, "email"));
     let refuse = |status, error| {
         let refused = Refused { error, body: body.clone(), email: email.clone() };
-        show(&state, &headers, id, status, Some((lang.as_str().to_owned(), refused)))
+        show(&state, &headers, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
     };
     let translation = match translation(&state, &body, &email) {
         Ok(translation) => translation,

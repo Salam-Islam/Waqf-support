@@ -23,6 +23,7 @@ mod login_recovery;
 mod message_action;
 mod os_rng;
 mod response_edit;
+mod response_manage;
 mod responses_page;
 pub use os_rng::probe_token;
 mod passkeys;
@@ -213,6 +214,10 @@ fn build(
         .route(
             "/responses/{id}/revise",
             post(response_edit::revise).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/responses/{id}/manage",
+            post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route(
             "/admin/tags",
