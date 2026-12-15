@@ -33,3 +33,5 @@
 33-loop-header.eml Loop
 34-display-name-impersonation.eml Human
 35-dsn-multiple.eml Bounce
+36-simple-it.eml Human
+37-content-language.eml Human

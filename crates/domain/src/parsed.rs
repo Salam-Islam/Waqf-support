@@ -1,9 +1,9 @@
 //! Email entrant analysé (P1-T3b, EMAIL §2 étapes 3 et 4) : ce que la suite (classification, rattachement, affichage)
 //! lit d'un email, sans jamais revenir au brut. Toutes les listes et tous les textes sont bornés (`domain::limits`).
 
-use crate::EmailAddress;
 use crate::auth::AuthResults;
 use crate::classify::ReportKind;
+use crate::{EmailAddress, Locale};
 
 /// Clé d'idempotence (F-MAIL-IN-3, décision D1) : Message-ID normalisé et expéditeur, ou, sans Message-ID, l'empreinte
 /// du brut. Ces octets sont hachés (SHA-256) pour `email_meta.message_id_hash` (P1-T5).
@@ -84,6 +84,8 @@ pub struct ParsedEmail {
     pub suspicion: Vec<SuspicionReason>,
     /// Détails d'un DSN standard (RFC 3464), pour rattacher le bounce et marquer l'adresse (P1-T5, P1-T6).
     pub dsn: Option<DsnReport>,
+    /// Langue lue dans l'email (P1-T13c, `language::detect`) : `None` si elle reste inconnue.
+    pub language: Option<Locale>,
 }
 
 impl ParsedEmail {

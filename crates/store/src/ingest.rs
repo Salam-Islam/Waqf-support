@@ -7,6 +7,7 @@ use domain::authz::CanIngest;
 use domain::classify::{AutoReplySignal, Category, StatusEffect, effects};
 use domain::conversation::DomainError;
 use domain::decide::{Command, State, apply, decide};
+use domain::language::for_request;
 use domain::mailbox::MailFolder;
 use domain::parsed::ParseRefusal;
 use domain::parsed::{ParsedEmail, SuspicionReason};
@@ -284,6 +285,10 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     }
     let contact = contact(&mut tx, claimed_sender(r.email), r.email.from.display_name.as_deref()).await?;
     let status = effects(r.category).status;
+    // Langue (P1-T13c) : celle du message est toujours gardée avec lui ; `for_request` dit s'il peut la donner à la
+    // demande.
+    let language = r.email.language.as_ref();
+    let unproven = attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref());
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
@@ -301,6 +306,14 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
                     Err(e) => return Err(e.into()),
                 }
             }
+            // Fixée une fois, par le premier message concluant du contact : elle ne change plus ensuite.
+            if let Some(spoken) = for_request(language, r.category, sender, unproven) {
+                sqlx::query("UPDATE conversations SET language = coalesce(language, $2) WHERE id = $1::uuid")
+                    .bind(&id)
+                    .bind(spoken.as_str())
+                    .execute(&mut *tx)
+                    .await?;
+            }
             (conversation, sender == SenderCheck::Mismatch)
         }
         ThreadDecision::NewLinked { previous, sender } => {
@@ -315,8 +328,9 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     let body = r.email.text.as_deref().unwrap_or_default();
     let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, raw_blob_sha256, created_at,
-                               body_new_text, body_html_clean)
-         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond', $6, $7)
+                               body_new_text, body_html_clean, language)
+         VALUES ($1::uuid, 'inbound', $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond', $6, $7,
+                 $8)
          RETURNING id::text",
     )
     .bind(&id)
@@ -329,6 +343,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
         NewText::Whole => None,
     })
     .bind(r.html_clean)
+    .bind(language.map(domain::Locale::as_str))
     .fetch_one(&mut *tx)
     .await?;
     let from = r.email.from.address.as_ref().map(EmailAddress::as_str);
@@ -354,7 +369,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(category_name(r.category))
     .bind(r.pending.folder == MailFolder::Junk)
     .bind(r.now.as_unix_micros())
-    .bind(attached_unverified(&r.thread, &r.email.auth, r.email.from.domain().as_deref()))
+    .bind(unproven)
     .execute(&mut *tx)
     .await?;
     attachments::insert(&mut tx, &message, r.files, r.now).await?;
@@ -412,9 +427,9 @@ async fn open(
     let version = i64::try_from(conversation.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since, version,
-                                    previous_conversation_id)
+                                    previous_conversation_id, language)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'email', $4, 'open', 'epoch'::timestamptz + $5 * interval '1 microsecond',
-                 $6, $7::uuid)",
+                 $6, $7::uuid, $8)",
     )
     .bind(id.to_string())
     .bind(contact)
@@ -423,6 +438,8 @@ async fn open(
     .bind(r.now.as_unix_micros())
     .bind(version)
     .bind(previous.map(|p| p.to_string()))
+    // Celui qui ouvre une demande en est le contact : sa langue, s'il est une personne, est celle de la demande.
+    .bind(for_request(r.email.language.as_ref(), r.category, SenderCheck::Contact, false).map(domain::Locale::as_str))
     .execute(&mut *tx)
     .await?;
     insert_events(tx, &id.to_string(), opened.events(), AuditActor::System, r.now).await?;

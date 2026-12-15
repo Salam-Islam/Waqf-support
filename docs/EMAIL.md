@@ -178,7 +178,20 @@ russe, persan, ourdou, sindhi, pachto…).
 Limites connues : une langue hors de la liste reste inconnue ; un texte très court ou sans mots de liaison aussi (« écran noir
 mosquée ») ; deux langues très proches d'une des nôtres peuvent être prises pour elle (galicien pour le portugais, afrikaans pour le
 néerlandais) ; un message qui mêle deux langues reçoit celle qui domine ; une réponse écrite sous la citation reste inconnue.
-La réception n'appelle pas encore cette fonction (T13c2) : `conversations.language` reste vide jusque-là.
+**À la réception (T13c2).** `mail::parse` appelle `detect` et range le résultat dans `ParsedEmail.language`. Sans partie texte (ou avec une
+partie texte vide), le texte est tiré du HTML, coupé à sa première citation (`<blockquote>`) ; un `Content-Language` écrit plusieurs fois
+est ignoré. `store::ingest` écrit ensuite, dans la transaction de l'email :
+- `messages.language` : la langue de chaque message reçu, quelle que soit sa catégorie ;
+- `conversations.language` : fixée **une fois**, à l'ouverture de la demande ou, si elle était inconnue, par le premier message concluant
+  du contact (`language::for_request`). Elle ne change plus ensuite : un message dans une autre langue, un tiers qui écrit dans le fil,
+  une réponse automatique ou un avis de non-remise (langue d'un logiciel) ne la touchent pas. Un message rattaché par ses en-têtes ou
+  son sujet sans preuve de l'expéditeur (§3, `attached_unverified` : ni DMARC `pass`, ni adresse de réponse signée) ne la fixe pas non
+  plus : un numéro de demande se devine. Un email relu (doublon) ne change rien.
+
+Effet : l'email envoyé au contact prend les formules de cette langue (§4.1 : français, arabe ; anglais pour une langue sans
+traduction ; français si la langue est inconnue). L'agent ne voit pas encore la langue et ne peut pas la corriger (T13c3) ; les
+demandes ouvertes avant cette version gardent une langue vide. Limites connues : dans un email en HTML seul, une citation sans
+`<blockquote>` ou un texte caché par son style sont lus comme le reste ; aucun événement ne note quand la langue a été fixée.
 
 ## 6. Rendu sécurisé du HTML reçu
 - `ammonia` avec liste blanche stricte (pas de `style` inline au-delà d'une petite liste, pas de `form`, `input`, `iframe`, `object`, `svg`, `math`).
@@ -193,7 +206,7 @@ La réception n'appelle pas encore cette fonction (T13c2) : `conversations.langu
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
-**État (13 déc. 2026).** Le corpus compte 35 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). L'outil `tools/anonymize-eml` n'existe pas. Ce qui suit est la cible de P1-T17.
+**État (15 déc. 2026).** Le corpus compte 37 fichiers `.eml` écrits à la main (aucun email réel), plus les fils de `threads/` et les cas de `quotes/` et `html/` ; l'attendu est dans `expected-parse.txt` et `expected-category.txt` (pas de `expected.json`). L'outil `tools/anonymize-eml` n'existe pas. Ce qui suit est la cible de P1-T17.
 
 Au moins 100 fichiers `.eml` **anonymisés** + `expected.json` (conversation attendue, texte nouveau attendu, classification attendue) :
 Gmail web et mobile, Outlook (desktop, web, mobile), Apple Mail, Thunderbird, Yahoo, clients arabes ; FR, AR, EN, TR, UR, ID, DE ;

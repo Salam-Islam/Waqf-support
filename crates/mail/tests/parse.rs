@@ -306,3 +306,56 @@ fn ac_p1_t3_nul_removed_from_every_text_field() -> TestResult {
     assert!(with_nul.is_empty(), "octet NUL conservé : {with_nul:?}");
     Ok(())
 }
+
+/// P1-T13c : la langue est lue à l'analyse (objet, texte ou HTML seul, `Content-Language`) ; inconnue dans le doute.
+#[test]
+fn ac_p1_t13c_language_read_when_the_email_is_parsed() -> TestResult {
+    let expected = [
+        ("01-simple-fr.eml", Some("fr")),
+        ("22-arabic-utf8-base64.eml", Some("ar")),
+        ("02-windows-1256.eml", Some("ar")),
+        // HTML seul : le texte est tiré du HTML.
+        ("20-html-only-ar.eml", Some("ar")),
+        ("36-simple-it.eml", Some("it")),
+        // Corps trop court, objet d'une réponse : l'en-tête `Content-Language` décide.
+        ("37-content-language.eml", Some("it")),
+        ("11-html-only.eml", None),
+        ("05-attachment-2231.eml", None),
+    ];
+    for (name, language) in expected {
+        let email = parsed(&fixture(name)?)?;
+        assert_eq!(email.language.as_ref().map(domain::Locale::as_str), language, "{name}");
+    }
+    Ok(())
+}
+
+/// P1-T13c : ce que l'analyse ne doit pas lire pour dire la langue.
+#[test]
+fn ac_p1_t13c_language_ignores_quoted_html_and_ambiguous_headers() -> TestResult {
+    let head =
+        "From: Paolo <paolo@example.net>\r\nMessage-ID: <l1@example.net>\r\nSubject: Re: WS-7\r\nMIME-Version: 1.0\r\n";
+    let french = "Bonjour, pouvez-vous nous donner le nom de la mosquée et la ville où elle se trouve ?";
+    let italian = "Buongiorno, gli orari di preghiera sullo schermo della nostra moschea non sono corretti.";
+    let language = |raw: String| parsed(raw.as_bytes()).map(|e| e.language.map(|l| l.as_str().to_owned()));
+    // HTML seul : notre texte, cité dans un `<blockquote>`, n'est pas la langue de la personne.
+    let quoting = format!(
+        "{head}Content-Type: text/html; charset=utf-8\r\n\r\n<div>Ok</div><BLOCKQUOTE>{french}</BLOCKQUOTE>\r\n"
+    );
+    assert_eq!(language(quoting)?, None);
+    let own = format!(
+        "{head}Content-Type: text/html; charset=utf-8\r\n\r\n<p>{italian}</p><blockquote>{french}</blockquote>\r\n"
+    );
+    assert_eq!(language(own)?.as_deref(), Some("it"));
+    // Partie texte vide à côté d'un HTML complet : le HTML est lu.
+    let alternative = format!(
+        "{head}Content-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n \r\n\
+         --b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>{italian}</p>\r\n--b--\r\n"
+    );
+    assert_eq!(language(alternative)?.as_deref(), Some("it"));
+    // `Content-Language` répété : plusieurs langues, donc aucune.
+    let once = format!("{head}Content-Language: it\r\nContent-Type: text/plain\r\n\r\nOk\r\n");
+    assert_eq!(language(once)?.as_deref(), Some("it"));
+    let twice = format!("{head}Content-Language: it\r\nContent-Language: fr\r\nContent-Type: text/plain\r\n\r\nOk\r\n");
+    assert_eq!(language(twice)?, None);
+    Ok(())
+}
