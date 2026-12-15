@@ -388,7 +388,12 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     }
     // Zone de réponse : étiquette masquée mais présente, destinataire sur sa ligne (P1-T20), bouton « Envoyer ».
     assert!(html.contains("<label class=\"visually-hidden\" for=\"reply-body\">"), "{html}");
-    assert!(html.contains("<p class=\"reply-recipient\">À <bdi dir=\"ltr\">nadia@example.net</bdi></p>"), "{html}");
+    assert!(
+        html.contains(
+            "<p class=\"reply-recipient\" id=\"reply-recipient\">À <bdi dir=\"ltr\">nadia@example.net</bdi></p>"
+        ),
+        "{html}"
+    );
     assert!(html.contains("placeholder=\"Votre réponse…\""), "{html}");
     assert!(html.contains(">Envoyer</button>"), "{html}");
     Ok(())
@@ -797,7 +802,14 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
     let recipient = form.split("<p class=\"reply-recipient\"").nth(1).ok_or("ligne du destinataire")?;
     let recipient = recipient.split("</p>").next().ok_or("fin")?;
-    assert!(recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && recipient.contains("pas vérifiée"));
+    assert!(
+        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && recipient.contains("pas vérifiée"),
+        "{recipient}"
+    );
+    // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
+    let line = form.find("class=\"reply-recipient\" id=\"reply-recipient\"").ok_or("id de la ligne")?;
+    let field = form.find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient\"").ok_or("champ décrit")?;
+    assert!(line < field, "{form}");
     assert_eq!(form.matches("bilal@example.net").count(), 1, "{form}");
     assert!(!form.contains("badge-warn"), "plus d'encadré jaune : {form}");
     let channel = html.split("<span class=\"message-channel\"").nth(1).ok_or("canal")?;

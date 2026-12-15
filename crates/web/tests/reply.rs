@@ -274,7 +274,8 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
     let form_html = html.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
     assert!(form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"), "{form_html}");
     assert!(
-        form_html.contains(r#"<p class="reply-recipient" role="note">"#) && form_html.contains("pas vérifiée"),
+        form_html.contains(r#"<p class="reply-recipient" id="reply-recipient" role="note">"#)
+            && form_html.contains("pas vérifiée"),
         "{form_html}"
     );
     sqlx::query("UPDATE contact_emails SET status = 'verified'").execute(&pool).await?;
