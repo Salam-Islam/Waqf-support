@@ -14,6 +14,7 @@ mod csrf;
 mod email_preview;
 mod enrolment;
 mod frame;
+mod history;
 mod i18n;
 mod inbox;
 pub mod invitation;
@@ -167,6 +168,7 @@ fn build(
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
         .route("/c/{number}", get(conversation_page::page))
+        .route("/c/{number}/history", get(history::page))
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route(
             "/c/{number}/resend",

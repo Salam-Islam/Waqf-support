@@ -345,7 +345,10 @@ async fn ac_p1_t8d_recent_requests_same_contact(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
     assert!(aside.contains("Demandes récentes"), "{aside}");
-    let listed = aside.matches("href=\"/c/WS-").count();
+    // Les demandes listées, sans le lien « Voir tout l'historique » (P1-T15b) qui suit la liste.
+    let (_, list) = aside.split_once("<ul class=\"recent\">").ok_or("liste")?;
+    let (list, _) = list.split_once("</ul>").ok_or("liste")?;
+    let listed = list.matches("href=\"/c/WS-").count();
     assert_eq!(listed, 5, "au plus 5 : {aside}");
     assert!(!aside.contains(&format!("href=\"/c/WS-{current}\"")), "pas la conversation courante");
     assert!(!aside.contains("autre-contact"), "pas un autre contact");
@@ -684,5 +687,70 @@ async fn ac_p1_t15_banner_count_is_exact_beyond_the_list(pool: PgPool) -> R<()> 
     // Cinq listées au plus, mais le nombre exact.
     assert!(banner.contains("<span class=\"count\">7</span>"), "{banner}");
     assert_eq!(banner.matches("<li>").count(), 5, "{banner}");
+    Ok(())
+}
+
+/// P1-T15b : page d'historique de l'adresse, par pages bornées, la plus récente d'abord, reliée depuis « Détails ».
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let page = usize::from(domain::limits::HISTORY_PAGE_MAX);
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    let current = conv(&pool, &nadia, "courante", "open", 10).await?;
+    for i in 0..page + 1 {
+        conv(&pool, &nadia, &format!("ancienne-{i:02}"), "resolved", 100).await?;
+    }
+    let omar = new_contact(&pool, "Omar", "omar@example.net", false).await?;
+    conv(&pool, &omar, "omar-secret", "open", 10).await?;
+
+    let (_, details) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
+    let history = format!("/c/WS-{current}/history");
+    assert!(details.contains(&format!("href=\"{history}\"")), "lien « voir tout » : {details}");
+
+    let (code, first) = get(&app, &history, &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(first.contains("<title>Historique de l&#39;adresse"), "{first}");
+    assert!(first.contains("<span class=\"count\">27</span>"), "nombre exact : {first}");
+    assert!(!first.contains("omar-secret"), "{first}");
+    assert_eq!(first.matches("<tr class=\"history-row").count(), page, "page bornée : {first}");
+    assert!(first.contains(&format!("ancienne-{:02}", page)), "plus récente d'abord : {first}");
+    assert!(!first.contains("courante"), "la plus ancienne est en page 2 : {first}");
+    let (_, rest) = first.split_once(&format!("href=\"{history}?before=WS-")).ok_or("page suivante")?;
+    let (cursor, _) = rest.split_once('"').ok_or("curseur")?;
+
+    let (code, second) = get(&app, &format!("{history}?before=WS-{cursor}"), &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(second.matches("<tr class=\"history-row").count(), 2, "{second}");
+    assert!(second.contains("courante") && second.contains("Cette demande"), "{second}");
+    assert!(!second.contains("?before="), "dernière page : {second}");
+    assert!(second.contains(&format!("href=\"{history}\"")), "retour aux plus récentes : {second}");
+
+    // Curseur illisible ou demande inconnue : 404 ; sans session : vers la connexion.
+    assert_eq!(get(&app, &format!("{history}?before=zz"), &agent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, "/c/WS-999999/history", &agent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, &history, "__Host-sid=x").await?.0, StatusCode::SEE_OTHER);
+    Ok(())
+}
+
+/// P1-T15b (F-WIDGET-4b) : la page d'historique d'une demande d'adresse non confirmée n'en donne que le nombre.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t15_history_page_of_unverified_contact_is_count_only(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    conv(&pool, &nadia, "secret-de-la-fiche", "open", 100).await?;
+    let widget: String = sqlx::query_scalar(
+        "INSERT INTO contacts (display_name, unverified_email) VALUES ('Inconnu', 'nadia@example.net') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let current = conv(&pool, &widget, "courante", "open", 10).await?;
+    let (_, details) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
+    assert!(!details.contains("/history"), "aucun lien : {details}");
+    let (code, html) = get(&app, &format!("/c/WS-{current}/history"), &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(!html.contains("secret-de-la-fiche") && !html.contains("history-row"), "{html}");
+    assert!(html.contains("Autres demandes de cette adresse : <span class=\"count\">1</span>"), "{html}");
     Ok(())
 }
