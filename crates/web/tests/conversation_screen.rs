@@ -726,7 +726,9 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
     let (code, second) = get(&app, &format!("{history}?before=WS-{cursor}"), &agent).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(second.matches("<tr class=\"history-row").count(), 2, "{second}");
-    assert!(second.contains("courante") && second.contains("Cette demande"), "{second}");
+    assert_eq!(second.matches("Cette demande").count(), 1, "seule la demande d'où l'on vient : {second}");
+    assert!(second.contains("<bdi>courante</bdi> · <strong>Cette demande"), "{second}");
+    assert!(!first.contains("Cette demande"), "{first}");
     assert!(!second.contains("?before="), "dernière page : {second}");
     assert!(second.contains(&format!("href=\"{history}\"")), "retour aux plus récentes : {second}");
 

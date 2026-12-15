@@ -92,6 +92,15 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> TestResult 
     all.dedup();
     assert_eq!(all.len(), page + 3);
 
+    // Exactement une page pleine : pas de page suivante.
+    let solo = with_email(&pool, "Seule", "seule@example.org").await?;
+    let mut last = None;
+    for i in 0..page {
+        last = Some(conversation(&pool, &solo, &format!("s-{i}"), i32::try_from(i)?).await?);
+    }
+    let (total, rows, next) = listed(address_history(&mut conn, last.ok_or("demande")?, None).await?)?;
+    assert_eq!((total, rows.len(), next), (i64::try_from(page)?, page, None));
+
     // Curseur inconnu : page vide, jamais une erreur.
     let unknown = ConversationNumber::new(999_999)?;
     let (_, rows, next) = listed(address_history(&mut conn, current, Some(unknown)).await?)?;
