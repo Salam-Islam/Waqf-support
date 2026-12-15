@@ -427,3 +427,50 @@ async fn ac_p1_t13c_agent_can_correct_language_audited(pool: PgPool) -> R<()> {
     }
     Ok(())
 }
+
+/// P1-T20b : « Reporter » propose plusieurs délais (durées écoulées, F-CONV-4) ; « snooze » seul reste 24 h (touche z).
+/// Un délai qui n'est pas dans la liste est refusé sans effet. La page dit jusqu'à quand la demande est reportée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_snooze_for_a_chosen_duration(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    for value in ["snooze-1h", "snooze-4h", "snooze", "snooze-3d", "snooze-7d"] {
+        assert!(page.contains(&format!(r#"name="value" value="{value}""#)), "choix {value} absent");
+    }
+    let until = || async {
+        Ok::<i64, Box<dyn Error>>(
+            sqlx::query_scalar("SELECT (extract(epoch FROM snoozed_until) * 1000000)::bigint FROM conversations")
+                .fetch_one(&pool)
+                .await?,
+        )
+    };
+    for (value, secs) in [("snooze-1h", 3_600), ("snooze-4h", 14_400), ("snooze-3d", 259_200), ("snooze-7d", 604_800)] {
+        let version = form_version(&app, n, &agent).await?;
+        let (code, redirect, _) = post(&app, n, "status", &agent, form(&version, value), true).await?;
+        assert_eq!((code, redirect.is_some()), (StatusCode::OK, true), "{value}");
+        assert_eq!(until().await?, NOW + secs * 1_000_000, "{value}");
+        let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+        // Échéance écrite en UTC dans l'attribut `datetime` (le script l'affiche dans le fuseau du navigateur).
+        let expected: String = sqlx::query_scalar(
+            "SELECT to_char(snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI\"Z\"') FROM conversations",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert!(page.contains("class=\"snoozed-until\""), "échéance absente");
+        assert!(page.contains(&format!("datetime=\"{expected}\"")), "{value} : {page}");
+        let version = form_version(&app, n, &agent).await?;
+        assert_eq!(post(&app, n, "status", &agent, form(&version, "unsnooze"), true).await?.0, StatusCode::OK);
+    }
+    let version = form_version(&app, n, &agent).await?;
+    for bad in ["snooze-2h", "snooze-0", "snooze-1h ", "snooze-99999d"] {
+        assert_eq!(
+            post(&app, n, "status", &agent, form(&version, bad), true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    assert_eq!(row(&pool, n).await?.0, "open");
+    Ok(())
+}

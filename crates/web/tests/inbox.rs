@@ -275,3 +275,23 @@ async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
     assert!(!read_only.contains("data-shortcut"), "un viewer ne résout rien");
     Ok(())
 }
+
+/// P1-T20b : une demande reportée n'était dans aucune vue sauf « Ma boîte » de son agent ; la vue « En pause » les
+/// montre toutes, avec un compteur, et n'en montre pas d'autres.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_snoozed_view_lists_and_counts(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    conversation(&pool, "sujet-reporte-libre", "snoozed", None).await?;
+    conversation(&pool, "sujet-reporte-mien", "snoozed", Some(me)).await?;
+    conversation(&pool, "sujet-ouvert", "open", None).await?;
+    conversation(&pool, "sujet-attente", "pending", None).await?;
+    let (status, body) = get(&app, "/inbox?view=snoozed", &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("sujet-reporte-libre<") && body.contains("sujet-reporte-mien<"), "{body}");
+    assert!(!body.contains("sujet-ouvert<") && !body.contains("sujet-attente<"), "{body}");
+    assert_eq!(listed(&body), 2);
+    assert!(body.contains(r#"href="/inbox?view=snoozed""#), "lien de la vue dans la zone des vues");
+    assert_eq!(shown_count(&body, "snoozed")?.as_deref(), Some("2"));
+    Ok(())
+}

@@ -144,7 +144,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Répondre",
             "Assigner",
             "Me l'assigner",
-            "Reporter",
+            "Reporter d'un jour",
             "Résoudre",
             "Priorité",
             "Langue",
@@ -154,6 +154,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Non assignées",
             "Toutes ouvertes",
             "En attente du contact",
+            "En pause",
             "Résolues",
             "Spam",
         ],
@@ -175,7 +176,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
         [
             key("Répondre"),
             key("Assigner"),
-            key("Reporter"),
+            key("Reporter d'un jour"),
             key("Résoudre"),
             key("Priorité"),
             key("Raccourcis clavier")
@@ -196,7 +197,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
     let labels: Vec<_> =
         options(palette(&html).ok_or("pas de palette")?).into_iter().map(|(label, ..)| label).collect();
     assert!(labels.contains(&"Rouvrir".to_owned()), "{labels:?}");
-    for gone in ["Résoudre", "Reporter", "Me l'assigner", "Classer en spam"] {
+    for gone in ["Résoudre", "Reporter d'un jour", "Me l'assigner", "Classer en spam"] {
         assert!(!labels.contains(&gone.to_owned()), "{gone} : {labels:?}");
     }
     Ok(())
@@ -220,6 +221,7 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
             "Non assignées",
             "Toutes ouvertes",
             "En attente du contact",
+            "En pause",
             "Résolues",
             "Spam"
         ],
@@ -243,7 +245,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
     let all = options(p);
     let target = |attrs: &str| attr(attrs, "data-target").map(str::to_owned).unwrap_or_default();
     let (views, filters): (Vec<_>, Vec<_>) = all.iter().partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
-    assert_eq!((views.len(), filters.len()), (6, 6), "{p}");
+    assert_eq!((views.len(), filters.len()), (7, 6), "{p}");
     assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     for (_, attrs, key) in filters {
         let target = target(attrs);

@@ -49,6 +49,16 @@ fn fields(form: &[u8]) -> Option<(Version, String)> {
     Some((Version::new(version.parse().ok().filter(|_| digits)?).ok()?, one("value")?))
 }
 
+/// Délais de « Reporter » (P1-T20b) : (valeur du formulaire, secondes, libellé), dans l'ordre de
+/// `limits::SNOOZE_CHOICES_SECS`. « snooze » seul est le délai par défaut (touche z).
+pub(crate) const SNOOZE_CHOICES: [(&str, u64, &str); 5] = [
+    ("snooze-1h", limits::SNOOZE_CHOICES_SECS[0], "snooze-1h"),
+    ("snooze-4h", limits::SNOOZE_CHOICES_SECS[1], "snooze-4h"),
+    ("snooze", limits::SNOOZE_CHOICES_SECS[2], "snooze-1d"),
+    ("snooze-3d", limits::SNOOZE_CHOICES_SECS[3], "snooze-3d"),
+    ("snooze-7d", limits::SNOOZE_CHOICES_SECS[4], "snooze-7d"),
+];
+
 /// Action de statut : un mot fermé, jamais une valeur libre. « Pas un spam » n'existe que pour l'admin (le 403 est
 /// rendu avant).
 fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Timestamp) -> Option<Command> {
@@ -58,10 +68,11 @@ fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Ti
         ("unsnooze", _) => Command::Unsnooze { cap },
         ("spam", _) => Command::MarkSpam { cap },
         ("not-spam", Some(cap)) => Command::NotSpam { cap },
-        ("snooze", _) => {
-            Command::Snooze { cap, until: now.checked_add(Duration::from_secs(limits::SNOOZE_PRESET_SECS)).ok()? }
+        // Tout autre mot n'est accepté que s'il est un délai de la liste.
+        (other, _) => {
+            let (_, secs, _) = SNOOZE_CHOICES.into_iter().find(|(value, ..)| *value == other)?;
+            Command::Snooze { cap, until: now.checked_add(Duration::from_secs(secs)).ok()? }
         }
-        _ => return None,
     })
 }
 
