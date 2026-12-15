@@ -801,7 +801,7 @@ async fn ac_p1_t14_palette_filter_commands(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let n = conv(&pool, "un").await?;
-    let fields = ["priority", "assignee", "older", "reply", "sort"];
+    let fields = ["priority", "assignee", "older", "reply", "language", "sort"];
     let expected = |extra: &[&str]| -> Vec<(String, String)> {
         let field = |f: &&str| (format!("filter-{f}"), format!("focus #{f}-filter"));
         fields.iter().chain(extra).map(field).collect()
@@ -823,5 +823,63 @@ async fn ac_p1_t14_palette_filter_commands(pool: PgPool) -> R<()> {
     assert!(set.contains(r#"<a id="filter-clear" href="/inbox?view=open">Retirer les filtres</a>"#), "{set}");
     let (_, beside) = get(&app, &format!("/c/WS-{n}?view=open&priority=high"), &me, "fr").await?;
     assert!(!beside.contains("palette-action-filter-"), "pas de commande de filtre à côté d'une demande");
+    Ok(())
+}
+
+/// Fixe la langue d'une demande (`None` : inconnue).
+async fn language(pool: &PgPool, n: i64, code: Option<&str>) -> R<()> {
+    sqlx::query("UPDATE conversations SET language = $2 WHERE number = $1").bind(n).bind(code).execute(pool).await?;
+    Ok(())
+}
+
+/// Filtre par langue (`?language=`) : les langues que l'agent peut donner, nommées dans leur propre langue, plus
+/// « Inconnue » (`und`) ; une langue reçue hors de cette liste reste filtrable par son code. Valeur qui n'est pas un
+/// code en minuscules : 400 sur la liste, abandonnée à côté d'une demande. Pastille, liens et palette comme les autres.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t14_filter_by_language(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let (french, arabic, unknown, russian) =
+        (conv(&pool, "fr").await?, conv(&pool, "ar").await?, conv(&pool, "sans").await?, conv(&pool, "ru").await?);
+    language(&pool, french, Some("fr")).await?;
+    language(&pool, arabic, Some("ar")).await?;
+    language(&pool, russian, Some("ru")).await?;
+    let open = |q: &str| format!("/inbox?view=open&{q}");
+    assert_eq!(shown(&app, &open("language=ar"), &me).await?, (StatusCode::OK, vec![ws(arabic)]));
+    assert_eq!(shown(&app, &open("language=und"), &me).await?, (StatusCode::OK, vec![ws(unknown)]));
+    assert_eq!(shown(&app, &open("language=ru"), &me).await?, (StatusCode::OK, vec![ws(russian)]));
+    assert_eq!(shown(&app, &open("language=en"), &me).await?, (StatusCode::OK, vec![]));
+    assert_eq!(shown(&app, &open("language=fr&language=ar"), &me).await?, (StatusCode::OK, vec![ws(arabic)]));
+    let all = sorted(vec![ws(french), ws(arabic), ws(unknown), ws(russian)]);
+    assert_eq!(shown(&app, &open("language="), &me).await?, (StatusCode::OK, all));
+    for bad in
+        ["language=FR", "language=fr-FR", "language=arabe", "language=a1", "language=UND", "language=ar&language=x"]
+    {
+        let (status, html) = get(&app, &open(bad), &me, "fr").await?;
+        assert_eq!((status, listed(&html).len()), (StatusCode::BAD_REQUEST, 0), "{bad}");
+    }
+    let (_, fr) = get(&app, &open("language=ar"), &me, "fr").await?;
+    assert!(fr.contains(r#"<label for="language-filter">Langue</label>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="">Toutes les langues</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="ar" dir="auto" selected>العربية</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="fr" dir="auto">Français</option>"#), "{fr}");
+    assert!(fr.contains(r#"<option value="und" dir="auto">Inconnue</option>"#), "{fr}");
+    assert_eq!(chips(&fr), vec![("Langue العربية".to_owned(), "/inbox?view=open".to_owned())]);
+    assert!(attr(&fr).contains(&format!(r#"href="/c/{}?view=open&language=ar""#, ws(arabic))), "{fr}");
+    let (_, ar) = get(&app, &open("language=ar"), &me, "ar").await?;
+    assert_eq!(chips(&ar), vec![("اللغة العربية".to_owned(), "/inbox?view=open".to_owned())]);
+    let (_, en) = get(&app, &open("language=und&priority=normal"), &me, "en").await?;
+    let kept = "/inbox?view=open&priority=normal".to_owned();
+    assert_eq!(chips(&en).get(1), Some(&("Language Unknown".to_owned(), kept)));
+    let (_, ru) = get(&app, &open("language=ru"), &me, "fr").await?;
+    assert!(ru.contains(r#"<option value="ru" dir="auto" selected>ru</option>"#), "{ru}");
+    assert_eq!(chips(&ru), vec![("Langue ru".to_owned(), "/inbox?view=open".to_owned())]);
+    let (status, beside) = get(&app, &format!("/c/{}?view=open&language=FR", ws(arabic)), &me, "fr").await?;
+    assert_eq!((status, chips(&beside).len()), (StatusCode::OK, 0), "illisible à côté d'une demande : abandonné");
+    let (_, beside) = get(&app, &format!("/c/{}?view=open&language=ar", ws(arabic)), &me, "fr").await?;
+    assert_eq!(listed(&beside), vec![ws(arabic)]);
+    assert!(!beside.contains(r#"<span class="palette-label">Filtrer par langue</span>"#), "pas de panneau ici");
+    let (_, palette) = get(&app, &open(""), &me, "fr").await?;
+    assert!(palette.contains(r#"<span class="palette-label">Filtrer par langue</span>"#), "{palette}");
     Ok(())
 }

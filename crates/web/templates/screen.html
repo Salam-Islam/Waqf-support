@@ -62,6 +62,13 @@
 <option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ tr.msg(key) }}</option>
 {%- endfor %}
 </select></p>
+<p><label for="language-filter">{{ tr.msg("filter-language") }}</label>
+<select id="language-filter" name="language" autocomplete="off">
+<option value="">{{ tr.msg("filter-language-all") }}</option>
+{%- for (value, label, selected) in screen.language_options %}
+<option value="{{ value }}" dir="auto"{% if *selected %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select></p>
 {%- if !screen.tag_options.is_empty() %}
 <p><label for="tag-filter">{{ tr.msg("filter-tag") }}</label>
 <select id="tag-filter" name="tag" autocomplete="off">

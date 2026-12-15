@@ -4,7 +4,7 @@
 //! Limite acceptée : une conversation qui change entre deux pages peut y sauter ou s'y répéter.
 
 use domain::conversation::Priority;
-use domain::inbox::{AssigneeFilter, InboxSort, InboxView, ReplyFilter};
+use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
@@ -52,6 +52,7 @@ pub struct ListFilter {
     /// Seulement les demandes créées avant cet instant (`AgeFilter::cutoff`).
     pub created_before: Option<Timestamp>,
     pub reply: Option<ReplyFilter>,
+    pub language: Option<LanguageFilter>,
     /// `None` : le tri par défaut, par priorité puis par ancienneté de la dernière activité.
     pub sort: Option<InboxSort>,
 }
@@ -91,6 +92,8 @@ pub async fn list(
                     WHERE m.conversation_id = c.id
                       AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
                     ORDER BY m.created_at DESC, m.id DESC LIMIT 1)))
+             AND ($13::text IS NULL OR c.language = $13::text)
+             AND (NOT $14 OR c.language IS NULL)
              AND ($3::bigint IS NULL OR CASE WHEN $12
                   THEN (c.updated_at, c.id) < ((SELECT k.updated_at FROM cursor k), (SELECT k.id FROM cursor k))
                   ELSE EXISTS (SELECT 1 FROM cursor k WHERE c.priority < k.priority
@@ -140,6 +143,11 @@ pub async fn list(
     .bind(filter.created_before.map(|t| t.as_unix_micros()))
     .bind(filter.reply == Some(ReplyFilter::Awaited))
     .bind(filter.sort == Some(InboxSort::Recent))
+    .bind(match filter.language {
+        Some(LanguageFilter::Is(locale)) => Some(locale.as_str().to_owned()),
+        Some(LanguageFilter::Unknown) | None => None,
+    })
+    .bind(filter.language == Some(LanguageFilter::Unknown))
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);

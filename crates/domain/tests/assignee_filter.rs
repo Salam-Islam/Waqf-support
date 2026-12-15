@@ -1,9 +1,10 @@
-//! P1-T14 : les filtres de la liste par agent et par ancienneté, et leur nom dans l'URL (`?assignee=`, `?older=`).
+//! P1-T14 : les filtres de la liste par agent, par ancienneté et par langue, et leur nom dans l'URL (`?assignee=`,
+//! `?older=`, `?language=`).
 
 use std::time::Duration;
 
-use domain::inbox::{AgeFilter, AssigneeFilter, InboxSort, ReplyFilter};
-use domain::{AgentId, Timestamp};
+use domain::inbox::{AgeFilter, AssigneeFilter, InboxSort, LanguageFilter, ReplyFilter};
+use domain::{AgentId, Locale, Timestamp};
 
 #[test]
 fn ac_p1_t14_assignee_filter_names_are_fixed_and_round_trip() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,4 +58,21 @@ fn ac_p1_t14_reply_filter_and_sort_names() {
     for other in ["", "Awaited", "awaited ", "1", "yes", "Recent", "priority", "oldest"] {
         assert_eq!((ReplyFilter::parse(other), InboxSort::parse(other)), (None, None), "{other:?}");
     }
+}
+
+/// Filtre par langue (`?language=`) : un code de langue déjà en forme canonique (2 ou 3 lettres minuscules), ou `und`
+/// pour une langue inconnue ; rien d'autre, pas même une écriture que `Locale::parse` saurait ramener à un code.
+#[test]
+fn ac_p1_t14_language_filter_names() -> Result<(), Box<dyn std::error::Error>> {
+    for code in ["fr", "ar", "en", "tr", "ckb"] {
+        let filter = LanguageFilter::parse(code).ok_or(code)?;
+        assert_eq!(filter, LanguageFilter::Is(Locale::parse(code)?));
+        assert_eq!(filter.as_str(), code);
+    }
+    assert_eq!(LanguageFilter::parse("und"), Some(LanguageFilter::Unknown));
+    assert_eq!(LanguageFilter::Unknown.as_str(), "und");
+    for other in ["", "FR", "Fr", "fr-FR", "fr_FR", "f", "fran", " fr", "fr ", "f1", "ع", "UND", "null"] {
+        assert_eq!(LanguageFilter::parse(other), None, "{other:?}");
+    }
+    Ok(())
 }
