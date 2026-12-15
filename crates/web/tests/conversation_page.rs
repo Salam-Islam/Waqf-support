@@ -205,7 +205,14 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     // des vues porte seulement les boutons de l'aide et de la palette (qui n'agissent pas sur la conversation).
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
     let body = match body.split_once("<details class=\"profile-menu\">") {
-        Some((before, rest)) => format!("{before}{}", rest.split_once("</details>").map_or("", |(_, after)| after)),
+        Some((before, rest)) => {
+            let (menu, after) = rest.split_once("</details>").ok_or("fin du menu du profil")?;
+            let posts = menu.matches("hx-post=").count();
+            let allowed =
+                menu.matches("hx-post=\"/preferences/language\"").count() + menu.matches("hx-post=\"/logout\"").count();
+            assert_eq!((posts, allowed), (4, 4), "{menu}");
+            format!("{before}{after}")
+        }
         None => body,
     };
     assert!(!body.contains("hx-post") && !body.contains("/reply"), "{body}");

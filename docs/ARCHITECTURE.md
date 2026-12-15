@@ -281,7 +281,7 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
-`/logout`, `/sessions/others`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
+`/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
 `/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
@@ -299,7 +299,8 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 9 dé
 |---|---|---|---|---|
 | GET | `/login?next=` | public | Page de connexion (`next` : chemin relatif seulement, sinon `/`) | **Existe** |
 | POST | `/login/options` · `/login/finish` | public (limité par IP) | Connexion par passkey (P0-T8b2b) : défi factice pour une adresse inconnue, nouvelle session et ancienne révoquée | **Existe** |
-| POST | `/logout` | public | Déconnexion | **Existe** |
+| POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
+| POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |

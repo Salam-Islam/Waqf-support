@@ -328,7 +328,14 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &viewer).await?;
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
     let html = match html.split_once("<details class=\"profile-menu\">") {
-        Some((before, rest)) => format!("{before}{}", rest.split_once("</details>").map_or("", |(_, after)| after)),
+        Some((before, rest)) => {
+            let (menu, after) = rest.split_once("</details>").ok_or("fin du menu du profil")?;
+            let posts = menu.matches("hx-post=").count();
+            let allowed =
+                menu.matches("hx-post=\"/preferences/language\"").count() + menu.matches("hx-post=\"/logout\"").count();
+            assert_eq!((posts, allowed), (4, 4), "{menu}");
+            format!("{before}{after}")
+        }
         None => html,
     };
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {

@@ -162,7 +162,10 @@ fn build(
         .route("/login/recovery", post(login_recovery::recover))
         .route("/logout", post(session::logout))
         .route("/sessions/others", post(session::logout_others))
-        .route("/preferences/language", post(preferences::language))
+        .route(
+            "/preferences/language",
+            post(preferences::language).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)),
+        )
         .route("/passkeys/new", get(add_passkey::page))
         .route("/passkeys/new/options", post(add_passkey::options))
         .route("/passkeys/new/passkey", post(add_passkey::passkey))

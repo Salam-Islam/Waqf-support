@@ -105,7 +105,7 @@ async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
     let (code, headers, _) = send(&app, choose(&agent, "fr", &format!("{ORIGIN}/c/WS-1000?view=open"))?).await?;
     assert_eq!(code, StatusCode::OK);
     let cookie = headers.get(header::SET_COOKIE).ok_or("cookie de langue")?.to_str()?;
-    assert!(cookie.starts_with("__Host-waqf-lang=fr;") && cookie.contains("Secure") && cookie.contains("Path=/"));
+    assert_eq!(cookie, "__Host-waqf-lang=fr; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax");
     assert_eq!(headers.get("hx-redirect").ok_or("retour")?, "/c/WS-1000?view=open");
     let with_choice = format!("{}; __Host-waqf-lang=fr", agent.cookies);
     let (_, _, html) = send(&app, page(&with_choice, italian)?).await?;
@@ -115,13 +115,26 @@ async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
     assert_eq!((code, headers.get(header::SET_COOKIE).is_none()), (StatusCode::BAD_REQUEST, true));
     let (_, _, html) = send(&app, page(&format!("{}; __Host-waqf-lang=xx", agent.cookies), italian)?).await?;
     assert!(html.contains("<html lang=\"en\""));
-    // Retour hors de l'application (adresse sans schéma, autre page) : vers la boîte de réception.
-    for current in [format!("{ORIGIN}//evil.example/inbox"), "https://evil.example/c/WS-1".to_owned(), "x".to_owned()] {
+    // Le choix passe aussi avant une langue livrée du navigateur ; un nom de cookie voisin est ignoré.
+    let (_, _, html) = send(&app, page(&with_choice, "ar")?).await?;
+    assert!(html.contains("<html lang=\"fr\""));
+    let (_, _, html) = send(&app, page(&format!("{}; __Host-waqf-langx=fr", agent.cookies), "ar")?).await?;
+    assert!(html.contains("<html lang=\"ar\""));
+    // Retour : seulement le chemin d'une page de l'application, sinon la boîte de réception (jamais `//…`).
+    for (current, expected) in [
+        (format!("{ORIGIN}//evil.example/inbox"), "/inbox"),
+        ("https://evil.example/c/WS-1".to_owned(), "/c/WS-1"),
+        (format!("{ORIGIN}/admin/tags"), "/admin/tags"),
+        (format!("{ORIGIN}/login?next=/inbox"), "/inbox"),
+        ("x".to_owned(), "/inbox"),
+    ] {
         let (_, headers, _) = send(&app, choose(&agent, "ar", &current)?).await?;
-        let to = headers.get("hx-redirect").ok_or("retour")?.to_str()?;
-        assert!(to == "/inbox" || to == "/c/WS-1", "{current} → {to}");
-        assert!(!to.starts_with("//"), "{to}");
+        assert_eq!(headers.get("hx-redirect").ok_or("retour")?, expected, "{current}");
     }
+    let mut without = choose(&agent, "ar", "")?;
+    without.headers_mut().remove("HX-Current-URL");
+    let (_, headers, _) = send(&app, without).await?;
+    assert_eq!(headers.get("hx-redirect").ok_or("retour")?, "/inbox");
     Ok(())
 }
 
@@ -142,5 +155,26 @@ async fn ac_p1_t20_logout_from_the_profile_menu(pool: PgPool) -> R<()> {
     let res =
         app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &agent.cookies).body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER, "session révoquée");
+    Ok(())
+}
+
+/// Le choix de langue ne demande pas de session (garde CSRF seulement) : il ne touche que le navigateur qui le fait, et
+/// sert aussi avant la connexion. Décision écrite dans DECISIONS (P1-T20d).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_language_choice_without_session(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let res = app.clone().oneshot(Request::get("/login").body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    let visitor = Agent { cookies: csrf, token };
+    let (code, headers, _) = send(&app, choose(&visitor, "en", &format!("{ORIGIN}/inbox"))?).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(headers.get(header::SET_COOKIE).ok_or("cookie")?.to_str()?.starts_with("__Host-waqf-lang=en;"));
+    let mut forged = choose(&visitor, "en", &format!("{ORIGIN}/inbox"))?;
+    forged.headers_mut().remove("HX-CSRF");
+    assert_eq!(send(&app, forged).await?.0, StatusCode::FORBIDDEN, "garde CSRF");
     Ok(())
 }
