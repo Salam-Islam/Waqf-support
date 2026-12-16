@@ -32,6 +32,10 @@ fn ac_p1_t12_macro_actions_round_trip() -> R {
     assert_eq!(me.to_parts(), (Vec::new(), Some("me".to_owned()), Some("snooze:3600".to_owned())));
     let none = MacroActions::parse(&[], None, None)?;
     assert!(none.is_empty());
+    // Une seule action suffit à rendre la liste non vide.
+    assert!(!MacroActions::parse(&[TAG_A], None, None)?.is_empty());
+    assert!(!MacroActions::parse(&[], Some("me"), None)?.is_empty());
+    assert!(!MacroActions::parse(&[], None, Some("resolve"))?.is_empty());
     assert_eq!(none, MacroActions::none());
     // Une étiquette répétée ne compte qu'une fois, dans l'ordre de première apparition.
     assert_eq!(
