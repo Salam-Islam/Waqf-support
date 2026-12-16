@@ -9,7 +9,10 @@
 6. **Interchangeable (ADR 0018).** Un seul port, `ai::llm::LlmClient`, et un seul adaptateur réseau au format compatible OpenAI
    (`/v1/chat/completions`) : llama.cpp, vLLM, Ollama, Mistral, OpenRouter, etc. Adresse, modèle, clé et raisonnement se règlent dans
    la configuration. **Modèle de départ : Gemma 4 E4B avec raisonnement**, servi par llama.cpp sur le serveur (banc d'essai du
-   16 déc. 2026). Les modèles Claude cités plus bas restent des options par API, plus des défauts.
+   16 déc. 2026). Les modèles Claude cités plus bas restent des options par API, plus des défauts. L'adaptateur (`ai::openai`)
+   n'accepte une adresse en clair que vers la machine ou un service de la pile (nom sans point), une clé d'API qu'en https, ne suit
+   aucune redirection, borne la réponse (`AI_REPLY_MAX_BYTES`) et le délai (`AI_CALL_TIMEOUT_MAX`), et n'envoie le réglage
+   `chat_template_kwargs.enable_thinking` qu'aux serveurs qui le comprennent (llama.cpp, vLLM).
 7. **Jamais le « trio fatal »** (règle du 14 déc. 2026) : aucune fonction d'IA ne réunit à la fois des données privées, un contenu venu de
    l'extérieur et un moyen de sortie vers l'extérieur. Un brouillon n'est qu'un texte proposé à l'agent : il ne déclenche aucun envoi,
    et un test prouve qu'il ne fait jamais charger une adresse externe (P6-T5).
