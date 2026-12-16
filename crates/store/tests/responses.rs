@@ -469,3 +469,27 @@ async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
     assert_eq!((listed.rows.len(), listed.truncated), (limits::RESPONSE_LIST_MAX, true));
     Ok(())
 }
+
+/// Insertion dans une demande (P1-T12d2) : nom du contact, langue de la demande et canal, lus par numéro ; `None` pour
+/// un numéro inconnu.
+#[sqlx::test]
+async fn ac_p1_t12_insert_context_read_by_number(pool: PgPool) -> R {
+    let number: i64 = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia Benali') RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, language)
+         SELECT id, 'email', 'open', now(), 'ar' FROM c RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let found = responses::insert_context(&mut conn, domain::ConversationNumber::new(u64::try_from(number)?)?).await?;
+    let expected = responses::InsertContext {
+        contact_name: Some("Nadia Benali".to_owned()),
+        language: Some("ar".to_owned()),
+        email: true,
+    };
+    assert_eq!(found, Some(expected));
+    let unknown = domain::ConversationNumber::new(u64::try_from(number + 1)?)?;
+    assert_eq!(responses::insert_context(&mut conn, unknown).await?, None);
+    Ok(())
+}
