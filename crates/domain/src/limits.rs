@@ -474,3 +474,5 @@ pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
+/// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
+pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
