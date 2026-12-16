@@ -38,8 +38,11 @@ dans `DECISIONS.md`.
 | Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
 | Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
 | Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
+| Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
+- Le moteur (`domain::bot_flow`) calcule l'écran suivant et compile la table d'écrans sur la forme du plan, sans texte ; un sujet dont
+  la réponse n'est pas encore choisie mène au formulaire. Les textes de chaque langue s'ajoutent à la table avec la version (P5-T3, P5-T4a).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -79,8 +82,15 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
 - Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
   24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
-- La normalisation Unicode demande une bibliothèque aujourd'hui présente seulement de façon indirecte : son ajout en dépendance directe sera
-  proposé au propriétaire au moment de P5-T1a, selon la règle du dépôt.
+- La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
+  Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
+  (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
+  (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
+  comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
+- Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
+  seront quand le stockage passera la langue au contrôle).
 
 ## 5. Architecture
 

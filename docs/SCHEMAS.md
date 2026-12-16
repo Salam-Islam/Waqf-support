@@ -160,7 +160,7 @@ flowchart TD
   store --> domain
   render --> domain
   testkit --> domain
-  ai
+  ai --> domain
   kb
   sim
 ```
@@ -175,8 +175,9 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `audit-check` | tout |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle ; pas encore branché | aucun (adaptateur réseau prévu) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `ai`, `kb`, `sim` | Réservées (vides aujourd'hui) | aucun |
+| `kb`, `sim` | Réservées (vides aujourd'hui) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
@@ -711,7 +712,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), IA (`ai`),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 simulation (`sim`), antivirus (`clamd`), stockage objet, flux SSE vers le navigateur (le `NOTIFY` est émis, rien ne l'écoute encore),
 tâches `AutoResolve` et `AutoClose`, alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

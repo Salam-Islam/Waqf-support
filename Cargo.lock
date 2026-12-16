@@ -56,6 +56,12 @@ dependencies = [
 [[package]]
 name = "ai"
 version = "0.0.0"
+dependencies = [
+ "domain",
+ "proptest",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "allocator-api2"
@@ -933,6 +939,7 @@ version = "0.0.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "uuid",
 ]
 

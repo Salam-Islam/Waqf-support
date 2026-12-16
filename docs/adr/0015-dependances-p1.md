@@ -110,3 +110,13 @@ Bello a validé l'option « Oui : image, 4 formats » sur la carte du 8 décembr
 | `image` | 0.25.10 | 2026-03-10 | MIT OR Apache-2.0 | 285 M | theotherphil, fintelia, 197g, image-rs (publication automatique) | Décodage et réencodage des images, fonctionnalités `jpeg png gif webp` seulement (ni rayon, ni AVIF, ni TIFF) |
 
 Transitives nouvelles (14, Rust pur) : bytemuck, byteorder-lite, color_quant, fdeflate, gif, image-webp, miniz_oxide (0.8), moxcms, png, pxfm, quick-error, weezl, zune-core, zune-jpeg ; flate2 et miniz_oxide 0.9 étaient déjà dans `Cargo.lock`. Un doublon, `miniz_oxide` 0.8 et 0.9 (png et flate2), devient une exception nommée de `deny.toml`. `cargo deny` n'a pas pu être lancé dans le conteneur du fil (outil absent) : la CI le vérifie.
+
+## 7. Ajout du 16 décembre 2026 : normalisation Unicode (P5-T1a2)
+
+Bello a validé l'option « Oui, l'ajouter » sur la carte du 16 décembre 2026 (16 h 08 UTC). BOT §4 demande de compter les longueurs après normalisation et de chercher les coordonnées sur une copie repliée ; la bibliothèque standard ne normalise pas. Utilisée seulement dans `domain` (sans I/O).
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `unicode-normalization` | 0.1.26 | 2026-10-16 | (MIT OR Apache-2.0) AND Unicode-3.0 | 769 M | Manishearth, SimonSapin, huonw, kwantam, sujayakar (unicode-rs) | Formes NFC, NFD et NFKC des textes du bot |
+
+Aucune crate nouvelle dans `Cargo.lock` : elle y était déjà, à la même version, par `stringprep` (sqlx).
