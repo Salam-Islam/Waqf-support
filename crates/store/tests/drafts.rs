@@ -9,7 +9,7 @@ use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{PgRepo, RepoError};
-use store::drafts;
+use store::drafts::{self, Saved};
 use store::reply::{QueuedReply, new_message_id, queue_public_reply};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -85,6 +85,9 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
         ("Salam,\nje regarde.", Version::new(3)?, at(0)?)
     );
     drafts::save(&app, &aisha, first, &body("Salam,\nc'est réglé.")?, Version::new(4)?, at(5)?).await?;
+    // Un enregistrement parti plus tôt et arrivé plus tard (deux onglets) ne remplace pas le plus récent.
+    let late = drafts::save(&app, &aisha, first, &body("Salam")?, Version::new(4)?, at(4)?).await?;
+    assert_eq!(late, Saved::Superseded);
     let read = drafts::read(&app, &aisha, first).await?.ok_or("brouillon remplacé")?;
     assert_eq!(
         (read.body.as_str(), read.base_version, read.updated_at),
@@ -103,7 +106,9 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
     Ok(())
 }
 
-/// La réponse mise en file efface le brouillon de son auteur dans la même transaction, pas celui d'un collègue.
+/// La réponse mise en file efface le brouillon de son auteur dans la même transaction, pas celui d'un collègue. Un
+/// enregistrement parti avant l'envoi et arrivé après (version vue plus ancienne) ne fait pas revenir le texte envoyé ;
+/// un nouveau brouillon, sur la page rechargée après l'envoi, s'enregistre.
 #[sqlx::test]
 async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
     let aisha = agent(&pool, AISHA).await?;
@@ -120,6 +125,12 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
     queue_public_reply(&app, QueuedReply { decided: &decided, body: &body("Salam")?, now: at(10)? }).await?;
     assert!(drafts::read(&app, &aisha, id).await?.is_none());
     assert!(drafts::read(&app, &bilal, id).await?.is_some());
+    let stale = drafts::save(&app, &aisha, id, &body("Salam")?, Version::new(0)?, at(11)?).await?;
+    assert_eq!(stale, Saved::Superseded);
+    assert!(drafts::read(&app, &aisha, id).await?.is_none(), "le texte envoyé ne revient pas");
+    let fresh = drafts::save(&app, &aisha, id, &body("Autre chose")?, Version::new(1)?, at(12)?).await?;
+    assert_eq!(fresh, Saved::Written);
+    assert_eq!(drafts::read(&app, &aisha, id).await?.map(|d| d.body), Some("Autre chose".to_owned()));
     Ok(())
 }
 

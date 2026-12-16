@@ -197,6 +197,7 @@ flowchart TB
       subgraph watch["Échéances et contrôles"]
         direction TB
         reveil["reveil"]
+        purge_brouillons["purge_brouillons"]
         canari["canari"]
         empreinte_audit["empreinte_audit"]
       end
@@ -211,7 +212,6 @@ flowchart TB
         traitement["traitement"]
         copie_images["copie_images"]
         purge_pieces_jointes["purge_pieces_jointes"]
-        purge_brouillons["purge_brouillons"]
       end
     end
   end
@@ -228,7 +228,7 @@ flowchart TB
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
-| `purge_brouillons` | avec `traitement` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
+| `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |

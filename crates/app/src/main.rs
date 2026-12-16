@@ -387,8 +387,6 @@ async fn process(
     });
     // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt, son propre battement.
     let mut purge_pause = pause.named("purge_pieces_jointes");
-    // Purge des brouillons oubliés (P1-T12f), même tâche : son propre battement.
-    let mut drafts_pause = pause.named("purge_brouillons");
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
@@ -399,7 +397,6 @@ async fn process(
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
-        jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
         rendering,
     );
     Exit::Stopped
@@ -407,8 +404,13 @@ async fn process(
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
 async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
-    let repo = store::conversation::PgRepo::new(pool);
-    jobs::timers::run(&repo, &web::SystemClock, &mut pause).await;
+    // Purge des brouillons oubliés (P1-T12f), même tâche (elle tourne toujours) : son propre battement.
+    let mut drafts_pause = pause.named("purge_brouillons");
+    let repo = store::conversation::PgRepo::new(pool.clone());
+    tokio::join!(
+        jobs::timers::run(&repo, &web::SystemClock, &mut pause),
+        jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+    );
     Exit::Stopped
 }
 

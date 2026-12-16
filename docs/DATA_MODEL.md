@@ -436,12 +436,13 @@ CREATE TABLE response_revisions (
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
 -- sur responses. app_ro : aucun droit.
 
--- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; effacé quand la réponse part en file
--- (même transaction) et oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
+-- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
+-- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
+-- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
-  body            text NOT NULL,                  -- 1 à 20 000 caractères
+  body            text,                           -- 1 à 20 000 caractères (REPLY_MAX_CHARS) ; NULL : réponse partie
   base_version    bigint NOT NULL,                -- version de la demande vue par l'agent
   updated_at      timestamptz NOT NULL,
   PRIMARY KEY (conversation_id, agent_id)

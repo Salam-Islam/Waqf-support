@@ -1,10 +1,10 @@
 //! Brouillons d'une réponse (P1-T12f, SPEC F-COLLAB-5) : un par agent et par demande. Le texte reste privé à son
 //! auteur (la capacité `CanReply` désigne l'agent) ; il est effacé quand la réponse part en file
-//! (`reply::queue_public_reply`, même transaction) et oublié après `DRAFT_KEEP`.
+//! (`reply::queue_public_reply`, même transaction) et oublié après `DRAFT_KEEP`, comme la trace de cet envoi.
 
 use domain::authz::CanReply;
 use domain::reply::ReplyBody;
-use domain::{ConversationId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
@@ -17,7 +17,16 @@ pub struct Draft {
     pub updated_at: Timestamp,
 }
 
-/// Enregistre (ou remplace) le brouillon de l'agent. `NotFound` si la demande n'existe pas : rien n'est écrit.
+/// Issue d'un enregistrement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saved {
+    Written,
+    /// Ignoré : un enregistrement plus récent est déjà là, ou la réponse est partie depuis la version vue par l'agent.
+    Superseded,
+}
+
+/// Enregistre (ou remplace) le brouillon de l'agent. `NotFound` si la demande n'existe pas : rien n'est écrit. Les
+/// enregistrements qui arrivent dans le désordre (deux onglets, requêtes croisées) ne remplacent pas un plus récent.
 pub async fn save(
     pool: &PgPool,
     cap: &CanReply,
@@ -25,30 +34,40 @@ pub async fn save(
     body: &ReplyBody,
     base: Version,
     now: Timestamp,
-) -> Result<(), RepoError> {
+) -> Result<Saved, RepoError> {
     let base = i64::try_from(base.get()).map_err(|_| RepoError::Corrupt)?;
+    let mut tx = pool.begin().await?;
+    let exists: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM conversations WHERE id = $1::uuid")
+        .bind(conversation.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(RepoError::NotFound);
+    }
     let written = sqlx::query(
         "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at)
-         SELECT c.id, $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond'
-           FROM conversations c WHERE c.id = $1::uuid
+         VALUES ($1::uuid, $2::uuid, $3, $4, 'epoch'::timestamptz + $5 * interval '1 microsecond')
          ON CONFLICT (conversation_id, agent_id)
-         DO UPDATE SET body = EXCLUDED.body, base_version = EXCLUDED.base_version, updated_at = EXCLUDED.updated_at",
+         DO UPDATE SET body = EXCLUDED.body, base_version = EXCLUDED.base_version, updated_at = EXCLUDED.updated_at
+         WHERE drafts.updated_at <= EXCLUDED.updated_at
+           AND (drafts.body IS NOT NULL OR drafts.base_version <= EXCLUDED.base_version)",
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
     .bind(body.as_str())
     .bind(base)
     .bind(now.as_unix_micros())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    if written.rows_affected() == 0 { Err(RepoError::NotFound) } else { Ok(()) }
+    tx.commit().await?;
+    Ok(if written.rows_affected() == 0 { Saved::Superseded } else { Saved::Written })
 }
 
 /// Le brouillon de l'agent sur cette demande, s'il en a un.
 pub async fn read(pool: &PgPool, cap: &CanReply, conversation: ConversationId) -> Result<Option<Draft>, RepoError> {
     let row: Option<(String, i64, i64)> = sqlx::query_as(
         "SELECT body, base_version, (extract(epoch FROM updated_at) * 1000000)::bigint
-           FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid",
+           FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND body IS NOT NULL",
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
@@ -62,17 +81,36 @@ pub async fn read(pool: &PgPool, cap: &CanReply, conversation: ConversationId) -
 
 /// Efface le brouillon de l'agent (texte vidé). Sans brouillon, rien ne change.
 pub async fn clear(pool: &PgPool, cap: &CanReply, conversation: ConversationId) -> Result<(), RepoError> {
-    let mut conn = pool.acquire().await?;
-    clear_in(&mut conn, &cap.agent().to_string(), &conversation.to_string()).await
+    sqlx::query("DELETE FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND body IS NOT NULL")
+        .bind(conversation.to_string())
+        .bind(cap.agent().to_string())
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
-/// Effacement dans une transaction déjà ouverte (la mise en file d'une réponse).
-pub(crate) async fn clear_in(conn: &mut PgConnection, agent: &str, conversation: &str) -> Result<(), RepoError> {
-    sqlx::query("DELETE FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid")
-        .bind(conversation)
-        .bind(agent)
-        .execute(conn)
-        .await?;
+/// Réponse mise en file (dans sa transaction) : le texte de l'auteur est effacé, la ligne garde la version écrite.
+pub(crate) async fn sent(
+    conn: &mut PgConnection,
+    author: AgentId,
+    conversation: ConversationId,
+    version: Version,
+    now: Timestamp,
+) -> Result<(), RepoError> {
+    let version = i64::try_from(version.get()).map_err(|_| RepoError::Corrupt)?;
+    sqlx::query(
+        "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at)
+         VALUES ($1::uuid, $2::uuid, NULL, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond')
+         ON CONFLICT (conversation_id, agent_id)
+         DO UPDATE SET body = NULL, base_version = EXCLUDED.base_version,
+                       updated_at = greatest(drafts.updated_at, EXCLUDED.updated_at)",
+    )
+    .bind(conversation.to_string())
+    .bind(author.to_string())
+    .bind(version)
+    .bind(now.as_unix_micros())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -83,7 +121,8 @@ pub async fn purge(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
         "DELETE FROM drafts WHERE (conversation_id, agent_id) IN (
            SELECT conversation_id, agent_id FROM drafts
             WHERE updated_at < 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 second'
-            ORDER BY updated_at LIMIT $3)",
+            ORDER BY updated_at LIMIT $3)
+           AND updated_at < 'epoch'::timestamptz + $1 * interval '1 microsecond' - $2 * interval '1 second'",
     )
     .bind(now.as_unix_micros())
     .bind(keep)

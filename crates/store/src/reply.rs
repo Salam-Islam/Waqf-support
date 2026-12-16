@@ -96,7 +96,7 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .execute(&mut *tx)
     .await?;
     // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
-    crate::drafts::clear_in(&mut tx, &author.to_string(), &id).await?;
+    crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
     tx.commit().await?;
     Ok(committed)
 }
