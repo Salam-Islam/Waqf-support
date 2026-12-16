@@ -7,7 +7,8 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::response::ResponseScope;
-use domain::{AgentId, ResponseId};
+use domain::response_actions::MacroActions;
+use domain::{AgentId, ResponseId, limits};
 use store::responses::{self, Editor, ResponseState, ResponsesError};
 
 use crate::admin_tags::field;
@@ -20,6 +21,21 @@ enum Action {
     Verify,
     Owner(AgentId),
     Scope(ResponseScope, bool),
+    /// Actions de la macro (P1-T12e) ; `None` : une valeur hors de la liste fermée.
+    Actions(Option<MacroActions>),
+}
+
+/// Actions d'une macro lues dans le formulaire : étiquettes cochées, assignation et statut (vide = aucune action).
+fn macro_actions(form: &[u8]) -> Option<MacroActions> {
+    let tags: Vec<String> = url::form_urlencoded::parse(form)
+        .take(limits::FORM_MAX_FIELDS)
+        .filter(|(key, _)| key == "tag")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let (assign, status) = (field(form, "assign"), field(form, "status"));
+    let some = |value: &str| if value.is_empty() { None } else { Some(value.to_owned()) };
+    MacroActions::parse(&tags, some(&assign).as_deref(), some(&status).as_deref()).ok()
 }
 
 fn action(form: &[u8]) -> Option<Action> {
@@ -28,6 +44,7 @@ fn action(form: &[u8]) -> Option<Action> {
         "restore" => Some(Action::State(ResponseState::Active)),
         "verify" => Some(Action::Verify),
         "owner" => AgentId::parse(&field(form, "owner")).ok().map(Action::Owner),
+        "actions" => Some(Action::Actions(macro_actions(form))),
         "scope" => {
             let official = field(form, "official") == "on";
             ResponseScope::parse(&field(form, "scope")).ok().map(|scope| Action::Scope(scope, official))
@@ -50,6 +67,7 @@ pub(crate) async fn manage(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let kb_only = matches!(action, Action::Owner(_) | Action::Scope(..));
+    let is_actions = matches!(action, Action::Actions(_));
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
@@ -62,6 +80,8 @@ pub(crate) async fn manage(
                 responses::set_scope(&mut conn, kb, id, scope, official).await
             }
             (Action::Owner(_) | Action::Scope(..), None) => Err(ResponsesError::Denied),
+            (Action::Actions(Some(actions)), _) => responses::set_actions(&mut conn, editor, id, &actions).await,
+            (Action::Actions(None), _) => Err(ResponsesError::UnknownTag),
         }
     };
     let refuse = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
@@ -71,7 +91,11 @@ pub(crate) async fn manage(
         Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
         Err(ResponsesError::Archived) => refuse(StatusCode::CONFLICT, "responses-error-archived").await,
         Err(ResponsesError::Busy) => refuse(StatusCode::CONFLICT, "responses-error-busy").await,
+        Err(ResponsesError::UnknownAgent) if is_actions => {
+            refuse(StatusCode::UNPROCESSABLE_ENTITY, "macro-actions-error").await
+        }
         Err(ResponsesError::UnknownAgent) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-owner").await,
+        Err(ResponsesError::UnknownTag) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "macro-actions-error").await,
         Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => internal(&error),
     }

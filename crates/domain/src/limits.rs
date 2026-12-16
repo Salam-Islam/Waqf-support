@@ -443,6 +443,9 @@ pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
+/// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
+/// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
+pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
 /// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).

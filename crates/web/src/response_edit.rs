@@ -12,12 +12,14 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
 use domain::response::{ResponseScope, Translation};
+use domain::response_actions::{MacroActions, MacroAssign};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
 use store::responses::{self, Editor, ResponseState, ResponsesError, Revise};
+use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
-use crate::conversation_page::LANGUAGES;
+use crate::conversation_page::{LANGUAGES, tag_label};
 use crate::responses_page::{internal, rights, translation};
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
@@ -66,6 +68,52 @@ struct EditPage<'a> {
     owner_listed: bool,
     /// Refus d'un geste de gestion (clé de traduction).
     alert: Option<&'static str>,
+    /// Actions de la macro (P1-T12e), pour qui peut modifier la réponse active.
+    macro_form: Option<MacroForm>,
+}
+
+/// Choix du formulaire des actions : (valeur, libellé, choisi). Les libellés des statuts sont des clés de traduction.
+/// Une étiquette archivée ou un agent hors liste déjà enregistrés restent affichés, choisis et marqués indisponibles
+/// (dernier champ `false`) : l'enregistrement suivant les refuse au lieu de les effacer sans le dire.
+struct MacroForm {
+    tags: Vec<(String, String, bool, bool)>,
+    assign: Vec<(String, String, bool, bool)>,
+    status: Vec<(String, &'static str, bool)>,
+}
+
+fn macro_form(actions: &MacroActions, catalogue: &[CatalogueTag], agents: &[Assignable], lang: &str) -> MacroForm {
+    let tags = catalogue
+        .iter()
+        .filter(|t| t.state == TagState::Active || actions.tags().contains(&t.id))
+        .map(|t| {
+            let chosen = actions.tags().contains(&t.id);
+            (t.id.as_uuid().to_string(), tag_label(t, lang), chosen, t.state == TagState::Active)
+        })
+        .collect();
+    let (_, assign, status) = actions.to_parts();
+    let assign_choices = agents.iter().map(|a| (a.id.clone(), a.display_name.clone()));
+    let mut assign: Vec<_> = std::iter::once(("me".to_owned(), String::new()))
+        .chain(assign_choices)
+        .map(|(value, label)| {
+            let chosen = assign.as_deref() == Some(value.as_str());
+            (value, label, chosen, true)
+        })
+        .collect();
+    if let Some(MacroAssign::Agent(stored)) = actions.assign() {
+        let stored = stored.as_uuid().to_string();
+        if !assign.iter().any(|(value, ..)| *value == stored) {
+            assign.push((stored, String::new(), true, false));
+        }
+    }
+    let choices = crate::triage::SNOOZE_CHOICES.iter().map(|(_, secs, label)| (format!("snooze:{secs}"), *label));
+    let status = std::iter::once(("resolve".to_owned(), "action-resolve"))
+        .chain(choices)
+        .map(|(value, label)| {
+            let chosen = status.as_deref() == Some(value.as_str());
+            (value, label, chosen)
+        })
+        .collect();
+    MacroForm { tags, assign, status }
 }
 
 fn written(translation: &Translation) -> (String, String) {
@@ -100,11 +148,18 @@ pub(crate) async fn show(
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let response = responses::get(&mut conn, id).await?;
         let owner = store::agents::display_name(&mut conn, response.owner).await?.unwrap_or_default();
-        // Noms des comptes pour le choix du responsable : un rédacteur seulement.
-        let agents = if kb.is_some() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        Ok::<_, ResponsesError>((response, owner, agents))
+        // Noms des comptes : choix du responsable (rédacteur) et assignation d'une macro (qui peut la modifier).
+        let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+        let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+        let agents = if can_manage { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+        let catalogue = if can_manage {
+            store::tags::list(&mut conn).await.map_err(|_| ResponsesError::Corrupt)?
+        } else {
+            Vec::new()
+        };
+        Ok::<_, ResponsesError>((response, owner, agents, catalogue))
     };
-    let (response, owner_name, agents) = match read.await {
+    let (response, owner_name, agents, catalogue) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -131,6 +186,7 @@ pub(crate) async fn show(
     let can_edit = response.state == ResponseState::Active && can_manage;
     let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
+        let macro_form = can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, tr.lang()));
         render(&EditPage {
             tr,
             csrf_token,
@@ -150,6 +206,7 @@ pub(crate) async fn show(
             kb_manage: kb.is_some() && response.state == ResponseState::Active,
             agents,
             alert,
+            macro_form,
         })
     });
     if res.status().is_success() {

@@ -26,6 +26,8 @@
     let failed = false;
     // Ouverte depuis le champ de réponse : la première réponse est proposée, et le texte ira à la place du curseur.
     let fromField = false;
+    // Un choix fait aux flèches depuis l'ouverture : la liste des réponses qui arrive ensuite ne le remplace pas.
+    let moved = false;
     // Sélection du champ à l'ouverture : le focus passe à la palette, puis la lecture de la réponse est asynchrone.
     let caret = [0, 0];
     // Texte du champ à l'ouverture : s'il a changé quand la réponse arrive, elle va au curseur du moment.
@@ -62,6 +64,7 @@
     function move(step) {
       const left = shown();
       if (left.length === 0) return;
+      moved = true;
       const at = left.findIndex((option) => option.getAttribute("aria-selected") === "true");
       const next = at < 0 ? (step > 0 ? 0 : left.length - 1) : (at + step + left.length) % left.length;
       activate(left[next]);
@@ -125,7 +128,7 @@
         .finally(() => {
           loading = false;
           // Les lettres déjà tapées filtrent aussi les réponses ; un choix fait aux flèches est gardé.
-          if (dialog.open) filter(input.value !== "" || !fromField);
+          if (dialog.open) filter(input.value !== "" || !fromField || moved);
         });
     }
 
@@ -182,6 +185,7 @@
     function open() {
       if (dialog.open || document.querySelector("dialog[open]")) return;
       fromField = document.activeElement === field;
+      moved = false;
       if (fromField) {
         caret = [field.selectionStart, field.selectionEnd];
         before = field.value;

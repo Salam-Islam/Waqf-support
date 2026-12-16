@@ -640,6 +640,8 @@ erDiagram
     boolean official
     uuid owner_id FK
     timestamptz archived_at
+    text action_assign
+    text action_status
   }
   response_revisions {
     uuid response_id PK
