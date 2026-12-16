@@ -180,7 +180,7 @@ palette-group-actions = Actions
 palette-empty = No results
 palette-reply = Reply
 palette-assign = Assign
-reply-hint = Ctrl K: actions
+reply-hint = Ctrl K: actions and responses
 format-group = Formatting
 format-bold = Bold
 format-bold-letter = B
@@ -330,3 +330,14 @@ responses-error-busy = someone is changing this response right now; try again in
 profile-menu = Profile and language
 profile-language = Interface language
 profile-logout = Sign out
+
+# Insertion d'une réponse depuis la palette (P1-T12d3)
+insert-failed = The responses could not be loaded. Reload the page.
+insert-archived = This response was just archived: nothing was inserted.
+insert-fallback = No translation in the request's language. Language of the inserted text:
+insert-loading = Loading responses…
+insert-missing = Missing value, complete the text:
+insert-var-contact = contact's first name
+insert-var-agent = your first name
+insert-var-number = request number
+insert-truncated = Responses (first 500)

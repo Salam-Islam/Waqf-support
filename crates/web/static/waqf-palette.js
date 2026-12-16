@@ -1,6 +1,8 @@
 // Palette de commandes (Ctrl K ou Cmd K), DESIGN §6. Le serveur décide de la liste (`#palette`) : une option désigne par
 // `data-target` un élément DÉJÀ présent dans la page, et `data-run` dit quoi en faire (« click » ou « focus »). La palette
-// ne crée aucune action : si l'élément manque, rien ne se passe. Elle ne dépend pas du réglage « raccourcis désactivés »
+// ne crée aucune action : si l'élément manque, rien ne se passe. Seule exception, sur une demande où l'on peut répondre
+// (`#palette-responses`, P1-T12d3) : les réponses de la bibliothèque, lues à la première ouverture ; en choisir une
+// insère son texte rendu par le serveur dans le champ de réponse, à la place du curseur. Rien n'est envoyé. Elle ne dépend pas du réglage « raccourcis désactivés »
 // (un raccourci à modificateur n'est pas concerné par WCAG 2.1.4) et s'ouvre aussi depuis un champ de saisie.
 "use strict";
 (() => {
@@ -13,8 +15,23 @@
     const input = document.getElementById("palette-input");
     const status = document.getElementById("palette-status");
     if (!(dialog instanceof HTMLDialogElement) || !(input instanceof HTMLInputElement) || !status) return;
-    const options = Array.from(dialog.querySelectorAll('[role="option"]'));
-    const groups = Array.from(dialog.querySelectorAll('[role="group"]'));
+    let options = Array.from(dialog.querySelectorAll('[role="option"]'));
+    let groups = Array.from(dialog.querySelectorAll('[role="group"]'));
+    const source = document.getElementById("palette-responses");
+    const field = document.getElementById("reply-body");
+    const note = document.getElementById("reply-insert-note");
+    const responses = source instanceof HTMLTemplateElement && field instanceof HTMLTextAreaElement && note ? source : null;
+    let loading = false;
+    let loaded = false;
+    let failed = false;
+    // Ouverte depuis le champ de réponse : la première réponse est proposée, et le texte ira à la place du curseur.
+    let fromField = false;
+    // Sélection du champ à l'ouverture : le focus passe à la palette, puis la lecture de la réponse est asynchrone.
+    let caret = [0, 0];
+    // Texte du champ à l'ouverture : s'il a changé quand la réponse arrive, elle va au curseur du moment.
+    let before = "";
+    // Une seule insertion à la fois : une seconde demande pendant la lecture est ignorée.
+    let inserting = false;
     const shown = () => options.filter((option) => !option.hidden);
 
     function activate(option) {
@@ -24,7 +41,8 @@
       option?.scrollIntoView({ block: "nearest" });
     }
 
-    function filter() {
+    // `keep` : après le chargement de la liste, l'option déjà choisie aux flèches reste choisie si elle est visible.
+    function filter(keep = false) {
       const words = fold(input.value).split(/\s+/).filter(Boolean).slice(0, MAX_WORDS);
       for (const option of options) {
         const label = fold(option.querySelector(".palette-label")?.textContent ?? "");
@@ -32,8 +50,12 @@
       }
       for (const group of groups) group.hidden = !group.querySelector('[role="option"]:not([hidden])');
       const left = shown();
-      status.textContent = left.length === 0 ? (status.dataset.empty ?? "") : "";
-      activate(left[0] ?? null);
+      const empty = left.length === 0 && !loading ? (status.dataset.empty ?? "") : "";
+      const loadingText = loading ? (responses?.dataset.loading ?? "") : "";
+      status.textContent = failed ? (responses?.dataset.failed ?? "") : loadingText || empty;
+      const current = keep ? left.find((option) => option.getAttribute("aria-selected") === "true") : null;
+      const first = fromField && !input.value ? left.find((option) => option.dataset.run === "insert") : null;
+      activate(current ?? first ?? left[0] ?? null);
     }
 
     // Flèches : l'option suivante ou précédente parmi les visibles, en bouclant.
@@ -49,6 +71,7 @@
     function run(option) {
       const target = option.dataset.target ? document.querySelector(option.dataset.target) : null;
       dialog.close();
+      if (option.dataset.run === "insert" && responses && option.dataset.response) insert(option.dataset.response);
       if (!(target instanceof HTMLElement)) return;
       if (option.dataset.run === "click") target.click();
       else if (option.dataset.run === "focus") {
@@ -59,8 +82,111 @@
       }
     }
 
+    // `redirect: "error"` : une session expirée renvoie vers la connexion, ce n'est pas une liste.
+    const read = (url) =>
+      fetch(url, { headers: { Accept: "application/json" }, redirect: "error" }).then((res) =>
+        res.ok ? res.json() : Promise.reject(res.status),
+      );
+
+    function load() {
+      if (!responses || loading || loaded) return;
+      loading = true;
+      failed = false;
+      read(responses.dataset.list)
+        .then((data) => {
+          loaded = true;
+          const group = responses.content.firstElementChild?.cloneNode(true);
+          if (!(group instanceof HTMLElement) || !Array.isArray(data.rows) || data.rows.length === 0) return;
+          const title = group.querySelector(".palette-group-title");
+          if (data.truncated && title) title.textContent = responses.dataset.truncated ?? "";
+          for (const row of data.rows) {
+            const option = document.createElement("div");
+            const label = document.createElement("span");
+            option.setAttribute("role", "option");
+            option.id = `palette-response-${row.id}`;
+            option.setAttribute("aria-selected", "false");
+            option.dataset.run = "insert";
+            option.dataset.response = String(row.id);
+            label.className = "palette-label";
+            label.dir = "auto";
+            label.textContent = String(row.title);
+            option.append(label);
+            group.append(option);
+          }
+          // Après les actions de la demande, avant les vues.
+          const views = document.getElementById("palette-go-title")?.closest('[role="group"]');
+          views?.before(group);
+          options = Array.from(dialog.querySelectorAll('[role="option"]'));
+          groups = Array.from(dialog.querySelectorAll('[role="group"]'));
+        })
+        .catch(() => {
+          failed = true;
+        })
+        .finally(() => {
+          loading = false;
+          // Les lettres déjà tapées filtrent aussi les réponses ; un choix fait aux flèches est gardé.
+          if (dialog.open) filter(input.value !== "" || !fromField);
+        });
+    }
+
+    const language = (code) => {
+      try {
+        return new Intl.DisplayNames([document.documentElement.lang || "fr"], { type: "language" }).of(code) ?? code;
+      } catch {
+        return code;
+      }
+    };
+
+    // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
+    // `insertText` garde l'annulation (Ctrl Z). L'avertissement dit un repli de langue ou une valeur restée vide.
+    function insert(id) {
+      if (inserting) return;
+      inserting = true;
+      const origin = fromField ? before : null;
+      const at = fromField ? caret : [field.value.length, field.value.length];
+      note.textContent = "";
+      read(`${responses.dataset.list}/${encodeURIComponent(id)}`)
+        .then((data) => {
+          // L'agent a continué d'écrire pendant la lecture : la sélection retenue ne désigne plus le même texte.
+          const [start, end] =
+            origin === null || field.value === origin ? at : [field.selectionStart, field.selectionEnd];
+          // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
+          if (!document.querySelector("dialog[open]")) field.focus();
+          field.setSelectionRange(start, end);
+          if (document.activeElement !== field || !document.execCommand("insertText", false, String(data.text))) {
+            field.setRangeText(String(data.text), start, end, "end");
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          const names = { "contact.prenom": "contact", "agent.prenom": "agent", "conversation.numero": "number" };
+          const empty = (Array.isArray(data.empty) ? data.empty : []).map((name) => responses.dataset[names[name]] ?? name);
+          const lines = [];
+          const list = (items) => {
+            try {
+              return new Intl.ListFormat(document.documentElement.lang || "fr").format(items);
+            } catch {
+              return items.join(", ");
+            }
+          };
+          if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
+          if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
+          note.textContent = lines.join(" · ");
+        })
+        .catch((code) => {
+          note.textContent = (code === 409 ? responses.dataset.archived : responses.dataset.failed) ?? "";
+        })
+        .finally(() => {
+          inserting = false;
+        });
+    }
+
     function open() {
       if (dialog.open || document.querySelector("dialog[open]")) return;
+      fromField = document.activeElement === field;
+      if (fromField) {
+        caret = [field.selectionStart, field.selectionEnd];
+        before = field.value;
+      }
+      load();
       input.value = "";
       filter();
       dialog.showModal();
@@ -77,6 +203,10 @@
       open();
     });
     document.getElementById("palette-open")?.addEventListener("click", open);
+    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
+    field?.addEventListener("input", () => {
+      if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
+    });
     input.addEventListener("input", filter);
     input.addEventListener("keydown", (event) => {
       if (event.isComposing) return;

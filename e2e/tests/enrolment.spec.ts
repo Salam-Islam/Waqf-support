@@ -1610,6 +1610,80 @@ test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
+  // Insertion d'une réponse (P1-T12d3), au clavier : Ctrl K depuis le champ de réponse, quelques lettres du titre,
+  // Entrée. Le texte arrive à la place du curseur, dans la langue de la demande ; un repli de langue ou une valeur
+  // manquante est signalé sous le champ. Aucune violation axe, palette ouverte, en français et en arabe.
+  const number = replyableConversation("Insérer une réponse");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByLabel("Titre").fill("Accueil du contact");
+  await tab.getByLabel("Texte en français").fill("Bonjour, merci pour votre message.");
+  await tab.getByLabel("Texte de l'email (facultatif)").fill("Bonjour {{contact.prenom}}, merci pour votre message.");
+  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await expect(tab.getByRole("cell", { name: "Accueil du contact" })).toBeVisible();
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const note = tab.locator("#reply-insert-note");
+  const palette = tab.locator("#palette");
+  await field.pressSequentially("Salam,");
+  await field.press("Enter");
+  await field.press("Control+k");
+  await expect(palette.getByRole("option", { name: "Changer l'heure de la prière" })).toBeVisible();
+  await tab.keyboard.type("heure pri");
+  await tab.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(field).toHaveValue("Salam,\nافتح الإعدادات ثم تبويب المواقيت.");
+  await expect(field).toBeFocused();
+  await expect(note).toHaveText("");
+  // Ctrl Z retire l'insertion ; un texte choisi dans le champ est remplacé par la réponse.
+  await field.press("Control+z");
+  await expect(field).toHaveValue("Salam,\n");
+  await field.fill("Salam, MOT à remplacer.");
+  await field.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(7, 10));
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Salam, افتح الإعدادات ثم تبويب المواقيت. à remplacer.");
+  // Pas de texte arabe : le français est inséré (texte de l'email, prénom rempli) et l'agent en est averti.
+  await field.fill("");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await expect(palette.getByRole("option", { name: "Accueil du contact" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Bonjour Hafsa, merci pour votre message.");
+  await expect(note).toHaveText("Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
+  // Sans nom du contact, la variable reste vide : l'agent est averti de compléter le texte.
+  sql(`UPDATE contacts SET display_name = NULL WHERE id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
+  await field.fill("");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Bonjour , merci pour votre message.");
+  await expect(note).toContainText("Valeur manquante, complétez le texte : prénom du contact");
+  // Une réponse archivée après la lecture de la liste : rien n'est inséré, l'agent en est averti.
+  sql(`UPDATE responses SET archived_at = now() WHERE title = 'Accueil du contact'`);
+  await field.fill("Salam");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await tab.keyboard.press("Enter");
+  await expect(note).toHaveText("Cette réponse vient d'être archivée : rien n'a été inséré.");
+  await expect(field).toHaveValue("Salam");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").press("Control+k");
+      await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toBeVisible();
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.
