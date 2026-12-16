@@ -453,7 +453,7 @@ CREATE TABLE drafts (
 );
 -- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
 
--- État : Existe (migration 0041, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
+-- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
 -- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).
 CREATE TABLE reply_actions (
   message_id  uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
