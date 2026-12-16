@@ -108,9 +108,14 @@ mod tests {
         assert_eq!(request.max_output_tokens, 1);
         let request = ChatRequest::new("consignes", &data, u32::MAX, Reasoning::Off)?;
         assert_eq!(request.max_output_tokens, limits::AI_OUTPUT_TOKENS_MAX);
-        assert!(!format!("{request:?}").contains("écran"));
+        let shown = format!("{request:?}");
+        assert!(
+            !shown.contains("écran") && shown.contains("ChatRequest") && shown.contains("data_chars: 27"),
+            "{shown}"
+        );
         let reply = ChatReply { text: "Réponse secrète".into(), input_tokens: 1, output_tokens: 2 };
-        assert!(!format!("{reply:?}").contains("secrète"));
+        let shown = format!("{reply:?}");
+        assert!(!shown.contains("secrète") && shown.contains("text_chars: 15"), "{shown}");
         let long = "a".repeat(limits::AI_REQUEST_MAX_CHARS);
         assert_eq!(ChatRequest::new(&long, &data, 10, Reasoning::On), Err(LlmError::RequestTooLarge));
         Ok(())

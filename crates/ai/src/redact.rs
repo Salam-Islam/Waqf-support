@@ -161,7 +161,8 @@ fn number_at(folded: &[char], start: usize) -> Option<(usize, Kind)> {
     }
     let body = |c: char| c.is_numeric() || (iban && c.is_ascii_uppercase());
     let (mut end, mut digits, mut i) = (start, 0, start + usize::from(at(start) == '+'));
-    while i < folded.len() {
+    // Au-delà du texte, `at` rend une fin de ligne : ni chiffre, ni trou, la boucle s'arrête.
+    loop {
         if body(at(i)) {
             digits += usize::from(at(i).is_numeric());
             i += 1;
@@ -203,42 +204,40 @@ pub fn redact(input: &str) -> Result<Redacted, LlmError> {
     let mut taken = vec![false; chars.len()];
     // 1. Mots : email, adresse IP, adresse web (ponctuation autour retirée, sinon le mot entier).
     let word = |s: usize, e: usize| folded.get(s..e).unwrap_or_default().iter().collect::<String>();
-    let mut i = 0;
-    while i < folded.len() {
-        let end = (i..folded.len()).find(|&j| folded.get(j).is_none_or(|c| c.is_whitespace())).unwrap_or(folded.len());
-        let (mut s, mut e) = (i, end);
-        while s < e && folded.get(s).copied().is_some_and(edge) {
-            s += 1;
+    let mut words = Vec::new();
+    let mut start = None;
+    for (j, c) in folded.iter().chain([&' ']).enumerate() {
+        match (c.is_whitespace(), start) {
+            (true, Some(s)) => {
+                words.push((s, j));
+                start = None;
+            }
+            (false, None) => start = Some(j),
+            _ => {}
         }
-        while e > s && folded.get(e - 1).copied().is_some_and(edge) {
-            e -= 1;
-        }
+    }
+    for (i, end) in words {
+        let slice = folded.get(i..end).unwrap_or_default();
+        let s = i + slice.iter().take_while(|&&c| edge(c)).count();
+        let e = (end - slice.iter().rev().take_while(|&&c| edge(c)).count()).max(s);
         let found = word_kind(&word(s, e)).map(|k| (s, e, k)).or_else(|| word_kind(&word(i, end)).map(|k| (i, end, k)));
         if let Some((s, e, kind)) = found {
             take(&mut spans, &mut taken, s, e, kind);
         }
-        i = end + 1;
     }
-    // 2. Textes déjà en forme de repère ; 3. numéros. Une zone prise n'est jamais traversée.
-    let mut i = 0;
-    while i < chars.len() {
-        match placeholder_end(&chars, i) {
-            Some(end) => {
-                take(&mut spans, &mut taken, i, end, Kind::Literal);
-                i = end;
-            }
-            None => i += 1,
+    // 2. Textes déjà en forme de repère (aucun ne peut commencer dans un autre) ; 3. numéros, jamais à travers une zone
+    // prise ni depuis l'intérieur d'un numéro déjà pris.
+    for i in 0..chars.len() {
+        if let Some(end) = placeholder_end(&chars, i) {
+            take(&mut spans, &mut taken, i, end, Kind::Literal);
         }
     }
     let open: Vec<char> = folded.iter().zip(&taken).map(|(&c, &t)| if t { '\n' } else { c }).collect();
-    let mut i = 0;
-    while i < open.len() {
-        match number_at(&open, i) {
-            Some((end, kind)) => {
-                take(&mut spans, &mut taken, i, end, kind);
-                i = end;
-            }
-            None => i += 1,
+    for i in 0..open.len() {
+        if taken.get(i) == Some(&false)
+            && let Some((end, kind)) = number_at(&open, i)
+        {
+            take(&mut spans, &mut taken, i, end, kind);
         }
     }
     spans.sort_by_key(|(s, _, _)| *s);
@@ -395,10 +394,30 @@ mod tests {
         let masked = redact("[EMAIL_1] et a@b.c")?;
         assert_eq!(masked.text(), "[TXT_1] et [EMAIL_1]");
         assert_eq!(masked.restore(masked.text()), "[EMAIL_1] et a@b.c");
-        assert!(!format!("{masked:?}").contains("a@b.c"));
-        // Heures, plages horaires, dates courtes et versions restent lisibles.
-        let plain = "de 17:30 à 18:45 le 16/12, version 6.12.3";
-        assert_eq!(redact(plain)?.text(), plain);
+        let shown = format!("{masked:?}");
+        assert!(!shown.contains("a@b.c") && shown.contains("Redacted") && shown.contains("entries: 2"), "{shown}");
+        // Heures (avec secondes), plages horaires, dates courtes, versions, sigles à points, six chiffres, numéros
+        // coupés par un trou de quatre signes restent lisibles.
+        for plain in
+            ["de 17:30 à 18:45 le 16/12, version 6.12.3", "à 17:30:00", "voir a.b.c.d", "123456", "123    4567"]
+        {
+            assert_eq!(redact(plain)?.text(), plain);
+        }
+        // Bornes exactes : sept chiffres, quinze (téléphone) et seize (carte) ; `+` compris ; début d'IBAN exact.
+        let cases = [
+            ("1234567", "[TEL_1]"),
+            ("123456789012345", "[TEL_1]"),
+            ("4970 1012 3456 7890", "[NUM_1]"),
+            ("+33 6 12 34 56 78", "[TEL_1]"),
+            ("F176 3000 600", "F[TEL_1]"),
+            ("FR76 3000 600", "[NUM_1]"),
+            ("2001:0db8:0000:0000:0000:ff00:0042:8329", "[IP_1]"),
+            ("x∶//y x:⁄⁄y x:∕∕y", "[URL_1] [URL_2] [URL_3]"),
+            ("[TEL_] [TEL_1x [TEL_7]", "[TEL_] [TEL_1x [TXT_1]"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(redact(input)?.text(), expected, "{input}");
+        }
         // Au-delà de la borne, refus sans rien parcourir.
         assert_eq!(redact(&"@ ".repeat(domain::limits::AI_REDACT_MAX_CHARS)), Err(LlmError::RequestTooLarge));
         // À la borne, le pire cas reste linéaire (un repère par mot) : borne de temps large, pour un build de debug.
