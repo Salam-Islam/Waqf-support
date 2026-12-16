@@ -453,3 +453,24 @@ pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
 /// IA : consignes et données d'une requête au modèle, en caractères au plus. Avec la sortie, la requête doit tenir dans
 /// le contexte du modèle (8 k jetons sur le staging ; l'arabe compte plus de jetons par caractère) : à revoir ensemble.
 pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
+// Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
+// ne sont pas réglables : la preuve K10 les suppose.
+/// Thèmes de l'accueil, au plus (boutons fixes non comptés).
+pub const BOT_THEMES_MAX: usize = 9;
+/// Sujets d'un thème, au plus (boutons fixes non comptés).
+pub const BOT_TOPICS_PER_THEME_MAX: usize = 9;
+/// Lignes du plan (accueil, thèmes, sujets), au plus : 91 possibles avec les deux limites ci-dessus.
+pub const BOT_LINES_MAX: usize = 100;
+/// Texte d'un bouton (thème ou sujet), en caractères au plus.
+pub const BOT_LABEL_MAX_CHARS: usize = 60;
+/// Message de l'accueil ou d'un thème, en caractères au plus.
+pub const BOT_MESSAGE_MAX_CHARS: usize = 300;
+/// Texte d'une réponse pour le bot : celui de la bibliothèque de réponses, en caractères au plus.
+pub const BOT_ANSWER_MAX_CHARS: usize = RESPONSE_TEXT_MAX_CHARS;
+/// Liens d'une réponse pour le bot : ceux d'un texte de la bibliothèque, au plus.
+pub const BOT_ANSWER_LINKS_MAX: usize = RESPONSE_LINKS_MAX;
+/// Langues d'un texte du bot, au plus : autant que pour une réponse de la bibliothèque.
+pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
+
+// L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
+const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);

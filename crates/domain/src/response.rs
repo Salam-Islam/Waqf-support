@@ -155,7 +155,7 @@ fn mark(c: char) -> bool {
         | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
 }
 
-fn check_chars(text: &str) -> Result<(), ResponseError> {
+pub(crate) fn check_chars(text: &str) -> Result<(), ResponseError> {
     let mut run = 0_usize;
     for c in text.chars() {
         if forbidden(c) {
@@ -199,7 +199,7 @@ pub fn web_like(word: &str) -> bool {
 }
 
 /// Coordonnées dans le texte visible (hors liens et variables) : adresse email, adresse web, numéro.
-fn check_contact_details(visible: &str) -> Result<(), ResponseError> {
+pub(crate) fn check_contact_details(visible: &str) -> Result<(), ResponseError> {
     let folded: String = visible.chars().map(fold).collect();
     if folded.contains('@') {
         return Err(ResponseError::EmailAddress);
