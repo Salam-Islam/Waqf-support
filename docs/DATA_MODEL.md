@@ -578,6 +578,10 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 Relue par kb::bot_format::read_plan puis le domaine.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
 --                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
+-- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
+--                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
+--                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
+--                 empreinte du contenu, note).
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
@@ -638,7 +642,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
   action     text NOT NULL,                       -- code « a.b.c » : minuscules, chiffres, _ et points
   target     text,                                -- « genre:uuid » seulement
   ip_hash    bytea,                               -- HMAC à clé de l'IP (pas l'IP en clair), 32 octets
-  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid
+  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid/empreinte SHA-256 en 64 caractères hexadécimaux (0041)
   prev_hash  bytea NOT NULL UNIQUE,               -- 32 octets ; 32 octets nuls pour la première ligne
   hash       bytea NOT NULL                       -- audit.audit_hash(...) = SHA-256(prev_hash || ligne canonique)
 );
