@@ -65,6 +65,20 @@ async fn queued(pool: &PgPool, id: ConversationId, actions: &MacroActions) -> Te
     Ok(message)
 }
 
+/// Les connexions de l'application agissent en `app_rw` : les droits en base suffisent aux actions.
+async fn app_pool(pool: &PgPool) -> TestResult<PgPool> {
+    let options = (*pool.connect_options()).clone();
+    Ok(sqlx::postgres::PgPoolOptions::new()
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET ROLE app_rw").execute(conn).await?;
+                Ok(())
+            })
+        })
+        .connect_with(options)
+        .await?)
+}
+
 async fn state(pool: &PgPool, id: ConversationId) -> TestResult<(String, Option<String>, i64)> {
     Ok(sqlx::query_as(
         "SELECT status::text, assignee_id::text, (SELECT count(*) FROM conversation_tags WHERE conversation_id = c.id)
@@ -82,7 +96,8 @@ async fn ac_p1_t12_macro_actions_applied_once_for_the_author(pool: PgPool) -> Te
     let actions = MacroActions::parse(&[&active, &archived], Some("me"), Some("resolve"))?;
     let message = queued(&pool, id, &actions).await?;
     let later = Timestamp::from_unix_micros(NOW + 11_000_000)?;
-    jobs::macro_actions::apply(&pool, &message.to_string(), later).await?;
+    let app = app_pool(&pool).await?;
+    jobs::macro_actions::apply(&app, &message.to_string(), later).await?;
     assert_eq!(
         state(&pool, id).await?,
         ("resolved".to_owned(), Some(AGENT.to_owned()), 1),
@@ -97,7 +112,7 @@ async fn ac_p1_t12_macro_actions_applied_once_for_the_author(pool: PgPool) -> Te
     let by_author = journal.iter().filter(|(_, actor)| actor.as_deref() == Some(AGENT)).count();
     assert_eq!(by_author, journal.len(), "tout le journal au nom de l'auteur : {journal:?}");
     let before = journal.len();
-    jobs::macro_actions::apply(&pool, &message.to_string(), later).await?;
+    jobs::macro_actions::apply(&app, &message.to_string(), later).await?;
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM conversation_events").fetch_one(&pool).await?;
     assert_eq!(usize::try_from(after)?, before, "une seule fois");
     Ok(())
@@ -113,5 +128,37 @@ async fn ac_p1_t12_macro_actions_skipped_for_a_disabled_author(pool: PgPool) -> 
     assert_eq!(state(&pool, id).await?, ("open".to_owned(), None, 0));
     let applied: bool = sqlx::query_scalar("SELECT applied_at IS NOT NULL FROM reply_actions").fetch_one(&pool).await?;
     assert!(applied, "la ligne est close : elle ne sera pas rejouée");
+    Ok(())
+}
+
+/// Auteur passé observateur avant l'exécution : aucun droit de tri, rien n'est fait.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_macro_actions_skipped_for_a_viewer_author(pool: PgPool) -> TestResult {
+    let id = fixture(&pool).await?;
+    let actions = MacroActions::parse(&[], Some("me"), Some("resolve"))?;
+    let message = queued(&pool, id, &actions).await?;
+    sqlx::query("UPDATE agents SET role = 'viewer' WHERE id = $1::uuid").bind(AGENT).execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    jobs::macro_actions::apply(&app, &message.to_string(), Timestamp::from_unix_micros(NOW + 11_000_000)?).await?;
+    assert_eq!(state(&pool, id).await?, ("open".to_owned(), None, 0));
+    Ok(())
+}
+
+/// Report : la demande est reportée de la durée choisie, à partir de l'exécution.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_macro_actions_snooze_from_execution(pool: PgPool) -> TestResult {
+    let id = fixture(&pool).await?;
+    let actions = MacroActions::parse(&[], None, Some("snooze:3600"))?;
+    let message = queued(&pool, id, &actions).await?;
+    let at = NOW + 11_000_000;
+    let app = app_pool(&pool).await?;
+    jobs::macro_actions::apply(&app, &message.to_string(), Timestamp::from_unix_micros(at)?).await?;
+    let (status, until): (String, Option<i64>) = sqlx::query_as(
+        "SELECT status::text, (extract(epoch FROM snoozed_until) * 1000000)::bigint FROM conversations WHERE id = $1::uuid",
+    )
+    .bind(id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((status.as_str(), until), ("snoozed", Some(at + 3_600_000_000)));
     Ok(())
 }

@@ -674,7 +674,7 @@ async fn status_and_assignee(pool: &PgPool) -> Result<(String, Option<String>), 
 }
 
 /// P1-T12e3 : les actions de macro jointes à la réponse s'exécutent quand elle est partie, après le passage « en
-/// attente » (un « résolue » n'est pas écrasé) ; un refus définitif ne les exécute pas.
+/// attente » (un « résolue » n'est pas écrasé) ; un envoi en échec (ici temporaire) ne les exécute pas.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t12_macro_actions_run_after_reply_sent(pool: PgPool) -> TestResult {
     fixture(&pool, &[("nadia@example.net", "unverified")]).await?;

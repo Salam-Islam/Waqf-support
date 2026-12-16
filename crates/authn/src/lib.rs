@@ -32,10 +32,22 @@ pub async fn authenticate(
 /// Droits de l'auteur d'une réponse en file pour exécuter les actions de la macro qu'il y a jointes, à la fin du délai
 /// d'annulation (P1-T12e3, décision du propriétaire du 16 déc. 2026). Seule exception à « un `Principal` vient d'une
 /// session » : lue sur le compte à cet instant (désactivé ou inconnu : `None`), elle ne sert qu'au travailleur
-/// d'envoi pour les actions que l'agent a lui-même mises en file (`jobs::macro_actions`).
-pub async fn for_queued_actions(conn: &mut PgConnection, agent: AgentId) -> Result<Option<Principal>, sqlx::Error> {
+/// d'envoi pour les actions que l'agent a lui-même mises en file (`jobs::macro_actions`). Rend un `QueuedActor`, qui
+/// ne donne que le droit de tri : jamais un `Principal` entier.
+pub async fn for_queued_actions(conn: &mut PgConnection, agent: AgentId) -> Result<Option<QueuedActor>, sqlx::Error> {
     let Some((role, state)) = store::agents::account(conn, agent).await? else { return Ok(None) };
-    Ok(Principal::new(agent, role, state).ok())
+    Ok(Principal::new(agent, role, state).ok().map(QueuedActor))
+}
+
+/// Auteur d'actions de macro en file (P1-T12e3) : seul le droit de tri en sort.
+#[derive(Debug)]
+pub struct QueuedActor(Principal);
+
+impl QueuedActor {
+    /// Une capacité par commande, selon le rôle du compte relu.
+    pub fn can_assign(&self) -> Result<domain::authz::CanAssign, domain::authz::Denied> {
+        domain::authz::can_assign(&self.0)
+    }
 }
 
 /// Droit d'ajouter une passkey à son propre compte : seul ce module le crée (champs privés).
