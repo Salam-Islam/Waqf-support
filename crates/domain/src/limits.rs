@@ -472,6 +472,15 @@ pub const BOT_ANSWER_LINKS_MAX: usize = RESPONSE_LINKS_MAX;
 /// Langues d'un texte du bot, au plus : autant que pour une réponse de la bibliothèque.
 pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 
+// Règles « prêt » et conseils (P5-T1b, BOT §4) : vérifiés à la mise en ligne seulement.
+/// Sujets d'un thème, au moins, pour la mise en ligne.
+pub const BOT_TOPICS_PER_THEME_MIN: usize = 2;
+/// Sujets d'un thème au-delà desquels la vérification conseille de regrouper.
+pub const BOT_TOPICS_PER_THEME_ADVICE: usize = 7;
+/// Texte d'un bouton au-delà duquel la vérification conseille de raccourcir.
+pub const BOT_LABEL_ADVICE_CHARS: usize = 40;
+/// Texte d'une réponse au-delà duquel la vérification conseille de raccourcir.
+pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
