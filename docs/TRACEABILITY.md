@@ -50,6 +50,13 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
 | AC-BOT-7 | P5-T3 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
+| AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` |
+| AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart`, `ac_p2_t6a_reopen_within_7_days_counted_once` |
+| AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` |
+| AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures`, `ac_p2_t6b_admin_sees_each_agent` |
+| AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data` |
+| AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` |
+| AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` |
 | AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` |
@@ -88,7 +95,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-AI-SAFETY | P6-T1, P6-T5 |
 | F-SLA-1 | P2-T4 |
 | F-NOTIF-1 | P1-T10 (mentions), P2-T12 (le reste) |
-| F-REPORT-1, F-REPORT-2 | P2-T6 (CSAT : P2-T15, facultatif) |
+| F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b (CSAT : P2-T15, facultatif) |
+| F-REPORT-3 | P2-T6c |
+| F-REPORT-4, F-REPORT-5 | P2-T6b |
 | F-ADMIN-1 | P2-T8a |
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock) |
 | F-SEARCH-1 | P2-T5 |
