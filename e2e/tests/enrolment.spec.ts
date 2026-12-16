@@ -1687,3 +1687,25 @@ test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, i
   expect(asked.filter((p) => p === `/c/WS-${number}`)).toHaveLength(1);
   await context.close();
 });
+
+test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) => {
+  // Retest du 16 déc. : sur un portable (529 px utiles), le nom de l'agent en bas de la colonne des vues était coupé
+  // depuis l'ajout de « Réponses ». Le pied de la colonne (agent, aide) reste visible ; seules les vues défilent.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/inbox");
+  const summary = tab.locator(".profile-menu > summary");
+  const box = await summary.boundingBox();
+  const column = await tab.locator(".zone-views").boundingBox();
+  expect(box && column && box.y >= column.y && box.y + box.height <= column.y + column.height + 0.5).toBeTruthy();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await summary.click();
+  await expect(tab.getByRole("button", { name: "Se déconnecter" })).toBeInViewport({ ratio: 1 });
+  await summary.click();
+  // La dernière vue reste accessible en faisant défiler les vues seules.
+  const last = tab.locator(".zone-views nav a").last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await context.close();
+});
