@@ -6,6 +6,7 @@ pub mod canary;
 pub mod drafts;
 pub mod health;
 pub mod heartbeat;
+pub mod macro_actions;
 pub mod outbox;
 pub mod pass_log;
 pub mod processing;

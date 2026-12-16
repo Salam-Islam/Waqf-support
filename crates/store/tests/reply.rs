@@ -620,3 +620,33 @@ async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
     );
     Ok(())
 }
+
+/// P1-T12e3 : les actions d'une réponse se prennent une seule fois, avec leur auteur et leur demande ; le compte de
+/// l'auteur se relit en base (rôle, état), inconnu = `None`.
+#[sqlx::test]
+async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) -> TestResult {
+    use domain::authz::AccountState;
+    use domain::response_actions::MacroActions;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let (decided, message) = reply(&app, id).await?;
+    let actions = MacroActions::parse(&[], Some("me"), Some("resolve"))?;
+    let body = ReplyBody::parse("C'est réglé.")?;
+    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body, now, actions: &actions }).await?;
+    let taken = store::reply::take_actions(&app, &message.to_string(), now).await?;
+    let expected =
+        store::reply::TakenActions { author: AgentId::parse(AGENT)?, conversation: id, actions: actions.clone() };
+    assert_eq!(taken, Some(expected));
+    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "une seule fois");
+    let applied: bool = sqlx::query_scalar("SELECT applied_at IS NOT NULL FROM reply_actions").fetch_one(&pool).await?;
+    assert!(applied);
+    let mut conn = app.acquire().await?;
+    let agent = AgentId::parse(AGENT)?;
+    assert_eq!(store::agents::account(&mut conn, agent).await?, Some((Role::Agent, AccountState::Active)));
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(AGENT).execute(&pool).await?;
+    assert_eq!(store::agents::account(&mut conn, agent).await?, Some((Role::Agent, AccountState::Disabled)));
+    let unknown = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+    assert_eq!(store::agents::account(&mut conn, unknown).await?, None);
+    Ok(())
+}

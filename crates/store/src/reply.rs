@@ -8,7 +8,7 @@ use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
 use domain::response_actions::MacroActions;
-use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
+use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -239,4 +239,38 @@ pub async fn cancel_queued(
     crate::audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Actions de macro d'une réponse, prises pour être exécutées (P1-T12e3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenActions {
+    pub author: AgentId,
+    pub conversation: ConversationId,
+    pub actions: MacroActions,
+}
+
+/// Ligne lue de `reply_actions` : auteur, demande, étiquettes, assignation, statut.
+type TakenRow = (String, String, Vec<String>, Option<String>, Option<String>);
+
+/// Prend les actions de la réponse `message` qui n'ont pas encore été prises (`applied_at` écrit) : une seule fois,
+/// même si deux travailleurs passent. `None` sans action ou déjà prises. Une forme illisible est close et `Corrupt`.
+pub async fn take_actions(pool: &PgPool, message: &str, now: Timestamp) -> Result<Option<TakenActions>, RepoError> {
+    let row: Option<TakenRow> = sqlx::query_as(
+        "UPDATE reply_actions r SET applied_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         FROM messages m
+         WHERE r.message_id = $1::uuid AND m.id = r.message_id AND r.applied_at IS NULL
+         RETURNING r.agent_id::text, m.conversation_id::text, r.tags::text[], r.assign, r.status",
+    )
+    .bind(message)
+    .bind(now.as_unix_micros())
+    .fetch_optional(pool)
+    .await?;
+    let Some((author, conversation, tags, assign, status)) = row else { return Ok(None) };
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let actions = MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| RepoError::Corrupt)?;
+    Ok(Some(TakenActions {
+        author: AgentId::parse(&author).map_err(|_| RepoError::Corrupt)?,
+        conversation: ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?,
+        actions,
+    }))
 }

@@ -1902,6 +1902,7 @@ dependencies = [
 name = "jobs"
 version = "0.0.0"
 dependencies = [
+ "authn",
  "domain",
  "mail",
  "sha2",
