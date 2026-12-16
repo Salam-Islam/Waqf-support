@@ -3,7 +3,9 @@
 
 use domain::Locale;
 use domain::ResponseId;
-use domain::bot::{BotError, Draft, Edit, Label, Line, Message, MessageAt, Outline, Texts, TopicId, TopicKind};
+use domain::bot::{
+    BotError, Change, Draft, Edit, Label, Line, Message, MessageAt, Outline, Texts, TopicId, TopicKind, TopicMark, diff,
+};
 use domain::limits;
 use proptest::prelude::*;
 
@@ -38,10 +40,10 @@ fn draft() -> Draft {
     let lines = vec![
         Line::Welcome { message: message("Bonjour.") },
         Line::Theme { id: id(1), label: label("Compte"), message: message("Quel souci ?") },
-        Line::Topic { id: id(2), label: label("Connexion"), kind: TopicKind::Team },
-        Line::Topic { id: id(3), label: label("Adresse"), kind: TopicKind::Unanswered },
+        Line::Topic { id: id(2), label: label("Connexion"), kind: TopicKind::Team, mark: TopicMark::Ordinary },
+        Line::Topic { id: id(3), label: label("Adresse"), kind: TopicKind::Unanswered, mark: TopicMark::Ordinary },
         Line::Theme { id: id(4), label: label("Écran"), message: message("Lequel ?") },
-        Line::Topic { id: id(5), label: label("Horaires"), kind: TopicKind::Team },
+        Line::Topic { id: id(5), label: label("Horaires"), kind: TopicKind::Team, mark: TopicMark::Ordinary },
     ];
     Draft::new(Outline::from_lines(lines, 6).unwrap(), 7)
 }
@@ -177,6 +179,24 @@ fn ac_p5_t1_edit_full_theme_refuses_tenth() {
     );
 }
 
+#[test]
+fn ac_p5_t1_mark_set_and_compared() {
+    let d = draft();
+    let marked = d.decide(Edit::SetMark { id: id(3), mark: TopicMark::CatchAll }).unwrap();
+    let marks: Vec<TopicMark> =
+        marked.outline().themes().iter().flat_map(domain::bot::Theme::topics).map(|t| t.mark).collect();
+    assert_eq!(marks, [TopicMark::Ordinary, TopicMark::CatchAll, TopicMark::Ordinary]);
+    assert_eq!(diff(d.outline(), marked.outline()), [Change::Mark(id(3))]);
+    assert_eq!(Edit::SetMark { id: id(3), mark: TopicMark::Sensitive }.code(), "set_mark");
+    assert_eq!(Edit::SetMark { id: id(3), mark: TopicMark::Sensitive }.target(), Some(id(3)));
+    // Un thème ne porte pas de marque ; un sujet ajouté est ordinaire.
+    assert_eq!(d.decide(Edit::SetMark { id: id(1), mark: TopicMark::Sensitive }).err(), Some(BotError::Unknown));
+    let added = d.decide(Edit::AddTopic { theme: id(4), label: label("Autre"), kind: TopicKind::Team }).unwrap();
+    assert!(
+        added.outline().themes().iter().flat_map(domain::bot::Theme::topics).all(|t| t.mark == TopicMark::Ordinary)
+    );
+}
+
 /// Une modification tirée au hasard, cibles parmi des identifiants petits (dont certains absents).
 #[cfg(test)]
 fn any_edit() -> impl Strategy<Value = Edit> {
@@ -185,6 +205,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
         n.clone().prop_map(|i| Edit::SetLabel { id: id(i), locale: fr(), label: Label::parse("Nouveau").unwrap() }),
         n.clone().prop_map(|i| Edit::SetKind { id: id(i), kind: TopicKind::Team }),
         n.clone().prop_map(|i| Edit::SetKind { id: id(i), kind: response() }),
+        n.clone().prop_map(|i| Edit::SetMark { id: id(i), mark: TopicMark::Sensitive }),
         Just(Edit::SetMessage { at: MessageAt::Welcome, locale: fr(), message: Message::parse("Salam.").unwrap() }),
         n.clone().prop_map(|i| Edit::SetMessage {
             at: MessageAt::Theme(id(i)),
@@ -249,7 +270,7 @@ proptest! {
 
 #[test]
 fn ac_p5_t1_diff_lists_every_change() {
-    use domain::bot::{Change, TextAt, diff};
+    use domain::bot::TextAt;
     let start = draft();
     let ar = Locale::parse("ar").unwrap();
     let after = start
@@ -296,7 +317,7 @@ fn ac_p5_t1_diff_lists_every_change() {
         vec![
             Line::Welcome { message: message("Bonjour.") },
             Line::Theme { id: id(1), label: label("Compte"), message: message("?") },
-            Line::Topic { id: id(2), label: label("X"), kind: TopicKind::Team },
+            Line::Topic { id: id(2), label: label("X"), kind: TopicKind::Team, mark: TopicMark::Ordinary },
         ],
         3,
     )

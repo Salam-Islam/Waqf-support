@@ -17,8 +17,10 @@ use unicode_normalization::UnicodeNormalization;
 
 mod diff;
 mod edit;
+mod ready;
 pub use diff::{Change, TextAt, diff};
 pub use edit::{Draft, Edit, MessageAt};
+pub use ready::{Code, Finding, Level, Place, Ready, ResponseUse, check, ready};
 
 /// Pourquoi un texte ou un plan est refusé. Aucune variante ne recopie un texte du bot : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -185,12 +187,21 @@ pub enum TopicKind {
     Team,
 }
 
+/// Marque d'un sujet (BOT §3 et §4) : « demande délicate » (F-SENSITIVE-3 : il ne mène qu'à l'équipe ou à une
+/// procédure officielle) ou « pour tout le reste » (conseillé en dernier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopicMark {
+    Ordinary,
+    Sensitive,
+    CatchAll,
+}
+
 /// Une ligne du plan, telle qu'un import ou une requête la décrit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     Welcome { message: Texts<Message> },
     Theme { id: TopicId, label: Texts<Label>, message: Texts<Message> },
-    Topic { id: TopicId, label: Texts<Label>, kind: TopicKind },
+    Topic { id: TopicId, label: Texts<Label>, kind: TopicKind, mark: TopicMark },
 }
 
 /// Un sujet d'un thème.
@@ -199,6 +210,7 @@ pub struct Topic {
     pub id: TopicId,
     pub label: Texts<Label>,
     pub kind: TopicKind,
+    pub mark: TopicMark,
 }
 
 /// Un thème et ses sujets, dans l'ordre des boutons.
@@ -244,12 +256,12 @@ impl Outline {
                     themes.push(Theme { id, label, message, topics: Vec::new() });
                     id
                 }
-                Line::Topic { id, label, kind } => {
+                Line::Topic { id, label, kind, mark } => {
                     let theme = themes.last_mut().ok_or(BotError::Orphan)?;
                     if theme.topics.len() == limits::BOT_TOPICS_PER_THEME_MAX {
                         return Err(BotError::TooManyTopics);
                     }
-                    theme.topics.push(Topic { id, label, kind });
+                    theme.topics.push(Topic { id, label, kind, mark });
                     id
                 }
             };
@@ -273,6 +285,7 @@ impl Outline {
                 id: t.id,
                 label: t.label.clone(),
                 kind: t.kind.clone(),
+                mark: t.mark,
             }));
         }
         lines

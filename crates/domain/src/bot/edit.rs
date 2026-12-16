@@ -3,7 +3,7 @@
 //! [`Outline::from_lines`] : il reste bien formé par construction. Un nouvel identifiant est le prochain du plan, qui
 //! n'est jamais rendu. Le conflit entre deux personnes (même texte changé entre-temps) se règle au stockage (P5-T6a).
 
-use super::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind};
+use super::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use crate::Locale;
 
 /// Où se trouve un message : l'accueil ou un thème.
@@ -20,6 +20,7 @@ pub enum Edit {
     SetLabel { id: TopicId, locale: Locale, label: Label },
     SetMessage { at: MessageAt, locale: Locale, message: Message },
     SetKind { id: TopicId, kind: TopicKind },
+    SetMark { id: TopicId, mark: TopicMark },
     AddTheme { label: Texts<Label>, message: Texts<Message> },
     AddTopic { theme: TopicId, label: Texts<Label>, kind: TopicKind },
     Remove { id: TopicId },
@@ -35,6 +36,7 @@ impl Edit {
             Self::SetLabel { .. } => "set_label",
             Self::SetMessage { .. } => "set_message",
             Self::SetKind { .. } => "set_kind",
+            Self::SetMark { .. } => "set_mark",
             Self::AddTheme { .. } => "add_theme",
             Self::AddTopic { .. } => "add_topic",
             Self::Remove { .. } => "remove",
@@ -51,6 +53,7 @@ impl Edit {
             Self::SetMessage { at: MessageAt::Theme(id), .. }
             | Self::SetLabel { id, .. }
             | Self::SetKind { id, .. }
+            | Self::SetMark { id, .. }
             | Self::AddTopic { theme: id, .. }
             | Self::Remove { id }
             | Self::MoveUp { id }
@@ -137,10 +140,16 @@ impl Draft {
                     *old = kind;
                 }
             }
+            Edit::SetMark { id, mark } => {
+                let at = find(&lines, id, false)?;
+                if let Some(Line::Topic { mark: old, .. }) = lines.get_mut(at) {
+                    *old = mark;
+                }
+            }
             Edit::AddTheme { label, message } => lines.push(Line::Theme { id: fresh()?, label, message }),
             Edit::AddTopic { theme, label, kind } => {
                 let end = block_end(&lines, find(&lines, theme, true)?);
-                lines.insert(end, Line::Topic { id: fresh()?, label, kind });
+                lines.insert(end, Line::Topic { id: fresh()?, label, kind, mark: TopicMark::Ordinary });
             }
             Edit::Remove { id } => {
                 let at = lines.iter().position(|l| line_id(l) == Some(id)).ok_or(BotError::Unknown)?;
