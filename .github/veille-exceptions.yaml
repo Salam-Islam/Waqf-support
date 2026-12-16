@@ -1,9 +1,10 @@
 # Exceptions de la veille quotidienne pour les images tierces (Caddy, PostgreSQL) : accord du propriétaire, 8 déc. 2026,
-# renouvelé et étendu à trois failles le 16 déc. 2026 (veille du 15 déc., proposition P1).
+# renouvelé et étendu à trois failles le 16 déc. 2026 (veille du 15 déc., proposition P1). Les cinq failles de Debian 12
+# de l'image PostgreSQL sont parties avec le passage à Debian 13 (18.7-trixie) : leurs exceptions sont retirées.
 # Lu seulement par le job tiers de veille.yml, jamais par le scan de notre image. Chaque exception est datée : passé
 # le 30 déc. 2026, Trivy ne la lit plus et la veille redevient rouge. Prolonger ou retirer demande un nouvel accord.
 # Raison commune : au 16 déc. 2026 les digests épinglés sont les derniers publiés, aucun correctif n'existe en amont
-# (Caddy 2.11.9 est la dernière version ; l'image officielle de PostgreSQL n'a pas été reconstruite).
+# (Caddy 2.11.9 est la dernière version ; le binaire gosu de l'image PostgreSQL n'a pas été recompilé).
 vulnerabilities:
   - id: CVE-2026-140044
     expired_at: 2026-12-30
@@ -19,15 +20,6 @@ vulnerabilities:
       - usr/bin/caddy
     expired_at: 2026-12-30
     statement: Caddy, golang.org/x/net/html (déni de service). Notre Caddyfile ne fait analyser aucun HTML par Caddy.
-  - id: CVE-2025-6020
-    expired_at: 2026-12-30
-    statement: PostgreSQL, linux-pam de Debian 12. Authentification scram-sha-256, pas PAM ; conteneur sans réseau, socket Unix seulement.
-  - id: CVE-2026-124851
-    expired_at: 2026-12-30
-    statement: PostgreSQL, zstd de Debian 12. Conteneur sans réseau, socket Unix seulement.
-  - id: CVE-2026-85091
-    expired_at: 2026-12-30
-    statement: PostgreSQL, zlib de Debian 12. Conteneur sans réseau, socket Unix seulement.
   - id: CVE-2025-68121
     paths:
       - usr/local/bin/gosu
@@ -163,9 +155,3 @@ vulnerabilities:
       - usr/bin/caddy
     expired_at: 2026-12-30
     statement: Caddy, klauspost/compress (décodeur zstd). Caddy ne fait que compresser, jamais décompresser (mainteneur de Caddy, caddy-docker 482).
-  - id: CVE-2026-53613
-    expired_at: 2026-12-30
-    statement: PostgreSQL, util-linux de Debian 12 (programme mount). Exige un accès local ; conteneur sans réseau, sans capacité (cap_drop ALL), mount inutilisable.
-  - id: CVE-2026-136270
-    expired_at: 2026-12-30
-    statement: PostgreSQL, glibc de Debian 12 (programmes setuid). Exige un accès local ; conteneur sans réseau, no-new-privileges, donc setuid sans effet.
