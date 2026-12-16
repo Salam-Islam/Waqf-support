@@ -39,7 +39,7 @@ pub use conversation_number::{
 };
 pub use display_name::{DisplayName, DisplayNameError};
 pub use email::{EmailAddress, EmailError};
-pub use ids::{AgentId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId, TagId};
+pub use ids::{AgentId, BotOpId, ContactId, ConversationId, IdError, MailboxId, MessageId, ResponseId, TagId};
 pub use locale::{Locale, LocaleError};
 pub use role::Role;
 pub use timestamp::{Timestamp, TimestampError};

@@ -131,8 +131,8 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 |---|---|---|
 | `bot_draft` | Une seule ligne : plan et textes courts en attente, numéro de révision, format, version de départ | Bien formé à tout instant ; 512 Kio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
-| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (déclencheurs) |
-| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt | Au plus une version en ligne. État initial : aucune version, bot arrêté |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
+| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |

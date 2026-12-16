@@ -162,6 +162,7 @@ flowchart TD
   testkit --> domain
   ai --> domain
   kb --> domain
+  store --> kb
   sim
 ```
 
@@ -652,6 +653,46 @@ erDiagram
     uuid agent_id PK
     bigint base_version
     timestamptz updated_at
+  }
+```
+
+**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte).
+
+```mermaid
+erDiagram
+  bot_versions ||--o| bot_live : "désignée"
+  bot_versions ||--o| bot_draft : "version de départ"
+  agents ||--o{ bot_versions : "auteur, accord"
+  agents ||--o{ bot_draft_ops : "auteur"
+
+  bot_versions {
+    bigint number PK
+    text origin
+    text plan
+    text texts
+    bytea content_digest
+    uuid author_id FK
+  }
+  bot_live {
+    smallint id PK
+    bigint version FK
+    text state
+  }
+  bot_draft {
+    smallint id PK
+    bigint revision
+    bigint next_id
+    text plan
+    bigint base_version FK
+  }
+  bot_draft_ops {
+    bigint id PK
+    uuid op_id UK
+    text gesture
+    bigint target
+    uuid author_id FK
+    text previous
   }
 ```
 
