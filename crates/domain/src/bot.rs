@@ -49,6 +49,8 @@ pub enum BotError {
     NotEmpty,
     #[error("déjà en première ou en dernière place")]
     Edge,
+    #[error("le sujet est déjà dans ce thème")]
+    AlreadyThere,
     #[error("identifiants ou révisions épuisés")]
     Exhausted,
 }

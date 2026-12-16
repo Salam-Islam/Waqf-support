@@ -135,7 +135,7 @@ fn ac_p5_t1_edit_refusals() {
         (Edit::MoveDown { id: id(3) }, BotError::Edge),
         (Edit::MoveUp { id: id(1) }, BotError::Edge),
         (Edit::MoveDown { id: id(4) }, BotError::Edge),
-        (Edit::MoveTo { id: id(2), theme: id(1) }, BotError::Edge),
+        (Edit::MoveTo { id: id(2), theme: id(1) }, BotError::AlreadyThere),
         (Edit::MoveTo { id: id(2), theme: id(5) }, BotError::Unknown),
         (Edit::MoveTo { id: id(1), theme: id(4) }, BotError::Unknown),
         (Edit::SetLabel { id: id(2), locale: fr(), label: Label::parse("حساب").unwrap() }, BotError::Script),
@@ -152,6 +152,10 @@ fn ac_p5_t1_edit_refusals() {
     ];
     let no_ids = Draft::new(Outline::from_lines(lines, u32::MAX).unwrap(), 0);
     assert_eq!(no_ids.decide(Edit::AddTheme { label: label("C"), message: message("D") }), Err(BotError::Exhausted));
+    // Un plan sans thème dont le prochain identifiant vaut 0 attribue 1.
+    let empty = Draft::new(Outline::from_lines(vec![Line::Welcome { message: message("Bonjour.") }], 0).unwrap(), 0);
+    let first = empty.decide(Edit::AddTheme { label: label("C"), message: message("D") }).unwrap();
+    assert_eq!((shape(&first), first.outline().next_id()), (vec![(1, 0)], 2));
 }
 
 #[test]
@@ -180,6 +184,13 @@ fn any_edit() -> impl Strategy<Value = Edit> {
     prop_oneof![
         n.clone().prop_map(|i| Edit::SetLabel { id: id(i), locale: fr(), label: Label::parse("Nouveau").unwrap() }),
         n.clone().prop_map(|i| Edit::SetKind { id: id(i), kind: TopicKind::Team }),
+        n.clone().prop_map(|i| Edit::SetKind { id: id(i), kind: response() }),
+        Just(Edit::SetMessage { at: MessageAt::Welcome, locale: fr(), message: Message::parse("Salam.").unwrap() }),
+        n.clone().prop_map(|i| Edit::SetMessage {
+            at: MessageAt::Theme(id(i)),
+            locale: fr(),
+            message: Message::parse("Quoi ?").unwrap()
+        }),
         Just(Edit::AddTheme { label: label("Thème"), message: message("Lequel ?") }),
         n.clone().prop_map(|i| Edit::AddTopic { theme: id(i), label: label("Sujet"), kind: TopicKind::Unanswered }),
         n.clone().prop_map(|i| Edit::Remove { id: id(i) }),
@@ -201,8 +212,6 @@ proptest! {
                 let reread = Outline::from_lines(next.outline().lines(), next.outline().next_id());
                 prop_assert_eq!(reread.as_ref(), Ok(next.outline()));
                 d = next;
-            } else {
-                prop_assert_eq!(&d, &before);
             }
         }
     }
@@ -212,15 +221,27 @@ proptest! {
         let mut d = draft();
         let mut retired: Vec<u32> = Vec::new();
         for edit in edits {
+            let (code, target) = (edit.code(), edit.target().map(TopicId::get));
             let Ok(next) = d.decide(edit) else { continue };
-            let (old, new) = (shape(&d), shape(&next));
-            for (n, _) in &new {
-                prop_assert!(!retired.contains(n), "identifiant rendu");
-                let existed = old.iter().any(|(o, _)| o == n);
-                prop_assert!(existed || (*n >= d.outline().next_id() && *n < next.outline().next_id()));
+            let ids = |draft: &Draft| {
+                let mut list: Vec<u32> = shape(draft).into_iter().map(|(n, _)| n).collect();
+                list.sort_unstable();
+                list
+            };
+            let (old, new) = (ids(&d), ids(&next));
+            let mut expected = old.clone();
+            match code {
+                "add_theme" | "add_topic" => {
+                    expected.push(d.outline().next_id());
+                    expected.sort_unstable();
+                }
+                "remove" => expected.retain(|n| Some(*n) != target),
+                _ => {}
             }
-            prop_assert!(next.outline().next_id() >= d.outline().next_id());
-            retired.extend(old.iter().map(|(o, _)| *o).filter(|o| !new.iter().any(|(n, _)| n == o)));
+            // Un geste ne renumérote rien : il ajoute exactement le prochain identifiant ou retire exactement sa cible.
+            prop_assert_eq!(&new, &expected);
+            prop_assert!(new.iter().all(|n| !retired.contains(n)), "identifiant rendu");
+            retired.extend(old.iter().filter(|o| !new.contains(o)));
             d = next;
         }
     }
@@ -262,6 +283,37 @@ fn ac_p5_t1_diff_lists_every_change() {
     // Un sujet changé de thème est déplacé ; ses anciens voisins, eux, ne bougent pas les uns par rapport aux autres.
     let moved = start.decide(Edit::MoveTo { id: id(2), theme: id(4) }).unwrap();
     assert_eq!(diff(start.outline(), moved.outline()), [Change::Moved(id(2))]);
+    // Un sujet descendu de deux places dans un thème de trois : l'ordre de chacun parmi ses voisins a changé.
+    let three = start.decide(Edit::AddTopic { theme: id(1), label: label("Trois"), kind: TopicKind::Team }).unwrap();
+    let down = three.decide(Edit::MoveDown { id: id(2) }).and_then(|d| d.decide(Edit::MoveDown { id: id(2) })).unwrap();
+    assert_eq!(shape(&down), [(1, 0), (3, 1), (6, 1), (2, 1), (4, 0), (5, 4)]);
+    assert_eq!(
+        diff(three.outline(), down.outline()),
+        [Change::Moved(id(3)), Change::Moved(id(6)), Change::Moved(id(2))]
+    );
+    // Deux versions quelconques où le même identifiant change de sorte : sorte et libellé signalés.
+    let topic = Outline::from_lines(
+        vec![
+            Line::Welcome { message: message("Bonjour.") },
+            Line::Theme { id: id(1), label: label("Compte"), message: message("?") },
+            Line::Topic { id: id(2), label: label("X"), kind: TopicKind::Team },
+        ],
+        3,
+    )
+    .unwrap();
+    let theme = Outline::from_lines(
+        vec![
+            Line::Welcome { message: message("Bonjour.") },
+            Line::Theme { id: id(1), label: label("Compte"), message: message("?") },
+            Line::Theme { id: id(2), label: label("Y"), message: message("?") },
+        ],
+        3,
+    )
+    .unwrap();
+    assert_eq!(
+        diff(&topic, &theme),
+        [Change::Moved(id(2)), Change::Text { at: TextAt::Label(id(2)), locale: fr() }, Change::Kind(id(2))]
+    );
     let themes = start.decide(Edit::MoveDown { id: id(1) }).unwrap();
     assert_eq!(diff(start.outline(), themes.outline()), [Change::Moved(id(4)), Change::Moved(id(1))]);
 }

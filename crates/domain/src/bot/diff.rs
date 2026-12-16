@@ -3,6 +3,7 @@
 //! dans l'ordre (ajout, ou déplacement puis textes par langue puis sorte), puis les retraits dans l'ordre du plan de
 //! départ. Deux plans égaux ne donnent rien.
 
+use super::edit::line_id;
 use super::{Line, Outline, Texts, TopicId};
 use crate::Locale;
 
@@ -68,6 +69,8 @@ pub fn diff(before: &Outline, after: &Outline) -> Vec<Change> {
         if parent(&old, id) != parent(&new, id) || rank(&old, id, p) != rank(&new, id, p) {
             out.push(Change::Moved(id));
         }
+        // Un même identifiant ne change pas de sorte par un geste, mais deux versions quelconques (import, retour) le
+        // peuvent : le libellé est toujours comparé, et un changement de sorte est signalé.
         match (old_line, &line) {
             (Line::Theme { label: l1, message: m1, .. }, Line::Theme { label: l2, message: m2, .. }) => {
                 texts(l1, l2, TextAt::Label(id), &mut out);
@@ -79,16 +82,16 @@ pub fn diff(before: &Outline, after: &Outline) -> Vec<Change> {
                     out.push(Change::Kind(id));
                 }
             }
+            (
+                Line::Theme { label: l1, .. } | Line::Topic { label: l1, .. },
+                Line::Theme { label: l2, .. } | Line::Topic { label: l2, .. },
+            ) => {
+                texts(l1, l2, TextAt::Label(id), &mut out);
+                out.push(Change::Kind(id));
+            }
             _ => {}
         }
     }
     out.extend(old.iter().filter(|(i, _)| parent(&new, *i).is_none()).map(|(i, _)| Change::Removed(*i)));
     out
-}
-
-fn line_id(line: &Line) -> Option<TopicId> {
-    match line {
-        Line::Welcome { .. } => None,
-        Line::Theme { id, .. } | Line::Topic { id, .. } => Some(*id),
-    }
 }

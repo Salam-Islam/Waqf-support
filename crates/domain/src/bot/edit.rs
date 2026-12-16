@@ -67,7 +67,7 @@ pub struct Draft {
     revision: u64,
 }
 
-fn line_id(line: &Line) -> Option<TopicId> {
+pub(super) fn line_id(line: &Line) -> Option<TopicId> {
     match line {
         Line::Welcome { .. } => None,
         Line::Theme { id, .. } | Line::Topic { id, .. } => Some(*id),
@@ -110,8 +110,9 @@ impl Draft {
         let mut lines = self.outline.lines();
         let mut next_id = self.outline.next_id();
         let mut fresh = || {
-            let id = TopicId::new(next_id)?;
-            next_id = next_id.checked_add(1).ok_or(BotError::Exhausted)?;
+            // Un plan sans thème peut porter 0 comme prochain identifiant : le premier attribué est 1.
+            let id = TopicId::new(next_id.max(1))?;
+            next_id = id.get().checked_add(1).ok_or(BotError::Exhausted)?;
             Ok::<TopicId, BotError>(id)
         };
         match edit {
@@ -173,7 +174,7 @@ impl Draft {
                 let at = find(&lines, id, false)?;
                 let target = find(&lines, theme, true)?;
                 if owner(&lines, at) == Some(target) {
-                    return Err(BotError::Edge);
+                    return Err(BotError::AlreadyThere);
                 }
                 let line = lines.remove(at);
                 let target = find(&lines, theme, true)?;
