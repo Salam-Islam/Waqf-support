@@ -83,7 +83,7 @@ fn ac_p5_t1_engine_walkthrough() {
     let plan = outline(&[vec![0, 1, 2], vec![]]);
     let nodes = plan.nodes();
     assert_eq!(
-        nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        nodes.iter().map(Node::kind).collect::<Vec<_>>(),
         [NodeKind::Theme, NodeKind::Answer, NodeKind::Unanswered, NodeKind::Team, NodeKind::Theme]
     );
     assert_eq!(
@@ -111,7 +111,8 @@ fn ac_p5_t1_engine_walkthrough() {
     assert_eq!(go(Screen::Theme(id(1)), Button::WriteTeam), Some(Screen::Team(Origin::Theme(id(1)))));
     assert_eq!(go(Screen::Welcome, Button::WriteTeam), Some(Screen::Team(Origin::Home)));
     assert_eq!(go(Screen::Answer(id(2)), Button::Solved), Some(Screen::Solved(id(2))));
-    assert_eq!(go(Screen::Solved(id(2)), Button::WriteTeam), Some(Screen::Team(Origin::Topic(id(2)))));
+    assert_eq!(go(Screen::Answer(id(2)), Button::WriteTeam), Some(Screen::Team(Origin::Answer(id(2)))));
+    assert_eq!(go(Screen::Solved(id(2)), Button::WriteTeam), Some(Screen::Team(Origin::Solved(id(2)))));
     assert_eq!(go(Screen::Solved(id(2)), Button::Restart), Some(Screen::Welcome));
     assert_eq!(go(Screen::Theme(id(5)), Button::Back), Some(Screen::Welcome));
     // Hors du plan, ou bouton absent de l'écran : rien.
@@ -121,30 +122,31 @@ fn ac_p5_t1_engine_walkthrough() {
     assert_eq!(go(Screen::Theme(id(2)), Button::Back), None);
     assert_eq!(go(Screen::Team(Origin::Home), Button::Restart), None);
     assert_eq!(go(Screen::Welcome, Button::Theme(id(9))), None);
-    assert_eq!(compile(&nodes).len(), 1 + 2 + 2 + 2 + 2 * 2 + 3);
+    // Accueil, 2 thèmes, réponse et fin du sujet 2 ; formulaires : accueil, « Je ne sais pas », 2 par thème, 2 après la
+    // réponse, 1 par sujet sans réponse ou « équipe ».
+    assert_eq!(compile(&nodes).len(), 1 + 2 + 2 + 2 + 2 * 2 + 2 + 2);
 }
 
 proptest! {
     #[test]
     fn prop_bot_every_screen_has_fixed_buttons(plan in any_outline()) {
         let nodes = plan.nodes();
-        let themes: Vec<Button> = nodes.iter().filter(|n| n.kind == NodeKind::Theme).map(|n| Button::Theme(n.id)).collect();
+        let themes: Vec<Button> = nodes.iter().filter(|n| n.kind() == NodeKind::Theme).map(|n| Button::Theme(n.id())).collect();
         for row in compile(&nodes) {
             let shown: Vec<Button> = row.buttons.iter().map(|(b, _)| *b).collect();
-            let (content, rest): (Vec<Button>, Vec<Button>) =
-                shown.iter().partition(|b| matches!(b, Button::Theme(_) | Button::Topic(_)));
-            prop_assert_eq!(rest, fixed(row.screen));
-            let expected = match row.screen {
+            let mut expected = match row.screen {
                 Screen::Welcome => themes.clone(),
                 Screen::Theme(t) => topics_of(&nodes, t),
                 _ => vec![],
             };
-            prop_assert_eq!(content, expected);
+            // Les boutons du plan d'abord, puis les boutons fixes, dans cet ordre.
+            expected.extend(fixed(row.screen));
+            prop_assert_eq!(shown, expected);
         }
     }
 
     #[test]
-    fn prop_bot_step_total(plan in any_outline(), n in 0_u32..120, pick in 0_u8..5, b in 0_usize..300) {
+    fn prop_bot_step_total(plan in any_outline(), n in 0_u32..120, pick in 0_u8..11) {
         let nodes = plan.nodes();
         let table = compile(&nodes);
         let screen = match (pick, TopicId::new(n)) {
@@ -152,12 +154,19 @@ proptest! {
             (1, Ok(t)) => Screen::Theme(t),
             (2, Ok(t)) => Screen::Answer(t),
             (3, Ok(t)) => Screen::Solved(t),
-            (_, Ok(t)) => Screen::Team(Origin::Topic(t)),
+            (4, Ok(t)) => Screen::Team(Origin::Topic(t)),
+            (5, Ok(t)) => Screen::Team(Origin::Theme(t)),
+            (6, Ok(t)) => Screen::Team(Origin::Answer(t)),
+            (7, Ok(t)) => Screen::Team(Origin::Solved(t)),
+            (8, Ok(t)) => Screen::Team(Origin::DontKnow(Some(t))),
+            (9, _) => Screen::Team(Origin::DontKnow(None)),
+            (_, Ok(_)) => Screen::Team(Origin::Home),
         };
-        let all = every_button(110);
-        let button = all[b % all.len()];
-        if let Some(next) = step(&nodes, screen, button) {
-            prop_assert!(table.iter().any(|row| row.screen == next));
+        // Tout bouton, sur tout écran, même hors du plan : jamais de panique, et un écran suivant est dans la table.
+        for button in every_button(121) {
+            if let Some(next) = step(&nodes, screen, button) {
+                prop_assert!(table.iter().any(|row| row.screen == next));
+            }
         }
     }
 
@@ -165,7 +174,7 @@ proptest! {
     fn prop_bot_screens_match_step(plan in any_outline()) {
         let nodes = plan.nodes();
         let table = compile(&nodes);
-        let max = nodes.iter().map(|n| n.id.get()).max().unwrap_or(0) + 1;
+        let max = nodes.iter().map(|n| n.id().get()).max().unwrap_or(0) + 1;
         let mut seen = Vec::new();
         for row in &table {
             prop_assert!(!seen.contains(&row.screen));
@@ -190,16 +199,22 @@ proptest! {
                 _ => prop_assert!(matches!(exit, Some(Screen::Team(_)))),
             }
         }
-        // Toute marche en avant depuis l'accueil atteint une réponse ou le formulaire en 3 clics au plus.
+        // Toute marche en avant depuis l'accueil atteint une réponse ou le formulaire en 3 clics au plus ; tout écran
+        // atteint, réponse comprise, est dans la table et montre « Écrire à l'équipe », sauf le formulaire.
+        let table = compile(&nodes);
         let mut frontier = vec![Screen::Welcome];
         for _ in 0..3 {
             let mut next = Vec::new();
             for screen in frontier {
                 for button in buttons(&nodes, screen).into_iter().filter(|b| forward(*b)) {
-                    match step(&nodes, screen, button) {
-                        Some(Screen::Answer(_) | Screen::Team(_)) => {}
-                        Some(other) => next.push(other),
-                        None => prop_assert!(false, "bouton montré sans écran suivant"),
+                    let Some(reached) = step(&nodes, screen, button) else {
+                        return Err(TestCaseError::fail("bouton montré sans écran suivant"));
+                    };
+                    prop_assert!(table.iter().any(|row| row.screen == reached));
+                    let exit = buttons(&nodes, reached).contains(&Button::WriteTeam);
+                    prop_assert_eq!(exit, !matches!(reached, Screen::Team(_)));
+                    if !matches!(reached, Screen::Answer(_) | Screen::Team(_)) {
+                        next.push(reached);
                     }
                 }
             }
@@ -210,6 +225,6 @@ proptest! {
 }
 
 fn topics_of(nodes: &[Node], theme: TopicId) -> Vec<Button> {
-    let start = nodes.iter().position(|n| n.id == theme).map_or(nodes.len(), |at| at + 1);
-    nodes.iter().skip(start).take_while(|n| n.kind != NodeKind::Theme).map(|n| Button::Topic(n.id)).collect()
+    let start = nodes.iter().position(|n| n.id() == theme).map_or(nodes.len(), |at| at + 1);
+    nodes.iter().skip(start).take_while(|n| n.kind() != NodeKind::Theme).map(|n| Button::Topic(n.id())).collect()
 }

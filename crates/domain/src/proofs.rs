@@ -356,7 +356,15 @@ fn k10_any_screen() -> Screen {
         1 => Screen::Theme(k10_any_id()),
         2 => Screen::Answer(k10_any_id()),
         3 => Screen::Solved(k10_any_id()),
-        _ => Screen::Team(Origin::Home),
+        _ => Screen::Team(match kani::any::<u8>() % 7 {
+            0 => Origin::Home,
+            1 => Origin::Theme(k10_any_id()),
+            2 => Origin::Topic(k10_any_id()),
+            3 => Origin::Answer(k10_any_id()),
+            4 => Origin::Solved(k10_any_id()),
+            5 => Origin::DontKnow(None),
+            _ => Origin::DontKnow(Some(k10_any_id())),
+        }),
     }
 }
 
@@ -372,10 +380,12 @@ fn k10_any_button() -> Button {
     }
 }
 
-/// K10 (VERIFICATION §2, BOT §3) : pour tout plan de 8 lignes au plus, depuis tout écran du plan autre que le
-/// formulaire, « Écrire à l'équipe » est montré et mène au formulaire ; toute marche en avant (thème, sujet, « Je ne
-/// sais pas », « Écrire à l'équipe ») va de l'accueil à un thème ou au but, et d'un thème au but (réponse ou
-/// formulaire) : deux clics au plus. Le plan réel est couvert par `prop_bot_tree_human_exit`.
+/// K10 (VERIFICATION §2, BOT §3) : pour tout plan de 8 lignes au plus, le formulaire ne montre aucun bouton ; depuis
+/// tout écran du plan, « Écrire à l'équipe » est montré et mène au formulaire, et tout pas mène au formulaire ou à un
+/// écran du plan (qui montre donc à son tour « Écrire à l'équipe ») ; toute marche en avant (thème, sujet, « Je ne sais
+/// pas », « Écrire à l'équipe ») va de l'accueil à un thème ou au but, et d'un thème au but (réponse du plan ou
+/// formulaire) : deux clics au plus. Les identifiants du modèle valent 1 à 8 dans l'ordre du plan : le moteur ne les
+/// compare que par égalité. Le plan réel est couvert par `prop_bot_tree_human_exit`.
 #[kani::proof]
 #[kani::unwind(10)]
 fn kani_bot_outline_human_exit() {
@@ -391,21 +401,27 @@ fn kani_bot_outline_human_exit() {
     // Bien formé : un sujet suit toujours un thème.
     kani::assume(nodes.first().is_none_or(|n| n.kind == NodeKind::Theme));
     let kind_of = |id: TopicId| nodes.iter().find(|n| n.id == id).map(|n| n.kind);
-    let screen = k10_any_screen();
-    let in_plan = match screen {
+    let in_plan = |screen: Screen| match screen {
         Screen::Welcome => true,
         Screen::Theme(t) => kind_of(t) == Some(NodeKind::Theme),
         Screen::Answer(x) | Screen::Solved(x) => kind_of(x) == Some(NodeKind::Answer),
         Screen::Team(_) => false,
     };
-    if in_plan {
-        assert!(offers(nodes, screen, Button::WriteTeam));
-        assert!(matches!(step(nodes, screen, Button::WriteTeam), Some(Screen::Team(_))));
+    let (screen, button) = (k10_any_screen(), k10_any_button());
+    if let Screen::Team(_) = screen {
+        assert!(!offers(nodes, screen, button));
     }
-    let button = k10_any_button();
+    if !in_plan(screen) {
+        return;
+    }
+    assert!(offers(nodes, screen, Button::WriteTeam));
+    assert!(matches!(step(nodes, screen, Button::WriteTeam), Some(Screen::Team(_))));
+    let Some(next) = step(nodes, screen, button) else { return };
+    let form = matches!(next, Screen::Team(_));
+    assert!(form || in_plan(next));
     let forward = matches!(button, Button::Theme(_) | Button::Topic(_) | Button::DontKnow | Button::WriteTeam);
-    if let (true, Some(next)) = (forward, step(nodes, screen, button)) {
-        let goal = matches!(next, Screen::Answer(_) | Screen::Team(_));
+    if forward {
+        let goal = form || matches!(next, Screen::Answer(_));
         match screen {
             Screen::Welcome => assert!(goal || matches!(next, Screen::Theme(_))),
             _ => assert!(goal),

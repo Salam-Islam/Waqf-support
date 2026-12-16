@@ -18,11 +18,21 @@ pub enum NodeKind {
     Team,
 }
 
-/// Une ligne du plan sans texte : thème ou sujet (l'accueil n'en est pas une).
+/// Une ligne du plan sans texte : thème ou sujet (l'accueil n'en est pas une). Champs privés : une liste de `Node`
+/// ne s'obtient que d'un plan bien formé, par `Outline::nodes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Node {
-    pub id: TopicId,
-    pub kind: NodeKind,
+    pub(crate) id: TopicId,
+    pub(crate) kind: NodeKind,
+}
+
+impl Node {
+    pub fn id(&self) -> TopicId {
+        self.id
+    }
+    pub fn kind(&self) -> NodeKind {
+        self.kind
+    }
 }
 
 /// D'où vient le visiteur qui arrive au formulaire : sert à remplir la demande et à compter « Je ne sais pas » à part.
@@ -30,7 +40,12 @@ pub struct Node {
 pub enum Origin {
     Home,
     Theme(TopicId),
+    /// Clic sur un sujet « équipe » ou dont la réponse n'est pas choisie.
     Topic(TopicId),
+    /// « Écrire à l'équipe » après avoir lu la réponse.
+    Answer(TopicId),
+    /// « Écrire à l'équipe » après « C'est réglé ».
+    Solved(TopicId),
     /// « Je ne sais pas », depuis l'accueil (`None`) ou depuis un thème, gardé.
     DontKnow(Option<TopicId>),
 }
@@ -91,9 +106,9 @@ pub fn step(nodes: &[Node], screen: Screen, button: Button) -> Option<Screen> {
     let next = match (screen, button) {
         (_, Button::Theme(t)) => Screen::Theme(t),
         (_, Button::Topic(x)) if kind_of(nodes, x) == Some(NodeKind::Answer) => Screen::Answer(x),
-        (_, Button::Topic(x)) | (Screen::Answer(x) | Screen::Solved(x), Button::WriteTeam) => {
-            Screen::Team(Origin::Topic(x))
-        }
+        (_, Button::Topic(x)) => Screen::Team(Origin::Topic(x)),
+        (Screen::Answer(x), Button::WriteTeam) => Screen::Team(Origin::Answer(x)),
+        (Screen::Solved(x), Button::WriteTeam) => Screen::Team(Origin::Solved(x)),
         (Screen::Theme(t), Button::DontKnow) => Screen::Team(Origin::DontKnow(Some(t))),
         (_, Button::DontKnow) => Screen::Team(Origin::DontKnow(None)),
         (Screen::Theme(t), Button::WriteTeam) => Screen::Team(Origin::Theme(t)),
@@ -137,7 +152,8 @@ pub fn compile(nodes: &[Node]) -> Vec<Row> {
             NodeKind::Answer => {
                 screens.push(Screen::Answer(node.id));
                 screens.push(Screen::Solved(node.id));
-                forms.push(Screen::Team(Origin::Topic(node.id)));
+                forms.push(Screen::Team(Origin::Answer(node.id)));
+                forms.push(Screen::Team(Origin::Solved(node.id)));
             }
             NodeKind::Unanswered | NodeKind::Team => forms.push(Screen::Team(Origin::Topic(node.id))),
         }
