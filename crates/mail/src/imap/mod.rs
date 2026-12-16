@@ -60,9 +60,9 @@ pub fn system_tls() -> Result<Arc<ClientConfig>, SourceError> {
     tls_with_roots(roots)
 }
 
-/// TLS 1.2 et 1.3 avec ring, sans certificat client, contre ces autorités seulement.
+/// TLS 1.2 et 1.3 avec aws-lc-rs (échange de clés post-quantique d'abord, ADR 0017), sans certificat client, contre ces autorités seulement.
 pub fn tls_with_roots(roots: rustls::RootCertStore) -> Result<Arc<ClientConfig>, SourceError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|_| SourceError::Protocol)?
