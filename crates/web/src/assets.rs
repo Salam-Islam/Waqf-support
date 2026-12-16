@@ -62,7 +62,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-bisrnM096vFvquf9BUynN5Is7m/WjakuzT9W8XBILMXfrHh3Io7Xw1ND/hJNx07r",
+    integrity: "sha384-RGO/5bMfmnMqIx0p2cZqYkN+4ZNmPGY3o6syhl8zmWfQnRc9r68l8J2cswCR+F43",
     body: include_bytes!("../static/waqf.css"),
 };
 

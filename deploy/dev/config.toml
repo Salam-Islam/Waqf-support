@@ -11,3 +11,4 @@ database_url = "postgres://app_rw@127.0.0.1:5432/waqf?sslmode=disable"
 log_level = "info"
 # Préfixe des numéros de conversation (1 à 5 lettres majuscules ASCII) : `WS-1234` pour Waqf Support.
 conversation_prefix = "WS"
+allowed_links = ["example.org/aide"]

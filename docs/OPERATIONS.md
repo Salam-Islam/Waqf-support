@@ -107,6 +107,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   5. Éteindre : retirer la ligne `audit_anchor_to` et livrer à nouveau (`deploy.sh` retire l'option et recrée `app`).
   6. Tant que l'adresse est réglée, toute commande `docker compose` tapée à la main sur cette pile (rotation d'une clé, redémarrage) doit porter les deux fichiers : `docker compose --file compose.yaml --file compose.audit.yaml …`. Sans le second, `app` serait recréé sans son secret et refuserait de démarrer. Après un changement du secret `db_ro_password` : relancer `set-ro-password.sh`, puis redémarrer `app` de cette façon (`… restart app`). Relancer `first-deploy.sh` réécrit `config.local.toml` : l'adresse serait à régler de nouveau.
 
+- **Liens permis dans les réponses** (`allowed_links`, P1-T12c1) : liste `["hôte/début-de-chemin", …]` dans `config.local.toml` (50 entrées au plus, `https` seulement, hôte exact, chemin limité à `A-Z a-z 0-9 / _ . -`). Absente, aucune réponse de la bibliothèque ne peut contenir de lien. Une entrée invalide empêche `app` de démarrer (message `allowed_links`). Ajouter un site, puis livrer comme d'habitude.
+
 - **Activer l'envoi des réponses** (`send_replies = true`, P1-T9c4b) : étape à faire une fois par boîte, par Bello, avant tout vrai client.
   1. Créer les secrets `mailbox-…` et `reply_key` (voir ci-dessus), régler `smtp_host`/`smtp_port` et, si le serveur dépose lui-même la copie, `sent_copy = server` et `sent_folder`
      (nom IMAP exact, p. ex. `Sent` ou `INBOX.Sent` ; laissé vide, le contrôle de « Envoyés » est simplement désactivé pour cette boîte).

@@ -395,3 +395,54 @@ async fn ac_p1_t12_revise_maps_database_errors(pool: PgPool) -> R {
     }
     Ok(())
 }
+
+/// Écran « Réponses » (T12c1) : les actives d'abord, par titre sans tenir compte de la casse, avec leurs langues ;
+/// au-delà de `RESPONSE_LIST_MAX`, la liste est coupée et le dit.
+#[sqlx::test]
+async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let fr = translation("Texte", None)?;
+    let mut ids = Vec::new();
+    for name in ["beta", "Alpha", "gamma"] {
+        let title = ResponseTitle::parse(name)?;
+        ids.push(
+            responses::create(&mut conn, Editor::Kb(&kb), &title, ResponseScope::Public, false, &fr, now()?).await?,
+        );
+    }
+    let gamma = *ids.get(2).ok_or("id")?;
+    responses::set_state(&mut conn, Editor::Kb(&kb), gamma, ResponseState::Archived, now()?).await?;
+    let change = Revise {
+        lang: locale("ar")?,
+        expected: None,
+        translation: translation("نص", None)?,
+        source_fr_revision: Some(1),
+    };
+    responses::revise(&mut conn, Editor::Kb(&kb), *ids.first().ok_or("id")?, &change, now()?).await?;
+    let listed = responses::list(&mut conn).await?;
+    let seen: Vec<_> = listed
+        .rows
+        .iter()
+        .map(|r| {
+            (r.title.as_str().to_owned(), r.state, r.languages.iter().map(Locale::as_str).collect::<Vec<_>>().join(","))
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Alpha".to_owned(), ResponseState::Active, "fr".to_owned()),
+            ("beta".to_owned(), ResponseState::Active, "ar,fr".to_owned()),
+            ("gamma".to_owned(), ResponseState::Archived, "fr".to_owned()),
+        ]
+    );
+    assert!(!listed.truncated);
+    let insert = "INSERT INTO responses (id, title, scope, official, owner_id, verified_at, created_at)
+                  SELECT gen_random_uuid(), 'r' || n, 'public', false, $1::uuid, now(), now() FROM generate_series(1, $2) n";
+    let filler = i64::try_from(limits::RESPONSE_LIST_MAX)? - 3;
+    sqlx::query(insert).bind(KB).bind(filler).execute(&pool).await?;
+    assert!(!responses::list(&mut conn).await?.truncated);
+    sqlx::query(insert).bind(KB).bind(1_i64).execute(&pool).await?;
+    let listed = responses::list(&mut conn).await?;
+    assert_eq!((listed.rows.len(), listed.truncated), (limits::RESPONSE_LIST_MAX, true));
+    Ok(())
+}

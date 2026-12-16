@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("responses-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+<h1>{{ tr.msg("responses-title") }}</h1>
+<table class="responses">
+<caption>{{ tr.msg("responses-caption") }}</caption>
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("responses-field-title") }}</th>
+<th scope="col">{{ tr.msg("responses-field-scope") }}</th>
+<th scope="col">{{ tr.msg("responses-languages") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for r in rows %}
+<tr>
+<td><bdi>{{ r.title.as_str() }}</bdi>{% if r.official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}{% if r.state == ResponseState::Archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</td>
+<td>{% if r.scope == ResponseScope::Public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</td>
+<td><bdi>{% for l in r.languages %}{% if !loop.first %}, {% endif %}{{ l.as_str()|upper }}{% endfor %}</bdi></td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if rows.is_empty() %}
+<p class="hint">{{ tr.msg("responses-empty") }}</p>
+{%- endif %}
+{%- if truncated %}
+<p class="hint">{{ tr.msg("responses-truncated") }}</p>
+{%- endif %}
+<h2>{{ tr.msg("responses-new") }}</h2>
+{%- if let Some((field, key)) = error %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(field) }} : {{ tr.msg(key) }}</p>
+{%- endif %}
+<form class="response-form" method="post" action="/responses" hx-post="/responses" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<label>{{ tr.msg("responses-field-title") }}
+<input name="title" required maxlength="80" autocomplete="off" dir="auto" value="{{ draft.title }}"></label>
+<fieldset>
+<legend>{{ tr.msg("responses-field-scope") }}</legend>
+<label><input type="radio" name="scope" value="agents"{% if !draft.public || !kb_editor %} checked{% endif %}> {{ tr.msg("responses-scope-agents") }}</label>
+{%- if kb_editor %}
+<label><input type="radio" name="scope" value="public"{% if draft.public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
+{%- endif %}
+</fieldset>
+<label>{{ tr.msg("responses-field-body") }}
+<textarea name="body" required maxlength="1200" rows="6" lang="fr" dir="auto" aria-describedby="body-help">{{ draft.body }}</textarea></label>
+<p class="hint" id="body-help">{{ tr.msg("responses-body-help") }}</p>
+<label>{{ tr.msg("responses-field-email") }}
+<textarea name="email" maxlength="5000" rows="8" lang="fr" dir="auto" aria-describedby="email-help">{{ draft.email }}</textarea></label>
+<p class="hint" id="email-help">{{ tr.msg("responses-email-help") }}</p>
+<p><button class="button-dark">{{ tr.msg("responses-create") }}</button></p>
+</form>
+</main>
+{% endblock %}

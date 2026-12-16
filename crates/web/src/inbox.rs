@@ -311,8 +311,8 @@ pub(crate) struct Screen {
     /// Les collègues assignables (la liste de l'inbox seulement), puis le nom de l'agent précis du filtre en cours.
     pub(crate) agents: Vec<Assignable>,
     pub(crate) assignee_name: Option<String>,
-    /// Liens d'administration (adresse, clé de traduction) : vide pour qui n'est pas admin. La page liée refait le contrôle.
-    pub(crate) admin_links: Vec<(&'static str, &'static str)>,
+    /// Liens de la colonne d'outils (adresse, clé de traduction, icône) selon les droits. La page liée refait le contrôle.
+    pub(crate) admin_links: Vec<(&'static str, &'static str, &'static str)>,
 }
 
 #[derive(Template)]
@@ -452,11 +452,20 @@ pub(crate) async fn load_screen(
         assignee_name: assignee_name.map(|name| neutralize_bidi(&name)),
         tag_catalogue: catalogue,
         tag_options: Vec::new(),
-        admin_links: match domain::authz::can_admin(principal) {
-            Ok(_) => vec![("/admin/tags", "admin-tags-title"), ("/admin/emails", "admin-emails-title")],
-            Err(_) => Vec::new(),
-        },
+        admin_links: tool_links(principal),
     })
+}
+
+/// Liens de la colonne d'outils : la bibliothèque de réponses pour qui peut répondre, le reste pour l'admin.
+fn tool_links(principal: &domain::authz::Principal) -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut links = Vec::new();
+    if domain::authz::can_reply(principal).is_ok() {
+        links.push(("/responses", "responses-title", "list"));
+    }
+    if domain::authz::can_admin(principal).is_ok() {
+        links.extend([("/admin/tags", "admin-tags-title", "tag"), ("/admin/emails", "admin-emails-title", "mail")]);
+    }
+    links
 }
 
 impl Screen {

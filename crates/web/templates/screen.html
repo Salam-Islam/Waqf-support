@@ -18,8 +18,8 @@
 </nav>
 <svg class="lattice" aria-hidden="true"><defs><pattern id="lattice-tile" width="44" height="44" patternUnits="userSpaceOnUse"><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12"/><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12" transform="rotate(45 22 22)"/></pattern><linearGradient id="lattice-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient><mask id="lattice-mask"><rect width="100%" height="100%" fill="url(#lattice-fade)"/></mask></defs><rect width="100%" height="100%" fill="url(#lattice-tile)" mask="url(#lattice-mask)"/></svg>
 <div class="tools">
-{%- for (href, label) in screen.admin_links %}
-<p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#tag"/></svg>{{ tr.msg(label) }}</a></p>
+{%- for (href, label, icon) in screen.admin_links %}
+<p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></p>
 {%- endfor %}
 <p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
 </div>

@@ -64,6 +64,10 @@ struct Config {
     /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
     #[serde(default)]
     audit_anchor_to: Option<String>,
+    /// Liens permis dans les réponses de la bibliothèque (P1-T12c) : `hôte/début-de-chemin`, 50 au plus. Absent : aucun
+    /// lien ne s'enregistre.
+    #[serde(default)]
+    allowed_links: Vec<String>,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -94,6 +98,11 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
     let origin = web::PublicOrigin::parse(&config.public_origin)?;
     let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
     Ok((config, level, prefix, client_ip))
+}
+
+fn allowed_links(config: &Config) -> Result<domain::response::AllowedLinks> {
+    let entries: Vec<&str> = config.allowed_links.iter().map(String::as_str).collect();
+    domain::response::AllowedLinks::parse(&entries).context("allowed_links : `hôte/chemin`, 50 au plus")
 }
 
 /// TCP sur la machine locale (développement, tests bout en bout) : en clair, mais seulement s'il est demandé par un seul
@@ -681,6 +690,7 @@ async fn main() -> Result<ExitCode> {
         client_ip,
         ip_hash_key: web::IpHashKey::from_hex(&secret("ip_hash_key")?)?,
         conversation_prefix,
+        allowed_links: allowed_links(&config)?,
     };
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
@@ -769,9 +779,9 @@ async fn main() -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, Duration, Exit, Heartbeats, StopPause, audit_anchor_setup, audit_check_report, check_found,
-        check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from, serve_logs,
-        spawn_supervised,
+        Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
+        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from,
+        serve_logs, spawn_supervised,
     };
     use tracing::Level;
 
@@ -894,6 +904,22 @@ mod tests {
             !log_filter(Level::ERROR).would_enable("webauthn_rs_core", &Level::WARN),
             "jamais plus bavard que log_level"
         );
+    }
+
+    /// P1-T12c1 : liens permis des réponses lus dans la configuration ; absents, aucun ; une entrée invalide refuse le
+    /// démarrage.
+    #[test]
+    fn ac_p1_t12_allowed_links_from_config() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(allowed_links(&config)?, domain::response::AllowedLinks::default());
+        let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"example.org/aide\"]\n"))?;
+        assert_eq!(allowed_links(&config)?, domain::response::AllowedLinks::parse(&["example.org/aide"])?);
+        for bad in ["http://example.org/aide", "example.org/../x"] {
+            let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"{bad}\"]\n"))?;
+            assert!(allowed_links(&config).is_err(), "{bad}");
+        }
+        Ok(())
     }
 
     /// P2-T18 : l'empreinte d'audit ne part que si une adresse est réglée ; la commande de vérification relit le numéro

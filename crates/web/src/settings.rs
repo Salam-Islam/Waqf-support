@@ -32,6 +32,8 @@ pub struct Settings {
     pub ip_hash_key: IpHashKey,
     /// Préfixe des numéros de conversation de cette instance (ADR 0014), pour les afficher et les lire.
     pub conversation_prefix: domain::ConversationPrefix,
+    /// Liens permis dans les réponses de la bibliothèque (BOT §4, P1-T12c) : hôte exact et début de chemin.
+    pub allowed_links: domain::response::AllowedLinks,
 }
 
 /// Origine publique du service (`https://support.example.org`), comparée à l'en-tête `Origin` des requêtes qui modifient un état.

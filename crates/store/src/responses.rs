@@ -232,6 +232,11 @@ fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
     })
 }
 
+/// Titre relu tel quel : une forme que `ResponseTitle::parse` corrigerait (espaces de bord) est une ligne abîmée.
+fn stored_title(title: &str) -> Result<ResponseTitle, ResponsesError> {
+    ResponseTitle::parse(title).ok().filter(|t| t.as_str() == title).ok_or(ResponsesError::Corrupt)
+}
+
 /// Une réponse et la dernière révision de chaque langue (au plus `RESPONSE_LANGUAGES_MAX`), lues dans un même état de
 /// la base ; chaque texte est revérifié (`ResponseText::from_stored`), un titre qui n'est pas déjà dans sa forme admise
 /// est illisible.
@@ -264,7 +269,7 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     }
     Ok(Response {
         id,
-        title: ResponseTitle::parse(&title).ok().filter(|t| t.as_str() == title).ok_or(ResponsesError::Corrupt)?,
+        title: stored_title(&title)?,
         scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
         official,
         owner: AgentId::parse(&owner)?,
@@ -465,4 +470,60 @@ pub async fn set_scope(
         ("official", AuditValue::Bool(official)),
     ];
     update(conn, Editor::Kb(kb), id, ("response.scope_changed", &changes), query).await
+}
+
+/// Ligne de l'écran « Réponses ».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub id: ResponseId,
+    pub title: ResponseTitle,
+    pub scope: ResponseScope,
+    pub official: bool,
+    pub owner: AgentId,
+    pub state: ResponseState,
+    /// Langues qui ont au moins une révision, par code.
+    pub languages: Vec<Locale>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub rows: Vec<Summary>,
+    /// Plus de `RESPONSE_LIST_MAX` réponses : les suivantes ne sont pas montrées.
+    pub truncated: bool,
+}
+
+/// id, titre, portée, marque, responsable, archivée, langues.
+type SummaryRow = (String, String, String, bool, String, bool, Vec<String>);
+
+/// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`.
+pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
+    let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
+    let rows: Vec<SummaryRow> = sqlx::query_as(
+        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL,
+                ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang)
+         FROM responses r ORDER BY r.archived_at IS NOT NULL, lower(r.title), r.title, r.id LIMIT $1",
+    )
+    .bind(max + 1)
+    .fetch_all(&mut *conn)
+    .await?;
+    let truncated = rows.len() > limits::RESPONSE_LIST_MAX;
+    let rows = rows.into_iter().take(limits::RESPONSE_LIST_MAX).map(summary).collect::<Result<_, _>>()?;
+    Ok(Listed { rows, truncated })
+}
+
+fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
+    let (id, title, scope, official, owner, archived, languages) = row;
+    Ok(Summary {
+        id: ResponseId::parse(&id)?,
+        title: stored_title(&title)?,
+        scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
+        official,
+        owner: AgentId::parse(&owner)?,
+        state: if archived { ResponseState::Archived } else { ResponseState::Active },
+        languages: languages
+            .iter()
+            .map(|l| Locale::parse(l))
+            .collect::<Result<_, _>>()
+            .map_err(|_| ResponsesError::Corrupt)?,
+    })
 }
