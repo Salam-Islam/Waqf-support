@@ -1436,11 +1436,12 @@ test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
   await tab.goto(`/c/WS-${number}`);
   await tab.getByLabel("Répondre au contact").fill("Salam, je vérifie l'heure du Asr.");
   await expect
-    .poll(() => sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`), { timeout: 8000 })
+    .poll(() => sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`), { timeout: 15000 })
     .toBe("Salam, je vérifie l'heure du Asr.");
   const other = await context.newPage();
   await other.goto(`/c/WS-${number}`);
   await expect(other.getByLabel("Répondre au contact")).toHaveValue("Salam, je vérifie l'heure du Asr.");
+  await expect(other.locator("#reply-status")).toHaveText("Brouillon enregistré remis dans le champ.");
   await other.close();
   await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
   await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();

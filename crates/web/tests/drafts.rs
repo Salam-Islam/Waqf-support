@@ -147,6 +147,11 @@ async fn ac_p1_t12_draft_saved_from_reply_field(pool: PgPool) -> R<()> {
     assert_eq!(post(&app, n, "draft", &agent, form(&version, "x"), false).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(post(&app, n, "draft", &viewer, form(&version, "x"), true).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(post(&app, n, "draft", &agent, "version=1".to_owned(), true).await?.0, StatusCode::BAD_REQUEST);
+    let confirm = format!("{}&confirm=1", form(&version, "x"));
+    assert_eq!(post(&app, n, "draft", &agent, confirm, true).await?.0, StatusCode::BAD_REQUEST);
+    let long = form(&version, &"a".repeat(20_001));
+    assert_eq!(post(&app, n, "draft", &agent, long, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post(&app, n + 1, "draft", &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
     let (status, _, _) = post(&app, n, "draft", &agent, form(&version, ""), true).await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;

@@ -328,11 +328,16 @@ pub(crate) async fn page(
             None => (Vec::new(), Vec::new()),
         };
         // Brouillon de l'agent qui répond (P1-T12f2) : rendu dans le champ s'il n'a rien de plus récent dans l'onglet.
+        // Un brouillon illisible n'empêche pas d'ouvrir la demande : le champ reste vide.
         let draft = match (page.as_ref(), can_reply(&principal)) {
-            (Some(page), Ok(cap)) => {
-                let id = domain::ConversationId::parse(&page.head.id).map_err(|_| RepoError::Corrupt)?;
-                store::drafts::read(&state.pool, &cap, id).await?.map(|draft| draft.body)
+            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                Ok(id) => store::drafts::read(&mut conn, &cap, id).await.unwrap_or_else(|error| {
+                    tracing::error!(%error, "conversation : brouillon illisible");
+                    None
+                }),
+                Err(_) => None,
             }
+            .map(|draft| draft.body),
             _ => None,
         };
         Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft)))

@@ -109,6 +109,7 @@ reply-too-long = The reply is longer than 20,000 characters.
 reply-stale = The request changed while you were writing (new message, another reply or a change). Read it again before sending.
 reply-keep-draft = Reload and keep my reply
 reply-restored = Your reply is back in the field. Read the new messages before sending.
+reply-draft-restored = Saved draft put back in the field.
 reply-other-open = This person has another request in progress. Make sure they do not get two replies:
 reply-other-assigned = Assigned to
 reply-other-queued = A reply is waiting to be sent

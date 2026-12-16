@@ -109,6 +109,7 @@ reply-too-long = La réponse dépasse 20 000 caractères.
 reply-stale = La demande a changé pendant que vous écriviez (nouveau message, autre réponse ou modification). Relisez-la avant d'envoyer.
 reply-keep-draft = Recharger en gardant ma réponse
 reply-restored = Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d'envoyer.
+reply-draft-restored = Brouillon enregistré remis dans le champ.
 reply-other-open = Cette personne a une autre demande en cours. Vérifiez qu'elle ne reçoit pas deux réponses :
 reply-other-assigned = Assignée à
 reply-other-queued = Une réponse attend son envoi

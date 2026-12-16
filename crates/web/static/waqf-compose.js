@@ -184,9 +184,16 @@
     const focus = store.get(keyOf("focus"));
     store.set(keyOf("stale"), "");
     store.set(keyOf("focus"), "");
-    const kept = store.get(keyOf("draft")) || area.dataset.saved || "";
-    if (kept && !area.value) area.value = kept;
-    lastSaved = area.dataset.saved ?? "";
+    const tab = store.get(keyOf("draft"));
+    const saved = area.dataset.saved ?? "";
+    lastSaved = saved;
+    if (tab && !area.value) area.value = tab;
+    else if (saved && !area.value) {
+      // Brouillon venu du serveur (autre onglet ou autre poste) : annoncé, sans prendre le focus.
+      area.value = saved;
+      const status = document.getElementById("reply-status");
+      if (status && !stale) status.textContent = area.form?.dataset.draftRestored ?? "";
+    }
     const status = document.getElementById("reply-status");
     if (status && stale) status.textContent = area.form?.dataset.restored ?? "";
     if (stale || focus) {
@@ -198,31 +205,50 @@
   // depuis le dernier enregistrement accepté, jamais pendant l'envoi de la réponse ; aussi quand l'onglet est quitté.
   // Le serveur ignore un enregistrement arrivé après l'envoi : rien à faire ici en cas de course.
   const SAVE_EVERY_MS = 5000;
+  // Un envoi `keepalive` (onglet quitté) est limité à 64 Kio par le navigateur : au-delà, envoi ordinaire.
+  const KEEPALIVE_MAX_BYTES = 60000;
   let lastSaved = "";
+  let refused = "";
   let sending = false;
   let saving = false;
-  const saveDraft = (keepalive = false) => {
+  let again = false;
+  let stopped = false;
+  const saveDraft = (leaving = false) => {
     const area = field();
     const url = area?.form?.dataset.draft;
     const version = area?.form?.querySelector('input[name="version"]')?.value;
-    if (!area || !url || !version || sending || saving || area.value === lastSaved) return;
+    if (!area || !url || !version || sending || stopped) return;
     const value = area.value;
+    if (value === lastSaved || value === refused) return;
+    // Un enregistrement est en route : celui-ci partira juste après, pour ne pas perdre les dernières frappes.
+    if (saving) {
+      again = again || leaving;
+      return;
+    }
+    const body = new URLSearchParams({ version, body: value });
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
     saving = true;
     fetch(url, {
       method: "POST",
       headers: { "HX-CSRF": token, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-      body: new URLSearchParams({ version, body: value }),
+      body,
       credentials: "same-origin",
       redirect: "error",
-      keepalive,
+      keepalive: leaving && body.toString().length <= KEEPALIVE_MAX_BYTES,
     })
       .then((res) => {
         if (res.status === 204) lastSaved = value;
+        // Texte refusé (trop long) : pas de nouvel essai tant qu'il ne change pas. Session ou jeton refusés : arrêt.
+        else if (res.status === 422) refused = value;
+        else if (res.status === 401 || res.status === 403) stopped = true;
       })
       .catch(() => {})
       .finally(() => {
         saving = false;
+        if (again) {
+          again = false;
+          saveDraft(true);
+        }
       });
   };
   document.addEventListener("htmx:before:request", (event) => {
