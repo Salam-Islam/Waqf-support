@@ -318,7 +318,11 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert_eq!(watch.matches("--ignorefile /exceptions.yaml").count(), 1, "une seule lecture des exceptions");
     let exceptions = fs::read_to_string(root.join(".github/veille-exceptions.yaml"))?;
     let count = |needle: &str| exceptions.lines().filter(|l| l.starts_with(needle)).count();
-    assert_eq!(count("  - id: CVE-"), 31, "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13)");
+    assert_eq!(
+        count("  - id: CVE-"),
+        31,
+        "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13)"
+    );
     assert_eq!(count("    expired_at: 2026-12-30"), 31, "chaque exception finit le 30 déc. 2026");
     assert_eq!(count("    statement: "), 31, "chaque exception est justifiée");
     // Une justification est une valeur YAML nue : « : » ou « # » la casseraient, et Trivy refuserait tout le fichier.
