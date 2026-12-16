@@ -164,8 +164,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   « Adresse non vérifiée » n'est dans le panneau que pour qui ne peut pas répondre.
 - État d'envoi (P1-T20h) : après « Envoyer », la pastille passe seule de « en file d'envoi » à « envoyée » ou « échec
   de l'envoi », sans recharger la page ; au-delà de 2 minutes en file, un rechargement montre l'état.
-- Colonne des vues sur un écran bas (P1-T20i) : seules les vues défilent ; l'agent et l'aide des raccourcis restent
-  collés en bas, sur le fond de l'écran.
+- Colonne des vues sur un écran bas (P1-T20i) : seules les vues défilent ; le pied (liens d'administration,
+  recherche, agent, aide des raccourcis) reste en bas de la colonne.
 - Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
   dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
   vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en

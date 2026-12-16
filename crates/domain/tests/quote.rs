@@ -57,6 +57,8 @@ proptest! {
             Just("Le 4 déc. 2026, X <x@example.org> a écrit :".to_owned()),
             Just("On Mon, Dec 4, 2026 X <x@example.org>".to_owned()),
             Just("wrote:".to_owned()),
+            Just("Le mer. 16 déc. 2026, Yasmine — Service <".to_owned()),
+            Just("x@example.org> a écrit :".to_owned()),
             Just("-----Original Message-----".to_owned()),
             Just("From: X".to_owned()),
             Just("Sent: 4 Dec 2026".to_owned()),
@@ -80,7 +82,29 @@ fn ac_p1_t20_gmail_header_wrapped_before_address() {
     ] {
         assert_eq!(shown(body), body.split("\n\n").next().unwrap_or_default(), "{body}");
     }
+    // Espagnol et arabe, même coupure.
+    for (body, kept) in [
+        (
+            "Gracias\n\nEl mié, 16 dic 2026 a las 13:25, Yasmine — Ayuda <\nsupport@example.org> escribió:\n> Salam",
+            "Gracias",
+        ),
+        ("شكرا\n\nفي الأربعاء 16 ديسمبر 2026 13:25، ياسمين — الدعم <\nsupport@example.org> كتب:\n> سلام", "شكرا"),
+    ] {
+        assert_eq!(shown(body), kept, "{body}");
+    }
     // Une phrase sur deux lignes, sans adresse, n'est pas un en-tête de citation.
     let sentence = "Le 3 mars, l'imam de la mosquée\na écrit :\nmerci pour les horaires";
     assert_eq!(new_text(sentence), NewText::Whole);
+    // Relecture : la dernière ligne de l'expéditeur, suivie directement d'un en-tête sur une ligne, reste à lui.
+    let fr = "Merci.\nLe Fajr du 12 est faux.\nLe mer. 16 déc. 2026 à 13:25, X <x@example.org> a écrit :\n> Salam";
+    assert_eq!(shown(fr), "Merci.\nLe Fajr du 12 est faux.");
+    let en =
+        "Thanks.\nOn Friday the 12th it was wrong.\nOn Wed, Dec 16, 2026 at 1:25 PM X <x@example.org> wrote:\n> Salam";
+    assert_eq!(shown(en), "Thanks.\nOn Friday the 12th it was wrong.");
+    // Une vraie phrase dont la 2e ligne commence par une adresse n'est pas coupée.
+    let quoted =
+        "Bonjour,\nLe 3 mars, le trésorier\ntresorier@example.org a écrit :\n« merci »\nPouvez-vous corriger ?";
+    assert_eq!(new_text(quoted), NewText::Whole);
+    // Coupure sur « < » mais aucune adresse sur les deux lignes : pas un en-tête.
+    assert_eq!(new_text("Merci\nLe 3 mars, l'imam <\na écrit :\nla suite"), NewText::Whole);
 }
