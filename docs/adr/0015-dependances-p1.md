@@ -120,3 +120,15 @@ Bello a validé l'option « Oui, l'ajouter » sur la carte du 16 décembre 2026 
 | `unicode-normalization` | 0.1.26 | 2026-10-16 | (MIT OR Apache-2.0) AND Unicode-3.0 | 769 M | Manishearth, SimonSapin, huonw, kwantam, sujayakar (unicode-rs) | Formes NFC, NFD et NFKC des textes du bot |
 
 Aucune crate nouvelle dans `Cargo.lock` : elle y était déjà, à la même version, par `stringprep` (sqlx).
+
+## 8. Ajout du 16 décembre 2026 : client HTTP de l'adaptateur d'IA (P6-T1c)
+
+Bello a validé l'option « hyper, déjà dans le projet » sur la carte du 16 décembre 2026, puis « Oui, want et try-lock » sur une seconde carte le même jour. L'adaptateur compatible OpenAI (ADR 0018) envoie une requête HTTP/1.1 au serveur du modèle ; la bibliothèque standard n'a pas de client HTTP. Ces trois crates étaient déjà dans `Cargo.lock` (par axum), aux mêmes versions ; elles deviennent des dépendances directes de `ai` seulement.
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `hyper` | 1.13.0 | 2026-11-23 | MIT | 1 280 M | seanmonstar, hyperium:core | Client HTTP/1.1, fonctionnalités `client http1` seulement |
+| `hyper-util` | 0.1.21 | 2026-09-24 | MIT | 758 M | seanmonstar | Adaptateur entre tokio et hyper (`TokioIo`) |
+| `http-body-util` | 0.1.5 | 2026-08-12 | MIT | 741 M | seanmonstar | Lecture du corps de réponse avec plafond (`Limited`) |
+
+Crates nouvelles dans `Cargo.lock`, tirées par `hyper/client` : `want` 0.3.2 et `try-lock` 0.2.5 (seanmonstar, MIT), notées dans `docs/DECISIONS.md`.
