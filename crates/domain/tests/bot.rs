@@ -1,6 +1,6 @@
 //! P5-T1a : plan du bot et règles « bien formé » (BOT §3 et §4). Textes inventés.
 
-use domain::bot::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind};
+use domain::bot::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::limits;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::{Locale, ResponseId};
@@ -35,13 +35,13 @@ fn theme(n: u32) -> Line {
 }
 
 fn topic(n: u32) -> Line {
-    Line::Topic { id: id(n), label: label("Changer d'adresse"), kind: TopicKind::Team }
+    Line::Topic { id: id(n), label: label("Changer d'adresse"), kind: TopicKind::Team, mark: TopicMark::Ordinary }
 }
 
 fn answer(n: u32) -> Line {
     let kind =
         ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").map_or(TopicKind::Unanswered, TopicKind::Answer);
-    Line::Topic { id: id(n), label: label("Horaires faux"), kind }
+    Line::Topic { id: id(n), label: label("Horaires faux"), kind, mark: TopicMark::Ordinary }
 }
 
 #[test]

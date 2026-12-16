@@ -27,6 +27,8 @@ pub enum Change {
     },
     /// Sujet devenu une autre sorte, ou lié à une autre réponse.
     Kind(TopicId),
+    /// Sujet marqué autrement (demande délicate, pour tout le reste).
+    Mark(TopicId),
 }
 
 /// Chaque thème et sujet avec son thème (`None` pour un thème), dans l'ordre du plan.
@@ -76,10 +78,13 @@ pub fn diff(before: &Outline, after: &Outline) -> Vec<Change> {
                 texts(l1, l2, TextAt::Label(id), &mut out);
                 texts(m1, m2, TextAt::Message(id), &mut out);
             }
-            (Line::Topic { label: l1, kind: k1, .. }, Line::Topic { label: l2, kind: k2, .. }) => {
+            (Line::Topic { label: l1, kind: k1, mark: m1, .. }, Line::Topic { label: l2, kind: k2, mark: m2, .. }) => {
                 texts(l1, l2, TextAt::Label(id), &mut out);
                 if k1 != k2 {
                     out.push(Change::Kind(id));
+                }
+                if m1 != m2 {
+                    out.push(Change::Mark(id));
                 }
             }
             (

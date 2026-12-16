@@ -3,7 +3,7 @@
 
 use domain::Locale;
 use domain::ResponseId;
-use domain::bot::{Label, Line, Message, Outline, Texts, TopicId, TopicKind};
+use domain::bot::{Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::bot_flow::{Button, Node, NodeKind, Origin, Screen, buttons, compile, step};
 use domain::limits;
 use proptest::prelude::*;
@@ -35,7 +35,7 @@ fn outline(themes: &[Vec<u8>]) -> Outline {
                 1 => TopicKind::Unanswered,
                 _ => TopicKind::Team,
             };
-            lines.push(Line::Topic { id: next(), label: texts_label(), kind });
+            lines.push(Line::Topic { id: next(), label: texts_label(), kind, mark: TopicMark::Ordinary });
         }
     }
     Outline::from_lines(lines, n + 1).unwrap()
