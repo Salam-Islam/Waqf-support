@@ -9,6 +9,7 @@
 //! de la bibliothèque gardent pour l'instant leurs propres comptes (texte brut) : les changer rendrait illisibles des
 //! réponses déjà enregistrées.
 
+use crate::bot_flow::{Node, NodeKind};
 use crate::limits;
 use crate::response::{ResponseError, check_chars, check_contact_details};
 use crate::{Locale, ResponseId, script};
@@ -251,6 +252,23 @@ impl Outline {
             }));
         }
         lines
+    }
+
+    /// Forme du plan sans texte, pour le moteur du parcours (`bot_flow`) : thèmes et sujets dans l'ordre du plan.
+    pub fn nodes(&self) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        for theme in &self.themes {
+            nodes.push(Node { id: theme.id, kind: NodeKind::Theme });
+            nodes.extend(theme.topics.iter().map(|t| {
+                let kind = match t.kind {
+                    TopicKind::Answer(_) => NodeKind::Answer,
+                    TopicKind::Unanswered => NodeKind::Unanswered,
+                    TopicKind::Team => NodeKind::Team,
+                };
+                Node { id: t.id, kind }
+            }));
+        }
+        nodes
     }
 
     pub fn welcome(&self) -> &Texts<Message> {
