@@ -4,9 +4,10 @@
 //! - [`redact`] : masquage réversible des données personnelles, seul chemin pour faire entrer un texte dans une requête ;
 //! - [`budget`] : plafond journalier d'appels et de jetons, vérifié avant chaque appel ;
 //! - [`scripted`] : faux modèle aux réponses écrites d'avance (tests, simulation) ;
-//! - à venir (P6-T1c) : adaptateur compatible OpenAI.
+//! - [`openai`] : adaptateur réseau au format compatible OpenAI (llama.cpp, vLLM, Mistral, etc.), seule I/O de la crate.
 
 pub mod budget;
 pub mod llm;
+pub mod openai;
 pub mod redact;
 pub mod scripted;

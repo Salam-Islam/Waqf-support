@@ -100,7 +100,7 @@ impl fmt::Debug for ChatReply {
     }
 }
 
-/// Port vers un modèle de langage. Adaptateurs : [`crate::scripted::ScriptedLlm`] ; compatible OpenAI à venir (P6-T1c).
+/// Port vers un modèle de langage. Adaptateurs : [`crate::openai::OpenAiCompatible`], [`crate::scripted::ScriptedLlm`].
 pub trait LlmClient {
     fn complete(&self, request: &ChatRequest) -> impl Future<Output = Result<ChatReply, LlmError>> + Send;
 }

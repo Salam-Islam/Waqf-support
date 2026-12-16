@@ -487,3 +487,9 @@ pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
 pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
+/// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
+pub const AI_REPLY_MAX_BYTES: usize = 256 * KIB;
+/// IA : délai d'un appel au modèle, au plus (configurable en dessous ; le modèle local met 1 à 3 minutes sur le staging).
+pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
+/// IA : nom du modèle dans la configuration, en caractères au plus.
+pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;

@@ -8,11 +8,21 @@ license.workspace = true
 [lints]
 workspace = true
 
-# Cœur de l'IA (P6, ADR 0018) : port du modèle, masquage, budget. Aucune I/O ici tant que l'adaptateur n'existe pas.
+# Cœur de l'IA (P6, ADR 0018) : port du modèle, masquage, budget, adaptateur compatible OpenAI (seule I/O de la crate).
 [dependencies]
 domain = { path = "../domain", version = "0.0.0" }
 thiserror = "2.0.21"
+# Adaptateur compatible OpenAI (P6-T1c) : hyper choisi par le propriétaire (16 déc. 2026), une connexion HTTP/1.1 par appel ;
+# TLS comme le mail (ADR 0017 : rustls avec aws-lc-rs, autorités du système).
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "rt"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
-tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "io-util"] }
