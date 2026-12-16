@@ -29,6 +29,8 @@ pub enum LlmError {
     ReplyTooLarge,
     #[error("réponse du modèle mal formée")]
     Malformed,
+    #[error("réponse du modèle coupée (plafond de sortie atteint)")]
+    Truncated,
 }
 
 /// Requête au modèle : nos consignes (gabarit versionné et sources validées), puis le texte du contact, qui n'entre que
@@ -58,6 +60,13 @@ impl ChatRequest {
             max_output_tokens: max_output_tokens.clamp(1, limits::AI_OUTPUT_TOKENS_MAX),
             reasoning,
         })
+    }
+
+    /// Même requête, plafond de sortie abaissé (jamais relevé, au moins 1) : le budget du jour peut le réduire.
+    #[must_use]
+    pub fn capped(mut self, max_output_tokens: u32) -> Self {
+        self.max_output_tokens = self.max_output_tokens.min(max_output_tokens.max(1));
+        self
     }
 }
 
@@ -91,7 +100,7 @@ impl fmt::Debug for ChatReply {
     }
 }
 
-/// Port vers un modèle de langage. Adaptateurs à venir (P6-T1b) : compatible OpenAI et faux modèle aux réponses écrites.
+/// Port vers un modèle de langage. Adaptateurs : [`crate::scripted::ScriptedLlm`] ; compatible OpenAI à venir (P6-T1c).
 pub trait LlmClient {
     fn complete(&self, request: &ChatRequest) -> impl Future<Output = Result<ChatReply, LlmError>> + Send;
 }

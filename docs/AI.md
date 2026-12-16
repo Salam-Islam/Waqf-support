@@ -130,7 +130,7 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
   délai maximal de 20 s pour une API. Le modèle local met 1 à 3 minutes : ses brouillons sont préparés par une tâche de fond, jamais
   attendus en direct.
 - Budget journalier (`ai::budget`) : appels et jetons de sortie par jour UTC, vérifiés avant l'appel ; un appel en échec compte ; au
-  démarrage, la dépense du jour est relue (P6-T1b, puis P6-T5). Pour un modèle local, il protège le temps de calcul du serveur partagé.
+  démarrage, la dépense du jour est relue (P6-T5). Pour un modèle local, il protège le temps de calcul du serveur partagé.
 - Les modèles Claude 5.5 raisonnent par défaut (réflexion adaptative) : ces tokens de raisonnement sont facturés comme des tokens de sortie et ne sont pas comptés
   ci-dessous. Fixer l'effort au plus bas qui garde la qualité (`low` pour A1-A3 et A5) et **mesurer** le coût réel dans `ai_runs` dès P6-T1.
 - Le surcoût de Bedrock UE et l'identifiant exact du modèle sur Bedrock sont à confirmer sur la page de prix AWS au moment de P6-T1.
