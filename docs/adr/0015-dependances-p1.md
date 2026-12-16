@@ -117,6 +117,6 @@ Bello a validé l'option « Oui, l'ajouter » sur la carte du 16 décembre 2026 
 
 | Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
 |---|---|---|---|---|---|---|
-| `unicode-normalization` | 0.1.26 | 2026-10-16 | (MIT OR Apache-2.0) AND Unicode-3.0 | 769 M | Manishearth, SimonSapin, huonw, kwantam, sujayakar (unicode-rs) | Formes NFC, NFD et NFKC des textes du bot et de la bibliothèque de réponses |
+| `unicode-normalization` | 0.1.26 | 2026-10-16 | (MIT OR Apache-2.0) AND Unicode-3.0 | 769 M | Manishearth, SimonSapin, huonw, kwantam, sujayakar (unicode-rs) | Formes NFC, NFD et NFKC des textes du bot |
 
 Aucune crate nouvelle dans `Cargo.lock` : elle y était déjà, à la même version, par `stringprep` (sqlx).

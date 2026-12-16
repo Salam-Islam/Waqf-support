@@ -5,7 +5,9 @@
 //! se déduit de sa sorte (accueil 0, thème 1, sujet 2) : un troisième niveau, un cycle ou un sujet sans thème ne
 //! peuvent pas s'écrire. Les textes du bot (boutons, messages) suivent les règles de caractères et de coordonnées des
 //! réponses de la bibliothèque ; le texte d'une réponse vit dans la bibliothèque, le plan n'en garde que l'identifiant.
-//! Les textes sont enregistrés en forme normalisée NFC et leurs longueurs se comptent sur cette forme.
+//! Les textes sont enregistrés en forme normalisée NFC et leurs longueurs se comptent sur cette forme. Les réponses
+//! de la bibliothèque gardent pour l'instant leurs propres comptes (texte brut) : les changer rendrait illisibles des
+//! réponses déjà enregistrées.
 
 use crate::limits;
 use crate::response::{ResponseError, check_chars, check_contact_details};
@@ -38,7 +40,7 @@ pub enum BotError {
 }
 
 /// Longueur d'un texte du bot (BOT §4) : points de code après normalisation NFC, seule mesure que le navigateur
-/// calcule à l'identique (`[...texte.normalize("NFC")].length`).
+/// calcule à l'identique (`[...texte.normalize("NFC")].length`), à version d'Unicode égale (fichier d'exemples commun).
 pub fn length(text: &str) -> usize {
     text.nfc().count()
 }
@@ -50,7 +52,9 @@ impl From<ResponseError> for BotError {
 }
 
 /// Texte saisi : `\r\n` devient `\n`, puis forme normalisée NFC ; vide, trop long, caractère interdit ou
-/// coordonnées refusés.
+/// coordonnées refusés. Les signes diacritiques se comptent sur la forme NFD (lettre et signes séparés, quelle que
+/// soit la saisie) ; les coordonnées se cherchent aussi sur la forme NFKC (formes compatibles repliées : pleine chasse,
+/// lettres cerclées, chiffres stylisés), où le point médian et le point arabe valent un point.
 fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
     let text: String = input.replace("\r\n", "\n").nfc().collect();
     if text.trim().is_empty() {
@@ -59,8 +63,10 @@ fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
     if length(&text) > max_chars {
         return Err(ResponseError::TooLong.into());
     }
-    check_chars(&text)?;
+    check_chars(&text.nfd().collect::<String>())?;
     check_contact_details(&text)?;
+    let folded: String = text.nfkc().map(|c| if matches!(c, '\u{B7}' | '\u{6D4}') { '.' } else { c }).collect();
+    check_contact_details(&folded)?;
     Ok(text)
 }
 

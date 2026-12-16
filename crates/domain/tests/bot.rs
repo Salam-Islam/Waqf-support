@@ -266,12 +266,13 @@ fn ac_p5_t1_length_counts_code_points() {
     // Le texte enregistré est la forme normalisée.
     assert_eq!(Label::parse("e\u{301}te\u{301}").map(|l| l.as_str().to_owned()), Ok("été".to_owned()));
     assert_eq!(Message::parse("\u{212B}").map(|m| m.as_str().to_owned()), Ok("Å".to_owned()));
-    // Cinq signes sur une lettre sont refusés, même quand NFC en compose un : la règle se lit sur le texte normalisé.
+    // Les signes diacritiques se comptent lettre et signes séparés (NFD), que la saisie soit composée ou non.
     assert!(Label::parse("a\u{301}\u{302}\u{303}\u{304}").is_ok());
-    assert_eq!(
-        Label::parse("a\u{301}\u{302}\u{303}\u{304}\u{305}\u{306}"),
-        Err(BotError::Text(ResponseError::TooManyMarks))
-    );
+    assert!(Label::parse("\u{E1}\u{302}\u{303}\u{304}").is_ok());
+    let too_many = Err(BotError::Text(ResponseError::TooManyMarks));
+    assert_eq!(Label::parse("a\u{301}\u{302}\u{303}\u{304}\u{305}"), too_many);
+    assert_eq!(Label::parse("\u{E1}\u{302}\u{303}\u{304}\u{305}"), too_many);
+    assert_eq!(Label::parse("\u{1EA5}\u{303}\u{304}\u{305}"), too_many);
 }
 
 #[test]
@@ -302,6 +303,10 @@ fn ac_p5_t1_contact_in_text_rejected() {
         ("０６－１２－３４－５６", ResponseError::Number),
         ("①②③④⑤⑥⑦", ResponseError::Number),
         ("https：／／x", ResponseError::WebAddress),
+        // Seule la forme NFKC les ramène à des lettres et des points ordinaires.
+        ("ⓔⓧⓐⓜⓟⓛⓔ․ⓒⓞⓜ", ResponseError::WebAddress),
+        ("exemple·com", ResponseError::WebAddress),
+        ("ⓦⓦⓦ.exemple", ResponseError::WebAddress),
     ];
     for (text, expected) in refused {
         assert_eq!(Message::parse(text), Err(BotError::Text(expected)), "{text:?}");

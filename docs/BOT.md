@@ -81,7 +81,9 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
 - La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
   Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
-  (lettre et signes séparés) et les coordonnées se cherchent sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`.
+  (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
+  (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
+  comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
 - Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
   arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
   besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
