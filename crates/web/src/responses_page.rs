@@ -40,14 +40,17 @@ struct ResponsesPage<'a> {
     draft: Draft,
 }
 
-fn internal(error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "bibliothèque de réponses : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
 /// Droits de la personne connectée : répondre, et peut-être rédiger. Connexion si non connecté, 404 sans droit de
 /// répondre (observateur).
-async fn rights(state: &AppState, headers: &HeaderMap) -> Result<(CanReply, Option<CanEditKb>), Box<Response>> {
+pub(crate) async fn rights(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(CanReply, Option<CanEditKb>), Box<Response>> {
     match signed_in(state, headers).await {
         Ok(Some((_, principal))) => {
             let reply = can_reply(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response()))?;
@@ -107,17 +110,25 @@ fn text_error(error: ResponseError) -> &'static str {
 /// Le formulaire lu en types du domaine, ou le champ en cause et le message.
 fn parse(state: &AppState, draft: &Draft) -> Result<(ResponseTitle, Translation), (&'static str, &'static str)> {
     let title = ResponseTitle::parse(&draft.title).map_err(|_| ("responses-field-title", "responses-error-title"))?;
+    Ok((title, translation(state, &draft.body, &draft.email)?))
+}
+
+/// Texte commun et texte d'email facultatif (vide = absent), ou le champ en cause et le message.
+pub(crate) fn translation(
+    state: &AppState,
+    body: &str,
+    email: &str,
+) -> Result<Translation, (&'static str, &'static str)> {
     let allowed = &state.settings.allowed_links;
-    let body = ResponseText::parse(&draft.body, TextKind::Common, allowed)
+    let body = ResponseText::parse(body, TextKind::Common, allowed)
         .map_err(|error| ("responses-field-body", text_error(error)))?;
-    let email = if draft.email.trim().is_empty() {
+    let email = if email.trim().is_empty() {
         None
     } else {
-        let parsed = ResponseText::parse(&draft.email, TextKind::Email, allowed);
+        let parsed = ResponseText::parse(email, TextKind::Email, allowed);
         Some(parsed.map_err(|error| ("responses-field-email", text_error(error)))?)
     };
-    let translation = Translation::new(body, email).map_err(|_| ("responses-field-body", "responses-error-links"))?;
-    Ok((title, translation))
+    Translation::new(body, email).map_err(|_| ("responses-field-body", "responses-error-links"))
 }
 
 pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
