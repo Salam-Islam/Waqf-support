@@ -58,6 +58,8 @@ struct Message {
     delivery: Option<&'static str>,
     /// Échec ou résultat inconnu : style de danger.
     delivery_failed: bool,
+    /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
+    refresh: bool,
     warnings: Vec<&'static str>,
 }
 
@@ -106,6 +108,7 @@ impl Message {
             day: None,
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
+            refresh: false,
             inbound: row.kind == "inbound",
             author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
@@ -145,6 +148,8 @@ struct ConversationPage<'a> {
     older: i64,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
+    /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
+    refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
@@ -425,6 +430,7 @@ pub(crate) async fn page(
         .into_iter()
         .map(|row| {
             let day = utc_day(row.at_us);
+            let row_at_us = row.at_us;
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
@@ -435,6 +441,11 @@ pub(crate) async fn page(
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             message.resend = can && message.delivery == Some("reply-unknown");
+            let window_us =
+                i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
+            // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
+            let age_us = now.as_unix_micros().saturating_sub(row_at_us);
+            message.refresh = message.delivery == Some("reply-queued") && (-window_us..window_us).contains(&age_us);
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message
@@ -502,6 +513,7 @@ pub(crate) async fn page(
             messages,
             older,
             reply_version,
+            refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             snoozed_until: head
                 .snoozed_until

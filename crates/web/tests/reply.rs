@@ -140,7 +140,10 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     assert_eq!(queued(&pool).await?, (1, 1));
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains("<p dir=\"auto\">Wa alaykum salam,<br>C&#39;est corrigé.</p>"), "{html}");
-    assert!(html.contains("badge-delivery\">en file d&#39;envoi</span>"), "{html}");
+    // Réponse juste mise en file : sa pastille se relit seule (P1-T20h).
+    assert!(html.contains("class=\"badge-delivery\" hx-get="), "{html}");
+    let trigger = format!("hx-trigger=\"load delay:{}s\">en file", domain::limits::DELIVERY_REFRESH_INTERVAL_SECS);
+    assert!(html.contains(&trigger), "{html}");
     assert_eq!(post(&app, 999_999, &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }

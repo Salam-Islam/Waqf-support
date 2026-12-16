@@ -40,6 +40,7 @@
 {%- endif %}
 {%- endif %}
 </header>
+<p id="delivery-news" class="visually-hidden" role="status"></p>
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
 {%- if !others_open.is_empty() %}
 <details class="warnings history">
@@ -70,7 +71,7 @@
 <div class="message-main">
 <p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
-{%- if let Some(key) = m.delivery %} <span class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}">{{ tr.msg(key) }}</span>{% endif %}</p>
+{%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
 <div class="warnings" role="note">
 {%- for w in m.warnings %}

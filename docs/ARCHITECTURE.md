@@ -56,7 +56,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Existe** — Caddy (déploiement), `web` (inbox, conversation, connexion, tags, réponses ; voir §9), `domain`, `mail` (IMAP, SMTP, MIME, threading, nettoyage HTML),
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
-- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE).
+- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE). En attendant, seule la pastille d'une réponse en file se relit par la page de la demande, 2 minutes au plus (P1-T20h).
 - **Prévu** — `KB` (crate `kb`, vide : une ligne de commentaire ; P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
