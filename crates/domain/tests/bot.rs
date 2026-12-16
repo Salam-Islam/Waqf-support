@@ -155,12 +155,10 @@ fn ac_p5_t1_bot_text_rules() {
     let both = Texts::new(vec![(fr(), text()), (ar, Label::parse("حسابي").unwrap())]).unwrap();
     assert_eq!(both.get(&ar).map(Label::as_str), Some("حسابي"));
     assert_eq!(both.entries().first().map(|(l, _)| *l), Some(ar));
-    let many: Vec<(Locale, Label)> = (0..=limits::BOT_LANGUAGES_MAX)
-        .map(|i| {
-            let code = [b'a' + u8::try_from(i / 26).unwrap(), b'a' + u8::try_from(i % 26).unwrap()];
-            (Locale::parse(std::str::from_utf8(&code).unwrap()).unwrap(), text())
-        })
-        .collect();
+    // 31 langues servies par le bot (latines, puis arabes avec un texte latin) : une de trop.
+    let codes = "fr en es de it pt nl tr id ms sq bs sw ha so wo ff ro pl sv da no fi cs hr sl az uz ar fa ur";
+    let many: Vec<(Locale, Label)> = codes.split(' ').map(|c| (Locale::parse(c).unwrap(), text())).collect();
+    assert_eq!(many.len(), limits::BOT_LANGUAGES_MAX + 1);
     assert_eq!(Texts::new(many.clone()), Err(BotError::Languages));
     assert!(Texts::new(many.into_iter().skip(1).collect()).is_ok());
 }
@@ -245,4 +243,74 @@ proptest! {
             prop_assert_eq!(outline.next_id(), next);
         }
     }
+}
+
+/// Lignes utiles d'un fichier d'exemples : ni vide ni commentaire, découpées sur les tabulations.
+#[cfg(test)]
+fn cases(file: &str) -> Vec<Vec<&str>> {
+    file.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect()).collect()
+}
+
+#[test]
+fn ac_p5_t1_length_counts_code_points() {
+    let file = include_str!("../../../fixtures/bot/lengths.txt");
+    let all = cases(file);
+    assert!(all.len() >= 10);
+    for case in all {
+        let (expected, text) = (case[0].parse::<usize>().unwrap(), case[1]);
+        assert_eq!(domain::bot::length(text), expected, "{}", case[2]);
+    }
+    // 60 « é » écrits avec l'accent combinant (120 points de code saisis) tiennent dans un bouton.
+    assert!(Label::parse(&"e\u{301}".repeat(limits::BOT_LABEL_MAX_CHARS)).is_ok());
+    assert!(Label::parse(&"e\u{301}".repeat(limits::BOT_LABEL_MAX_CHARS + 1)).is_err());
+    // Le texte enregistré est la forme normalisée.
+    assert_eq!(Label::parse("e\u{301}te\u{301}").map(|l| l.as_str().to_owned()), Ok("été".to_owned()));
+    assert_eq!(Message::parse("\u{212B}").map(|m| m.as_str().to_owned()), Ok("Å".to_owned()));
+    // Les signes diacritiques se comptent lettre et signes séparés (NFD), que la saisie soit composée ou non.
+    assert!(Label::parse("a\u{301}\u{302}\u{303}\u{304}").is_ok());
+    assert!(Label::parse("\u{E1}\u{302}\u{303}\u{304}").is_ok());
+    let too_many = Err(BotError::Text(ResponseError::TooManyMarks));
+    assert_eq!(Label::parse("a\u{301}\u{302}\u{303}\u{304}\u{305}"), too_many);
+    assert_eq!(Label::parse("\u{E1}\u{302}\u{303}\u{304}\u{305}"), too_many);
+    assert_eq!(Label::parse("\u{1EA5}\u{303}\u{304}\u{305}"), too_many);
+}
+
+#[test]
+fn ac_p5_t1_forbidden_chars_rejected() {
+    let file = include_str!("../../../fixtures/bot/scripts.txt");
+    let all = cases(file);
+    assert!(all.len() >= 10);
+    for case in all {
+        let (verdict, locale, text, note) = (case[0], Locale::parse(case[1]).unwrap(), case[2], case[3]);
+        let label = Texts::new(vec![(locale, Label::parse(text).unwrap())]);
+        let message = Texts::new(vec![(locale, Message::parse(text).unwrap())]);
+        match verdict {
+            "admis" => assert!(label.is_ok() && message.is_ok(), "{note}"),
+            _ => assert!(matches!(label, Err(BotError::Script)) && matches!(message, Err(BotError::Script)), "{note}"),
+        }
+    }
+}
+
+#[test]
+fn ac_p5_t1_contact_in_text_rejected() {
+    let refused = [
+        ("ｗｗｗ．example．org", ResponseError::WebAddress),
+        ("ｅｘａｍｐｌｅ．ｃｏｍ", ResponseError::WebAddress),
+        ("aide＠example.org", ResponseError::EmailAddress),
+        ("aide﹫example.org", ResponseError::EmailAddress),
+        ("𝟎𝟔𝟏𝟐𝟑𝟒𝟓𝟔", ResponseError::Number),
+        ("۰۶ ۱۲ ۳۴ ۵۶", ResponseError::Number),
+        ("０６－１２－３４－５６", ResponseError::Number),
+        ("①②③④⑤⑥⑦", ResponseError::Number),
+        ("https：／／x", ResponseError::WebAddress),
+        // Seule la forme NFKC les ramène à des lettres et des points ordinaires.
+        ("ⓔⓧⓐⓜⓟⓛⓔ․ⓒⓞⓜ", ResponseError::WebAddress),
+        ("exemple·com", ResponseError::WebAddress),
+        ("ⓦⓦⓦ.exemple", ResponseError::WebAddress),
+    ];
+    for (text, expected) in refused {
+        assert_eq!(Message::parse(text), Err(BotError::Text(expected)), "{text:?}");
+        assert_eq!(Label::parse(text), Err(BotError::Text(expected)), "{text:?}");
+    }
+    assert!(Message::parse("Six chiffres : 123456").is_ok());
 }
