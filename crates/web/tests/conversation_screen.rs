@@ -209,7 +209,7 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     assert!(articles[0].contains(">00:53 UTC</time>"), "{}", articles[0]);
     assert!(articles.iter().all(|a| !a.contains(" · ")), "plus de point médian entre auteur, heure et état");
     assert!(articles[1].contains("<bdi>Aïcha</bdi>") && articles[1].contains(">00:43 UTC</time>"), "{}", articles[1]);
-    assert!(articles[1].contains("<span class=\"badge-delivery\">envoyée</span>"), "{}", articles[1]);
+    assert!(articles[1].contains("class=\"badge-delivery\">envoyée</span>"), "{}", articles[1]);
     assert!(
         articles[3].contains("badge badge-danger") && articles[3].contains("échec de l&#39;envoi"),
         "{}",
@@ -307,7 +307,8 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     );
     let (_, html) = get(&app, &format!("/c/WS-{taken}?view=open"), &agent).await?;
     assert!(!html.contains("Me l&#39;assigner") && !html.contains("Me l'assigner"), "déjà assignée");
-    assert!(html.contains("Adresse non vérifiée") && !html.contains("Adresse vérifiée"), "{html}");
+    // Pour qui répond, la mise en garde est sur la ligne du destinataire seulement (P1-T20g).
+    assert!(html.contains("adresse pas vérifiée") && !html.contains("Adresse vérifiée"), "{html}");
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
     assert!(html.contains("Adresse vérifiée") && !html.contains("Adresse non vérifiée"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
@@ -635,8 +636,8 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R
     let stranger = conv(&pool, &widget, "Texte d'un inconnu", "open", 20).await?;
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     let (_, banner) = html.split_once("class=\"warnings history\"").ok_or("bandeau absent")?;
-    let (banner, _) = banner.split_once("</div>").ok_or("bandeau")?;
-    assert!(banner.contains("d&#39;autres demandes en cours : <span class=\"count\">3</span>"), "{banner}");
+    let (banner, _) = banner.split_once("</details>").ok_or("bandeau")?;
+    assert!(banner.contains("Autres demandes en cours : <span class=\"count\">3</span>"), "{banner}");
     assert!(banner.contains(&format!("href=\"/c/WS-{paused}?view=open\"")), "{banner}");
     assert!(!banner.contains(&format!("WS-{stranger}")), "adresse non confirmée hors du bandeau : {banner}");
     assert!(banner.contains(&format!("href=\"/c/WS-{assigned}?view=open\"")), "{banner}");
@@ -688,7 +689,7 @@ async fn ac_p1_t15_unverified_contact_page_shows_count_only(pool: PgPool) -> R<(
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     // La liste de gauche montre toute la vue (droits de l'agent) ; la demande et son panneau ne relient rien.
     let (_, html) = html.split_once("<header class=\"conv-header\">").ok_or("demande")?;
-    for secret in ["secret-de-la-fiche", "autre-secret", "d&#39;autres demandes en cours", "Résolue"] {
+    for secret in ["secret-de-la-fiche", "autre-secret", "Autres demandes en cours", "Résolue"] {
         assert!(!html.contains(secret), "{secret} : {html}");
     }
     for n in fiche {
@@ -710,7 +711,7 @@ async fn ac_p1_t15_banner_count_is_exact_beyond_the_list(pool: PgPool) -> R<()> 
     }
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
     let (_, banner) = html.split_once("class=\"warnings history\"").ok_or("bandeau absent")?;
-    let (banner, _) = banner.split_once("</div>").ok_or("bandeau")?;
+    let (banner, _) = banner.split_once("</details>").ok_or("bandeau")?;
     // Cinq listées au plus, mais le nombre exact.
     assert!(banner.contains("<span class=\"count\">7</span>"), "{banner}");
     assert_eq!(banner.matches("<li>").count(), 5, "{banner}");
@@ -835,5 +836,89 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     let form = html.split(&format!("hx-post=\"/c/WS-{open}/reply\"")).nth(1).ok_or("formulaire")?;
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
     assert!(form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !form.contains("pas vérifiée"), "{form}");
+    Ok(())
+}
+
+/// Retest du 16 déc. : l'écran d'une demande reste lisible à 1 280 px. Le bandeau des autres demandes en cours est replié
+/// sur une ligne (nombre, et « Doublon possible » s'il y en a un) ; le sujet a sa propre ligne sous le nom, au lieu de
+/// partager la sienne avec le numéro et le statut ; « adresse non vérifiée » ne se lit qu'au-dessus du champ de réponse
+/// (le panneau la garde pour qui ne peut pas répondre) ; la fin du délai d'annulation est dite aux lecteurs d'écran sans
+/// rester affichée, la pastille du message portant l'état.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_conversation_screen_stays_compact(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    let current = conv(&pool, &nadia, "Horaires faux depuis lundi", "pending", 10).await?;
+    received(&pool, current, 0).await?;
+    let twin = conv(&pool, &nadia, "Mauvais horaires", "open", 50).await?;
+    received(&pool, twin, 2).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
+    let (_, banner) = html.split_once("<details class=\"warnings history\">").ok_or("bandeau replié absent")?;
+    let (banner, _) = banner.split_once("</details>").ok_or("fin du bandeau")?;
+    let (summary, list) = banner.split_once("</summary>").ok_or("résumé")?;
+    assert!(summary.contains("<span class=\"count\">1</span>") && summary.contains("Doublon possible"), "{summary}");
+    assert!(list.contains(&format!("href=\"/c/WS-{twin}?view=open\"")), "{list}");
+    // En-tête : le nom, puis numéro et statut sur la même ligne ; le sujet seul sur la ligne suivante.
+    let (_, header) = html.split_once("<header class=\"conv-header\">").ok_or("en-tête")?;
+    let (header, _) = header.split_once("</header>").ok_or("fin de l'en-tête")?;
+    let (title, rest) = header.split_once("</h1>").ok_or("titre")?;
+    assert!(title.contains("<bdi>Nadia</bdi>"), "{title}");
+    let (line, subject) = rest.split_once("<p class=\"conv-sub\">").ok_or("ligne du sujet")?;
+    assert!(line.contains(&format!(">WS-{current}<")) && line.contains("badge-status"), "{line}");
+    let (subject, _) = subject.split_once("</p>").ok_or("fin du sujet")?;
+    assert_eq!(subject, "<bdi>Horaires faux depuis lundi</bdi>", "{subject}");
+    // Une seule mise en garde sur l'adresse pour qui répond.
+    assert_eq!(html.matches("pas vérifiée").count() + html.matches("non vérifiée").count(), 1, "{html}");
+    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
+    assert!(!aside.contains("non vérifiée") && aside.contains("nadia@example.net"), "{aside}");
+    assert!(html.contains("<p id=\"cancel-expired\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
+    // Sans champ de réponse, le panneau garde la mise en garde.
+    let (_, html) = get(&app, &format!("/c/WS-{current}"), &viewer).await?;
+    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
+    assert!(aside.contains("Adresse non vérifiée"), "{aside}");
+    Ok(())
+}
+
+/// Retest du 16 déc. : après l'envoi, la pastille restait « en file d'envoi » jusqu'au rechargement de la page. Une
+/// réponse récente encore en file relit sa seule pastille sur la page de la demande toutes les quelques secondes ; la
+/// relecture s'arrête d'elle-même une fois la réponse partie, en échec, ou trop ancienne (borne : pas de boucle sans fin).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let number = conv(&pool, &nadia, "Horaires", "pending", 600).await?;
+    msg(&pool, number, "inbound", "Salam", 600, "none", false).await?;
+    let window = i64::try_from(domain::limits::DELIVERY_REFRESH_WINDOW_SECS)?;
+    msg(&pool, number, "public_reply", "récente", 20, "queued", false).await?;
+    msg(&pool, number, "public_reply", "ancienne", window + 1, "queued", false).await?;
+    msg(&pool, number, "public_reply", "partie", 15, "sent", false).await?;
+    msg(&pool, number, "public_reply", "ratée", 10, "failed", false).await?;
+    msg(&pool, number, "public_reply", "future", -(window + 1), "queued", false).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}?view=open"), &agent).await?;
+    let badge = |body: &str| -> R<String> {
+        let (before, _) = html.split_once(body).ok_or("message absent")?;
+        let article = before.rsplit("<article").next().ok_or("article")?;
+        let (_, meta) = article.split_once("<p class=\"message-meta\">").ok_or("ligne du message")?;
+        Ok(meta.split("</p>").next().unwrap_or_default().to_owned())
+    };
+    let recent = badge("récente")?;
+    let id = recent.split("id=\"delivery-").nth(1).and_then(|s| s.split('"').next()).ok_or("id de la pastille")?;
+    for attribute in [
+        format!("hx-get=\"/c/WS-{number}\""),
+        format!("hx-select=\"#delivery-{id}\""),
+        "hx-swap=\"outerHTML ignoreTitle:true\"".to_owned(),
+        format!("hx-trigger=\"load delay:{}s\"", domain::limits::DELIVERY_REFRESH_INTERVAL_SECS),
+    ] {
+        assert!(recent.contains(&attribute), "{attribute} : {recent}");
+    }
+    assert!(recent.contains("en file d&#39;envoi") || recent.contains("en file d'envoi"), "{recent}");
+    assert!(html.contains("<p id=\"delivery-news\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
+    for done in ["ancienne", "partie", "ratée", "future"] {
+        let meta = badge(done)?;
+        assert!(meta.contains("id=\"delivery-") && !meta.contains("hx-get"), "{done} : {meta}");
+    }
     Ok(())
 }
