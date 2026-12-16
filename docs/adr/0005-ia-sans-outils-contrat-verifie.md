@@ -1,6 +1,6 @@
 # ADR 0005 — IA sans outils, à sortie contractuelle vérifiée par du code
 
-- Statut : accepté
+- Statut : accepté ; modèles par défaut remplacés par l'ADR 0018 (16 déc. 2026 : port compatible OpenAI, modèle local d'abord)
 - Décision : les LLM ne reçoivent aucun outil et produisent un JSON conforme à un schéma. Des vérifications pures (`ai::verify`, V1 à V10) contrôlent :
   - les citations : sous-chaînes exactes des sources ;
   - les URL : liste blanche ;

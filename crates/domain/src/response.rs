@@ -169,20 +169,23 @@ fn check_chars(text: &str) -> Result<(), ResponseError> {
     Ok(())
 }
 
-/// Copie repliée pour chercher des coordonnées : signes pleine chasse ramenés à l'ASCII, points et arobases de
-/// substitution ramenés aux leurs. Les chiffres de toutes les écritures sont reconnus par `char::is_numeric`.
-fn fold(c: char) -> char {
+/// Copie repliée pour chercher des coordonnées (ici et dans le masquage de `ai::redact`) : signes pleine chasse ramenés
+/// à l'ASCII, points et arobases de substitution ramenés aux leurs. Les chiffres de toutes les écritures sont reconnus
+/// par `char::is_numeric`.
+pub fn fold(c: char) -> char {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
         '\u{2024}' | '\u{3002}' | '\u{FE12}' | '\u{FE52}' | '\u{FF61}' => '.',
         '\u{FE6B}' => '@',
+        '\u{2236}' => ':',
+        '\u{2044}' | '\u{2215}' => '/',
         _ => c,
     }
 }
 
 /// Un mot qui ressemble à une adresse web : `www.…`, ou `nom.extension` (extension en lettres) dans un des morceaux
 /// que séparent les signes autres que lettres, chiffres, `.` et `-` (`site:exemple.com`, `exemple.com?x`).
-fn web_like(word: &str) -> bool {
+pub fn web_like(word: &str) -> bool {
     let domain = |piece: &str| {
         let tail = piece.rsplit('.').next().unwrap_or_default();
         piece.contains('.')
