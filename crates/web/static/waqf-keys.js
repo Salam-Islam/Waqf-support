@@ -36,17 +36,18 @@
     };
     opener.addEventListener("click", openHelp);
 
-    // Menu « Reporter » (P1-T20b) : Échap le ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
+    // Menus « Reporter » (P1-T20b) et du profil (P1-T20d) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
     document.addEventListener("keydown", (event) => {
-      const menu = event.key === "Escape" ? document.querySelector("details.snooze-menu[open]") : null;
+      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu)[open]") : null;
       if (!menu) return;
       menu.open = false;
       menu.querySelector("summary")?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
-      const menu = document.querySelector("details.snooze-menu[open]");
-      if (menu && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu)[open]")) {
+        if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+      }
     });
     // Après un choix refusé (version périmée), le menu ne reste pas ouvert par-dessus le message.
     document.addEventListener("htmx:after:request", (event) => {

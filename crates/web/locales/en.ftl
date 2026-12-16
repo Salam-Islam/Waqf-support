@@ -316,3 +316,6 @@ responses-error-edit-denied = only editors change a public or official response;
 responses-error-conflict = someone saved another version in the meantime. The current text is shown; save again to keep yours.
 responses-error-source = the French text changed in the meantime: read it, then save the translation again.
 responses-error-archived = this response is archived; restore it to change it.
+profile-menu = Profile and language
+profile-language = Interface language
+profile-logout = Sign out

@@ -5,7 +5,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
+use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
@@ -27,7 +27,7 @@ fn field(form: &[u8]) -> Option<String> {
 }
 
 fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> Response {
-    no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
+    no_store((code, state.i18n.negotiate(headers).msg(id)).into_response())
 }
 
 #[derive(Clone, Copy)]

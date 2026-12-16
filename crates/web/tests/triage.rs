@@ -415,7 +415,10 @@ async fn ac_p1_t13c_agent_can_correct_language_audited(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains(r#"<option value="ar" lang="ar" selected>العربية</option>"#), "{html}");
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
-    assert!(html.contains(r#"<dd><bdi lang="ar">العربية</bdi></dd>"#) && !html.contains("/language"), "{html}");
+    assert!(
+        html.contains(r#"<dd><bdi lang="ar">العربية</bdi></dd>"#) && !html.contains(&format!("WS-{n}/language")),
+        "{html}"
+    );
     // Une langue hors de la liste (écrite avant elle) s'affiche par son code, sans être proposée ; seule une forme
     // canonique entre en base (migration 0033).
     sqlx::query("UPDATE conversations SET language = 'fa' WHERE number = $1").bind(n).execute(&pool).await?;

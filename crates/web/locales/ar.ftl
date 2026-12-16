@@ -316,3 +316,6 @@ responses-error-edit-denied = لا يعدّل الرد العام أو الرس�
 responses-error-conflict = حفظ شخص آخر نسخة أخرى في الأثناء. النص الحالي معروض؛ احفظ مرة أخرى للإبقاء على نصك.
 responses-error-source = تغيّر النص الفرنسي في الأثناء: اقرأه ثم احفظ الترجمة مرة أخرى.
 responses-error-archived = هذا الرد مؤرشف؛ استعده لتعديله.
+profile-menu = الملف الشخصي واللغة
+profile-language = لغة الواجهة
+profile-logout = تسجيل الخروج

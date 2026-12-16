@@ -1,6 +1,8 @@
-//! Langue de l'interface (Fluent, NFR-5) : FR, AR, EN, choisie d'après `Accept-Language` en attendant le profil de l'agent.
+//! Langue de l'interface (Fluent, NFR-5) : FR, AR, EN. Le choix de l'agent (menu du profil, cookie `__Host-waqf-lang`,
+//! P1-T20d) passe avant `Accept-Language`.
 
-use axum::http::HeaderValue;
+use axum::http::HeaderMap;
+use axum::http::header::{ACCEPT_LANGUAGE, COOKIE};
 use domain::Locale;
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
@@ -38,13 +40,33 @@ impl I18n {
         Ok(Self(catalogs))
     }
 
-    /// Première langue livrée citée par le navigateur (ordre de l'en-tête), sinon le français.
-    pub(crate) fn negotiate(&self, accept_language: Option<&HeaderValue>) -> Tr<'_> {
-        let wanted = accept_language.and_then(|v| v.to_str().ok()).unwrap_or_default();
+    /// Langue choisie par l'agent si elle est livrée, sinon la première langue livrée citée par le navigateur (ordre de
+    /// l'en-tête), sinon le français.
+    pub(crate) fn negotiate(&self, headers: &HeaderMap) -> Tr<'_> {
+        if let Some(chosen) =
+            chosen_language(headers).and_then(|code| self.0.iter().find(|c| c.locale.as_str() == code))
+        {
+            return Tr(Some(chosen));
+        }
+        let wanted = headers.get(ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).unwrap_or_default();
         let tags = wanted.split(',').filter_map(|item| Locale::parse(item.split(';').next()?.trim()).ok());
         let chosen = tags.filter_map(|locale| self.0.iter().find(|c| c.locale == locale)).next();
         Tr(chosen.or_else(|| self.0.first()))
     }
+}
+
+/// Cookie du choix de langue (P1-T20d) : une des langues livrées, rien d'autre.
+pub(crate) const LANGUAGE_COOKIE: &str = "__Host-waqf-lang";
+
+/// Code d'une langue livrée, ou `None`.
+pub(crate) fn shipped(code: &str) -> Option<&'static str> {
+    CATALOGS.into_iter().map(|(known, _)| known).find(|known| *known == code)
+}
+
+/// Langue du cookie de choix, si c'est une langue livrée.
+fn chosen_language(headers: &HeaderMap) -> Option<&'static str> {
+    let pairs = headers.get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
+    pairs.filter_map(|pair| pair.trim().strip_prefix(LANGUAGE_COOKIE)?.strip_prefix('=')).find_map(shipped)
 }
 
 /// Traducteur d'une page. `None` seulement si aucun catalogue n'est chargé (impossible après `load`).

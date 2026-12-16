@@ -316,3 +316,6 @@ responses-error-edit-denied = seuls les rédacteurs modifient une réponse publi
 responses-error-conflict = quelqu'un a enregistré une autre version entre-temps. Le texte en vigueur est affiché ; enregistrez de nouveau pour garder le vôtre.
 responses-error-source = le français a changé entre-temps : relisez-le, puis enregistrez de nouveau la traduction.
 responses-error-archived = cette réponse est archivée ; restaurez-la pour la modifier.
+profile-menu = Profil et langue
+profile-language = Langue de l'interface
+profile-logout = Se déconnecter

@@ -166,7 +166,18 @@ bdi { overflow-wrap: anywhere; }
 /* Pied de la colonne : liens d'administration, recherche (Ctrl K), puis l'agent et l'aide des raccourcis. */
 .tools { display: flex; flex-direction: column; gap: 0.5rem; margin-block-start: auto; }
 .agent-bar { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.375rem 0.125rem; font-weight: 500; }
-.agent-bar p { flex: 1; min-inline-size: 0; }
+.profile-menu { position: relative; flex: 1; min-inline-size: 0; }
+.profile-menu > summary { display: flex; align-items: center; gap: 0.625rem; padding: 0.25rem; border-radius: 0.5rem; list-style: none; cursor: pointer; }
+.profile-menu > summary::-webkit-details-marker { display: none; }
+.profile-menu > summary bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.profile-menu > summary:hover, .profile-menu[open] > summary { background: var(--surface); }
+.profile-choices { position: absolute; z-index: 5; inset-block-end: calc(100% + 0.25rem); inset-inline: 0; display: flex; flex-direction: column; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), 0 0.25rem 1rem rgb(0 0 0 / 0.12); font-weight: 400; }
+.profile-choices p { margin: 0 0 0.25rem; padding-inline: 0.5rem; color: var(--muted); font-size: 0.8125rem; }
+.profile-choices form { margin: 0; }
+.profile-choices button { inline-size: 100%; min-block-size: 2rem; padding-inline: 0.5rem; border-radius: 0.375rem; color: var(--text); text-align: start; text-decoration: none; }
+.profile-choices button:hover { background: var(--surface); }
+.profile-choices button[aria-pressed="true"] { font-weight: 600; }
+.profile-choices > form { margin-block-start: 0.25rem; border-block-start: 1px solid var(--hairline); padding-block-start: 0.25rem; }
 .agent-bar .avatar { inline-size: 1.75rem; block-size: 1.75rem; font-size: 0.8125rem; }
 .palette-open span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .zone-views .palette-open { margin: 0; padding-inline: 0; }

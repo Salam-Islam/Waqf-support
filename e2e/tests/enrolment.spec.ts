@@ -1577,3 +1577,31 @@ test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
     }
   }
 });
+
+test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
+  // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
+  // recharge la page dans cette langue.
+  const { context, tab } = await signedInTab(browser, info, { language: "ar" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/inbox?view=open");
+  await expect(tab.locator("html")).toHaveAttribute("dir", "rtl");
+  const summary = tab.locator(".profile-menu > summary");
+  await summary.focus();
+  await tab.keyboard.press("Enter");
+  const english = tab.getByRole("button", { name: "English" });
+  await expect(english).toBeVisible();
+  const box = await tab.locator(".profile-choices").boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= laptop.width).toBeTruthy();
+  await tab.keyboard.press("Escape");
+  await expect(english).toBeHidden();
+  await expect(summary).toBeFocused();
+  await tab.keyboard.press("Enter");
+  await tab.keyboard.press("Tab");
+  await tab.keyboard.press("Tab");
+  await tab.keyboard.press("Tab");
+  await expect(english).toBeFocused();
+  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+  await expect(tab.locator("html")).toHaveAttribute("lang", "en");
+  expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe("/inbox?view=open");
+  await context.close();
+});

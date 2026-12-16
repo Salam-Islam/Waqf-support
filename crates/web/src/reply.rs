@@ -6,7 +6,7 @@
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
+use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
@@ -51,7 +51,7 @@ fn version(text: &str) -> Option<Version> {
 
 /// Message d'état traduit, affiché dans `#reply-status`.
 fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> Response {
-    no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
+    no_store((code, state.i18n.negotiate(headers).msg(id)).into_response())
 }
 
 /// Collision à l'envoi : la demande a changé depuis l'ouverture de la page.
@@ -62,7 +62,7 @@ struct Stale<'a> {
 }
 
 fn stale(state: &AppState, headers: &HeaderMap) -> Response {
-    let mut res = render(&Stale { tr: state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)) });
+    let mut res = render(&Stale { tr: state.i18n.negotiate(headers) });
     if res.status() == StatusCode::OK {
         *res.status_mut() = StatusCode::CONFLICT;
     }
@@ -186,7 +186,7 @@ pub(crate) async fn post(
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
         Ok(Outcome::Confirm(others)) => {
-            let mut res = render(&Confirm { tr: state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)), others });
+            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), others });
             if res.status() == StatusCode::OK {
                 *res.status_mut() = StatusCode::CONFLICT;
             }
