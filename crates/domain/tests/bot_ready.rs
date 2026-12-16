@@ -142,6 +142,7 @@ fn ac_p5_t1_unusable_response_not_ready() {
         (Some(ResponseUse::Archived), Code::ResponseArchived),
         (Some(ResponseUse::AgentsOnly), Code::ResponseAgentsOnly),
         (Some(ResponseUse::EmailVariables), Code::ResponseEmailVariables),
+        (Some(ResponseUse::LinkRefused), Code::ResponseLinkRefused),
     ];
     for (state, code) in cases {
         let (lines, _) = good();
@@ -179,11 +180,22 @@ fn ac_p5_t1_missing_served_language_not_ready() {
     assert_eq!(
         errors(&check(&outline(lines.clone()), &served(), &responses)),
         [
-            (Code::MissingText, Place::Welcome, ar),
-            (Code::MissingText, Place::Line(id(1)), ar),
+            (Code::MissingMessage, Place::Welcome, ar),
+            (Code::MissingLabel, Place::Line(id(1)), ar),
             (Code::MissingAnswerText, Place::Line(id(2)), ar),
-            (Code::MissingText, Place::Line(id(3)), ar),
+            (Code::MissingLabel, Place::Line(id(3)), ar),
         ]
+    );
+    // Le message d'un thème seul manque : l'écran sait lequel des deux textes compléter.
+    let message_only = vec![
+        welcome(),
+        Line::Theme { id: id(1), label: labels("Compte", Some("حساب")), message: messages("Quel souci ?", None) },
+        topic(2, TopicKind::Team),
+        topic(3, TopicKind::Team),
+    ];
+    assert_eq!(
+        errors(&check(&outline(message_only), &served(), &[])),
+        [(Code::MissingMessage, Place::Line(id(1)), ar)]
     );
     // Servi en français seulement, le même plan est prêt.
     assert_eq!(check(&outline(lines), &[lang("fr")], &responses), none());
@@ -201,6 +213,19 @@ fn ac_p5_t1_sensitive_only_official_procedure() {
     );
     assert_eq!(check(&plan(TopicKind::Answer(rid(1))), &served(), &[(rid(1), official)]), none());
     assert_eq!(check(&plan(TopicKind::Team), &served(), &[]), none());
+    assert_eq!(
+        errors(&check(&plan(TopicKind::Unanswered), &served(), &[])),
+        [(Code::NoResponse, Place::Line(id(2)), None)]
+    );
+    // Seule la marque « demande délicate » exige une procédure officielle.
+    let catch_all = Line::Topic {
+        id: id(2),
+        label: labels("Autre", Some("آخر")),
+        kind: TopicKind::Answer(rid(1)),
+        mark: TopicMark::CatchAll,
+    };
+    let lines = vec![welcome(), theme(1), topic(3, TopicKind::Team), catch_all];
+    assert_eq!(check(&outline(lines), &served(), &[(rid(1), usable(80))]), none());
 }
 
 #[test]
@@ -224,7 +249,7 @@ fn ac_p5_t1_findings_complete_and_ordered() {
     assert_eq!(
         all,
         [
-            (Level::Error, Code::MissingText, Place::Welcome),
+            (Level::Error, Code::MissingMessage, Place::Welcome),
             (Level::Advice, Code::LongLabel, Place::Line(id(1))),
             (Level::Advice, Code::CatchAllNotLast, Place::Line(id(2))),
             (Level::Error, Code::NoResponse, Place::Line(id(3))),
@@ -234,6 +259,15 @@ fn ac_p5_t1_findings_complete_and_ordered() {
     );
     assert_eq!(found.first().and_then(|f| f.locale), Some(lang("ar")));
     assert_eq!(found.get(1).and_then(|f| f.locale), Some(lang("fr")));
+    // Un bouton long dans une langue non servie n'est pas signalé.
+    let lines = vec![
+        welcome(),
+        Line::Theme { id: id(1), label: labels("Compte", Some(&long)), message: messages("?", Some("؟")) },
+        topic(2, TopicKind::Team),
+        topic(3, TopicKind::Team),
+    ];
+    assert_eq!(advice(&check(&outline(lines.clone()), &[lang("fr")], &[])), []);
+    assert_eq!(advice(&check(&outline(lines), &served(), &[])), [(Code::LongLabel, Place::Line(id(1)))]);
     // Limites exactes : bouton de 40 caractères et « pour tout le reste » en dernier, sans conseil.
     let edge = "a".repeat(limits::BOT_LABEL_ADVICE_CHARS);
     let lines = vec![
@@ -323,13 +357,14 @@ fn rank(plan: &Outline, place: Place) -> usize {
 proptest! {
     #[test]
     fn prop_bot_ready_iff_no_error((plan, responses) in any_plan(), fr_only in any::<bool>()) {
-        let served = if fr_only { vec![lang("fr")] } else { served() };
+        let served = if fr_only { vec![lang("fr")] } else { vec![lang("ar"), lang("fr")] };
         let found = check(&plan, &served, &responses);
         let blocked = found.iter().any(|f| f.level == Level::Error);
         match ready(&plan, &served, &responses) {
             Ok(done) => {
                 prop_assert!(!blocked);
                 prop_assert_eq!(done.outline(), &plan);
+                prop_assert_eq!(done.served(), &served[..]);
             }
             Err(all) => {
                 prop_assert!(blocked);
@@ -340,11 +375,12 @@ proptest! {
         let ranks: Vec<usize> = found.iter().map(|f| rank(&plan, f.place)).collect();
         prop_assert!(ranks.windows(2).all(|w| w.first() <= w.get(1)));
         for f in &found {
-            let with_locale = matches!(f.code, Code::MissingText | Code::MissingAnswerText | Code::LongLabel | Code::LongAnswer);
+            let with_locale = matches!(
+                f.code,
+                Code::MissingLabel | Code::MissingMessage | Code::MissingAnswerText | Code::LongLabel | Code::LongAnswer
+            );
             prop_assert_eq!(f.locale.is_some(), with_locale);
-            if matches!(f.code, Code::MissingText | Code::MissingAnswerText) {
-                prop_assert!(f.locale.is_some_and(|l| served.contains(&l)));
-            }
+            prop_assert!(f.locale.is_none_or(|l| served.contains(&l)));
         }
         // Chaque sujet sans réponse utilisable bloque.
         for topic in plan.themes().iter().flat_map(domain::bot::Theme::topics) {
@@ -357,5 +393,50 @@ proptest! {
                 prop_assert!(found.iter().any(|f| f.level == Level::Error && f.place == Place::Line(topic.id)));
             }
         }
+    }
+}
+
+/// Un plan prêt tiré au hasard : de 1 à 9 thèmes de 2 à 9 sujets, tous les textes en français et en arabe ; un sujet
+/// mène à l'équipe, à une réponse publique ou à une procédure officielle (seule permise à un sujet délicat).
+#[cfg(test)]
+fn any_ready_plan() -> impl Strategy<Value = (Outline, Vec<(ResponseId, ResponseUse)>)> {
+    let topic = (0_u8..3, prop_oneof![Just(TopicMark::Ordinary), Just(TopicMark::Sensitive)]);
+    let topics = prop::collection::vec(topic, 2..=9);
+    (prop::collection::vec(topics, 1..=9), 0_usize..1200).prop_map(|(themes, len)| {
+        let mut lines = vec![welcome()];
+        let mut next = 0;
+        for topics in themes {
+            next += 1;
+            lines.push(theme(next));
+            for (target, mark) in topics {
+                next += 1;
+                let kind = match (target, mark) {
+                    (0, _) => TopicKind::Team,
+                    (1, TopicMark::Ordinary) => TopicKind::Answer(rid(1)),
+                    _ => TopicKind::Answer(rid(2)),
+                };
+                lines.push(Line::Topic { id: id(next), label: labels("Sujet", Some("موضوع")), kind, mark });
+            }
+        }
+        let official = ResponseUse::Official { lengths: vec![(lang("fr"), len), (lang("ar"), len)] };
+        (outline(lines), vec![(rid(1), usable(len)), (rid(2), official)])
+    })
+}
+
+proptest! {
+    #[test]
+    fn prop_bot_ready_plan_accepted((plan, responses) in any_ready_plan(), twice in any::<bool>()) {
+        // Langues servies dans le désordre, parfois en double : triées et uniques dans le résultat.
+        let mut served = vec![lang("fr"), lang("ar")];
+        if twice {
+            served.push(lang("fr"));
+        }
+        let done = ready(&plan, &served, &responses);
+        prop_assert_eq!(done.as_ref().map(|d| d.served().to_vec()), Ok(vec![lang("ar"), lang("fr")]));
+        // Retirer l'arabe d'une réponse citée bloque.
+        let fr_only: Vec<(ResponseId, ResponseUse)> =
+            responses.iter().map(|(r, _)| (*r, ResponseUse::Official { lengths: vec![(lang("fr"), 10)] })).collect();
+        let cited = plan.themes().iter().flat_map(domain::bot::Theme::topics).any(|t| matches!(t.kind, TopicKind::Answer(_)));
+        prop_assert_eq!(ready(&plan, &served, &fr_only).is_err(), cited);
     }
 }

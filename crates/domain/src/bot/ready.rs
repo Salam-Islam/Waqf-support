@@ -1,7 +1,7 @@
 //! Vérification « prêt » (P5-T1b, BOT §4) : ce qui bloque la mise en ligne (erreur) et ce qui est seulement conseillé.
 //! Un constat ne porte que des codes et des identifiants, jamais de texte : il peut aller au journal ou à l'écran tel
-//! quel. Le stockage fournit l'état des réponses citées ; la revérification des liens et coordonnées avec la liste du
-//! jour, la taille de la table d'écrans et l'âge des traductions (V3) se font à la mise en ligne (P5-T3, P5-T4).
+//! quel. Le stockage fournit l'état des réponses citées, liens relus avec la liste du jour compris. La taille de la
+//! table d'écrans (après rendu des textes) et l'âge des traductions (V3) se vérifient à la mise en ligne (P5-T3b).
 
 use super::{Label, Outline, Texts, TopicId, TopicKind, TopicMark, length};
 use crate::{Locale, ResponseId, limits};
@@ -15,6 +15,8 @@ pub enum ResponseUse {
     Archived,
     /// Son texte commun cite une variable d'email (prénom, numéro de demande) que le bot ne connaît pas.
     EmailVariables,
+    /// Un de ses liens n'est plus dans la liste autorisée du jour (BOT §4, « revérifiés »).
+    LinkRefused,
     /// Publique : longueur du texte (en points de code) pour chaque langue écrite.
     Usable {
         lengths: Vec<(Locale, usize)>,
@@ -38,8 +40,10 @@ pub enum Level {
 pub enum Code {
     NoLanguage,
     NoTheme,
-    /// Un texte du plan manque dans une langue servie.
-    MissingText,
+    /// Le texte d'un bouton (thème ou sujet) manque dans une langue servie.
+    MissingLabel,
+    /// Le message de l'accueil ou d'un thème manque dans une langue servie.
+    MissingMessage,
     /// Le texte de la réponse citée manque dans une langue servie.
     MissingAnswerText,
     LongLabel,
@@ -51,6 +55,7 @@ pub enum Code {
     ResponseAgentsOnly,
     ResponseArchived,
     ResponseEmailVariables,
+    ResponseLinkRefused,
     SensitiveNotOfficial,
     CatchAllNotLast,
 }
@@ -69,7 +74,9 @@ pub struct Finding {
     pub locale: Option<Locale>,
 }
 
-/// Plan vérifié pour des langues servies : champs privés, construit seulement par [`ready`].
+/// Plan vérifié pour des langues servies : champs privés, construit seulement par [`ready`]. Il ne vaut que pour
+/// l'état des réponses lu à cet instant : la mise en ligne (P5-T3b) le refait dans sa transaction, puis vérifie la
+/// taille de la table d'écrans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     outline: Outline,
@@ -109,11 +116,12 @@ pub fn check(outline: &Outline, served: &[Locale], responses: &[(ResponseId, Res
     if outline.themes().is_empty() {
         out.error(Code::NoTheme, Place::Welcome, None);
     }
-    out.missing(Place::Welcome, &served, |l| outline.welcome().get(l).is_some());
+    out.missing(Code::MissingMessage, Place::Welcome, &served, |l| outline.welcome().get(l).is_some());
     for theme in outline.themes() {
         let place = Place::Line(theme.id);
-        out.missing(place, &served, |l| theme.label.get(l).is_some() && theme.message.get(l).is_some());
-        out.long_labels(place, &theme.label);
+        out.missing(Code::MissingLabel, place, &served, |l| theme.label.get(l).is_some());
+        out.missing(Code::MissingMessage, place, &served, |l| theme.message.get(l).is_some());
+        out.long_labels(place, &served, &theme.label);
         let count = theme.topics().len();
         if count < limits::BOT_TOPICS_PER_THEME_MIN {
             out.error(Code::TooFewTopics, place, None);
@@ -122,8 +130,8 @@ pub fn check(outline: &Outline, served: &[Locale], responses: &[(ResponseId, Res
         }
         for (rank, topic) in theme.topics().iter().enumerate() {
             let place = Place::Line(topic.id);
-            out.missing(place, &served, |l| topic.label.get(l).is_some());
-            out.long_labels(place, &topic.label);
+            out.missing(Code::MissingLabel, place, &served, |l| topic.label.get(l).is_some());
+            out.long_labels(place, &served, &topic.label);
             if let TopicKind::Answer(id) = &topic.kind {
                 out.answer(place, &served, topic.mark, responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
             } else if topic.kind == TopicKind::Unanswered {
@@ -155,15 +163,16 @@ impl Findings {
         self.0.push(Finding { level: Level::Advice, code, place, locale });
     }
 
-    /// Une erreur par langue servie où `present` est faux.
-    fn missing(&mut self, place: Place, served: &[Locale], present: impl Fn(&Locale) -> bool) {
+    /// Une erreur `code` par langue servie où `present` est faux.
+    fn missing(&mut self, code: Code, place: Place, served: &[Locale], present: impl Fn(&Locale) -> bool) {
         for locale in served.iter().filter(|l| !present(l)) {
-            self.error(Code::MissingText, place, Some(*locale));
+            self.error(code, place, Some(*locale));
         }
     }
 
-    fn long_labels(&mut self, place: Place, label: &Texts<Label>) {
-        for (locale, text) in label.entries() {
+    /// Un conseil par langue servie dont le bouton est long ; une langue non servie n'est pas montrée.
+    fn long_labels(&mut self, place: Place, served: &[Locale], label: &Texts<Label>) {
+        for (locale, text) in label.entries().iter().filter(|(l, _)| served.contains(l)) {
             if length(text.as_str()) > limits::BOT_LABEL_ADVICE_CHARS {
                 self.advice(Code::LongLabel, place, Some(*locale));
             }
@@ -176,6 +185,7 @@ impl Findings {
             Some(ResponseUse::AgentsOnly) => return self.error(Code::ResponseAgentsOnly, place, None),
             Some(ResponseUse::Archived) => return self.error(Code::ResponseArchived, place, None),
             Some(ResponseUse::EmailVariables) => return self.error(Code::ResponseEmailVariables, place, None),
+            Some(ResponseUse::LinkRefused) => return self.error(Code::ResponseLinkRefused, place, None),
             Some(ResponseUse::Official { lengths }) => lengths,
             Some(ResponseUse::Usable { lengths }) => {
                 if mark == TopicMark::Sensitive {
