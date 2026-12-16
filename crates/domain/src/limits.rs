@@ -420,11 +420,11 @@ pub const LANGUAGE_LEAD_PERCENT: usize = 150;
 pub const DUPLICATE_WINDOW: Duration = Duration::from_hours(24);
 
 /// Bibliothèque de réponses (P1-T12, BOT §4) : texte commun d'une réponse (macro et bot), en caractères au plus.
-pub const RESPONSE_TEXT_MAX_CHARS: usize = 1_200;
+pub const RESPONSE_TEXT_MAX_CHARS: usize = BOT_ANSWER_MAX_CHARS;
 /// Bibliothèque de réponses : texte d'email d'une réponse (variables, formule de politesse), en caractères au plus.
 pub const RESPONSE_EMAIL_TEXT_MAX_CHARS: usize = 5_000;
 /// Bibliothèque de réponses : liens par texte, au plus.
-pub const RESPONSE_LINKS_MAX: usize = 3;
+pub const RESPONSE_LINKS_MAX: usize = BOT_ANSWER_LINKS_MAX;
 /// Bibliothèque de réponses : signes diacritiques à la suite sur une même lettre, au plus.
 pub const RESPONSE_MARKS_MAX: usize = 4;
 /// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
@@ -441,3 +441,25 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
 pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
+
+// Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
+// ne sont pas réglables : la preuve K10 les suppose.
+/// Thèmes de l'accueil, au plus (boutons fixes non comptés).
+pub const BOT_THEMES_MAX: usize = 9;
+/// Sujets d'un thème, au plus (boutons fixes non comptés).
+pub const BOT_TOPICS_PER_THEME_MAX: usize = 9;
+/// Lignes du plan (accueil, thèmes, sujets), au plus : 91 possibles avec les deux limites ci-dessus.
+pub const BOT_LINES_MAX: usize = 100;
+/// Texte d'un bouton (thème ou sujet), en caractères au plus.
+pub const BOT_LABEL_MAX_CHARS: usize = 60;
+/// Message de l'accueil ou d'un thème, en caractères au plus.
+pub const BOT_MESSAGE_MAX_CHARS: usize = 300;
+/// Texte d'une réponse pour le bot (bibliothèque de réponses), en caractères au plus.
+pub const BOT_ANSWER_MAX_CHARS: usize = 1_200;
+/// Liens d'une réponse, au plus.
+pub const BOT_ANSWER_LINKS_MAX: usize = 3;
+/// Langues d'un texte du bot, au plus.
+pub const BOT_LANGUAGES_MAX: usize = 30;
+
+// L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
+const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
