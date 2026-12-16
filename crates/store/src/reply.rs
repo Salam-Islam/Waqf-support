@@ -95,6 +95,8 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .bind(i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
+    // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
+    crate::drafts::clear_in(&mut tx, &author.to_string(), &id).await?;
     tx.commit().await?;
     Ok(committed)
 }

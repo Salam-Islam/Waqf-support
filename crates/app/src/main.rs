@@ -387,6 +387,8 @@ async fn process(
     });
     // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt, son propre battement.
     let mut purge_pause = pause.named("purge_pieces_jointes");
+    // Purge des brouillons oubliés (P1-T12f), même tâche : son propre battement.
+    let mut drafts_pause = pause.named("purge_brouillons");
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
@@ -397,6 +399,7 @@ async fn process(
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
+        jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
         rendering,
     );
     Exit::Stopped
