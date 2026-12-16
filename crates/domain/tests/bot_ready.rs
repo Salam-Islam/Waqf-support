@@ -234,6 +234,20 @@ fn ac_p5_t1_findings_complete_and_ordered() {
     );
     assert_eq!(found.first().and_then(|f| f.locale), Some(lang("ar")));
     assert_eq!(found.get(1).and_then(|f| f.locale), Some(lang("fr")));
+    // Limites exactes : bouton de 40 caractères et « pour tout le reste » en dernier, sans conseil.
+    let edge = "a".repeat(limits::BOT_LABEL_ADVICE_CHARS);
+    let lines = vec![
+        welcome(),
+        Line::Theme { id: id(1), label: labels(&edge, Some("حساب")), message: messages("?", Some("؟")) },
+        topic(2, TopicKind::Team),
+        Line::Topic {
+            id: id(3),
+            label: labels("Autre", Some("آخر")),
+            kind: TopicKind::Team,
+            mark: TopicMark::CatchAll,
+        },
+    ];
+    assert_eq!(check(&outline(lines), &served(), &[]), none());
 }
 
 #[test]
