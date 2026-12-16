@@ -146,6 +146,13 @@ fn ac_p5_t2_old_format_still_reads() {
     assert_eq!(write(&read(&current, &allowed()).unwrap()).unwrap(), current);
 }
 
+/// `n` langues de deux lettres autres que le français (`aa`, `ab`…), chacune avec un texte, suivies d'une virgule.
+#[cfg(test)]
+fn languages(n: usize) -> String {
+    let codes = (b'a'..=b'z').flat_map(|a| (b'a'..=b'z').map(move |b| format!("{}{}", a as char, b as char)));
+    codes.filter(|c| c != "fr").take(n).map(|c| format!("\"{c}\": \"Oui.\",")).collect()
+}
+
 /// Fichiers hostiles : chacun porte la marque `SECRET` dans une clé ou une valeur.
 #[cfg(test)]
 fn hostile() -> Vec<(&'static str, Result<Exchange, FormatError>)> {
@@ -196,6 +203,16 @@ fn hostile() -> Vec<(&'static str, Result<Exchange, FormatError>)> {
         ("negative id", read_edited(|f| f.replacen("\"id\": 3,", "\"id\": -3,", 1))),
         ("syntax", read_edited(|f| f.replacen("\"format\": 1,", "\"format\": 1, SECRET", 1))),
         ("trailing", read_edited(|f| f + "SECRET")),
+        (
+            "duplicate response language",
+            read_edited(|f| f.replacen("\"texts\": {", "\"texts\": {\"fr\": \"SECRET\",", 1)),
+        ),
+        (
+            "too many response languages",
+            read_edited(|f| {
+                f.replacen("\"texts\": {", &format!("\"texts\": {{{}", languages(limits::BOT_LANGUAGES_MAX)), 1)
+            }),
+        ),
         ("not utf-8", read(&[b'{', 0xff, b'}'], &allowed())),
         ("too large", read(big.as_bytes(), &allowed())),
     ]
@@ -218,6 +235,16 @@ fn ac_p5_t2_hostile_file_rejected() {
     assert!(matches!(code("syntax"), Some(FormatError::Syntax { .. })));
     assert!(matches!(code("link not allowed"), Some(FormatError::Response(_))));
     assert!(matches!(code("duplicate topic id"), Some(FormatError::Plan(_))));
+    assert_eq!(code("duplicate response language"), Some(FormatError::Locale));
+    assert_eq!(code("too many response languages"), Some(FormatError::Locale));
+    // Limites exactes : un fichier de 512 Kio tout juste et une réponse en autant de langues que permis sont lus.
+    let mut exact = text(&write(&small()).unwrap());
+    exact.push_str(&" ".repeat(limits::BOT_FILE_MAX_BYTES - exact.len()));
+    assert!(read(exact.as_bytes(), &allowed()).is_ok());
+    let most = read_edited(|f| {
+        f.replacen("\"texts\": {", &format!("\"texts\": {{{}", languages(limits::BOT_LANGUAGES_MAX - 1)), 1)
+    });
+    assert_eq!(most.map(|e| e.responses().first().map(|r| r.texts.len())), Ok(Some(limits::BOT_LANGUAGES_MAX)));
 }
 
 #[test]

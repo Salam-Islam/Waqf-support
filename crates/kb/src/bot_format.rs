@@ -335,3 +335,14 @@ fn texts<T: AsRef<str>>(pairs: Pairs, parse: impl Fn(&str) -> Result<T, BotError
     }
     Ok(Texts::new(all)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Pairs;
+
+    #[test]
+    fn ac_p5_t2_texts_must_be_an_object() {
+        let error = serde_json::from_str::<Pairs>("[]").err().map(|e| e.to_string());
+        assert!(error.is_some_and(|e| e.contains("un objet de textes par langue")));
+    }
+}
