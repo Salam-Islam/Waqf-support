@@ -481,6 +481,8 @@ pub const BOT_TOPICS_PER_THEME_ADVICE: usize = 7;
 pub const BOT_LABEL_ADVICE_CHARS: usize = 40;
 /// Texte d'une réponse au-delà duquel la vérification conseille de raccourcir.
 pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
+/// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
+pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.

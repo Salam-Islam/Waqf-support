@@ -3,7 +3,7 @@
 Ce document décrit le bot de qualification (SPEC §11) et l'écran qui permet à l'équipe de le lire, de le corriger et de le mettre en ligne sans code.
 Il a été validé par le propriétaire le 15 décembre 2026 (décisions V1 à V6 de la §12). L'architecture est fixée par l'ADR 0016, les tâches sont
 P5-T1 à P5-T9 du PLAN, les critères sont `AC-BOT-…` de SPEC §11. Tous les libellés de ce document sont inventés : le dépôt ne contient aucun
-contenu réel de bot (le seul bot du dépôt est l'exemple neutre de `docs/BOT_TREE.yaml`, converti en JSON par P5-T2).
+contenu réel de bot (le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json`, avec un fichier doré par format pour les tests).
 
 **En une phrase** : seul un bot qui a passé la vérification peut devenir une version, seule une version figée peut être en ligne, et seule la
 version en ligne atteint le public.

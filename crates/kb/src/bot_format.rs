@@ -1,0 +1,337 @@
+//! Fichier d'échange du bot (P5-T2, BOT §8) : le plan, ses textes courts et les réponses citées, en JSON canonique
+//! numéroté par format. Lu en bloc ou refusé en bloc : taille bornée, format futur, clé inconnue ou en double, valeur
+//! hors des règles du domaine. Une erreur ne répète aucune valeur du fichier (ni clé, ni texte, ni message de `serde`).
+//! Le prochain identifiant n'est jamais lu du fichier : il suit le plus grand identifiant du plan.
+
+use domain::bot::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::response::{AllowedLinks, ResponseError, ResponseText, ResponseTitle, TextKind};
+use domain::{Locale, ResponseId, limits};
+use serde::de::{MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
+
+/// Format écrit par cette version. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
+pub const FORMAT: u32 = 1;
+
+/// Pourquoi un fichier est refusé. Ligne et colonne seulement : aucune valeur du fichier.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FormatError {
+    #[error("fichier trop gros")]
+    TooLarge,
+    #[error("JSON mal formé (ligne {line}, colonne {column})")]
+    Syntax { line: usize, column: usize },
+    #[error("clé inconnue, en double, manquante ou de mauvais type (ligne {line}, colonne {column})")]
+    Shape { line: usize, column: usize },
+    #[error("format plus récent que cette version")]
+    FutureFormat,
+    #[error("format inconnu")]
+    UnknownFormat,
+    #[error("langue invalide ou en double")]
+    Locale,
+    #[error("identifiant de réponse invalide")]
+    ResponseId,
+    #[error("sorte de sujet et réponse incohérentes")]
+    Kind,
+    #[error("plan refusé : {0}")]
+    Plan(BotError),
+    #[error("réponse refusée : {0}")]
+    Response(ResponseError),
+    #[error("une réponse citée manque")]
+    MissingResponse,
+    #[error("une réponse n'est pas citée")]
+    UncitedResponse,
+    #[error("réponse en double")]
+    DuplicateResponse,
+    #[error("écriture impossible")]
+    Write,
+}
+
+impl From<BotError> for FormatError {
+    fn from(e: BotError) -> Self {
+        Self::Plan(e)
+    }
+}
+
+impl From<ResponseError> for FormatError {
+    fn from(e: ResponseError) -> Self {
+        Self::Response(e)
+    }
+}
+
+/// Une réponse de la bibliothèque citée par le plan : titre, procédure officielle ou non, texte commun par langue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitedResponse {
+    pub id: ResponseId,
+    pub title: ResponseTitle,
+    pub official: bool,
+    pub texts: Vec<(Locale, ResponseText)>,
+}
+
+/// Un plan et exactement les réponses qu'il cite, chacune une fois, triées par identifiant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    outline: Outline,
+    responses: Vec<CitedResponse>,
+}
+
+impl Exchange {
+    pub fn new(outline: Outline, mut responses: Vec<CitedResponse>) -> Result<Self, FormatError> {
+        responses.sort_by_key(|r| r.id);
+        if responses.windows(2).any(|w| matches!(w, [a, b] if a.id == b.id)) {
+            return Err(FormatError::DuplicateResponse);
+        }
+        let cited: Vec<ResponseId> = outline
+            .themes()
+            .iter()
+            .flat_map(domain::bot::Theme::topics)
+            .filter_map(|t| match t.kind {
+                TopicKind::Answer(id) => Some(id),
+                TopicKind::Unanswered | TopicKind::Team => None,
+            })
+            .collect();
+        if cited.iter().any(|id| !responses.iter().any(|r| r.id == *id)) {
+            return Err(FormatError::MissingResponse);
+        }
+        if responses.iter().any(|r| !cited.contains(&r.id)) {
+            return Err(FormatError::UncitedResponse);
+        }
+        Ok(Self { outline, responses })
+    }
+    pub fn outline(&self) -> &Outline {
+        &self.outline
+    }
+    pub fn responses(&self) -> &[CitedResponse] {
+        &self.responses
+    }
+}
+
+/// Textes par langue, écrits comme un objet JSON. À la lecture, toutes les entrées sont gardées, doublons compris :
+/// le domaine les refuse (un objet JSON ordinaire garderait la dernière sans rien dire).
+struct Pairs(Vec<(String, String)>);
+
+impl Serialize for Pairs {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, value) in &self.0 {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+struct PairsVisitor;
+
+impl<'de> Visitor<'de> for PairsVisitor {
+    type Value = Pairs;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("un objet de textes par langue")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Pairs, A::Error> {
+        let mut pairs = Vec::new();
+        while let Some(entry) = map.next_entry::<String, String>()? {
+            pairs.push(entry);
+        }
+        Ok(Pairs(pairs))
+    }
+}
+
+impl<'de> Deserialize<'de> for Pairs {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(PairsVisitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct Head {
+    format: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    format: u32,
+    welcome: Pairs,
+    themes: Vec<ThemeFile>,
+    responses: Vec<ResponseFile>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThemeFile {
+    id: u32,
+    label: Pairs,
+    message: Pairs,
+    topics: Vec<TopicFile>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TopicFile {
+    id: u32,
+    label: Pairs,
+    kind: KindFile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response: Option<String>,
+    mark: MarkFile,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum KindFile {
+    Answer,
+    Unanswered,
+    Team,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MarkFile {
+    Ordinary,
+    Sensitive,
+    CatchAll,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResponseFile {
+    id: String,
+    title: String,
+    official: bool,
+    texts: Pairs,
+}
+
+fn json_error(e: &serde_json::Error) -> FormatError {
+    let (line, column) = (e.line(), e.column());
+    match e.classify() {
+        serde_json::error::Category::Data => FormatError::Shape { line, column },
+        _ => FormatError::Syntax { line, column },
+    }
+}
+
+/// Lit un fichier d'échange ; les liens des réponses sont relus avec la liste autorisée du jour.
+pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatError> {
+    if bytes.len() > limits::BOT_FILE_MAX_BYTES {
+        return Err(FormatError::TooLarge);
+    }
+    let head: Head = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
+    if head.format > u64::from(FORMAT) {
+        return Err(FormatError::FutureFormat);
+    }
+    if head.format != 1 {
+        return Err(FormatError::UnknownFormat);
+    }
+    let file: File = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
+    let mut lines = vec![Line::Welcome { message: texts(file.welcome, Message::parse)? }];
+    let mut last = 0;
+    for theme in file.themes {
+        last = last.max(theme.id);
+        let label = texts(theme.label, Label::parse)?;
+        let message = texts(theme.message, Message::parse)?;
+        lines.push(Line::Theme { id: TopicId::new(theme.id)?, label, message });
+        for topic in theme.topics {
+            last = last.max(topic.id);
+            let kind = match (topic.kind, topic.response) {
+                (KindFile::Answer, Some(id)) => TopicKind::Answer(response_id(&id)?),
+                (KindFile::Unanswered, None) => TopicKind::Unanswered,
+                (KindFile::Team, None) => TopicKind::Team,
+                _ => return Err(FormatError::Kind),
+            };
+            let mark = match topic.mark {
+                MarkFile::Ordinary => TopicMark::Ordinary,
+                MarkFile::Sensitive => TopicMark::Sensitive,
+                MarkFile::CatchAll => TopicMark::CatchAll,
+            };
+            let label = texts(topic.label, Label::parse)?;
+            lines.push(Line::Topic { id: TopicId::new(topic.id)?, label, kind, mark });
+        }
+    }
+    let next_id = last.checked_add(1).ok_or(BotError::Id)?;
+    let outline = Outline::from_lines(lines, next_id)?;
+    let mut responses = Vec::new();
+    for r in file.responses {
+        let mut texts = Vec::new();
+        for (code, text) in r.texts.0 {
+            texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
+        }
+        texts.sort_by_key(|(l, _)| *l);
+        if texts.len() > limits::BOT_LANGUAGES_MAX || texts.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0)) {
+            return Err(FormatError::Locale);
+        }
+        let title = ResponseTitle::parse(&r.title)?;
+        responses.push(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts });
+    }
+    Exchange::new(outline, responses)
+}
+
+/// Écrit le fichier canonique : clés dans un ordre fixe, langues et réponses triées, retrait de deux espaces.
+pub fn write(exchange: &Exchange) -> Result<Vec<u8>, FormatError> {
+    let outline = exchange.outline();
+    let file = File {
+        format: FORMAT,
+        welcome: pairs(outline.welcome()),
+        themes: outline
+            .themes()
+            .iter()
+            .map(|theme| ThemeFile {
+                id: theme.id.get(),
+                label: pairs(&theme.label),
+                message: pairs(&theme.message),
+                topics: theme
+                    .topics()
+                    .iter()
+                    .map(|t| {
+                        let (kind, response) = match t.kind {
+                            TopicKind::Answer(id) => (KindFile::Answer, Some(id.as_uuid().hyphenated().to_string())),
+                            TopicKind::Unanswered => (KindFile::Unanswered, None),
+                            TopicKind::Team => (KindFile::Team, None),
+                        };
+                        let mark = match t.mark {
+                            TopicMark::Ordinary => MarkFile::Ordinary,
+                            TopicMark::Sensitive => MarkFile::Sensitive,
+                            TopicMark::CatchAll => MarkFile::CatchAll,
+                        };
+                        TopicFile { id: t.id.get(), label: pairs(&t.label), kind, response, mark }
+                    })
+                    .collect(),
+            })
+            .collect(),
+        responses: exchange
+            .responses()
+            .iter()
+            .map(|r| ResponseFile {
+                id: r.id.as_uuid().hyphenated().to_string(),
+                title: r.title.as_str().to_owned(),
+                official: r.official,
+                texts: Pairs(r.texts.iter().map(|(l, t)| (l.as_str().to_owned(), t.authored())).collect()),
+            })
+            .collect(),
+    };
+    let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
+    out.push(b'\n');
+    Ok(out)
+}
+
+fn pairs<T: AsRef<str>>(texts: &Texts<T>) -> Pairs {
+    Pairs(texts.entries().iter().map(|(l, t)| (l.as_str().to_owned(), t.as_ref().to_owned())).collect())
+}
+
+/// Une langue écrite telle que le fichier canonique l'écrit (`fr`, jamais `FR` ni `fr-FR`).
+fn locale(code: &str) -> Result<Locale, FormatError> {
+    Locale::parse(code).ok().filter(|l| l.as_str() == code).ok_or(FormatError::Locale)
+}
+
+fn response_id(text: &str) -> Result<ResponseId, FormatError> {
+    ResponseId::parse(text)
+        .ok()
+        .filter(|id| id.as_uuid().hyphenated().to_string() == text)
+        .ok_or(FormatError::ResponseId)
+}
+
+fn texts<T: AsRef<str>>(pairs: Pairs, parse: impl Fn(&str) -> Result<T, BotError>) -> Result<Texts<T>, FormatError> {
+    let mut all = Vec::new();
+    for (code, text) in pairs.0 {
+        all.push((locale(&code)?, parse(&text)?));
+    }
+    Ok(Texts::new(all)?)
+}

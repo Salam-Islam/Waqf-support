@@ -17,7 +17,7 @@ Lire ce que la tâche touche, pas tout le dossier `docs/` (liste réduite avec l
 ## Stack (figée par ADR)
 - Rust stable, édition 2024, workspace. axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (SSE prévu, P1-T8c).
 - Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
-- Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle d'IA et masquage, pas encore branché) · `app` (binaire) · `testkit`. Encore vides : `kb`, `sim`.
+- Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle d'IA et masquage, pas encore branché) · `app` (binaire) · `testkit`. `kb` (fichier d'échange du bot ; base de connaissances prévue). Encore vide : `sim`.
 
 ## Commandes (via `just`)
 - `just check` : fmt + clippy `-D warnings` + nextest (sur un vrai PostgreSQL : chaque requête SQL est exécutée par un test) + cargo-deny. Les requêtes ne sont pas vérifiées à la compilation (pas de macro `query!`). **Doit être vert avant de déclarer fini.**
