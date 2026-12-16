@@ -109,7 +109,7 @@ Conventions :
 
 - **F-MACRO-1** : une macro a un titre, des corps par langue (FR, AR, EN…) et des actions optionnelles (ajouter des tags, changer le statut, assigner).
 - **F-MACRO-2** : variables autorisées (liste fermée) : `{{contact.prenom}}`, `{{agent.prenom}}`, `{{conversation.numero}}`, `{{article:<slug>}}`. Une variable inconnue est une erreur à la **sauvegarde**, pas à l'envoi.
-- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais et un avertissement.
+- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais (puis le français, langue de rédaction) et un avertissement.
 - **F-MACRO-4** : les macros et les réponses du bot viennent d'une **bibliothèque de réponses partagée** (P1-T12) : une réponse a un identifiant stable, une portée (publique ou réservée aux agents), des révisions immuables par langue. Une réponse citée par la version en ligne du bot ne change, pour les macros comme pour le public, qu'à la mise en ligne du bot (BOT §5, ADR 0016). Le contenu réel s'importe hors du dépôt (P5-T9).
 - **AC-MACRO-1** : propriété : le rendu d'une macro valide ne contient jamais `{{`.
 
