@@ -172,7 +172,7 @@ impl OpenAiCompatible {
         let tcp = if self.endpoint.tls {
             TcpStream::connect((host.as_str(), *port)).await
         } else {
-            TcpStream::connect(cleartext_target(host, *port).await?).await
+            connect_in_order(&cleartext_targets(host, *port).await?).await
         };
         let tcp = tcp.map_err(|_| LlmError::Unavailable)?;
         match &self.tls {
@@ -188,14 +188,20 @@ impl OpenAiCompatible {
 }
 
 /// En clair, le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de la
-/// pile) ; la connexion se fait à l'adresse contrôlée, sans seconde résolution.
-async fn cleartext_target(host: &str, port: u16) -> Result<SocketAddr, LlmError> {
+/// pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
+async fn cleartext_targets(host: &str, port: u16) -> Result<Vec<SocketAddr>, LlmError> {
     let addresses: Vec<SocketAddr> =
         tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
     if !addresses.iter().all(|a| private(a.ip())) {
         return Err(LlmError::Unavailable);
     }
-    addresses.first().copied().ok_or(LlmError::Unavailable)
+    Ok(addresses)
+}
+
+/// Essaie chaque adresse dans l'ordre : `localhost` peut donner `::1` avant `127.0.0.1` alors que le serveur
+/// n'écoute qu'en IPv4.
+async fn connect_in_order(addresses: &[SocketAddr]) -> std::io::Result<TcpStream> {
+    TcpStream::connect(addresses).await
 }
 
 /// Bouclage ou adresse privée (10/8, 172.16/12, 192.168/16, fc00::/7).
@@ -278,7 +284,18 @@ impl LlmClient for OpenAiCompatible {
 
 #[cfg(test)]
 mod tests {
-    use super::private;
+    use super::{connect_in_order, private};
+    use std::net::{Ipv6Addr, SocketAddr};
+
+    #[tokio::test]
+    async fn ac_p6_t1_cleartext_tries_every_checked_address() -> Result<(), std::io::Error> {
+        // Le serveur n'écoute qu'en IPv4 ; la première adresse (IPv6) ne répond pas.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let v4 = listener.local_addr()?;
+        let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), v4.port());
+        connect_in_order(&[v6, v4]).await?;
+        Ok(())
+    }
 
     #[test]
     fn ac_p6_t1_cleartext_only_to_private_addresses() {
