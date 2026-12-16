@@ -168,11 +168,11 @@ async fn ac_p1_t12_responses_refusal_keeps_input(pool: PgPool) -> R<()> {
     let cases = [
         (("", "Texte", ""), "Titre : de 1 à 80"),
         ((&"t".repeat(81), "Texte", ""), "Titre : de 1 à 80"),
-        (("T", "Voir [ici](https://example.com/x)", ""), "Texte en français : lien"),
-        (("T", "Appelez le 0612345678", ""), "Texte en français : adresse web"),
-        (("T", "Bonjour {{contact.prenom}}", ""), "Texte en français : variable"),
+        (("T", "Voir [ici](https://example.com/x)", ""), "Texte : lien"),
+        (("T", "Appelez le 0612345678", ""), "Texte : adresse web"),
+        (("T", "Bonjour {{contact.prenom}}", ""), "Texte : variable"),
         (("T", "Texte", "Bonjour {{inconnue}}"), "Texte de l&#39;email (facultatif) : variable"),
-        (("T", "", ""), "Texte en français : texte vide"),
+        (("T", "", ""), "Texte : texte vide"),
     ];
     for ((title, body, email), message) in cases {
         let sent = form(&[("title", title), ("scope", "agents"), ("body", body), ("email", email)]);

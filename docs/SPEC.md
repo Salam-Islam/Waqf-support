@@ -12,10 +12,10 @@ Conventions :
 
 | Rôle | Peut |
 |---|---|
-| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, le catalogue des étiquettes |
-| `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros |
+| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, le catalogue des étiquettes, les chiffres de chaque agent (F-REPORT-4) |
+| `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros ; voir les chiffres de l'équipe et les siens |
 | `kb_editor` | Droits `agent` + créer, modifier et publier des articles et des bulletins ; modifier le bot et le mettre en ligne (« rédacteur », BOT §10) |
-| `viewer` | Lecture seule des conversations et rapports (formation, observateurs) ; lecture du bot en ligne, de son aperçu et de ses chiffres |
+| `viewer` | Lecture seule des conversations et des chiffres de l'équipe, jamais ceux d'un agent (formation, observateurs) ; lecture du bot en ligne, de son aperçu et de ses chiffres |
 
 - **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le rôle via une capacité typée (voir ARCHITECTURE §4).
 - Bot : tout `agent` PEUT arrêter le bot en urgence ; seul un `admin` le relance, l'importe, l'exporte ou caviarde une version. La table complète des gestes est dans BOT §10.
@@ -220,8 +220,49 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
 - **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
-- **F-REPORT-1** : volume par canal, langue, produit et thème ; délais de première réponse et de résolution (médiane et p90) ; taux de résolution du bot ; satisfaction (CSAT 1 à 5 après résolution, facultatif) ; coût IA par jour.
-- **F-REPORT-2** : export CSV de chaque rapport.
+Les chiffres servent à piloter le support : voir où l'équipe est débordée, si les réponses règlent vraiment les problèmes, et ce qu'il faut
+mettre dans le bot. Ils se calculent à partir de ce que l'outil enregistre déjà (conversations, `conversation_events`, compteurs du bot) : aucune
+collecte nouvelle sur les personnes qui écrivent. Une **semaine** va du lundi 00:00 au dimanche 24:00 UTC ; l'écran montre 4 ou 13 semaines
+entières, jamais le jour en cours.
+
+- **F-REPORT-1** (priorité 1, tableau de la semaine), par semaine :
+  1. **demandes reçues** par canal, langue, produit et thème, avec l'écart à la moyenne des 13 semaines précédentes (« tendance ») ;
+  2. **stock** : demandes `Open` au dimanche 24:00, réparties par âge depuis leur ouverture (moins de 3 jours, 3 à 7 jours, plus de 7 jours) ;
+     les demandes `Pending` (en attente du client) et `Snoozed` sont comptées à part ;
+  3. **première réponse** : délai entre l'ouverture et la première réponse publique d'un agent, médiane et p90, et part des demandes
+     dans l'objectif de F-SLA-1 ;
+  4. **résolution** : délai entre l'ouverture et le passage à `Resolved` par un agent, médiane et p90, et part dans l'objectif de F-SLA-1.
+     Les demandes résolues par le système (sans réponse du client, F-CONV-4) sont comptées à part et n'entrent pas dans ce délai ;
+  5. **bot et équipe** : issues du bot (réglé, transmis à l'équipe, parti sans répondre, BOT §11) à côté des demandes résolues par l'équipe ;
+     part des demandes de l'équipe venues du bot, et les sujets du bot qui transmettent le plus ;
+  6. **réouvertures** : part des demandes résolues qui reviennent dans les 7 jours (la même rouverte par le client, ou une nouvelle demande
+     liée à elle par `previous_conversation_id`). Une demande compte une fois, même rouverte plusieurs fois ; satisfaction (CSAT 1 à 5 après
+     résolution, facultatif, P2-T15) et coût IA par jour quand l'IA existe.
+- **F-REPORT-2** : export CSV de chaque tableau, avec les mêmes masquages que l'écran (F-REPORT-5).
+- **F-REPORT-3** (priorité 2, améliorer le bot et les réponses), par semaine :
+  1. **échanges par demande** : nombre de réponses publiques avant résolution, par thème (médiane) ;
+  2. **usage de la bibliothèque de réponses** : combien de fois chaque réponse est insérée, et les réponses jamais utilisées depuis 13 semaines.
+     L'insertion écrit l'événement `ResponseInserted`, qui ne porte que l'identifiant de la réponse et sa langue, jamais de texte ;
+  3. **sujets à automatiser** : thèmes fréquents dont la majorité des demandes est résolue en une seule réponse tirée de la bibliothèque,
+     proposés comme candidats au bot (la décision reste humaine) ;
+  4. **charge par jour et par tranche de 4 heures**, affichée dans le fuseau réglé par l'association, pour caler les créneaux des bénévoles.
+- **F-REPORT-4** : **chiffres par agent** (décision du propriétaire, 16 déc. 2026) : demandes résolues, réponses publiques envoyées, délais
+  médians de première réponse et de résolution des demandes qui lui étaient assignées. Un `admin` voit chaque agent ; un `agent` ne voit que
+  les siens ; `kb_editor` hors `admin` et `viewer` ne voient que les totaux de l'équipe. Les agents sont listés par ordre alphabétique, jamais
+  classés, sans note ni palmarès : la justesse prime sur la vitesse.
+- **F-REPORT-5** : **vie privée** : aucune adresse, aucun nom de contact, aucun texte de message ni de note dans un chiffre ou un export ;
+  lecture par le rôle `app_ro` seulement ; « moins de 5 » sous 5 et aucun pourcentage sous 20 demandes, export compris (mêmes règles que
+  BOT §11) ; rien n'est envoyé à un service extérieur, tout est calculé par l'application. Un contact effacé (F-CONTACT-4) reste compté.
+  - **AC-REPORT-1** : sur un jeu de données construit, les chiffres de F-REPORT-1 (volume, tendance, stock par âge, délais médian et p90,
+    part dans l'objectif) sont exactement ceux attendus, semaine par semaine.
+  - **AC-REPORT-2** : une demande résolue par le système n'entre pas dans le délai de résolution et est comptée à part ; une demande rouverte
+    deux fois dans les 7 jours compte une seule réouverture ; une rouverte au 8ᵉ jour n'en compte aucune.
+  - **AC-REPORT-3** : sous 5, l'écran et le CSV disent « moins de 5 » ; sous 20 demandes, aucun pourcentage, à l'écran comme dans le CSV.
+  - **AC-REPORT-4** : un `agent` qui demande les chiffres d'un autre agent reçoit 403 ; un `viewer` ne voit aucun chiffre par agent ; un
+    `admin` voit chaque agent, par ordre alphabétique.
+  - **AC-REPORT-5** : aucun export ne contient d'adresse, de nom de contact ni de texte ; les requêtes passent par `app_ro`.
+  - **AC-REPORT-6** : insérer une réponse de la bibliothèque écrit un `ResponseInserted` sans texte, et le compte de cette réponse augmente de 1.
+  - **AC-REPORT-7** : 13 semaines de chiffres s'affichent en moins de 2 s sur 200 000 demandes synthétiques.
 
 ## 16. Administration et conformité (F-ADMIN, F-GDPR)
 
