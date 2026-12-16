@@ -1,0 +1,284 @@
+{
+  "format": 1,
+  "welcome": {
+    "ar": "أهلًا وسهلًا. اختاروا موضوعًا؛ ويمكن أيضًا أن يجيبكم أحد أعضاء الفريق.",
+    "en": "Hello and welcome. Choose a topic; a team member can also reply to you.",
+    "fr": "Bonjour et bienvenue. Choisissez un sujet ; un membre de l'équipe peut aussi vous répondre."
+  },
+  "themes": [
+    {
+      "id": 1,
+      "label": {
+        "ar": "حسابي",
+        "en": "My account",
+        "fr": "Mon compte"
+      },
+      "message": {
+        "ar": "ماذا تريدون أن تفعلوا بحسابكم؟",
+        "en": "What would you like to do with your account?",
+        "fr": "Que voulez-vous faire avec votre compte ?"
+      },
+      "topics": [
+        {
+          "id": 2,
+          "label": {
+            "ar": "فتح حساب",
+            "en": "Open an account",
+            "fr": "Ouvrir un compte"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000001",
+          "mark": "ordinary"
+        },
+        {
+          "id": 3,
+          "label": {
+            "ar": "نقل إدارة الحساب",
+            "en": "Hand over the account",
+            "fr": "Transmettre la gestion du compte"
+          },
+          "kind": "team",
+          "mark": "sensitive"
+        },
+        {
+          "id": 4,
+          "label": {
+            "ar": "لا أستطيع تسجيل الدخول",
+            "en": "I cannot sign in",
+            "fr": "Je n'arrive pas à me connecter"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000002",
+          "mark": "sensitive"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "label": {
+        "ar": "الإعدادات",
+        "en": "Settings",
+        "fr": "Paramètres"
+      },
+      "message": {
+        "ar": "أي إعداد يطرح عليكم سؤالًا؟",
+        "en": "Which setting is your question about?",
+        "fr": "Quel réglage vous pose question ?"
+      },
+      "topics": [
+        {
+          "id": 6,
+          "label": {
+            "ar": "لغة الواجهة",
+            "en": "Interface language",
+            "fr": "Langue de l'interface"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000003",
+          "mark": "ordinary"
+        },
+        {
+          "id": 7,
+          "label": {
+            "ar": "الإشعارات",
+            "en": "Notifications",
+            "fr": "Notifications"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000004",
+          "mark": "ordinary"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "label": {
+        "ar": "على الهاتف",
+        "en": "On a phone",
+        "fr": "Sur téléphone"
+      },
+      "message": {
+        "ar": "ماذا يحدث على هاتفكم؟",
+        "en": "What is happening on your phone?",
+        "fr": "Que se passe-t-il sur votre téléphone ?"
+      },
+      "topics": [
+        {
+          "id": 9,
+          "label": {
+            "ar": "تثبيت التطبيق",
+            "en": "Install the app",
+            "fr": "Installer l'application"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000005",
+          "mark": "ordinary"
+        },
+        {
+          "id": 10,
+          "label": {
+            "ar": "التطبيق لا يفتح",
+            "en": "The app does not open",
+            "fr": "L'application ne s'ouvre pas"
+          },
+          "kind": "team",
+          "mark": "ordinary"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "label": {
+        "ar": "جهاز متصل",
+        "en": "Connected device",
+        "fr": "Appareil connecté"
+      },
+      "message": {
+        "ar": "ماذا يفعل الجهاز؟",
+        "en": "What is the device doing?",
+        "fr": "Que fait l'appareil ?"
+      },
+      "topics": [
+        {
+          "id": 12,
+          "label": {
+            "ar": "الجهاز لا يستجيب",
+            "en": "The device does not respond",
+            "fr": "L'appareil ne répond plus"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000006",
+          "mark": "ordinary"
+        },
+        {
+          "id": 13,
+          "label": {
+            "ar": "العرض غير مقروء",
+            "en": "The display is unreadable",
+            "fr": "L'affichage est illisible"
+          },
+          "kind": "team",
+          "mark": "ordinary"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "label": {
+        "ar": "شيء آخر",
+        "en": "Something else",
+        "fr": "Autre chose"
+      },
+      "message": {
+        "ar": "كيف يمكننا مساعدتكم؟",
+        "en": "How can we help you?",
+        "fr": "Comment pouvons-nous vous aider ?"
+      },
+      "topics": [
+        {
+          "id": 15,
+          "label": {
+            "ar": "عرض المساعدة",
+            "en": "Offer my help",
+            "fr": "Proposer mon aide"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000007",
+          "mark": "ordinary"
+        },
+        {
+          "id": 16,
+          "label": {
+            "ar": "اقتراح فكرة",
+            "en": "Suggest an idea",
+            "fr": "Proposer une idée"
+          },
+          "kind": "team",
+          "mark": "ordinary"
+        },
+        {
+          "id": 17,
+          "label": {
+            "ar": "التحدث إلى الفريق",
+            "en": "Talk to the team",
+            "fr": "Parler à l'équipe"
+          },
+          "kind": "team",
+          "mark": "catch_all"
+        }
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000001",
+      "title": "Ouvrir un compte",
+      "official": false,
+      "texts": {
+        "ar": "لفتح حساب، اختاروا « إنشاء حساب » في الصفحة الرئيسية، ثم اتبعوا الخطوات. تصلكم رسالة تأكيد.",
+        "en": "To open an account, choose “Create an account” on the home page, then follow the steps. A confirmation message is sent to you.",
+        "fr": "Pour ouvrir un compte, choisissez « Créer un compte » sur la page d'accueil, puis suivez les étapes. Un message de confirmation vous est envoyé."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000002",
+      "title": "Connexion impossible",
+      "official": true,
+      "texts": {
+        "ar": "لأمانكم، لا يستطيع الفريق تسجيل الدخول بدلًا منكم. استعملوا « نسيت كلمة المرور » في صفحة الدخول؛ وإن لم يكفِ ذلك، راسلوا الفريق من هذا البوت.",
+        "en": "For your security, the team cannot sign in for you. Use “Forgot password” on the sign-in page; if that is not enough, write to the team from this bot.",
+        "fr": "Pour votre sécurité, l'équipe ne peut pas se connecter à votre place. Utilisez « Mot de passe oublié » sur la page de connexion ; si cela ne suffit pas, écrivez à l'équipe depuis ce bot."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000003",
+      "title": "Langue de l'interface",
+      "official": false,
+      "texts": {
+        "ar": "تُغيَّر لغة الواجهة من الإعدادات، قسم « اللغة ». يُطبَّق التغيير فورًا.",
+        "en": "The interface language is changed in Settings, under “Language”. The change applies at once.",
+        "fr": "La langue de l'interface se change dans Paramètres, rubrique « Langue ». Le changement s'applique tout de suite."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000004",
+      "title": "Notifications",
+      "official": false,
+      "texts": {
+        "ar": "تُضبط الإشعارات من الإعدادات، قسم « الإشعارات ». تأكدوا أيضًا من السماح بها في إعدادات هاتفكم.",
+        "en": "Notifications are set in Settings, under “Notifications”. Also check that they are allowed in your phone settings.",
+        "fr": "Les notifications se règlent dans Paramètres, rubrique « Notifications ». Vérifiez aussi qu'elles sont permises dans les réglages de votre téléphone."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000005",
+      "title": "Installer l'application",
+      "official": false,
+      "texts": {
+        "ar": "يُثبَّت التطبيق من متجر التطبيقات في هاتفكم. ابحثوا عن اسمه، ثم اضغطوا « تثبيت ».",
+        "en": "The app is installed from your phone's app store. Search for its name, then tap “Install”.",
+        "fr": "L'application s'installe depuis la boutique d'applications de votre téléphone. Cherchez son nom, puis touchez « Installer »."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000006",
+      "title": "Appareil qui ne répond plus",
+      "official": false,
+      "texts": {
+        "ar": "افصلوا الجهاز عن الكهرباء لمدة دقيقة، ثم أعيدوا توصيله. إن بقي لا يستجيب، تحققوا من اتصاله بالشبكة.",
+        "en": "Unplug the device for one minute, then plug it back in. If it still does not respond, check its network connection.",
+        "fr": "Débranchez l'appareil pendant une minute, puis rebranchez-le. S'il ne répond toujours pas, vérifiez sa connexion au réseau."
+      }
+    },
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000007",
+      "title": "Proposer son aide",
+      "official": false,
+      "texts": {
+        "ar": "شكرًا على رغبتكم في المساعدة! راسلوا الفريق واذكروا ما تحسنون فعله والوقت المتاح لكم.",
+        "en": "Thank you for wanting to help! Write to the team saying what you can do and how much time you have.",
+        "fr": "Merci de votre envie d'aider ! Écrivez à l'équipe en disant ce que vous savez faire et le temps dont vous disposez."
+      }
+    }
+  ]
+}

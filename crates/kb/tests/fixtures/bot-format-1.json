@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "welcome": {
+    "fr": "Bonjour."
+  },
+  "themes": [
+    {
+      "id": 1,
+      "label": {
+        "fr": "Compte"
+      },
+      "message": {
+        "fr": "Quel souci ?"
+      },
+      "topics": [
+        {
+          "id": 2,
+          "label": {
+            "fr": "Connexion"
+          },
+          "kind": "answer",
+          "response": "0193b5f0-0000-7000-8000-000000000001",
+          "mark": "ordinary"
+        },
+        {
+          "id": 3,
+          "label": {
+            "fr": "Autre"
+          },
+          "kind": "team",
+          "mark": "catch_all"
+        }
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000001",
+      "title": "Connexion",
+      "official": false,
+      "texts": {
+        "fr": "Utilisez « Mot de passe oublié »."
+      }
+    }
+  ]
+}

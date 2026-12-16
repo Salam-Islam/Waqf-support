@@ -1,0 +1,17 @@
+# Écritures admises par langue (BOT §4). Une ligne : admis ou refus, langue, texte, remarque. Textes inventés.
+refus	fr	Mon cоmpte	o cyrillique dans un texte français
+refus	fr	Mon compte حسابي	arabe dans un texte français
+refus	en	Αccount	alpha grec dans un texte anglais
+refus	ar	حسابـي ок	cyrillique dans un texte arabe
+refus	fr	Compte ɑ	lettre de l'alphabet phonétique
+refus	zz	Compte	langue sans écriture connue
+refus	fr	Compte ꜰ	petite capitale latine hors des blocs admis
+admis	fr	Mon compte (été 2026) : 5 € !	latin, ponctuation, chiffres, symbole
+admis	fr	Ça marche 👍	émoji
+admis	fr	« Voilà » — fini…	ponctuation typographique
+admis	ar	تطبيق Android لا يعمل	latin dans un texte arabe
+admis	ar	مُحَمَّد ٢٠٢٦ ؟	voyelles, chiffres arabes, point d'interrogation arabe
+admis	tr	Hesabım çalışmıyor	turc
+admis	ur	میرا اکاؤنٹ	ourdou
+admis	fr	Bonjour !	espace fine insécable avant le point d'exclamation
+admis	fr	Android™ ⏰ 🇫🇷 № 5	marque, réveil, drapeau, numéro

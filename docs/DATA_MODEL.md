@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (12) : `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
+> Tables **Prévues** (11) : `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
@@ -569,13 +569,23 @@ CREATE TABLE bulletins (
 );
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
--- État : Prévu, mais REMPLACÉE par les tables bot_* de P5-T3a (ADR 0016, BOT §5) : elle ne sera pas créée.
-CREATE TABLE bot_trees (
-  id           uuid PRIMARY KEY DEFAULT uuidv7(),
-  version      int NOT NULL UNIQUE,
-  tree         jsonb NOT NULL,                    -- validé par domain::bot::Tree::parse
-  published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
-);
+-- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
+
+-- État : Existe (migration 0040, P5-T3a). Colonnes exactes dans la migration ; résumé :
+-- bot_versions  : number PK, origin (first|publish|fix|withdraw|rollback), languages, plan, texts (copie des textes),
+--                 content_digest, record_digest, note ≤ 300, author_id (absent pour « first »), approver_id ≠ auteur,
+--                 created_at. app_rw : SELECT, INSERT seulement (ajout seul).
+-- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
+--                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
+-- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
+--                 réponses, en text octet pour octet, ≤ 512 Kio), updated_by, updated_at.
+--                 Relue par kb::bot_format::read_plan puis le domaine.
+-- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
+--                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
+-- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
+--                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
+--                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
+--                 empreinte du contenu, note).
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
@@ -636,7 +646,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
   action     text NOT NULL,                       -- code « a.b.c » : minuscules, chiffres, _ et points
   target     text,                                -- « genre:uuid » seulement
   ip_hash    bytea,                               -- HMAC à clé de l'IP (pas l'IP en clair), 32 octets
-  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid
+  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid/empreinte SHA-256 en 64 caractères hexadécimaux (0041)
   prev_hash  bytea NOT NULL UNIQUE,               -- 32 octets ; 32 octets nuls pour la première ligne
   hash       bytea NOT NULL                       -- audit.audit_hash(...) = SHA-256(prev_hash || ligne canonique)
 );

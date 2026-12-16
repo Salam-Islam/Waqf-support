@@ -158,7 +158,13 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 27] = [
+    let more_objects: [(&str, &str, &str); 31] = [
+        // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
+        // changements en attente sur une ligne, gestes vidés à la mise en ligne.
+        ("app_rw", "bot_versions", "INSERT SELECT"),
+        ("app_rw", "bot_live", "SELECT"),
+        ("app_rw", "bot_draft", "INSERT SELECT"),
+        ("app_rw", "bot_draft_ops", "DELETE INSERT SELECT"),
         // Brouillons (P1-T12f, 0038) : écrits, remplacés, lus et effacés par l'application seule.
         ("app_rw", "drafts", "DELETE INSERT SELECT"),
         // Bibliothèque de réponses (P1-T12b, 0037) : une réponse s'ajoute et s'archive, une révision s'ajoute (immuable).
@@ -208,7 +214,15 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 24] = [
+    let columns: [(&str, &str, &str, String); 27] = [
+        ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at".to_string()),
+        (
+            "app_rw",
+            "bot_draft",
+            "UPDATE",
+            "format revision next_id base_version plan updated_by updated_at".to_string(),
+        ),
+        ("app_rw", "bot_draft_ops", "UPDATE", "previous".to_string()),
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),
         (
             "app_rw",

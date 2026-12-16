@@ -38,6 +38,7 @@ fn ac_p0_t2_limits_match_docs() {
         (2_000, 20, 200)
     ); // PLAN P1-T9b1
     assert_eq!(limits::REPLY_CANCEL_WINDOW_SECS, 10); // PLAN P1-T9c3
+    assert_eq!(limits::AI_REPLY_MAX_BYTES, 262_144); // 256 Kio, AI §8 (P6-T1c)
     assert_eq!((limits::REPLY_RESEND_MAX, limits::RESEND_FORM_MAX_BYTES), (3, 1_024)); // PLAN P1-T9c2
     assert_eq!(limits::FORM_MAX_FIELDS, 8);
     assert_eq!(limits::AUDIT_CODE_MAX_SEGMENTS, 4); // contraintes SQL d'audit_log (migration 0003)
