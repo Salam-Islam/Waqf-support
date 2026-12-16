@@ -942,10 +942,13 @@ mod tests {
     fn ac_p1_t9c_cancel_window_from_config() -> anyhow::Result<()> {
         let staging = include_str!("../../../deploy/staging/config.toml");
         let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(reply_cancel(&config)?.secs(), 5, "staging : 5 s");
+        let unset = staging.replace("reply_cancel_secs = 5", "");
+        let (config, _, _, _) = parse_config(&unset)?;
         assert_eq!(reply_cancel(&config)?, domain::reply::CancelWindow::default());
-        let (config, _, _, _) = parse_config(&format!("{staging}\nreply_cancel_secs = 4\n"))?;
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 4\n"))?;
         assert_eq!(reply_cancel(&config)?.secs(), 4);
-        let (config, _, _, _) = parse_config(&format!("{staging}\nreply_cancel_secs = 31\n"))?;
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 31\n"))?;
         assert!(reply_cancel(&config).is_err());
         Ok(())
     }
