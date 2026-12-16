@@ -1605,3 +1605,25 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe("/inbox?view=open");
   await context.close();
 });
+
+test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info) => {
+  // Retest du 16 déc. : la pastille restait « en file d'envoi » tant qu'on ne rechargeait pas la page. Elle se relit seule,
+  // sans recharger la page ni toucher au texte en cours de saisie.
+  const number = replyableConversation("Pastille relue");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  await tab.getByLabel("Répondre au contact").fill("brouillon gardé");
+  await tab.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+  sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
+       WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.kind = 'public_reply'`);
+  await expect(badge).toHaveText("envoyée", { timeout: 15000 });
+  expect(await tab.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("brouillon gardé");
+  await expect(tab.locator("[id^=delivery-][hx-get]")).toHaveCount(0);
+  await context.close();
+});

@@ -209,7 +209,7 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     assert!(articles[0].contains(">00:53 UTC</time>"), "{}", articles[0]);
     assert!(articles.iter().all(|a| !a.contains(" · ")), "plus de point médian entre auteur, heure et état");
     assert!(articles[1].contains("<bdi>Aïcha</bdi>") && articles[1].contains(">00:43 UTC</time>"), "{}", articles[1]);
-    assert!(articles[1].contains("<span class=\"badge-delivery\">envoyée</span>"), "{}", articles[1]);
+    assert!(articles[1].contains("class=\"badge-delivery\">envoyée</span>"), "{}", articles[1]);
     assert!(
         articles[3].contains("badge badge-danger") && articles[3].contains("échec de l&#39;envoi"),
         "{}",
@@ -878,5 +878,44 @@ async fn ac_p1_t20_conversation_screen_stays_compact(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{current}"), &viewer).await?;
     let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
     assert!(aside.contains("Adresse non vérifiée"), "{aside}");
+    Ok(())
+}
+
+/// Retest du 16 déc. : après l'envoi, la pastille restait « en file d'envoi » jusqu'au rechargement de la page. Une
+/// réponse récente encore en file relit sa seule pastille sur la page de la demande toutes les quelques secondes ; la
+/// relecture s'arrête d'elle-même une fois la réponse partie, en échec, ou trop ancienne (borne : pas de boucle sans fin).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let number = conv(&pool, &nadia, "Horaires", "pending", 600).await?;
+    msg(&pool, number, "inbound", "Salam", 600, "none", false).await?;
+    let window = i64::try_from(domain::limits::DELIVERY_REFRESH_WINDOW_SECS)?;
+    msg(&pool, number, "public_reply", "récente", 20, "queued", false).await?;
+    msg(&pool, number, "public_reply", "ancienne", window + 1, "queued", false).await?;
+    msg(&pool, number, "public_reply", "partie", 15, "sent", false).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}?view=open"), &agent).await?;
+    let badge = |body: &str| -> R<String> {
+        let (before, _) = html.split_once(body).ok_or("message absent")?;
+        let article = before.rsplit("<article").next().ok_or("article")?;
+        let (_, meta) = article.split_once("<p class=\"message-meta\">").ok_or("ligne du message")?;
+        Ok(meta.split("</p>").next().unwrap_or_default().to_owned())
+    };
+    let recent = badge("récente")?;
+    let id = recent.split("id=\"delivery-").nth(1).and_then(|s| s.split('"').next()).ok_or("id de la pastille")?;
+    for attribute in [
+        format!("hx-get=\"/c/WS-{number}\""),
+        format!("hx-select=\"#delivery-{id}\""),
+        "hx-swap=\"outerHTML\"".to_owned(),
+        format!("hx-trigger=\"load delay:{}s\"", domain::limits::DELIVERY_REFRESH_INTERVAL_SECS),
+    ] {
+        assert!(recent.contains(&attribute), "{attribute} : {recent}");
+    }
+    assert!(recent.contains("en file d&#39;envoi") || recent.contains("en file d'envoi"), "{recent}");
+    for done in ["ancienne", "partie"] {
+        let meta = badge(done)?;
+        assert!(meta.contains("id=\"delivery-") && !meta.contains("hx-get"), "{done} : {meta}");
+    }
     Ok(())
 }
