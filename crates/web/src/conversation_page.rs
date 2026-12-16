@@ -164,6 +164,8 @@ struct ConversationPage<'a> {
     /// Celles qui sont en cours (bandeau au-dessus du fil), et leur nombre exact.
     others_open: Vec<Recent>,
     others_open_total: i64,
+    /// L'une d'elles est un doublon possible : le bandeau replié le dit sur sa ligne.
+    others_duplicate: bool,
     /// Adresse non confirmée (contact provisoire) : le nombre de ses autres demandes, sans rien d'autre.
     others_hidden: Option<i64>,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
@@ -461,7 +463,8 @@ pub(crate) async fn page(
         Some(AddressRequests::Hidden { total }) => (Vec::new(), 0, Some(total)),
         None => (Vec::new(), 0, None),
     };
-    let others_open = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
+    let others_open: Vec<Recent> = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
+    let others_duplicate = others_open.iter().any(|r| r.duplicate);
     with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
@@ -489,6 +492,7 @@ pub(crate) async fn page(
             recent,
             others_open,
             others_open_total,
+            others_duplicate,
             others_hidden,
             number,
             subject,
