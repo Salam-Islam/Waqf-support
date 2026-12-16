@@ -15,6 +15,11 @@ use crate::response::{ResponseError, check_chars, check_contact_details};
 use crate::{Locale, ResponseId, script};
 use unicode_normalization::UnicodeNormalization;
 
+mod diff;
+mod edit;
+pub use diff::{Change, TextAt, diff};
+pub use edit::{Draft, Edit, MessageAt};
+
 /// Pourquoi un texte ou un plan est refusé. Aucune variante ne recopie un texte du bot : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BotError {
@@ -38,6 +43,14 @@ pub enum BotError {
     TooManyTopics,
     #[error("écriture non admise pour la langue du texte")]
     Script,
+    #[error("sujet ou thème introuvable, ou d'une autre sorte")]
+    Unknown,
+    #[error("thème encore garni de sujets")]
+    NotEmpty,
+    #[error("déjà en première ou en dernière place")]
+    Edge,
+    #[error("identifiants ou révisions épuisés")]
+    Exhausted,
 }
 
 /// Longueur d'un texte du bot (BOT §4) : points de code après normalisation NFC, seule mesure que le navigateur
@@ -116,6 +129,15 @@ impl AsRef<str> for Message {
 /// sa langue. Une langue manquante n'empêche pas d'enregistrer : la vérification « prêt » (P5-T1b) la signale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texts<T>(Vec<(Locale, T)>);
+
+impl<T: AsRef<str> + Clone> Texts<T> {
+    /// Les mêmes textes, celui de `locale` remplacé ou ajouté ; mêmes contrôles que [`Texts::new`].
+    pub fn with(&self, locale: Locale, text: T) -> Result<Self, BotError> {
+        let mut entries: Vec<(Locale, T)> = self.0.iter().filter(|(l, _)| *l != locale).cloned().collect();
+        entries.push((locale, text));
+        Self::new(entries)
+    }
+}
 
 impl<T: AsRef<str>> Texts<T> {
     pub fn new(mut entries: Vec<(Locale, T)>) -> Result<Self, BotError> {
