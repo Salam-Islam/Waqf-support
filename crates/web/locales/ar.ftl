@@ -334,7 +334,8 @@ profile-logout = تسجيل الخروج
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = تعذّرت قراءة الردود. أعد تحميل الصفحة.
 insert-archived = أُرشف هذا الرد للتو: لم يُدرج شيء.
-insert-fallback = لا توجد ترجمة بلغة الطلب: أُدرج النص باللغة
+insert-fallback = لا توجد ترجمة بلغة الطلب. لغة النص المُدرج:
+insert-loading = جارٍ تحميل الردود…
 insert-missing = قيمة ناقصة، أكمل النص:
 insert-var-contact = الاسم الأول لجهة الاتصال
 insert-var-agent = اسمك الأول

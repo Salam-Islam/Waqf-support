@@ -28,6 +28,10 @@
     let fromField = false;
     // Sélection du champ à l'ouverture : le focus passe à la palette, puis la lecture de la réponse est asynchrone.
     let caret = [0, 0];
+    // Texte du champ à l'ouverture : s'il a changé quand la réponse arrive, elle va au curseur du moment.
+    let before = "";
+    // Une seule insertion à la fois : une seconde demande pendant la lecture est ignorée.
+    let inserting = false;
     const shown = () => options.filter((option) => !option.hidden);
 
     function activate(option) {
@@ -37,7 +41,8 @@
       option?.scrollIntoView({ block: "nearest" });
     }
 
-    function filter() {
+    // `keep` : après le chargement de la liste, l'option déjà choisie aux flèches reste choisie si elle est visible.
+    function filter(keep = false) {
       const words = fold(input.value).split(/\s+/).filter(Boolean).slice(0, MAX_WORDS);
       for (const option of options) {
         const label = fold(option.querySelector(".palette-label")?.textContent ?? "");
@@ -45,9 +50,12 @@
       }
       for (const group of groups) group.hidden = !group.querySelector('[role="option"]:not([hidden])');
       const left = shown();
-      status.textContent = left.length === 0 ? (status.dataset.empty ?? "") : failed ? (responses?.dataset.failed ?? "") : "";
+      const empty = left.length === 0 && !loading ? (status.dataset.empty ?? "") : "";
+      const loadingText = loading ? (responses?.dataset.loading ?? "") : "";
+      status.textContent = failed ? (responses?.dataset.failed ?? "") : loadingText || empty;
+      const current = keep ? left.find((option) => option.getAttribute("aria-selected") === "true") : null;
       const first = fromField && !input.value ? left.find((option) => option.dataset.run === "insert") : null;
-      activate(first ?? left[0] ?? null);
+      activate(current ?? first ?? left[0] ?? null);
     }
 
     // Flèches : l'option suivante ou précédente parmi les visibles, en bouclant.
@@ -116,7 +124,8 @@
         })
         .finally(() => {
           loading = false;
-          if (dialog.open) filter();
+          // Les lettres déjà tapées filtrent aussi les réponses ; un choix fait aux flèches est gardé.
+          if (dialog.open) filter(input.value !== "" || !fromField);
         });
     }
 
@@ -131,33 +140,52 @@
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
     // `insertText` garde l'annulation (Ctrl Z). L'avertissement dit un repli de langue ou une valeur restée vide.
     function insert(id) {
+      if (inserting) return;
+      inserting = true;
+      const origin = fromField ? before : null;
       const at = fromField ? caret : [field.value.length, field.value.length];
       note.textContent = "";
       read(`${responses.dataset.list}/${encodeURIComponent(id)}`)
         .then((data) => {
-          const end = Math.min(at[1], field.value.length);
-          field.focus();
-          field.setSelectionRange(Math.min(at[0], end), end);
-          if (!document.execCommand("insertText", false, String(data.text))) {
-            field.setRangeText(String(data.text), Math.min(at[0], end), end, "end");
+          // L'agent a continué d'écrire pendant la lecture : la sélection retenue ne désigne plus le même texte.
+          const [start, end] =
+            origin === null || field.value === origin ? at : [field.selectionStart, field.selectionEnd];
+          // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
+          if (!document.querySelector("dialog[open]")) field.focus();
+          field.setSelectionRange(start, end);
+          if (document.activeElement !== field || !document.execCommand("insertText", false, String(data.text))) {
+            field.setRangeText(String(data.text), start, end, "end");
             field.dispatchEvent(new Event("input", { bubbles: true }));
           }
           const names = { "contact.prenom": "contact", "agent.prenom": "agent", "conversation.numero": "number" };
           const empty = (Array.isArray(data.empty) ? data.empty : []).map((name) => responses.dataset[names[name]] ?? name);
           const lines = [];
-          if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}.`);
-          if (empty.length > 0) lines.push(`${responses.dataset.missing} ${empty.join(", ")}.`);
-          note.textContent = lines.join(" ");
+          const list = (items) => {
+            try {
+              return new Intl.ListFormat(document.documentElement.lang || "fr").format(items);
+            } catch {
+              return items.join(", ");
+            }
+          };
+          if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
+          if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
+          note.textContent = lines.join(" · ");
         })
         .catch((code) => {
           note.textContent = (code === 409 ? responses.dataset.archived : responses.dataset.failed) ?? "";
+        })
+        .finally(() => {
+          inserting = false;
         });
     }
 
     function open() {
       if (dialog.open || document.querySelector("dialog[open]")) return;
       fromField = document.activeElement === field;
-      if (fromField) caret = [field.selectionStart, field.selectionEnd];
+      if (fromField) {
+        caret = [field.selectionStart, field.selectionEnd];
+        before = field.value;
+      }
       load();
       input.value = "";
       filter();
@@ -175,11 +203,10 @@
       open();
     });
     document.getElementById("palette-open")?.addEventListener("click", open);
-    // L'avertissement d'une insertion s'efface quand le champ est vidé (réponse envoyée ou texte retiré).
+    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
     field?.addEventListener("input", () => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
     });
-    if (field instanceof HTMLTextAreaElement) field.form?.addEventListener("reset", () => note && (note.textContent = ""));
     input.addEventListener("input", filter);
     input.addEventListener("keydown", (event) => {
       if (event.isComposing) return;

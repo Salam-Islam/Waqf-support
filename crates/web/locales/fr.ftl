@@ -334,7 +334,8 @@ profile-logout = Se déconnecter
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = Les réponses n'ont pas pu être lues. Rechargez la page.
 insert-archived = Cette réponse vient d'être archivée : rien n'a été inséré.
-insert-fallback = Pas de traduction dans la langue de la demande : texte inséré en
+insert-fallback = Pas de traduction dans la langue de la demande. Langue du texte inséré :
+insert-loading = Lecture des réponses…
 insert-missing = Valeur manquante, complétez le texte :
 insert-var-contact = prénom du contact
 insert-var-agent = votre prénom

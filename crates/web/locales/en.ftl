@@ -334,7 +334,8 @@ profile-logout = Sign out
 # Insertion d'une réponse depuis la palette (P1-T12d3)
 insert-failed = The responses could not be loaded. Reload the page.
 insert-archived = This response was just archived: nothing was inserted.
-insert-fallback = No translation in the request's language: text inserted in
+insert-fallback = No translation in the request's language. Language of the inserted text:
+insert-loading = Loading responses…
 insert-missing = Missing value, complete the text:
 insert-var-contact = contact's first name
 insert-var-agent = your first name
