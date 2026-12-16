@@ -189,7 +189,7 @@ pub enum ConversationStatus {
 | Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open |
 
 - « — » : transition refusée (`DomainError::InvalidTransition`).
-- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP), pas à la mise en file.
+- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation, 10 s par défaut, et acceptation par le serveur SMTP), pas à la mise en file.
   Il naît de la seule commande `RecordPublicReplySent`, qui exige la capacité système `CanRecordSend` (P1-T9c) : seul le travailleur d'envoi
   (`jobs::outbox`) la crée (`for_send_worker`, `disallowed-methods` + garde textuelle, comme `CanIngest`). Elle s'applique dans la même transaction que
   `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
@@ -306,7 +306,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire) | **Existe** |
-| POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
+| POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
 | POST | `/c/{number}/note` | agent | Note interne | **Prévu** (P1-T10) : pas de route |
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |

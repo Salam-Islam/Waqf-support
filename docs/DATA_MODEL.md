@@ -470,7 +470,7 @@ CREATE TABLE outbox (
   message_id       uuid REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED,
                    -- 0025 (M10) : lien propre vers le message à envoyer ; clé étrangère vérifiée au COMMIT (la ligne s'écrit avant le message, dans la même transaction) ; obligatoire pour send_email (CHECK outbox_send_email_message_link). Les lectures passent par cette colonne, plus par le JSON
   payload          jsonb NOT NULL,                -- identifiants seulement pour send_email (P1-T9a : message, conversation, Message-ID) ; le corps reste dans messages ; vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
-  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
+  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (délai réglé, 10 s par défaut)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),

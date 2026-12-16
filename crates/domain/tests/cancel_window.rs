@@ -13,4 +13,7 @@ fn ac_p1_t9c_cancel_window_bounded() {
     }
     assert!(CancelWindow::parse(limits::REPLY_CANCEL_WINDOW_MAX_SECS + 1).is_err());
     assert!(CancelWindow::parse(u64::MAX).is_err());
+    // La pastille de la page est relue assez longtemps pour le délai le plus long et la première relance.
+    let first_retry = limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or(u64::MAX);
+    assert!(limits::REPLY_CANCEL_WINDOW_MAX_SECS + first_retry < limits::DELIVERY_REFRESH_WINDOW_SECS);
 }

@@ -824,6 +824,7 @@ async fn ac_p1_t9c_cancel_window_from_settings(pool: PgPool) -> R<()> {
         .fetch_one(&pool)
         .await?;
     assert_eq!(not_before, NOW + 3_000_000);
+    assert!(!claim_at(&pool, 2).await?, "pas de départ avant la fin des 3 s");
     assert!(claim_at(&pool, 3).await?, "part à la fin des 3 s");
     Ok(())
 }
@@ -837,5 +838,19 @@ async fn ac_p1_t9c_cancel_button_follows_settings(pool: PgPool) -> R<()> {
     queued_reply(&app, &agent, n, &pool).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains(r#"data-hide-after-ms="3000""#), "{html}");
+    Ok(())
+}
+
+/// Délai réglé à 0 : aucun bouton d'annulation, l'annulation est refusée, la réponse part au premier passage.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_zero_window_no_cancel(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(0)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(!html.contains(&format!("/c/WS-{n}/cancel")), "{html}");
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
+    assert!(claim_at(&pool, 0).await?, "part tout de suite");
     Ok(())
 }
