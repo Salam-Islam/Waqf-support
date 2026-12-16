@@ -5,8 +5,8 @@
 {% block main %}
 <header class="conv-header">
 <div class="conv-title">
-<h1><bdi>{{ contact }}</bdi></h1>
-<p class="conv-sub"><bdi>{{ subject }}</bdi> <span class="conv-number">{{ number }}</span>{% if !open %} <span class="badge badge-status">{{ tr.msg(status) }}</span>{% endif %}</p>
+<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number">{{ number }}</span>{% if !open %} <span class="badge badge-status">{{ tr.msg(status) }}</span>{% endif %}</div>
+<p class="conv-sub"><bdi>{{ subject }}</bdi></p>
 </div>
 {%- if let Some(t) = triage %}
 {%- if !t.head.is_empty() %}
@@ -42,14 +42,14 @@
 </header>
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
 {%- if !others_open.is_empty() %}
-<div class="warnings history" role="note">
-<p>{{ tr.msg("history-open-title") }} <span class="count">{{ others_open_total }}</span></p>
+<details class="warnings history">
+<summary>{{ tr.msg("history-open-title") }} <span class="count">{{ others_open_total }}</span>{% if others_duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</summary>
 <ul>
 {%- for r in others_open %}
 <li><a href="/c/{{ r.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi dir="ltr">{{ r.number }}</bdi></a> <bdi>{{ r.subject }}</bdi> · {% if r.assignee.is_empty() %}{{ tr.msg("details-unassigned") }}{% else %}{{ tr.msg("history-assigned-to") }} <bdi>{{ r.assignee }}</bdi>{% endif %}{% if r.duplicate %} <span class="badge">{{ tr.msg("history-duplicate") }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
-</div>
+</details>
 {%- else if let Some(total) = others_hidden %}{% if *total > 0 %}
 <div class="warnings history" role="note">
 <p>{{ tr.msg("history-hidden") }} <span class="count">{{ total }}</span></p>
@@ -135,7 +135,7 @@
 {%- endfor %}
 </div>
 {%- if let Some(version) = reply_version %}
-<p id="cancel-expired" role="status"></p>
+<p id="cancel-expired" class="visually-hidden" role="status"></p>
 <form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
@@ -285,7 +285,12 @@
 <h3 id="contact-title">{{ tr.msg("details-contact") }}</h3>
 <p class="contact-name"><bdi>{{ contact }}</bdi></p>
 <p><bdi dir="ltr">{{ email }}</bdi></p>
-<p class="{% if email_verified %}verified{% else %}unverified{% endif %}">{% if email_verified %}{{ tr.msg("details-verified") }}{% else %}{{ tr.msg("details-unverified") }}{% endif %}</p>
+{#- Pour qui répond, la mise en garde est au-dessus du champ de réponse : elle ne se répète pas ici. #}
+{%- if email_verified %}
+<p class="verified">{{ tr.msg("details-verified") }}</p>
+{%- else if reply_version.is_none() %}
+<p class="unverified">{{ tr.msg("details-unverified") }}</p>
+{%- endif %}
 </section>
 {%- if !recent.is_empty() %}
 <section aria-labelledby="recent-title">
