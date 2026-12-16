@@ -98,7 +98,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 |---|---|---|
 | Modèle et règles | `domain::bot` | Types sans I/O. Le plan est une liste de lignes avec une profondeur : un cycle ou une ligne orpheline ne peuvent pas s'écrire. Fonctions pures : décider d'une modification, vérifier, calculer l'écran suivant, compiler la table d'écrans, comparer deux plans |
 | Fichier d'échange | `kb::bot_format` | JSON canonique numéroté par format. Tout ancien format reste lisible ; un format futur est refusé en bloc. Le lecteur d'un nouveau format est livré une version avant son écrivain |
-| Stockage | `store::bot` | Changements en attente, versions en ajout seul, pointeur, compteurs, signalements |
+| Stockage | `store::bot`, `store::bot_review` | Changements en attente, versions en ajout seul, pointeur, relecture et empreinte du contenu, compteurs, signalements |
 | Écran | `web::kb_bot` | Gabarits askama, htmx, un script court sans dépendance |
 | Composant de parcours | `widget/` | Suit la table d'écrans reçue ; ne contient aucune règle de parcours |
 | Bibliothèque | `store::responses` (P1-T12) | Réponses partagées avec les macros |
