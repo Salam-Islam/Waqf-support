@@ -314,3 +314,9 @@ fn ac_p5_t1_contact_in_text_rejected() {
     }
     assert!(Message::parse("Six chiffres : 123456").is_ok());
 }
+
+#[test]
+fn ac_p5_t2_file_limit_is_512_kib() {
+    // BOT §8 : un fichier d'échange de plus de 512 Kio est refusé en bloc (lecture dans `kb::bot_format`).
+    assert_eq!(limits::BOT_FILE_MAX_BYTES, 512 * 1024);
+}
