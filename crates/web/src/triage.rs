@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
+use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
@@ -78,7 +78,7 @@ fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Ti
 }
 
 fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> Response {
-    no_store((code, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response())
+    no_store((code, state.i18n.negotiate(headers).msg(id)).into_response())
 }
 
 pub(crate) async fn assign(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {

@@ -327,3 +327,6 @@ responses-transfer = Transférer
 responses-error-manage-denied = seuls les rédacteurs transfèrent une réponse ou changent sa portée.
 responses-error-owner = ce compte ne peut pas tenir une réponse (désactivé ou en lecture seule).
 responses-error-busy = quelqu'un modifie cette réponse en ce moment ; réessayez dans un instant.
+profile-menu = Profil et langue
+profile-language = Langue de l'interface
+profile-logout = Se déconnecter

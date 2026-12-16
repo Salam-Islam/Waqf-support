@@ -327,3 +327,6 @@ responses-transfer = Transfer
 responses-error-manage-denied = only editors transfer a response or change its scope.
 responses-error-owner = this account cannot own a response (disabled or read-only).
 responses-error-busy = someone is changing this response right now; try again in a moment.
+profile-menu = Profile and language
+profile-language = Interface language
+profile-logout = Sign out

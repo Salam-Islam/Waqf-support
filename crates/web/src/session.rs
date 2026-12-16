@@ -5,7 +5,7 @@
 use std::fmt;
 
 use axum::extract::State;
-use axum::http::header::{ACCEPT_LANGUAGE, COOKIE, LOCATION, SET_COOKIE};
+use axum::http::header::{COOKIE, LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
@@ -75,6 +75,10 @@ pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
         tracing::error!(%error, "déconnexion : erreur interne");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    // Depuis le menu du profil (htmx, P1-T20d) : la page entière part vers l'accueil.
+    if headers.contains_key("hx-request") {
+        return (StatusCode::OK, [("HX-Redirect", "/"), (SET_COOKIE.as_str(), CLEARED_COOKIE)]).into_response();
+    }
     (StatusCode::SEE_OTHER, [(LOCATION, "/"), (SET_COOKIE, CLEARED_COOKIE)]).into_response()
 }
 
@@ -102,8 +106,7 @@ pub(crate) async fn logout_others(State(state): State<AppState>, headers: Header
         Ok::<_, SessionError>(true)
     };
     match done.await {
-        Ok(true) => (StatusCode::OK, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg("sessions-others-done"))
-            .into_response(),
+        Ok(true) => (StatusCode::OK, state.i18n.negotiate(&headers).msg("sessions-others-done")).into_response(),
         Ok(false) => StatusCode::UNAUTHORIZED.into_response(),
         Err(error) => {
             tracing::error!(%error, "déconnexion des autres sessions : erreur interne");

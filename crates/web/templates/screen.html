@@ -23,7 +23,19 @@
 {%- endfor %}
 <p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
 </div>
-<div class="agent-bar"><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><p><bdi>{{ screen.agent }}</bdi></p>
+<div class="agent-bar">
+<details class="profile-menu">
+<summary><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><bdi>{{ screen.agent }}</bdi><span class="visually-hidden"> · {{ tr.msg("profile-menu") }}</span></summary>
+<div class="profile-choices">
+<p id="profile-language">{{ tr.msg("profile-language") }}</p>
+<div role="group" aria-labelledby="profile-language">
+{%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
+<form hx-post="/preferences/language"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
+{%- endfor %}
+</div>
+<form hx-post="/logout"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
+</div>
+</details>
 {% include "shortcuts_help.html" %}
 </div>
 {% include "palette.html" %}

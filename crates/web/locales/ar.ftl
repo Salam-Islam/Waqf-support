@@ -327,3 +327,6 @@ responses-transfer = نقل
 responses-error-manage-denied = المحرّرون وحدهم ينقلون الرد أو يغيّرون نطاقه.
 responses-error-owner = لا يمكن لهذا الحساب أن يكون مسؤولًا عن رد (معطّل أو للقراءة فقط).
 responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أعد المحاولة بعد لحظة.
+profile-menu = الملف الشخصي واللغة
+profile-language = لغة الواجهة
+profile-logout = تسجيل الخروج

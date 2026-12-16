@@ -8,7 +8,7 @@ use askama::Template;
 use axum::Json;
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Extension, State};
-use axum::http::header::{ACCEPT_LANGUAGE, SET_COOKIE};
+use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER_PERMISSIVE};
@@ -115,7 +115,7 @@ pub(crate) fn gate(
 
 /// Message traduit dans la langue du visiteur (jamais d'information de plus que le statut).
 pub(crate) fn translated(state: &AppState, headers: &HeaderMap, status: StatusCode, id: &str) -> Response {
-    (status, state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id)).into_response()
+    (status, state.i18n.negotiate(headers).msg(id)).into_response()
 }
 
 pub(crate) fn gate_refused(state: &AppState, headers: &HeaderMap, status: StatusCode) -> Response {

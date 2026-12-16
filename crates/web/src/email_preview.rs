@@ -8,7 +8,7 @@
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::{ACCEPT_LANGUAGE, LOCATION};
+use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
@@ -38,7 +38,7 @@ struct Gone<'a> {
 
 /// Refus expliqué dans le message d'état du formulaire de réponse, pas dans le dialogue.
 fn refused(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
-    let text = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE)).msg(id);
+    let text = state.i18n.negotiate(headers).msg(id);
     no_store((StatusCode::UNPROCESSABLE_ENTITY, [("HX-Retarget", "#reply-status")], text).into_response())
 }
 
@@ -101,7 +101,7 @@ pub(crate) async fn post(
         tracing::error!("aperçu : table des aperçus inutilisable");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let tr = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE));
+    let tr = state.i18n.negotiate(&headers);
     no_store(render(&Frame { tr, number: number_text }))
 }
 
@@ -124,7 +124,7 @@ pub(crate) async fn frame(State(state): State<AppState>, headers: HeaderMap, Pat
         // Aperçu périmé, déjà servi ou jamais demandé : une explication lisible dans l'iframe, pas une page d'erreur
         // du navigateur (un 404 ordinaire interdit tout affichage en iframe).
         None => {
-            let tr = state.i18n.negotiate(headers.get(ACCEPT_LANGUAGE));
+            let tr = state.i18n.negotiate(&headers);
             let mut gone = match (Gone { tr }).render() {
                 Ok(html) => frame::document(html),
                 Err(_) => StatusCode::NOT_FOUND.into_response(),
