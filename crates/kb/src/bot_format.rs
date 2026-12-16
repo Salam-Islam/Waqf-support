@@ -76,7 +76,20 @@ pub struct Exchange {
 }
 
 impl Exchange {
+    /// Les textes de chaque réponse sont triés par langue ; une langue en double, plus de `BOT_LANGUAGES_MAX` langues
+    /// ou un texte d'email sont refusés, comme à la lecture : tout ce qui s'écrit se relit à l'identique.
     pub fn new(outline: Outline, mut responses: Vec<CitedResponse>) -> Result<Self, FormatError> {
+        for r in &mut responses {
+            r.texts.sort_by_key(|(l, _)| *l);
+            if r.texts.len() > limits::BOT_LANGUAGES_MAX
+                || r.texts.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0))
+            {
+                return Err(FormatError::Locale);
+            }
+            if r.texts.iter().any(|(_, t)| t.kind() != TextKind::Common) {
+                return Err(FormatError::Response(ResponseError::Malformed));
+            }
+        }
         responses.sort_by_key(|r| r.id);
         if responses.windows(2).any(|w| matches!(w, [a, b] if a.id == b.id)) {
             return Err(FormatError::DuplicateResponse);
@@ -209,7 +222,10 @@ fn json_error(e: &serde_json::Error) -> FormatError {
     }
 }
 
-/// Lit un fichier d'échange ; les liens des réponses sont relus avec la liste autorisée du jour.
+/// Lit un fichier d'échange ; les liens des réponses sont relus avec la liste autorisée du jour. Le prochain
+/// identifiant du plan rendu suit le plus grand du fichier : ce n'est qu'un plancher, l'import (P5-T3d) prend le plus
+/// grand de cette valeur et du prochain identifiant gardé en base. Un fichier qui commence par une marque d'ordre des
+/// octets (BOM) est refusé comme JSON mal formé.
 pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {
         return Err(FormatError::TooLarge);
@@ -250,13 +266,13 @@ pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatErro
     let outline = Outline::from_lines(lines, next_id)?;
     let mut responses = Vec::new();
     for r in file.responses {
+        // Nombre de langues vérifié avant d'analyser les textes ; doublons et tri dans `Exchange::new`.
+        if r.texts.0.len() > limits::BOT_LANGUAGES_MAX {
+            return Err(FormatError::Locale);
+        }
         let mut texts = Vec::new();
         for (code, text) in r.texts.0 {
             texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
-        }
-        texts.sort_by_key(|(l, _)| *l);
-        if texts.len() > limits::BOT_LANGUAGES_MAX || texts.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0)) {
-            return Err(FormatError::Locale);
         }
         let title = ResponseTitle::parse(&r.title)?;
         responses.push(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts });

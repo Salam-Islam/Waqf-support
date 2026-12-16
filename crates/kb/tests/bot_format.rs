@@ -1,7 +1,7 @@
 //! P5-T2 : fichier d'échange du bot (BOT §8) : JSON canonique numéroté par format, relu en bloc ou refusé en bloc,
 //! erreurs sans valeur du fichier. Textes inventés.
 
-use domain::bot::{Label, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
+use domain::bot::{BotError, Label, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
 use domain::response::{AllowedLinks, ResponseText, ResponseTitle, TextKind};
 use domain::{Locale, ResponseId, limits};
 use kb::bot_format::{CitedResponse, Exchange, FormatError, read, write};
@@ -123,9 +123,29 @@ fn ac_p5_t2_export_carries_cited_responses() {
         Some(FormatError::UncitedResponse)
     );
     assert_eq!(
-        Exchange::new(outline, vec![cited(1, false, "Oui."), cited(1, false, "Non.")]).err(),
+        Exchange::new(outline.clone(), vec![cited(1, false, "Oui."), cited(1, false, "Non.")]).err(),
         Some(FormatError::DuplicateResponse)
     );
+    // Textes d'une réponse : triés par langue ; doublon, excès de langues et texte d'email refusés, comme à la lecture.
+    let common = |t: &str| ResponseText::parse(t, TextKind::Common, &allowed()).unwrap();
+    let mut unsorted = cited(1, false, "Oui.");
+    unsorted.texts.push((lang("ar"), common("نعم.")));
+    let sorted = Exchange::new(outline.clone(), vec![unsorted.clone()]).unwrap();
+    let langs: Vec<Locale> = sorted.responses().iter().flat_map(|r| r.texts.iter().map(|(l, _)| *l)).collect();
+    assert_eq!(langs, [lang("ar"), lang("fr")]);
+    let mut twice = unsorted;
+    twice.texts.push((lang("fr"), common("Non.")));
+    assert_eq!(Exchange::new(outline.clone(), vec![twice]).err(), Some(FormatError::Locale));
+    let mut many = cited(1, false, "Oui.");
+    let codes = (b'a'..=b'z').flat_map(|a| (b'a'..=b'z').map(move |b| format!("{}{}", a as char, b as char)));
+    many.texts = codes.take(limits::BOT_LANGUAGES_MAX + 1).map(|c| (lang(&c), common("Oui."))).collect();
+    assert_eq!(Exchange::new(outline.clone(), vec![many.clone()]).err(), Some(FormatError::Locale));
+    many.texts.pop();
+    assert!(Exchange::new(outline.clone(), vec![many]).is_ok());
+    let mut email = cited(1, false, "Oui.");
+    email.texts =
+        vec![(lang("fr"), ResponseText::parse("Salam {{contact.prenom}}", TextKind::Email, &allowed()).unwrap())];
+    assert!(matches!(Exchange::new(outline, vec![email]).err(), Some(FormatError::Response(_))));
 }
 
 #[test]
@@ -213,6 +233,12 @@ fn hostile() -> Vec<(&'static str, Result<Exchange, FormatError>)> {
                 f.replacen("\"texts\": {", &format!("\"texts\": {{{}", languages(limits::BOT_LANGUAGES_MAX)), 1)
             }),
         ),
+        (
+            "nested duplicate key",
+            read_edited(|f| {
+                f.replacen("\"mark\": \"catch_all\"", "\"mark\": \"catch_all\", \"mark\": \"ordinary\"", 1)
+            }),
+        ),
         ("not utf-8", read(&[b'{', 0xff, b'}'], &allowed())),
         ("too large", read(big.as_bytes(), &allowed())),
     ]
@@ -236,6 +262,17 @@ fn ac_p5_t2_hostile_file_rejected() {
     assert!(matches!(code("link not allowed"), Some(FormatError::Response(_))));
     assert!(matches!(code("duplicate topic id"), Some(FormatError::Plan(_))));
     assert_eq!(code("duplicate response language"), Some(FormatError::Locale));
+    for name in ["nested unknown key", "nested duplicate key", "bad kind", "bad mark", "negative id", "no format"] {
+        assert!(matches!(code(name), Some(FormatError::Shape { .. })), "{name}");
+    }
+    for name in ["trailing", "not utf-8"] {
+        assert!(matches!(code(name), Some(FormatError::Syntax { .. })), "{name}");
+    }
+    assert_eq!(code("duplicate language"), Some(FormatError::Plan(BotError::Languages)));
+    assert_eq!(code("unknown language"), Some(FormatError::Locale));
+    assert_eq!(code("bad response id"), Some(FormatError::ResponseId));
+    assert!(matches!(code("contact in text"), Some(FormatError::Plan(BotError::Text(_)))));
+    assert!(matches!(code("long label"), Some(FormatError::Plan(BotError::Text(_)))));
     assert_eq!(code("too many response languages"), Some(FormatError::Locale));
     // Limites exactes : un fichier de 512 Kio tout juste et une réponse en autant de langues que permis sont lus.
     let mut exact = text(&write(&small()).unwrap());
@@ -322,43 +359,68 @@ fn ac_p5_t2_example_is_ready() {
     assert!(!topics.contains(&&TopicKind::Unanswered));
 }
 
-/// Un échange tiré au hasard : de 1 à 9 thèmes de 0 à 9 sujets, sortes et marques variées, réponses 1 à 3.
+/// Un texte tiré parmi des cas difficiles : guillemets, barre oblique inverse, retour à la ligne, arabe vocalisé,
+/// emoji, caractères à échapper en JSON (textes du plan en français). Une réponse peut aussi porter un lien ou de
+/// l'arabe vocalisé.
+#[cfg(test)]
+fn any_text() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["Salam.", "Dit « oui » puis \"non\".", "Barre \\ oblique", "Deux\nlignes", "Merci 🌙"])
+}
+
+/// Un échange tiré au hasard : de 0 à 9 thèmes de 0 à 9 sujets, sortes, marques et textes variés, réponses 1 à 3 en
+/// une à trois langues données dans le désordre, prochain identifiant parfois au-delà du plus grand.
 #[cfg(test)]
 fn any_exchange() -> impl Strategy<Value = Exchange> {
-    let topic = (
-        0_u8..5,
-        prop_oneof![Just(TopicMark::Ordinary), Just(TopicMark::Sensitive), Just(TopicMark::CatchAll)],
-        any::<bool>(),
-    );
-    let theme = (any::<bool>(), prop::collection::vec(topic, 0..=9));
-    (prop::collection::vec(theme, 0..=9), 1_u32..1000).prop_map(|(themes, gap)| {
-        let mut lines = vec![Line::Welcome { message: message("Salam.") }];
-        let mut next = 0;
-        let mut used = Vec::new();
-        for (ar, topics) in themes {
-            next += gap;
-            lines.push(Line::Theme {
-                id: id(next), label: label("Thème", ar.then_some("باب")), message: message("?")
-            });
-            for (target, mark, ar) in topics {
-                next += 1;
-                let kind = match target {
-                    0 => TopicKind::Team,
-                    1 => TopicKind::Unanswered,
-                    n => {
-                        used.push(n - 1);
-                        TopicKind::Answer(rid(n - 1))
-                    }
-                };
-                lines.push(Line::Topic { id: id(next), label: label("Sujet", ar.then_some("موضوع")), kind, mark });
+    let mark = prop_oneof![Just(TopicMark::Ordinary), Just(TopicMark::Sensitive), Just(TopicMark::CatchAll)];
+    let topic = (0_u8..5, mark, any::<bool>());
+    let theme = (any::<bool>(), any_text(), prop::collection::vec(topic, 0..=9));
+    let langs = prop::sample::subsequence(vec!["en", "fr", "ar"], 1..=3).prop_shuffle();
+    let link = Just("Voir [ici](https://aide.example.org/articles/a).");
+    let response = (langs, prop_oneof![any_text(), link, Just("السَّلَامُ عَلَيْكُمْ")], any::<bool>());
+    (prop::collection::vec(theme, 0..=9), 1_u32..1000, any_text(), prop::collection::vec(response, 3), 0_u32..5)
+        .prop_map(|(themes, gap, welcome, answers, extra)| {
+            let mut lines = vec![Line::Welcome { message: message(welcome) }];
+            let mut next = 0;
+            let mut used = Vec::new();
+            for (ar, text, topics) in themes {
+                next += gap;
+                lines.push(Line::Theme {
+                    id: id(next),
+                    label: label("Thème", ar.then_some("باب")),
+                    message: message(text),
+                });
+                for (target, mark, ar) in topics {
+                    next += 1;
+                    let kind = match target {
+                        0 => TopicKind::Team,
+                        1 => TopicKind::Unanswered,
+                        n => {
+                            used.push(n - 1);
+                            TopicKind::Answer(rid(n - 1))
+                        }
+                    };
+                    lines.push(Line::Topic {
+                        id: id(next), label: label("Sujet", ar.then_some("موضوع")), kind, mark
+                    });
+                }
             }
-        }
-        used.sort_unstable();
-        used.dedup();
-        let responses =
-            used.into_iter().map(|n| cited(n, n == 2, "Voir [ici](https://aide.example.org/articles/a).")).collect();
-        Exchange::new(Outline::from_lines(lines, next + 1).unwrap(), responses).unwrap()
-    })
+            used.sort_unstable();
+            used.dedup();
+            let responses = used
+                .into_iter()
+                .zip(answers)
+                .map(|(n, (langs, text, official))| CitedResponse {
+                    id: rid(n),
+                    title: ResponseTitle::parse("Réponse").unwrap(),
+                    official,
+                    texts: langs
+                        .into_iter()
+                        .map(|l| (lang(l), ResponseText::parse(text, TextKind::Common, &allowed()).unwrap()))
+                        .collect(),
+                })
+                .collect();
+            Exchange::new(Outline::from_lines(lines, next + 1 + extra).unwrap(), responses).unwrap()
+        })
 }
 
 proptest! {
@@ -366,8 +428,10 @@ proptest! {
     fn prop_bot_export_roundtrip_bytes(exchange in any_exchange()) {
         let bytes = write(&exchange).unwrap();
         let back = read(&bytes, &allowed()).unwrap();
-        prop_assert_eq!(back.outline().lines(), exchange.outline().lines());
         prop_assert_eq!(back.responses(), exchange.responses());
+        prop_assert_eq!(back.outline().lines(), exchange.outline().lines());
+        // Le prochain identifiant relu n'est qu'un plancher, jamais au-delà de celui du plan exporté.
+        prop_assert!(back.outline().next_id() <= exchange.outline().next_id());
         prop_assert_eq!(write(&back).unwrap(), bytes);
     }
 }
