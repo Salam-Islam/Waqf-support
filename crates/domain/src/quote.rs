@@ -104,8 +104,10 @@ fn quote_starts(lines: &[(usize, &str)], i: usize) -> bool {
         });
     let original = line.starts_with("--")
         && ORIGINAL_MESSAGE.contains(&lower.trim_matches(|c: char| c == '-' || c.is_whitespace()));
-    // Gmail coupe parfois l'en-tête en deux lignes, juste après l'adresse (« On … <adresse> » puis « wrote: »).
-    let wrapped = !line.ends_with(':') && line.contains('@') && header(&format!("{line} {next}"));
+    // Gmail coupe parfois l'en-tête en deux lignes, juste après l'adresse (« On … <adresse> » puis « wrote: »), ou
+    // juste avant quand le nom est long (« Le …, Nom < » puis « adresse> a écrit : ») : l'adresse est sur l'une des deux.
+    let joined = format!("{line} {next}");
+    let wrapped = !line.ends_with(':') && joined.contains('@') && header(&joined);
     header(&line) || wrapped || outlook || original
 }
 

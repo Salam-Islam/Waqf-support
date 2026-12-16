@@ -166,6 +166,8 @@ bdi { overflow-wrap: anywhere; }
 /* Pied de la colonne : liens d'administration, recherche (Ctrl K), puis l'agent et l'aide des raccourcis. */
 .tools { display: flex; flex-direction: column; gap: 0.5rem; margin-block-start: auto; }
 .agent-bar { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.375rem 0.125rem; font-weight: 500; }
+/* Écran bas (portable, retest du 16 déc.) : les vues défilent, le pied avec l'agent reste collé en bas de la colonne. */
+.zone-views > .agent-bar { position: sticky; inset-block-end: 0; z-index: 1; background: var(--ground); }
 .profile-menu { position: relative; flex: 1; min-inline-size: 0; }
 .profile-menu > summary { display: flex; align-items: center; gap: 0.625rem; padding: 0.25rem; border-radius: 0.5rem; list-style: none; cursor: pointer; }
 .profile-menu > summary::-webkit-details-marker { display: none; }
@@ -236,6 +238,7 @@ bdi { overflow-wrap: anywhere; }
   .screen { display: flex; flex-direction: column; block-size: auto; }
   .zone, .screen > main, .thread { overflow: visible; }
   .conv-header { flex-wrap: wrap; padding-block: 0.5rem; }
+  .zone-views > .agent-bar { position: relative; }
   .lattice, .arch { display: none; }
   .empty-hint { padding-block: 2rem; }
 }

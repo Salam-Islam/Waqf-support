@@ -69,3 +69,18 @@ proptest! {
         }
     }
 }
+
+/// Retest du 16 déc. : Gmail coupe aussi l'en-tête de citation juste avant l'adresse, quand le nom de l'expéditeur est
+/// long (« Le …, Nom — Service < » puis « adresse> a écrit : ») ; la ligne restait dans le message affiché.
+#[test]
+fn ac_p1_t20_gmail_header_wrapped_before_address() {
+    for body in [
+        "Bien reçu\n\nLe mer. 16 déc. 2026, 13:25, Yasmine — Service d'aide <\nsupport@example.org> a écrit :\n\n> Salam\n",
+        "Thanks\n\nOn Wed, Dec 16, 2026 at 1:25 PM Yasmine — Help desk <\nsupport@example.org> wrote:\n\n> Salam\n",
+    ] {
+        assert_eq!(shown(body), body.split("\n\n").next().unwrap_or_default(), "{body}");
+    }
+    // Une phrase sur deux lignes, sans adresse, n'est pas un en-tête de citation.
+    let sentence = "Le 3 mars, l'imam de la mosquée\na écrit :\nmerci pour les horaires";
+    assert_eq!(new_text(sentence), NewText::Whole);
+}

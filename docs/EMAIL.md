@@ -146,7 +146,7 @@ Heuristiques combinées, testées sur le corpus :
 - Si le résultat fait moins de 2 caractères : garder le corps complet (ne jamais afficher un message vide).
 - Le corps complet reste toujours accessible : le bouton « ••• » du message montre ce qui suit le texte nouveau (« Signature et message cité ») ou, si le texte nouveau n'ouvre pas le message, tout le texte d'origine (« Afficher tout »). Ce texte n'est jamais mis en forme.
 - Garde-fous (P1-T6a, `domain::quote`) : on ne coupe qu'en début de ligne et on ne retire qu'une fin du corps. Un en-tête « Le … a écrit : »
-  doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si la première contient l'adresse (coupure de Gmail).
+  doit contenir un chiffre (la date) et tenir en 300 caractères ; sur deux lignes, seulement si l'une des deux contient l'adresse (Gmail coupe juste après l'adresse, ou juste avant quand le nom est long). Le texte nouveau est calculé à la réception : un email déjà reçu garde son découpage.
   Les blocs `>` intercalés avec des réponses sont gardés. Corpus : `fixtures/mail/quotes/` (`*.in.txt` et `*.out.txt`).
 
 ## 5bis. Langue de la demande (P1-T13c)
