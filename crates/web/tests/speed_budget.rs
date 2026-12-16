@@ -102,10 +102,11 @@ const TRIES: usize = 5;
 const YEAR: u32 = 36_000;
 
 /// Requêtes SQL de la liste (session, compteurs, liste, agents, nom de l'agent, étiquettes), une de plus avec un
-/// filtre par étiquette, et de la page d'une demande (la liste à côté, plus la demande et ses détails).
+/// filtre par étiquette, et de la page d'une demande (la liste à côté, plus la demande, ses détails et le brouillon de
+/// l'agent, P1-T12f2).
 const LIST_SQL: u32 = 6;
 const TAGGED_LIST_SQL: u32 = 7;
-const REQUEST_SQL: u32 = 12;
+const REQUEST_SQL: u32 = 13;
 
 /// Les écrans mesurés et leur budget de requêtes SQL. `{page2}` : la demande qui finit la première page de la vue
 /// *Résolues* triée par dernière activité, d'où part la page suivante. `{last}` et `{last_recent}` : la demande d'où

@@ -152,6 +152,8 @@ struct ConversationPage<'a> {
     refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
+    /// Brouillon enregistré de cet agent (P1-T12f2), vide s'il n'en a pas.
+    draft: String,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
     snoozed_until: Option<(String, String)>,
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
@@ -325,9 +327,17 @@ pub(crate) async fn page(
             }
             None => (Vec::new(), Vec::new()),
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed)))
+        // Brouillon de l'agent qui répond (P1-T12f2) : rendu dans le champ s'il n'a rien de plus récent dans l'onglet.
+        let draft = match (page.as_ref(), can_reply(&principal)) {
+            (Some(page), Ok(cap)) => {
+                let id = domain::ConversationId::parse(&page.head.id).map_err(|_| RepoError::Corrupt)?;
+                store::drafts::read(&state.pool, &cap, id).await?.map(|draft| draft.body)
+            }
+            _ => None,
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft)))
     };
-    let (page, agents, recent, catalogue, posed) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -515,6 +525,7 @@ pub(crate) async fn page(
             reply_version,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
+            draft: draft.unwrap_or_default(),
             snoozed_until: head
                 .snoozed_until
                 .as_deref()

@@ -137,12 +137,12 @@
 </div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" class="visually-hidden" role="status"></p>
-<form class="reply" hx-post="/c/{{ number }}/reply" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply" hx-post="/c/{{ number }}/reply" data-draft="/c/{{ number }}/draft" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient" id="reply-recipient"{% if !email_verified %} role="note"{% endif %}>{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi>{% if !email_verified %} <span aria-hidden="true">·</span> <span class="unverified">{{ tr.msg("reply-unverified") }}</span>{% endif %}</p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body" aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 <p id="reply-insert-note" class="reply-insert-note" role="status"></p>
 {#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
 <template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
