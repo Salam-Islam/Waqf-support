@@ -675,6 +675,7 @@ erDiagram
     text texts
     bytea content_digest
     uuid author_id FK
+    uuid op_id UK
   }
   bot_live {
     smallint id PK

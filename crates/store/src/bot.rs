@@ -26,6 +26,15 @@ pub enum BotStoreError {
     /// `BOT_DRAFT_OPS_MAX` gestes depuis la version en ligne : il faut mettre en ligne ou repartir de la version.
     #[error("trop de gestes en attente")]
     TooManyGestures,
+    /// Le contenu relu n'est plus prêt à la mise en ligne.
+    #[error("bot pas prêt")]
+    NotReady,
+    /// Le contenu a changé depuis la relecture (empreinte différente) : il faut relire.
+    #[error("contenu changé depuis la relecture")]
+    Changed,
+    /// `BOT_PUBLISH_PER_DAY_MAX` mises en ligne par ce compte sur les dernières 24 heures écoulées.
+    #[error("quota de mises en ligne atteint")]
+    Quota,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,
@@ -38,6 +47,10 @@ impl From<sqlx::Error> for BotStoreError {
     fn from(error: sqlx::Error) -> Self {
         if matches!(error, sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_)) {
             return Self::Corrupt;
+        }
+        // Lecture répétable : une ligne changée par une autre transaction depuis l'instantané (40001) est un conflit.
+        if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("40001") {
+            return Self::Conflict;
         }
         Self::Database { code: error.as_database_error().and_then(|e| e.code()).map(|code| code.into_owned()) }
     }
@@ -68,6 +81,15 @@ pub async fn draft(conn: &mut PgConnection) -> Result<Option<Draft>, BotStoreErr
             .fetch_optional(&mut *conn)
             .await?;
     row.map(read).transpose()
+}
+
+/// Les changements en attente, verrouillés jusqu'à la fin de la transaction (mise en ligne).
+pub(crate) async fn draft_locked(conn: &mut PgConnection) -> Result<Draft, BotStoreError> {
+    let row: Option<(i32, i64, i64, String)> =
+        sqlx::query_as("SELECT format, revision, next_id, plan FROM bot_draft WHERE id = 1 FOR UPDATE")
+            .fetch_optional(&mut *conn)
+            .await?;
+    row.map(read).transpose()?.ok_or(BotStoreError::NoDraft)
 }
 
 fn read((format, revision, next_id, plan): (i32, i64, i64, String)) -> Result<Draft, BotStoreError> {

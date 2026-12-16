@@ -49,6 +49,11 @@ Base (P0-T9b) :
 - Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
 - Premier déploiement seulement : `app migrate --bootstrap <superutilisateur>` (mot de passe dans le secret `superuser_password`) joue les migrations
   qui créent des rôles (0001, 0003) et donne la table de suivi à `migrator`. Ensuite, toujours `app migrate` (secret `migrator_password`).
+- Exception : une migration qui touche les objets d'`audit_owner` exige elle aussi le superutilisateur (`SUPERUSER_MIGRATIONS` : 0001, 0003,
+  0041). `app migrate` s'arrête alors sur « amorçage nécessaire (41) » ; lancer une fois `app migrate --bootstrap <superutilisateur>` (il ne joue que
+  cette migration, les précédentes restent celles de `migrator`), puis `app migrate`. À prévoir à la première livraison qui contient 0041. Avant d'y écrire, l'amorçage vérifie que la table de suivi (à `migrator`) ne porte aucun code ajouté (déclencheur, règle,
+  politique, valeur par défaut autre que `now()`, contrainte, index à expression, type maison) et refuse sinon (« table de suivi modifiée »).
+  Sur une base neuve, les objets de 0002 appartiennent désormais à `migrator` ; sur le staging, ils restent au superutilisateur (sans effet).
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
