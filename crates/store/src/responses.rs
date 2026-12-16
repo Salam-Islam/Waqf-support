@@ -28,7 +28,7 @@ impl Editor<'_> {
     }
     /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, un
     /// rédacteur ou son responsable.
-    fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
+    pub fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
         match self {
             Self::Kb(_) => true,
             Self::Agent(cap) => scope == ResponseScope::Agents && !official && cap.agent() == owner,
@@ -38,6 +38,8 @@ impl Editor<'_> {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ResponsesError {
+    #[error("trop de langues pour une réponse")]
+    TooManyLanguages,
     #[error("droit insuffisant")]
     Denied,
     #[error("réponse inconnue")]
@@ -318,8 +320,10 @@ pub async fn revise(
     if lock(&mut tx, editor, id).await? == ResponseState::Archived {
         return Err(ResponsesError::Archived);
     }
-    let current: Option<i64> = sqlx::query_scalar(
-        "SELECT max(revision)::bigint FROM response_revisions WHERE response_id = $1::uuid AND lang = $2",
+    // Sous le verrou : dernière révision de cette langue et du français, nombre de langues déjà écrites.
+    let (current, fr, languages): (Option<i64>, Option<i64>, i64) = sqlx::query_as(
+        "SELECT max(revision) FILTER (WHERE lang = $2)::bigint, max(revision) FILTER (WHERE lang = 'fr')::bigint,
+                count(DISTINCT lang) FROM response_revisions WHERE response_id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
     .bind(change.lang.as_str())
@@ -328,7 +332,12 @@ pub async fn revise(
     if current != change.expected.map(i64::from) {
         return Err(ResponsesError::Conflict);
     }
-    if (change.lang.as_str() == "fr") != change.source_fr_revision.is_none() {
+    if current.is_none() && usize::try_from(languages).map_or(true, |n| n >= limits::RESPONSE_LANGUAGES_MAX) {
+        return Err(ResponsesError::TooManyLanguages);
+    }
+    // Une traduction cite la dernière révision du français ; le français n'en cite aucune.
+    let wanted = if change.lang.as_str() == "fr" { None } else { fr.or(Some(0)) };
+    if change.source_fr_revision.map(i64::from) != wanted {
         return Err(ResponsesError::Source);
     }
     // La colonne est un `integer` : au-delà, la réponse ne prend plus de révision dans cette langue.
