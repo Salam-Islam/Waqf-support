@@ -906,6 +906,35 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Escape");
 });
 
+test("ac_p1_t12_palette_arrow_choice_kept_while_loading", async () => {
+  // La liste des réponses arrive après un choix fait aux flèches : ce choix reste sélectionné.
+  const number = urgentConversation("Palette : liste lente");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/c/WS-${number}/responses`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/c/WS-${number}`);
+  const input = page.locator("#palette-input");
+  const options = page.locator('#palette [role="option"]');
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  const chosen = (await options.nth(1).getAttribute("id")) ?? "-";
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  const answered = page.waitForResponse(`**/c/WS-${number}/responses`);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  await page.keyboard.press("Escape");
+  await page.unroute(`**/c/WS-${number}/responses`);
+});
+
 test("ac_p1_t8d_palette_layout_and_empty_filter", async () => {
   // Ctrl K : la lettre produite prime sur la position physique (Dvorak : la touche K physique porte une autre lettre) ;
   // une lettre non latine (clavier arabe) retombe sur la position. Sans résultat, `aria-activedescendant` est retiré.
