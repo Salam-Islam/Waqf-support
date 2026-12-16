@@ -1,7 +1,7 @@
 //! P0-T2b et P0-T2d : identifiants typés, numéro de conversation `<préfixe>-n` et préfixe configurable (ADR 0014).
 
 use domain::{
-    AgentId, ContactId, ConversationId, ConversationNumber, ConversationNumberError, ConversationPrefix,
+    AgentId, BotOpId, ContactId, ConversationId, ConversationNumber, ConversationNumberError, ConversationPrefix,
     ConversationPrefixError, IdError, limits,
 };
 use proptest::prelude::*;
@@ -26,6 +26,15 @@ fn ac_p0_t2_ids_roundtrip_in_lowercase() {
     assert_eq!(ConversationId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(AgentId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
     assert_eq!(ContactId::from_uuid(uuid).map(|i| i.as_uuid()), Ok(uuid));
+}
+
+#[test]
+fn ac_p5_t3_operation_id_roundtrip() {
+    let uuid = Uuid::parse_str(SAMPLE).expect("uuid de test");
+    assert_eq!(BotOpId::parse(SAMPLE).map(|i| i.as_uuid()), Ok(uuid));
+    assert_eq!(BotOpId::parse(&SAMPLE.to_ascii_uppercase()).map(|i| i.as_uuid()), Ok(uuid));
+    assert!(BotOpId::parse("00000000-0000-0000-0000-000000000000").is_err());
+    assert!(BotOpId::parse("pas-un-uuid").is_err());
 }
 
 #[test]

@@ -435,3 +435,15 @@ proptest! {
         prop_assert_eq!(write(&back).unwrap(), bytes);
     }
 }
+
+#[test]
+fn ac_p5_t3_plan_stored_without_responses() {
+    let plan = small().outline().clone();
+    let bytes = kb::bot_format::write_plan(&plan).unwrap();
+    let back = kb::bot_format::read_plan(&bytes).unwrap();
+    assert_eq!(back.lines(), plan.lines());
+    assert!(!text(&bytes).contains("\"title\""));
+    // Un fichier d'échange complet n'est pas un plan stocké : ses réponses ne sont pas reprises en silence.
+    assert_eq!(kb::bot_format::read_plan(&write(&small()).unwrap()).err(), Some(FormatError::UncitedResponse));
+    assert!(kb::bot_format::read_plan(b"{}").is_err());
+}
