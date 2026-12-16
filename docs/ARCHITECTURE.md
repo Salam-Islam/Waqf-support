@@ -213,7 +213,7 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `ConversationOpened`, `MessageReceived`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`,
 `PublicReplyCancelled`, `InternalNoteAdded`, `Assigned`, `Unassigned`, `Tagged`, `Untagged`, `StatusChanged`,
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
-`AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
+`ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
 Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 10 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
 n'écrit qu'un `StatusChanged`, et seulement si le statut change.
