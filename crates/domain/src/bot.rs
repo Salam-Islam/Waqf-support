@@ -16,8 +16,8 @@ use crate::{Locale, ResponseId};
 pub enum BotError {
     #[error("texte refusé : {0}")]
     Text(ResponseError),
-    #[error("retour à la ligne dans le texte d'un bouton")]
-    LineBreak,
+    #[error("retour à la ligne ou tabulation dans le texte d'un bouton")]
+    NotOneLine,
     #[error("langue en double ou trop de langues")]
     Languages,
     #[error("identifiant de sujet invalide")]
@@ -61,7 +61,7 @@ pub struct Label(String);
 impl Label {
     pub fn parse(input: &str) -> Result<Self, BotError> {
         if input.contains(['\n', '\r', '\t']) {
-            return Err(BotError::LineBreak);
+            return Err(BotError::NotOneLine);
         }
         parse_text(input, limits::BOT_LABEL_MAX_CHARS).map(Self)
     }
@@ -121,8 +121,10 @@ impl TopicId {
 /// Ce qui suit le clic sur un sujet (BOT §3). L'identifiant numérique de l'équipe viendra avec le formulaire (P5-T4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TopicKind {
-    /// Une réponse de la bibliothèque ; absente tant qu'elle n'est pas choisie (le plan n'est alors pas « prêt »).
-    Answer(Option<ResponseId>),
+    /// Une réponse de la bibliothèque.
+    Answer(ResponseId),
+    /// Une réponse pas encore choisie : le plan s'enregistre, mais il n'est pas « prêt ».
+    Unanswered,
     /// Le formulaire de contact.
     Team,
 }

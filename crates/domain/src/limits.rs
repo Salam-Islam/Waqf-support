@@ -420,11 +420,11 @@ pub const LANGUAGE_LEAD_PERCENT: usize = 150;
 pub const DUPLICATE_WINDOW: Duration = Duration::from_hours(24);
 
 /// Bibliothèque de réponses (P1-T12, BOT §4) : texte commun d'une réponse (macro et bot), en caractères au plus.
-pub const RESPONSE_TEXT_MAX_CHARS: usize = BOT_ANSWER_MAX_CHARS;
+pub const RESPONSE_TEXT_MAX_CHARS: usize = 1_200;
 /// Bibliothèque de réponses : texte d'email d'une réponse (variables, formule de politesse), en caractères au plus.
 pub const RESPONSE_EMAIL_TEXT_MAX_CHARS: usize = 5_000;
 /// Bibliothèque de réponses : liens par texte, au plus.
-pub const RESPONSE_LINKS_MAX: usize = BOT_ANSWER_LINKS_MAX;
+pub const RESPONSE_LINKS_MAX: usize = 3;
 /// Bibliothèque de réponses : signes diacritiques à la suite sur une même lettre, au plus.
 pub const RESPONSE_MARKS_MAX: usize = 4;
 /// Bibliothèque de réponses : chiffres à la suite (séparateurs retirés) admis ; un de plus ressemble à un numéro.
@@ -454,12 +454,12 @@ pub const BOT_LINES_MAX: usize = 100;
 pub const BOT_LABEL_MAX_CHARS: usize = 60;
 /// Message de l'accueil ou d'un thème, en caractères au plus.
 pub const BOT_MESSAGE_MAX_CHARS: usize = 300;
-/// Texte d'une réponse pour le bot (bibliothèque de réponses), en caractères au plus.
-pub const BOT_ANSWER_MAX_CHARS: usize = 1_200;
-/// Liens d'une réponse, au plus.
-pub const BOT_ANSWER_LINKS_MAX: usize = 3;
-/// Langues d'un texte du bot, au plus.
-pub const BOT_LANGUAGES_MAX: usize = 30;
+/// Texte d'une réponse pour le bot : celui de la bibliothèque de réponses, en caractères au plus.
+pub const BOT_ANSWER_MAX_CHARS: usize = RESPONSE_TEXT_MAX_CHARS;
+/// Liens d'une réponse pour le bot : ceux d'un texte de la bibliothèque, au plus.
+pub const BOT_ANSWER_LINKS_MAX: usize = RESPONSE_LINKS_MAX;
+/// Langues d'un texte du bot, au plus : autant que pour une réponse de la bibliothèque.
+pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);

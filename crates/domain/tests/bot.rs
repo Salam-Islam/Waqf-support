@@ -39,8 +39,9 @@ fn topic(n: u32) -> Line {
 }
 
 fn answer(n: u32) -> Line {
-    let response = ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").ok();
-    Line::Topic { id: id(n), label: label("Horaires faux"), kind: TopicKind::Answer(response) }
+    let kind =
+        ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").map_or(TopicKind::Unanswered, TopicKind::Answer);
+    Line::Topic { id: id(n), label: label("Horaires faux"), kind }
 }
 
 #[test]
@@ -76,6 +77,16 @@ fn ac_p5_t1_malformed_outline_rejected() {
 
 #[test]
 fn ac_p5_t1_full_theme_refuses_tenth() {
+    // Le plus grand plan : 9 thèmes de 9 sujets, 91 lignes, sous `BOT_LINES_MAX`.
+    let mut largest = vec![welcome()];
+    for t in 0..9 {
+        largest.push(theme(t * 10 + 1));
+        largest.extend((2..=10).map(|n| topic(t * 10 + n)));
+    }
+    assert_eq!(largest.len(), 91);
+    assert!(largest.len() <= limits::BOT_LINES_MAX);
+    assert_eq!(Outline::from_lines(largest.clone(), 91).map(|o| o.lines()), Ok(largest));
+
     let mut lines = vec![welcome(), theme(1)];
     lines.extend((2..=10).map(topic));
     let nine = Outline::from_lines(lines.clone(), 100).unwrap();
@@ -115,8 +126,8 @@ fn ac_p5_t1_bot_text_rules() {
     let refused = [
         ("", BotError::Text(ResponseError::Empty)),
         ("   ", BotError::Text(ResponseError::Empty)),
-        ("Mon\ncompte", BotError::LineBreak),
-        ("Mon\tcompte", BotError::LineBreak),
+        ("Mon\ncompte", BotError::NotOneLine),
+        ("Mon\tcompte", BotError::NotOneLine),
         ("Mon\u{202E}compte", BotError::Text(ResponseError::ForbiddenChar)),
         ("Mon\u{200B}compte", BotError::Text(ResponseError::ForbiddenChar)),
         ("a\u{301}\u{301}\u{301}\u{301}\u{301}", BotError::Text(ResponseError::TooManyMarks)),
@@ -186,44 +197,51 @@ fn any_lines() -> impl Strategy<Value = (Vec<Line>, u32)> {
     )
 }
 
-/// Lecture de référence des règles de BOT §4, écrite sans l'implémentation.
-fn reference_ok(lines: &[Line], next: u32) -> bool {
-    let Some((Line::Welcome { .. }, rest)) = lines.split_first() else { return false };
+/// Lecture de référence des règles de BOT §4, écrite sans l'implémentation : première règle violée, ligne par ligne
+/// (sorte de la ligne, puis identifiant).
+fn reference(lines: &[Line], next: u32) -> Result<(), BotError> {
+    let Some((Line::Welcome { .. }, rest)) = lines.split_first() else { return Err(BotError::Welcome) };
     let (mut themes, mut topics, mut ids) = (0, 0, Vec::new());
     for line in rest {
-        match line {
-            Line::Welcome { .. } => return false,
+        let id = match line {
+            Line::Welcome { .. } => return Err(BotError::Welcome),
             Line::Theme { id, .. } => {
                 themes += 1;
                 topics = 0;
-                ids.push(id.get());
+                if themes > limits::BOT_THEMES_MAX {
+                    return Err(BotError::TooManyThemes);
+                }
+                id.get()
             }
             Line::Topic { id, .. } => {
                 topics += 1;
-                if themes == 0 || topics > limits::BOT_TOPICS_PER_THEME_MAX {
-                    return false;
+                if themes == 0 {
+                    return Err(BotError::Orphan);
                 }
-                ids.push(id.get());
+                if topics > limits::BOT_TOPICS_PER_THEME_MAX {
+                    return Err(BotError::TooManyTopics);
+                }
+                id.get()
             }
+        };
+        if id >= next {
+            return Err(BotError::Id);
         }
-        if themes > limits::BOT_THEMES_MAX {
-            return false;
+        if ids.contains(&id) {
+            return Err(BotError::DuplicateId);
         }
+        ids.push(id);
     }
-    let count = ids.len();
-    ids.sort_unstable();
-    ids.dedup();
-    ids.len() == count && ids.iter().all(|i| *i < next)
+    Ok(())
 }
 
 proptest! {
     #[test]
     fn prop_bot_outline_always_well_formed((lines, next) in any_lines()) {
         let outline = Outline::from_lines(lines.clone(), next);
-        prop_assert_eq!(outline.is_ok(), reference_ok(&lines, next));
+        prop_assert_eq!(outline.as_ref().map(|_| ()).map_err(|e| *e), reference(&lines, next));
         if let Ok(outline) = outline {
             prop_assert_eq!(outline.lines(), lines.clone());
-            prop_assert!(lines.len() <= limits::BOT_LINES_MAX);
             prop_assert_eq!(outline.next_id(), next);
         }
     }
