@@ -80,7 +80,12 @@ async fn reply(app: &PgPool, id: ConversationId) -> TestResult<(Decided, Message
 async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, RepoError> {
     let body = ReplyBody::parse(body).map_err(|_| RepoError::Unsupported)?;
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
-    Ok(queue_public_reply(app, QueuedReply { decided, body: &body, now }).await?.version)
+    Ok(queue_public_reply(
+        app,
+        QueuedReply { decided, body: &body, now, cancel: domain::reply::CancelWindow::default() },
+    )
+    .await?
+    .version)
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {

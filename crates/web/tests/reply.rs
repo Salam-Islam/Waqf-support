@@ -21,6 +21,10 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_with(pool, domain::reply::CancelWindow::default())
+}
+
+fn app_with(pool: &PgPool, reply_cancel: domain::reply::CancelWindow) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -29,6 +33,7 @@ fn app(pool: &PgPool) -> R<Router> {
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel,
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -804,5 +809,33 @@ async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true), "{body}");
     assert!(!body.contains(&format!("WS-{other}")), "{body}");
     assert_eq!(queued(&pool).await?, (1, 1));
+    Ok(())
+}
+
+/// P1-T9c5 : le délai d'annulation vient de la configuration : la ligne d'outbox part à sa fin et le bouton
+/// « Annuler l'envoi » porte ce temps restant.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_window_from_settings(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let not_before: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(not_before, NOW + 3_000_000);
+    assert!(claim_at(&pool, 3).await?, "part à la fin des 3 s");
+    Ok(())
+}
+
+/// Délai réglé à 3 s : le bouton porte 3 000 ms.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_button_follows_settings(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(r#"data-hide-after-ms="3000""#), "{html}");
     Ok(())
 }

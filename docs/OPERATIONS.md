@@ -109,6 +109,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 - **Liens permis dans les réponses** (`allowed_links`, P1-T12c1) : liste `["hôte/début-de-chemin", …]` dans `config.local.toml` (50 entrées au plus, `https` seulement, hôte exact, chemin limité à `A-Z a-z 0-9 / _ . -`). Absente, aucune réponse de la bibliothèque ne peut contenir de lien. Une entrée invalide empêche `app` de démarrer (message `allowed_links`). Ajouter un site, puis livrer comme d'habitude.
 
+- **Délai d'annulation d'une réponse** (`reply_cancel_secs`, P1-T9c5) : nombre de secondes pendant lesquelles l'agent peut annuler une réponse envoyée, de 0 (aucune annulation, départ immédiat) à 30 ; absent, 10. Une valeur hors limites empêche `app` de démarrer (message `reply_cancel_secs`). Changer la valeur dans `config.local.toml`, puis recréer `app`. Les réponses déjà en file gardent leur délai.
 - **Activer l'envoi des réponses** (`send_replies = true`, P1-T9c4b) : étape à faire une fois par boîte, par Bello, avant tout vrai client.
   1. Créer les secrets `mailbox-…` et `reply_key` (voir ci-dessus), régler `smtp_host`/`smtp_port` et, si le serveur dépose lui-même la copie, `sent_copy = server` et `sent_folder`
      (nom IMAP exact, p. ex. `Sent` ou `INBOX.Sent` ; laissé vide, le contrôle de « Envoyés » est simplement désactivé pour cette boîte).

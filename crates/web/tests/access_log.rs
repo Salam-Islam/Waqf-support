@@ -75,6 +75,7 @@ fn app() -> R<Router> {
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
     };
     let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
     Ok(web::router(settings, pool, Arc::new(web::SystemClock))?)
@@ -234,6 +235,7 @@ async fn ac_p2_t19_request_line_names_the_role_and_the_database_work(pool: sqlx:
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
     };
     let app = web::router(settings, pool.clone(), Arc::new(testkit::FakeClock::new(now)))?;
     let id: String = sqlx::query_scalar(

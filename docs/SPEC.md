@@ -63,7 +63,7 @@ Conventions :
 - **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte).
 - **F-MAIL-OUT-2** : les en-têtes de threading (`Message-ID`, `In-Reply-To`, `References`) et l'adresse de réponse signée sont corrects (EMAIL.md §4).
 - **F-MAIL-OUT-3** : le format est `multipart/alternative` (texte + HTML simple), avec la signature de l'équipe dans la langue du contact. Le HTML met en forme le texte de l'agent (paragraphes, listes, liens vers les adresses qu'il a écrites en entier ; gras `**texte**` et lien avec libellé `[libellé](adresse)`, que seul un agent peut écrire, P1-T19c), sans image, script ni ressource distante ; le texte cité du contact n'est jamais mis en forme (P1-T19, EMAIL.md §4.1).
-- **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant **10 secondes** (« Annuler l'envoi »).
+- **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant **10 secondes** (« Annuler l'envoi ») ; ce délai se règle dans la configuration du serveur, de 0 (pas d'annulation) à 30 secondes.
 - **F-MAIL-OUT-5** : une note interne ne peut **jamais** produire d'email (garanti par le type, et prouvé).
 - **F-MAIL-OUT-6** : chaque envoi réussi a une copie dans le dossier « Envoyés » de la boîte. Selon la boîte (réglage `mailboxes.sent_copy`) : soit le serveur l'enregistre lui-même (`server`), soit l'application la dépose par `IMAP APPEND` après l'envoi (`append`, cas de beaucoup de serveurs SMTP). Le contrôle du « résultat inconnu » (EMAIL §4.4) n'est possible qu'en mode `server`.
 - **AC-MAIL-OUT-1** : snapshot des emails sortants (en-têtes et corps) pour FR, AR, EN.
