@@ -102,8 +102,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   désactivés (un raccourci avec modificateur n'est pas concerné par WCAG 2.1.4) : on tape quelques lettres (sans
   tenir compte de la casse ni des accents) pour trouver une action peu fréquente (priorité, spam, autres actions) ou une vue. Chaque
   ligne rappelle sa touche directe. **La palette ne crée aucune action** : chaque commande clique ou focalise un
-  élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Les macros
-  et les étiquettes y entreront avec P1-T12 et P1-T11b2.
+  élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Seule exception,
+  le groupe « Réponses » (P1-T12d3), sur une demande où l'on peut répondre : choisir une réponse insère son texte dans le
+  champ de réponse, à la place du curseur ; rien n'est envoyé, et un repli de langue ou une valeur vide est signalé sous
+  le champ. Ouverte depuis ce champ, la palette propose d'abord la première réponse, dès que la liste est lue.
   Sur la liste, elle offre une commande par champ du panneau de filtres (« Filtrer par priorité », « Trier la liste »…) :
   la commande ouvre le panneau replié et pose le focus sur le champ ; « Retirer les filtres » n'y figure que si un filtre est posé.
   Comme sur une demande, ces commandes viennent avant les vues : à l'ouverture, Entrée lance la première (« Filtrer par priorité »).

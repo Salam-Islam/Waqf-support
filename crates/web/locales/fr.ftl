@@ -180,7 +180,7 @@ palette-group-actions = Actions
 palette-empty = Aucun résultat
 palette-reply = Répondre
 palette-assign = Assigner
-reply-hint = Ctrl K : actions
+reply-hint = Ctrl K : actions et réponses
 format-group = Mise en forme
 format-bold = Gras
 format-bold-letter = G
@@ -330,3 +330,14 @@ responses-error-busy = quelqu'un modifie cette réponse en ce moment ; réessaye
 profile-menu = Profil et langue
 profile-language = Langue de l'interface
 profile-logout = Se déconnecter
+
+# Insertion d'une réponse depuis la palette (P1-T12d3)
+insert-failed = Les réponses n'ont pas pu être lues. Rechargez la page.
+insert-archived = Cette réponse vient d'être archivée : rien n'a été inséré.
+insert-fallback = Pas de traduction dans la langue de la demande. Langue du texte inséré :
+insert-loading = Lecture des réponses…
+insert-missing = Valeur manquante, complétez le texte :
+insert-var-contact = prénom du contact
+insert-var-agent = votre prénom
+insert-var-number = numéro de la demande
+insert-truncated = Réponses (500 premières)
