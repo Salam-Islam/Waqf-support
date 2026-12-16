@@ -3,7 +3,7 @@
 Ce document décrit le bot de qualification (SPEC §11) et l'écran qui permet à l'équipe de le lire, de le corriger et de le mettre en ligne sans code.
 Il a été validé par le propriétaire le 15 décembre 2026 (décisions V1 à V6 de la §12). L'architecture est fixée par l'ADR 0016, les tâches sont
 P5-T1 à P5-T9 du PLAN, les critères sont `AC-BOT-…` de SPEC §11. Tous les libellés de ce document sont inventés : le dépôt ne contient aucun
-contenu réel de bot (le seul bot du dépôt est l'exemple neutre de `docs/BOT_TREE.yaml`, converti en JSON par P5-T2).
+contenu réel de bot (le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json`, avec un fichier doré par format pour les tests).
 
 **En une phrase** : seul un bot qui a passé la vérification peut devenir une version, seule une version figée peut être en ligne, et seule la
 version en ligne atteint le public.
@@ -38,8 +38,11 @@ dans `DECISIONS.md`.
 | Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
 | Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
 | Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
+| Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
+- Le moteur (`domain::bot_flow`) calcule l'écran suivant et compile la table d'écrans sur la forme du plan, sans texte ; un sujet dont
+  la réponse n'est pas encore choisie mène au formulaire. Les textes de chaque langue s'ajoutent à la table avec la version (P5-T3, P5-T4a).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -79,8 +82,15 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
 - Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
   24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
-- La normalisation Unicode demande une bibliothèque aujourd'hui présente seulement de façon indirecte : son ajout en dépendance directe sera
-  proposé au propriétaire au moment de P5-T1a, selon la règle du dépôt.
+- La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
+  Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
+  (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
+  (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
+  comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
+- Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
+  seront quand le stockage passera la langue au contrôle).
 
 ## 5. Architecture
 
@@ -121,8 +131,8 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 |---|---|---|
 | `bot_draft` | Une seule ligne : plan et textes courts en attente, numéro de révision, format, version de départ | Bien formé à tout instant ; 512 Kio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
-| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (déclencheurs) |
-| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt | Au plus une version en ligne. État initial : aucune version, bot arrêté |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
+| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |

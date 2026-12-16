@@ -307,3 +307,11 @@ proptest! {
         }
     }
 }
+
+/// Repli des signes qui imitent `:` et `/` (rapport, barre de fraction, barre de division) : une adresse web écrite avec eux
+/// reste repérée, ici comme dans le masquage de l'IA (P6-T1).
+#[test]
+fn ac_p6_t1_fold_colon_and_slash_lookalikes() {
+    use domain::response::fold;
+    assert_eq!(['\u{2236}', '\u{2044}', '\u{2215}'].map(fold), [':', '/', '/']);
+}
