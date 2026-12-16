@@ -10,7 +10,7 @@
 | Articles et collections du centre d'aide (toutes langues) | API Articles + Help Center Collections (lecture, pagination) → fichiers JSON → `just import-intercom-articles <dossier>` | Pas d'export dans l'interface ; images à télécharger et réhéberger ; garder `intercom_id` pour les redirections 301 |
 | Contacts | Export CSV ou API Contacts (pagination par curseur) → `just import-intercom-contacts` | Contacts fusionnés absents |
 | Conversations (historique) | Export de données vers stockage S3 (JSON/JSONL), ou API Conversations | L'API renvoie au plus les 500 dernières parties d'une conversation ; vérifier un échantillon. Pièces jointes à rapatrier |
-| Workflow du bot | Export JSON d'un workflow par identifiant (API récente) **ou** recopie manuelle | Conversion **hors du dépôt**, sur le poste qui détient l'export, vers le format JSON du bot (BOT §8), puis import en production bot arrêté (P5-T9) ; `BOT_TREE.yaml` n'est qu'un exemple neutre |
+| Workflow du bot | Export JSON d'un workflow par identifiant (API récente) **ou** recopie manuelle | Conversion **hors du dépôt**, sur le poste qui détient l'export, vers le format JSON du bot (BOT §8), puis import en production bot arrêté (P5-T9) ; `docs/bot-exemple.json` n'est qu'un exemple neutre |
 | Macros (réponses enregistrées) | API ou copie manuelle | À relire : beaucoup sont obsolètes |
 | Tags, équipes, attributs | Recopie manuelle (petit volume) | |
 

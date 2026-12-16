@@ -1,0 +1,14 @@
+# Longueurs du bot (BOT §4) : points de code après normalisation NFC. Commun au serveur et au navigateur.
+# Une ligne : nombre attendu, tabulation, texte, tabulation, remarque. Textes inventés.
+7	Bonjour	ASCII
+3	été	e + accent combinant : NFC compose
+3	été	déjà composé
+8	مُحَمَّد	arabe vocalisé : chaque signe compte
+5	حسابي	arabe sans voyelles
+2	لا	lam alif : deux lettres
+1	ﻻ	lam alif en forme de présentation : NFC la garde
+1	Å	A + rond en chef : NFC compose
+1	Å	signe angström : NFC le remplace par Å
+1	👍	émoji hors du plan de base : un point de code
+1	ﷺ	ligature arabe : NFC la garde
+2	ä́	a tréma + aigu : un composé et un signe
