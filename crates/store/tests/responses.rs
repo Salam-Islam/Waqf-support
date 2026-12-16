@@ -535,6 +535,18 @@ async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
         responses::set_actions(&mut conn, Editor::Agent(&author), id, &nobody).await,
         Err(ResponsesError::UnknownAgent)
     );
+    for (who, role, disabled) in [(KB_UNKNOWN, "agent", true), (KB, "viewer", false)] {
+        insert_agent(&pool, who, role).await?;
+        if disabled {
+            sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(who).execute(&pool).await?;
+        }
+        let unusable = MacroActions::parse(&[], Some(who), None)?;
+        assert_eq!(
+            responses::set_actions(&mut conn, Editor::Agent(&author), id, &unusable).await,
+            Err(ResponsesError::UnknownAgent),
+            "{role}, désactivé : {disabled}"
+        );
+    }
     assert_eq!(
         responses::set_actions(&mut conn, Editor::Agent(&other), id, &MacroActions::none()).await,
         Err(ResponsesError::Denied)
@@ -553,6 +565,16 @@ async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
             .fetch_one(&pool)
             .await?;
     assert_eq!(audited, 3);
+    // Une réponse publique : un rédacteur règle ses actions, son responsable (simple agent) non.
+    sqlx::query("DELETE FROM agents WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
+    let kb = kb(&pool).await?;
+    let public = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    responses::set_actions(&mut conn, Editor::Kb(&kb), public, &me).await?;
+    assert_eq!(responses::get(&mut conn, public).await?.actions, me);
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&author), public, &MacroActions::none()).await,
+        Err(ResponsesError::Denied)
+    );
     // La base refuse une forme stockée hors liste (filet sous `domain::response_actions`).
     let forged = sqlx::query("UPDATE responses SET action_status = 'spam' WHERE id = $1::uuid")
         .bind(id.as_uuid().to_string())

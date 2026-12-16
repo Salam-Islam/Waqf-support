@@ -301,6 +301,31 @@ async fn ac_p1_t12_macro_actions_edited_on_page(pool: PgPool) -> R<()> {
         section.contains("value=\"me\" selected") && section.contains("value=\"snooze:86400\" selected"),
         "{section}"
     );
+    // Étiquette archivée et compte désactivé après l'enregistrement : toujours montrés, choisis et marqués
+    // indisponibles ; les enregistrer de nouveau est refusé (422) au lieu de les effacer sans le dire.
+    let gone = signed_in(&app, &pool, "nour@example.org", "agent").await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&gone.id).execute(&pool).await?;
+    sqlx::query("UPDATE tags SET archived_at = now() WHERE id = $1::uuid").bind(&tag).execute(&pool).await?;
+    sqlx::query("UPDATE responses SET action_assign = $2 WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(&gone.id)
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, &page, &owner).await?;
+    let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
+    assert!(
+        section.contains(&format!("value=\"{tag}\" checked")) && section.contains("indisponible, à retirer"),
+        "{section}"
+    );
+    assert!(
+        section.contains(&format!("value=\"{}\" selected dir=\"auto\">indisponible, à retirer", gone.id)),
+        "{section}"
+    );
+    let (code, _, html) =
+        post(&app, &target, &owner, &form(&[("action", "actions"), ("assign", &gone.id)]), true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("compte indisponible"), "{html}");
+    sqlx::query("UPDATE tags SET archived_at = NULL WHERE id = $1::uuid").bind(&tag).execute(&pool).await?;
     // Valeur hors liste : 422, rien n'a changé. Aucune action : tout est retiré (champs vides).
     let bad = form(&[("action", "actions"), ("status", "spam")]);
     assert_eq!(post(&app, &target, &owner, &bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);

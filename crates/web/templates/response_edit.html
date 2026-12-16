@@ -95,22 +95,22 @@
 {%- if let Some(m) = macro_form %}
 <section class="response-manage" id="macro-actions" aria-labelledby="macro-actions-title">
 <h2 id="macro-actions-title">{{ tr.msg("macro-actions") }}</h2>
-<p class="hint">{{ tr.msg("macro-actions-help") }}</p>
-<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<p class="hint" id="macro-actions-help">{{ tr.msg("macro-actions-help") }}</p>
+<form class="response-form" aria-describedby="macro-actions-help" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="actions">
 {%- if !m.tags.is_empty() %}
 <fieldset>
 <legend>{{ tr.msg("macro-actions-tags") }}</legend>
-{%- for (value, label, chosen) in m.tags %}
-<label><input type="checkbox" name="tag" value="{{ value }}"{% if chosen %} checked{% endif %}> <span dir="auto">{{ label }}</span></label>
+{%- for (value, label, chosen, available) in m.tags %}
+<label><input type="checkbox" name="tag" value="{{ value }}"{% if chosen %} checked{% endif %}> <span dir="auto">{{ label }}</span>{% if !available %} ({{ tr.msg("macro-actions-unavailable") }}){% endif %}</label>
 {%- endfor %}
 </fieldset>
 {%- endif %}
 <label>{{ tr.msg("macro-actions-assign") }}
 <select name="assign">
 <option value="">{{ tr.msg("macro-actions-none") }}</option>
-{%- for (value, label, chosen) in m.assign %}
-<option value="{{ value }}"{% if chosen %} selected{% endif %}{% if value != "me" %} dir="auto"{% endif %}>{% if value == "me" %}{{ tr.msg("macro-actions-assign-me") }}{% else %}{{ label }}{% endif %}</option>
+{%- for (value, label, chosen, available) in m.assign %}
+<option value="{{ value }}"{% if chosen %} selected{% endif %}{% if value != "me" %} dir="auto"{% endif %}>{% if value == "me" %}{{ tr.msg("macro-actions-assign-me") }}{% else if !available %}{{ tr.msg("macro-actions-unavailable") }}{% else %}{{ label }}{% endif %}</option>
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("macro-actions-status") }}

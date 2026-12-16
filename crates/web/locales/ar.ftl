@@ -344,11 +344,12 @@ insert-truncated = الردود (أول 500)
 
 # Actions d'une macro (P1-T12e)
 macro-actions = إجراءات الرد الجاهز
-macro-actions-help = تُطبَّق عند إرسال الرد. قبل الإرسال يراها الموظف تحت الحقل ويمكنه حذف بعضها.
-macro-actions-tags = الوسوم المراد إضافتها
+macro-actions-help = تُحفظ مع الرد، وتُطبَّق عند إرسال رد مُدرج: إضافة الوسوم، وإسناد الطلب، ثم إنهاؤه أو تأجيله.
+macro-actions-tags = الوسوم المراد إضافتها (5 على الأكثر)
 macro-actions-assign = إسناد إلى
 macro-actions-assign-me = الموظف الذي يرسل
 macro-actions-status = بعد الإرسال
 macro-actions-none = لا شيء
 macro-actions-save = حفظ الإجراءات
-macro-actions-error = رُفض الإجراء: وسم مؤرشف أو غير معروف، أو حساب غير نشط، أو حالة خارج القائمة.
+macro-actions-error = رُفض الإجراء: أكثر من 5 وسوم، أو وسم مؤرشف أو غير معروف، أو حساب غير متاح، أو حالة خارج القائمة.
+macro-actions-unavailable = غير متاح، يجب حذفه

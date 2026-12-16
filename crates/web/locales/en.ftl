@@ -344,11 +344,12 @@ insert-truncated = Responses (first 500)
 
 # Actions d'une macro (P1-T12e)
 macro-actions = Macro actions
-macro-actions-help = They apply when the reply is sent. Before sending, the agent sees them under the field and can remove some.
-macro-actions-tags = Tags to add
+macro-actions-help = Saved with the reply, they will apply when an inserted reply is sent: tags added, conversation assigned, then resolved or snoozed.
+macro-actions-tags = Tags to add (5 at most)
 macro-actions-assign = Assign to
 macro-actions-assign-me = The sending agent
 macro-actions-status = After sending
 macro-actions-none = None
 macro-actions-save = Save actions
-macro-actions-error = action refused: archived or unknown tag, inactive account, or status not in the list.
+macro-actions-error = action refused: more than 5 tags, archived or unknown tag, unavailable account, or status not in the list.
+macro-actions-unavailable = unavailable, remove it

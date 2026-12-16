@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
 use domain::response::{ResponseScope, Translation};
-use domain::response_actions::MacroActions;
+use domain::response_actions::{MacroActions, MacroAssign};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
 use store::responses::{self, Editor, ResponseState, ResponsesError, Revise};
@@ -73,27 +73,38 @@ struct EditPage<'a> {
 }
 
 /// Choix du formulaire des actions : (valeur, libellé, choisi). Les libellés des statuts sont des clés de traduction.
+/// Une étiquette archivée ou un agent hors liste déjà enregistrés restent affichés, choisis et marqués indisponibles
+/// (dernier champ `false`) : l'enregistrement suivant les refuse au lieu de les effacer sans le dire.
 struct MacroForm {
-    tags: Vec<(String, String, bool)>,
-    assign: Vec<(String, String, bool)>,
+    tags: Vec<(String, String, bool, bool)>,
+    assign: Vec<(String, String, bool, bool)>,
     status: Vec<(String, &'static str, bool)>,
 }
 
 fn macro_form(actions: &MacroActions, catalogue: &[CatalogueTag], agents: &[Assignable], lang: &str) -> MacroForm {
     let tags = catalogue
         .iter()
-        .filter(|t| t.state == TagState::Active)
-        .map(|t| (t.id.as_uuid().to_string(), tag_label(t, lang), actions.tags().contains(&t.id)))
+        .filter(|t| t.state == TagState::Active || actions.tags().contains(&t.id))
+        .map(|t| {
+            let chosen = actions.tags().contains(&t.id);
+            (t.id.as_uuid().to_string(), tag_label(t, lang), chosen, t.state == TagState::Active)
+        })
         .collect();
     let (_, assign, status) = actions.to_parts();
     let assign_choices = agents.iter().map(|a| (a.id.clone(), a.display_name.clone()));
-    let assign = std::iter::once(("me".to_owned(), String::new()))
+    let mut assign: Vec<_> = std::iter::once(("me".to_owned(), String::new()))
         .chain(assign_choices)
         .map(|(value, label)| {
             let chosen = assign.as_deref() == Some(value.as_str());
-            (value, label, chosen)
+            (value, label, chosen, true)
         })
         .collect();
+    if let Some(MacroAssign::Agent(stored)) = actions.assign() {
+        let stored = stored.as_uuid().to_string();
+        if !assign.iter().any(|(value, ..)| *value == stored) {
+            assign.push((stored, String::new(), true, false));
+        }
+    }
     let choices = crate::triage::SNOOZE_CHOICES.iter().map(|(_, secs, label)| (format!("snooze:{secs}"), *label));
     let status = std::iter::once(("resolve".to_owned(), "action-resolve"))
         .chain(choices)

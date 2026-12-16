@@ -344,11 +344,12 @@ insert-truncated = Réponses (500 premières)
 
 # Actions d'une macro (P1-T12e)
 macro-actions = Actions de la macro
-macro-actions-help = Elles s'appliquent quand la réponse est envoyée. Avant l'envoi, l'agent les voit sous le champ et peut en retirer.
-macro-actions-tags = Étiquettes à poser
+macro-actions-help = Enregistrées avec la réponse, elles s'appliqueront à l'envoi d'une réponse insérée : étiquettes posées, demande assignée, puis résolue ou reportée.
+macro-actions-tags = Étiquettes à poser (5 au plus)
 macro-actions-assign = Assigner à
 macro-actions-assign-me = L'agent qui envoie
 macro-actions-status = Après l'envoi
 macro-actions-none = Aucune
 macro-actions-save = Enregistrer les actions
-macro-actions-error = action refusée : étiquette archivée ou inconnue, compte inactif, ou statut hors de la liste.
+macro-actions-error = action refusée : plus de 5 étiquettes, étiquette archivée ou inconnue, compte indisponible, ou statut hors de la liste.
+macro-actions-unavailable = indisponible, à retirer
