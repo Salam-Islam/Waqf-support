@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod bot;
 pub mod canary;
 pub mod conversation;
+pub mod drafts;
 pub mod inbound;
 pub mod inbox;
 pub mod ingest;

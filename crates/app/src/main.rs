@@ -404,8 +404,13 @@ async fn process(
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
 async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
-    let repo = store::conversation::PgRepo::new(pool);
-    jobs::timers::run(&repo, &web::SystemClock, &mut pause).await;
+    // Purge des brouillons oubliés (P1-T12f), même tâche (elle tourne toujours) : son propre battement.
+    let mut drafts_pause = pause.named("purge_brouillons");
+    let repo = store::conversation::PgRepo::new(pool.clone());
+    tokio::join!(
+        jobs::timers::run(&repo, &web::SystemClock, &mut pause),
+        jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+    );
     Exit::Stopped
 }
 

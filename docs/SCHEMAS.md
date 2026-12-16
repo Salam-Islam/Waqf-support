@@ -187,7 +187,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et neuf tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et dix tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -195,11 +195,12 @@ Le conteneur `app` est **un seul processus** : le serveur web et neuf tâches de
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Neuf tâches de fond, surveillées et relancées"]
+    subgraph tasks["Dix tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
         reveil["reveil"]
+        purge_brouillons["purge_brouillons"]
         canari["canari"]
         empreinte_audit["empreinte_audit"]
       end
@@ -230,6 +231,7 @@ flowchart TB
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
+| `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
@@ -423,7 +425,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 30 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 31 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -620,8 +622,8 @@ erDiagram
   }
 ```
 
-**Bibliothèque de réponses** (P1-T12) : une réponse, ses révisions immuables par langue ; une traduction pointe la révision du
-français qu'elle traduit.
+**Bibliothèque de réponses et brouillons** (P1-T12) : une réponse, ses révisions immuables par langue ; une traduction pointe la
+révision du français qu'elle traduit. Un brouillon de réponse par agent et par demande.
 
 ```mermaid
 erDiagram
@@ -629,6 +631,8 @@ erDiagram
   responses ||--o{ response_revisions : "révisions"
   response_revisions |o--o{ response_revisions : "traduit"
   agents ||--o{ response_revisions : "auteur"
+  agents ||--o{ drafts : "écrit"
+  conversations ||--o{ drafts : "brouillon"
 
   responses {
     uuid id PK
@@ -643,6 +647,12 @@ erDiagram
     int revision PK
     jsonb body_links
     int source_fr_revision FK
+  }
+  drafts {
+    uuid conversation_id PK
+    uuid agent_id PK
+    bigint base_version
+    timestamptz updated_at
   }
 ```
 

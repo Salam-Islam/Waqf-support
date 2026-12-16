@@ -46,6 +46,12 @@ pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
 /// Email canari : les sondes plus vieilles (7 jours) sont supprimées (table bornée : une sonde par heure et par boîte).
 pub const CANARY_KEEP: Duration = Duration::from_hours(168);
+/// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
+pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
+/// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).
+pub const DRAFT_PURGE_BATCH_MAX: i64 = 1_000;
+/// Brouillons : pause entre deux passages de la purge.
+pub const DRAFT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).

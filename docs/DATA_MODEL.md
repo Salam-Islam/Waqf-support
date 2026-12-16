@@ -436,15 +436,18 @@ CREATE TABLE response_revisions (
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
 -- sur responses. app_ro : aucun droit.
 
--- État : Prévu (P1-T12). Aucune migration ne la crée.
+-- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
+-- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
+-- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
-  conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
-  agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
-  body            text NOT NULL,
-  base_version    bigint NOT NULL,                -- version vue à l'ouverture
-  updated_at      timestamptz NOT NULL DEFAULT now(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  body            text,                           -- 1 à 20 000 caractères (REPLY_MAX_CHARS) ; NULL : réponse partie
+  base_version    bigint NOT NULL,                -- version de la demande vue par l'agent
+  updated_at      timestamptz NOT NULL,
   PRIMARY KEY (conversation_id, agent_id)
 );
+-- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Prévu (P1-T11c). Aucune migration ne la crée.

@@ -3,6 +3,7 @@
 pub mod attachments;
 pub mod audit_anchor;
 pub mod canary;
+pub mod drafts;
 pub mod health;
 pub mod heartbeat;
 pub mod outbox;
