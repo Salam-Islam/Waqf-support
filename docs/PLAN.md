@@ -375,7 +375,7 @@ ne rebondit pas ; page, liste et mise en file la suivent, une adresse refusée p
 qu'elle n'est pas `verified`) et `mail::compose` (fonction pure, `lettre` 0.11.24 en `builder` seulement : EMAIL §4.1, `References` bornées à 20,
 citation à 2 000 caractères, texte tiers nettoyé, `X-Waqf-Loop` = 16 hexadécimaux d'un HMAC du `Message-ID`, instantanés FR/AR/EN dans
 `fixtures/mail/out/`). Licence 0BSD ajoutée à `deny.toml` (accord de Bello, `quoted_printable` tirée par lettre). T9b2, coupé en deux : **T9b2a** = port `OutboundMail` (domaine : `OutgoingMail`, `SendFailure` et son code `send_error`) et `mail::smtp::SmtpSender`
-(lettre + rustls/ring ; TLS toujours exigé : 465 = TLS dès la connexion, autre port = STARTTLS obligatoire ; texte en clair seulement vers la boucle
+(lettre + rustls/aws-lc-rs, ADR 0017 ; TLS toujours exigé : 465 = TLS dès la connexion, autre port = STARTTLS obligatoire ; texte en clair seulement vers la boucle
 locale, pour les tests ; timeout 30 s ; la coupure après DATA donne `network`, le doublon éventuel est le sujet de T9c) ; **T9b2b** = `store::send` (réservation `FOR UPDATE SKIP LOCKED` avec bail
 de 5 min et tentative comptée, sans transaction ouverte pendant l'envoi ; `finish_sent`, `finish_failed` ; `context` relit le message avec la règle du
 destinataire de l'écran) et `jobs::outbox::run_once` (composition, envoi, relances 1, 5, 15, 60 min, fin après 5 tentatives, `dead_at` sur 5xx, ligne
