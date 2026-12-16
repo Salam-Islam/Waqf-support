@@ -895,6 +895,8 @@ async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> 
     msg(&pool, number, "public_reply", "récente", 20, "queued", false).await?;
     msg(&pool, number, "public_reply", "ancienne", window + 1, "queued", false).await?;
     msg(&pool, number, "public_reply", "partie", 15, "sent", false).await?;
+    msg(&pool, number, "public_reply", "ratée", 10, "failed", false).await?;
+    msg(&pool, number, "public_reply", "future", -(window + 1), "queued", false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{number}?view=open"), &agent).await?;
     let badge = |body: &str| -> R<String> {
         let (before, _) = html.split_once(body).ok_or("message absent")?;
@@ -907,13 +909,14 @@ async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> 
     for attribute in [
         format!("hx-get=\"/c/WS-{number}\""),
         format!("hx-select=\"#delivery-{id}\""),
-        "hx-swap=\"outerHTML\"".to_owned(),
+        "hx-swap=\"outerHTML ignoreTitle:true\"".to_owned(),
         format!("hx-trigger=\"load delay:{}s\"", domain::limits::DELIVERY_REFRESH_INTERVAL_SECS),
     ] {
         assert!(recent.contains(&attribute), "{attribute} : {recent}");
     }
     assert!(recent.contains("en file d&#39;envoi") || recent.contains("en file d'envoi"), "{recent}");
-    for done in ["ancienne", "partie"] {
+    assert!(html.contains("<p id=\"delivery-news\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
+    for done in ["ancienne", "partie", "ratée", "future"] {
         let meta = badge(done)?;
         assert!(meta.contains("id=\"delivery-") && !meta.contains("hx-get"), "{done} : {meta}");
     }

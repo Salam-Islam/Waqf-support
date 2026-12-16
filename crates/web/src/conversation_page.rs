@@ -443,8 +443,9 @@ pub(crate) async fn page(
             message.resend = can && message.delivery == Some("reply-unknown");
             let window_us =
                 i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
-            message.refresh =
-                message.delivery == Some("reply-queued") && now.as_unix_micros().saturating_sub(row_at_us) < window_us;
+            // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
+            let age_us = now.as_unix_micros().saturating_sub(row_at_us);
+            message.refresh = message.delivery == Some("reply-queued") && (-window_us..window_us).contains(&age_us);
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message

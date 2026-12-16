@@ -1622,8 +1622,36 @@ test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info
   sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
        WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.kind = 'public_reply'`);
   await expect(badge).toHaveText("envoyée", { timeout: 15000 });
+  await expect(tab.locator("#delivery-news[role=status]")).toHaveText("envoyée");
   expect(await tab.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("brouillon gardé");
   await expect(tab.locator("[id^=delivery-][hx-get]")).toHaveCount(0);
+  await context.close();
+});
+
+test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, info) => {
+  // Réponse relue sans la pastille (session expirée, erreur, message déplacé) : la pastille garde son dernier état au
+  // lieu de disparaître, le titre de l'onglet ne change pas, et la relecture s'arrête.
+  const number = replyableConversation("Pastille absente");
+  const other = replyableConversation("Autre demande");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  const title = await tab.title();
+  const asked: string[] = [];
+  tab.on("requestfinished", (r) => asked.push(new URL(r.url()).pathname));
+  sql(`UPDATE messages SET conversation_id = (SELECT id FROM conversations WHERE number = ${other})
+       WHERE kind = 'public_reply' AND conversation_id = (SELECT id FROM conversations WHERE number = ${number})`);
+  sql(`UPDATE conversations SET subject = 'Objet changé' WHERE number = ${number}`);
+  await expect.poll(() => asked.includes(`/c/WS-${number}`), { timeout: 12000 }).toBe(true);
+  await tab.waitForTimeout(500);
+  await expect(badge).toHaveText("en file d'envoi");
+  expect(await tab.title()).toBe(title);
+  await tab.waitForTimeout(6000);
+  expect(asked.filter((p) => p === `/c/WS-${number}`)).toHaveLength(1);
   await context.close();
 });
