@@ -7,3 +7,11 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+# Cœur de l'IA (P6, ADR 0018) : port du modèle et masquage. Aucune I/O ici tant que l'adaptateur n'existe pas.
+[dependencies]
+domain = { path = "../domain", version = "0.0.0" }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

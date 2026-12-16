@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 11735baa7630d57b8af74927404c31c78d14ff26e09488b70808f52e2282cf46 # shrinks to (text, secrets) = ("ali@example.org ", ["ali@example.org"])
+cc d6d20a813fec572dc9fe89c7af67798b0e9c6022fcfffdd1668fc645b77f720d # shrinks to text = "@"
+cc ec479aec79725c6a6b758a29a05968fce7dc9ab39ac3539cfba5e0b627ad9776 # shrinks to (text, secrets) = ("ali@example.org [EMAIL_1] ", ["ali@example.org", "[EMAIL_1]"])
+cc fe7f96d6bedf6e0af80493d78286ef362cb68f6b5b40b77ba0398694c2cb46c2 # shrinks to (text, secrets) = ("06 12 34 56 78 (192.168.1.20 ", ["06 12 34 56 78", "192.168.1.20"])

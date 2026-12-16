@@ -621,7 +621,8 @@ Préalable : **AIPD réalisée** et fournisseur LLM inscrit au registre des trai
 
 Règle ajoutée le 14 déc. 2026 (à écrire dans `docs/AI.md` au début de P6) : aucune fonction d'IA ne réunit données privées, contenu venu de l'extérieur et moyen de sortie vers l'extérieur ; un test prouve qu'un brouillon produit par l'IA ne fait jamais charger une adresse externe.
 
-**[ ] P6-T1 — Port LLM et adaptateurs** (API Anthropic, Bedrock EU, `ScriptedLlm`), budgets, délais, masquage. Tests : `prop_redact_reversible_and_complete`, `ac_p6_t1_budget_cutoff`.
+**[ ] P6-T1 — Port LLM et adaptateurs** (ADR 0018 : un port, un adaptateur compatible OpenAI, `ScriptedLlm`), budgets, délais, masquage. Lots : **a** port et masquage ; **b** budget journalier et `ScriptedLlm` ; **c** adaptateur HTTP compatible OpenAI avec hyper (délais, taille de réponse, raisonnement explicite, sortie JSON par schéma) et section `[ai]` de la configuration, coupée par défaut. Tests : `prop_redact_reversible_and_complete`, `ac_p6_t1_budget_cutoff`.
+Ordre décidé le 16 déc. 2026 (propriétaire) : P6 commence avant la bascule, sur le staging seulement et avec des données fictives, modèle de départ Gemma 4 E4B avec raisonnement. Le préalable de l'AIPD reste exigé avant toute donnée réelle.
 **[ ] P6-T2 — Retriever v1 et assemblage du contexte** (AI §3), cache de prompt. Tests : Hit@5 sur un mini jeu doré (30 cas).
 **[ ] P6-T3 — Traduction (A1) et résumé (A2)** dans la page conversation.
 **[ ] P6-T4 — Suggestions (A3).**

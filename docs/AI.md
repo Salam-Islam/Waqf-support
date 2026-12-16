@@ -6,11 +6,19 @@
 3. **Sources validées uniquement.** Les articles publiés et valides, les bulletins actifs et les réponses publiques de la bibliothèque citées par la version en ligne du bot. Jamais de tickets bruts.
 4. **Abstention plutôt qu'invention.** Si les sources ne couvrent pas la question : « je transmets à l'équipe », avec le contexte.
 5. **Humain dans la boucle par défaut.** Les brouillons ne sont jamais envoyés automatiquement. Les réponses autonomes du bot ne sont activées qu'après le mode ombre et des seuils chiffrés (§7).
-6. **Interchangeable.** Port `LlmClient` : Anthropic (API ou Bedrock EU), Mistral, autres. Modèle choisi **par tâche** dans `settings`.
+6. **Interchangeable (ADR 0018).** Un seul port, `ai::llm::LlmClient`, et un seul adaptateur réseau au format compatible OpenAI
+   (`/v1/chat/completions`) : llama.cpp, vLLM, Ollama, Mistral, OpenRouter, etc. Adresse, modèle, clé et raisonnement se règlent dans
+   la configuration. **Modèle de départ : Gemma 4 E4B avec raisonnement**, servi par llama.cpp sur le serveur (banc d'essai du
+   16 déc. 2026). Les modèles Claude cités plus bas restent des options par API, plus des défauts.
+7. **Jamais le « trio fatal »** (règle du 14 déc. 2026) : aucune fonction d'IA ne réunit à la fois des données privées, un contenu venu de
+   l'extérieur et un moyen de sortie vers l'extérieur. Un brouillon n'est qu'un texte proposé à l'agent : il ne déclenche aucun envoi,
+   et un test prouve qu'il ne fait jamais charger une adresse externe (P6-T5).
+8. **Masquage obligatoire** : le texte d'un contact n'entre dans une requête que masqué (`ai::redact::Redacted`, §5), vérifié par le
+   compilateur ; les consignes ne contiennent que nos gabarits et des sources validées (vérifié en relecture).
 
 ## 2. Fonctions, par ordre de risque croissant (et d'activation)
 
-| ID | Fonction | Qui voit le résultat | Modèle par défaut | Phase |
+| ID | Fonction | Qui voit le résultat | Modèle par API (option ; défaut : modèle local, ADR 0018) | Phase |
 |---|---|---|---|---|
 | A1 | Traduction d'un message (vers la langue de l'agent) | Agent | Claude Sonnet 5.5 | P6 |
 | A2 | Résumé d'une conversation longue | Agent | Claude Haiku 5.5 | P6 |
@@ -77,7 +85,15 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 ## 5. Protection des données envoyées au LLM
 - **Masquage avant envoi** (`ai::redact`) : emails → `[EMAIL_1]`, téléphones → `[TEL_1]`, URLs avec jetons → `[URL_1]`, IBAN et cartes → `[NUM_1]`, IP → `[IP_1]`. La correspondance reste en mémoire, pour réinjecter dans le brouillon côté agent seulement.
 - Contexte minimal : dernier message + résumé (A2) plutôt que tout l'historique.
-- Fournisseur : par défaut **Amazon Bedrock, profil d'inférence EU** (`eu.anthropic.claude-haiku-5-5`, etc.), ou API Anthropic avec DPA. Choix enregistré dans le registre des traitements.
+- Fournisseur : par défaut **le modèle local** (rien ne sort du serveur, ADR 0018). Une API (Bedrock EU, Anthropic avec DPA, Mistral…)
+  reste possible par configuration ; avant de l'activer en production, l'inscrire au registre des traitements et compléter l'AIPD.
+- Masquage (P6-T1, `prop_redact_reversible_and_complete`), après repli des formes pleine chasse : un mot qui porte `@` est un email ;
+  un mot qui contient une adresse IPv4 ou IPv6, même collée (`ip=10.0.0.1`, `fe80::1/64`), une adresse IP ; un mot avec `://`, `www.`
+  ou en forme `nom.extension` une adresse web ; au moins `AI_REDACT_MIN_DIGITS` (7) chiffres séparés par des trous d'au plus trois
+  signes (ni lettre, ni chiffre, ni `:`, ni fin de ligne : espaces fines, tirets, barres, virgule arabe, signes invisibles) un numéro
+  (`[TEL_n]`, ou `[NUM_n]` pour un IBAN ou plus de 15 chiffres). Une même valeur garde le même repère. Au plus `AI_REDACT_MAX_CHARS`
+  caractères par appel. Limites assumées : une date (`16/12/2026`) est masquée, une heure (`17:30`) reste lisible ; un email écrit
+  avec des espaces (`ali @ example.org`) ne garde que son `@` masqué, `ali [at] example.org` n'est pas reconnu.
 - `ai_runs` ne stocke que la sortie masquée et des identifiants, jamais le prompt complet.
 
 ## 6. Défense contre l'injection de prompt
@@ -110,7 +126,11 @@ Une réponse n'est montrée que si **toutes** passent. Sinon le verdict est `blo
 
 ## 8. Coûts et limites
 - Budget journalier par tâche (ex. 2 $/jour pour A5, 3 $/jour pour A4) ; au-delà, A5 se coupe et passe la main, A4 affiche « indisponible ».
-- Au plus 3 réponses IA par session de widget ; au plus 4 000 tokens de sortie par appel ; délai maximal de 20 s.
+- Au plus 3 réponses IA par session de widget ; au plus 4 000 tokens de sortie par appel (`AI_OUTPUT_TOKENS_MAX`, raisonnement compris) ;
+  délai maximal de 20 s pour une API. Le modèle local met 1 à 3 minutes : ses brouillons sont préparés par une tâche de fond, jamais
+  attendus en direct.
+- Budget journalier (`ai::budget`) : appels et jetons de sortie par jour UTC, vérifiés avant l'appel ; un appel en échec compte ; au
+  démarrage, la dépense du jour est relue (P6-T1b, puis P6-T5). Pour un modèle local, il protège le temps de calcul du serveur partagé.
 - Les modèles Claude 5.5 raisonnent par défaut (réflexion adaptative) : ces tokens de raisonnement sont facturés comme des tokens de sortie et ne sont pas comptés
   ci-dessous. Fixer l'effort au plus bas qui garde la qualité (`low` pour A1-A3 et A5) et **mesurer** le coût réel dans `ai_runs` dès P6-T1.
 - Le surcoût de Bedrock UE et l'identifiant exact du modèle sur Bedrock sont à confirmer sur la page de prix AWS au moment de P6-T1.
