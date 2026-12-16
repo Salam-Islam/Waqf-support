@@ -156,3 +156,40 @@ fn ac_p0_t1_direct_deps_in_adr_0012() -> TestResult {
     assert!(problems.is_empty(), "dépendances directes non conformes :\n{}", problems.join("\n"));
     Ok(())
 }
+
+/// Code de production de chaque crate : tous les fichiers `.rs` sous `crates/*/src`.
+fn production_sources() -> Result<Vec<(std::path::PathBuf, String)>, Box<dyn Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut pending: Vec<std::path::PathBuf> = Vec::new();
+    for krate in std::fs::read_dir(&root)? {
+        pending.push(krate?.path().join("src"));
+    }
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path)?;
+                found.push((path, text));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Règle « jamais de SQL interpolé » (CLAUDE.md) : depuis sqlx 0.9, une requête qui n'est pas une chaîne constante ne compile
+/// qu'enveloppée dans `AssertSqlSafe`. Le code de production n'en a jamais besoin ; seuls les tests peuvent l'employer.
+#[test]
+fn ac_p0_t5c_sql_never_built_at_runtime() -> TestResult {
+    let sources = production_sources()?;
+    assert!(sources.len() > 50, "sources de production introuvables ({} fichiers)", sources.len());
+    for (path, text) in &sources {
+        assert!(!text.contains("AssertSqlSafe"), "requête SQL construite à l'exécution : {}", path.display());
+    }
+    Ok(())
+}
