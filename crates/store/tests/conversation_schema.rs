@@ -215,7 +215,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
     let columns: [(&str, &str, &str, String); 27] = [
-        ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at".to_string()),
+        ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at stop_reason".to_string()),
         (
             "app_rw",
             "bot_draft",

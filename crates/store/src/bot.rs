@@ -35,6 +35,10 @@ pub enum BotStoreError {
     /// `BOT_PUBLISH_PER_DAY_MAX` mises en ligne par ce compte sur les dernières 24 heures écoulées.
     #[error("quota de mises en ligne atteint")]
     Quota,
+    #[error("aucune version à relancer")]
+    NoVersion,
+    #[error("il faut au moins deux administrateurs actifs pour relancer le bot")]
+    TooFewAdmins,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,

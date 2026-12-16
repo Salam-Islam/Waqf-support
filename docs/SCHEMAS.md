@@ -679,6 +679,7 @@ erDiagram
     smallint id PK
     bigint version FK
     text state
+    text stop_reason
   }
   bot_draft {
     smallint id PK

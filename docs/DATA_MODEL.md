@@ -582,6 +582,8 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
 --                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
 --                 empreinte du contenu, note).
+-- 0044 (P5-T3b3) : bot_live.stop_reason, motif du dernier arrêt en liste fermée (account_at_risk, wrong_answer, broken,
+--                 other), jamais pour un bot en marche ; app_rw : UPDATE de la colonne. Arrêt et relance : store::bot_live.
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
