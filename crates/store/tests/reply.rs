@@ -80,7 +80,12 @@ async fn reply(app: &PgPool, id: ConversationId) -> TestResult<(Decided, Message
 async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, RepoError> {
     let body = ReplyBody::parse(body).map_err(|_| RepoError::Unsupported)?;
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
-    Ok(queue_public_reply(app, QueuedReply { decided, body: &body, now }).await?.version)
+    Ok(queue_public_reply(
+        app,
+        QueuedReply { decided, body: &body, now, actions: &domain::response_actions::MacroActions::none() },
+    )
+    .await?
+    .version)
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
@@ -578,5 +583,40 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote(pool: PgPoo
 
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert_eq!(send::preview_context(&mut *app.acquire().await?, &unknown).await?, None);
+    Ok(())
+}
+
+/// Actions d'une macro insérée (P1-T12e2) : enregistrées avec la réponse en file, dans sa transaction, au nom de
+/// l'auteur ; rien n'est écrit sans action ; non exécutées à la mise en file (`applied_at` vide).
+#[sqlx::test]
+async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
+    use domain::response_actions::MacroActions;
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let (decided, _) = reply(&app, id).await?;
+    let none = MacroActions::none();
+    queue_public_reply(&app, QueuedReply { decided: &decided, body: &ReplyBody::parse("Salam")?, now, actions: &none })
+        .await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM reply_actions").await?, 0, "aucune action, aucune ligne");
+    let (decided, message) = reply(&app, id).await?;
+    let actions = MacroActions::parse(&[&tag], Some("me"), Some("resolve"))?;
+    let body = ReplyBody::parse("C'est réglé.")?;
+    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body, now, actions: &actions }).await?;
+    let row: (String, String, Vec<String>, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT message_id::text, agent_id::text, tags::text[], assign, status, applied_at IS NULL FROM reply_actions",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        row,
+        (message.to_string(), AGENT.to_owned(), vec![tag], Some("me".to_owned()), Some("resolve".to_owned()), true)
+    );
     Ok(())
 }

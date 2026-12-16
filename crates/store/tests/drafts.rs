@@ -4,6 +4,7 @@
 use domain::authz::{CanReply, can_reply};
 use domain::decide::{Command, State, decide};
 use domain::reply::ReplyBody;
+use domain::response_actions::MacroActions;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::PgPool;
@@ -122,7 +123,11 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
     let cap = can_reply(&testkit::active_principal(AgentId::parse(AISHA)?, Role::Agent)?)?;
     let command = Command::SendPublicReply { cap, expected: c.version(), message: new_message_id(&app).await? };
     let decided = decide(&state, command, at(10)?)?;
-    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body("Salam")?, now: at(10)? }).await?;
+    queue_public_reply(
+        &app,
+        QueuedReply { decided: &decided, body: &body("Salam")?, now: at(10)?, actions: &MacroActions::none() },
+    )
+    .await?;
     assert!(drafts::read(&app, &aisha, id).await?.is_none());
     assert!(drafts::read(&app, &bilal, id).await?.is_some());
     let stale = drafts::save(&app, &aisha, id, &body("Salam")?, Version::new(0)?, at(11)?).await?;

@@ -349,6 +349,7 @@ macro-actions-tags = الوسوم المراد إضافتها (5 على الأك
 macro-actions-assign = إسناد إلى
 macro-actions-assign-me = الموظف الذي يرسل
 macro-actions-status = بعد الإرسال
+reply-macro-invalid = إجراءات الرد المُدرج غير مقروءة: لم يُرسل شيء. احذفها ثم أعد الإرسال.
 macro-actions-none = لا شيء
 macro-actions-save = حفظ الإجراءات
 macro-actions-error = رُفض الإجراء: أكثر من 5 وسوم، أو وسم مؤرشف أو غير معروف، أو حساب غير متاح، أو حالة خارج القائمة.

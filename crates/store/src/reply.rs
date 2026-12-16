@@ -7,6 +7,7 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
 use domain::reply::ReplyBody;
+use domain::response_actions::MacroActions;
 use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
@@ -35,6 +36,8 @@ pub struct QueuedReply<'a> {
     pub decided: &'a Decided,
     pub body: &'a ReplyBody,
     pub now: Timestamp,
+    /// Actions de la macro insérée (P1-T12e2), gardées avec la réponse et exécutées à la fin du délai d'annulation.
+    pub actions: &'a MacroActions,
 }
 
 /// Refusée sans boîte (`NoMailbox`) ou sans email utilisable du contact (`NoRecipient`), avant toute écriture.
@@ -95,6 +98,19 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .bind(i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
+    if !reply.actions.is_empty() {
+        let (tags, assign, status) = reply.actions.to_parts();
+        sqlx::query(
+            "INSERT INTO reply_actions (message_id, agent_id, tags, assign, status) VALUES ($1::uuid, $2::uuid, $3::uuid[], $4, $5)",
+        )
+        .bind(message.to_string())
+        .bind(author.to_string())
+        .bind(&tags)
+        .bind(assign)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+    }
     // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
     crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
     tx.commit().await?;

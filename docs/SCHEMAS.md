@@ -422,7 +422,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 31 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 32 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -551,6 +551,8 @@ erDiagram
   messages ||--o{ outbox : "à envoyer"
   outbox ||--o{ outbound_emails : "remises"
   messages ||--o{ outbound_emails : "trace d'envoi"
+  messages ||--o| reply_actions : "actions de macro"
+  agents ||--o{ reply_actions : "auteur"
 
   outbox {
     uuid id PK
@@ -567,6 +569,12 @@ erDiagram
     uuid message_id FK
     bytea raw_sha256
     int attempt
+  }
+  reply_actions {
+    uuid message_id PK
+    uuid agent_id FK
+    text status
+    timestamptz applied_at
   }
 ```
 

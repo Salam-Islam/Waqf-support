@@ -453,6 +453,19 @@ CREATE TABLE drafts (
 );
 -- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
 
+-- État : Existe (migration 0041, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
+-- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).
+CREATE TABLE reply_actions (
+  message_id  uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  agent_id    uuid NOT NULL REFERENCES agents(id),  -- auteur de la réponse
+  tags        uuid[] NOT NULL DEFAULT '{}',          -- 5 au plus
+  assign      text,                                 -- NULL, 'me' ou l'uuid d'un agent
+  status      text,                                 -- NULL, 'resolve' ou 'snooze:<secondes>'
+  applied_at  timestamptz,                          -- exécutées (P1-T12e3)
+  CHECK (cardinality(tags) > 0 OR assign IS NOT NULL OR status IS NOT NULL)
+);
+-- [DB] app_rw : SELECT, INSERT ; UPDATE de applied_at. app_ro : aucun droit.
+
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Prévu (P1-T11c). Aucune migration ne la crée.
 CREATE TABLE presence (

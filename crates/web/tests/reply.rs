@@ -806,3 +806,36 @@ async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -
     assert_eq!(queued(&pool).await?, (1, 1));
     Ok(())
 }
+
+/// Actions d'une macro insérée (P1-T12e2) : le formulaire de réponse les porte (`macro_tag` répété, `macro_assign`,
+/// `macro_status`) ; elles partent en file avec la réponse ; une valeur hors liste ou un champ en double refuse la
+/// réponse (422) sans rien écrire ; sans action, rien n'est enregistré.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    for bad in ["&macro_status=spam", "&macro_assign=me&macro_assign=me", "&macro_tag=pas-un-id", "&macro_autre=1"] {
+        let version = form_version(&app, n, &agent).await?;
+        let (status, _, _) = post(&app, n, &agent, format!("{}{bad}", form(&version, "Salam")), true).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    assert_eq!(queued(&pool).await?, (0, 0));
+    let version = form_version(&app, n, &agent).await?;
+    let (status, _, _) = post(&app, n, &agent, form(&version, "Salam"), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let version = form_version(&app, n, &agent).await?;
+    let with = format!("{}&macro_tag={tag}&macro_assign=me&macro_status=snooze%3A3600", form(&version, "C'est réglé"));
+    let (status, _, _) = post(&app, n, &agent, with, true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let rows: Vec<(Vec<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT tags::text[], assign, status FROM reply_actions").fetch_all(&pool).await?;
+    assert_eq!(rows, [(vec![tag], Some("me".to_owned()), Some("snooze:3600".to_owned()))]);
+    Ok(())
+}
