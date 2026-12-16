@@ -180,7 +180,7 @@ palette-group-actions = إجراءات
 palette-empty = لا توجد نتائج
 palette-reply = الرد
 palette-assign = تعيين
-reply-hint = Ctrl K : الإجراءات
+reply-hint = Ctrl K : الإجراءات والردود
 format-group = التنسيق
 format-bold = غامق
 format-bold-letter = B
@@ -330,3 +330,13 @@ responses-error-busy = شخص آخر يعدّل هذا الرد الآن؛ أع�
 profile-menu = الملف الشخصي واللغة
 profile-language = لغة الواجهة
 profile-logout = تسجيل الخروج
+
+# Insertion d'une réponse depuis la palette (P1-T12d3)
+insert-failed = تعذّرت قراءة الردود. أعد تحميل الصفحة.
+insert-archived = أُرشف هذا الرد للتو: لم يُدرج شيء.
+insert-fallback = لا توجد ترجمة بلغة الطلب: أُدرج النص باللغة
+insert-missing = قيمة ناقصة، أكمل النص:
+insert-var-contact = الاسم الأول لجهة الاتصال
+insert-var-agent = اسمك الأول
+insert-var-number = رقم الطلب
+insert-truncated = الردود (أول 500)

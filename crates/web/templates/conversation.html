@@ -142,7 +142,10 @@
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient" id="reply-recipient"{% if !email_verified %} role="note"{% endif %}>{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi>{% if !email_verified %} <span aria-hidden="true">·</span> <span class="unverified">{{ tr.msg("reply-unverified") }}</span>{% endif %}</p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body" aria-describedby="reply-recipient" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<textarea id="reply-body" aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<p id="reply-insert-note" class="reply-insert-note" role="status"></p>
+{#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
+<template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
 <div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>

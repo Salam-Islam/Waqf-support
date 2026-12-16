@@ -232,3 +232,27 @@ async fn ac_p1_t12_insert_list_and_refusals(pool: PgPool) -> R<()> {
     assert_eq!(get(&app, &format!("/c/{number}/responses/{zakat}"), &viewer).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
+
+/// La palette d'une demande propose les réponses à qui peut répondre (P1-T12d3) : la page porte l'adresse de la liste,
+/// ses libellés traduits et la zone qui avertit après une insertion ; un observateur n'a ni l'une ni l'autre.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_palette_offers_responses(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    let number = conversation(&pool, Some("Nadia"), Some("ar")).await?;
+    let (code, page) = get(&app, &format!("/c/{number}"), &agent).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(
+        page.contains(&format!("<template id=\"palette-responses\" data-list=\"/c/{number}/responses\"")),
+        "{page}"
+    );
+    assert!(page.contains("id=\"palette-responses-title\""), "{page}");
+    assert!(page.contains("id=\"reply-insert-note\""), "{page}");
+    assert!(page.contains("aria-describedby=\"reply-recipient reply-insert-note\""), "{page}");
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let (code, page) = get(&app, &format!("/c/{number}"), &viewer).await?;
+    assert_eq!(code, StatusCode::OK);
+    assert!(!page.contains("palette-responses"), "{page}");
+    assert!(!page.contains("reply-insert-note"), "{page}");
+    Ok(())
+}

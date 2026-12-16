@@ -326,6 +326,8 @@ bdi { overflow-wrap: anywhere; }
 .reply-recipient { margin: 0.25rem 1rem 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-recipient bdi { color: var(--text); }
 .reply-recipient .unverified::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.25em; }
+.reply-insert-note { margin: 0.25rem 1rem 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
+.reply-insert-note:empty { display: none; }
 .reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.125rem 0.5rem 0.25rem 1rem; }
 @container (max-width: 36rem) { .reply-hint { display: none; } }
 .reply-bar p { margin: 0; }
