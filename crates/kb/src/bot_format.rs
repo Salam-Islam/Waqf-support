@@ -222,11 +222,48 @@ fn json_error(e: &serde_json::Error) -> FormatError {
     }
 }
 
+/// Écrit le plan seul (sans réponses), compact, pour le stockage des changements en attente (P5-T3a) ; refusé
+/// au-delà de `BOT_FILE_MAX_BYTES` pour rester relisible par [`read_plan`].
+pub fn write_plan(outline: &Outline) -> Result<Vec<u8>, FormatError> {
+    let mut file = file(outline);
+    file.responses.clear();
+    bounded(serde_json::to_vec(&file).map_err(|_| FormatError::Write)?)
+}
+
+fn bounded(bytes: Vec<u8>) -> Result<Vec<u8>, FormatError> {
+    if bytes.len() > limits::BOT_FILE_MAX_BYTES { Err(FormatError::TooLarge) } else { Ok(bytes) }
+}
+
+/// Relit un plan écrit par [`write_plan`] ; son prochain identifiant suit le plus grand du plan (un plancher).
+pub fn read_plan(bytes: &[u8]) -> Result<Outline, FormatError> {
+    let (outline, responses) = parse(bytes)?;
+    if responses.is_empty() { Ok(outline) } else { Err(FormatError::UncitedResponse) }
+}
+
 /// Lit un fichier d'échange ; les liens des réponses sont relus avec la liste autorisée du jour. Le prochain
 /// identifiant du plan rendu suit le plus grand du fichier : ce n'est qu'un plancher, l'import (P5-T3d) prend le plus
 /// grand de cette valeur et du prochain identifiant gardé en base. Un fichier qui commence par une marque d'ordre des
 /// octets (BOM) est refusé comme JSON mal formé.
 pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatError> {
+    let (outline, files) = parse(bytes)?;
+    let mut responses = Vec::new();
+    for r in files {
+        // Nombre de langues vérifié avant d'analyser les textes ; doublons et tri dans `Exchange::new`.
+        if r.texts.0.len() > limits::BOT_LANGUAGES_MAX {
+            return Err(FormatError::Locale);
+        }
+        let mut texts = Vec::new();
+        for (code, text) in r.texts.0 {
+            texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
+        }
+        let title = ResponseTitle::parse(&r.title)?;
+        responses.push(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts });
+    }
+    Exchange::new(outline, responses)
+}
+
+/// Le plan et les réponses du fichier, encore à vérifier.
+fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {
         return Err(FormatError::TooLarge);
     }
@@ -263,27 +300,30 @@ pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatErro
         }
     }
     let next_id = last.checked_add(1).ok_or(BotError::Id)?;
-    let outline = Outline::from_lines(lines, next_id)?;
-    let mut responses = Vec::new();
-    for r in file.responses {
-        // Nombre de langues vérifié avant d'analyser les textes ; doublons et tri dans `Exchange::new`.
-        if r.texts.0.len() > limits::BOT_LANGUAGES_MAX {
-            return Err(FormatError::Locale);
-        }
-        let mut texts = Vec::new();
-        for (code, text) in r.texts.0 {
-            texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
-        }
-        let title = ResponseTitle::parse(&r.title)?;
-        responses.push(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts });
-    }
-    Exchange::new(outline, responses)
+    Ok((Outline::from_lines(lines, next_id)?, file.responses))
 }
 
 /// Écrit le fichier canonique : clés dans un ordre fixe, langues et réponses triées, retrait de deux espaces.
 pub fn write(exchange: &Exchange) -> Result<Vec<u8>, FormatError> {
-    let outline = exchange.outline();
-    let file = File {
+    let mut file = file(exchange.outline());
+    file.responses = exchange
+        .responses()
+        .iter()
+        .map(|r| ResponseFile {
+            id: r.id.as_uuid().hyphenated().to_string(),
+            title: r.title.as_str().to_owned(),
+            official: r.official,
+            texts: Pairs(r.texts.iter().map(|(l, t)| (l.as_str().to_owned(), t.authored())).collect()),
+        })
+        .collect();
+    let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
+    out.push(b'\n');
+    Ok(out)
+}
+
+/// Le plan dans la forme du fichier, sans réponses.
+fn file(outline: &Outline) -> File {
+    File {
         format: FORMAT,
         welcome: pairs(outline.welcome()),
         themes: outline
@@ -312,20 +352,8 @@ pub fn write(exchange: &Exchange) -> Result<Vec<u8>, FormatError> {
                     .collect(),
             })
             .collect(),
-        responses: exchange
-            .responses()
-            .iter()
-            .map(|r| ResponseFile {
-                id: r.id.as_uuid().hyphenated().to_string(),
-                title: r.title.as_str().to_owned(),
-                official: r.official,
-                texts: Pairs(r.texts.iter().map(|(l, t)| (l.as_str().to_owned(), t.authored())).collect()),
-            })
-            .collect(),
-    };
-    let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
-    out.push(b'\n');
-    Ok(out)
+        responses: Vec::new(),
+    }
 }
 
 fn pairs<T: AsRef<str>>(texts: &Texts<T>) -> Pairs {
@@ -354,7 +382,14 @@ fn texts<T: AsRef<str>>(pairs: Pairs, parse: impl Fn(&str) -> Result<T, BotError
 
 #[cfg(test)]
 mod tests {
-    use super::Pairs;
+    use super::{FormatError, Pairs, bounded};
+    use domain::limits::BOT_FILE_MAX_BYTES;
+
+    #[test]
+    fn ac_p5_t3_plan_written_within_file_limit() {
+        assert_eq!(bounded(vec![b' '; BOT_FILE_MAX_BYTES]).map(|b| b.len()), Ok(BOT_FILE_MAX_BYTES));
+        assert_eq!(bounded(vec![b' '; BOT_FILE_MAX_BYTES + 1]), Err(FormatError::TooLarge));
+    }
 
     #[test]
     fn ac_p5_t2_texts_must_be_an_object() {

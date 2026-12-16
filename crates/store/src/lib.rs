@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod audit;
 pub mod audit_anchor;
 pub mod blobs;
+pub mod bot;
 pub mod canary;
 pub mod conversation;
 pub mod inbound;

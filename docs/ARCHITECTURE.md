@@ -92,10 +92,11 @@ app ──► (web, jobs, mail, store, domain)
           web ──► (authn, mail, store, domain)
           authn ──► (domain, store)   seule à créer un `Principal`, depuis une session utilisable (P0-T8b)
           jobs ──► (domain, store, mail)
-          mail ──► domain          store ──► domain          render ──► domain          testkit ──► domain
+          mail ──► domain          store ──► (domain, kb)    render ──► domain          testkit ──► domain
+          kb ──► domain   (format d'échange du bot, P5-T2)
 Cible, pas encore dans le code (`sim` vide ; `kb` et `ai` partiels) :
           web ──► (kb, ai)         jobs ──► ai
-          kb ──► domain            ai ──► (domain, kb)
+          ai ──► (domain, kb)
           sim ──► (domain, mail, kb, ai, testkit)   [dev uniquement]
 domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```

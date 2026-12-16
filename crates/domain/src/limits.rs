@@ -481,6 +481,10 @@ pub const BOT_TOPICS_PER_THEME_ADVICE: usize = 7;
 pub const BOT_LABEL_ADVICE_CHARS: usize = 40;
 /// Texte d'une réponse au-delà duquel la vérification conseille de raccourcir.
 pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
+/// Gestes du bot dont le plan d'avant est gardé pour l'annulation (BOT §5) ; l'auteur de chaque geste est toujours gardé.
+pub const BOT_UNDO_MAX: usize = 50;
+/// Gestes gardés entre deux mises en ligne (BOT §5) : au-delà, le geste est refusé (pas de journal sans borne).
+pub const BOT_DRAFT_OPS_MAX: usize = 5_000;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
 pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
