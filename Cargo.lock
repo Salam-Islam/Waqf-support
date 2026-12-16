@@ -1944,6 +1944,13 @@ dependencies = [
 [[package]]
 name = "kb"
 version = "0.0.0"
+dependencies = [
+ "domain",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "kbkdf"

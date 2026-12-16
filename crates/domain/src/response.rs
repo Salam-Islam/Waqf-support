@@ -335,6 +335,9 @@ impl ResponseText {
     pub fn template(&self) -> &str {
         &self.template
     }
+    pub fn kind(&self) -> TextKind {
+        self.kind
+    }
     pub fn links(&self) -> &[LinkParts] {
         &self.links
     }
