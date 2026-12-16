@@ -27,6 +27,7 @@ pub mod reply_token;
 pub mod response;
 pub mod richtext;
 pub mod role;
+pub mod script;
 pub mod tag;
 pub mod threading;
 pub mod timestamp;

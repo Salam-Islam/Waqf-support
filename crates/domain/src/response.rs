@@ -1,12 +1,14 @@
 //! Bibliothèque de réponses (P1-T12, BOT §4 et §5) : texte d'une réponse, partagé par les macros et le bot. Les règles
 //! « bien formé » de BOT §4 s'appliquent à l'enregistrement, quel que soit le chemin (écran, requête forgée, import).
 //! Un lien `[libellé](https://hôte/chemin)` est stocké en parties, avec le repère `[libellé](lien:N)` dans le texte.
-//! Limites reprises par P5-T1a : pas de normalisation Unicode (dépendance à proposer), repli limité aux chiffres et
-//! aux signes pleine chasse, signes diacritiques reconnus par plages.
+//! Les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD (lettre et signes séparés,
+//! quelle que soit la saisie) ; le texte est gardé tel que saisi.
+//! Les coordonnées se cherchent sur la forme NFKC (formes compatibles repliées). Signes diacritiques reconnus par plages.
 
 use crate::limits;
 use crate::richtext::{Inline, authored_line};
 use crate::{ConversationNumber, ConversationPrefix, Locale};
+use unicode_normalization::UnicodeNormalization;
 
 /// Pourquoi un texte est refusé. Aucune variante ne recopie le texte : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -157,7 +159,7 @@ fn mark(c: char) -> bool {
 
 pub(crate) fn check_chars(text: &str) -> Result<(), ResponseError> {
     let mut run = 0_usize;
-    for c in text.chars() {
+    for c in text.nfd() {
         if forbidden(c) {
             return Err(ResponseError::ForbiddenChar);
         }
@@ -169,15 +171,11 @@ pub(crate) fn check_chars(text: &str) -> Result<(), ResponseError> {
     Ok(())
 }
 
-/// Copie repliée pour chercher des coordonnées : signes pleine chasse ramenés à l'ASCII, points et arobases de
-/// substitution ramenés aux leurs. Les chiffres de toutes les écritures sont reconnus par `char::is_numeric`.
+/// Copie repliée pour chercher des coordonnées, après NFKC (pleine chasse, petites formes, lettres et chiffres
+/// stylisés ramenés à leur forme simple) : le point idéographique devient un point. Les chiffres de toutes les
+/// écritures sont reconnus par `char::is_numeric`.
 fn fold(c: char) -> char {
-    match c {
-        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
-        '\u{2024}' | '\u{3002}' | '\u{FE12}' | '\u{FE52}' | '\u{FF61}' => '.',
-        '\u{FE6B}' => '@',
-        _ => c,
-    }
+    if c == '\u{3002}' { '.' } else { c }
 }
 
 /// Un mot qui ressemble à une adresse web : `www.…`, ou `nom.extension` (extension en lettres) dans un des morceaux
@@ -197,7 +195,7 @@ fn web_like(word: &str) -> bool {
 
 /// Coordonnées dans le texte visible (hors liens et variables) : adresse email, adresse web, numéro.
 pub(crate) fn check_contact_details(visible: &str) -> Result<(), ResponseError> {
-    let folded: String = visible.chars().map(fold).collect();
+    let folded: String = visible.nfkc().map(fold).collect();
     if folded.contains('@') {
         return Err(ResponseError::EmailAddress);
     }
@@ -258,7 +256,7 @@ impl ResponseText {
             TextKind::Common => limits::RESPONSE_TEXT_MAX_CHARS,
             TextKind::Email => limits::RESPONSE_EMAIL_TEXT_MAX_CHARS,
         };
-        if text.chars().count() > max {
+        if text.nfc().count() > max {
             return Err(ResponseError::TooLong);
         }
         check_chars(&text)?;

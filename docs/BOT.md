@@ -79,8 +79,13 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
 - Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
   24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
-- La normalisation Unicode demande une bibliothèque aujourd'hui présente seulement de façon indirecte : son ajout en dépendance directe sera
-  proposé au propriétaire au moment de P5-T1a, selon la règle du dépôt.
+- La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
+  Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
+  (lettre et signes séparés) et les coordonnées se cherchent sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`.
+- Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
+  seront quand le stockage passera la langue au contrôle).
 
 ## 5. Architecture
 
