@@ -3,13 +3,14 @@
 //! journalisées ; une erreur ne porte aucun contenu.
 
 use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use domain::limits;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Bytes;
-use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
@@ -26,7 +27,7 @@ pub enum ConfigError {
     Endpoint,
     #[error("adresse en clair hors de la machine ou du réseau interne de la pile : https exigé")]
     CleartextOnNetwork,
-    #[error("clé d'API seulement en https, sans caractère de contrôle")]
+    #[error("clé d'API seulement en https, en ASCII visible")]
     Key,
     #[error("nom de modèle invalide")]
     Model,
@@ -53,9 +54,7 @@ impl Endpoint {
             (None, Some(rest)) => (false, rest),
             (None, None) => return Err(ConfigError::Endpoint),
         };
-        if rest.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '@' | '[' | '\\')) {
-            return Err(ConfigError::Endpoint);
-        }
+        // Identifiant, requête, ancre, crochets ou espaces : refusés par les contrôles de l'hôte, du port ou du chemin.
         let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let (host, port) = match authority.split_once(':') {
             Some((host, port)) => (host, port.parse::<u16>().map_err(|_| ConfigError::Endpoint)?),
@@ -66,9 +65,15 @@ impl Endpoint {
         if port == 0 || !host.split('.').all(label_ok) {
             return Err(ConfigError::Endpoint);
         }
-        let local = host == "localhost" || host == "127.0.0.1" || !host.contains('.');
-        if !tls && (!local || host.chars().all(|c| c.is_ascii_digit())) {
+        // En clair : `127.0.0.1`, ou un nom sans point qui commence par une lettre (pas `0x08080808`, que le résolveur
+        // lit comme une adresse). La résolution est aussi contrôlée à chaque appel (`cleartext_target`).
+        let name = !host.contains('.') && host.starts_with(|c: char| c.is_ascii_alphabetic());
+        if !tls && host != "127.0.0.1" && !name {
             return Err(ConfigError::CleartextOnNetwork);
+        }
+        let path_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
+        if !path.chars().all(path_ok) || path.contains("..") {
+            return Err(ConfigError::Endpoint);
         }
         Ok(Self { tls, host, port, path: path.trim_end_matches('/').to_owned() })
     }
@@ -114,7 +119,7 @@ impl OpenAiCompatible {
         if count == 0 || count > limits::AI_MODEL_NAME_MAX_CHARS || model.chars().any(char::is_control) {
             return Err(ConfigError::Model);
         }
-        if api_key.as_ref().is_some_and(|k| !endpoint.tls || k.is_empty() || k.chars().any(|c| c.is_control())) {
+        if api_key.as_ref().is_some_and(|k| !endpoint.tls || k.is_empty() || !k.chars().all(|c| c.is_ascii_graphic())) {
             return Err(ConfigError::Key);
         }
         if timeout.is_zero() || timeout > limits::AI_CALL_TIMEOUT_MAX {
@@ -125,8 +130,16 @@ impl OpenAiCompatible {
     }
 
     fn body(&self, request: &ChatRequest) -> Vec<u8> {
-        // Les données ne peuvent ni fermer ni ouvrir une balise (AI §6).
-        let data = request.data.replace('<', "‹").replace('>', "›");
+        // Les données ne peuvent ni fermer ni ouvrir une balise (AI §6), formes pleine chasse et petites comprises.
+        let data: String = request
+            .data
+            .chars()
+            .map(|c| match c {
+                '<' | '＜' | '﹤' => '‹',
+                '>' | '＞' | '﹥' => '›',
+                _ => c,
+            })
+            .collect();
         let mut body = json!({
             "model": self.model,
             "messages": [
@@ -151,10 +164,17 @@ impl OpenAiCompatible {
             .header(HOST, if *port == default { host.clone() } else { format!("{host}:{port}") })
             .header(CONTENT_TYPE, "application/json");
         if let Some(key) = &self.api_key {
-            builder = builder.header(AUTHORIZATION, format!("Bearer {key}"));
+            let mut value = HeaderValue::try_from(format!("Bearer {key}")).map_err(|_| LlmError::Malformed)?;
+            value.set_sensitive(true);
+            builder = builder.header(AUTHORIZATION, value);
         }
         let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
-        let tcp = TcpStream::connect((host.as_str(), *port)).await.map_err(|_| LlmError::Unavailable)?;
+        let tcp = if self.endpoint.tls {
+            TcpStream::connect((host.as_str(), *port)).await
+        } else {
+            TcpStream::connect(cleartext_target(host, *port).await?).await
+        };
+        let tcp = tcp.map_err(|_| LlmError::Unavailable)?;
         match &self.tls {
             Some(config) => {
                 let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
@@ -164,6 +184,25 @@ impl OpenAiCompatible {
             }
             None => send(TokioIo::new(tcp), request).await,
         }
+    }
+}
+
+/// En clair, le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de la
+/// pile) ; la connexion se fait à l'adresse contrôlée, sans seconde résolution.
+async fn cleartext_target(host: &str, port: u16) -> Result<SocketAddr, LlmError> {
+    let addresses: Vec<SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
+    if !addresses.iter().all(|a| private(a.ip())) {
+        return Err(LlmError::Unavailable);
+    }
+    addresses.first().copied().ok_or(LlmError::Unavailable)
+}
+
+/// Bouclage ou adresse privée (10/8, 172.16/12, 192.168/16, fc00::/7).
+fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
     }
 }
 
@@ -221,8 +260,9 @@ fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<Chat
         let value = json.get("usage").and_then(|u| u.get(key)).and_then(Value::as_u64);
         value.and_then(|v| u32::try_from(v).ok())
     };
-    // Sans compte du serveur, le budget compte le plafond demandé (jamais zéro).
-    let output_tokens = count("completion_tokens").unwrap_or(max_output_tokens);
+    // Un serveur ne peut pas sous-compter : au moins un jeton par 4 octets du texte ; sans compte, le plafond demandé.
+    let floor = u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX).max(1);
+    let output_tokens = count("completion_tokens").unwrap_or(max_output_tokens).max(floor);
     Ok(ChatReply { text: text.to_owned(), input_tokens: count("prompt_tokens").unwrap_or(0), output_tokens })
 }
 
@@ -232,6 +272,21 @@ impl LlmClient for OpenAiCompatible {
             Ok(Ok((status, body))) => parse(status, &body, request.max_output_tokens),
             Ok(Err(error)) => Err(error),
             Err(_) => Err(LlmError::Timeout),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private;
+
+    #[test]
+    fn ac_p6_t1_cleartext_only_to_private_addresses() {
+        for ok in ["127.0.0.1", "10.0.0.5", "172.18.0.3", "192.168.1.2", "::1", "fd00::2"] {
+            assert!(ok.parse().is_ok_and(private), "{ok}");
+        }
+        for refused in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1", "0.0.0.0"] {
+            assert!(refused.parse().is_ok_and(|ip| !private(ip)), "{refused}");
         }
     }
 }
