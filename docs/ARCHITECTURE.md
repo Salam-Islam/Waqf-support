@@ -57,7 +57,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE). En attendant, seule la pastille d'une réponse en file se relit par la page de la demande, 2 minutes au plus (P1-T20h).
-- **Prévu** — `KB` (crate `kb`, vide : une ligne de commentaire ; P4-T1) et le centre d'aide public (P4-T2).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
@@ -93,7 +93,7 @@ app ──► (web, jobs, mail, store, domain)
           authn ──► (domain, store)   seule à créer un `Principal`, depuis une session utilisable (P0-T8b)
           jobs ──► (domain, store, mail)
           mail ──► domain          store ──► domain          render ──► domain          testkit ──► domain
-Cible, pas encore dans le code (crates `kb`, `ai` et `sim` vides) :
+Cible, pas encore dans le code (`sim` vide ; `kb` et `ai` partiels) :
           web ──► (kb, ai)         jobs ──► ai
           kb ──► domain            ai ──► (domain, kb)
           sim ──► (domain, mail, kb, ai, testkit)   [dev uniquement]
@@ -101,7 +101,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```
 
 - `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Une règle `cargo-deny`/`xtask` le vérifie en CI.
-- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — contenu de `kb` (P4-T1), `ai` (P6-T1), `sim` (P2-T1) : les trois crates existent mais sont vides.
+- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1), `sim` (P2-T1, vide).
 - **Existe** — `store` appelle `domain::decide` lui-même (`store/src/ingest.rs`, `store/src/send.rs`) ; `web` passe par `store::conversation::PgRepo`.
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi

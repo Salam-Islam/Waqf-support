@@ -1,0 +1,7 @@
+error[E0451]: fields `outline` and `served` of struct `domain::bot::Ready` are private
+ --> tests/ui/bot_ready_forged.rs:6:13
+  |
+6 |     Ready { outline, served }
+  |             ^^^^^^^  ^^^^^^ private field
+  |             |
+  |             private field

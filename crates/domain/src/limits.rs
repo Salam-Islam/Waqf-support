@@ -448,6 +448,17 @@ pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
 pub const RESPONSE_FORM_MAX_BYTES: usize = 96 * KIB;
 
+/// IA (P6-T1, AI §5) : chiffres (séparés au plus par de petits trous) à partir desquels un nombre est masqué avant
+/// l'envoi au modèle (téléphone, IBAN, carte) ; en dessous, une version ou un petit code reste lisible.
+pub const AI_REDACT_MIN_DIGITS: usize = 7;
+/// IA : texte d'un contact masqué en une fois, en caractères au plus (le masquage refuse au-delà, sans rien parcourir).
+pub const AI_REDACT_MAX_CHARS: usize = 8_000;
+/// IA (AI §8) : jetons de sortie d'un appel au modèle, raisonnement compris, au plus (le banc d'essai de Gemma 4 E4B
+/// avec raisonnement tenait en 2 500).
+pub const AI_OUTPUT_TOKENS_MAX: u32 = 3_000;
+/// IA : consignes et données d'une requête au modèle, en caractères au plus. Avec la sortie, la requête doit tenir dans
+/// le contexte du modèle (8 k jetons sur le staging ; l'arabe compte plus de jetons par caractère) : à revoir ensemble.
+pub const AI_REQUEST_MAX_CHARS: usize = 12_000;
 // Bot à boutons (P5-T1a, BOT §4) : règles « bien formé », refusées à l'enregistrement quel que soit le chemin. Elles
 // ne sont pas réglables : la preuve K10 les suppose.
 /// Thèmes de l'accueil, au plus (boutons fixes non comptés).
@@ -467,5 +478,24 @@ pub const BOT_ANSWER_LINKS_MAX: usize = RESPONSE_LINKS_MAX;
 /// Langues d'un texte du bot, au plus : autant que pour une réponse de la bibliothèque.
 pub const BOT_LANGUAGES_MAX: usize = RESPONSE_LANGUAGES_MAX;
 
+// Règles « prêt » et conseils (P5-T1b, BOT §4) : vérifiés à la mise en ligne seulement.
+/// Sujets d'un thème, au moins, pour la mise en ligne.
+pub const BOT_TOPICS_PER_THEME_MIN: usize = 2;
+/// Sujets d'un thème au-delà desquels la vérification conseille de regrouper.
+pub const BOT_TOPICS_PER_THEME_ADVICE: usize = 7;
+/// Texte d'un bouton au-delà duquel la vérification conseille de raccourcir.
+pub const BOT_LABEL_ADVICE_CHARS: usize = 40;
+/// Texte d'une réponse au-delà duquel la vérification conseille de raccourcir.
+pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
+/// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
+pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
+/// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
+pub const AI_SCRIPTED_REQUESTS_MAX: usize = 1_000;
+/// IA : corps de la réponse HTTP du modèle, au plus (un brouillon fait au plus quelques Kio ; le raisonnement est inclus).
+pub const AI_REPLY_MAX_BYTES: usize = 256 * KIB;
+/// IA : délai d'un appel au modèle, au plus (configurable en dessous ; le modèle local met 1 à 3 minutes sur le staging).
+pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
+/// IA : nom du modèle dans la configuration, en caractères au plus.
+pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;

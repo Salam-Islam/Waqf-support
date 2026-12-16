@@ -5,11 +5,22 @@
 //! se déduit de sa sorte (accueil 0, thème 1, sujet 2) : un troisième niveau, un cycle ou un sujet sans thème ne
 //! peuvent pas s'écrire. Les textes du bot (boutons, messages) suivent les règles de caractères et de coordonnées des
 //! réponses de la bibliothèque ; le texte d'une réponse vit dans la bibliothèque, le plan n'en garde que l'identifiant.
-//! Limites reprises par P5-T1a2 : longueurs comptées sans normalisation Unicode, écritures non contrôlées par langue.
+//! Les textes sont enregistrés en forme normalisée NFC et leurs longueurs se comptent sur cette forme. Les réponses
+//! de la bibliothèque gardent pour l'instant leurs propres comptes (texte brut) : les changer rendrait illisibles des
+//! réponses déjà enregistrées.
 
+use crate::bot_flow::{Node, NodeKind};
 use crate::limits;
 use crate::response::{ResponseError, check_chars, check_contact_details};
-use crate::{Locale, ResponseId};
+use crate::{Locale, ResponseId, script};
+use unicode_normalization::UnicodeNormalization;
+
+mod diff;
+mod edit;
+mod ready;
+pub use diff::{Change, TextAt, diff};
+pub use edit::{Draft, Edit, MessageAt};
+pub use ready::{Code, Finding, Level, Place, Ready, ResponseUse, check, ready};
 
 /// Pourquoi un texte ou un plan est refusé. Aucune variante ne recopie un texte du bot : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -32,6 +43,24 @@ pub enum BotError {
     TooManyThemes,
     #[error("trop de sujets dans un thème")]
     TooManyTopics,
+    #[error("écriture non admise pour la langue du texte")]
+    Script,
+    #[error("sujet ou thème introuvable, ou d'une autre sorte")]
+    Unknown,
+    #[error("thème encore garni de sujets")]
+    NotEmpty,
+    #[error("déjà en première ou en dernière place")]
+    Edge,
+    #[error("le sujet est déjà dans ce thème")]
+    AlreadyThere,
+    #[error("identifiants ou révisions épuisés")]
+    Exhausted,
+}
+
+/// Longueur d'un texte du bot (BOT §4) : points de code après normalisation NFC, seule mesure que le navigateur
+/// calcule à l'identique (`[...texte.normalize("NFC")].length`), à version d'Unicode égale (fichier d'exemples commun).
+pub fn length(text: &str) -> usize {
+    text.nfc().count()
 }
 
 impl From<ResponseError> for BotError {
@@ -40,17 +69,22 @@ impl From<ResponseError> for BotError {
     }
 }
 
-/// Texte saisi : `\r\n` devient `\n` ; vide, trop long, caractère interdit ou coordonnées refusés.
+/// Texte saisi : `\r\n` devient `\n`, puis forme normalisée NFC ; vide, trop long, caractère interdit ou
+/// coordonnées refusés. Les signes diacritiques se comptent sur la forme NFD (lettre et signes séparés, quelle que
+/// soit la saisie) ; les coordonnées se cherchent aussi sur la forme NFKC (formes compatibles repliées : pleine chasse,
+/// lettres cerclées, chiffres stylisés), où le point médian et le point arabe valent un point.
 fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
-    let text = input.replace("\r\n", "\n");
+    let text: String = input.replace("\r\n", "\n").nfc().collect();
     if text.trim().is_empty() {
         return Err(ResponseError::Empty.into());
     }
-    if text.chars().count() > max_chars {
+    if length(&text) > max_chars {
         return Err(ResponseError::TooLong.into());
     }
-    check_chars(&text)?;
+    check_chars(&text.nfd().collect::<String>())?;
     check_contact_details(&text)?;
+    let folded: String = text.nfkc().map(|c| if matches!(c, '\u{B7}' | '\u{6D4}') { '.' } else { c }).collect();
+    check_contact_details(&folded)?;
     Ok(text)
 }
 
@@ -83,17 +117,41 @@ impl Message {
     }
 }
 
-/// Un texte du bot dans chaque langue écrite, une fois par langue, rangé par langue. Une langue manquante n'empêche
-/// pas d'enregistrer : la vérification « prêt » (P5-T1b) la signale.
+impl AsRef<str> for Label {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Message {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Un texte du bot dans chaque langue écrite, une fois par langue, rangé par langue, dans une écriture admise pour
+/// sa langue. Une langue manquante n'empêche pas d'enregistrer : la vérification « prêt » (P5-T1b) la signale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texts<T>(Vec<(Locale, T)>);
 
-impl<T> Texts<T> {
+impl<T: AsRef<str> + Clone> Texts<T> {
+    /// Les mêmes textes, celui de `locale` remplacé ou ajouté ; mêmes contrôles que [`Texts::new`].
+    pub fn with(&self, locale: Locale, text: T) -> Result<Self, BotError> {
+        let mut entries: Vec<(Locale, T)> = self.0.iter().filter(|(l, _)| *l != locale).cloned().collect();
+        entries.push((locale, text));
+        Self::new(entries)
+    }
+}
+
+impl<T: AsRef<str>> Texts<T> {
     pub fn new(mut entries: Vec<(Locale, T)>) -> Result<Self, BotError> {
         entries.sort_by_key(|(locale, _)| *locale);
         let distinct = entries.windows(2).all(|pair| matches!(pair, [(a, _), (b, _)] if a != b));
         if entries.len() > limits::BOT_LANGUAGES_MAX || !distinct {
             return Err(BotError::Languages);
+        }
+        if !entries.iter().all(|(locale, text)| script::fits(locale, text.as_ref())) {
+            return Err(BotError::Script);
         }
         Ok(Self(entries))
     }
@@ -129,12 +187,21 @@ pub enum TopicKind {
     Team,
 }
 
+/// Marque d'un sujet (BOT §3 et §4) : « demande délicate » (F-SENSITIVE-3 : il ne mène qu'à l'équipe ou à une
+/// procédure officielle) ou « pour tout le reste » (conseillé en dernier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopicMark {
+    Ordinary,
+    Sensitive,
+    CatchAll,
+}
+
 /// Une ligne du plan, telle qu'un import ou une requête la décrit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     Welcome { message: Texts<Message> },
     Theme { id: TopicId, label: Texts<Label>, message: Texts<Message> },
-    Topic { id: TopicId, label: Texts<Label>, kind: TopicKind },
+    Topic { id: TopicId, label: Texts<Label>, kind: TopicKind, mark: TopicMark },
 }
 
 /// Un sujet d'un thème.
@@ -143,6 +210,7 @@ pub struct Topic {
     pub id: TopicId,
     pub label: Texts<Label>,
     pub kind: TopicKind,
+    pub mark: TopicMark,
 }
 
 /// Un thème et ses sujets, dans l'ordre des boutons.
@@ -188,12 +256,12 @@ impl Outline {
                     themes.push(Theme { id, label, message, topics: Vec::new() });
                     id
                 }
-                Line::Topic { id, label, kind } => {
+                Line::Topic { id, label, kind, mark } => {
                     let theme = themes.last_mut().ok_or(BotError::Orphan)?;
                     if theme.topics.len() == limits::BOT_TOPICS_PER_THEME_MAX {
                         return Err(BotError::TooManyTopics);
                     }
-                    theme.topics.push(Topic { id, label, kind });
+                    theme.topics.push(Topic { id, label, kind, mark });
                     id
                 }
             };
@@ -217,9 +285,27 @@ impl Outline {
                 id: t.id,
                 label: t.label.clone(),
                 kind: t.kind.clone(),
+                mark: t.mark,
             }));
         }
         lines
+    }
+
+    /// Forme du plan sans texte, pour le moteur du parcours (`bot_flow`) : thèmes et sujets dans l'ordre du plan.
+    pub fn nodes(&self) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        for theme in &self.themes {
+            nodes.push(Node { id: theme.id, kind: NodeKind::Theme });
+            nodes.extend(theme.topics.iter().map(|t| {
+                let kind = match t.kind {
+                    TopicKind::Answer(_) => NodeKind::Answer,
+                    TopicKind::Unanswered => NodeKind::Unanswered,
+                    TopicKind::Team => NodeKind::Team,
+                };
+                Node { id: t.id, kind }
+            }));
+        }
+        nodes
     }
 
     pub fn welcome(&self) -> &Texts<Message> {
