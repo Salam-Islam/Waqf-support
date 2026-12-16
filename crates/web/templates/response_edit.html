@@ -7,6 +7,10 @@
 <p>{% if public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}
 {%- if official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}
 {%- if archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</p>
+<p class="hint">{{ tr.msg("responses-owner") }} : <bdi>{{ owner_name }}</bdi> · {{ tr.msg("responses-verified") }} <time dir="ltr" datetime="{{ verified }}">{{ verified }}</time></p>
+{%- if let Some(key) = alert %}
+<p role="alert" class="form-error" tabindex="-1" autofocus>{{ tr.msg(key) }}</p>
+{%- endif %}
 {%- for b in blocks %}
 <section class="response-lang" aria-labelledby="lang-{{ b.code }}">
 <h2 id="lang-{{ b.code }}" lang="{{ b.code }}">{{ b.name }}</h2>
@@ -47,5 +51,47 @@
 {%- endif %}
 </section>
 {%- endfor %}
+{%- if can_manage %}
+<section class="response-manage" aria-labelledby="manage">
+<h2 id="manage">{{ tr.msg("responses-manage") }}</h2>
+{%- if archived %}
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="action" value="restore"><button class="button-dark">{{ tr.msg("responses-restore") }}</button>
+</form>
+{%- else %}
+<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="action" value="verify"><button>{{ tr.msg("responses-verify") }}</button>
+</form>
+<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="action" value="archive"><button>{{ tr.msg("responses-archive") }}</button>
+</form>
+{%- endif %}
+{%- if kb_manage %}
+<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="action" value="owner">
+<label>{{ tr.msg("responses-owner") }}
+<select name="owner" required>
+{%- if !owner_listed %}
+<option value="" selected></option>
+{%- endif %}
+{%- for a in agents %}
+<option value="{{ a.id }}" dir="auto"{% if a.id == owner_id %} selected{% endif %}>{{ a.display_name }}</option>
+{%- endfor %}
+</select></label>
+<button>{{ tr.msg("responses-transfer") }}</button>
+</form>
+<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="action" value="scope">
+<fieldset>
+<legend>{{ tr.msg("responses-field-scope") }}</legend>
+<label><input type="radio" name="scope" value="agents"{% if !public %} checked{% endif %}> {{ tr.msg("responses-scope-agents") }}</label>
+<label><input type="radio" name="scope" value="public"{% if public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
+</fieldset>
+<label><input type="checkbox" name="official"{% if official %} checked{% endif %}> {{ tr.msg("responses-official") }}</label>
+<p><button>{{ tr.msg("responses-scope-save") }}</button></p>
+</form>
+{%- endif %}
+</section>
+{%- endif %}
 </main>
 {% endblock %}

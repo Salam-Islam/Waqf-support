@@ -1578,6 +1578,38 @@ test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
+  // Gestion d'une réponse (P1-T12c3), au clavier : archiver puis restaurer, rendre publique et officielle ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const manage = tab.locator("section", { has: tab.getByRole("heading", { name: "Gestion" }) });
+  await expect(tab.getByText("Vérifiée le")).toBeVisible();
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Archiver" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toBeVisible();
+  await expect(manage.getByRole("button", { name: "Marquer vérifiée" })).toHaveCount(0);
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Restaurer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toHaveCount(0);
+  await expect(manage.getByLabel("Responsable")).toBeVisible();
+  await manage.getByLabel("Publique").press("Space");
+  await manage.getByLabel("Procédure officielle").press("Space");
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p")).toContainText("Publique");
+  await expect(tab.locator("h1 + p .badge", { hasText: "Procédure officielle" })).toBeVisible();
+  const url = tab.url();
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto(url))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.
