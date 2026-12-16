@@ -17,6 +17,24 @@
       if (token) detail.ctx.request.headers["HX-CSRF"] = token;
     },
   });
+  // Pastille d'envoi relue seule (P1-T20h) : on ne remplace la pastille que par elle-même, lue dans une réponse 2xx de la
+  // page de la demande, sans redirection (session expirée : page de connexion). Sinon, la pastille garde son dernier
+  // état et la relecture s'arrête (aucun nouvel élément ne se déclenche). L'état final est annoncé dans `#delivery-news`.
+  const isBadge = (element) => element instanceof Element && element.id.startsWith("delivery-");
+  document.addEventListener("htmx:before:swap", (event) => {
+    const source = event.detail?.ctx?.sourceElement;
+    if (!isBadge(source)) return;
+    const ctx = event.detail.ctx;
+    const status = ctx.response?.status ?? 0;
+    const fine = status >= 200 && status < 300 && !ctx.response?.raw?.redirected;
+    if (!fine || !String(ctx.text ?? "").includes(`id="${source.id}"`)) event.preventDefault();
+  });
+  document.addEventListener("htmx:after:swap", (event) => {
+    const badge = event.target;
+    if (!isBadge(badge) || badge.hasAttribute("hx-get")) return;
+    const news = document.getElementById("delivery-news");
+    if (news) news.textContent = badge.textContent;
+  });
   // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
   // liste est amenée dans la zone visible. Les polices et les images arrivent après DOMContentLoaded et allongent le
   // fil : il est ramené en bas une fois les polices prêtes et la page chargée, sauf si l'agent a déjà fait défiler.

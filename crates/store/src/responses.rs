@@ -445,7 +445,8 @@ pub async fn mark_verified(
 }
 
 /// Transfère la réponse à un autre responsable (`response.owner_changed`) : rédacteur seulement ; le nouveau
-/// responsable est un compte actif d'agent, de rédacteur ou d'administrateur (`UnknownAgent` sinon).
+/// responsable est un compte actif d'agent, de rédacteur ou d'administrateur (`UnknownAgent` sinon), verrouillé en
+/// partage jusqu'au COMMIT comme pour une assignation : une désactivation concurrente attend.
 pub async fn set_owner(
     conn: &mut PgConnection,
     kb: &CanEditKb,
@@ -454,7 +455,8 @@ pub async fn set_owner(
 ) -> Result<(), ResponsesError> {
     let query = sqlx::query(
         "UPDATE responses SET owner_id = $2::uuid WHERE id = $1::uuid AND EXISTS (
-           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin'))",
+           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin')
+           FOR SHARE)",
     )
     .bind(id.as_uuid().to_string())
     .bind(owner.as_uuid().to_string());

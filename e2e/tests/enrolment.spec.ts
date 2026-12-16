@@ -1578,6 +1578,38 @@ test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
+  // Gestion d'une réponse (P1-T12c3), au clavier : archiver puis restaurer, rendre publique et officielle ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const manage = tab.locator("section", { has: tab.getByRole("heading", { name: "Gestion" }) });
+  await expect(tab.getByText("Vérifiée le")).toBeVisible();
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Archiver" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toBeVisible();
+  await expect(manage.getByRole("button", { name: "Marquer vérifiée" })).toHaveCount(0);
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Restaurer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toHaveCount(0);
+  await expect(manage.getByLabel("Responsable")).toBeVisible();
+  await manage.getByLabel("Publique").press("Space");
+  await manage.getByLabel("Procédure officielle").press("Space");
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p")).toContainText("Publique");
+  await expect(tab.locator("h1 + p .badge", { hasText: "Procédure officielle" })).toBeVisible();
+  const url = tab.url();
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto(url))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.
@@ -1603,5 +1635,55 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
   await expect(tab.locator("html")).toHaveAttribute("lang", "en");
   expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe("/inbox?view=open");
+  await context.close();
+});
+
+test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info) => {
+  // Retest du 16 déc. : la pastille restait « en file d'envoi » tant qu'on ne rechargeait pas la page. Elle se relit seule,
+  // sans recharger la page ni toucher au texte en cours de saisie.
+  const number = replyableConversation("Pastille relue");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  await tab.getByLabel("Répondre au contact").fill("brouillon gardé");
+  await tab.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+  sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
+       WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.kind = 'public_reply'`);
+  await expect(badge).toHaveText("envoyée", { timeout: 15000 });
+  await expect(tab.locator("#delivery-news[role=status]")).toHaveText("envoyée");
+  expect(await tab.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("brouillon gardé");
+  await expect(tab.locator("[id^=delivery-][hx-get]")).toHaveCount(0);
+  await context.close();
+});
+
+test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, info) => {
+  // Réponse relue sans la pastille (session expirée, erreur, message déplacé) : la pastille garde son dernier état au
+  // lieu de disparaître, le titre de l'onglet ne change pas, et la relecture s'arrête.
+  const number = replyableConversation("Pastille absente");
+  const other = replyableConversation("Autre demande");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  const title = await tab.title();
+  const asked: string[] = [];
+  tab.on("requestfinished", (r) => asked.push(new URL(r.url()).pathname));
+  sql(`UPDATE messages SET conversation_id = (SELECT id FROM conversations WHERE number = ${other})
+       WHERE kind = 'public_reply' AND conversation_id = (SELECT id FROM conversations WHERE number = ${number})`);
+  sql(`UPDATE conversations SET subject = 'Objet changé' WHERE number = ${number}`);
+  await expect.poll(() => asked.includes(`/c/WS-${number}`), { timeout: 12000 }).toBe(true);
+  await tab.waitForTimeout(500);
+  await expect(badge).toHaveText("en file d'envoi");
+  expect(await tab.title()).toBe(title);
+  await tab.waitForTimeout(6000);
+  expect(asked.filter((p) => p === `/c/WS-${number}`)).toHaveLength(1);
   await context.close();
 });
