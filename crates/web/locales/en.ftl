@@ -341,3 +341,14 @@ insert-var-contact = contact's first name
 insert-var-agent = your first name
 insert-var-number = request number
 insert-truncated = Responses (first 500)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = Macro actions
+macro-actions-help = They apply when the reply is sent. Before sending, the agent sees them under the field and can remove some.
+macro-actions-tags = Tags to add
+macro-actions-assign = Assign to
+macro-actions-assign-me = The sending agent
+macro-actions-status = After sending
+macro-actions-none = None
+macro-actions-save = Save actions
+macro-actions-error = action refused: archived or unknown tag, inactive account, or status not in the list.

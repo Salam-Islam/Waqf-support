@@ -255,3 +255,78 @@ async fn ac_p1_t12_response_manage_owner_and_scope(pool: PgPool) -> R<()> {
     );
     Ok(())
 }
+
+/// Actions d'une macro (P1-T12e) : la page offre à qui peut modifier la réponse les étiquettes actives, l'assignation
+/// (à soi ou à un agent) et le statut après l'envoi ; l'enregistrement est relu sur la page et audité ; une valeur hors
+/// liste est refusée sans rien écrire ; un autre agent ne voit pas le formulaire et son envoi est refusé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_macro_actions_edited_on_page(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    let other = signed_in(&app, &pool, "samir@example.org", "agent").await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO tags (slug, label, color, archived_at)
+         VALUES ('ancien', '{\"fr\":\"Ancien\",\"ar\":\"قديم\",\"en\":\"Old\"}', '#336699', now())",
+    )
+    .execute(&pool)
+    .await?;
+    create(&app, &owner, "Écran noir", "agents").await?;
+    let id = id_of(&pool, "Écran noir").await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/manage"));
+    let (_, html) = get(&app, &page, &owner).await?;
+    let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
+    assert!(section.contains(&format!("name=\"tag\" value=\"{tag}\"")), "{section}");
+    assert!(section.contains("Écran") && !section.contains("Ancien"), "étiquettes actives seulement : {section}");
+    assert!(section.contains("value=\"me\"") && section.contains(&format!("value=\"{}\"", other.id)), "{section}");
+    assert!(section.contains("value=\"resolve\"") && section.contains("value=\"snooze:3600\""), "{section}");
+    let save = form(&[("action", "actions"), ("tag", &tag), ("assign", "me"), ("status", "snooze:86400")]);
+    let (code, location, _) = post(&app, &target, &owner, &save, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some(page.as_str())));
+    let stored: (Vec<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT action_tags::text[], action_assign, action_status FROM responses WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(stored, (vec![tag.clone()], Some("me".to_owned()), Some("snooze:86400".to_owned())));
+    let (_, html) = get(&app, &page, &owner).await?;
+    let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
+    assert!(section.contains(&format!("value=\"{tag}\" checked")), "{section}");
+    assert!(
+        section.contains("value=\"me\" selected") && section.contains("value=\"snooze:86400\" selected"),
+        "{section}"
+    );
+    // Valeur hors liste : 422, rien n'a changé. Aucune action : tout est retiré (champs vides).
+    let bad = form(&[("action", "actions"), ("status", "spam")]);
+    assert_eq!(post(&app, &target, &owner, &bad, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (code, _, html) = post(
+        &app,
+        &target,
+        &owner,
+        &form(&[("action", "actions"), ("tag", "0190a8f0-0000-7000-8000-0000000000ff")]),
+        true,
+    )
+    .await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("étiquette"), "{html}");
+    let none = form(&[("action", "actions"), ("assign", ""), ("status", "")]);
+    assert_eq!(post(&app, &target, &owner, &none, true).await?.0, StatusCode::OK);
+    let cleared: (i32, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT cardinality(action_tags), action_assign, action_status FROM responses WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(cleared, (0, None, None));
+    // Un autre agent : ni formulaire, ni écriture.
+    let (_, html) = get(&app, &page, &other).await?;
+    assert!(!html.contains("id=\"macro-actions\""), "{html}");
+    assert_eq!(post(&app, &target, &other, &save, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(actions(&pool, &id).await?, ["response.actions_changed", "response.actions_changed"]);
+    Ok(())
+}

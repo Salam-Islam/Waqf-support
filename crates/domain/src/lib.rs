@@ -25,6 +25,7 @@ pub mod quote;
 pub mod reply;
 pub mod reply_token;
 pub mod response;
+pub mod response_actions;
 pub mod richtext;
 pub mod role;
 pub mod tag;

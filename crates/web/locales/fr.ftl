@@ -341,3 +341,14 @@ insert-var-contact = prénom du contact
 insert-var-agent = votre prénom
 insert-var-number = numéro de la demande
 insert-truncated = Réponses (500 premières)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = Actions de la macro
+macro-actions-help = Elles s'appliquent quand la réponse est envoyée. Avant l'envoi, l'agent les voit sous le champ et peut en retirer.
+macro-actions-tags = Étiquettes à poser
+macro-actions-assign = Assigner à
+macro-actions-assign-me = L'agent qui envoie
+macro-actions-status = Après l'envoi
+macro-actions-none = Aucune
+macro-actions-save = Enregistrer les actions
+macro-actions-error = action refusée : étiquette archivée ou inconnue, compte inactif, ou statut hors de la liste.

@@ -1684,6 +1684,39 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
+  // Actions d'une macro (P1-T12e1) : réglées au clavier sur la page d'une réponse, relues après l'enregistrement ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  sql(`INSERT INTO tags (slug, label, color) VALUES ('horaires-e2e',
+       '{"fr":"Horaires","ar":"المواقيت","en":"Times"}', '#2f6b4f') ON CONFLICT (slug) DO NOTHING`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const section = tab.locator("#macro-actions");
+  await expect(section.getByRole("heading", { name: "Actions de la macro" })).toBeVisible();
+  await section.getByRole("checkbox", { name: "Horaires" }).check();
+  await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
+  await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
+  await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
+  await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
+  await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
+  await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.setViewportSize(laptop);
+      await tab.goto("/responses");
+      await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+      await expect(tab.locator("#macro-actions")).toBeVisible();
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.

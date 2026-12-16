@@ -341,3 +341,14 @@ insert-var-contact = الاسم الأول لجهة الاتصال
 insert-var-agent = اسمك الأول
 insert-var-number = رقم الطلب
 insert-truncated = الردود (أول 500)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = إجراءات الرد الجاهز
+macro-actions-help = تُطبَّق عند إرسال الرد. قبل الإرسال يراها الموظف تحت الحقل ويمكنه حذف بعضها.
+macro-actions-tags = الوسوم المراد إضافتها
+macro-actions-assign = إسناد إلى
+macro-actions-assign-me = الموظف الذي يرسل
+macro-actions-status = بعد الإرسال
+macro-actions-none = لا شيء
+macro-actions-save = حفظ الإجراءات
+macro-actions-error = رُفض الإجراء: وسم مؤرشف أو غير معروف، أو حساب غير نشط، أو حالة خارج القائمة.

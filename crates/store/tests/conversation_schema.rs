@@ -210,7 +210,12 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
     let columns: [(&str, &str, &str, String); 24] = [
         ("app_rw", "drafts", "UPDATE", "body base_version updated_at".to_string()),
-        ("app_rw", "responses", "UPDATE", "title scope official owner_id verified_at archived_at".to_string()),
+        (
+            "app_rw",
+            "responses",
+            "UPDATE",
+            "title scope official owner_id verified_at archived_at action_tags action_assign action_status".to_string(),
+        ),
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),

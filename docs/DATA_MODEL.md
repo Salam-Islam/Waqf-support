@@ -415,7 +415,11 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
-  created_at   timestamptz NOT NULL
+  created_at   timestamptz NOT NULL,
+  -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
+  action_tags   uuid[] NOT NULL DEFAULT '{}',       -- étiquettes à poser, 5 au plus, sans NULL
+  action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
+  action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
 -- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
@@ -433,8 +437,8 @@ CREATE TABLE response_revisions (
   PRIMARY KEY (response_id, lang, revision),
   FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
--- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
--- sur responses. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
+-- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
