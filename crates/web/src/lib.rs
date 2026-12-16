@@ -23,6 +23,7 @@ mod login_recovery;
 mod message_action;
 mod os_rng;
 mod response_edit;
+mod response_insert;
 mod responses_page;
 pub use os_rng::probe_token;
 mod passkeys;
@@ -214,6 +215,8 @@ fn build(
                 .post(responses_page::create)
                 .layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
+        .route("/c/{number}/responses", get(response_insert::list))
+        .route("/c/{number}/responses/{id}", get(response_insert::insert))
         .route("/responses/{id}", get(response_edit::page))
         .route(
             "/responses/{id}/revise",

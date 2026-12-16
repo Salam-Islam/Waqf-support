@@ -1,0 +1,234 @@
+//! P1-T12d2 : insérer une réponse dans une demande. La route rend le texte dans la langue du contact (repli
+//! signalé), variables remplacées, et liste les réponses actives pour la palette. Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::parse(&["example.org/aide"])?,
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let name = email.split('@').next().unwrap_or("x").to_uppercase();
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, $2, $3::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(&name)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get(uri).header(header::COOKIE, &who.cookies).body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// POST tel que l'envoie htmx, avec ou sans jeton CSRF ; renvoie le code, l'en-tête `Location` et le corps.
+async fn post(app: &Router, uri: &str, who: &Agent, form: &str, csrf: bool) -> R<(StatusCode, Option<String>, String)> {
+    let mut req = Request::post(uri)
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(form.to_owned()))?).await?;
+    let status = res.status();
+    let location = res.headers().get("HX-Redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, location, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish()
+}
+
+async fn create(app: &Router, who: &Agent, title: &str, scope: &str) -> R<()> {
+    let sent = form(&[("title", title), ("scope", scope), ("body", "Voir [l'aide](https://example.org/aide/heure).")]);
+    assert_eq!(post(app, "/responses", who, &sent, true).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+async fn id_of(pool: &PgPool, title: &str) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT id::text FROM responses WHERE title = $1").bind(title).fetch_one(pool).await?)
+}
+
+/// Demande d'un contact (`name`), dans la langue `lang` ; renvoie son numéro affiché.
+async fn conversation(pool: &PgPool, name: Option<&str>, lang: Option<&str>) -> R<String> {
+    conversation_on(pool, name, lang, "email").await
+}
+
+async fn conversation_on(pool: &PgPool, name: Option<&str>, lang: Option<&str>, channel: &str) -> R<String> {
+    let number: i64 = sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+                    ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
+              c AS (INSERT INTO contacts (display_name) VALUES ($1) RETURNING id)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since, language)
+         SELECT c.id, b.id, $3::conv_channel, 'Horaires', 'open', now(), $2 FROM c, b RETURNING number",
+    )
+    .bind(name)
+    .bind(lang)
+    .bind(channel)
+    .fetch_one(pool)
+    .await?;
+    Ok(format!("WS-{number}"))
+}
+
+fn revise(lang: &str, expected: &str, source: &str, body: &str, email: &str) -> String {
+    form(&[("lang", lang), ("expected", expected), ("source", source), ("body", body), ("email", email)])
+}
+
+fn json(body: &str) -> R<serde_json::Value> {
+    Ok(serde_json::from_str(body)?)
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_insert_in_contact_language(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let email = "Bonjour {{contact.prenom}}, ici {{agent.prenom}} ({{conversation.numero}}).";
+    let target = format!("/responses/{id}/revise");
+    assert_eq!(
+        post(&app, &target, &editor, &revise("fr", "1", "", "Voir l'aide.", email), true).await?.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&app, &target, &editor, &revise("ar", "", "2", "انظر المساعدة.", ""), true).await?.0,
+        StatusCode::OK
+    );
+    let arabic = conversation(&pool, Some("Yusuf Ben Ali"), Some("ar")).await?;
+    let (code, body) = get(&app, &format!("/c/{arabic}/responses/{id}"), &editor).await?;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let got = json(&body)?;
+    assert_eq!(got["lang"], "ar");
+    assert_eq!(got["fallback"], false);
+    assert_eq!(got["text"], "انظر المساعدة.");
+    // Langue sans texte : repli sur le français (pas d'anglais), signalé ; le texte d'email est choisi s'il existe.
+    let german = conversation(&pool, Some("Yusuf Ben Ali"), Some("de")).await?;
+    let got = json(&get(&app, &format!("/c/{german}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!(got["lang"], "fr");
+    assert_eq!(got["fallback"], true);
+    assert_eq!(got["text"], format!("Bonjour Yusuf, ici KARIM ({german})."));
+    assert_eq!(got["empty"], serde_json::json!([]));
+    // Contact sans nom ni langue : variable vide signalée, repli.
+    let unknown = conversation(&pool, None, None).await?;
+    let got = json(&get(&app, &format!("/c/{unknown}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!(
+        (got["fallback"].clone(), got["empty"].clone()),
+        (serde_json::json!(true), serde_json::json!(["contact.prenom"]))
+    );
+    assert_eq!(got["text"], format!("Bonjour , ici KARIM ({unknown})."));
+    // Un nom affiché qui n'est pas un prénom (adresse, sigle, chiffres) : variable vide, signalée.
+    for name in ["nadia@example.org", "M. Dupont", "Ali2 Ben", "A"] {
+        let number = conversation(&pool, Some(name), Some("fr")).await?;
+        let got = json(&get(&app, &format!("/c/{number}/responses/{id}"), &editor).await?.1)?;
+        assert_eq!(got["empty"], serde_json::json!(["contact.prenom"]), "{name}");
+    }
+    // Demande du widget : le texte commun, sans formule d'email.
+    let widget = conversation_on(&pool, Some("Yusuf"), Some("fr"), "widget").await?;
+    let got = json(&get(&app, &format!("/c/{widget}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!(
+        (got["text"].clone(), got["fallback"].clone()),
+        (serde_json::json!("Voir l'aide."), serde_json::json!(false))
+    );
+    // Repli sur l'anglais quand il existe.
+    assert_eq!(
+        post(&app, &target, &editor, &revise("en", "", "2", "See the help page.", ""), true).await?.0,
+        StatusCode::OK
+    );
+    let got = json(&get(&app, &format!("/c/{german}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["fallback"].clone()), (serde_json::json!("en"), serde_json::json!(true)));
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_insert_list_and_refusals(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    create(&app, &agent, "Zakat", "agents").await?;
+    create(&app, &agent, "Adhan", "agents").await?;
+    create(&app, &agent, "Ancienne", "agents").await?;
+    let old = id_of(&pool, "Ancienne").await?;
+    sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(&old).execute(&pool).await?;
+    let number = conversation(&pool, Some("Nadia"), Some("fr")).await?;
+    // La palette : réponses actives seulement, par titre.
+    let (code, body) = get(&app, &format!("/c/{number}/responses"), &agent).await?;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let listed = json(&body)?;
+    assert_eq!(listed["truncated"], false);
+    let titles: Vec<String> = listed["rows"]
+        .as_array()
+        .ok_or("liste")?
+        .iter()
+        .filter_map(|r| r["title"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(titles, ["Adhan", "Zakat"]);
+    assert_eq!(get(&app, &format!("/c/{number}/responses/{old}"), &agent).await?.0, StatusCode::CONFLICT);
+    let missing = "00000000-0000-4000-8000-000000000000";
+    assert_eq!(get(&app, &format!("/c/{number}/responses/{missing}"), &agent).await?.0, StatusCode::NOT_FOUND);
+    let zakat = id_of(&pool, "Zakat").await?;
+    assert_eq!(get(&app, &format!("/c/WS-999999/responses/{zakat}"), &agent).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, &format!("/c/{number}/responses/pas-un-id"), &agent).await?.0, StatusCode::NOT_FOUND);
+    // Rien n'est gardé en cache ; sans session, la connexion est demandée.
+    for uri in [format!("/c/{number}/responses"), format!("/c/{number}/responses/{zakat}")] {
+        let res =
+            app.clone().oneshot(Request::get(&uri).header(header::COOKIE, &agent.cookies).body(Body::empty())?).await?;
+        assert_eq!(res.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"), "{uri}");
+        let anonymous = app.clone().oneshot(Request::get(&uri).body(Body::empty())?).await?;
+        assert_eq!(anonymous.status(), StatusCode::SEE_OTHER, "{uri}");
+    }
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    assert_eq!(get(&app, &format!("/c/{number}/responses"), &viewer).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, &format!("/c/{number}/responses/{zakat}"), &viewer).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}

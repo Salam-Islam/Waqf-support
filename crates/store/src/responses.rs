@@ -7,7 +7,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditKb, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
-use domain::{AgentId, IdError, Locale, ResponseId, Timestamp, limits};
+use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
 use crate::audit::{self, AuditStoreError};
@@ -535,4 +535,29 @@ fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
             .collect::<Result<_, _>>()
             .map_err(|_| ResponsesError::Corrupt)?,
     })
+}
+
+/// Ce qu'il faut savoir d'une demande pour y insérer une réponse : nom du contact et langue de la demande.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct InsertContext {
+    pub contact_name: Option<String>,
+    /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
+    pub language: Option<String>,
+    /// Une demande email reçoit le texte d'email d'une réponse ; widget et bot, le texte commun.
+    pub email: bool,
+}
+
+/// `None` : aucune demande de ce numéro.
+pub async fn insert_context(
+    conn: &mut PgConnection,
+    number: ConversationNumber,
+) -> Result<Option<InsertContext>, ResponsesError> {
+    let number = i64::try_from(number.get()).map_err(|_| ResponsesError::Corrupt)?;
+    Ok(sqlx::query_as(
+        "SELECT ct.display_name AS contact_name, c.language, c.channel = 'email' AS email
+         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.number = $1",
+    )
+    .bind(number)
+    .fetch_optional(conn)
+    .await?)
 }
