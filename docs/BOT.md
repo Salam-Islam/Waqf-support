@@ -38,8 +38,11 @@ dans `DECISIONS.md`.
 | Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
 | Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
 | Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
+| Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
+- Le moteur (`domain::bot_flow`) calcule l'écran suivant et compile la table d'écrans sur la forme du plan, sans texte ; un sujet dont
+  la réponse n'est pas encore choisie mène au formulaire. Les textes de chaque langue s'ajoutent à la table avec la version (P5-T3, P5-T4a).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
