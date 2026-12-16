@@ -261,16 +261,17 @@ bdi { overflow-wrap: anywhere; }
 [role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: 400; }
 
 /* Conversation (maquette) : en-tête, fil de bulles (reçu au début, réponse à la fin), zone de réponse. */
-/* En-tête de 48 px sur une ligne : qui, le sujet (coupé au besoin), le numéro, puis une icône et une seule pastille pleine. */
+/* En-tête de 48 px : qui, le numéro et le statut sur une ligne, le sujet seul sur la suivante (retest du 16 déc. : coupé
+   à quelques lettres quand il partageait la ligne), puis une icône et une seule pastille pleine. */
 .conv-header { position: relative; flex: none; display: flex; align-items: center; gap: 0.5rem; min-block-size: 3rem; box-sizing: border-box; padding-inline: 1rem 0.625rem; border-block-end: 1px solid var(--hairline); }
 /* Double filet des manuscrits : le trait de l'en-tête, puis un filet d'or à 4 px. */
 .conv-header::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: -4px; block-size: 1px; background: var(--gold); opacity: 0.45; }
-.conv-title { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; }
-.conv-header h1 { flex: none; max-inline-size: 45%; margin: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-.conv-sub { flex: 1; display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; margin: 0; color: var(--muted); font-size: 0.8125rem; white-space: nowrap; }
-.conv-sub > bdi { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-.conv-number { flex: none; margin-inline-start: auto; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-.conv-sub .badge { flex: none; }
+.conv-title { flex: 1; display: flex; flex-direction: column; min-inline-size: 0; padding-block: 0.125rem; }
+.conv-line { display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; }
+.conv-header h1 { flex: 0 1 auto; min-inline-size: 4rem; margin: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.conv-sub { margin: 0; overflow: hidden; color: var(--muted); font-size: 0.8125rem; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.conv-number { flex: none; color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.conv-line .badge { flex: none; line-height: 1.25; }
 .conv-actions { flex: none; display: flex; align-items: center; gap: 0.25rem; }
 .conv-actions form, .zone-details form { margin: 0; }
 .thread { flex: 1; min-block-size: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.25rem 1.5rem; }
@@ -306,6 +307,10 @@ bdi { overflow-wrap: anywhere; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .history ul { margin: 0.25rem 0 0; padding-inline-start: 1.25rem; }
+/* Bandeau des autres demandes : replié sur une ligne, déplié au clic (retest du 16 déc. : neuf lignes cachaient le fil). */
+.history > summary { cursor: pointer; }
+.history > summary::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.history > summary .badge { margin-inline-start: 0.375em; }
 .history .history-note::before { content: none; }
 .warnings p::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
 .badge-delivery { color: var(--ok); font-weight: 500; }
@@ -331,7 +336,6 @@ bdi { overflow-wrap: anywhere; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
 .reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline-start: 0; }
 .reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
-#cancel-expired { margin: 0 1.5rem; }
 
 /* Panneau de détails. */
 .zone-details { display: flex; flex-direction: column; gap: 1rem; padding: 0 1rem 1rem; font-size: 0.875rem; }
