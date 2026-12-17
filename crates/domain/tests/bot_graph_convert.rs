@@ -2,7 +2,7 @@
 //! mêmes boutons et les mêmes buts, les mêmes textes ; un plan prêt donne un graphe prêt. Textes inventés.
 
 use domain::bot::graph::walk::{Screen, Tap, start, step};
-use domain::bot::graph::{BlockId, BlockKind, ConvertError, FlowKind, Graph, from_outline};
+use domain::bot::graph::{BlockId, BlockKind, ButtonMark, ConvertError, FlowKind, Graph, from_outline};
 use domain::bot::graph_ready::{GraphCode, Served, check_graph};
 use domain::bot::{Label, Level, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
 use domain::{Locale, ResponseId};
@@ -210,8 +210,23 @@ fn ac_p5_t1_graph_convert_refusals() {
     let single = outline(&[vec![true, false]]);
     assert_eq!(from_outline(&single, Label::parse("P").unwrap()).map(|_| ()), Err(ConvertError::SingleTheme));
     let two = vec![(Kind::Team, false), (Kind::Team, false)];
+    // Un sujet délicat devient un bouton délicat.
     let sensitive = topics_plan(&[two.clone(), two.clone()], TopicMark::Sensitive);
-    assert_eq!(from_outline(&sensitive, Label::parse("P").unwrap()).map(|_| ()), Err(ConvertError::Sensitive));
+    let draft = from_outline(&sensitive, Label::parse("P").unwrap()).unwrap();
+    let marks: Vec<ButtonMark> = draft
+        .graph()
+        .flows()
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .filter_map(|b| match &b.kind {
+            BlockKind::Buttons { buttons, .. } if b.id.get() > 2 => {
+                Some(buttons.iter().map(|x| x.mark).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(marks, [ButtonMark::Sensitive; 4]);
     let catch_all = topics_plan(&[two.clone(), two], TopicMark::CatchAll);
     assert!(from_outline(&catch_all, Label::parse("P").unwrap()).is_ok());
     let empty = Outline::from_lines(vec![Line::Welcome { message: messages("Bienvenue.") }], 1).unwrap();
@@ -270,8 +285,9 @@ proptest! {
     #[test]
     fn ac_p5_t1_graph_convert_any_outline(
         shape in proptest::collection::vec(proptest::collection::vec(any_topic(), 2..=9), 2..=9),
+        mark in prop_oneof![Just(TopicMark::Ordinary), Just(TopicMark::Sensitive), Just(TopicMark::CatchAll)],
     ) {
-        let plan = topics_plan(&shape, TopicMark::Ordinary);
+        let plan = topics_plan(&shape, mark);
         let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
         same_walk(&plan, &graph);
         let served = vec![fr(), ar()];

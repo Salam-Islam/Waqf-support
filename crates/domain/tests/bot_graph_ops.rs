@@ -2,8 +2,8 @@
 //! `domain`, rend le graphe suivant (relu par `Graph::new`, donc bien formé) et son inverse exact. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp,
-    GraphOpError, PromptCode, Trigger,
+    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
+    GraphOp, GraphOpError, PromptCode, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, limits};
@@ -40,7 +40,8 @@ fn message(next: Option<u32>) -> BlockKind {
 #[cfg(test)]
 fn buttons(targets: &[Option<u32>]) -> BlockKind {
     let label = Texts::new(vec![(fr(), name("Choix"))]).unwrap();
-    let buttons = targets.iter().map(|t| Button { label: label.clone(), next: t.map(b) }).collect();
+    let buttons =
+        targets.iter().map(|t| Button { label: label.clone(), next: t.map(b), mark: ButtonMark::Ordinary }).collect();
     BlockKind::Buttons {
         text: Texts::new(vec![(fr(), Message::parse("Que voulez-vous ?").unwrap())]).unwrap(),
         buttons,
