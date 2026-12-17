@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 mod graph;
-pub use graph::{GRAPH_FORMAT, GraphExchange, read_graph};
+pub use graph::{GRAPH_FORMAT, GraphExchange, read_graph, write_graph};
 
 /// Format écrit par cette version. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
 pub const FORMAT: u32 = 1;
@@ -351,19 +351,19 @@ fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
 /// Écrit le fichier canonique : clés dans un ordre fixe, langues et réponses triées, retrait de deux espaces.
 pub fn write(exchange: &Exchange) -> Result<Vec<u8>, FormatError> {
     let mut file = file(exchange.outline());
-    file.responses = exchange
-        .responses()
-        .iter()
-        .map(|r| ResponseFile {
-            id: r.id.as_uuid().hyphenated().to_string(),
-            title: r.title.as_str().to_owned(),
-            official: r.official,
-            texts: Pairs(r.texts.iter().map(|(l, t)| (l.as_str().to_owned(), t.authored())).collect()),
-        })
-        .collect();
+    file.responses = exchange.responses().iter().map(response_file).collect();
     let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
     out.push(b'\n');
     Ok(out)
+}
+
+fn response_file(r: &CitedResponse) -> ResponseFile {
+    ResponseFile {
+        id: r.id.as_uuid().hyphenated().to_string(),
+        title: r.title.as_str().to_owned(),
+        official: r.official,
+        texts: Pairs(r.texts.iter().map(|(l, t)| (l.as_str().to_owned(), t.authored())).collect()),
+    }
 }
 
 /// Le plan dans la forme du fichier, sans réponses.
