@@ -612,6 +612,9 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 (welcome|label|message, pour « text »), response_id (pour « response »), lang ; codes seulement, jamais
 --                 de texte. Remplacés à chaque retour ; la mise en ligne est refusée tant qu'il en reste. app_rw : SELECT,
 --                 INSERT, DELETE. Retour arrière : store::bot_rollback (les gestes en attente sont gardés).
+-- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
+--                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
+--                 app_rw : UPDATE de la colonne.
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
