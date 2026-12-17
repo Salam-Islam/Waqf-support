@@ -6,9 +6,11 @@
 
 use std::collections::BTreeMap;
 
+mod convert;
 mod ops;
 mod table;
 pub mod walk;
+pub use convert::{ConvertError, from_outline};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
 pub use table::{Entry, Row, TableError, compile, compile_within};
 
