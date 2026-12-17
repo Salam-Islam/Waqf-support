@@ -59,6 +59,12 @@ Les ADR (`docs/adr/`) restent la référence pour les choix d'architecture ; ce 
 | 2026-12-15 | V6 : le bot de l'ancien outil reste en service jusqu'à la réussite de l'essai du palier 2, avec un plafond en mois fixé par le propriétaire | Le public ne reste pas sans bot pendant l'intervalle | propriétaire | `docs/BOT.md` §12 |
 | 2026-12-15 | Longueurs des textes du bot en points de code Unicode après normalisation ; conseil au-delà de 7 sujets et 40 caractères, refus au-delà de 9 sujets et 60 caractères (au lieu de 7 et 40 en refus) | Seule mesure identique serveur et navigateur ; un bot réel ne tenait pas dans 7 × 7 | architecte | `docs/BOT.md` §4 |
 | 2026-12-15 | Preuve K10 réécrite sur le plan en liste (8 lignes, formulaire à un clic, aboutissement en 3 clics) | Le plan en liste rend cycles et orphelins non représentables ; l'ancien énoncé ne disait pas « trois clics » | architecte | `docs/VERIFICATION.md` §2 |
+| 2026-12-17 | W1 : le bot devient un graphe borné sans boucle (parcours, blocs, liens), montré en canevas et en vue Plan ; remplace le plan indenté du 15 déc. (renverse la décision 1 de l'ADR 0016) | Demande du propriétaire (éditeur comme Intercom, plusieurs bots, glisser-déposer) ; les bornes et la vue Plan gardent les garanties du 15 déc. | propriétaire | ADR 0019, BOT §16 |
+| 2026-12-17 | W2 : une mise en ligne fige tous les parcours ensemble ; un parcours peut être arrêté seul | Relecture et retour arrière plus simples pour une équipe de bénévoles | propriétaire | ADR 0019 |
+| 2026-12-17 | W3 et W4 : déclencheurs canal, page (préfixe de la liste des sites) et langue d'abord ; bloc Condition et heures d'ouverture au lot 2 ; pays non | Couvrir le besoin sans élargir la surface ni toucher aux données sensibles | propriétaire | BOT §16 |
+| 2026-12-17 | W5 et W6 : toujours pas de question libre au visiteur ; sur téléphone le canevas se lit et la vue Plan sert à modifier | Données personnelles ; gestes involontaires et WCAG 1.4.10 | propriétaire | BOT §16 |
+| 2026-12-17 | W7 et W8 : profondeur de 12 blocs au plus ; ordre voir, corriger, puis canevas modifiable après l'essai du palier 2 | Borne prouvable (K10) ; limiter le risque de livraison | propriétaire | ADR 0019, PLAN P5 |
+| 2026-12-17 | Disposition des blocs stockée à part, hors empreinte signée et hors audit ; canevas sans bibliothèque (TypeScript strict sans dépendance d'exécution) | Les positions ne changent rien pour le public et bougent souvent ; pile figée | architecte | ADR 0019 |
 
 ## Données et vie privée
 
