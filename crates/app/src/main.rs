@@ -749,6 +749,28 @@ async fn main() -> Result<ExitCode> {
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
+    // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
+    // avec une alerte. Le journal d'audit se lit avec `app_ro` quand son secret est là ; sinon, empreintes seules. Comme
+    // le contrôle du rôle, une base injoignable n'empêche pas le service de démarrer : avertissement seulement.
+    let bot_check: Result<store::bot_live::Loaded> = async {
+        let now =
+            Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+        let mut conn = pool.acquire().await.context("base injoignable")?;
+        let ro = optional_secret("db_ro_password")?.map(|_| read_only_pool(&config)).transpose()?;
+        let mut reader = match &ro {
+            Some(ro) => Some(ro.acquire().await.context("journal d'audit illisible")?),
+            None => None,
+        };
+        if reader.is_none() {
+            tracing::warn!("contrôle du bot sans journal d'audit (secret db_ro_password absent) : empreintes seules");
+        }
+        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &settings.allowed_links, now).await?)
+    }
+    .await;
+    match bot_check {
+        Ok(loaded) => tracing::info!(resultat = ?loaded, "contrôle de la version du bot"),
+        Err(error) => tracing::warn!(erreur = %error, "contrôle de la version du bot impossible"),
+    }
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let beats = Heartbeats::default();
     let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };

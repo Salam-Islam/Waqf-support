@@ -81,15 +81,21 @@ pub async fn review(
 const ENCODING: &[u8] = b"waqf-bot-content/format-1\n";
 
 fn digest(served: &[Locale], exchange: &Exchange) -> Result<ContentDigest, BotStoreError> {
+    let codes: Vec<&str> = served.iter().map(Locale::as_str).collect();
+    Ok(content_of(&codes, &bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?))
+}
+
+/// Empreinte du contenu à partir des langues servies et des octets du fichier d'échange (ceux de `bot_versions.texts`).
+pub(crate) fn content_of(served: &[&str], texts: &[u8]) -> ContentDigest {
     let mut hash = Sha256::new();
     hash.update(ENCODING);
-    for locale in served {
-        hash.update(locale.as_str().as_bytes());
+    for code in served {
+        hash.update(code.as_bytes());
         hash.update(b",");
     }
     hash.update(b"\n");
-    hash.update(bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?);
-    Ok(ContentDigest(hash.finalize().into()))
+    hash.update(texts);
+    ContentDigest(hash.finalize().into())
 }
 
 type Meta = (String, String, String, bool, bool);
@@ -396,7 +402,7 @@ fn number_u64(number: i64) -> Result<u64, BotStoreError> {
 }
 
 /// Empreinte de l'enregistrement (BOT §5) : numéro, origine, empreinte du contenu, puis la note.
-fn record_digest(number: i64, origin: &str, content: &ContentDigest, note: &str) -> [u8; 32] {
+pub(crate) fn record_digest(number: i64, origin: &str, content: &ContentDigest, note: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(format!("waqf-bot-version/1\n{number}\n{origin}\n").as_bytes());
     hash.update(content.0);
