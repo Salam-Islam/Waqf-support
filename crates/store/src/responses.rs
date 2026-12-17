@@ -7,6 +7,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditKb, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::response_actions::{MacroActions, MacroAssign};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
@@ -49,6 +50,9 @@ pub enum ResponsesError {
     Conflict,
     #[error("agent inconnu")]
     UnknownAgent,
+    /// Étiquette d'une action de macro inconnue ou archivée.
+    #[error("étiquette inconnue")]
+    UnknownTag,
     /// La réponse est verrouillée par une autre écriture au-delà du délai d'attente.
     #[error("réponse occupée")]
     Busy,
@@ -129,6 +133,8 @@ pub struct Response {
     pub state: ResponseState,
     /// Dernière révision de chaque langue, triées par code de langue.
     pub revisions: Vec<Revision>,
+    /// Actions de la macro, appliquées à l'envoi (P1-T12e).
+    pub actions: MacroActions,
 }
 
 fn entry(editor: Editor<'_>, action: &'static str, id: ResponseId) -> Result<AuditEntry, AuditError> {
@@ -265,7 +271,15 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     let max = i64::try_from(limits::RESPONSE_LANGUAGES_MAX).unwrap_or(i64::MAX);
     let rows: Vec<RevisionRow> =
         sqlx::query_as(SQL).bind(id.as_uuid().to_string()).bind(max + 1).fetch_all(&mut *tx).await?;
+    let (tags, assign, status): (Vec<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT action_tags::text[], action_assign, action_status FROM responses WHERE id = $1::uuid")
+            .bind(id.as_uuid().to_string())
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let actions =
+        MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
     if rows.len() > limits::RESPONSE_LANGUAGES_MAX {
         return Err(ResponsesError::Corrupt);
     }
@@ -278,7 +292,57 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
         verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
         revisions: rows.into_iter().map(revision).collect::<Result<_, _>>()?,
+        actions,
     })
+}
+
+/// Remplace les actions de la macro (`response.actions_changed`) : qui peut modifier la réponse, pas sur une réponse
+/// archivée. Chaque étiquette est active (`UnknownTag` sinon) et l'agent nommé est un compte actif qui peut recevoir
+/// une demande (`UnknownAgent` sinon), verrouillés en partage jusqu'au COMMIT ; un refus n'écrit rien.
+pub async fn set_actions(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    actions: &MacroActions,
+) -> Result<(), ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == ResponseState::Archived {
+        return Err(ResponsesError::Archived);
+    }
+    let (tags, assign, status) = actions.to_parts();
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM tags WHERE id = ANY($1::uuid[]) AND archived_at IS NULL FOR SHARE) t",
+    )
+    .bind(&tags)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(active).ok() != Some(tags.len()) {
+        return Err(ResponsesError::UnknownTag);
+    }
+    if let Some(MacroAssign::Agent(agent)) = actions.assign() {
+        let found: Option<(i32,)> = sqlx::query_as(
+            "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin')
+             FOR SHARE",
+        )
+        .bind(agent.as_uuid().to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if found.is_none() {
+            return Err(ResponsesError::UnknownAgent);
+        }
+    }
+    sqlx::query(
+        "UPDATE responses SET action_tags = $2::uuid[], action_assign = $3, action_status = $4 WHERE id = $1::uuid",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(&tags)
+    .bind(assign)
+    .bind(status)
+    .execute(&mut *tx)
+    .await?;
+    audit::append(&mut tx, &entry_with(editor, "response.actions_changed", id, &[])?).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Nouvelle révision dans une langue, sur la dernière révision lue (`expected`, `None` si la langue n'existe pas).

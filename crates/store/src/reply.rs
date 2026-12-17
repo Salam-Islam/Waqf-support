@@ -6,8 +6,9 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
-use domain::reply::ReplyBody;
-use domain::{ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
+use domain::reply::{CancelWindow, ReplyBody};
+use domain::response_actions::MacroActions;
+use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -35,6 +36,10 @@ pub struct QueuedReply<'a> {
     pub decided: &'a Decided,
     pub body: &'a ReplyBody,
     pub now: Timestamp,
+    /// Actions de la macro insérée (P1-T12e2), gardées avec la réponse et exécutées à la fin du délai d'annulation.
+    pub actions: &'a MacroActions,
+    /// Délai d'annulation de l'instance (configuration) : la ligne d'outbox ne part pas avant sa fin.
+    pub cancel: CancelWindow,
 }
 
 /// Refusée sans boîte (`NoMailbox`) ou sans email utilisable du contact (`NoRecipient`), avant toute écriture.
@@ -92,9 +97,22 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     )
     .bind(&item.idempotency_key)
     .bind(reply.now.as_unix_micros())
-    .bind(i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::try_from(reply.cancel.secs()).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
+    if !reply.actions.is_empty() {
+        let (tags, assign, status) = reply.actions.to_parts();
+        sqlx::query(
+            "INSERT INTO reply_actions (message_id, agent_id, tags, assign, status) VALUES ($1::uuid, $2::uuid, $3::uuid[], $4, $5)",
+        )
+        .bind(message.to_string())
+        .bind(author.to_string())
+        .bind(&tags)
+        .bind(assign)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+    }
     // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
     crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
     tx.commit().await?;
@@ -223,4 +241,40 @@ pub async fn cancel_queued(
     crate::audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Actions de macro d'une réponse, prises pour être exécutées (P1-T12e3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenActions {
+    pub author: AgentId,
+    pub conversation: ConversationId,
+    pub actions: MacroActions,
+}
+
+/// Ligne lue de `reply_actions` : auteur, demande, étiquettes, assignation, statut.
+type TakenRow = (String, String, Vec<String>, Option<String>, Option<String>);
+
+/// Prend les actions de la réponse `message` qui n'ont pas encore été prises (`applied_at` écrit) : une seule fois,
+/// même si deux travailleurs passent, et seulement pour une réponse partie (`delivery = 'sent'`) de leur auteur.
+/// `None` sans action, déjà prises, ou réponse pas encore partie, annulée ou en échec. Une forme illisible est close et `Corrupt`.
+pub async fn take_actions(pool: &PgPool, message: &str, now: Timestamp) -> Result<Option<TakenActions>, RepoError> {
+    let row: Option<TakenRow> = sqlx::query_as(
+        "UPDATE reply_actions r SET applied_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         FROM messages m
+         WHERE r.message_id = $1::uuid AND m.id = r.message_id AND r.applied_at IS NULL
+           AND m.kind = 'public_reply' AND m.delivery = 'sent' AND m.author_agent_id = r.agent_id
+         RETURNING r.agent_id::text, m.conversation_id::text, r.tags::text[], r.assign, r.status",
+    )
+    .bind(message)
+    .bind(now.as_unix_micros())
+    .fetch_optional(pool)
+    .await?;
+    let Some((author, conversation, tags, assign, status)) = row else { return Ok(None) };
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let actions = MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| RepoError::Corrupt)?;
+    Ok(Some(TakenActions {
+        author: AgentId::parse(&author).map_err(|_| RepoError::Corrupt)?,
+        conversation: ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?,
+        actions,
+    }))
 }

@@ -7,6 +7,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::KIB, 1024);
     assert_eq!(limits::MIB, 1_048_576);
     assert_eq!(limits::MAX_RAW_EMAIL_BYTES, 26_214_400); // 25 Mio, DATA_MODEL.md
+    assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 10); // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2)
     assert_eq!(limits::MAX_MIME_DEPTH, 20);
     assert_eq!(limits::MAX_MIME_PARTS, 200);
     assert_eq!(limits::MAX_HEADERS_BYTES, limits::MIB);

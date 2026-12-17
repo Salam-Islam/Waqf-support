@@ -415,7 +415,11 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
-  created_at   timestamptz NOT NULL
+  created_at   timestamptz NOT NULL,
+  -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
+  action_tags   uuid[] NOT NULL DEFAULT '{}',       -- étiquettes à poser, 5 au plus, sans NULL
+  action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
+  action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
 -- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
@@ -433,8 +437,8 @@ CREATE TABLE response_revisions (
   PRIMARY KEY (response_id, lang, revision),
   FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
--- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
--- sur responses. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
+-- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
@@ -448,6 +452,19 @@ CREATE TABLE drafts (
   PRIMARY KEY (conversation_id, agent_id)
 );
 -- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
+
+-- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
+-- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).
+CREATE TABLE reply_actions (
+  message_id  uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  agent_id    uuid NOT NULL REFERENCES agents(id),  -- auteur de la réponse
+  tags        uuid[] NOT NULL DEFAULT '{}',          -- 5 au plus
+  assign      text,                                 -- NULL, 'me' ou l'uuid d'un agent
+  status      text,                                 -- NULL, 'resolve' ou 'snooze:<secondes>'
+  applied_at  timestamptz,                          -- exécutées (P1-T12e3)
+  CHECK (cardinality(tags) > 0 OR assign IS NOT NULL OR status IS NOT NULL)
+);
+-- [DB] app_rw : SELECT, INSERT ; UPDATE de applied_at. app_ro : aucun droit.
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Prévu (P1-T11c). Aucune migration ne la crée.
@@ -470,7 +487,7 @@ CREATE TABLE outbox (
   message_id       uuid REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED,
                    -- 0025 (M10) : lien propre vers le message à envoyer ; clé étrangère vérifiée au COMMIT (la ligne s'écrit avant le message, dans la même transaction) ; obligatoire pour send_email (CHECK outbox_send_email_message_link). Les lectures passent par cette colonne, plus par le JSON
   payload          jsonb NOT NULL,                -- identifiants seulement pour send_email (P1-T9a : message, conversation, Message-ID) ; le corps reste dans messages ; vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
-  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
+  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (délai réglé, 10 s par défaut)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),

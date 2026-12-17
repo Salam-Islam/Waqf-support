@@ -68,6 +68,9 @@ struct Config {
     /// lien ne s'enregistre.
     #[serde(default)]
     allowed_links: Vec<String>,
+    /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
+    #[serde(default)]
+    reply_cancel_secs: Option<u64>,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -98,6 +101,12 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
     let origin = web::PublicOrigin::parse(&config.public_origin)?;
     let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
     Ok((config, level, prefix, client_ip))
+}
+
+fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
+    config.reply_cancel_secs.map_or(Ok(domain::reply::CancelWindow::default()), |secs| {
+        domain::reply::CancelWindow::parse(secs).context("reply_cancel_secs : de 0 à 30 secondes")
+    })
 }
 
 fn allowed_links(config: &Config) -> Result<domain::response::AllowedLinks> {
@@ -696,6 +705,7 @@ async fn main() -> Result<ExitCode> {
         ip_hash_key: web::IpHashKey::from_hex(&secret("ip_hash_key")?)?,
         conversation_prefix,
         allowed_links: allowed_links(&config)?,
+        reply_cancel: reply_cancel(&config)?,
     };
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
@@ -785,8 +795,8 @@ async fn main() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from,
-        serve_logs, spawn_supervised,
+        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel,
+        secret_from, serve_logs, spawn_supervised,
     };
     use tracing::Level;
 
@@ -924,6 +934,22 @@ mod tests {
             let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"{bad}\"]\n"))?;
             assert!(allowed_links(&config).is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    /// P1-T9c5 : délai d'annulation lu dans la configuration ; absent, 10 s ; au-delà du maximum, refus de démarrer.
+    #[test]
+    fn ac_p1_t9c_cancel_window_from_config() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(reply_cancel(&config)?.secs(), 5, "staging : 5 s");
+        let unset = staging.replace("reply_cancel_secs = 5", "");
+        let (config, _, _, _) = parse_config(&unset)?;
+        assert_eq!(reply_cancel(&config)?, domain::reply::CancelWindow::default());
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 4\n"))?;
+        assert_eq!(reply_cancel(&config)?.secs(), 4);
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 31\n"))?;
+        assert!(reply_cancel(&config).is_err());
         Ok(())
     }
 

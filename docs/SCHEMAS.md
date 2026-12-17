@@ -153,6 +153,7 @@ flowchart TD
   web --> domain
   authn --> store
   authn --> domain
+  jobs --> authn
   jobs --> mail
   jobs --> store
   jobs --> domain
@@ -171,7 +172,7 @@ flowchart TD
 | `domain` | Règles pures : `decide`, machine à états, capacités, limites, classement, rattachement | aucun |
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
-| `authn` | Seule à créer un `Principal`, depuis une session utilisable | via `store` |
+| `authn` | Seule à créer un `Principal`, depuis une session utilisable ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
@@ -338,9 +339,9 @@ sequenceDiagram
     W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
   end
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
   W-->>A: page mise à jour, annulation possible
-  opt dans les 10 secondes, par son auteur
+  opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
     W->>P: outbox annulée, message cancelled
   end
@@ -425,7 +426,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 31 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 32 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -554,6 +555,8 @@ erDiagram
   messages ||--o{ outbox : "à envoyer"
   outbox ||--o{ outbound_emails : "remises"
   messages ||--o{ outbound_emails : "trace d'envoi"
+  messages ||--o| reply_actions : "actions de macro"
+  agents ||--o{ reply_actions : "auteur"
 
   outbox {
     uuid id PK
@@ -570,6 +573,12 @@ erDiagram
     uuid message_id FK
     bytea raw_sha256
     int attempt
+  }
+  reply_actions {
+    uuid message_id PK
+    uuid agent_id FK
+    text status
+    timestamptz applied_at
   }
 ```
 
@@ -640,6 +649,8 @@ erDiagram
     boolean official
     uuid owner_id FK
     timestamptz archived_at
+    text action_assign
+    text action_status
   }
   response_revisions {
     uuid response_id PK

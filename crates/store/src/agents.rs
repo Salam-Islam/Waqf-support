@@ -1,6 +1,8 @@
 //! Agents et passkeys (P0-T8a) : création d'un agent avec sa première passkey.
 
 use domain::audit::{AuditActor, AuditTarget};
+use domain::authz::AccountState;
+use domain::role::Role;
 use domain::{AgentId, DisplayName};
 use sqlx::{PgConnection, Postgres, Transaction};
 
@@ -93,6 +95,20 @@ pub async fn display_name(conn: &mut PgConnection, agent: AgentId) -> Result<Opt
         .bind(agent.to_string())
         .fetch_optional(conn)
         .await
+}
+
+/// Rôle et état du compte d'un agent, lus en base ; `None` s'il n'existe pas. Seule la couche d'authentification
+/// en fait des droits (`authn::for_queued_actions`, P1-T12e3).
+pub async fn account(conn: &mut PgConnection, agent: AgentId) -> Result<Option<(Role, AccountState)>, sqlx::Error> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT role::text, disabled_at IS NOT NULL FROM agents WHERE id = $1::uuid")
+            .bind(agent.to_string())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.and_then(|(role, disabled)| {
+        let state = if disabled { AccountState::Disabled } else { AccountState::Active };
+        Role::parse(&role).map(|role| (role, state))
+    }))
 }
 
 /// Même règle que `assignable`, pour un seul agent, à appeler dans la transaction qui écrit l'assignation : la ligne

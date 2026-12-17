@@ -332,11 +332,14 @@ pub const REPLY_RESEND_MAX: u32 = 3;
 /// redémarrage) : l'écriture est idempotente et le bail de la ligne laisse le temps. Au-delà, résultat inconnu.
 pub const SEND_RECORD_ATTEMPTS: u32 = 3;
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
-/// part pas avant.
+/// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).
 pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
+/// Délai d'annulation le plus long que la configuration accepte, en secondes.
+pub const REPLY_CANCEL_WINDOW_MAX_SECS: u64 = 30;
 /// Pastille d'une réponse encore en file (P1-T20h) : la page relit la pastille toutes les `DELIVERY_REFRESH_INTERVAL_SECS`
 /// secondes, tant que la réponse a moins de `DELIVERY_REFRESH_WINDOW_SECS` secondes ; après, un rechargement suffit. Deux
-/// minutes couvrent le délai d'annulation, le premier envoi et la première relance (`OUTBOX_BACKOFF_SECS`, 60 s).
+/// minutes couvrent le délai d'annulation le plus long (`REPLY_CANCEL_WINDOW_MAX_SECS`), le premier envoi et la première
+/// relance (`OUTBOX_BACKOFF_SECS`, 60 s).
 pub const DELIVERY_REFRESH_INTERVAL_SECS: u64 = 5;
 pub const DELIVERY_REFRESH_WINDOW_SECS: u64 = 120;
 /// Formulaire de renvoi : un identifiant de message, rien d'autre.
@@ -443,6 +446,12 @@ pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
+/// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
+/// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
+pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
+/// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
+/// assignation, statut) ; au-delà, refusé.
+pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2;
 /// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
