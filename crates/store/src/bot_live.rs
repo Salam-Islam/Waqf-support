@@ -7,11 +7,14 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::{CanAdmin, CanNote};
 use domain::bot::StopReason;
+use domain::response::{AllowedLinks, ResponseError};
 use domain::{AgentId, Timestamp};
+use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{BotStoreError, Live, live};
+use crate::bot_review::{content_of, record_digest};
 
 /// Administrateurs actifs exigés pour relancer (V4).
 const ADMINS_TO_RESUME: i64 = 2;
@@ -27,10 +30,10 @@ pub async fn stop(
         Live::Running { version } => version,
         stopped => return Ok(stopped),
     };
-    change(&mut tx, "stopped", Some(reason), agent.agent(), now).await?;
+    change(&mut tx, "stopped", Some(reason), Some(agent.agent()), now).await?;
     let details =
         vec![("version", AuditValue::Int(as_i64(version)?)), ("reason", AuditValue::Code(code(reason.code())?))];
-    let event = record(&mut tx, agent.agent(), "bot.stopped", details).await?;
+    let event = record(&mut tx, AuditActor::Agent(agent.agent()), "bot.stopped", details).await?;
     alert(&mut tx, "bot_stopped", event).await?;
     tx.commit().await?;
     Ok(Live::Stopped { version: Some(version) })
@@ -49,9 +52,14 @@ pub async fn resume(conn: &mut PgConnection, admin: &CanAdmin, now: Timestamp) -
     if admins < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
-    change(&mut tx, "running", None, admin.agent(), now).await?;
-    let event =
-        record(&mut tx, admin.agent(), "bot.resumed", vec![("version", AuditValue::Int(as_i64(version)?))]).await?;
+    change(&mut tx, "running", None, Some(admin.agent()), now).await?;
+    let event = record(
+        &mut tx,
+        AuditActor::Agent(admin.agent()),
+        "bot.resumed",
+        vec![("version", AuditValue::Int(as_i64(version)?))],
+    )
+    .await?;
     alert(&mut tx, "bot_resumed", event).await?;
     tx.commit().await?;
     Ok(Live::Running { version })
@@ -67,7 +75,7 @@ async fn change(
     tx: &mut Transaction<'_, Postgres>,
     state: &str,
     reason: Option<StopReason>,
-    by: AgentId,
+    by: Option<AgentId>,
     now: Timestamp,
 ) -> Result<(), BotStoreError> {
     sqlx::query(
@@ -77,7 +85,7 @@ async fn change(
     )
     .bind(state)
     .bind(reason.map(StopReason::code))
-    .bind(by.as_uuid().to_string())
+    .bind(by.map(|a| a.as_uuid().to_string()))
     .bind(now.as_unix_micros())
     .execute(&mut **tx)
     .await?;
@@ -101,7 +109,7 @@ async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -
 
 async fn record(
     tx: &mut Transaction<'_, Postgres>,
-    agent: AgentId,
+    actor: AuditActor,
     action: &'static str,
     values: Vec<(&'static str, AuditValue)>,
 ) -> Result<i64, BotStoreError> {
@@ -109,8 +117,7 @@ async fn record(
     for (key, value) in values {
         details.insert(code(key)?, value).map_err(|_| BotStoreError::Corrupt)?;
     }
-    let entry =
-        AuditEntry { actor: AuditActor::Agent(agent), action: code(action)?, target: None, ip_hash: None, details };
+    let entry = AuditEntry { actor, action: code(action)?, target: None, ip_hash: None, details };
     audit::append(tx, &entry).await.map_err(|e| match e {
         audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
         _ => BotStoreError::Corrupt,
@@ -123,4 +130,134 @@ fn code(text: &'static str) -> Result<AuditCode, BotStoreError> {
 
 fn as_i64(version: u64) -> Result<i64, BotStoreError> {
     i64::try_from(version).map_err(|_| BotStoreError::Corrupt)
+}
+
+/// Pourquoi la version désignée est refusée au chargement (X38). Code écrit à l'audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadCause {
+    /// Empreintes qui ne correspondent plus au contenu, ou au journal d'audit de la mise en ligne.
+    Tampered,
+    /// Un lien n'est plus dans la liste du jour.
+    LinkRefused,
+    /// Contenu illisible ou hors des règles du jour (coordonnées comprises).
+    Unreadable,
+}
+
+impl LoadCause {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Tampered => "tampered",
+            Self::LinkRefused => "link_refused",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loaded {
+    NoVersion,
+    Fine {
+        version: u64,
+    },
+    /// Audit écrit ; le bot en marche est arrêté (motif « broken ») avec une alerte, un bot déjà arrêté le reste tel quel.
+    Refused {
+        version: u64,
+        cause: LoadCause,
+    },
+}
+
+/// Contrôle au chargement (BOT §8, X38) de la version désignée : empreintes recalculées depuis la ligne, comparées à
+/// celles du journal d'audit de sa mise en ligne quand `audit_reader` (rôle `app_ro`) est donné, et textes relus avec
+/// la liste de liens du jour. Un écart arrête le bot avec une alerte ; rien n'est retiré en silence.
+pub async fn check_on_load(
+    conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Loaded, BotStoreError> {
+    let version = match live(conn).await? {
+        Live::Running { version } | Live::Stopped { version: Some(version) } => version,
+        Live::Stopped { version: None } => return Ok(Loaded::NoVersion),
+    };
+    let number = as_i64(version)?;
+    let row: VersionRow = sqlx::query_as(
+        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
+         FROM bot_versions WHERE number = $1",
+    )
+    .bind(number)
+    .fetch_one(&mut *conn)
+    .await?;
+    let cause = match audit_reader {
+        Some(reader) => verdict(&row, number, allowed, Some(audited(reader, number).await?)),
+        None => verdict(&row, number, allowed, None),
+    };
+    let Some(cause) = cause else { return Ok(Loaded::Fine { version }) };
+    let mut tx = conn.begin().await?;
+    // Le pointeur a pu bouger depuis la lecture (mise en ligne, arrêt) : on ne touche qu'à la version contrôlée.
+    let running = match locked(&mut tx).await? {
+        Live::Running { version: now_live } if now_live == version => true,
+        Live::Stopped { version: Some(now_live) } if now_live == version => false,
+        _ => return Err(BotStoreError::Conflict),
+    };
+    let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
+    let event = record(&mut tx, AuditActor::System, "bot.load.refused", details).await?;
+    // Déjà arrêté : motif et auteur de l'arrêt gardés, pas de nouvelle alerte à chaque redémarrage (l'audit, lui, note
+    // chaque contrôle refusé).
+    if running {
+        change(&mut tx, "stopped", Some(StopReason::Broken), None, now).await?;
+        alert(&mut tx, "bot_load_refused", event).await?;
+    }
+    tx.commit().await?;
+    Ok(Loaded::Refused { version, cause })
+}
+
+/// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
+type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+
+/// Empreintes (contenu, enregistrement) et auteur notés à l'audit de la mise en ligne de cette version, s'il y en a
+/// exactement une.
+async fn audited(
+    reader: &mut PgConnection,
+    number: i64,
+) -> Result<Option<(String, String, Option<String>)>, BotStoreError> {
+    let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT details->>'content', details->>'record', actor_id::text FROM audit.audit_log
+         WHERE action IN ('bot.version.first', 'bot.version.published') AND details->>'version' = $1::bigint::text
+         LIMIT 2",
+    )
+    .bind(number)
+    .fetch_all(&mut *reader)
+    .await?;
+    Ok(match rows.as_slice() {
+        [(Some(content), Some(record), author)] => Some((content.clone(), record.clone(), author.clone())),
+        _ => None,
+    })
+}
+
+/// `None` : la version est saine. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
+fn verdict(
+    row: &VersionRow,
+    number: i64,
+    allowed: &AllowedLinks,
+    audit: Option<Option<(String, String, Option<String>)>>,
+) -> Option<LoadCause> {
+    let (origin, languages, texts, content, record, note, author) = row;
+    let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
+    let recomputed = content_of(&codes, texts.as_bytes());
+    let record_now = record_digest(number, origin, &recomputed, note);
+    if recomputed.as_bytes().as_slice() != content.as_slice() || record_now.as_slice() != record.as_slice() {
+        return Some(LoadCause::Tampered);
+    }
+    if let Some(audit) = audit {
+        let hex = |bytes: &[u8]| data_encoding::HEXLOWER.encode(bytes);
+        let expected = (hex(content), hex(record), author.clone());
+        if audit.as_ref() != Some(&expected) {
+            return Some(LoadCause::Tampered);
+        }
+    }
+    match bot_format::read(texts.as_bytes(), allowed) {
+        Ok(_) => None,
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Some(LoadCause::LinkRefused),
+        Err(_) => Some(LoadCause::Unreadable),
+    }
 }

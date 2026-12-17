@@ -10,6 +10,7 @@ use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
+use store::bot_live::{self, LoadCause, Loaded};
 use store::bot_review::{self, ContentDigest, Review};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -428,5 +429,147 @@ async fn ac_p5_t3_first_origin_only_number_one(pool: PgPool) -> R {
         let code = refused.err().and_then(|e| e.as_database_error().and_then(|d| d.code()).map(|c| c.into_owned()));
         assert_eq!(code.as_deref(), Some("23514"), "{number} {origin}");
     }
+    Ok(())
+}
+
+/// Contrôle au chargement (X38), avec le lecteur du journal d'audit (rôle `app_ro` en service).
+async fn load(pool: &PgPool, allowed: &AllowedLinks) -> Result<Loaded, BotStoreError> {
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let mut reader = pool.acquire().await.map_err(BotStoreError::from)?;
+    bot_live::check_on_load(&mut conn, Some(&mut reader), allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
+}
+
+async fn refusal(pool: &PgPool) -> R<(Option<String>, serde_json::Value, Vec<String>)> {
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(pool).await?;
+    let details: serde_json::Value = sqlx::query_scalar(
+        "SELECT details FROM audit.audit_log WHERE action = 'bot.load.refused' AND actor_kind = 'system'",
+    )
+    .fetch_one(pool)
+    .await?;
+    let alerts: Vec<String> =
+        sqlx::query_scalar("SELECT payload->>'agent_id' FROM outbox WHERE payload->>'template' = 'bot_load_refused'")
+            .fetch_all(pool)
+            .await?;
+    Ok((reason, details, alerts))
+}
+
+/// Version intacte : rien ne change, rien n'est écrit. Sans version : rien à contrôler.
+#[sqlx::test]
+async fn ac_p5_t3_load_accepts_untouched_version(pool: PgPool) -> R {
+    prepare(&pool).await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::NoVersion));
+    assert_eq!(first(&pool).await, Ok(1));
+    assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Fine { version: 2 }));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Running { version: 2 });
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.load.refused'").await?, 0);
+    Ok(())
+}
+
+/// Une version réécrite en base arrête le bot avec une alerte, même si ses empreintes ont été recalculées : le journal
+/// d'audit garde celles de la mise en ligne. Rien n'est retiré en silence.
+#[sqlx::test]
+async fn ac_p5_t3_tampered_version_stops_bot(pool: PgPool) -> R {
+    setup(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    sqlx::query("UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir')").execute(&pool).await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Refused { version: 1, cause: LoadCause::Tampered }));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(1) });
+    let (reason, details, alerts) = refusal(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("broken"));
+    assert_eq!(details, serde_json::json!({"version": 1, "cause": "tampered"}));
+    assert_eq!(alerts, [ADMIN]);
+    // Empreintes recalculées pour le texte réécrit : seule la comparaison avec le journal le voit.
+    sqlx::query(
+        "UPDATE bot_versions SET content_digest = sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || texts, 'UTF8')),
+                                 record_digest = sha256('x')",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE bot_versions SET record_digest = sha256(convert_to('waqf-bot-version/1' || chr(10) || '1' || chr(10) || 'first' || chr(10), 'UTF8') || content_digest)",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let alone = bot_live::check_on_load(&mut conn, None, &allowed()?, now()?).await;
+    assert_eq!(alone, Ok(Loaded::Fine { version: 1 }), "empreintes cohérentes entre elles, sans le journal");
+    drop(conn);
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Refused { version: 1, cause: LoadCause::Tampered }));
+    // Une seule empreinte fausse suffit, même sans le journal : ici celle de l'enregistrement (la note réécrite).
+    sqlx::query("UPDATE bot_versions SET note = 'autre'").execute(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let alone = bot_live::check_on_load(&mut conn, None, &allowed()?, now()?).await;
+    assert_eq!(alone, Ok(Loaded::Refused { version: 1, cause: LoadCause::Tampered }));
+    Ok(())
+}
+
+/// Un site retiré de la liste du jour arrête le bot avec une alerte.
+#[sqlx::test]
+async fn ac_p5_t3_delisted_host_stops_bot(pool: PgPool) -> R {
+    setup(&pool).await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let today = AllowedLinks::parse(&["autre.example.org/aide"])?;
+    assert_eq!(load(&pool, &today).await, Ok(Loaded::Refused { version: 1, cause: LoadCause::LinkRefused }));
+    assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(1) });
+    let (_, details, alerts) = refusal(&pool).await?;
+    assert_eq!(details, serde_json::json!({"version": 1, "cause": "link_refused"}));
+    assert_eq!(alerts, [ADMIN]);
+    Ok(())
+}
+
+/// Le journal doit porter exactement une mise en ligne de la version, du même auteur ; sinon la version est refusée. Un
+/// bot déjà arrêté le reste tel quel (motif et auteur de l'arrêt gardés), sans nouvelle alerte.
+#[sqlx::test]
+async fn ac_p5_t3_load_checks_audit_author_and_count(pool: PgPool) -> R {
+    setup(&pool).await?;
+    assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
+    sqlx::query("UPDATE bot_live SET stop_reason = 'wrong_answer', changed_by = $1::uuid")
+        .bind(ADMIN)
+        .execute(&pool)
+        .await?;
+    // Auteur réécrit : les empreintes ne le couvrent pas, l'audit si.
+    sqlx::query("UPDATE bot_versions SET author_id = $1::uuid WHERE number = 2").bind(ADMIN).execute(&pool).await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Refused { version: 2, cause: LoadCause::Tampered }));
+    let (reason, by): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT stop_reason, changed_by::text FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!((reason.as_deref(), by.as_deref()), (Some("wrong_answer"), Some(ADMIN)));
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox WHERE payload->>'template' = 'bot_load_refused'").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.load.refused'").await?, 1);
+    // Auteur rétabli, mais une seconde mise en ligne de la même version au journal : ambigu, refusé.
+    sqlx::query("UPDATE bot_versions SET author_id = $1::uuid WHERE number = 2").bind(KB).execute(&pool).await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Fine { version: 2 }));
+    sqlx::query(
+        "SELECT audit.audit_append('agent', $1::uuid, 'bot.version.published', NULL, NULL,
+                (SELECT details FROM audit.audit_log WHERE action = 'bot.version.published'))",
+    )
+    .bind(KB)
+    .execute(&pool)
+    .await?;
+    assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::Refused { version: 2, cause: LoadCause::Tampered }));
+    Ok(())
+}
+
+/// Le pointeur bouge pendant le contrôle (mise en ligne d'une autre version) : la version nouvellement désignée n'est
+/// ni arrêtée ni accusée ; le contrôle rend un conflit, sans rien écrire.
+#[sqlx::test]
+async fn ac_p5_t3_load_ignores_moved_pointer(pool: PgPool) -> R {
+    setup(&pool).await?;
+    assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
+    sqlx::query("UPDATE bot_versions SET note = 'autre' WHERE number = 1").execute(&pool).await?;
+    for (state, after) in [("running", Live::Running { version: 2 }), ("stopped", Live::Stopped { version: Some(2) })] {
+        sqlx::query("UPDATE bot_live SET version = 1, state = $1").bind(state).execute(&pool).await?;
+        let mut hold = pool.begin().await?;
+        sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
+        let p = pool.clone();
+        let checking = tokio::spawn(async move { load(&p, &allowed().map_err(|_| BotStoreError::Corrupt)?).await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query("UPDATE bot_live SET version = 2").execute(&mut *hold).await?;
+        hold.commit().await?;
+        assert_eq!(checking.await?, Err(BotStoreError::Conflict), "{state}");
+        assert_eq!(bot::live(&mut *pool.acquire().await?).await?, after);
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.load.refused'").await?, 0);
     Ok(())
 }
