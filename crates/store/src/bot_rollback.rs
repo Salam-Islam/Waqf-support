@@ -1,0 +1,177 @@
+//! Retour arrière (P5-T3b4b, BOT §6.5, X40) : le contenu d'une ancienne version est copié à l'identique sous un nouveau
+//! numéro (origine `rollback`), après contrôle de ses empreintes et relecture de ses liens et coordonnées avec la liste
+//! du jour ; le pointeur bouge sans changer l'état. Les changements en attente restent tels quels, et les écarts entre
+//! la version quittée et la version remise y sont marqués (`bot_discarded`) : la mise en ligne suivante est refusée
+//! tant qu'il en reste. Hors quota. Seule la version précédente se remet ainsi : une autre attend l'accord d'une
+//! deuxième personne (V1, P5-T3c). Capacité provisoire `CanEditKb`, comme la mise en ligne.
+
+use domain::authz::CanEditKb;
+use domain::bot::{Change, Message, TextAt, diff};
+use domain::response::{AllowedLinks, ResponseError};
+use domain::{BotOpId, Timestamp};
+use kb::bot_format::{self, FormatError};
+use sqlx::{Connection, PgConnection};
+
+use crate::bot::BotStoreError;
+use crate::bot_review::{
+    ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, record_digest, replayed, write_version,
+};
+
+/// Une demande de retour : la version visée, l'empreinte de son contenu montrée à la personne, et la note.
+#[derive(Debug, Clone)]
+pub struct Rollback {
+    pub op: BotOpId,
+    pub target: u64,
+    pub seen: ContentDigest,
+    pub note: Message,
+}
+
+/// Remet le contenu de la version précédente sous un nouveau numéro, dans une seule transaction. Rend ce numéro ; une
+/// opération rejouée par le même auteur pour le même contenu rend le numéro déjà créé, sans second effet.
+pub async fn rollback(
+    conn: &mut PgConnection,
+    editor: &CanEditKb,
+    ask: Rollback,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<u64, BotStoreError> {
+    let (op, seen) = (ask.op, ask.seen);
+    match once(conn, editor, ask, allowed, now).await {
+        Err(BotStoreError::Conflict) => match replayed(conn, editor, op).await? {
+            Some((number, content)) if content.as_slice() == seen.as_bytes().as_slice() => number_u64(number),
+            _ => Err(BotStoreError::Conflict),
+        },
+        other => other,
+    }
+}
+
+/// origine, langues, plan, textes, empreinte du contenu, empreinte de l'enregistrement, note.
+type Row = (String, Vec<String>, String, String, Vec<u8>, Vec<u8>, String);
+
+async fn once(
+    conn: &mut PgConnection,
+    editor: &CanEditKb,
+    ask: Rollback,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<u64, BotStoreError> {
+    let op = ask.op.as_uuid().to_string();
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
+    let live: Option<i64> =
+        sqlx::query_scalar("SELECT version FROM bot_live WHERE id = 1 FOR UPDATE").fetch_one(&mut *tx).await?;
+    let used: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_versions WHERE op_id = $1::uuid)")
+        .bind(&op)
+        .fetch_one(&mut *tx)
+        .await?;
+    if used {
+        return Err(BotStoreError::Conflict);
+    }
+    let (Some(live), true) = (live, has_version(&mut tx).await?) else { return Err(BotStoreError::NoVersion) };
+    let target = i64::try_from(ask.target).map_err(|_| BotStoreError::NoVersion)?;
+    if target != live - 1 {
+        return Err(if (1..live).contains(&target) { BotStoreError::NeedsApproval } else { BotStoreError::NoVersion });
+    }
+    let read = "SELECT origin, languages, plan, texts, content_digest, record_digest, note FROM bot_versions
+                WHERE number = $1";
+    let row: Row = sqlx::query_as(read).bind(target).fetch_one(&mut *tx).await?;
+    let left: Row = sqlx::query_as(read).bind(live).fetch_one(&mut *tx).await?;
+    let (origin, languages, plan, texts, content, record, note) = row;
+    // L'ancienne version telle que sa mise en ligne l'a enregistrée : une ligne réécrite en base n'est pas remise.
+    let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
+    let digest = content_of(&codes, texts.as_bytes());
+    if digest.as_bytes().as_slice() != content.as_slice()
+        || record_digest(target, &origin, &digest, &note).as_slice() != record.as_slice()
+    {
+        return Err(BotStoreError::Corrupt);
+    }
+    if digest != ask.seen {
+        return Err(BotStoreError::Changed);
+    }
+    match bot_format::read(texts.as_bytes(), allowed) {
+        Ok(_) => {}
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
+        Err(_) => return Err(BotStoreError::Corrupt),
+    }
+    let marks = marks(texts.as_bytes(), left.3.as_bytes())?;
+    let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
+    let number = write_version(&mut tx, new, &Stored { languages, plan, texts }, &digest, now).await?;
+    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO bot_discarded (version, change, topic, place, response_id, lang)
+         SELECT $1, change, topic, place, response_id::uuid, lang
+         FROM unnest($2::text[], $3::bigint[], $4::text[], $5::text[], $6::text[])
+              WITH ORDINALITY AS m(change, topic, place, response_id, lang, i)
+         ORDER BY i",
+    )
+    .bind(number)
+    .bind(marks.iter().map(|m| m.change).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.topic).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.place).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.response.clone()).collect::<Vec<_>>())
+    .bind(marks.iter().map(|m| m.lang.clone()).collect::<Vec<_>>())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    number_u64(number)
+}
+
+/// Un écart écarté par le retour : codes et identifiants, jamais de texte.
+struct Mark {
+    change: &'static str,
+    topic: Option<i64>,
+    place: Option<&'static str>,
+    response: Option<String>,
+    lang: Option<String>,
+}
+
+/// Les écarts de la version remise (`restored`) à la version quittée (`left`) : ceux du plan, puis chaque texte de
+/// réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas relus : la version quittée peut en
+/// citer un sorti de la liste, et c'est souvent la raison du retour.
+fn marks(restored: &[u8], left: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
+    let (before, old) = bot_format::read_for_compare(restored).map_err(|_| BotStoreError::Corrupt)?;
+    let (after, new) = bot_format::read_for_compare(left).map_err(|_| BotStoreError::Corrupt)?;
+    let mark = |change, topic: Option<domain::bot::TopicId>, place, lang: Option<String>| Mark {
+        change,
+        topic: topic.map(|t| i64::from(t.get())),
+        place,
+        response: None,
+        lang,
+    };
+    let mut out: Vec<Mark> = diff(&before, &after)
+        .into_iter()
+        .map(|change| match change {
+            Change::Added(id) => mark("added", Some(id), None, None),
+            Change::Removed(id) => mark("removed", Some(id), None, None),
+            Change::Moved(id) => mark("moved", Some(id), None, None),
+            Change::Kind(id) => mark("kind", Some(id), None, None),
+            Change::Mark(id) => mark("mark", Some(id), None, None),
+            Change::Text { at, locale } => {
+                let (topic, place) = match at {
+                    TextAt::Welcome => (None, "welcome"),
+                    TextAt::Label(id) => (Some(id), "label"),
+                    TextAt::Message(id) => (Some(id), "message"),
+                };
+                mark("text", topic, Some(place), Some(locale.as_str().to_owned()))
+            }
+        })
+        .collect();
+    for (id, texts) in &new {
+        let Some((_, kept)) = old.iter().find(|(o, _)| o == id) else { continue };
+        let mut langs: Vec<&String> = texts.iter().chain(kept).map(|(l, _)| l).collect();
+        langs.sort();
+        langs.dedup();
+        let text =
+            |list: &[(String, String)], lang: &String| list.iter().find(|(l, _)| l == lang).map(|(_, t)| t.clone());
+        for lang in langs.into_iter().filter(|l| text(texts, l) != text(kept, l)) {
+            out.push(Mark {
+                change: "response",
+                topic: None,
+                place: None,
+                response: Some(id.as_uuid().to_string()),
+                lang: Some(lang.clone()),
+            });
+        }
+    }
+    Ok(out)
+}

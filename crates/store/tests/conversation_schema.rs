@@ -158,13 +158,15 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 32] = [
+    let more_objects: [(&str, &str, &str); 33] = [
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
         // changements en attente sur une ligne, gestes vidés à la mise en ligne.
         ("app_rw", "bot_versions", "INSERT SELECT"),
         ("app_rw", "bot_live", "SELECT"),
         ("app_rw", "bot_draft", "INSERT SELECT"),
         ("app_rw", "bot_draft_ops", "DELETE INSERT SELECT"),
+        // Écarts d'un retour arrière (P5-T3b4b, 0046) : remplacés à chaque retour.
+        ("app_rw", "bot_discarded", "DELETE INSERT SELECT"),
         // Brouillons (P1-T12f, 0038) : écrits, remplacés, lus et effacés par l'application seule.
         ("app_rw", "drafts", "DELETE INSERT SELECT"),
         ("app_rw", "reply_actions", "INSERT SELECT"),

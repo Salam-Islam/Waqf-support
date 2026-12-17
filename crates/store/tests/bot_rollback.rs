@@ -1,0 +1,323 @@
+//! P5-T3b4b1 : retour à la version précédente (BOT §6.5, X40) : copie à l'identique sous un nouveau numéro, liens et
+//! coordonnées relus avec la liste du jour, pointeur déplacé sans changer l'état, audit et alerte ; les écarts entre la
+//! version quittée et la version remise restent en attente, marqués, et bloquent la mise en ligne suivante. Hors quota.
+//! Une autre version que la précédente attend l'accord d'une deuxième personne (V1, P5-T3c). Textes inventés.
+
+use domain::authz::{CanEditKb, can_edit_kb};
+use domain::bot::{Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::response::AllowedLinks;
+use domain::role::Role;
+use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp};
+use sqlx::PgPool;
+use store::bot::{self, BotStoreError, Live};
+use store::bot_live::{self, Loaded};
+use store::bot_review::{self, ContentDigest};
+use store::bot_rollback::{self, Rollback};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const KB: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000c";
+const R1: &str = "0193b5f0-0000-7000-8000-0000000000a1";
+const NOW: i64 = 1_796_205_600_000_000;
+
+fn fr() -> R<Locale> {
+    Ok(Locale::parse("fr")?)
+}
+
+fn now() -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW)?)
+}
+
+fn op(n: u32) -> R<BotOpId> {
+    Ok(BotOpId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}"))?)
+}
+
+fn editor() -> R<CanEditKb> {
+    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+}
+
+fn allowed() -> R<AllowedLinks> {
+    Ok(AllowedLinks::parse(&["aide.example.org/compte"])?)
+}
+
+fn label(text: &str) -> R<Texts<Label>> {
+    Ok(Texts::new(vec![(fr()?, Label::parse(text)?)])?)
+}
+
+/// Accueil ; thème 1 avec les sujets 2 (réponse R1) et 3 (équipe), en français.
+fn plan() -> R<Outline> {
+    let msg = |text: &str| Ok::<_, Box<dyn std::error::Error>>(Texts::new(vec![(fr()?, Message::parse(text)?)])?);
+    let lines = vec![
+        Line::Welcome { message: msg("Bonjour.")? },
+        Line::Theme { id: TopicId::new(1)?, label: label("Compte")?, message: msg("Quel souci ?")? },
+        Line::Topic {
+            id: TopicId::new(2)?,
+            label: label("Connexion")?,
+            kind: TopicKind::Answer(ResponseId::parse(R1)?),
+            mark: TopicMark::Ordinary,
+        },
+        Line::Topic { id: TopicId::new(3)?, label: label("Autre")?, kind: TopicKind::Team, mark: TopicMark::Ordinary },
+    ];
+    Ok(Outline::from_lines(lines, 4)?)
+}
+
+async fn revise(pool: &PgPool, revision: i32, body: &str) -> R {
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, author_id, created_at)
+         VALUES ($1::uuid, 'fr', $2, $3, '[{\"host\":\"aide.example.org\",\"path\":\"/compte\"}]', $4::uuid, now())",
+    )
+    .bind(R1)
+    .bind(revision)
+    .bind(body)
+    .bind(KB)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
+}
+
+/// Renomme le sujet `id` dans les changements en attente (geste `n`).
+async fn rename(pool: &PgPool, n: u32, id: u32, text: &str) -> R {
+    let mut conn = pool.acquire().await?;
+    let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+    let edit = Edit::SetLabel { id: TopicId::new(id)?, locale: fr()?, label: Label::parse(text)? };
+    bot::apply(&mut conn, &editor()?, op(n)?, revision, edit, now()?).await?;
+    Ok(())
+}
+
+async fn publish(pool: &PgPool, n: u32) -> Result<u64, BotStoreError> {
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let fail = |_| BotStoreError::Corrupt;
+    let (fr, allowed) = (fr().map_err(fail)?, allowed().map_err(fail)?);
+    let seen = bot_review::review(&mut conn, &[fr], &allowed).await?;
+    let ask = bot_review::Publish {
+        op: op(n).map_err(fail)?,
+        served: vec![fr],
+        seen,
+        note: Message::parse("Mise en ligne.").map_err(|_| BotStoreError::Corrupt)?,
+    };
+    bot_review::publish(&mut conn, &editor().map_err(fail)?, ask, &allowed, now().map_err(fail)?).await
+}
+
+/// Comptes, réponse citée, version 1 (commande du serveur), puis version 2 : sujet 2 renommé et texte de R1 changé.
+async fn setup(pool: &PgPool) -> R {
+    for (id, role) in [(KB, "kb_editor"), (ADMIN, "admin")] {
+        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
+            .bind(id)
+            .bind(role)
+            .execute(pool)
+            .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &plan()?, now()?).await?;
+    sqlx::query(
+        "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+         VALUES ($1::uuid, 'Connexion', 'public', $2::uuid, now(), now())",
+    )
+    .bind(R1)
+    .bind(KB)
+    .execute(pool)
+    .await?;
+    revise(pool, 1, "Voir [l'aide](lien:1).").await?;
+    let seen = bot_review::review(&mut conn, &[fr()?], &allowed()?).await?.digest.ok_or("pas prêt")?;
+    assert_eq!(bot_review::first_version(&mut conn, &[fr()?], &seen, &allowed()?, now()?).await?, 1);
+    rename(pool, 2, 2, "Mot de passe").await?;
+    revise(pool, 2, "Lisez [la page](lien:1).").await?;
+    assert_eq!(publish(pool, 3).await?, 2);
+    Ok(())
+}
+
+async fn digest_of(pool: &PgPool, number: i64) -> R<ContentDigest> {
+    let bytes: Vec<u8> = sqlx::query_scalar("SELECT content_digest FROM bot_versions WHERE number = $1")
+        .bind(number)
+        .fetch_one(pool)
+        .await?;
+    Ok(ContentDigest::parse_hex(&bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())?)
+}
+
+async fn rollback_with(
+    pool: &PgPool,
+    n: u32,
+    target: u64,
+    seen: ContentDigest,
+    allowed: &AllowedLinks,
+) -> Result<u64, BotStoreError> {
+    let fail = |_| BotStoreError::Corrupt;
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let ask = Rollback {
+        op: op(n).map_err(fail)?,
+        target,
+        seen,
+        note: Message::parse("Retour.").map_err(|_| BotStoreError::Corrupt)?,
+    };
+    bot_rollback::rollback(&mut conn, &editor().map_err(fail)?, ask, allowed, now().map_err(fail)?).await
+}
+
+async fn rollback(pool: &PgPool, n: u32, target: u64) -> Result<u64, BotStoreError> {
+    let seen = match i64::try_from(target) {
+        Ok(number) => digest_of(pool, number).await.unwrap_or(ContentDigest::parse_hex(&"00".repeat(32))?),
+        Err(_) => ContentDigest::parse_hex(&"00".repeat(32))?,
+    };
+    rollback_with(pool, n, target, seen, &allowed().map_err(|_| BotStoreError::Corrupt)?).await
+}
+
+type Kept = (Vec<String>, String, String, Vec<u8>);
+
+async fn copy_of(pool: &PgPool, number: i64) -> R<Kept> {
+    Ok(sqlx::query_as("SELECT languages, plan, texts, content_digest FROM bot_versions WHERE number = $1")
+        .bind(number)
+        .fetch_one(pool)
+        .await?)
+}
+
+/// Le retour copie l'ancienne version à l'identique sous un nouveau numéro, déplace le pointeur sans arrêter ni relancer,
+/// garde les changements en attente (plan et auteurs) et signe l'audit et l'alerte ; le contrôle au chargement l'accepte.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_exact_copy(pool: PgPool) -> R {
+    setup(&pool).await?;
+    rename(&pool, 4, 3, "Divers").await?;
+    sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
+    let (plan_before, revision_before): (String, i64) =
+        sqlx::query_as("SELECT plan, revision FROM bot_draft").fetch_one(&pool).await?;
+    assert_eq!(rollback(&pool, 5, 1).await?, 3);
+    assert_eq!(copy_of(&pool, 3).await?, copy_of(&pool, 1).await?);
+    let (origin, author, note): (String, String, String) =
+        sqlx::query_as("SELECT origin, author_id::text, note FROM bot_versions WHERE number = 3")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((origin.as_str(), author.as_str(), note.as_str()), ("rollback", KB, "Retour."));
+    let mut conn = pool.acquire().await?;
+    assert_eq!(bot::live(&mut conn).await?, Live::Running { version: 3 });
+    // Changements en attente intacts : même plan, révision suivante (une relecture d'avant est périmée), geste gardé.
+    let (plan_after, revision_after, base): (String, i64, i64) =
+        sqlx::query_as("SELECT plan, revision, base_version FROM bot_draft").fetch_one(&pool).await?;
+    assert_eq!((plan_after, revision_after, base), (plan_before, revision_before + 1, 3));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_draft_ops").await?, 1);
+    let details: serde_json::Value = sqlx::query_scalar(
+        "SELECT details FROM audit.audit_log WHERE action = 'bot.version.rollback' AND actor_id = $1::uuid",
+    )
+    .bind(KB)
+    .fetch_one(&pool)
+    .await?;
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    assert_eq!(details["version"], 3);
+    assert_eq!(details["content"], hex(&copy_of(&pool, 1).await?.3));
+    let alerts: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'agent_id' FROM outbox WHERE payload->>'template' = 'bot_rolled_back' AND payload->>'version' = '3'",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(alerts, [ADMIN]);
+    let mut reader = pool.acquire().await?;
+    assert_eq!(
+        bot_live::check_on_load(&mut conn, Some(&mut reader), &allowed()?, now()?).await?,
+        Loaded::Fine { version: 3 }
+    );
+    // Arrêté, il le reste.
+    sqlx::query("UPDATE bot_live SET state = 'stopped'").execute(&pool).await?;
+    assert_eq!(rollback(&pool, 6, 2).await?, 4);
+    assert_eq!(bot::live(&mut conn).await?, Live::Stopped { version: Some(4) });
+    assert_eq!(copy_of(&pool, 4).await?, copy_of(&pool, 2).await?);
+    Ok(())
+}
+
+/// Un lien sorti de la liste du jour, ou une ancienne version réécrite en base : refusé, rien n'est écrit.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_with_delisted_link_refused(pool: PgPool) -> R {
+    setup(&pool).await?;
+    let other = AllowedLinks::parse(&["autre.example.org/page"])?;
+    assert_eq!(rollback_with(&pool, 5, 1, digest_of(&pool, 1).await?, &other).await, Err(BotStoreError::LinkRefused));
+    sqlx::query("UPDATE bot_versions SET note = 'x' WHERE number = 1").execute(&pool).await?;
+    assert_eq!(rollback(&pool, 6, 1).await, Err(BotStoreError::Corrupt));
+    sqlx::query(
+        "UPDATE bot_versions SET note = '', texts = replace(texts, 'Connexion', 'Connexions') WHERE number = 1",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(rollback(&pool, 7, 1).await, Err(BotStoreError::Corrupt));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_discarded").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 0);
+    Ok(())
+}
+
+/// Les écarts entre la version quittée et la version remise sont marqués, et la mise en ligne suivante est refusée tant
+/// qu'il en reste. Un geste fait après la version quittée n'est pas un écart. Un second retour remplace les marques.
+#[sqlx::test]
+async fn ac_p5_t3_discarded_changes_block_next_publish(pool: PgPool) -> R {
+    setup(&pool).await?;
+    rename(&pool, 4, 3, "Divers").await?;
+    assert_eq!(rollback(&pool, 5, 1).await?, 3);
+    type Mark = (i64, String, Option<i64>, Option<String>, Option<String>, Option<String>);
+    let marks = |pool: PgPool| async move {
+        sqlx::query_as::<_, Mark>(
+            "SELECT version, change, topic, place, response_id::text, lang FROM bot_discarded ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+    };
+    let expected = |version: i64| {
+        vec![
+            (version, "text".to_owned(), Some(2), Some("label".to_owned()), None, Some("fr".to_owned())),
+            (version, "response".to_owned(), None, None, Some(R1.to_owned()), Some("fr".to_owned())),
+        ]
+    };
+    assert_eq!(marks(pool.clone()).await?, expected(3));
+    assert_eq!(publish(&pool, 6).await, Err(BotStoreError::Discarded));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
+    // Revenir à la version quittée : les mêmes écarts, marqués par le nouveau retour.
+    assert_eq!(rollback(&pool, 7, 2).await?, 4);
+    assert_eq!(marks(pool.clone()).await?, expected(4));
+    // Sans écart (retour à un contenu égal), aucune marque : la mise en ligne reprend.
+    sqlx::query("DELETE FROM bot_discarded").execute(&pool).await?;
+    assert_eq!(publish(&pool, 8).await, Ok(5));
+    Ok(())
+}
+
+/// Seule la version précédente se remet sans accord ; un numéro hors des versions d'avant n'est pas une version à
+/// remettre ; l'empreinte doit être celle montrée.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_only_to_previous_version(pool: PgPool) -> R {
+    setup(&pool).await?;
+    for target in [0, 2, 3, u64::MAX] {
+        assert_eq!(rollback(&pool, 5, target).await, Err(BotStoreError::NoVersion));
+    }
+    assert_eq!(rollback_with(&pool, 5, 1, digest_of(&pool, 2).await?, &allowed()?).await, Err(BotStoreError::Changed));
+    rename(&pool, 6, 3, "Divers").await?;
+    assert_eq!(publish(&pool, 7).await?, 3);
+    assert_eq!(rollback(&pool, 8, 1).await, Err(BotStoreError::NeedsApproval));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
+    assert_eq!(rollback(&pool, 8, 2).await, Ok(4));
+    Ok(())
+}
+
+/// Sans version, rien à remettre.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_needs_a_version(pool: PgPool) -> R {
+    for (id, role) in [(KB, "kb_editor")] {
+        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
+            .bind(id)
+            .bind(role)
+            .execute(&pool)
+            .await?;
+    }
+    assert_eq!(rollback(&pool, 1, 1).await, Err(BotStoreError::NoVersion));
+    Ok(())
+}
+
+/// Le même retour rejoué rend le même numéro sans second effet ; le même identifiant pour un autre contenu est refusé.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_replayed_once(pool: PgPool) -> R {
+    setup(&pool).await?;
+    let seen = digest_of(&pool, 1).await?;
+    assert_eq!(rollback_with(&pool, 5, 1, seen, &allowed()?).await, Ok(3));
+    assert_eq!(rollback_with(&pool, 5, 1, seen, &allowed()?).await, Ok(3));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 1);
+    assert_eq!(rollback_with(&pool, 5, 2, digest_of(&pool, 2).await?, &allowed()?).await, Err(BotStoreError::Conflict));
+    Ok(())
+}

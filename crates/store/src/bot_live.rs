@@ -222,7 +222,8 @@ async fn audited(
 ) -> Result<Option<(String, String, Option<String>)>, BotStoreError> {
     let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT details->>'content', details->>'record', actor_id::text FROM audit.audit_log
-         WHERE action IN ('bot.version.first', 'bot.version.published') AND details->>'version' = $1::bigint::text
+         WHERE action IN ('bot.version.first', 'bot.version.published', 'bot.version.rollback')
+           AND details->>'version' = $1::bigint::text
          LIMIT 2",
     )
     .bind(number)

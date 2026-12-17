@@ -668,7 +668,8 @@ erDiagram
 ```
 
 **Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
-(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte).
+(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
+les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
 
 ```mermaid
 erDiagram
@@ -676,6 +677,7 @@ erDiagram
   bot_versions ||--o| bot_draft : "version de départ"
   agents ||--o{ bot_versions : "auteur, accord"
   agents ||--o{ bot_draft_ops : "auteur"
+  bot_versions ||--o{ bot_discarded : "retour qui les marque"
 
   bot_versions {
     bigint number PK
@@ -706,6 +708,14 @@ erDiagram
     bigint target
     uuid author_id FK
     text previous
+  }
+  bot_discarded {
+    bigint id PK
+    bigint version FK
+    text change
+    bigint topic
+    uuid response_id
+    text lang
   }
 ```
 

@@ -603,6 +603,11 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 other), jamais pour un bot en marche ; app_rw : UPDATE de la colonne. Arrêt et relance : store::bot_live.
 -- 0045 (P5-T3b3b) : CHECK ((origin = 'first') = (number = 1)) sur bot_versions : la première version (commande du serveur,
 --                 sans auteur) est la seule d'origine « first » ; toute autre porte un auteur.
+-- 0046 (P5-T3b4b) : bot_discarded, écarts entre la version quittée et la version remise par le dernier retour arrière :
+--                 version (le retour), change (added|removed|moved|text|kind|mark|response), topic, place
+--                 (welcome|label|message, pour « text »), response_id (pour « response »), lang ; codes seulement, jamais
+--                 de texte. Remplacés à chaque retour ; la mise en ligne est refusée tant qu'il en reste. app_rw : SELECT,
+--                 INSERT, DELETE. Retour arrière : store::bot_rollback (les gestes en attente sont gardés).
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (

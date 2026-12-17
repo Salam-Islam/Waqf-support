@@ -42,6 +42,15 @@ pub enum BotStoreError {
     HasVersion,
     #[error("il faut au moins deux administrateurs actifs pour relancer le bot")]
     TooFewAdmins,
+    /// Retour à une autre version que la précédente : accord d'une deuxième personne (V1), pas encore possible (P5-T3c).
+    #[error("seule la version précédente se remet sans accord")]
+    NeedsApproval,
+    /// La version à remettre cite un lien sorti de la liste du jour.
+    #[error("un lien n'est plus autorisé")]
+    LinkRefused,
+    /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
+    #[error("changements écartés par un retour arrière à confirmer ou annuler")]
+    Discarded,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,
