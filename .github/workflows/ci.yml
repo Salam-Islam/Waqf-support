@@ -35,7 +35,9 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
-          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+          # v2 : contient aussi cargo-mutants. Ce cache est écrit par `check` sur main et relu par `image` et `mutants` : le cache
+          # d'une PR n'est visible que de cette PR, `mutants` (PR seulement) recompilait donc ses outils à chaque PR (≈ 6 min).
+          key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -51,6 +53,7 @@ jobs:
           PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
           just install-tools
+          cargo install --locked "cargo-mutants@$(sed -n 's/^cargo-mutants = "\(.*\)"$/\1/p' tools.toml)"
       # Chaque SHA d'action est le commit de sa version dans le dépôt officiel (pas un commit de fork).
       - run: just actions-origin
       - run: just fmt-check
@@ -109,7 +112,8 @@ jobs:
           export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
           cargo kani setup
-          cargo kani --tests -p domain
+          # Une preuve par cœur du runner, en parallèle (option stable depuis Kani 0.63) : mêmes preuves, même verdict.
+          cargo kani --tests -p domain -j "$(nproc)"
 
   # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
   # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job. Cache Cargo relu sans être écrit (il est rempli par `check`).
@@ -136,11 +140,12 @@ jobs:
           fi
       - if: steps.scope.outputs.run == 'true'
         run: rustup toolchain install
+      # Lecture seule : outils compilés par `check` sur main. S'ils manquent, la boucle ci-dessous les compile (plus lent, même résultat).
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
-          key: mutants-tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+          key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
       - if: steps.scope.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -204,7 +209,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
-          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+          key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
