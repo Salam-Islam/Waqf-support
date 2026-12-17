@@ -290,6 +290,13 @@ impl Graph {
         Ok(Self { flows, depths })
     }
 
+    /// Graphe sans contrôle, pour les preuves Kani seulement : `new` (tables, textes) est hors de portée du vérificateur
+    /// ; la preuve construit elle-même un graphe sans boucle (liens vers des blocs plus loin dans la liste).
+    #[cfg(kani)]
+    pub(crate) fn kani_unchecked(flows: Vec<Flow>) -> Self {
+        Self { flows, depths: Vec::new() }
+    }
+
     pub fn flows(&self) -> &[Flow] {
         &self.flows
     }
