@@ -64,7 +64,8 @@ CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit'
 CREATE TABLE agent_grants (
   agent_id    uuid NOT NULL REFERENCES agents(id),
   grant_name  agent_grant NOT NULL,
-  granted_by  uuid NOT NULL REFERENCES agents(id) CHECK (granted_by <> agent_id),   -- G8 : jamais sur soi
+  granted_by  uuid REFERENCES agents(id) CHECK (granted_by IS DISTINCT FROM agent_id),  -- G8 : jamais sur soi ;
+                                                  -- NULL seulement pour la conversion des comptes kb_editor par la migration
   granted_at  timestamptz NOT NULL,
   ends_at     timestamptz CHECK (ends_at IS NULL OR grant_name IN ('bot_publish','bot_resume')),
   PRIMARY KEY (agent_id, grant_name)
