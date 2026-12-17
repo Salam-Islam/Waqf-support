@@ -6,6 +6,7 @@ pub mod audit;
 pub mod audit_anchor;
 pub mod blobs;
 pub mod bot;
+pub mod bot_review;
 pub mod canary;
 pub mod conversation;
 pub mod drafts;

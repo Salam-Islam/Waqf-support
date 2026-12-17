@@ -640,6 +640,8 @@ erDiagram
     boolean official
     uuid owner_id FK
     timestamptz archived_at
+    text action_assign
+    text action_status
   }
   response_revisions {
     uuid response_id PK
@@ -673,6 +675,7 @@ erDiagram
     text texts
     bytea content_digest
     uuid author_id FK
+    uuid op_id UK
   }
   bot_live {
     smallint id PK

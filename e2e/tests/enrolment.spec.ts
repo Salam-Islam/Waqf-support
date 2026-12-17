@@ -906,6 +906,35 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Escape");
 });
 
+test("ac_p1_t12_palette_arrow_choice_kept_while_loading", async () => {
+  // La liste des réponses arrive après un choix fait aux flèches : ce choix reste sélectionné.
+  const number = urgentConversation("Palette : liste lente");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/c/WS-${number}/responses`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/c/WS-${number}`);
+  const input = page.locator("#palette-input");
+  const options = page.locator('#palette [role="option"]');
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  const chosen = (await options.nth(1).getAttribute("id")) ?? "-";
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  const answered = page.waitForResponse(`**/c/WS-${number}/responses`);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  await page.keyboard.press("Escape");
+  await page.unroute(`**/c/WS-${number}/responses`);
+});
+
 test("ac_p1_t8d_palette_layout_and_empty_filter", async () => {
   // Ctrl K : la lettre produite prime sur la position physique (Dvorak : la touche K physique porte une autre lettre) ;
   // une lettre non latine (clavier arabe) retombe sur la position. Sans résultat, `aria-activedescendant` est retiré.
@@ -1428,6 +1457,29 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
   await context.close();
 });
 
+test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
+  // Brouillon enregistré (P1-T12f2) : le texte du champ part au serveur toutes les 5 s ; un autre onglet (sans le
+  // brouillon de l'onglet) le retrouve dans le champ ; une fois la réponse envoyée, il ne revient plus.
+  const number = replyableConversation("Brouillon enregistré");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Salam, je vérifie l'heure du Asr.");
+  await expect
+    .poll(() => sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`), { timeout: 15000 })
+    .toBe("Salam, je vérifie l'heure du Asr.");
+  const other = await context.newPage();
+  await other.goto(`/c/WS-${number}`);
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue("Salam, je vérifie l'heure du Asr.");
+  await expect(other.locator("#reply-status")).toHaveText("Brouillon enregistré remis dans le champ.");
+  await other.close();
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();
+  const again = await context.newPage();
+  await again.goto(`/c/WS-${number}`);
+  await expect(again.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
 test("ac_p1_t20_cancel_gives_back_the_cancelled_text", async ({ browser }, info) => {
   // Deux réponses envoyées dans les 10 s : annuler la première remet la première, jamais la seconde (déjà partie).
   const number = replyableConversation("Deux envois, une annulation");
@@ -1677,6 +1729,39 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
       await tab.goto(`/c/WS-${number}`);
       await tab.locator("#reply-body").press("Control+k");
       await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toBeVisible();
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
+  // Actions d'une macro (P1-T12e1) : réglées au clavier sur la page d'une réponse, relues après l'enregistrement ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  sql(`INSERT INTO tags (slug, label, color) VALUES ('horaires-e2e',
+       '{"fr":"Horaires","ar":"المواقيت","en":"Times"}', '#2f6b4f') ON CONFLICT (slug) DO NOTHING`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const section = tab.locator("#macro-actions");
+  await expect(section.getByRole("heading", { name: "Actions de la macro" })).toBeVisible();
+  await section.getByRole("checkbox", { name: "Horaires" }).check();
+  await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
+  await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
+  await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
+  await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
+  await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
+  await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.setViewportSize(laptop);
+      await tab.goto("/responses");
+      await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+      await expect(tab.locator("#macro-actions")).toBeVisible();
       const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
       await context.close();

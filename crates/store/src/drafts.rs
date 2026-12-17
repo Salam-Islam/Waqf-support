@@ -64,14 +64,18 @@ pub async fn save(
 }
 
 /// Le brouillon de l'agent sur cette demande, s'il en a un.
-pub async fn read(pool: &PgPool, cap: &CanReply, conversation: ConversationId) -> Result<Option<Draft>, RepoError> {
+pub async fn read(
+    conn: &mut PgConnection,
+    cap: &CanReply,
+    conversation: ConversationId,
+) -> Result<Option<Draft>, RepoError> {
     let row: Option<(String, i64, i64)> = sqlx::query_as(
         "SELECT body, base_version, (extract(epoch FROM updated_at) * 1000000)::bigint
            FROM drafts WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND body IS NOT NULL",
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?;
     let Some((body, base, at)) = row else { return Ok(None) };
     let base = u64::try_from(base).ok().and_then(|v| Version::new(v).ok()).ok_or(RepoError::Corrupt)?;

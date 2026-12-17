@@ -109,6 +109,7 @@ reply-too-long = يتجاوز الرد 20000 حرف.
 reply-stale = تغيّر الطلب أثناء كتابتك (رسالة جديدة أو رد آخر أو تعديل). أعد قراءته قبل الإرسال.
 reply-keep-draft = إعادة التحميل مع الاحتفاظ بردّي
 reply-restored = أُعيد ردك إلى الحقل. اقرأ الرسائل الجديدة قبل الإرسال.
+reply-draft-restored = أُعيدت المسودة المحفوظة إلى الحقل.
 reply-other-open = لدى هذا الشخص طلب آخر قيد المعالجة. تأكد من أنه لن يتلقى ردّين:
 reply-other-assigned = مُسند إلى
 reply-other-queued = ردّ ينتظر الإرسال
@@ -341,3 +342,15 @@ insert-var-contact = الاسم الأول لجهة الاتصال
 insert-var-agent = اسمك الأول
 insert-var-number = رقم الطلب
 insert-truncated = الردود (أول 500)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = إجراءات الرد الجاهز
+macro-actions-help = تُحفظ مع الرد، وتُطبَّق عند إرسال رد مُدرج: إضافة الوسوم، وإسناد الطلب، ثم إنهاؤه أو تأجيله.
+macro-actions-tags = الوسوم المراد إضافتها (5 على الأكثر)
+macro-actions-assign = إسناد إلى
+macro-actions-assign-me = الموظف الذي يرسل
+macro-actions-status = بعد الإرسال
+macro-actions-none = لا شيء
+macro-actions-save = حفظ الإجراءات
+macro-actions-error = رُفض الإجراء: أكثر من 5 وسوم، أو وسم مؤرشف أو غير معروف، أو حساب غير متاح، أو حالة خارج القائمة.
+macro-actions-unavailable = غير متاح، يجب حذفه

@@ -446,6 +446,9 @@ pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
+/// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
+/// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
+pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
 /// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).
@@ -494,6 +497,10 @@ pub const BOT_ANSWER_ADVICE_CHARS: usize = 600;
 pub const BOT_UNDO_MAX: usize = 50;
 /// Gestes gardés entre deux mises en ligne (BOT §5) : au-delà, le geste est refusé (pas de journal sans borne).
 pub const BOT_DRAFT_OPS_MAX: usize = 5_000;
+/// Mises en ligne d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
+pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
+/// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
+pub const BOT_CITED_TEXTS_MAX: usize = BOT_THEMES_MAX * BOT_TOPICS_PER_THEME_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
 pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.

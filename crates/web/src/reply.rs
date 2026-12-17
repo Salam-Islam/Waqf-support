@@ -44,7 +44,7 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
 }
 
 /// Version renvoyée par le formulaire : chiffres seulement (ni signe ni espace).
-fn version(text: &str) -> Option<Version> {
+pub(crate) fn version(text: &str) -> Option<Version> {
     let digits = !text.is_empty() && text.len() <= 19 && text.bytes().all(|b| b.is_ascii_digit());
     Version::new(text.parse().ok().filter(|_| digits)?).ok()
 }

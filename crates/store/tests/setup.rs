@@ -49,7 +49,8 @@ async fn ac_p0_t9b_migrate_requires_bootstrap_for_role_migrations(pool: PgPool) 
     assert!(matches!(setup::migrate(&mut conn).await, Err(SetupError::NotMigrator)));
     setup::bootstrap(&mut conn).await?;
     let last_superuser = setup::SUPERUSER_MIGRATIONS.iter().max().copied().unwrap_or(0);
-    assert_eq!(applied(&mut conn).await?, (1..=last_superuser).collect::<Vec<_>>());
+    let upto: Vec<i64> = store::setup::MIGRATOR.iter().map(|m| m.version).filter(|v| *v <= last_superuser).collect();
+    assert_eq!(applied(&mut conn).await?, upto);
     let owner: String = sqlx::query_scalar(
         "SELECT pg_get_userbyid(relowner)::text FROM pg_class WHERE oid = '_sqlx_migrations'::regclass",
     )
@@ -162,5 +163,69 @@ async fn ac_p0_t9b_lock_wait_is_bounded(pool: PgPool) -> TestResult {
     let code = waited.err().and_then(|e| e.as_database_error().and_then(|d| d.code().map(|c| c.into_owned())));
     assert_eq!(code.as_deref(), Some("55P03"));
     assert!(started.elapsed() < domain::limits::DB_LOCK_TIMEOUT * 2, "attente bornée");
+    Ok(())
+}
+
+async fn details_ok(conn: &mut PgConnection, details: String) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT audit.details_ok($1::jsonb)").bind(details).fetch_one(conn).await
+}
+
+/// Base déjà livrée jusqu'à 0040 par `migrator` (cas du staging) : la livraison s'arrête sur 0041, qui exige
+/// l'amorçage ; l'amorçage ne joue qu'elle ; ensuite l'audit admet une empreinte, et la livraison reprend.
+#[sqlx::test(migrations = false)]
+async fn ac_p5_t3_bootstrap_adds_digest_to_audit_rule(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+    setup::MIGRATOR.run_to(3, &mut *conn).await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations OWNER TO migrator").execute(&mut *conn).await?;
+    set_role(&mut conn, "migrator").await?;
+    setup::MIGRATOR.run_to(40, &mut *conn).await?;
+    assert!(matches!(setup::migrate(&mut conn).await, Err(SetupError::NeedsBootstrap(41))));
+    let digest = format!(r#"{{"content": "{}"}}"#, "ab".repeat(32));
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    assert!(!details_ok(&mut conn, digest.clone()).await?);
+    setup::bootstrap(&mut conn).await?;
+    let last: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&mut *conn).await?;
+    assert_eq!(last, 41);
+    assert!(details_ok(&mut conn, digest).await?);
+    // Toujours ni majuscules, ni longueur voisine, ni phrase.
+    for bad in ["AB".repeat(32), "ab".repeat(31), "ab".repeat(33), "une phrase libre".to_owned()] {
+        assert!(!details_ok(&mut conn, format!(r#"{{"content": "{bad}"}}"#)).await?, "{bad}");
+    }
+    set_role(&mut conn, "migrator").await?;
+    setup::migrate(&mut conn).await?;
+    Ok(())
+}
+
+/// Avant de jouer une migration en superutilisateur sur une base livrée, l'amorçage refuse une table de suivi à laquelle
+/// `migrator` a ajouté du code (ici une valeur par défaut, puis un déclencheur) : le superutilisateur l'exécuterait.
+#[sqlx::test(migrations = false)]
+async fn ac_p5_t3_bootstrap_refuses_tampered_ledger(pool: PgPool) -> TestResult {
+    let mut conn = pool.acquire().await?;
+    give_database_to_migrator(&mut conn).await?;
+    setup::MIGRATOR.run_to(3, &mut *conn).await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations OWNER TO migrator").execute(&mut *conn).await?;
+    set_role(&mut conn, "migrator").await?;
+    setup::MIGRATOR.run_to(40, &mut *conn).await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations ALTER COLUMN installed_on SET DEFAULT clock_timestamp()")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    assert!(matches!(setup::bootstrap(&mut conn).await, Err(SetupError::LedgerTampered)));
+    set_role(&mut conn, "migrator").await?;
+    sqlx::query("ALTER TABLE _sqlx_migrations ALTER COLUMN installed_on SET DEFAULT now()").execute(&mut *conn).await?;
+    sqlx::query("CREATE FUNCTION public.noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("CREATE TRIGGER t BEFORE INSERT ON _sqlx_migrations FOR EACH ROW EXECUTE FUNCTION public.noop()")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    assert!(matches!(setup::bootstrap(&mut conn).await, Err(SetupError::LedgerTampered)));
+    let last: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&mut *conn).await?;
+    assert_eq!(last, 40);
+    // Sans code ajouté, l'amorçage passe.
+    sqlx::query("DROP TRIGGER t ON _sqlx_migrations").execute(&mut *conn).await?;
+    setup::bootstrap(&mut conn).await?;
     Ok(())
 }

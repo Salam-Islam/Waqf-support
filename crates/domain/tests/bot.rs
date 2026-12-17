@@ -98,6 +98,21 @@ fn ac_p5_t1_full_theme_refuses_tenth() {
     assert!(Outline::from_lines(lines, 100).is_ok());
 }
 
+/// La relecture lit au plus un texte par sujet et par langue servie : le plus grand plan possible, tout en réponses, dans
+/// le plus de langues, atteint exactement `BOT_CITED_TEXTS_MAX`, jamais plus.
+#[test]
+fn ac_p5_t3_cited_texts_cover_largest_bot() {
+    let mut largest = vec![welcome()];
+    for t in 0..9 {
+        largest.push(theme(t * 10 + 1));
+        largest.extend((2..=10).map(|n| answer(t * 10 + n)));
+    }
+    let outline = Outline::from_lines(largest, 91).unwrap();
+    let topics: usize = outline.themes().iter().map(|t| t.topics().len()).sum();
+    assert_eq!(topics * limits::BOT_LANGUAGES_MAX, limits::BOT_CITED_TEXTS_MAX);
+    assert_eq!(limits::BOT_CITED_TEXTS_MAX, 81 * 30);
+}
+
 #[test]
 fn ac_p5_t1_text_limits_exact_and_plus_one() {
     let too_long = BotError::Text(ResponseError::TooLong);

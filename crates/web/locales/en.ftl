@@ -109,6 +109,7 @@ reply-too-long = The reply is longer than 20,000 characters.
 reply-stale = The request changed while you were writing (new message, another reply or a change). Read it again before sending.
 reply-keep-draft = Reload and keep my reply
 reply-restored = Your reply is back in the field. Read the new messages before sending.
+reply-draft-restored = Saved draft put back in the field.
 reply-other-open = This person has another request in progress. Make sure they do not get two replies:
 reply-other-assigned = Assigned to
 reply-other-queued = A reply is waiting to be sent
@@ -341,3 +342,15 @@ insert-var-contact = contact's first name
 insert-var-agent = your first name
 insert-var-number = request number
 insert-truncated = Responses (first 500)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = Macro actions
+macro-actions-help = Saved with the reply, they will apply when an inserted reply is sent: tags added, conversation assigned, then resolved or snoozed.
+macro-actions-tags = Tags to add (5 at most)
+macro-actions-assign = Assign to
+macro-actions-assign-me = The sending agent
+macro-actions-status = After sending
+macro-actions-none = None
+macro-actions-save = Save actions
+macro-actions-error = action refused: more than 5 tags, archived or unknown tag, unavailable account, or status not in the list.
+macro-actions-unavailable = unavailable, remove it

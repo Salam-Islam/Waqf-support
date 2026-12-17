@@ -109,6 +109,7 @@ reply-too-long = La réponse dépasse 20 000 caractères.
 reply-stale = La demande a changé pendant que vous écriviez (nouveau message, autre réponse ou modification). Relisez-la avant d'envoyer.
 reply-keep-draft = Recharger en gardant ma réponse
 reply-restored = Votre réponse est remise dans le champ. Relisez les nouveaux messages avant d'envoyer.
+reply-draft-restored = Brouillon enregistré remis dans le champ.
 reply-other-open = Cette personne a une autre demande en cours. Vérifiez qu'elle ne reçoit pas deux réponses :
 reply-other-assigned = Assignée à
 reply-other-queued = Une réponse attend son envoi
@@ -341,3 +342,15 @@ insert-var-contact = prénom du contact
 insert-var-agent = votre prénom
 insert-var-number = numéro de la demande
 insert-truncated = Réponses (500 premières)
+
+# Actions d'une macro (P1-T12e)
+macro-actions = Actions de la macro
+macro-actions-help = Enregistrées avec la réponse, elles s'appliqueront à l'envoi d'une réponse insérée : étiquettes posées, demande assignée, puis résolue ou reportée.
+macro-actions-tags = Étiquettes à poser (5 au plus)
+macro-actions-assign = Assigner à
+macro-actions-assign-me = L'agent qui envoie
+macro-actions-status = Après l'envoi
+macro-actions-none = Aucune
+macro-actions-save = Enregistrer les actions
+macro-actions-error = action refusée : plus de 5 étiquettes, étiquette archivée ou inconnue, compte indisponible, ou statut hors de la liste.
+macro-actions-unavailable = indisponible, à retirer

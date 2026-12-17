@@ -415,7 +415,11 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
-  created_at   timestamptz NOT NULL
+  created_at   timestamptz NOT NULL,
+  -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
+  action_tags   uuid[] NOT NULL DEFAULT '{}',       -- étiquettes à poser, 5 au plus, sans NULL
+  action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
+  action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
 -- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
@@ -433,8 +437,8 @@ CREATE TABLE response_revisions (
   PRIMARY KEY (response_id, lang, revision),
   FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
--- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
--- sur responses. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
+-- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
@@ -578,6 +582,10 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 Relue par kb::bot_format::read_plan puis le domaine.
 -- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
 --                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
+-- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
+--                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
+--                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
+--                 empreinte du contenu, note).
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
@@ -638,7 +646,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
   action     text NOT NULL,                       -- code « a.b.c » : minuscules, chiffres, _ et points
   target     text,                                -- « genre:uuid » seulement
   ip_hash    bytea,                               -- HMAC à clé de l'IP (pas l'IP en clair), 32 octets
-  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid
+  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid/empreinte SHA-256 en 64 caractères hexadécimaux (0041)
   prev_hash  bytea NOT NULL UNIQUE,               -- 32 octets ; 32 octets nuls pour la première ligne
   hash       bytea NOT NULL                       -- audit.audit_hash(...) = SHA-256(prev_hash || ligne canonique)
 );
