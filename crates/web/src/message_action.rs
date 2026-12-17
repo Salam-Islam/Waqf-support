@@ -1,7 +1,7 @@
 //! Actions d'un agent sur une réponse déjà mise en file, par un formulaire à un seul champ `message` ; un `viewer` reçoit 403.
 //! - Renvoi (P1-T9c2, EMAIL §4.4) : l'agent a vérifié « Envoyés » après un résultat inconnu et renvoie. Même `Message-ID`,
 //!   action auditée, réservée à ce seul cas.
-//! - Annulation (P1-T9c3, F-MAIL-OUT-4) : pendant le délai de 10 s, avant qu'un travailleur ait réservé la ligne.
+//! - Annulation (P1-T9c3, F-MAIL-OUT-4) : pendant le délai réglé (10 s par défaut), avant qu'un travailleur ait réservé la ligne.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};

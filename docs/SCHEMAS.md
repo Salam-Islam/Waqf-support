@@ -161,8 +161,9 @@ flowchart TD
   store --> domain
   render --> domain
   testkit --> domain
-  ai
-  kb
+  ai --> domain
+  kb --> domain
+  store --> kb
   sim
 ```
 
@@ -176,8 +177,10 @@ flowchart TD
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `audit-check` | tout |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `ai`, `kb`, `sim` | Réservées (vides aujourd'hui) | aucun |
+| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
+| `sim` | Réservée (vide aujourd'hui) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
@@ -336,9 +339,9 @@ sequenceDiagram
     W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
   end
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
   W-->>A: page mise à jour, annulation possible
-  opt dans les 10 secondes, par son auteur
+  opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
     W->>P: outbox annulée, message cancelled
   end
@@ -664,6 +667,47 @@ erDiagram
   }
 ```
 
+**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte).
+
+```mermaid
+erDiagram
+  bot_versions ||--o| bot_live : "désignée"
+  bot_versions ||--o| bot_draft : "version de départ"
+  agents ||--o{ bot_versions : "auteur, accord"
+  agents ||--o{ bot_draft_ops : "auteur"
+
+  bot_versions {
+    bigint number PK
+    text origin
+    text plan
+    text texts
+    bytea content_digest
+    uuid author_id FK
+    uuid op_id UK
+  }
+  bot_live {
+    smallint id PK
+    bigint version FK
+    text state
+  }
+  bot_draft {
+    smallint id PK
+    bigint revision
+    bigint next_id
+    text plan
+    bigint base_version FK
+  }
+  bot_draft_ops {
+    bigint id PK
+    uuid op_id UK
+    text gesture
+    bigint target
+    uuid author_id FK
+    text previous
+  }
+```
+
 **Audit** : tables sans clé étrangère.
 
 ```mermaid
@@ -732,7 +776,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), IA (`ai`),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 simulation (`sim`), antivirus (`clamd`), stockage objet, flux SSE vers le navigateur (le `NOTIFY` est émis, rien ne l'écoute encore),
 tâches `AutoResolve` et `AutoClose`, alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

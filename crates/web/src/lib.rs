@@ -11,6 +11,7 @@ pub mod client_ip;
 mod clock;
 mod conversation_page;
 mod csrf;
+mod draft;
 mod email_preview;
 mod enrolment;
 mod frame;
@@ -179,6 +180,7 @@ fn build(
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route(
             "/c/{number}/resend",
             post(message_action::resend).layer(DefaultBodyLimit::max(limits::RESEND_FORM_MAX_BYTES)),

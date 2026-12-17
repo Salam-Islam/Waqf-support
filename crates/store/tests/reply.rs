@@ -82,7 +82,13 @@ async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, R
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
     Ok(queue_public_reply(
         app,
-        QueuedReply { decided, body: &body, now, actions: &domain::response_actions::MacroActions::none() },
+        QueuedReply {
+            decided,
+            body: &body,
+            now,
+            cancel: domain::reply::CancelWindow::default(),
+            actions: &domain::response_actions::MacroActions::none(),
+        },
     )
     .await?
     .version)

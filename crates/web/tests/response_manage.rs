@@ -30,6 +30,7 @@ fn app(pool: &PgPool) -> R<Router> {
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::parse(&["example.org/aide"])?,
+        reply_cancel: domain::reply::CancelWindow::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -283,6 +284,7 @@ async fn ac_p1_t12_macro_actions_edited_on_page(pool: PgPool) -> R<()> {
     let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
     assert!(section.contains(&format!("name=\"tag\" value=\"{tag}\"")), "{section}");
     assert!(section.contains("Écran") && !section.contains("Ancien"), "étiquettes actives seulement : {section}");
+    assert!(!section.contains("indisponible"), "rien d'indisponible : {section}");
     assert!(section.contains("value=\"me\"") && section.contains(&format!("value=\"{}\"", other.id)), "{section}");
     assert!(section.contains("value=\"resolve\"") && section.contains("value=\"snooze:3600\""), "{section}");
     let save = form(&[("action", "actions"), ("tag", &tag), ("assign", "me"), ("status", "snooze:86400")]);
@@ -314,7 +316,8 @@ async fn ac_p1_t12_macro_actions_edited_on_page(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &page, &owner).await?;
     let section = html.split("id=\"macro-actions\"").nth(1).ok_or("section des actions")?;
     assert!(
-        section.contains(&format!("value=\"{tag}\" checked")) && section.contains("indisponible, à retirer"),
+        section.contains(&format!("value=\"{tag}\" checked"))
+            && section.contains("<span dir=\"auto\">Écran</span> (indisponible, à retirer)"),
         "{section}"
     );
     assert!(

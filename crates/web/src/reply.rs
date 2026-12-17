@@ -73,7 +73,7 @@ fn macro_fields(form: &[u8]) -> Option<MacroActions> {
 }
 
 /// Version renvoyée par le formulaire : chiffres seulement (ni signe ni espace).
-fn version(text: &str) -> Option<Version> {
+pub(crate) fn version(text: &str) -> Option<Version> {
     let digits = !text.is_empty() && text.len() <= 19 && text.bytes().all(|b| b.is_ascii_digit());
     Version::new(text.parse().ok().filter(|_| digits)?).ok()
 }
@@ -205,7 +205,11 @@ pub(crate) async fn post(
                 return Ok(Outcome::Confirm(others));
             }
         }
-        queue_public_reply(&state.pool, QueuedReply { decided: &decided, body: &body, now, actions: &actions }).await?;
+        queue_public_reply(
+            &state.pool,
+            QueuedReply { decided: &decided, body: &body, now, cancel: state.settings.reply_cancel, actions: &actions },
+        )
+        .await?;
         Ok::<_, RepoError>(Outcome::Queued)
     };
     let refused = |code, id| status(&state, &headers, code, id);

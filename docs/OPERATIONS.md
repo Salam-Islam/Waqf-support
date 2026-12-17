@@ -49,6 +49,11 @@ Base (P0-T9b) :
 - Créée une fois `OWNER migrator`, en collation intégrée `PG_UNICODE_FAST` (ADR 0013) ; `app migrate` refuse toute autre base.
 - Premier déploiement seulement : `app migrate --bootstrap <superutilisateur>` (mot de passe dans le secret `superuser_password`) joue les migrations
   qui créent des rôles (0001, 0003) et donne la table de suivi à `migrator`. Ensuite, toujours `app migrate` (secret `migrator_password`).
+- Exception : une migration qui touche les objets d'`audit_owner` exige elle aussi le superutilisateur (`SUPERUSER_MIGRATIONS` : 0001, 0003,
+  0041). `app migrate` s'arrête alors sur « amorçage nécessaire (41) » ; lancer une fois `app migrate --bootstrap <superutilisateur>` (il ne joue que
+  cette migration, les précédentes restent celles de `migrator`), puis `app migrate`. À prévoir à la première livraison qui contient 0041. Avant d'y écrire, l'amorçage vérifie que la table de suivi (à `migrator`) ne porte aucun code ajouté (déclencheur, règle,
+  politique, valeur par défaut autre que `now()`, contrainte, index à expression, type maison) et refuse sinon (« table de suivi modifiée »).
+  Sur une base neuve, les objets de 0002 appartiennent désormais à `migrator` ; sur le staging, ils restent au superutilisateur (sans effet).
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
@@ -109,6 +114,7 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 
 - **Liens permis dans les réponses** (`allowed_links`, P1-T12c1) : liste `["hôte/début-de-chemin", …]` dans `config.local.toml` (50 entrées au plus, `https` seulement, hôte exact, chemin limité à `A-Z a-z 0-9 / _ . -`). Absente, aucune réponse de la bibliothèque ne peut contenir de lien. Une entrée invalide empêche `app` de démarrer (message `allowed_links`). Ajouter un site, puis livrer comme d'habitude.
 
+- **Délai d'annulation d'une réponse** (`reply_cancel_secs`, P1-T9c5) : nombre de secondes pendant lesquelles l'agent peut annuler une réponse envoyée, de 0 (aucune annulation, départ au prochain passage du travailleur d'envoi) à 30 ; absent, 10. Une valeur au-delà de 30 empêche `app` de démarrer (message `reply_cancel_secs`) ; une valeur négative aussi (message « configuration invalide »). Changer la valeur dans `config.local.toml`, puis recréer `app`. Les réponses déjà en file gardent leur délai.
 - **Activer l'envoi des réponses** (`send_replies = true`, P1-T9c4b) : étape à faire une fois par boîte, par Bello, avant tout vrai client.
   1. Créer les secrets `mailbox-…` et `reply_key` (voir ci-dessus), régler `smtp_host`/`smtp_port` et, si le serveur dépose lui-même la copie, `sent_copy = server` et `sent_folder`
      (nom IMAP exact, p. ex. `Sent` ou `INBOX.Sent` ; laissé vide, le contrôle de « Envoyés » est simplement désactivé pour cette boîte).

@@ -6,7 +6,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
 use domain::authz::CanReply;
 use domain::decide::{Decided, Event};
-use domain::reply::ReplyBody;
+use domain::reply::{CancelWindow, ReplyBody};
 use domain::response_actions::MacroActions;
 use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageId, Timestamp, limits};
 use serde_json::json;
@@ -38,6 +38,8 @@ pub struct QueuedReply<'a> {
     pub now: Timestamp,
     /// Actions de la macro insérée (P1-T12e2), gardées avec la réponse et exécutées à la fin du délai d'annulation.
     pub actions: &'a MacroActions,
+    /// Délai d'annulation de l'instance (configuration) : la ligne d'outbox ne part pas avant sa fin.
+    pub cancel: CancelWindow,
 }
 
 /// Refusée sans boîte (`NoMailbox`) ou sans email utilisable du contact (`NoRecipient`), avant toute écriture.
@@ -95,7 +97,7 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     )
     .bind(&item.idempotency_key)
     .bind(reply.now.as_unix_micros())
-    .bind(i64::try_from(limits::REPLY_CANCEL_WINDOW_SECS).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::try_from(reply.cancel.secs()).map_err(|_| RepoError::Corrupt)?)
     .execute(&mut *tx)
     .await?;
     if !reply.actions.is_empty() {
