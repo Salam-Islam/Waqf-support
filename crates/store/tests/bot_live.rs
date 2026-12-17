@@ -53,8 +53,15 @@ async fn setup(pool: &PgPool, version: bool) -> R {
     if version {
         sqlx::query(
             "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, created_at)
-             VALUES (2, 'first', '{fr}', '{}', '{}', decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'), now())",
+             VALUES (1, 'first', '{fr}', '{}', '{}', sha256('a'), sha256('b'), now())",
         )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
+             VALUES (2, 'publish', '{fr}', '{}', '{}', sha256('a'), sha256('b'), $1::uuid, now())",
+        )
+        .bind(AGENT)
         .execute(pool)
         .await?;
         sqlx::query("UPDATE bot_live SET version = 2, state = 'running'").execute(pool).await?;

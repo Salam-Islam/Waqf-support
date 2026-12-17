@@ -8,12 +8,12 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
 use domain::authz::CanEditKb;
 use domain::bot::Message;
-use domain::bot::{Finding, Outline, ResponseUse, TopicKind, check, ready};
+use domain::bot::{Finding, Outline, Ready, ResponseUse, TopicKind, check, ready};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use kb::bot_format::{self, CitedResponse, Exchange};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{self, BotStoreError};
@@ -27,6 +27,17 @@ impl ContentDigest {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// Empreinte écrite en 64 caractères hexadécimaux minuscules (celle que montre la relecture).
+    pub fn parse_hex(text: &str) -> Result<Self, BotStoreError> {
+        let bytes = data_encoding::HEXLOWER.decode(text.as_bytes()).map_err(|_| BotStoreError::Corrupt)?;
+        Ok(Self(<[u8; 32]>::try_from(bytes).map_err(|_| BotStoreError::Corrupt)?))
+    }
+
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        data_encoding::HEXLOWER.encode(&self.0)
     }
 }
 
@@ -230,6 +241,10 @@ async fn publish_once(
     if used {
         return Err(BotStoreError::Conflict);
     }
+    // La première version vient d'une commande du serveur (`first_version`), jamais d'une mise en ligne.
+    if !has_version(&mut tx).await? {
+        return Err(BotStoreError::NoVersion);
+    }
     // Verrouillé : un geste ne peut pas se glisser entre cette lecture et la mise en ligne.
     let draft = bot::draft_locked(&mut tx).await?;
     if draft.revision() != ask.seen.revision {
@@ -253,10 +268,74 @@ async fn publish_once(
     if usize::try_from(recent).map_err(|_| BotStoreError::Corrupt)? >= limits::BOT_PUBLISH_PER_DAY_MAX {
         return Err(BotStoreError::Quota);
     }
+    let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
+    let number = write_version(&mut tx, new, &done, &exchange, &content, now).await?;
+    tx.commit().await?;
+    number_u64(number)
+}
+
+/// Première version (BOT §6, première mise en service) : créée par une commande du serveur à partir des changements en
+/// attente, sans auteur, seulement s'il n'existe encore aucune version. Le bot reste arrêté : l'administrateur le
+/// relance quand l'équipe a relu. L'empreinte donnée est celle que l'équipe a relue (`review`). Ni quota ni identifiant
+/// d'opération : une seconde exécution est refusée.
+pub async fn first_version(
+    conn: &mut PgConnection,
+    served: &[Locale],
+    seen: &ContentDigest,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<u64, BotStoreError> {
+    if served.len() > limits::BOT_LANGUAGES_MAX {
+        return Err(BotStoreError::TooLarge);
+    }
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
+    sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *tx).await?;
+    if has_version(&mut tx).await? {
+        return Err(BotStoreError::HasVersion);
+    }
+    let draft = bot::draft_locked(&mut tx).await?;
+    let (uses, cited) = library(&mut tx, draft.outline(), served, allowed).await?;
+    let done = ready(draft.outline(), served, &uses).map_err(|_| BotStoreError::NotReady)?;
+    let exchange = Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
+    let content = digest(done.served(), &exchange)?;
+    // Le contenu relu par l'équipe, rien d'autre : un geste ou un texte changé depuis est refusé.
+    if &content != seen {
+        return Err(BotStoreError::Changed);
+    }
+    let new = NewVersion { origin: "first", author: None, op: None, note: "" };
+    let number = write_version(&mut tx, new, &done, &exchange, &content, now).await?;
+    tx.commit().await?;
+    number_u64(number)
+}
+
+async fn has_version(tx: &mut Transaction<'_, Postgres>) -> Result<bool, BotStoreError> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_versions)").fetch_one(&mut **tx).await?)
+}
+
+/// Ce qui distingue une version de la suivante : origine, auteur (aucun pour la première), opération, note.
+struct NewVersion<'a> {
+    origin: &'static str,
+    author: Option<AgentId>,
+    op: Option<String>,
+    note: &'a str,
+}
+
+/// Écrit la version et ses suites, dans la transaction de l'appelant : version (copie des textes), pointeur (état
+/// inchangé), changements en attente rattachés à la version et gestes vidés, alerte aux administrateurs, audit.
+async fn write_version(
+    tx: &mut Transaction<'_, Postgres>,
+    new: NewVersion<'_>,
+    done: &Ready,
+    exchange: &Exchange,
+    content: &ContentDigest,
+    now: Timestamp,
+) -> Result<i64, BotStoreError> {
+    let author = new.author.map(|a| a.as_uuid().to_string());
     let number: i64 =
-        sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut *tx).await?;
-    let record = record_digest(number, "publish", &content, ask.note.as_str());
-    let texts = String::from_utf8(bot_format::write(&exchange).map_err(|_| BotStoreError::Corrupt)?)
+        sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut **tx).await?;
+    let record = record_digest(number, new.origin, content, new.note);
+    let texts = String::from_utf8(bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?)
         .map_err(|_| BotStoreError::Corrupt)?;
     let plan = String::from_utf8(bot_format::write_plan(done.outline()).map_err(|_| BotStoreError::TooLarge)?)
         .map_err(|_| BotStoreError::Corrupt)?;
@@ -264,20 +343,21 @@ async fn publish_once(
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note,
                                    author_id, op_id, created_at)
-         VALUES ($1, 'publish', $2, $3, $4, $5, $6, $7, $8::uuid, $9::uuid,
-                 to_timestamp(0) + ($10 / 1000000) * interval '1 second' + ($10 % 1000000) * interval '1 microsecond')",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::uuid,
+                 to_timestamp(0) + ($11 / 1000000) * interval '1 second' + ($11 % 1000000) * interval '1 microsecond')",
     )
     .bind(number)
+    .bind(new.origin)
     .bind(&languages)
     .bind(plan)
     .bind(texts)
     .bind(content.0.to_vec())
     .bind(record.to_vec())
-    .bind(ask.note.as_str())
-    .bind(&agent)
-    .bind(&op)
+    .bind(new.note)
+    .bind(&author)
+    .bind(&new.op)
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "UPDATE bot_live SET version = $1, changed_by = $2::uuid,
@@ -285,15 +365,15 @@ async fn publish_once(
          WHERE id = 1",
     )
     .bind(number)
-    .bind(&agent)
+    .bind(&author)
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query("UPDATE bot_draft SET base_version = $1, revision = revision + 1 WHERE id = 1")
         .bind(number)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    sqlx::query("DELETE FROM bot_draft_ops").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM bot_draft_ops").execute(&mut **tx).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', 'bot.published:' || $1 || ':' || id,
@@ -301,14 +381,14 @@ async fn publish_once(
          FROM agents WHERE role = 'admin' AND disabled_at IS NULL",
     )
     .bind(number)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    audit::append(&mut tx, &published(editor.agent(), number, &content, record)?).await.map_err(|e| match e {
+    let actor = new.author.map_or(AuditActor::System, AuditActor::Agent);
+    audit::append(tx, &published(actor, new.origin, number, content, record)?).await.map_err(|e| match e {
         audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
         _ => BotStoreError::Corrupt,
     })?;
-    tx.commit().await?;
-    number_u64(number)
+    Ok(number)
 }
 
 fn number_u64(number: i64) -> Result<u64, BotStoreError> {
@@ -326,7 +406,8 @@ fn record_digest(number: i64, origin: &str, content: &ContentDigest, note: &str)
 
 /// Audit d'une mise en ligne : numéro, empreinte du contenu et empreinte de l'enregistrement, jamais de texte.
 fn published(
-    agent: AgentId,
+    actor: AuditActor,
+    origin: &str,
     number: i64,
     content: &ContentDigest,
     record: [u8; 32],
@@ -341,8 +422,8 @@ fn published(
         details.insert(code(key)?, value).map_err(|_| BotStoreError::Corrupt)?;
     }
     Ok(AuditEntry {
-        actor: AuditActor::Agent(agent),
-        action: code("bot.version.published")?,
+        actor,
+        action: code(if origin == "first" { "bot.version.first" } else { "bot.version.published" })?,
         target: None,
         ip_hash: None,
         details,
