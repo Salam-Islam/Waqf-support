@@ -65,6 +65,55 @@ pub async fn resume(conn: &mut PgConnection, admin: &CanAdmin, now: Timestamp) -
     Ok(Live::Running { version })
 }
 
+/// Ce que le contrôle de l'instance a trouvé au démarrage (X39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// Première empreinte relevée : rien à comparer.
+    Recorded,
+    Same,
+    /// Base servie par une autre instance ou restaurée à un instant passé : bot arrêté s'il tournait, audit écrit.
+    Restored,
+}
+
+/// Compare l'empreinte de l'instance PostgreSQL qui sert la base (système, ligne de temps, base) à celle relevée au
+/// démarrage précédent. Un écart veut dire une restauration : le bot en marche s'arrête (motif « broken », alerte), un
+/// bot arrêté garde son motif ; l'audit le note dans les deux cas. L'empreinte est ensuite mise à jour.
+pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<Instance, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    let state = locked(&mut tx).await?;
+    let (stored, current): (Option<String>, String) = sqlx::query_as(
+        "SELECT instance, format('%s/%s/%s', (pg_control_system()).system_identifier,
+                (pg_control_checkpoint()).timeline_id, (SELECT oid FROM pg_database WHERE datname = current_database()))
+         FROM bot_live WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let found = match stored {
+        None => Instance::Recorded,
+        Some(stored) if stored == current => Instance::Same,
+        Some(_) => Instance::Restored,
+    };
+    if found == Instance::Same {
+        tx.commit().await?;
+        return Ok(found);
+    }
+    sqlx::query("UPDATE bot_live SET instance = $1 WHERE id = 1").bind(&current).execute(&mut *tx).await?;
+    if found == Instance::Restored {
+        let version = match state {
+            Live::Running { version } | Live::Stopped { version: Some(version) } => Some(as_i64(version)?),
+            Live::Stopped { version: None } => None,
+        };
+        let details = version.map(|v| ("version", AuditValue::Int(v))).into_iter().collect();
+        let event = record(&mut tx, AuditActor::System, "bot.restore.detected", details).await?;
+        if let Live::Running { .. } = state {
+            change(&mut tx, "stopped", Some(StopReason::Broken), None, now).await?;
+            alert(&mut tx, "bot_restored", event).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
 /// Le pointeur, verrouillé : deux gestes passent l'un après l'autre.
 async fn locked(tx: &mut Transaction<'_, Postgres>) -> Result<Live, BotStoreError> {
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut **tx).await?;

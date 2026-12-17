@@ -756,6 +756,11 @@ async fn main() -> Result<ExitCode> {
         let now =
             Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
         let mut conn = pool.acquire().await.context("base injoignable")?;
+        // Base restaurée (X39) : le bot démarre arrêté. Un échec n'empêche pas le contrôle de la version.
+        match store::bot_live::check_instance(&mut conn, now).await {
+            Ok(found) => tracing::info!(resultat = ?found, "contrôle de l'instance de la base"),
+            Err(error) => tracing::warn!(erreur = %error, "contrôle de l'instance de la base impossible"),
+        }
         let ro = optional_secret("db_ro_password")?.map(|_| read_only_pool(&config)).transpose()?;
         let mut reader = match &ro {
             Some(ro) => Some(ro.acquire().await.context("journal d'audit illisible")?),

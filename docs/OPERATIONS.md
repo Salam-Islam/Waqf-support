@@ -257,6 +257,10 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   `ON_ERROR_STOP` (les rôles déjà créés par l'initialisation, dont `postgres`, donnent des erreurs « existe déjà » attendues), créer la base comme
   `deploy/staging/initdb/10-waqf.sql` (`OWNER migrator`, collation intégrée), restaurer l'export avec `pg_restore --exit-on-error`, puis remettre les
   mots de passe des rôles depuis les secrets.
+- **Bot après une restauration** (X39) : au premier démarrage sur une base restaurée (export rejoué ou reprise à un instant passé),
+  l'application voit que l'instance PostgreSQL a changé et arrête le bot s'il tournait (alerte aux administrateurs, audit
+  `bot.restore.detected`). Relire la version désignée, puis un administrateur relance. Une mise à niveau majeure de PostgreSQL
+  produit le même arrêt.
 - **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.

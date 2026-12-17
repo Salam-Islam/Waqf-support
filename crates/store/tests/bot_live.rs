@@ -8,7 +8,7 @@ use domain::role::Role;
 use domain::{AgentId, Timestamp};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
-use store::bot_live;
+use store::bot_live::{self, Instance};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -173,5 +173,61 @@ async fn ac_p5_t3_concurrent_stops_one_effect(pool: PgPool) -> R {
     assert_eq!([a.await?, b.await?], [Ok(Live::Stopped { version: Some(2) }), Ok(Live::Stopped { version: Some(2) })]);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.stopped'").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 2);
+    Ok(())
+}
+
+async fn instance(pool: &PgPool) -> Result<Instance, BotStoreError> {
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    bot_live::check_instance(&mut conn, now().map_err(|_| BotStoreError::Corrupt)?).await
+}
+
+/// X39 : la base porte l'empreinte de l'instance PostgreSQL qui l'a servie (identifiant du système, ligne de temps,
+/// base). Restaurée ailleurs, ou à un instant passé, elle ne correspond plus : le bot en marche s'arrête (motif
+/// « broken ») avec audit et alerte ; déjà arrêté, il garde son motif, sans alerte. L'empreinte est ensuite mise à jour.
+#[sqlx::test]
+async fn ac_p5_t3_starts_stopped_after_restore(pool: PgPool) -> R {
+    setup(&pool, true).await?;
+    assert_eq!(instance(&pool).await?, Instance::Recorded);
+    assert_eq!(instance(&pool).await?, Instance::Same);
+    let mut conn = pool.acquire().await?;
+    assert_eq!(bot::live(&mut conn).await?, Live::Running { version: 2 });
+    let mine: String = sqlx::query_scalar(
+        "SELECT format('%s/%s/%s', (pg_control_system()).system_identifier, (pg_control_checkpoint()).timeline_id,
+                       (SELECT oid FROM pg_database WHERE datname = current_database()))",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT instance FROM bot_live").fetch_one(&pool).await?, mine);
+    // Copie servie par une autre instance : arrêt, audit, alerte, empreinte mise à jour.
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    assert_eq!(bot::live(&mut conn).await?, Live::Stopped { version: Some(2) });
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("broken"));
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.restore.detected'").await?, 1);
+    let alerts = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'bot_restored'";
+    assert_eq!(count(&pool, alerts).await?, 2);
+    assert_eq!(instance(&pool).await?, Instance::Same);
+    // Déjà arrêté pour un autre motif : gardé, audit sans alerte.
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1', stop_reason = 'wrong_answer', state = 'stopped'")
+        .execute(&pool)
+        .await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("wrong_answer"));
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.restore.detected'").await?, 2);
+    assert_eq!(count(&pool, alerts).await?, 2);
+    Ok(())
+}
+
+/// Sans version, une base restaurée garde le bot arrêté : l'empreinte est relevée, l'audit le note.
+#[sqlx::test]
+async fn ac_p5_t3_restore_without_version(pool: PgPool) -> R {
+    setup(&pool, false).await?;
+    sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
+    assert_eq!(instance(&pool).await?, Instance::Restored);
+    let mut conn = pool.acquire().await?;
+    assert_eq!(bot::live(&mut conn).await?, Live::Stopped { version: None });
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     Ok(())
 }
