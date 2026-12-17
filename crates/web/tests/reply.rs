@@ -842,6 +842,8 @@ async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
     let rows: Vec<(Vec<String>, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT tags::text[], assign, status FROM reply_actions").fetch_all(&pool).await?;
     assert_eq!(rows, [(vec![tag], Some("me".to_owned()), Some("snooze:3600".to_owned()))]);
+    Ok(())
+}
 
 /// P1-T9c5 : le délai d'annulation vient de la configuration : la ligne d'outbox part à sa fin et le bouton
 /// « Annuler l'envoi » porte ce temps restant.

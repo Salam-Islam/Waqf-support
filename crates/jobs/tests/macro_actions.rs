@@ -60,8 +60,17 @@ async fn queued(pool: &PgPool, id: ConversationId, actions: &MacroActions) -> Te
     let command = Command::SendPublicReply { cap, expected: conversation.version(), message };
     let now = Timestamp::from_unix_micros(NOW)?;
     let decided = decide(&State::Opened(Box::new(conversation)), command, now)?;
-    queue_public_reply(pool, QueuedReply { decided: &decided, body: &ReplyBody::parse("Salam")?, now, actions })
-        .await?;
+    queue_public_reply(
+        pool,
+        QueuedReply {
+            decided: &decided,
+            body: &ReplyBody::parse("Salam")?,
+            now,
+            cancel: domain::reply::CancelWindow::default(),
+            actions,
+        },
+    )
+    .await?;
     Ok(message)
 }
 

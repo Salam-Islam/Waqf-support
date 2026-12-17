@@ -608,13 +608,32 @@ async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
     let now = Timestamp::from_unix_micros(NOW)?;
     let (decided, _) = reply(&app, id).await?;
     let none = MacroActions::none();
-    queue_public_reply(&app, QueuedReply { decided: &decided, body: &ReplyBody::parse("Salam")?, now, actions: &none })
-        .await?;
+    queue_public_reply(
+        &app,
+        QueuedReply {
+            decided: &decided,
+            body: &ReplyBody::parse("Salam")?,
+            now,
+            cancel: domain::reply::CancelWindow::default(),
+            actions: &none,
+        },
+    )
+    .await?;
     assert_eq!(count(&pool, "SELECT count(*) FROM reply_actions").await?, 0, "aucune action, aucune ligne");
     let (decided, message) = reply(&app, id).await?;
     let actions = MacroActions::parse(&[&tag], Some("me"), Some("resolve"))?;
     let body = ReplyBody::parse("C'est réglé.")?;
-    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body, now, actions: &actions }).await?;
+    queue_public_reply(
+        &app,
+        QueuedReply {
+            decided: &decided,
+            body: &body,
+            now,
+            cancel: domain::reply::CancelWindow::default(),
+            actions: &actions,
+        },
+    )
+    .await?;
     let row: (String, String, Vec<String>, Option<String>, Option<String>, bool) = sqlx::query_as(
         "SELECT message_id::text, agent_id::text, tags::text[], assign, status, applied_at IS NULL FROM reply_actions",
     )
@@ -639,7 +658,17 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
     let (decided, message) = reply(&app, id).await?;
     let actions = MacroActions::parse(&[], Some("me"), Some("resolve"))?;
     let body = ReplyBody::parse("C'est réglé.")?;
-    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body, now, actions: &actions }).await?;
+    queue_public_reply(
+        &app,
+        QueuedReply {
+            decided: &decided,
+            body: &body,
+            now,
+            cancel: domain::reply::CancelWindow::default(),
+            actions: &actions,
+        },
+    )
+    .await?;
     let taken = store::reply::take_actions(&app, &message.to_string(), now).await?;
     let expected =
         store::reply::TakenActions { author: AgentId::parse(AGENT)?, conversation: id, actions: actions.clone() };
