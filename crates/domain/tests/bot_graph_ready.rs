@@ -496,7 +496,7 @@ fn ac_p5_t1_graph_ready_sensitive_button() {
 /// peuvent viser. Compte les constats `SensitiveNotOfficial`.
 #[cfg(test)]
 fn sensitive_count(
-    kind: FlowKind,
+    kind: &FlowKind,
     first: (ButtonMark, BlockKind),
     second: (ButtonMark, BlockKind),
     s: &Served,
@@ -531,9 +531,9 @@ fn ac_p5_t1_graph_ready_sensitive_button_targets() {
     let team = || BlockKind::Team;
     let main = FlowKind::Default;
     // Délicat vers l'équipe, ordinaire vers une réponse ordinaire : rien.
-    assert_eq!(sensitive_count(main.clone(), (Sensitive, team()), (Ordinary, usable()), &s), 0);
+    assert_eq!(sensitive_count(&main, (Sensitive, team()), (Ordinary, usable()), &s), 0);
     // Deux boutons délicats fautifs : une seule erreur pour le bloc.
-    assert_eq!(sensitive_count(main.clone(), (Sensitive, usable()), (Sensitive, usable()), &s), 1);
+    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Sensitive, usable()), &s), 1);
     // Toute suite qui n'est ni l'équipe ni une réponse : erreur (Marquer, Aller à, Boutons, Identifiant).
     let others = [
         BlockKind::Mark { tag: tag(), next: Some(b(5)) },
@@ -548,16 +548,16 @@ fn ac_p5_t1_graph_ready_sensitive_button_targets() {
         BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(5)), skipped: Some(b(5)) },
     ];
     for other in others {
-        assert_eq!(sensitive_count(main.clone(), (Sensitive, other), (Ordinary, team()), &s), 1);
+        assert_eq!(sensitive_count(&main, (Sensitive, other), (Ordinary, team()), &s), 1);
     }
     // Réponse délicate archivée ou absente : seul le constat de la réponse.
     let mut archived = served();
     archived.responses = vec![(rid(1), ResponseUse::Archived)];
-    assert_eq!(sensitive_count(main.clone(), (Sensitive, usable()), (Ordinary, team()), &archived), 0);
+    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Ordinary, team()), &archived), 0);
     let mut missing = served();
     missing.responses.clear();
-    assert_eq!(sensitive_count(main, (Sensitive, usable()), (Ordinary, team()), &missing), 0);
+    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Ordinary, team()), &missing), 0);
     // Même règle dans un sous-parcours.
     let sub = FlowKind::Sub { exits: vec![Label::parse("Fini").unwrap()] };
-    assert_eq!(sensitive_count(sub, (Sensitive, usable()), (Ordinary, team()), &s), 1);
+    assert_eq!(sensitive_count(&sub, (Sensitive, usable()), (Ordinary, team()), &s), 1);
 }
