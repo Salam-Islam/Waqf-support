@@ -6,6 +6,9 @@
 
 use std::collections::BTreeMap;
 
+mod ops;
+pub use ops::{GraphDraft, GraphOp, GraphOpError};
+
 use super::{Label, Message, Texts};
 use crate::{Locale, ResponseId, TagId, limits};
 
