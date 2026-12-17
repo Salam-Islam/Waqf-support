@@ -2,7 +2,7 @@
 //! mêmes boutons et les mêmes buts, les mêmes textes ; un plan prêt donne un graphe prêt. Textes inventés.
 
 use domain::bot::graph::walk::{Screen, Tap, start, step};
-use domain::bot::graph::{BlockId, BlockKind, ButtonMark, ConvertError, FlowKind, Graph, from_outline};
+use domain::bot::graph::{BlockId, BlockKind, ConvertError, FlowKind, Graph, from_outline};
 use domain::bot::graph_ready::{GraphCode, Served, check_graph};
 use domain::bot::{Label, Level, Line, Message, Outline, ResponseUse, Texts, TopicId, TopicKind, TopicMark, ready};
 use domain::{Locale, ResponseId};
@@ -206,27 +206,17 @@ fn ac_p5_t1_graph_convert_refusals() {
     let short =
         topics_plan(&[vec![(Kind::Team, false)], vec![(Kind::Team, false), (Kind::Team, false)]], TopicMark::Ordinary);
     assert!(matches!(from_outline(&short, Label::parse("P").unwrap()), Err(ConvertError::Graph(_))));
-    // Un seul thème, ou un sujet délicat : refus plutôt qu'une perte (libellé du thème, F-SENSITIVE-3).
+    // Un seul thème : refus plutôt qu'une perte (libellé du thème).
     let single = outline(&[vec![true, false]]);
     assert_eq!(from_outline(&single, Label::parse("P").unwrap()).map(|_| ()), Err(ConvertError::SingleTheme));
     let two = vec![(Kind::Team, false), (Kind::Team, false)];
-    // Un sujet délicat devient un bouton délicat.
+    // Plus de marque « délicat » dans le graphe (choix du propriétaire, 17 déc. 2026) : un sujet délicat se convertit
+    // comme un sujet ordinaire.
     let sensitive = topics_plan(&[two.clone(), two.clone()], TopicMark::Sensitive);
-    let draft = from_outline(&sensitive, Label::parse("P").unwrap()).unwrap();
-    let marks: Vec<ButtonMark> = draft
-        .graph()
-        .flows()
-        .iter()
-        .flat_map(|f| &f.blocks)
-        .filter_map(|b| match &b.kind {
-            BlockKind::Buttons { buttons, .. } if b.id.get() > 2 => {
-                Some(buttons.iter().map(|x| x.mark).collect::<Vec<_>>())
-            }
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    assert_eq!(marks, [ButtonMark::Sensitive; 4]);
+    let ordinary = topics_plan(&[two.clone(), two.clone()], TopicMark::Ordinary);
+    let graph = |plan: &Outline| from_outline(plan, Label::parse("P").unwrap()).map(|d| d.graph().clone());
+    assert!(graph(&sensitive).is_ok());
+    assert_eq!(graph(&sensitive), graph(&ordinary));
     let catch_all = topics_plan(&[two.clone(), two], TopicMark::CatchAll);
     assert!(from_outline(&catch_all, Label::parse("P").unwrap()).is_ok());
     let empty = Outline::from_lines(vec![Line::Welcome { message: messages("Bienvenue.") }], 1).unwrap();
@@ -285,9 +275,8 @@ proptest! {
     #[test]
     fn ac_p5_t1_graph_convert_any_outline(
         shape in proptest::collection::vec(proptest::collection::vec(any_topic(), 2..=9), 2..=9),
-        mark in prop_oneof![Just(TopicMark::Ordinary), Just(TopicMark::Sensitive), Just(TopicMark::CatchAll)],
     ) {
-        let plan = topics_plan(&shape, mark);
+        let plan = topics_plan(&shape, TopicMark::Ordinary);
         let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
         same_walk(&plan, &graph);
         let served = vec![fr(), ar()];
@@ -295,63 +284,5 @@ proptest! {
         let s = Served { locales: served.clone(), responses: answers.clone(), prompts: vec![], pages: vec![], tags: vec![] };
         let graph_errors = check_graph(&graph, &s).iter().any(|f| f.level == Level::Error);
         prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
-    }
-}
-
-/// Usage d'une réponse tiré au hasard : ordinaire, officielle ou refusée par son propre constat.
-#[cfg(test)]
-fn any_use() -> impl Strategy<Value = ResponseUse> {
-    let lengths = vec![(fr(), 40), (ar(), 40)];
-    prop_oneof![
-        Just(ResponseUse::Usable { lengths: lengths.clone() }),
-        Just(ResponseUse::Official { lengths }),
-        Just(ResponseUse::Archived),
-    ]
-}
-
-proptest! {
-    /// F-SENSITIVE-3 : marque tirée par sujet, réponse ordinaire, officielle ou archivée tirée par sujet ; le graphe a
-    /// une erreur « prêt » si et seulement si le plan en a une, et l'erreur de marque tombe sur les mêmes thèmes.
-    #[test]
-    fn ac_p5_t1_graph_convert_sensitive_mix(
-        shape in proptest::collection::vec(
-            proptest::collection::vec((any::<bool>(), proptest::bool::weighted(0.3), any_use()), 2..=9),
-            2..=5,
-        ),
-    ) {
-        let mut lines = vec![Line::Welcome { message: messages("Bienvenue.") }];
-        let mut answers = Vec::new();
-        let mut n = 1;
-        for topics in &shape {
-            lines.push(Line::Theme {
-                id: TopicId::new(n).unwrap(),
-                label: labels("Thème"),
-                message: messages("Choisissez."),
-            });
-            n += 1;
-            for (answer, sensitive, usage) in topics {
-                let kind = if *answer { TopicKind::Answer(rid(n)) } else { TopicKind::Team };
-                if *answer {
-                    answers.push((rid(n), usage.clone()));
-                }
-                let mark = if *sensitive { TopicMark::Sensitive } else { TopicMark::Ordinary };
-                lines.push(Line::Topic { id: TopicId::new(n).unwrap(), label: labels("Sujet"), kind, mark });
-                n += 1;
-            }
-        }
-        let plan = Outline::from_lines(lines, n).unwrap();
-        let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
-        same_walk(&plan, &graph);
-        let served = vec![fr(), ar()];
-        let s = Served { locales: served.clone(), responses: answers.clone(), prompts: vec![], pages: vec![], tags: vec![] };
-        let findings = check_graph(&graph, &s);
-        let graph_errors = findings.iter().any(|f| f.level == Level::Error);
-        prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
-        let flagged = findings.iter().filter(|f| f.code == GraphCode::SensitiveNotOfficial).count();
-        let expected = shape
-            .iter()
-            .filter(|t| t.iter().any(|(a, s, u)| *a && *s && matches!(u, ResponseUse::Usable { .. })))
-            .count();
-        prop_assert_eq!(flagged, expected);
     }
 }
