@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 mod ops;
+pub mod walk;
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
 
 use super::{Label, Message, Texts};
