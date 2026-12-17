@@ -1,12 +1,11 @@
 //! Règles « prêt » (bloquent la mise en ligne) et conseils (ne bloquent jamais) du graphe du bot (ADR 0019, BOT §16).
-//! Un constat ne porte que des codes et des identifiants : jamais de texte.
+//! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas encore ici (convertisseur de P5-T1e4) :
+//! la marque « procédure officielle » des sujets délicats (F-SENSITIVE-3) et l'état de l'étiquette d'un bloc Marquer.
 
 use std::collections::BTreeSet;
 
 use super::graph::compile;
-use super::graph::{
-    BlockId, BlockKind, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
-};
+use super::graph::{BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger};
 use super::{Label, Level, ResponseUse, Texts, length};
 use crate::{Locale, ResponseId, TagId, limits};
 
@@ -39,8 +38,6 @@ pub enum GraphCode {
     PathNotAllowed,
     /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
     TagUnavailable,
-    /// Un bouton délicat ne mène pas directement à l'équipe ou à une réponse « procédure officielle » (F-SENSITIVE-3).
-    SensitiveNotOfficial,
     /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
     TableTooLarge,
     LongLabel,
@@ -193,10 +190,6 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
                     if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
                         out.push(Level::Advice, GraphCode::ManyButtons, place, None);
                     }
-                    let sensitive = buttons.iter().filter(|b| b.mark == ButtonMark::Sensitive);
-                    if sensitive.filter_map(|b| b.next).any(|t| !official(flow, served, t)) {
-                        out.push(Level::Error, GraphCode::SensitiveNotOfficial, place, None);
-                    }
                 }
                 BlockKind::Answer(id) => {
                     out.answer(place, served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
@@ -215,27 +208,6 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
         }
     }
     out.0
-}
-
-/// Suite admise pour un bouton délicat : un bloc Équipe, ou une Réponse officielle ou déjà refusée par son propre
-/// constat, comme pour un sujet délicat du plan (`bot::ready`). Liste exhaustive : une nouvelle sorte de réponse
-/// devra être classée ici.
-fn official(flow: &Flow, served: &Served, target: BlockId) -> bool {
-    match flow.blocks.iter().find(|b| b.id == target).map(|b| &b.kind) {
-        Some(BlockKind::Team) => true,
-        Some(BlockKind::Answer(id)) => match served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u) {
-            Some(ResponseUse::Usable { .. }) => false,
-            None
-            | Some(
-                ResponseUse::Official { .. }
-                | ResponseUse::AgentsOnly
-                | ResponseUse::Archived
-                | ResponseUse::EmailVariables
-                | ResponseUse::LinkRefused,
-            ) => true,
-        },
-        _ => false,
-    }
 }
 
 /// Blocs atteints depuis le Début (premier bloc, garanti par `Graph::new`) ; chaque bloc n'est visité qu'une fois.

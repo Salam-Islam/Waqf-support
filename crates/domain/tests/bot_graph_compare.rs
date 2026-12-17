@@ -1,8 +1,8 @@
 //! P5-T1e7 : comparaison de deux graphes du bot (BOT §6 et §16), en codes et identifiants seulement. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, GraphChange, GraphDraft,
-    GraphOp, PromptCode, TextOf, Trigger, compare,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphChange, GraphDraft, GraphOp,
+    PromptCode, TextOf, Trigger, compare,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId};
@@ -52,10 +52,7 @@ fn block(n: u32, kind: BlockKind) -> Block {
 fn buttons(targets: &[Option<u32>]) -> BlockKind {
     BlockKind::Buttons {
         text: text("Que voulez-vous ?"),
-        buttons: targets
-            .iter()
-            .map(|t| Button { label: label("Choix"), next: t.map(b), mark: ButtonMark::Ordinary })
-            .collect(),
+        buttons: targets.iter().map(|t| Button { label: label("Choix"), next: t.map(b) }).collect(),
     }
 }
 
@@ -114,7 +111,7 @@ fn kind_of(all: &mut [Flow], id: u32) -> &mut BlockKind {
 #[cfg(test)]
 fn ac_p5_t1_graph_compare_blocks() {
     assert_eq!(changed(|_| {}), []);
-    // Texte d'un message dans une langue ajoutée, libellé d'un bouton, marque, lien.
+    // Texte d'un message dans une langue ajoutée, libellé d'un bouton, lien.
     assert_eq!(
         changed(|all| {
             *kind_of(all, 6) = BlockKind::Message {
@@ -134,15 +131,10 @@ fn ac_p5_t1_graph_compare_blocks() {
                 && let Some(second) = buttons.get_mut(1)
             {
                 second.label = label("Autre");
-                second.mark = ButtonMark::Sensitive;
                 second.next = Some(b(3));
             }
         }),
-        [
-            GraphChange::Links(b(2)),
-            GraphChange::Text { block: b(2), at: TextOf::Button(1), locale: fr() },
-            GraphChange::ButtonMark(b(2)),
-        ]
+        [GraphChange::Links(b(2)), GraphChange::Text { block: b(2), at: TextOf::Button(1), locale: fr() },]
     );
     // Autre réponse ; autre sorte ; bloc ajouté et retiré.
     assert_eq!(changed(|all| *kind_of(all, 3) = answer(2)), [GraphChange::Kind(b(3))]);
@@ -292,7 +284,7 @@ fn ac_p5_t1_graph_compare_sub_flows() {
         }),
         [GraphChange::Kind(b(9)), GraphChange::FlowAdded(f(4))]
     );
-    // Un bouton de plus : liens seulement, pas de marque.
+    // Un bouton de plus : liens seulement, pas de libellé.
     assert_eq!(after(&|all| *kind_of(all, 2) = buttons(&[Some(3), Some(4), Some(4)])), [GraphChange::Links(b(2))]);
 }
 
@@ -320,7 +312,6 @@ fn any_kind() -> impl Strategy<Value = BlockKind> {
                     .map(|(i, t)| Button {
                         label: label(if flag && i == 0 { "Autre" } else { "Choix" }),
                         next: t.map(b),
-                        mark: if t.is_some_and(|n| n % 2 == 0) { ButtonMark::Sensitive } else { ButtonMark::Ordinary },
                     })
                     .collect(),
             },
@@ -368,7 +359,7 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
 }
 
 /// Un geste de l'éditeur, ou une retouche du bloc de ce numéro qui garde sa sorte et ses liens : autre texte du bloc,
-/// libellé et marque du premier bouton échangés.
+/// libellé du premier bouton échangé.
 #[cfg(test)]
 #[derive(Debug, Clone)]
 enum Gesture {
@@ -390,10 +381,6 @@ fn retouched(kind: &BlockKind) -> Option<BlockKind> {
             let mut buttons = buttons.clone();
             if let Some(first) = buttons.first_mut() {
                 first.label = if first.label == label("Choix") { label("Autre") } else { label("Choix") };
-                first.mark = match first.mark {
-                    ButtonMark::Ordinary => ButtonMark::Sensitive,
-                    ButtonMark::Sensitive => ButtonMark::Ordinary,
-                };
             }
             Some(BlockKind::Buttons { text: swap(text), buttons })
         }
@@ -446,7 +433,7 @@ proptest! {
                 GraphChange::FlowRemoved(id) => flow_in(&x, id) && !flow_in(&y, id),
                 GraphChange::BlockRemoved(id) => home(&x, id).is_some() && home(&x, id) != home(&y, id),
                 GraphChange::BlockAdded(id) => home(&y, id).is_some() && home(&x, id) != home(&y, id),
-                GraphChange::Kind(id) | GraphChange::Links(id) | GraphChange::ButtonMark(id)
+                GraphChange::Kind(id) | GraphChange::Links(id)
                 | GraphChange::Text { block: id, .. } => home(&x, id).is_some() && home(&x, id) == home(&y, id),
             };
             prop_assert!(known, "{change:?}");

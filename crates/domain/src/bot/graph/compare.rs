@@ -2,7 +2,7 @@
 //! en texte (l'écran insère les libellés). Sert à la relecture (couche « Changements »), au retour arrière (écarts à
 //! confirmer, P5-T3b4b2) et aux changements à risque (V1, codes de l'alerte X48). Ordre fixe : chaque parcours du
 //! graphe d'arrivée dans l'ordre (ajout, ou rang, nom, sorte et déclencheur, ordre des blocs, puis ses blocs dans
-//! l'ordre : ajout, ou sorte, liens, texte du bloc puis de chaque bouton par langue, marques ; puis ses blocs
+//! l'ordre : ajout, ou sorte, liens, texte du bloc puis de chaque bouton par langue ; puis ses blocs
 //! retirés), puis les parcours retirés. Les boutons se comparent rang par rang : retirer un bouton au milieu annonce
 //! aussi le libellé des suivants. Déplacer un parcours annonce chaque parcours dont le rang change.
 //! Deux graphes égaux ne donnent rien, et deux graphes différents donnent au moins un écart.
@@ -42,8 +42,6 @@ pub enum GraphChange {
         at: TextOf,
         locale: Locale,
     },
-    /// Marque « délicat » d'au moins un bouton présent des deux côtés (le nombre de boutons relève de `Links`).
-    ButtonMark(BlockId),
 }
 
 fn texts<T: AsRef<str> + PartialEq>(
@@ -94,9 +92,6 @@ fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
             out.extend(texts(a, b, id, TextOf::Block));
             for (i, (p, q)) in x.iter().zip(y).enumerate() {
                 out.extend(texts(&p.label, &q.label, id, TextOf::Button(i)));
-            }
-            if x.iter().zip(y).any(|(p, q)| p.mark != q.mark) {
-                out.push(GraphChange::ButtonMark(id));
             }
         }
         _ => {}
