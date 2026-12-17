@@ -112,8 +112,9 @@ jobs:
           export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
           cargo kani setup
-          # Une preuve par cœur du runner, en parallèle (option stable depuis Kani 0.63, qui exige la sortie `terse`) : mêmes preuves, même verdict.
-          cargo kani --tests -p domain -j "$(nproc)" --output-format=terse
+          # Deux preuves à la fois (option stable depuis Kani 0.63, qui exige la sortie `terse`) : mêmes preuves, même verdict.
+          # Pas quatre : le runner (16 Gio) a été arrêté, faute de mémoire probablement, avec quatre preuves de front (PR 214).
+          cargo kani --tests -p domain -j 2 --output-format=terse
 
   # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
   # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job. Cache Cargo relu sans être écrit (il est rempli par `check`).
