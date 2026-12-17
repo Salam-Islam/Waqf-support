@@ -25,20 +25,15 @@ pub fn layout(graph: &Graph, flow: FlowId) -> Option<Vec<(BlockId, Cell)>> {
         .flat_map(|(p, b)| b.kind.exits().into_iter().enumerate().map(move |(e, t)| (p, e, t)))
         .filter_map(|(p, e, t)| Some((p, e, rank(t?)?)))
         .collect();
-    // Colonnes : relaxations successives, au plus une par bloc (sans boucle, la plus longue marche a moins de
-    // `count` liens).
+    // Colonnes : relaxations successives, une par bloc (sans boucle, la plus longue marche a moins de `count` liens ;
+    // au plus 150 blocs par parcours, donc pas d'arrêt anticipé à garder).
     let mut column = vec![0_usize; count];
     for _ in 0..count {
-        let mut moved = false;
         for &(p, _, c) in &links {
             let want = column.get(p).map_or(0, |x| x + 1);
-            if let Some(slot) = column.get_mut(c).filter(|slot| **slot < want) {
-                *slot = want;
-                moved = true;
+            if let Some(slot) = column.get_mut(c) {
+                *slot = (*slot).max(want);
             }
-        }
-        if !moved {
-            break;
         }
     }
     // Rangées, colonne par colonne : un parent est toujours dans une colonne plus à gauche, déjà rangée.
