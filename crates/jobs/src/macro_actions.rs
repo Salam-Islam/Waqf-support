@@ -59,15 +59,16 @@ pub async fn apply(pool: &PgPool, message: &str, now: Timestamp) -> Result<(), R
                     Err(_) => break,
                 },
             };
-            if run(&repo, taken.conversation, command, now).await? != Ran::Stale {
-                break;
+            match run(&repo, taken.conversation, command, now).await? {
+                Ran::Stale => {}
+                Ran::Done => break,
             }
         }
     }
     Ok(())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Ran {
     Done,
     Stale,

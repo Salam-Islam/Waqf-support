@@ -55,11 +55,8 @@ const MACRO_PREFIX: &str = "macro_";
 
 fn macro_fields(form: &[u8]) -> Option<MacroActions> {
     let (mut tags, mut assign, mut status) = (Vec::new(), None, None);
-    let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
-    if all.len() > limits::REPLY_FORM_MAX_FIELDS {
-        return None;
-    }
-    for (key, value) in all {
+    // Lu après `fields`, qui a refusé un formulaire de plus de `REPLY_FORM_MAX_FIELDS` champs.
+    for (key, value) in url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS) {
         let slot = match key.as_ref() {
             "macro_tag" => {
                 tags.push(value.into_owned());
