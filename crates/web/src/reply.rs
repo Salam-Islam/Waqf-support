@@ -173,7 +173,11 @@ pub(crate) async fn post(
                 return Ok(Outcome::Confirm(others));
             }
         }
-        queue_public_reply(&state.pool, QueuedReply { decided: &decided, body: &body, now }).await?;
+        queue_public_reply(
+            &state.pool,
+            QueuedReply { decided: &decided, body: &body, now, cancel: state.settings.reply_cancel },
+        )
+        .await?;
         Ok::<_, RepoError>(Outcome::Queued)
     };
     let refused = |code, id| status(&state, &headers, code, id);

@@ -332,11 +332,14 @@ pub const REPLY_RESEND_MAX: u32 = 3;
 /// redémarrage) : l'écriture est idempotente et le bail de la ligne laisse le temps. Au-delà, résultat inconnu.
 pub const SEND_RECORD_ATTEMPTS: u32 = 3;
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
-/// part pas avant.
+/// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).
 pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
+/// Délai d'annulation le plus long que la configuration accepte, en secondes.
+pub const REPLY_CANCEL_WINDOW_MAX_SECS: u64 = 30;
 /// Pastille d'une réponse encore en file (P1-T20h) : la page relit la pastille toutes les `DELIVERY_REFRESH_INTERVAL_SECS`
 /// secondes, tant que la réponse a moins de `DELIVERY_REFRESH_WINDOW_SECS` secondes ; après, un rechargement suffit. Deux
-/// minutes couvrent le délai d'annulation, le premier envoi et la première relance (`OUTBOX_BACKOFF_SECS`, 60 s).
+/// minutes couvrent le délai d'annulation le plus long (`REPLY_CANCEL_WINDOW_MAX_SECS`), le premier envoi et la première
+/// relance (`OUTBOX_BACKOFF_SECS`, 60 s).
 pub const DELIVERY_REFRESH_INTERVAL_SECS: u64 = 5;
 pub const DELIVERY_REFRESH_WINDOW_SECS: u64 = 120;
 /// Formulaire de renvoi : un identifiant de message, rien d'autre.

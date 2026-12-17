@@ -131,7 +131,16 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
     let cap = can_reply(&testkit::active_principal(AgentId::parse(AISHA)?, Role::Agent)?)?;
     let command = Command::SendPublicReply { cap, expected: c.version(), message: new_message_id(&app).await? };
     let decided = decide(&state, command, at(10)?)?;
-    queue_public_reply(&app, QueuedReply { decided: &decided, body: &body("Salam")?, now: at(10)? }).await?;
+    queue_public_reply(
+        &app,
+        QueuedReply {
+            decided: &decided,
+            body: &body("Salam")?,
+            now: at(10)?,
+            cancel: domain::reply::CancelWindow::default(),
+        },
+    )
+    .await?;
     assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none());
     assert!(drafts::read(&mut *app.acquire().await?, &bilal, id).await?.is_some());
     let stale = drafts::save(&app, &aisha, id, &body("Salam")?, Version::new(0)?, at(11)?).await?;

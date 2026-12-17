@@ -24,8 +24,9 @@ struct Message {
     id: String,
     /// Bouton « renvoyer » : seulement pour un envoi au résultat inconnu, et pour qui peut répondre (P1-T9c2).
     resend: bool,
-    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre, et seulement dans la fenêtre de
-    /// 10 s (P1-T9c3) ; la valeur est le temps restant en millisecondes, que le script de la page utilise pour le retirer.
+    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre, et seulement pendant le délai
+    /// réglé, 10 s par défaut (P1-T9c3, P1-T9c5) ; la valeur est le temps restant en millisecondes, que le script de la
+    /// page utilise pour le retirer.
     cancel: Option<u64>,
     cancel_until_us: Option<i64>,
     /// Heure seule (UTC) : le jour est porté par le séparateur de jour ; `at` (infobulle) est complet.

@@ -34,6 +34,8 @@ pub struct Settings {
     pub conversation_prefix: domain::ConversationPrefix,
     /// Liens permis dans les réponses de la bibliothèque (BOT §4, P1-T12c) : hôte exact et début de chemin.
     pub allowed_links: domain::response::AllowedLinks,
+    /// Délai d'annulation d'une réponse (P1-T9c5) : la réponse part à sa fin.
+    pub reply_cancel: domain::reply::CancelWindow,
 }
 
 /// Origine publique du service (`https://support.example.org`), comparée à l'en-tête `Origin` des requêtes qui modifient un état.

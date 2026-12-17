@@ -1372,7 +1372,7 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   expect(first).toBeLessThanOrEqual(10);
   const button = form.getByRole("button");
   await expect(button).toHaveAccessibleName("Annuler l'envoi");
-  await expect(button).toHaveAccessibleDescription("possible pendant 10 secondes après l'envoi");
+  await expect(button).toHaveAccessibleDescription("possible pendant quelques secondes après l'envoi");
   const status = tab.locator("#cancel-expired[role=status]");
   await expect(status).toHaveCount(1);
   await expect(status).toHaveText("");

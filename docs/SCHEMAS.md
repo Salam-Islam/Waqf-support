@@ -338,9 +338,9 @@ sequenceDiagram
     W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
   end
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
   W-->>A: page mise à jour, annulation possible
-  opt dans les 10 secondes, par son auteur
+  opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
     W->>P: outbox annulée, message cancelled
   end
