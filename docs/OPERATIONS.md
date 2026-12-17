@@ -260,7 +260,10 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Bot après une restauration** (X39) : au premier démarrage sur une base restaurée (export rejoué ou reprise à un instant passé),
   l'application voit que l'instance PostgreSQL a changé et arrête le bot s'il tournait (alerte aux administrateurs, audit
   `bot.restore.detected`). Relire la version désignée, puis un administrateur relance. Une mise à niveau majeure de PostgreSQL
-  produit le même arrêt.
+  et la bascule sur un serveur secondaire (nouvelle ligne de temps, vue au plus tard au démarrage suivant) produisent le même
+  arrêt. Non détecté : un instantané du disque ou de la machine remis en place (même instance, même ligne de temps) et une
+  copie faite avant le premier démarrage avec la migration 0047 ; dans ces cas, arrêter le bot à la main avant d'ouvrir le
+  service.
 - **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.

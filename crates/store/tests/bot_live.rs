@@ -177,8 +177,12 @@ async fn ac_p5_t3_concurrent_stops_one_effect(pool: PgPool) -> R {
 }
 
 async fn instance(pool: &PgPool) -> Result<Instance, BotStoreError> {
+    // Avec les droits de l'application : un retrait futur de ces droits ne doit pas couper le contrôle en silence.
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
-    bot_live::check_instance(&mut conn, now().map_err(|_| BotStoreError::Corrupt)?).await
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await.map_err(BotStoreError::from)?;
+    let found = bot_live::check_instance(&mut conn, now().map_err(|_| BotStoreError::Corrupt)?).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await.map_err(BotStoreError::from)?;
+    found
 }
 
 /// X39 : la base porte l'empreinte de l'instance PostgreSQL qui l'a servie (identifiant du système, ligne de temps,
