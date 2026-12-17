@@ -13,6 +13,17 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 |---|---|---|
 | AC-RBAC-1-1 | P1-T8b, P1-T9a | `ac_p1_t8_viewer_cannot_see_reply_button`, `ac_p1_t9a_viewer_reply_forbidden` |
 | AC-RBAC-1-2 | P0-T4 | `ac_p0_t4_permission_matrix_exhaustive` |
+| AC-RBAC-2-1 | P5-T14 | `ac_p5_t14_rights_table_exhaustive`, `ac_p5_t14_grant_on_non_agent_refused`, `ac_p5_t14_grant_dependencies_enforced` |
+| AC-RBAC-2-2 | P5-T14 | `ac_p5_t14_viewer_attachment_forbidden` |
+| AC-RBAC-2-3 | P5-T14 | `ac_p5_t14_kb_editor_converted` |
+| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds` |
+| AC-RBAC-4-1 | P5-T14 | `ac_p5_t14_cannot_change_own_rights` |
+| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_owner_only_by_server_command` |
+| AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command` |
+| AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced` |
+| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
+| AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only` |
+| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
 | AC-AUTH-2 | P0-T8a | `ac_p0_t8a_invitation_single_use`, `ac_p0_t8a_invitation_concurrent_accepts_single_winner` |
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |
@@ -48,7 +59,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
 | AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
-| AC-BOT-7 | P5-T3 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries` |
+| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
 | AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
 | AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` |
@@ -57,7 +68,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-13 | P5-T7 | `ac_p5_t7_every_gesture_has_keyboard_path` |
 | AC-BOT-14 | P5-T1 | `prop_bot_outline_to_graph_ready`, `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_any_outline` |
 | AC-BOT-15 | P5-T11 | `ac_p5_t11_block_text_never_markup` |
-| AC-BOT-16 | P5-T13 | `ac_p5_t13_delegate_cannot_delegate`, `ac_p5_t13_delegation_respects_lockout_and_second_person` |
+| AC-BOT-16 | P5-T14 | `ac_p5_t14_grantee_cannot_grant`, `ac_p5_t14_grant_respects_lockout_and_second_person` |
 | AC-BOT-17 | P5-T10 | `ac_p5_t10_stopped_flow_same_as_absent` |
 | AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` |
 | AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` |
@@ -79,7 +90,8 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 
 | Exigence | Tâche |
 |---|---|
-| F-RBAC-1 | P0-T4 |
+| F-RBAC-1 | P0-T4, P5-T14 |
+| F-RBAC-2 à F-RBAC-5 | P5-T14 |
 | F-AUTH-1 à F-AUTH-6 | P0-T8a, P0-T8b, P0-T8c (premier admin) |
 | F-MAIL-IN-1 à F-MAIL-IN-9 | P1-T1a à P1-T7 |
 | F-MAIL-OUT-1 à F-MAIL-OUT-6 | P1-T9a, P1-T9b, P1-T9c, P1-T10 |
@@ -100,11 +112,11 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-1 à F-BOT-4 | P5-T1, P5-T2, P5-T4 |
 | F-BOT-6, F-BOT-7, F-BOT-9 | P5-T3, P5-T5, P5-T6 |
 | F-BOT-8 | P5-T5, P5-T6, P5-T7 ; essai d'usage de chaque palier (BOT §2) ; import du vrai contenu : P5-T9 |
-| F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T13 (ADR 0019, BOT §16) |
+| F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T14 (ADR 0019, BOT §16) |
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
 | F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
-| F-BULLETIN-1 à F-BULLETIN-3 | P4-T4 |
+| F-BULLETIN-1 à F-BULLETIN-3 | P4-T4, P5-T14 (droit D24 de la réponse groupée) |
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |
 | F-AI-SAFETY | P6-T1, P6-T5 |
