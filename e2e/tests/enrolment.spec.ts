@@ -1775,15 +1775,22 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   // vidée. Aucune violation axe en français et en arabe, thème clair et sombre. Suit `ac_p1_t12_macro_actions_e2e`.
   const number = replyableConversation("Actions sous le champ");
   const queued = (tab: Page) => tab.locator("#reply-actions");
+  // Entrée seulement une fois la réponse choisie : la liste des réponses arrive après l'ouverture de la palette.
+  const insert = async (tab: Page) => {
+    await tab.locator("#reply-body").press("Control+k");
+    await tab.keyboard.type("heure pri");
+    const option = tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" });
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await tab.keyboard.press("Enter");
+    await expect(tab.locator("#palette")).toBeHidden();
+  };
   for (const language of ["fr", "ar"]) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
       await tab.setViewportSize(laptop);
       await tab.goto(`/c/WS-${number}`);
       await expect(queued(tab)).toBeHidden();
-      await tab.locator("#reply-body").press("Control+k");
-      await tab.keyboard.type("heure pri");
-      await tab.keyboard.press("Enter");
+      await insert(tab);
       await expect(queued(tab).getByRole("listitem")).toHaveCount(3);
       const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
@@ -1801,14 +1808,13 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   await tab.goto(`/c/WS-${number}`);
   const field = tab.locator("#reply-body");
   for (let i = 0; i < 2; i++) {
-    await field.press("Control+k");
-    await tab.keyboard.type("heure pri");
-    await tab.keyboard.press("Enter");
+    await insert(tab);
     await expect(field).toBeFocused();
   }
   const chips = queued(tab).getByRole("listitem");
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
   await expect(chips).toHaveText(["Étiquette Horaires×", "Assigner à moi×", "Résoudre×"]);
+  await expect(tab.locator("#reply-insert-note")).toContainText("Actions après l'envoi : 3");
   const remove = queued(tab).getByRole("button", { name: "Retirer Résoudre" });
   await remove.focus();
   await remove.press("Enter");

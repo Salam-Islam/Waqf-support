@@ -357,4 +357,5 @@ macro-actions-error = action refusée : plus de 5 étiquettes, étiquette archiv
 macro-actions-unavailable = indisponible, à retirer
 macro-actions-queued = Après l'envoi
 macro-actions-remove = Retirer
+macro-actions-queued-count = Actions après l'envoi :
 macro-actions-queued-me = moi

@@ -357,4 +357,5 @@ macro-actions-error = رُفض الإجراء: أكثر من 5 وسوم، أو �
 macro-actions-unavailable = غير متاح، يجب حذفه
 macro-actions-queued = بعد الإرسال
 macro-actions-remove = إزالة
+macro-actions-queued-count = إجراءات بعد الإرسال:
 macro-actions-queued-me = أنا

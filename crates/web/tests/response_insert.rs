@@ -325,7 +325,10 @@ async fn ac_p1_t12_insert_returns_macro_actions(pool: PgPool) -> R<()> {
     let got = json(&String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?)?;
     assert_eq!(got["actions"][0]["label"], "شاشة");
     assert_eq!(got["actions"][1], serde_json::json!({ "name": "macro_assign", "value": other_id, "label": "OMAR" }));
-    assert_eq!(got["actions"][2]["value"], "resolve");
+    assert_eq!(
+        got["actions"][2],
+        serde_json::json!({ "name": "macro_status", "value": "resolve", "label": "تمت المعالجة" })
+    );
     assert_eq!(got["actions"].as_array().map(Vec::len), Some(3));
     // Compte désactivé : l'assignation est omise.
     sqlx::query(set).bind(&id).bind(Vec::<String>::new()).bind(&gone_id).bind(None::<String>).execute(&pool).await?;

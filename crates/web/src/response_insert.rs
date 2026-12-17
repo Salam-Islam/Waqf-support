@@ -116,7 +116,10 @@ pub(crate) async fn insert(
         };
         let response = responses::get(&mut conn, id).await?;
         let agent = store::agents::display_name(&mut conn, reply.agent()).await?;
-        let catalogue = store::tags::list(&mut conn).await.map_err(|_| ResponsesError::Corrupt)?;
+        let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
+            tracing::error!(%error, "réponse : catalogue des étiquettes illisible");
+            ResponsesError::Corrupt
+        })?;
         let agents = store::agents::assignable(&mut conn).await?;
         Ok((context, response, agent, catalogue, agents))
     };
