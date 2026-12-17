@@ -207,8 +207,10 @@ fn ac_p5_t1_graph_sub_flows_one_level() {
     assert_eq!(Graph::new(vec![call(5, 1), sub(5, 0, 0)]), Err(GraphError::SubExits(f(5))));
     assert!(Graph::new(vec![call(5, 9), sub(5, 9, 8)]).is_ok());
     assert_eq!(Graph::new(vec![call(5, 10), sub(5, 10, 0)]), Err(GraphError::SubExits(f(5))));
-    // Sous-parcours encore absent : la vérification « prêt » le signalera.
+    // Sous-parcours encore absent : la vérification « prêt » le signalera ; de 1 à 9 suites.
     assert!(Graph::new(vec![call(5, 3)]).is_ok());
+    assert!(Graph::new(vec![call(5, 9)]).is_ok());
+    assert_eq!(Graph::new(vec![call(5, 10)]), Err(GraphError::Exits(b(2))));
     // Un seul niveau : un sous-parcours n'appelle rien ; « Aller à » vise un sous-parcours ; une fin n'est que dans un
     // sous-parcours.
     let nested = flow(
@@ -271,7 +273,7 @@ fn ac_p5_t1_graph_sizes_bounded() {
 fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     // Préfixe de chemin : commence par « / », caractères sûrs, longueur bornée.
     for good in ["/", "/aide", "/fr/aide-en-ligne_2.html"] {
-        assert!(PathPrefix::parse(good).is_ok(), "{good}");
+        assert_eq!(PathPrefix::parse(good).unwrap().as_str(), good);
     }
     let long = format!("/{}", "a".repeat(limits::BOT_TRIGGER_PATH_MAX_CHARS));
     for bad in ["", "aide", "/a b", "/a?b=1", "/a#b", "//hôte", "/a/../b", "/./a", "/a/..", long.as_str()] {
@@ -292,7 +294,7 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     let locales = FlowKind::Main(Trigger { channels: vec![], paths: vec![], locales: vec![fr(), fr()] });
     assert_eq!(Graph::new(vec![flow(1, locales, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     // Identifiant demandé : code de la liste fermée de la configuration ; Réponse et Marquer.
-    assert!(PromptCode::parse("numero_mosquee").is_ok());
+    assert_eq!(PromptCode::parse("numero_mosquee").unwrap().as_str(), "numero_mosquee");
     assert!(PromptCode::parse(&"a".repeat(limits::BOT_PROMPT_CODE_MAX_CHARS)).is_ok());
     for bad in ["", "Numero", "numéro", &"a".repeat(33)] {
         assert!(PromptCode::parse(bad).is_err(), "{bad}");

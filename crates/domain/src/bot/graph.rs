@@ -181,7 +181,6 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    /// Les sorties, dans l'ordre ; `None` pour une sortie non reliée.
     pub fn exits(&self) -> Vec<Option<BlockId>> {
         match self {
             Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![*next],
@@ -284,7 +283,6 @@ impl Graph {
     }
 }
 
-/// Aucun élément en double (listes de quelques éléments).
 fn distinct<T: PartialEq>(items: &[T]) -> bool {
     items.iter().enumerate().all(|(i, a)| items.iter().skip(i + 1).all(|b| a != b))
 }
@@ -356,6 +354,9 @@ fn depth(flow: &Flow, subs: &[(FlowId, usize)]) -> Result<usize, GraphError> {
     let (mut done, mut deepest) = (0, 0);
     while let Some(block) = ready.pop() {
         done += 1;
+        if done > flow.blocks.len() {
+            return Err(GraphError::Cycle(flow.id));
+        }
         let here = best.get(&block.id).copied();
         deepest = deepest.max(here.unwrap_or(0));
         for target in block.kind.exits().into_iter().flatten() {
