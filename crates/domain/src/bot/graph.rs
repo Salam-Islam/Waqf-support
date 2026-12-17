@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 mod convert;
+pub mod layout;
 mod ops;
 mod table;
 pub mod walk;
