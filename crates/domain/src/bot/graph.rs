@@ -1,0 +1,383 @@
+//! Graphe du bot (P5-T1e1, ADR 0019, BOT §16) : parcours ordonnés par priorité (le parcours par défaut en dernier) et
+//! sous-parcours (sorties nommées, un niveau d'appel), faits de blocs typés, le Début en premier ; chaque sortie porte un
+//! lien au plus vers un bloc du même parcours. [`Graph::new`] refuse tout graphe qui ne tient pas les règles « bien
+//! formé », quel que soit le chemin ; ce qui ne bloque que la mise en ligne relève de « prêt » (e2). La disposition
+//! (positions, notes) vit hors du contenu (`bot_layout`, ADR 0019 §3).
+
+use std::collections::BTreeMap;
+
+use super::{Label, Message, Texts};
+use crate::{Locale, ResponseId, TagId, limits};
+
+/// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum GraphError {
+    #[error("identifiant, chemin ou code invalide")]
+    Invalid,
+    #[error("trop de parcours")]
+    TooManyFlows,
+    #[error("trop de blocs dans le bot")]
+    TooManyBlocks,
+    #[error("trop de blocs dans le parcours {0:?}")]
+    FlowBlocks(FlowId),
+    #[error("parcours {0:?} en double")]
+    DuplicateFlow(FlowId),
+    #[error("bloc {0:?} en double")]
+    DuplicateBlock(BlockId),
+    #[error("le parcours {0:?} doit commencer par le Début, et lui seul")]
+    Start(FlowId),
+    #[error("parcours par défaut en double, ou parcours {0:?} placé après lui")]
+    DefaultMisplaced(FlowId),
+    #[error("déclencheur du parcours {0:?} invalide")]
+    Trigger(FlowId),
+    #[error("sorties du sous-parcours {0:?} : de 1 à 9")]
+    SubExits(FlowId),
+    #[error("nombre de boutons du bloc {0:?} hors limites")]
+    Buttons(BlockId),
+    #[error("sortie du bloc {0:?} absente du sous-parcours")]
+    Exits(BlockId),
+    #[error("le bloc {0:?} vise un bloc inconnu")]
+    UnknownLink(BlockId),
+    #[error("le bloc {0:?} vise un autre parcours")]
+    CrossFlow(BlockId),
+    #[error("le bloc {0:?} vise un Début")]
+    LinkToStart(BlockId),
+    #[error("boucle dans le parcours {0:?}")]
+    Cycle(FlowId),
+    #[error("parcours {0:?} trop profond")]
+    TooDeep(FlowId),
+    #[error("appel de parcours refusé (bloc {0:?})")]
+    Call(BlockId),
+}
+
+/// Identifiant d'un bloc, unique dans le bot, jamais réutilisé (zéro exclu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BlockId(u32);
+
+impl BlockId {
+    pub fn new(n: u32) -> Result<Self, GraphError> {
+        if n == 0 { Err(GraphError::Invalid) } else { Ok(Self(n)) }
+    }
+    pub fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Identifiant d'un parcours ou d'un sous-parcours, unique dans le bot (zéro exclu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FlowId(u32);
+
+impl FlowId {
+    pub fn new(n: u32) -> Result<Self, GraphError> {
+        if n == 0 { Err(GraphError::Invalid) } else { Ok(Self(n)) }
+    }
+}
+
+/// Début de chemin d'une page du site : « / » puis lettres et chiffres ASCII, « / », « - », « _ », « . » ; ni « // »,
+/// ni segment « . » ou « .. », ni paramètre, ni ancre. Il est relu avec la liste des sites autorisés à la vérification « prêt ».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathPrefix(String);
+
+impl PathPrefix {
+    pub fn parse(input: &str) -> Result<Self, GraphError> {
+        let safe = input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+            && !input.split('/').any(|segment| segment == "." || segment == "..");
+        if !input.starts_with('/') || !safe || input.contains("//") || input.len() > limits::BOT_TRIGGER_PATH_MAX_CHARS
+        {
+            return Err(GraphError::Invalid);
+        }
+        Ok(Self(input.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Code d'une demande d'identifiant, pris dans la liste fermée de la configuration (vérifiée à « prêt ») :
+/// 1 à 32 caractères parmi « a » à « z » et « _ ».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptCode(String);
+
+impl PromptCode {
+    pub fn parse(input: &str) -> Result<Self, GraphError> {
+        let fits = !input.is_empty() && input.len() <= limits::BOT_PROMPT_CODE_MAX_CHARS;
+        if !fits || !input.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+            return Err(GraphError::Invalid);
+        }
+        Ok(Self(input.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Bouton du site ou application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Site,
+    App,
+}
+
+/// Conjonction de critères en liste fermée (W3) ; une liste vide ne filtre pas. Ni cookie, ni identifiant, ni historique.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trigger {
+    pub channels: Vec<Channel>,
+    pub paths: Vec<PathPrefix>,
+    pub locales: Vec<Locale>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlowKind {
+    /// Parcours à déclencheur ; sa place dans la liste est sa priorité.
+    Main(Trigger),
+    /// « Tout le reste » : un seul, après tous les parcours à déclencheur.
+    Default,
+    /// Sous-parcours : sans déclencheur, sorties nommées.
+    Sub { exits: Vec<Label> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    pub label: Texts<Label>,
+    pub next: Option<BlockId>,
+}
+
+/// Catalogue fermé (ADR 0019 §5). Réponse et Équipe finissent la marche ; les boutons fixes sont ajoutés par le moteur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockKind {
+    Start {
+        next: Option<BlockId>,
+    },
+    Message {
+        text: Texts<Message>,
+        next: Option<BlockId>,
+    },
+    Buttons {
+        text: Texts<Message>,
+        buttons: Vec<Button>,
+    },
+    Answer(ResponseId),
+    /// Identifiant numérique demandé au visiteur ; sorties « reçu » et « passer ».
+    AskId {
+        prompt: PromptCode,
+        received: Option<BlockId>,
+        skipped: Option<BlockId>,
+    },
+    Team,
+    /// Thème, produit ou étiquette posé sur la demande.
+    Mark {
+        tag: TagId,
+        next: Option<BlockId>,
+    },
+    /// Appel d'un sous-parcours : une suite par sortie du sous-parcours, dans son ordre.
+    GoTo {
+        flow: FlowId,
+        exits: Vec<Option<BlockId>>,
+    },
+    /// Fin d'un sous-parcours par sa sortie numéro `exit` (à partir de 0).
+    SubEnd {
+        exit: usize,
+    },
+}
+
+impl BlockKind {
+    pub fn exits(&self) -> Vec<Option<BlockId>> {
+        match self {
+            Self::Start { next } | Self::Message { next, .. } | Self::Mark { next, .. } => vec![*next],
+            Self::Buttons { buttons, .. } => buttons.iter().map(|b| b.next).collect(),
+            Self::AskId { received, skipped, .. } => vec![*received, *skipped],
+            Self::GoTo { exits, .. } => exits.clone(),
+            Self::Answer(_) | Self::Team | Self::SubEnd { .. } => Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub id: BlockId,
+    pub kind: BlockKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    pub id: FlowId,
+    pub name: Label,
+    pub kind: FlowKind,
+    pub blocks: Vec<Block>,
+}
+
+/// Un graphe bien formé, avec la profondeur de chaque parcours (sous-parcours dépliés).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Graph {
+    flows: Vec<Flow>,
+    depths: Vec<(FlowId, usize)>,
+}
+
+impl Graph {
+    pub fn new(flows: Vec<Flow>) -> Result<Self, GraphError> {
+        if flows.len() > limits::BOT_FLOWS_MAX {
+            return Err(GraphError::TooManyFlows);
+        }
+        let mut owner: BTreeMap<BlockId, FlowId> = BTreeMap::new();
+        let mut kinds: BTreeMap<FlowId, &FlowKind> = BTreeMap::new();
+        let mut default_seen = false;
+        for flow in &flows {
+            if kinds.insert(flow.id, &flow.kind).is_some() {
+                return Err(GraphError::DuplicateFlow(flow.id));
+            }
+            if flow.blocks.len() > limits::BOT_FLOW_BLOCKS_MAX {
+                return Err(GraphError::FlowBlocks(flow.id));
+            }
+            for block in &flow.blocks {
+                if owner.insert(block.id, flow.id).is_some() {
+                    return Err(GraphError::DuplicateBlock(block.id));
+                }
+            }
+            let starts = flow.blocks.iter().filter(|b| matches!(b.kind, BlockKind::Start { .. })).count();
+            if starts != 1 || !matches!(flow.blocks.first(), Some(Block { kind: BlockKind::Start { .. }, .. })) {
+                return Err(GraphError::Start(flow.id));
+            }
+            match &flow.kind {
+                FlowKind::Main(_) | FlowKind::Default if default_seen => {
+                    return Err(GraphError::DefaultMisplaced(flow.id));
+                }
+                FlowKind::Main(t)
+                    if t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX
+                        || !(distinct(&t.paths) && distinct(&t.channels) && distinct(&t.locales)) =>
+                {
+                    return Err(GraphError::Trigger(flow.id));
+                }
+                FlowKind::Sub { exits } if exits.is_empty() || exits.len() > limits::BOT_SUB_EXITS_MAX => {
+                    return Err(GraphError::SubExits(flow.id));
+                }
+                FlowKind::Default => default_seen = true,
+                FlowKind::Main(_) | FlowKind::Sub { .. } => {}
+            }
+        }
+        if owner.len() > limits::BOT_BLOCKS_MAX {
+            return Err(GraphError::TooManyBlocks);
+        }
+        for flow in &flows {
+            for block in &flow.blocks {
+                check_block(block, flow, &owner, &kinds)?;
+            }
+        }
+        // Sous-parcours d'abord : leur profondeur compte dans celle des parcours qui les appellent.
+        let mut depths = Vec::new();
+        for flow in flows.iter().filter(|f| matches!(f.kind, FlowKind::Sub { .. })) {
+            depths.push((flow.id, depth(flow, &depths)?));
+        }
+        for flow in flows.iter().filter(|f| !matches!(f.kind, FlowKind::Sub { .. })) {
+            depths.push((flow.id, depth(flow, &depths)?));
+        }
+        Ok(Self { flows, depths })
+    }
+
+    pub fn flows(&self) -> &[Flow] {
+        &self.flows
+    }
+
+    /// Blocs sur la plus longue marche du Début à une fin, sous-parcours dépliés.
+    pub fn depth(&self, flow: FlowId) -> Option<usize> {
+        self.depths.iter().find(|(id, _)| *id == flow).map(|(_, d)| *d)
+    }
+}
+
+fn distinct<T: PartialEq>(items: &[T]) -> bool {
+    items.iter().enumerate().all(|(i, a)| items.iter().skip(i + 1).all(|b| a != b))
+}
+
+fn check_block(
+    block: &Block,
+    flow: &Flow,
+    owner: &BTreeMap<BlockId, FlowId>,
+    kinds: &BTreeMap<FlowId, &FlowKind>,
+) -> Result<(), GraphError> {
+    let in_sub = matches!(&flow.kind, FlowKind::Sub { .. });
+    match &block.kind {
+        BlockKind::Buttons { buttons, .. }
+            if buttons.len() < limits::BOT_BUTTONS_MIN || buttons.len() > limits::BOT_BUTTONS_MAX =>
+        {
+            return Err(GraphError::Buttons(block.id));
+        }
+        BlockKind::GoTo { .. } if in_sub => return Err(GraphError::Call(block.id)),
+        BlockKind::GoTo { flow: target, exits } => match kinds.get(target) {
+            Some(FlowKind::Sub { exits: named }) if named.len() != exits.len() => {
+                return Err(GraphError::Exits(block.id));
+            }
+            Some(FlowKind::Sub { .. }) => {}
+            Some(_) => return Err(GraphError::Call(block.id)),
+            None if exits.is_empty() || exits.len() > limits::BOT_SUB_EXITS_MAX => {
+                return Err(GraphError::Exits(block.id));
+            }
+            None => {}
+        },
+        BlockKind::SubEnd { exit } => match &flow.kind {
+            FlowKind::Sub { exits } if *exit < exits.len() => {}
+            _ => return Err(GraphError::Exits(block.id)),
+        },
+        _ => {}
+    }
+    for target in block.kind.exits().into_iter().flatten() {
+        match owner.get(&target) {
+            None => return Err(GraphError::UnknownLink(block.id)),
+            Some(other) if *other != flow.id => return Err(GraphError::CrossFlow(block.id)),
+            Some(_) => {}
+        }
+        let aims_start = flow.blocks.iter().any(|b| b.id == target && matches!(b.kind, BlockKind::Start { .. }));
+        if aims_start {
+            return Err(GraphError::LinkToStart(block.id));
+        }
+    }
+    Ok(())
+}
+
+/// Plus longue marche depuis le Début, par tri topologique (Kahn) sur tout le parcours : un bloc qui reste non traité est
+/// sur une boucle ; un bloc non atteint ne compte pas (constat « prêt »). Un « Aller à » compte pour la plus longue
+/// marche du sous-parcours sans son Début (un bloc s'il manque), quelle que soit la sortie suivie : prudent.
+fn depth(flow: &Flow, subs: &[(FlowId, usize)]) -> Result<usize, GraphError> {
+    let weight = |kind: &BlockKind| match kind {
+        BlockKind::GoTo { flow: target, .. } => {
+            subs.iter().find(|(id, _)| id == target).map_or(1, |(_, d)| d.saturating_sub(1).max(1))
+        }
+        _ => 1,
+    };
+    let by_id: BTreeMap<BlockId, &Block> = flow.blocks.iter().map(|b| (b.id, b)).collect();
+    let mut incoming: BTreeMap<BlockId, usize> = flow.blocks.iter().map(|b| (b.id, 0)).collect();
+    for target in flow.blocks.iter().flat_map(|b| b.kind.exits()).flatten() {
+        if let Some(n) = incoming.get_mut(&target) {
+            *n += 1;
+        }
+    }
+    let mut best: BTreeMap<BlockId, usize> = flow.blocks.first().map(|b| (b.id, 1)).into_iter().collect();
+    let mut ready: Vec<&Block> = flow.blocks.iter().filter(|b| incoming.get(&b.id) == Some(&0)).collect();
+    let (mut done, mut deepest) = (0, 0);
+    while let Some(block) = ready.pop() {
+        done += 1;
+        if done > flow.blocks.len() {
+            return Err(GraphError::Cycle(flow.id));
+        }
+        let here = best.get(&block.id).copied();
+        deepest = deepest.max(here.unwrap_or(0));
+        for target in block.kind.exits().into_iter().flatten() {
+            let Some(next) = by_id.get(&target).copied() else { continue };
+            if let Some(here) = here {
+                let reach = here + weight(&next.kind);
+                best.entry(target).and_modify(|d| *d = (*d).max(reach)).or_insert(reach);
+            }
+            if let Some(n) = incoming.get_mut(&target) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+    }
+    if done < flow.blocks.len() {
+        return Err(GraphError::Cycle(flow.id));
+    }
+    if deepest > limits::BOT_DEPTH_MAX {
+        return Err(GraphError::TooDeep(flow.id));
+    }
+    Ok(deepest)
+}

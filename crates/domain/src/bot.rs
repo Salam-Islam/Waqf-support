@@ -17,6 +17,7 @@ use unicode_normalization::UnicodeNormalization;
 
 mod diff;
 mod edit;
+pub mod graph;
 mod ready;
 pub use diff::{Change, TextAt, diff};
 pub use edit::{Draft, Edit, MessageAt};
