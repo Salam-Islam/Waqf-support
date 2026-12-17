@@ -216,7 +216,7 @@ type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option
 
 /// Empreintes (contenu, enregistrement) et auteur notés à l'audit de la mise en ligne de cette version, s'il y en a
 /// exactement une.
-async fn audited(
+pub(crate) async fn audited(
     reader: &mut PgConnection,
     number: i64,
 ) -> Result<Option<(String, String, Option<String>)>, BotStoreError> {

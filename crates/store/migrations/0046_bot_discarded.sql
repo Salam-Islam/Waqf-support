@@ -1,5 +1,6 @@
--- P5-T3b4b — Retour arrière (BOT §6.5, X40) : les écarts entre la version quittée et la version remise restent en
--- attente, marqués ici ; la mise en ligne est refusée tant qu'il en reste (confirmer ou annuler un par un : P5-T3b4b2).
+-- P5-T3b4b — Retour arrière (BOT §6.5, X40) : les écarts entre la dernière mise en ligne (ce que valent les changements
+-- en attente sans leurs gestes) et la version remise restent en attente, marqués ici ; la mise en ligne est refusée
+-- tant qu'il en reste (confirmer ou annuler un par un : P5-T3b4b2).
 -- Codes et identifiants seulement, jamais de texte. Un nouveau retour remplace toutes les marques.
 CREATE TABLE public.bot_discarded (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

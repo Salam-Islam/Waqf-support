@@ -1,8 +1,9 @@
 //! Retour arrière (P5-T3b4b, BOT §6.5, X40) : le contenu d'une ancienne version est copié à l'identique sous un nouveau
-//! numéro (origine `rollback`), après contrôle de ses empreintes et relecture de ses liens et coordonnées avec la liste
-//! du jour ; le pointeur bouge sans changer l'état. Les changements en attente restent tels quels, et les écarts entre
-//! la version quittée et la version remise y sont marqués (`bot_discarded`) : la mise en ligne suivante est refusée
-//! tant qu'il en reste. Hors quota. Seule la version précédente se remet ainsi : une autre attend l'accord d'une
+//! numéro (origine `rollback`), après contrôle de ses empreintes (et de l'audit de sa mise en ligne quand le lecteur
+//! `app_ro` est donné) et relecture de ses liens et coordonnées avec la liste du jour ; le pointeur bouge sans changer
+//! l'état. Les changements en attente restent tels quels : ils valent la dernière mise en ligne (ou la première version)
+//! plus les gestes. Les écarts entre ce contenu et la version remise y sont marqués (`bot_discarded`) : la mise en
+//! ligne suivante est refusée tant qu'il en reste. Hors quota. Seule la version précédente se remet ainsi : une autre attend l'accord d'une
 //! deuxième personne (V1, P5-T3c). Capacité provisoire `CanEditKb`, comme la mise en ligne.
 
 use domain::authz::CanEditKb;
@@ -13,6 +14,7 @@ use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection};
 
 use crate::bot::BotStoreError;
+use crate::bot_live::audited;
 use crate::bot_review::{
     ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, record_digest, replayed, write_version,
 };
@@ -28,15 +30,22 @@ pub struct Rollback {
 
 /// Remet le contenu de la version précédente sous un nouveau numéro, dans une seule transaction. Rend ce numéro ; une
 /// opération rejouée par le même auteur pour le même contenu rend le numéro déjà créé, sans second effet.
+/// Sans `audit_reader` (secret de `app_ro` absent), une ancienne ligne réécrite avec des empreintes recalculées n'est
+/// pas détectée ici ; le contrôle au chargement, lui, la verra dès que le secret existe.
 pub async fn rollback(
     conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
     editor: &CanEditKb,
     ask: Rollback,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let (op, seen) = (ask.op, ask.seen);
-    match once(conn, editor, ask, allowed, now).await {
+    let audit = match audit_reader {
+        Some(reader) => Some(audited(reader, i64::try_from(ask.target).map_err(|_| BotStoreError::NoVersion)?).await?),
+        None => None,
+    };
+    match once(conn, editor, ask, audit, allowed, now).await {
         Err(BotStoreError::Conflict) => match replayed(conn, editor, op).await? {
             Some((number, content)) if content.as_slice() == seen.as_bytes().as_slice() => number_u64(number),
             _ => Err(BotStoreError::Conflict),
@@ -45,13 +54,17 @@ pub async fn rollback(
     }
 }
 
-/// origine, langues, plan, textes, empreinte du contenu, empreinte de l'enregistrement, note.
-type Row = (String, Vec<String>, String, String, Vec<u8>, Vec<u8>, String);
+/// origine, langues, plan, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
+type Row = (String, Vec<String>, String, String, Vec<u8>, Vec<u8>, String, Option<String>);
+
+/// Empreintes (contenu, enregistrement, en hexadécimal) et auteur notés à l'audit ; `None` si l'audit n'en a pas une seule.
+type Audited = Option<(String, String, Option<String>)>;
 
 async fn once(
     conn: &mut PgConnection,
     editor: &CanEditKb,
     ask: Rollback,
+    audit: Option<Audited>,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
@@ -72,17 +85,31 @@ async fn once(
     if target != live - 1 {
         return Err(if (1..live).contains(&target) { BotStoreError::NeedsApproval } else { BotStoreError::NoVersion });
     }
-    let read = "SELECT origin, languages, plan, texts, content_digest, record_digest, note FROM bot_versions
-                WHERE number = $1";
-    let row: Row = sqlx::query_as(read).bind(target).fetch_one(&mut *tx).await?;
-    let left: Row = sqlx::query_as(read).bind(live).fetch_one(&mut *tx).await?;
-    let (origin, languages, plan, texts, content, record, note) = row;
+    let row: Row = sqlx::query_as(
+        "SELECT origin, languages, plan, texts, content_digest, record_digest, note, author_id::text FROM bot_versions
+         WHERE number = $1",
+    )
+    .bind(target)
+    .fetch_one(&mut *tx)
+    .await?;
+    // Ce que valent les changements en attente sans leurs gestes : la dernière version qui n'est pas un retour.
+    let pending: String = sqlx::query_scalar(
+        "SELECT texts FROM bot_versions WHERE origin IN ('first', 'publish') ORDER BY number DESC LIMIT 1",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let (origin, languages, plan, texts, content, record, note, author) = row;
     // L'ancienne version telle que sa mise en ligne l'a enregistrée : une ligne réécrite en base n'est pas remise.
     let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
     let digest = content_of(&codes, texts.as_bytes());
     if digest.as_bytes().as_slice() != content.as_slice()
         || record_digest(target, &origin, &digest, &note).as_slice() != record.as_slice()
     {
+        return Err(BotStoreError::Corrupt);
+    }
+    // Ligne réécrite avec des empreintes recalculées : l'audit de sa mise en ligne garde les vraies.
+    let hex = |bytes: &[u8]| data_encoding::HEXLOWER.encode(bytes);
+    if audit.is_some_and(|audit| audit != Some((hex(&content), hex(&record), author))) {
         return Err(BotStoreError::Corrupt);
     }
     if digest != ask.seen {
@@ -93,7 +120,7 @@ async fn once(
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
         Err(_) => return Err(BotStoreError::Corrupt),
     }
-    let marks = marks(texts.as_bytes(), left.3.as_bytes())?;
+    let marks = marks(texts.as_bytes(), pending.as_bytes())?;
     let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &Stored { languages, plan, texts }, &digest, now).await?;
     sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
@@ -125,12 +152,12 @@ struct Mark {
     lang: Option<String>,
 }
 
-/// Les écarts de la version remise (`restored`) à la version quittée (`left`) : ceux du plan, puis chaque texte de
-/// réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas relus : la version quittée peut en
-/// citer un sorti de la liste, et c'est souvent la raison du retour.
-fn marks(restored: &[u8], left: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
+/// Les écarts de la version remise (`restored`) au contenu des changements en attente sans leurs gestes (`pending`) :
+/// ceux du plan, puis chaque texte de réponse citée par les deux qui diffère dans une langue. Les liens ne sont pas
+/// relus : ce contenu peut en citer un sorti de la liste, et c'est souvent la raison du retour.
+fn marks(restored: &[u8], pending: &[u8]) -> Result<Vec<Mark>, BotStoreError> {
     let (before, old) = bot_format::read_for_compare(restored).map_err(|_| BotStoreError::Corrupt)?;
-    let (after, new) = bot_format::read_for_compare(left).map_err(|_| BotStoreError::Corrupt)?;
+    let (after, new) = bot_format::read_for_compare(pending).map_err(|_| BotStoreError::Corrupt)?;
     let mark = |change, topic: Option<domain::bot::TopicId>, place, lang: Option<String>| Mark {
         change,
         topic: topic.map(|t| i64::from(t.get())),

@@ -8,6 +8,7 @@ use domain::bot::{Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind
 use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
 use store::bot_live::{self, Loaded};
@@ -148,13 +149,15 @@ async fn rollback_with(
 ) -> Result<u64, BotStoreError> {
     let fail = |_| BotStoreError::Corrupt;
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let mut reader = pool.acquire().await.map_err(BotStoreError::from)?;
     let ask = Rollback {
         op: op(n).map_err(fail)?,
         target,
         seen,
         note: Message::parse("Retour.").map_err(|_| BotStoreError::Corrupt)?,
     };
-    bot_rollback::rollback(&mut conn, &editor().map_err(fail)?, ask, allowed, now().map_err(fail)?).await
+    bot_rollback::rollback(&mut conn, Some(&mut reader), &editor().map_err(fail)?, ask, allowed, now().map_err(fail)?)
+        .await
 }
 
 async fn rollback(pool: &PgPool, n: u32, target: u64) -> Result<u64, BotStoreError> {
@@ -239,6 +242,22 @@ async fn ac_p5_t3_rollback_with_delisted_link_refused(pool: PgPool) -> R {
     .execute(&pool)
     .await?;
     assert_eq!(rollback(&pool, 7, 1).await, Err(BotStoreError::Corrupt));
+    // Même avec des empreintes recalculées, l'audit de la mise en ligne garde les vraies.
+    let texts: String = sqlx::query_scalar("SELECT texts FROM bot_versions WHERE number = 1").fetch_one(&pool).await?;
+    let mut hash = Sha256::new();
+    hash.update(b"waqf-bot-content/format-1\nfr,\n");
+    hash.update(texts.as_bytes());
+    let content = hash.finalize().to_vec();
+    let mut hash = Sha256::new();
+    hash.update(b"waqf-bot-version/1\n1\nfirst\n");
+    hash.update(&content);
+    let record = hash.finalize().to_vec();
+    sqlx::query("UPDATE bot_versions SET content_digest = $1, record_digest = $2 WHERE number = 1")
+        .bind(&content)
+        .bind(&record)
+        .execute(&pool)
+        .await?;
+    assert_eq!(rollback(&pool, 8, 1).await, Err(BotStoreError::Corrupt));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_discarded").await?, 0);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 0);
@@ -269,12 +288,15 @@ async fn ac_p5_t3_discarded_changes_block_next_publish(pool: PgPool) -> R {
     assert_eq!(marks(pool.clone()).await?, expected(3));
     assert_eq!(publish(&pool, 6).await, Err(BotStoreError::Discarded));
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
-    // Revenir à la version quittée : les mêmes écarts, marqués par le nouveau retour.
+    // Revenir à la dernière mise en ligne : plus aucun écart (les changements en attente la valent déjà), la mise en
+    // ligne reprend. Les marques comparent toujours à la dernière mise en ligne, pas à la version quittée.
     assert_eq!(rollback(&pool, 7, 2).await?, 4);
-    assert_eq!(marks(pool.clone()).await?, expected(4));
-    // Sans écart (retour à un contenu égal), aucune marque : la mise en ligne reprend.
-    sqlx::query("DELETE FROM bot_discarded").execute(&pool).await?;
+    assert_eq!(marks(pool.clone()).await?, []);
     assert_eq!(publish(&pool, 8).await, Ok(5));
+    // Après la mise en ligne de « Divers », revenir à la version d'avant ne marque que lui.
+    assert_eq!(rollback(&pool, 9, 4).await?, 6);
+    let divers = (6, "text".to_owned(), Some(3), Some("label".to_owned()), None, Some("fr".to_owned()));
+    assert_eq!(marks(pool.clone()).await?, [divers]);
     Ok(())
 }
 
@@ -319,5 +341,26 @@ async fn ac_p5_t3_rollback_replayed_once(pool: PgPool) -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 1);
     assert_eq!(rollback_with(&pool, 5, 2, digest_of(&pool, 2).await?, &allowed()?).await, Err(BotStoreError::Conflict));
+    Ok(())
+}
+
+/// Un retour et une mise en ligne en même temps : l'un passe, l'autre voit les changements en attente changés et refuse.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_and_publish_one_wins(pool: PgPool) -> R {
+    setup(&pool).await?;
+    rename(&pool, 4, 3, "Divers").await?;
+    let seen = digest_of(&pool, 1).await?;
+    let mut hold = pool.begin().await?;
+    sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
+    let (p1, p2) = (pool.clone(), pool.clone());
+    let back = tokio::spawn(async move {
+        rollback_with(&p1, 5, 1, seen, &allowed().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())
+    });
+    let forward = tokio::spawn(async move { publish(&p2, 6).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    hold.commit().await?;
+    let (back, forward) = (back.await?, forward.await?);
+    assert!(matches!((&back, &forward), (Ok(3), Err(_)) | (Err(_), Ok(3))), "{back:?} {forward:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
     Ok(())
 }
