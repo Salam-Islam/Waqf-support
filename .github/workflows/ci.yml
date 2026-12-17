@@ -119,7 +119,7 @@ jobs:
           cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
           cargo kani setup
           set -o pipefail
-          # Noms complets des preuves (module tiré du chemin du fichier), une sur quatre pour ce runner. Comptes contrôlés
+          # Noms complets des preuves (module tiré du chemin du fichier), une sur N pour ce runner (N = taille de la matrice : ajouter un runner suffit). Comptes contrôlés
           # avant (autant de noms que de `#[kani::proof]`) et après (bilan de Kani) : aucune preuve oubliée ni ignorée.
           names=()
           while IFS= read -r file; do
@@ -131,7 +131,7 @@ jobs:
           [ "${#names[@]}" -eq "$total" ] || { echo "kani : $total preuves, ${#names[@]} noms lus" >&2; exit 1; }
           args=(); mine=0
           for k in "${!names[@]}"; do
-            if [ $((k % 4)) -eq ${{ matrix.shard }} ]; then args+=(--harness "${names[$k]}"); mine=$((mine + 1)); fi
+            if [ $((k % ${{ strategy.job-total }})) -eq ${{ strategy.job-index }} ]; then args+=(--harness "${names[$k]}"); mine=$((mine + 1)); fi
           done
           [ "$mine" -gt 0 ] || { echo "kani : aucune preuve pour ce runner"; exit 0; }
           cargo kani --tests -p domain --exact "${args[@]}" | tee kani.out
