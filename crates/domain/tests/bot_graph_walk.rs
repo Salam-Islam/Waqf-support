@@ -4,8 +4,7 @@
 
 use domain::bot::graph::walk::{Arrival, At, Origin, Screen, Tap, Visit, choose, offers, start, step};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode,
-    Trigger,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, TagId};
@@ -49,8 +48,7 @@ fn begin(n: u32, next: Option<u32>) -> Block {
 #[cfg(test)]
 fn buttons(n: u32, targets: &[Option<u32>]) -> Block {
     let label = Texts::new(vec![(fr(), name("Choix"))]).unwrap();
-    let buttons =
-        targets.iter().map(|t| Button { label: label.clone(), next: t.map(b), mark: ButtonMark::Ordinary }).collect();
+    let buttons = targets.iter().map(|t| Button { label: label.clone(), next: t.map(b) }).collect();
     block(n, BlockKind::Buttons { text: text(), buttons })
 }
 
