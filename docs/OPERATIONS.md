@@ -188,6 +188,8 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 2. `docker compose run --rm app bootstrap-admin --email <adresse> /etc/waqf/config.toml` : nouveau lien, affiché une seule fois
    (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).
 
+Première version du bot (BOT §6, P5-T3b3b) : une fois le contenu importé dans les changements en attente et relu, `app bot-first-version --languages fr,ar,en --digest <empreinte> [config.toml]` crée la version 1 (l'empreinte est celle que montre la relecture : un contenu changé depuis est refusé), sans auteur, une seule fois (la base refuse toute autre version d'origine « première »). Elle passe les mêmes vérifications qu'une mise en ligne (bot prêt, liens de `allowed_links`). Le bot reste arrêté : un administrateur le relance quand l'équipe a relu (il faut deux administrateurs actifs). Aucune mise en ligne n'est possible avant cette commande. Une base d'essai où une mise en ligne a créé une version 1 d'origine `publish` (avant la migration 0045) fait échouer `migrate` : la remettre à zéro (`just db-reset`), il n'y a aucune version réelle à garder.
+
 ## 3. Sauvegardes et restauration
 - **Prévu** (P2-T7, production) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
 - **Prévu** (P2-T7 ; décision du propriétaire, stockage payant) — **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.

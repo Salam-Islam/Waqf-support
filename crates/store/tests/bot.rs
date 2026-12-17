@@ -95,7 +95,7 @@ async fn ac_p5_t3_version_append_only(pool: PgPool) -> R {
     editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     let insert = "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
-                  VALUES (1, 'publish', '{fr}', '{}', '{}', sha256('a'), sha256('b'), '0190a8f0-0000-7000-8000-00000000000a', now())";
+                  VALUES (2, 'publish', '{fr}', '{}', '{}', sha256('a'), sha256('b'), '0190a8f0-0000-7000-8000-00000000000a', now())";
     assert_eq!(as_role(&mut conn, "app_rw", insert).await?, None);
     for sql in
         ["UPDATE bot_versions SET note = 'autre'", "UPDATE bot_versions SET texts = '{}'", "DELETE FROM bot_versions"]
@@ -104,7 +104,7 @@ async fn ac_p5_t3_version_append_only(pool: PgPool) -> R {
     }
     // La première version vient du serveur, sans auteur ; une autre a un auteur.
     let first = "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
-                 VALUES (2, 'first', '{fr}', '{}', '{}', sha256('a'), sha256('b'), '0190a8f0-0000-7000-8000-00000000000a', now())";
+                 VALUES (3, 'first', '{fr}', '{}', '{}', sha256('a'), sha256('b'), '0190a8f0-0000-7000-8000-00000000000a', now())";
     assert_eq!(as_role(&mut conn, "app_rw", first).await?, Some(CHECK_VIOLATION.to_string()));
     let all: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_versions").fetch_one(&pool).await?;
     assert_eq!(all, 1);

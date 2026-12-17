@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::supervise::Exit;
 use serde::Deserialize;
@@ -528,6 +528,21 @@ fn log_panics_without_payload() {
     }));
 }
 
+/// Première version du bot (BOT §6) : à partir des changements en attente, une seule fois, bot arrêté. L'empreinte donnée
+/// est celle que l'équipe a relue : un contenu changé depuis est refusé.
+async fn bot_first_version(config: &Config, served: &[Locale], seen: &store::bot_review::ContentDigest) -> Result<u64> {
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let number = store::bot_review::first_version(&mut conn, served, seen, &allowed_links(config)?, now)
+        .await
+        .context("première version refusée")?;
+    tracing::info!(version = number, "première version du bot créée");
+    Ok(number)
+}
+
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
 /// seul sur la sortie standard, jamais dans les journaux (sortie d'erreur) ; seule son empreinte est enregistrée.
 async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
@@ -561,7 +576,8 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
-                     | app audit-check <ligne> <empreinte> [config.toml]";
+                     | app audit-check <ligne> <empreinte> [config.toml] \
+                     | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -570,6 +586,7 @@ enum Command {
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
+    BotFirstVersion(Vec<Locale>, store::bot_review::ContentDigest),
 }
 
 /// Ligne de commande : `[config]`, `bootstrap-admin --email <adresse> [config]` ou `migrate [--bootstrap <rôle>] [config]`.
@@ -587,6 +604,16 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             [seq, hash, rest @ ..] => {
                 let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
                 (Command::AuditCheck(head), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "bot-first-version" => match rest {
+            [flag, codes, digest_flag, digest, rest @ ..] if flag == "--languages" && digest_flag == "--digest" => {
+                let served = codes.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>();
+                let served = served.context("langues : codes séparés par des virgules (fr,ar,en)")?;
+                let seen = store::bot_review::ContentDigest::parse_hex(digest)
+                    .context("empreinte : 64 caractères hexadécimaux minuscules")?;
+                (Command::BotFirstVersion(served, seen), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -693,6 +720,13 @@ async fn main() -> Result<ExitCode> {
             let (code, line) = audit_check_report(audit_check(&config, &head).await?, head.seq);
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
+        }
+        Command::BotFirstVersion(served, seen) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let number = bot_first_version(&config, &served, &seen).await?;
+            writeln!(std::io::stdout(), "version {number} créée ; le bot reste arrêté")
+                .context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
         }
         Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
     }
@@ -1224,6 +1258,28 @@ mod tests {
         assert_eq!(parse_args(&args(&[]))?, (Command::Serve, "config.toml".into()));
         assert_eq!(parse_args(&args(&["c.toml"]))?, (Command::Serve, "c.toml".into()));
         for bad in [&["bootstrap-admin"][..], &["bootstrap-admin", "a@example.org"], &["a.toml", "b.toml"]] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t3_first_version_command_line() -> anyhow::Result<()> {
+        let fr_ar = vec![domain::Locale::parse("fr")?, domain::Locale::parse("ar")?];
+        let hex = "ab".repeat(32);
+        let seen = store::bot_review::ContentDigest::parse_hex(&hex)?;
+        let parsed = parse_args(&args(&["bot-first-version", "--languages", "fr,ar", "--digest", &hex, "c.toml"]))?;
+        assert_eq!(parsed, (Command::BotFirstVersion(fr_ar, seen), "c.toml".into()));
+        let (upper, short) = ("AB".repeat(32), "ab".repeat(31));
+        for bad in [
+            &["bot-first-version"][..],
+            &["bot-first-version", "--languages", "fr,ar"],
+            &["bot-first-version", "--languages", "fr,", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr;ar", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr", "--digest", &upper],
+            &["bot-first-version", "--languages", "fr", "--digest", &short],
+            &["bot-first-version", "--digest", &hex, "--languages", "fr"],
+        ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
         Ok(())
