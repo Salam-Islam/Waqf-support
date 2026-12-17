@@ -520,6 +520,9 @@ pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
+/// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
+pub const BOT_DEPTH_ADVICE: usize = 6;
+pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
@@ -532,3 +535,4 @@ pub const AI_CALL_TIMEOUT_MAX: Duration = Duration::from_mins(10);
 pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;
 // Une marche tient dans un parcours, un parcours dans le bot.
 const _: () = assert!(BOT_DEPTH_MAX < BOT_FLOW_BLOCKS_MAX && BOT_FLOW_BLOCKS_MAX <= BOT_BLOCKS_MAX);
+const _: () = assert!(BOT_DEPTH_ADVICE < BOT_DEPTH_MAX && BOT_FLOW_BLOCKS_ADVICE < BOT_FLOW_BLOCKS_MAX);
