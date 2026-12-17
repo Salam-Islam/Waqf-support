@@ -118,6 +118,16 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   plutôt que se souvenir).
 - L'ordre du focus suit l'ordre de lecture ; le focus est toujours visible (contour de 3 px).
 
+### Canevas du bot (ADR 0019, BOT §16)
+
+- Un bloc = bande du type (icône et nom écrit), titre court, contenu selon le zoom, sorties libellées ; un port de 24 × 24 px au moins
+  (44 × 44 px sous 60 rem). Erreur, changement et type se lisent par un mot et une forme, jamais par la couleur seule.
+- Sélection et focus : deux styles distincts, contour de 2 px à contraste 3:1 au moins ; le focus n'est jamais caché par le panneau, la palette
+  ou la mini-carte.
+- Le canevas n'a aucune touche-lettre seule (clavier arabe, lecteurs d'écran) : seulement Ctrl, Alt, Entrée, F2, Suppr, Échap et les flèches.
+- En arabe, le canevas se lit de droite à gauche (Début à droite, palette à droite, panneau à gauche) ; icônes directionnelles retournées.
+- Animations de 300 ms au plus, coupées par `prefers-reduced-motion`.
+
 ## 7. Règles de construction (liées à la sécurité)
 
 - Une seule feuille de style écrite à la main, `waqf.css`, servie par l'application avec une empreinte SRI.

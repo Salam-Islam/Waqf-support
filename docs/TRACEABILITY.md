@@ -50,6 +50,16 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
 | AC-BOT-7 | P5-T3 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
+| AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
+| AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` |
+| AC-BOT-11 | P5-T10 | `ac_p5_t10_route_first_matching_flow` |
+| AC-BOT-12 | P5-T12 | `ac_p5_t12_plan_view_covers_graph` |
+| AC-BOT-13 | P5-T7 | `ac_p5_t7_every_gesture_has_keyboard_path` |
+| AC-BOT-14 | P5-T1 | `prop_bot_outline_to_graph_ready` |
+| AC-BOT-15 | P5-T11 | `ac_p5_t11_block_text_never_markup` |
+| AC-BOT-16 | P5-T13 | `ac_p5_t13_delegate_cannot_delegate`, `ac_p5_t13_delegation_respects_lockout_and_second_person` |
+| AC-BOT-17 | P5-T10 | `ac_p5_t10_stopped_flow_same_as_absent` |
+| AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` |
 | AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` |
 | AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart`, `ac_p2_t6a_reopen_within_7_days_counted_once` |
 | AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` |
@@ -86,6 +96,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-1 à F-BOT-4 | P5-T1, P5-T2, P5-T4 |
 | F-BOT-6, F-BOT-7, F-BOT-9 | P5-T3, P5-T5, P5-T6 |
 | F-BOT-8 | P5-T5, P5-T6, P5-T7 ; essai d'usage de chaque palier (BOT §2) ; import du vrai contenu : P5-T9 |
+| F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T13 (ADR 0019, BOT §16) |
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
 | F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
