@@ -297,3 +297,61 @@ proptest! {
         prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
     }
 }
+
+/// Usage d'une réponse tiré au hasard : ordinaire, officielle ou refusée par son propre constat.
+#[cfg(test)]
+fn any_use() -> impl Strategy<Value = ResponseUse> {
+    let lengths = vec![(fr(), 40), (ar(), 40)];
+    prop_oneof![
+        Just(ResponseUse::Usable { lengths: lengths.clone() }),
+        Just(ResponseUse::Official { lengths }),
+        Just(ResponseUse::Archived),
+    ]
+}
+
+proptest! {
+    /// F-SENSITIVE-3 : marque tirée par sujet, réponse ordinaire, officielle ou archivée tirée par sujet ; le graphe a
+    /// une erreur « prêt » si et seulement si le plan en a une, et l'erreur de marque tombe sur les mêmes thèmes.
+    #[test]
+    fn ac_p5_t1_graph_convert_sensitive_mix(
+        shape in proptest::collection::vec(
+            proptest::collection::vec((any::<bool>(), proptest::bool::weighted(0.3), any_use()), 2..=9),
+            2..=5,
+        ),
+    ) {
+        let mut lines = vec![Line::Welcome { message: messages("Bienvenue.") }];
+        let mut answers = Vec::new();
+        let mut n = 1;
+        for topics in &shape {
+            lines.push(Line::Theme {
+                id: TopicId::new(n).unwrap(),
+                label: labels("Thème"),
+                message: messages("Choisissez."),
+            });
+            n += 1;
+            for (answer, sensitive, usage) in topics {
+                let kind = if *answer { TopicKind::Answer(rid(n)) } else { TopicKind::Team };
+                if *answer {
+                    answers.push((rid(n), usage.clone()));
+                }
+                let mark = if *sensitive { TopicMark::Sensitive } else { TopicMark::Ordinary };
+                lines.push(Line::Topic { id: TopicId::new(n).unwrap(), label: labels("Sujet"), kind, mark });
+                n += 1;
+            }
+        }
+        let plan = Outline::from_lines(lines, n).unwrap();
+        let graph = from_outline(&plan, Label::parse("Parcours").unwrap()).unwrap().graph().clone();
+        same_walk(&plan, &graph);
+        let served = vec![fr(), ar()];
+        let s = Served { locales: served.clone(), responses: answers.clone(), prompts: vec![], pages: vec![], tags: vec![] };
+        let findings = check_graph(&graph, &s);
+        let graph_errors = findings.iter().any(|f| f.level == Level::Error);
+        prop_assert_eq!(graph_errors, ready(&plan, &served, &answers).is_err());
+        let flagged = findings.iter().filter(|f| f.code == GraphCode::SensitiveNotOfficial).count();
+        let expected = shape
+            .iter()
+            .filter(|t| t.iter().any(|(a, s, u)| *a && *s && matches!(u, ResponseUse::Usable { .. })))
+            .count();
+        prop_assert_eq!(flagged, expected);
+    }
+}

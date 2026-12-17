@@ -193,8 +193,8 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
                     if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
                         out.push(Level::Advice, GraphCode::ManyButtons, place, None);
                     }
-                    let sensitive = buttons.iter().filter(|b| b.mark == ButtonMark::Sensitive).filter_map(|b| b.next);
-                    if sensitive.into_iter().any(|t| !official(flow, served, t)) {
+                    let sensitive = buttons.iter().filter(|b| b.mark == ButtonMark::Sensitive);
+                    if sensitive.filter_map(|b| b.next).any(|t| !official(flow, served, t)) {
                         out.push(Level::Error, GraphCode::SensitiveNotOfficial, place, None);
                     }
                 }
@@ -217,14 +217,23 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
     out.0
 }
 
-/// Suite admise pour un bouton délicat : un bloc Équipe, ou une Réponse qui n'est pas une réponse publique ordinaire
-/// (officielle, ou déjà refusée par son propre constat), comme pour un sujet délicat du plan (`bot::ready`).
+/// Suite admise pour un bouton délicat : un bloc Équipe, ou une Réponse officielle ou déjà refusée par son propre
+/// constat, comme pour un sujet délicat du plan (`bot::ready`). Liste exhaustive : une nouvelle sorte de réponse
+/// devra être classée ici.
 fn official(flow: &Flow, served: &Served, target: BlockId) -> bool {
     match flow.blocks.iter().find(|b| b.id == target).map(|b| &b.kind) {
         Some(BlockKind::Team) => true,
-        Some(BlockKind::Answer(id)) => {
-            !matches!(served.responses.iter().find(|(r, _)| r == id), Some((_, ResponseUse::Usable { .. })))
-        }
+        Some(BlockKind::Answer(id)) => match served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u) {
+            Some(ResponseUse::Usable { .. }) => false,
+            None
+            | Some(
+                ResponseUse::Official { .. }
+                | ResponseUse::AgentsOnly
+                | ResponseUse::Archived
+                | ResponseUse::EmailVariables
+                | ResponseUse::LinkRefused,
+            ) => true,
+        },
         _ => false,
     }
 }
