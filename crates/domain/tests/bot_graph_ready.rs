@@ -6,7 +6,7 @@ use domain::bot::graph::{
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph, ready_graph};
 use domain::bot::{Label, Level, Message, ResponseUse, Texts};
-use domain::{Locale, ResponseId, limits};
+use domain::{Locale, ResponseId, TagId, limits};
 
 type Seen = (Level, GraphCode, GraphPlace, Option<Locale>);
 
@@ -84,12 +84,18 @@ fn base(first: u32) -> Vec<Block> {
 }
 
 #[cfg(test)]
+fn tag() -> TagId {
+    TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap()
+}
+
+#[cfg(test)]
 fn served() -> Served {
     Served {
         locales: vec![fr()],
         responses: vec![(rid(1), ResponseUse::Usable { lengths: vec![(fr(), 40)] })],
         prompts: vec![PromptCode::parse("numero").unwrap()],
         pages: vec![PathPrefix::parse("/aide").unwrap()],
+        tags: vec![tag()],
     }
 }
 
@@ -393,4 +399,48 @@ fn ac_p5_t1_graph_ready_advice() {
     assert_eq!(seen(&Graph::new(vec![busy(many)]).unwrap(), &served()), []);
     let graph = Graph::new(vec![busy(many + 1)]).unwrap();
     assert_eq!(seen(&graph, &served()), one(Level::Advice, GraphCode::ManyBlocks, GraphPlace::Flow(f(1))));
+}
+
+#[test]
+fn ac_p5_t1_graph_ready_tags_and_table() {
+    // Bloc Marquer : étiquette active, sinon erreur (archivée ou supprimée depuis l'enregistrement).
+    let mark = |t: TagId| {
+        let mut blocks = base(1);
+        blocks.insert(1, block(9, BlockKind::Mark { tag: t, next: Some(b(2)) }));
+        if let Some(Block { kind: BlockKind::Start { next }, .. }) = blocks.first_mut() {
+            *next = Some(b(9));
+        }
+        Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap()
+    };
+    assert_eq!(seen(&mark(tag()), &served()), []);
+    let other = TagId::parse("0193b5f0-0000-7000-8000-0000000000b2").unwrap();
+    assert_eq!(seen(&mark(other), &served()), one(Level::Error, GraphCode::TagUnavailable, GraphPlace::Block(b(9))));
+    // Table d'écrans trop grande : un sous-parcours de 91 écrans appelé depuis 81 blocs.
+    let fan = |base: u32, leaf: &dyn Fn(u32) -> BlockKind| {
+        let mut blocks = vec![start(base, Some(base + 1))];
+        blocks.push(buttons(base + 1, &(2..11).map(|k| Some(base + k)).collect::<Vec<_>>()));
+        for k in 0..9 {
+            blocks.push(buttons(base + 2 + k, &(0..9).map(|j| Some(base + 11 + k * 9 + j)).collect::<Vec<_>>()));
+        }
+        blocks.extend((0..81).map(|j| block(base + 11 + j, leaf(base + 92))));
+        blocks
+    };
+    let mut sub = fan(1000, &|end| BlockKind::Buttons {
+        text: text("Que voulez-vous ?"),
+        buttons: vec![
+            Button { label: label("Oui"), next: Some(b(end)) },
+            Button { label: label("Non"), next: Some(b(end)) },
+        ],
+    });
+    sub.push(block(1092, BlockKind::SubEnd { exit: 0 }));
+    let mut main = fan(1, &|team| BlockKind::GoTo { flow: f(9), exits: vec![Some(b(team))] });
+    main.push(block(93, BlockKind::Team));
+    let graph = Graph::new(vec![
+        flow(1, FlowKind::Default, main),
+        flow(9, FlowKind::Sub { exits: vec![Label::parse("Fin").unwrap()] }, sub),
+    ])
+    .unwrap();
+    let errors: Vec<GraphCode> =
+        seen(&graph, &served()).into_iter().filter(|x| x.0 == Level::Error).map(|x| x.1).collect();
+    assert_eq!(errors, [GraphCode::TableTooLarge]);
 }

@@ -35,7 +35,7 @@ pub fn choose(graph: &Graph, stopped: &[FlowId], visit: &Visit) -> Option<FlowId
 }
 
 /// Un bloc dans un parcours ; `call` est le bloc « Aller à » de l'appelant quand le bloc est dans un sous-parcours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct At {
     pub flow: FlowId,
     pub block: BlockId,
@@ -43,7 +43,7 @@ pub struct At {
 }
 
 /// D'où vient le visiteur qui arrive au formulaire : sert à remplir la demande et à compter à part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
     /// Bloc Équipe atteint.
     Block(At),
@@ -57,7 +57,7 @@ pub enum Origin {
     Gap(At),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Screen {
     /// Bloc Boutons, Identifiant ou Réponse.
     Block(At),
