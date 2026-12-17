@@ -37,6 +37,10 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions.
 - Ré-authentification (passkey) exigée pour : changer un rôle, exporter des données, effacer un contact, gérer les clés, désactiver l'IA ou une boîte mail.
   Et pour les gestes du bot listés au §4bis, avec un jeton lié au geste et à l'empreinte du contenu visé.
+- Droits sans session, une seule exception (décision du propriétaire du 16 déc. 2026, P1-T12e3) : quand une réponse est partie
+  (après son délai d'annulation), le travailleur d'envoi exécute les actions de macro que son auteur y a jointes, avec les droits du
+  compte de l'auteur relus à cet instant (`authn::for_queued_actions` : compte désactivé ou inconnu, rien ne s'exécute). Ces droits ne
+  servent qu'à ces actions, une seule fois par réponse, et chaque action s'inscrit au journal de la demande au nom de l'auteur.
 - Protection contre l'énumération : réponses identiques que l'email existe ou non.
 
 ## 4. Autorisation (ASVS V8)

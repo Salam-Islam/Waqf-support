@@ -664,3 +664,36 @@ async fn ac_p1_t9b_no_send_when_handover_not_recorded(pool: PgPool) -> TestResul
     assert_eq!(lease, Some(false), "bail rendu");
     Ok(())
 }
+
+/// (statut, assigné) de la conversation de test.
+async fn status_and_assignee(pool: &PgPool) -> Result<(String, Option<String>), Error> {
+    Ok(sqlx::query_as("SELECT status::text, assignee_id::text FROM conversations WHERE id = $1::uuid")
+        .bind(CONVERSATION)
+        .fetch_one(pool)
+        .await?)
+}
+
+/// P1-T12e3 : les actions de macro jointes à la réponse s'exécutent quand elle est partie, après le passage « en
+/// attente » (un « résolue » n'est pas écrasé) ; un envoi en échec (ici temporaire) ne les exécute pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_macro_actions_run_after_reply_sent(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query(
+        "INSERT INTO reply_actions (message_id, agent_id, assign, status)
+         VALUES ($1::uuid, '0190a8f0-0000-7000-8000-00000000000a', 'me', 'resolve')",
+    )
+    .bind(MESSAGE)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let refused = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
+    assert_eq!(run(&app, &refused, T0).await?, Outcome::Retry);
+    assert_eq!(status_and_assignee(&pool).await?, ("open".to_owned(), None), "rien n'est parti, rien n'est fait");
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0 + 61_000_000).await?, Outcome::Sent);
+    assert_eq!(
+        status_and_assignee(&pool).await?,
+        ("resolved".to_owned(), Some("0190a8f0-0000-7000-8000-00000000000a".to_owned()))
+    );
+    Ok(())
+}

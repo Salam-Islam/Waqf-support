@@ -222,3 +222,24 @@ async fn ac_p0_t8b_recovery_session_restricted(pool: PgPool) -> R<()> {
     assert!(authn::can_add_passkey(&mut conn, &late, now).await?.is_none(), "compte désactivé");
     Ok(())
 }
+
+/// P1-T12e3 : droits de l'auteur d'actions de macro en file, relus sur son compte : actif, droit de tri selon le rôle ;
+/// observateur, pas de droit de tri ; désactivé ou inconnu, rien.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_queued_actor_read_from_account(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "a@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let actor = authn::for_queued_actions(&mut conn, id).await?.ok_or("compte actif")?;
+    assert!(actor.can_assign().is_ok());
+    sqlx::query("UPDATE agents SET role = 'viewer' WHERE id = $1::uuid").bind(id.to_string()).execute(&pool).await?;
+    let viewer = authn::for_queued_actions(&mut conn, id).await?.ok_or("observateur actif")?;
+    assert!(viewer.can_assign().is_err());
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(id.to_string())
+        .execute(&pool)
+        .await?;
+    assert!(authn::for_queued_actions(&mut conn, id).await?.is_none(), "désactivé");
+    let unknown = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+    assert!(authn::for_queued_actions(&mut conn, unknown).await?.is_none(), "inconnu");
+    Ok(())
+}

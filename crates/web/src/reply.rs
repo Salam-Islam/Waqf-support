@@ -15,6 +15,7 @@ use domain::decide::{Command, State as Conversation, decide};
 use domain::history::{OtherForSend, SendWarning, send_warning};
 use domain::inbox::neutralize_bidi;
 use domain::reply::{ReplyBody, ReplyBodyError};
+use domain::response_actions::MacroActions;
 use domain::{AgentId, ConversationNumber, Version, limits};
 use store::conversation::{PgRepo, RepoError};
 use store::inbox::{AddressRequests, address_requests};
@@ -25,9 +26,14 @@ use crate::session::signed_in;
 use crate::{AppState, i18n, no_store, render};
 
 /// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
-/// une autre demande en cours, P1-T15c) ; rien d'autre.
+/// une autre demande en cours, P1-T15c) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
+/// `REPLY_FORM_MAX_FIELDS` champs en tout.
 pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
-    let pairs: Vec<_> = url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1).collect();
+    let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
+    if all.len() > limits::REPLY_FORM_MAX_FIELDS {
+        return None;
+    }
+    let pairs: Vec<_> = all.into_iter().filter(|(key, _)| !key.starts_with(MACRO_PREFIX)).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
         match (found.next(), found.next()) {
@@ -41,6 +47,32 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
         _ => return None,
     };
     Some((one("version")?, one("body")?, confirmed))
+}
+
+/// Champs des actions d'une macro insérée (P1-T12e2), à côté du texte : `macro_tag` répété, `macro_assign` et
+/// `macro_status` une fois au plus. `None` : un champ inconnu ou en double, ou une valeur hors de la liste fermée.
+const MACRO_PREFIX: &str = "macro_";
+
+fn macro_fields(form: &[u8]) -> Option<MacroActions> {
+    let (mut tags, mut assign, mut status) = (Vec::new(), None, None);
+    // Lu après `fields`, qui a refusé un formulaire de plus de `REPLY_FORM_MAX_FIELDS` champs.
+    for (key, value) in url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS) {
+        let slot = match key.as_ref() {
+            "macro_tag" => {
+                tags.push(value.into_owned());
+                continue;
+            }
+            "macro_assign" => &mut assign,
+            "macro_status" => &mut status,
+            other if other.starts_with(MACRO_PREFIX) => return None,
+            _ => continue,
+        };
+        if slot.replace(value.into_owned()).is_some() {
+            return None;
+        }
+    }
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).ok()
 }
 
 /// Version renvoyée par le formulaire : chiffres seulement (ni signe ni espace).
@@ -149,6 +181,9 @@ pub(crate) async fn post(
             return status(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, "reply-too-long");
         }
     };
+    let Some(actions) = macro_fields(&form) else {
+        return status(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, "reply-macro-invalid");
+    };
     let now = state.clock.now();
     let queued = async {
         let Some(id) = find(&state.pool, number).await? else {
@@ -175,7 +210,7 @@ pub(crate) async fn post(
         }
         queue_public_reply(
             &state.pool,
-            QueuedReply { decided: &decided, body: &body, now, cancel: state.settings.reply_cancel },
+            QueuedReply { decided: &decided, body: &body, now, cancel: state.settings.reply_cancel, actions: &actions },
         )
         .await?;
         Ok::<_, RepoError>(Outcome::Queued)

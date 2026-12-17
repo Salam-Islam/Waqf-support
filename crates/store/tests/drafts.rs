@@ -4,6 +4,7 @@
 use domain::authz::{CanReply, can_reply};
 use domain::decide::{Command, State, decide};
 use domain::reply::ReplyBody;
+use domain::response_actions::MacroActions;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Timestamp, Version, limits};
 use sqlx::PgPool;
@@ -138,6 +139,7 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
             body: &body("Salam")?,
             now: at(10)?,
             cancel: domain::reply::CancelWindow::default(),
+            actions: &MacroActions::none(),
         },
     )
     .await?;

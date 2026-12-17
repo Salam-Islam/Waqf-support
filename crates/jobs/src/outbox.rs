@@ -129,6 +129,11 @@ where
                     }
                 };
                 if recorded {
+                    // Après « envoyé » (qui passe la demande « en attente ») : un « résolue » de la macro n'est pas
+                    // écrasé. Les actions s'exécutent une fois, au nom de l'auteur ; leur échec ne change rien à l'envoi.
+                    if let Err(error) = crate::macro_actions::apply(pool, &claimed.message_id, now).await {
+                        tracing::warn!(%error, "actions de macro non exécutées");
+                    }
                     return Ok(Outcome::Sent);
                 }
                 // Le bail avait expiré et un autre travailleur a classé la ligne : le message reste en échec.

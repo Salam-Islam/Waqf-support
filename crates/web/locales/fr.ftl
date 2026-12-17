@@ -350,6 +350,7 @@ macro-actions-tags = Étiquettes à poser (5 au plus)
 macro-actions-assign = Assigner à
 macro-actions-assign-me = L'agent qui envoie
 macro-actions-status = Après l'envoi
+reply-macro-invalid = Actions de la réponse insérée illisibles : rien n'est parti. Retirez-les puis renvoyez.
 macro-actions-none = Aucune
 macro-actions-save = Enregistrer les actions
 macro-actions-error = action refusée : plus de 5 étiquettes, étiquette archivée ou inconnue, compte indisponible, ou statut hors de la liste.

@@ -350,6 +350,7 @@ macro-actions-tags = Tags to add (5 at most)
 macro-actions-assign = Assign to
 macro-actions-assign-me = The sending agent
 macro-actions-status = After sending
+reply-macro-invalid = The inserted reply's actions are unreadable: nothing was sent. Remove them and send again.
 macro-actions-none = None
 macro-actions-save = Save actions
 macro-actions-error = action refused: more than 5 tags, archived or unknown tag, unavailable account, or status not in the list.
