@@ -52,6 +52,28 @@ CREATE TABLE agents (
 );
 -- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
 
+-- État : Prévu (P5-T14b, ADR 0020, SPEC §0 : rôles et droits validés le 17 déc. 2026).
+--   agent_role reçoit la valeur 'owner' (propriétaire). Les comptes 'kb_editor' deviennent 'agent' avec les droits en plus
+--   bot_edit, bot_publish, kb_edit, kb_publish, sans date de fin ; une contrainte refuse ensuite 'kb_editor' dans agents et
+--   agent_invitations (la valeur reste dans le type : PostgreSQL ne retire pas une valeur d'énumération).
+--   agent_invitations refuse 'owner' : un propriétaire n'est nommé ou retiré que par une commande du serveur (connexion
+--   app_rw, comme bootstrap-admin), qui refuse de retirer le dernier propriétaire actif ; le premier compte devient propriétaire.
+--   Les droits (D1 à D24) ne sont jamais stockés : domain les calcule à partir du rôle et des lignes ci-dessous.
+CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit','kb_publish',
+                                 'shared_macros','tag_catalog','bulk_reply');   -- D10, D11, D12, D13, D14, D5, D6, D24
+CREATE TABLE agent_grants (
+  agent_id    uuid NOT NULL REFERENCES agents(id),
+  grant_name  agent_grant NOT NULL,
+  granted_by  uuid REFERENCES agents(id) CHECK (granted_by IS DISTINCT FROM agent_id),  -- G8 : jamais sur soi ;
+                                                  -- NULL seulement pour la conversion des comptes kb_editor par la migration
+  granted_at  timestamptz NOT NULL,
+  ends_at     timestamptz CHECK (ends_at IS NULL OR grant_name IN ('bot_publish','bot_resume')),
+  PRIMARY KEY (agent_id, grant_name)
+);
+-- [DOM] seulement sur un compte de rôle 'agent' ; bot_publish exige bot_edit, kb_publish exige kb_edit ; durée de 1 à 90 jours
+-- (durée écoulée en UTC) ; un retrait supprime la ligne. Chaque ajout, retrait ou changement de rôle : audit + email (outbox)
+-- dans la même transaction (G5). Remplace bot_delegations (ancienne P5-T13).
+
 -- État : Existe (migration 0001, modifiée par 0004 à 0006).
 CREATE TABLE agent_invitations (
   token_hash  bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- [DB] SHA-256 du jeton (jamais le jeton en clair)
@@ -586,7 +608,8 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 
 -- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
 --   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
---   bot_flow_stops (arrêt d'un parcours, motif en liste fermée), bot_delegations (P5-T13) ; compteurs par bloc (P5-T8).
+--   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
+--   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
 
 -- État : Existe (migration 0040, P5-T3a). Colonnes exactes dans la migration ; résumé :
 -- bot_versions  : number PK, origin (first|publish|fix|withdraw|rollback), languages, plan, texts (copie des textes),
