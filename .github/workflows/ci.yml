@@ -36,7 +36,7 @@ jobs:
         with:
           path: /home/runner/.tools
           # v2 : contient aussi cargo-mutants. Ce cache est écrit par `check` sur main et relu par `image` et `mutants` : le cache
-          # d'une PR n'est visible que de cette PR, `mutants` (PR seulement) recompilait donc ses outils à chaque PR (≈ 6 min).
+          # d'une PR n'est visible que de cette PR, `mutants` (PR seulement) recompilait donc ses outils à chaque PR (environ 6 min).
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -83,7 +83,7 @@ jobs:
       - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
 
   # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
-  # Réparties sur 4 runners (≈ 17 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
+  # Réparties sur 4 runners (environ 17 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
   # sur un même runner l'ont fait arrêter, faute de mémoire probablement (PR 214). Chaque preuve est vérifiée une fois.
   kani:
     runs-on: ubuntu-24.04
