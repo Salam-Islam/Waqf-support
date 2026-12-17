@@ -70,6 +70,10 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` |
 | AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` |
+| AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` |
+| AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` |
+| AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` |
+| AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 
@@ -106,6 +110,10 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-AI-SAFETY | P6-T1, P6-T5 |
 | F-SLA-1 | P2-T4 |
 | F-NOTIF-1 | P1-T10 (mentions), P2-T12 (le reste) |
+| F-NOTIF-2 | P2-T12 (lot d) |
+| F-INBOX-6 | P2-T12 (lots a et b) |
+| F-AI-SANDBOX | P6-T7 |
+| F-AI-GAPS | P6-T8 |
 | F-REPORT-1, F-REPORT-2 | P2-T6a, P2-T6b (CSAT : P2-T15, facultatif) |
 | F-REPORT-3 | P2-T6c |
 | F-REPORT-4, F-REPORT-5 | P2-T6b |
