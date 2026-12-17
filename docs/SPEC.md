@@ -79,6 +79,7 @@ Conventions :
 - **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
 - **F-INBOX-5** : l'interface est utilisable sur mobile (largeur ≥ 360 px) et accessible (WCAG 2.2 AA sur les parcours principaux).
+- **F-INBOX-6** : l'interface s'installe sur un téléphone comme application web (PWA : manifeste, icône, plein écran), sans application native. Le service worker ne garde en cache que des fichiers statiques versionnés, jamais une page ni une donnée personnelle ; sans réseau, il affiche une page « pas de connexion ».
 - **AC-INBOX-1** : un message reçu apparaît chez un autre agent connecté en moins de 2 s (E2E à deux navigateurs).
 - **AC-INBOX-2** : axe-core ne signale aucune erreur critique sur les 5 écrans principaux.
 
@@ -228,11 +229,18 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
 - **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande de compte ou de propriété de mosquée au-delà du lien vers la procédure (F-SENSITIVE-3), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
 - **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
+- **F-AI-SANDBOX** : un administrateur peut essayer l'IA sur une question fictive et voir les sources trouvées, le brouillon, les vérifications et la décision de passer la main, sans rien écrire ni envoyer.
+  - **AC-AI-1** : un essai dans le bac à sable ne crée aucune conversation, aucun message, aucune ligne d'outbox ni aucun compteur du bot ; il écrit une ligne d'audit sans le texte de la question.
+- **F-AI-GAPS** : chaque passage de main du bot ou de l'IA porte une raison prise dans une liste fermée ; un rapport regroupe les demandes non couvertes et propose des améliorations qu'un humain valide.
+  - **AC-AI-2** : une demande d'humain, un sujet réservé, l'IA coupée ou le budget atteint ne sont jamais comptés comme manque dans le rapport.
 
 ## 15. SLA, notifications, rapports (F-SLA, F-NOTIF, F-REPORT)
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
 - **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
+- **F-NOTIF-2** : une notification Web Push ne contient aucun contenu de demande (ni texte, ni nom, ni adresse) : seulement le type d'événement et un lien interne. L'abonnement est retiré à la déconnexion, à la désactivation du compte et au retrait d'une passkey. Chaque agent choisit ses notifications et ses heures calmes.
+  - **AC-NOTIF-1** : la charge utile de chaque notification Web Push ne contient que le type d'événement et un lien interne.
+  - **AC-NOTIF-2** : après la déconnexion d'un agent, aucune notification n'est plus envoyée à son appareil.
 Les chiffres servent à piloter le support : voir où l'équipe est débordée, si les réponses règlent vraiment les problèmes, et ce qu'il faut
 mettre dans le bot. Ils se calculent à partir de ce que l'outil enregistre déjà (conversations, `conversation_events`, compteurs du bot) : aucune
 collecte nouvelle sur les personnes qui écrivent. Une **semaine** va du lundi 00:00 au dimanche 24:00 UTC ; l'écran montre 4 ou 13 semaines
