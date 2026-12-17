@@ -7,7 +7,7 @@ use domain::bot::graph::{
     Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
     PathPrefix, PromptCode, Trigger, from_outline,
 };
-use domain::bot::{BotError, Label, Message};
+use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
 use domain::{TagId, limits};
 use serde::Deserialize;
@@ -36,7 +36,9 @@ impl GraphExchange {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphFile {
-    format: u32,
+    /// Déjà lu par `Head`.
+    #[serde(rename = "format")]
+    _format: u32,
     flows: Vec<FlowFile>,
     responses: Vec<ResponseFile>,
 }
@@ -47,8 +49,10 @@ struct FlowFile {
     id: u32,
     name: String,
     kind: FlowKindFile,
-    trigger: Option<TriggerFile>,
-    exits: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "given")]
+    trigger: Given<TriggerFile>,
+    #[serde(default, deserialize_with = "given")]
+    exits: Given<Vec<String>>,
     blocks: Vec<BlockFile>,
 }
 
@@ -75,6 +79,14 @@ enum ChannelFile {
     App,
 }
 
+/// Champ facultatif : `None` s'il est absent, `Some(None)` s'il vaut `null`. Un champ d'une autre sorte est refusé
+/// même à `null` : une seule écriture par fichier.
+type Given<T> = Option<Option<T>>;
+
+fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Given<T>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
 /// Un bloc : sa sorte et les seuls champs de cette sorte (vérifié après lecture, refus sinon).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,17 +94,28 @@ struct BlockFile {
     id: u32,
     #[serde(rename = "type")]
     sort: Sort,
-    next: Option<u32>,
-    text: Option<Pairs>,
-    buttons: Option<Vec<ButtonFile>>,
-    response: Option<String>,
-    prompt: Option<String>,
-    received: Option<u32>,
-    skipped: Option<u32>,
-    tag: Option<String>,
-    flow: Option<u32>,
-    exits: Option<Vec<Option<u32>>>,
-    exit: Option<usize>,
+    #[serde(default, deserialize_with = "given")]
+    next: Given<u32>,
+    #[serde(default, deserialize_with = "given")]
+    text: Given<Pairs>,
+    #[serde(default, deserialize_with = "given")]
+    buttons: Given<Vec<ButtonFile>>,
+    #[serde(default, deserialize_with = "given")]
+    response: Given<String>,
+    #[serde(default, deserialize_with = "given")]
+    prompt: Given<String>,
+    #[serde(default, deserialize_with = "given")]
+    received: Given<u32>,
+    #[serde(default, deserialize_with = "given")]
+    skipped: Given<u32>,
+    #[serde(default, deserialize_with = "given")]
+    tag: Given<String>,
+    #[serde(default, deserialize_with = "given")]
+    flow: Given<u32>,
+    #[serde(default, deserialize_with = "given")]
+    exits: Given<Vec<Option<u32>>>,
+    #[serde(default, deserialize_with = "given")]
+    exit: Given<usize>,
 }
 
 #[derive(Deserialize)]
@@ -142,8 +165,9 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
         _ => return Err(FormatError::UnknownFormat),
     }
     let file: GraphFile = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
-    if file.format != GRAPH_FORMAT {
-        return Err(FormatError::UnknownFormat);
+    // Bornes vérifiées avant d'analyser les textes ; `Graph::new` les revérifie.
+    if file.flows.len() > limits::BOT_FLOWS_MAX {
+        return Err(FormatError::Graph(GraphError::TooManyFlows));
     }
     let flows = file.flows.into_iter().map(flow).collect::<Result<Vec<_>, _>>()?;
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
@@ -152,11 +176,16 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
         _ => None,
     });
     let responses = cited(answers.collect(), file.responses, allowed)?;
-    let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Plan(BotError::Id));
-    let next_block = after(graph.flows().iter().flat_map(|f| &f.blocks).map(|b| b.id.get()).max())?;
-    let next_flow = after(graph.flows().iter().map(|f| f.id.get()).max())?;
-    let draft =
-        GraphDraft::new(graph, 0, next_block, next_flow).map_err(|_| FormatError::Graph(GraphError::Invalid))?;
+    let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Ids);
+    let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
+    let next_block = after(blocks().map(|b| b.id.get()).max())?;
+    // Un « Aller à » vers un sous-parcours absent (constat « prêt ») réserve son identifiant.
+    let called = blocks().filter_map(|b| match b.kind {
+        BlockKind::GoTo { flow, .. } => Some(flow.get()),
+        _ => None,
+    });
+    let next_flow = after(graph.flows().iter().map(|f| f.id.get()).chain(called).max())?;
+    let draft = GraphDraft::new(graph, 0, next_block, next_flow).map_err(|_| FormatError::Ids)?;
     Ok(GraphExchange { draft, responses })
 }
 
@@ -165,24 +194,21 @@ fn invalid<E>(_: E) -> FormatError {
 }
 
 fn flow(file: FlowFile) -> Result<Flow, FormatError> {
+    if file.blocks.len() > limits::BOT_FLOW_BLOCKS_MAX {
+        return Err(FormatError::Graph(GraphError::FlowBlocks(FlowId::new(file.id).map_err(invalid)?)));
+    }
     let kind = match (file.kind, file.trigger, file.exits) {
-        (FlowKindFile::Main, Some(t), None) => FlowKind::Main(Trigger {
-            channels: t
-                .channels
-                .into_iter()
-                .map(|c| match c {
-                    ChannelFile::Site => Channel::Site,
-                    ChannelFile::App => Channel::App,
-                })
-                .collect(),
-            paths: t.paths.iter().map(|p| PathPrefix::parse(p)).collect::<Result<_, _>>().map_err(invalid)?,
-            locales: t.locales.iter().map(|l| locale(l)).collect::<Result<_, _>>()?,
-        }),
+        (FlowKindFile::Main, Some(Some(t)), None) => {
+            if t.locales.len() > limits::BOT_LANGUAGES_MAX || t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX {
+                return Err(FormatError::Graph(GraphError::Trigger(FlowId::new(file.id).map_err(invalid)?)));
+            }
+            trigger(t)?
+        }
         (FlowKindFile::Default, None, None) => FlowKind::Default,
-        (FlowKindFile::Sub, None, Some(exits)) => {
+        (FlowKindFile::Sub, None, Some(Some(exits))) => {
             FlowKind::Sub { exits: exits.iter().map(|e| Label::parse(e)).collect::<Result<_, _>>()? }
         }
-        _ => return Err(FormatError::Kind),
+        _ => return Err(FormatError::Fields),
     };
     Ok(Flow {
         id: FlowId::new(file.id).map_err(invalid)?,
@@ -192,12 +218,31 @@ fn flow(file: FlowFile) -> Result<Flow, FormatError> {
     })
 }
 
+fn trigger(t: TriggerFile) -> Result<FlowKind, FormatError> {
+    let channels = t
+        .channels
+        .into_iter()
+        .map(|c| match c {
+            ChannelFile::Site => Channel::Site,
+            ChannelFile::App => Channel::App,
+        })
+        .collect();
+    let paths = t.paths.iter().map(|p| PathPrefix::parse(p)).collect::<Result<_, _>>().map_err(invalid)?;
+    let locales = t.locales.iter().map(|l| locale(l)).collect::<Result<_, _>>()?;
+    Ok(FlowKind::Main(Trigger { channels, paths, locales }))
+}
+
 fn block_id(n: u32) -> Result<BlockId, FormatError> {
     BlockId::new(n).map_err(invalid)
 }
 
 fn link(n: Option<u32>) -> Result<Option<BlockId>, FormatError> {
     n.map(block_id).transpose()
+}
+
+/// Champ obligatoire de la sorte : ni absent, ni `null`.
+fn need<T>(field: Given<T>) -> Result<T, FormatError> {
+    field.flatten().ok_or(FormatError::Fields)
 }
 
 fn block(file: BlockFile) -> Result<Block, FormatError> {
@@ -227,34 +272,33 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
         Sort::SubEnd => &["exit"],
     };
     if present.iter().any(|(field, here)| *here && !own.contains(field)) {
-        return Err(FormatError::Kind);
+        return Err(FormatError::Fields);
     }
-    let next = link(file.next)?;
-    let kind = match (file.sort, file.text, file.buttons) {
-        (Sort::Start, _, _) => BlockKind::Start { next },
-        (Sort::Message, Some(text), _) => BlockKind::Message { text: texts(text, Message::parse)?, next },
-        (Sort::Buttons, Some(text), Some(buttons)) => BlockKind::Buttons {
-            text: texts(text, Message::parse)?,
-            buttons: buttons.into_iter().map(button).collect::<Result<_, _>>()?,
+    let next = link(file.next.flatten())?;
+    let kind = match file.sort {
+        Sort::Start => BlockKind::Start { next },
+        Sort::Message => BlockKind::Message { text: texts(need(file.text)?, Message::parse)?, next },
+        Sort::Buttons => BlockKind::Buttons {
+            text: texts(need(file.text)?, Message::parse)?,
+            buttons: need(file.buttons)?.into_iter().map(button).collect::<Result<_, _>>()?,
         },
-        (Sort::Answer, _, _) => BlockKind::Answer(response_id(&file.response.ok_or(FormatError::Kind)?)?),
-        (Sort::AskId, _, _) => BlockKind::AskId {
-            prompt: PromptCode::parse(&file.prompt.ok_or(FormatError::Kind)?).map_err(invalid)?,
-            received: link(file.received)?,
-            skipped: link(file.skipped)?,
+        Sort::Answer => BlockKind::Answer(response_id(&need(file.response)?)?),
+        Sort::AskId => BlockKind::AskId {
+            prompt: PromptCode::parse(&need(file.prompt)?).map_err(invalid)?,
+            received: link(file.received.flatten())?,
+            skipped: link(file.skipped.flatten())?,
         },
-        (Sort::Team, _, _) => BlockKind::Team,
-        (Sort::Mark, _, _) => {
-            let tag = file.tag.ok_or(FormatError::Kind)?;
+        Sort::Team => BlockKind::Team,
+        Sort::Mark => {
+            let tag = need(file.tag)?;
             let parsed = TagId::parse(&tag).ok().filter(|t| t.as_uuid().hyphenated().to_string() == tag);
             BlockKind::Mark { tag: parsed.ok_or(FormatError::Tag)?, next }
         }
-        (Sort::GoTo, _, _) => BlockKind::GoTo {
-            flow: FlowId::new(file.flow.ok_or(FormatError::Kind)?).map_err(invalid)?,
-            exits: file.exits.ok_or(FormatError::Kind)?.into_iter().map(link).collect::<Result<_, _>>()?,
+        Sort::GoTo => BlockKind::GoTo {
+            flow: FlowId::new(need(file.flow)?).map_err(invalid)?,
+            exits: need(file.exits)?.into_iter().map(link).collect::<Result<_, _>>()?,
         },
-        (Sort::SubEnd, _, _) => BlockKind::SubEnd { exit: file.exit.ok_or(FormatError::Kind)? },
-        (Sort::Message | Sort::Buttons, _, _) => return Err(FormatError::Kind),
+        Sort::SubEnd => BlockKind::SubEnd { exit: need(file.exit)? },
     };
     Ok(Block { id: block_id(file.id)?, kind })
 }

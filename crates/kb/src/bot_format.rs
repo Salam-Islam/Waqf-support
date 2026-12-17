@@ -55,6 +55,12 @@ pub enum FormatError {
     Convert(domain::bot::graph::ConvertError),
     #[error("étiquette invalide")]
     Tag,
+    /// Format 2 : champ absent, ou présent alors qu'il n'est pas de cette sorte de bloc ou de parcours.
+    #[error("champs incohérents avec la sorte du bloc ou du parcours")]
+    Fields,
+    /// Format 2 : identifiant trop grand pour qu'un suivant existe.
+    #[error("identifiant hors limites")]
+    Ids,
 }
 
 impl From<BotError> for FormatError {

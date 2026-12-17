@@ -94,6 +94,22 @@ fn ac_p5_t2_graph_reads_format_1() {
     assert_eq!(single.map(|_| ()), Err(FormatError::Convert(ConvertError::SingleTheme)));
 }
 
+/// Plus de codes de langue que permis, tous distincts.
+#[cfg(test)]
+fn many_locales() -> String {
+    let codes: Vec<String> =
+        (b'a'..=b'z').flat_map(|x| (b'a'..=b'z').map(move |y| format!("\"{}{}\"", x as char, y as char))).collect();
+    codes.into_iter().take(domain::limits::BOT_LANGUAGES_MAX + 1).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn ac_p5_t2_graph_counters_cover_called_flows() {
+    // Un « Aller à » vers un sous-parcours absent (constat « prêt ») réserve son identifiant : un nouveau parcours ne
+    // le reprend jamais.
+    let read = edited(|f| f.replacen("\"flow\": 3,", "\"flow\": 9,", 1)).unwrap();
+    assert_eq!(read.draft().next_flow(), 10);
+}
+
 #[cfg(test)]
 fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatError>)> {
     let big = format!("{{\"format\": 2, \"x\": \"{}\"}}", "a".repeat(domain::limits::BOT_FILE_MAX_BYTES));
@@ -128,6 +144,46 @@ fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatE
         ("contact in text", edited(|f| f.replacen("Bonjour.", "Écrivez à secret@example.org", 1))),
         ("link not allowed", edited(|f| f.replacen("de l'application.", "https://secret.example/x", 1))),
         ("too large", read_graph(big.as_bytes(), &allowed(), &name())),
+        ("null foreign field", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"next\": null", 1))),
+        (
+            "null trigger on default",
+            edited(|f| f.replacen("\"kind\": \"default\",", "\"kind\": \"default\", \"trigger\": null,", 1)),
+        ),
+        ("null text", edited(|f| f.replacen("\"text\": { \"fr\": \"Ouvrez les réglages.\" }", "\"text\": null", 1))),
+        ("message without text", edited(|f| f.replacen("\"text\": { \"fr\": \"Ouvrez les réglages.\" }, ", "", 1))),
+        ("zero block id", edited(|f| f.replacen("{ \"id\": 3, ", "{ \"id\": 0, ", 1))),
+        ("uppercase tag", edited(|f| f.replacen("0000000000b1", "0000000000B1", 1))),
+        ("uppercase response id", edited(|f| f.replace("000000000001", "00000000000A"))),
+        ("duplicate trigger locale", edited(|f| f.replacen("[\"fr\"]", "[\"fr\", \"fr\"]", 1))),
+        ("too many trigger locales", edited(|f| f.replacen("[\"fr\"]", &format!("[{}]", many_locales()), 1))),
+        (
+            "one button",
+            edited(|f| {
+                f.replacen(",\n            { \"label\": { \"fr\": \"Utiliser l'application\" }, \"next\": 4, \"mark\": \"ordinary\" }", "", 1)
+            }),
+        ),
+        ("exit out of bounds", edited(|f| f.replacen("\"exit\": 0", "\"exit\": 1", 1))),
+        (
+            "largest id",
+            edited(|f| {
+                f.replacen("{ \"id\": 22, ", "{ \"id\": 4294967295, ", 1).replacen(
+                    "\"next\": 22",
+                    "\"next\": 4294967295",
+                    1,
+                )
+            }),
+        ),
+        (
+            "uncited response",
+            edited(|f| {
+                f.replacen(
+                    "\"type\": \"answer\", \"response\": \"0193b5f0-0000-7000-8000-000000000001\"",
+                    "\"type\": \"team\"",
+                    1,
+                )
+            }),
+        ),
+        ("deep nesting", edited(|f| f.replacen("\"responses\": [", &format!("\"responses\": {}", "[".repeat(200)), 1))),
     ]
 }
 
@@ -140,9 +196,28 @@ fn ac_p5_t2_graph_hostile_file_rejected() {
     for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "bad mark"] {
         assert!(matches!(code(name), Err(FormatError::Shape { .. })), "{name}");
     }
-    for name in ["trigger on default", "main without trigger", "exits on main"] {
-        assert_eq!(code(name), Err(FormatError::Kind), "{name}");
+    for name in [
+        "trigger on default",
+        "main without trigger",
+        "exits on main",
+        "null foreign field",
+        "null trigger on default",
+        "null text",
+        "message without text",
+    ] {
+        assert_eq!(code(name), Err(FormatError::Fields), "{name}");
     }
+    assert_eq!(code("zero block id"), Err(FormatError::Graph(GraphError::Invalid)));
+    assert_eq!(code("uppercase tag"), Err(FormatError::Tag));
+    assert_eq!(code("uppercase response id"), Err(FormatError::ResponseId));
+    for name in ["duplicate trigger locale", "too many trigger locales"] {
+        assert!(matches!(code(name), Err(FormatError::Graph(GraphError::Trigger(_)))), "{name}");
+    }
+    assert!(matches!(code("one button"), Err(FormatError::Graph(GraphError::Buttons(_)))));
+    assert!(matches!(code("exit out of bounds"), Err(FormatError::Graph(GraphError::Exits(_)))));
+    assert_eq!(code("largest id"), Err(FormatError::Ids));
+    assert_eq!(code("uncited response"), Err(FormatError::UncitedResponse));
+    assert!(matches!(code("deep nesting"), Err(FormatError::Shape { .. } | FormatError::Syntax { .. })));
     assert!(matches!(code("cycle"), Err(FormatError::Graph(GraphError::Cycle(_)))));
     assert_eq!(code("missing response"), Err(FormatError::MissingResponse));
     for name in ["bad path", "bad prompt"] {

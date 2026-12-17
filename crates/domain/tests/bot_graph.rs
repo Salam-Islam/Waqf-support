@@ -294,6 +294,16 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert_eq!(Graph::new(vec![flow(1, channels, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     let locales = FlowKind::Main(Trigger { channels: vec![], paths: vec![], locales: vec![fr(), fr()] });
     assert_eq!(Graph::new(vec![flow(1, locales, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
+    // Au plus `BOT_LANGUAGES_MAX` langues (la vérification des doublons reste bornée).
+    let codes: Vec<Locale> = (b'a'..=b'z')
+        .flat_map(|x| (b'a'..=b'z').map(move |y| Locale::parse(&format!("{}{}", x as char, y as char)).unwrap()))
+        .collect();
+    let languages = |n: usize| {
+        FlowKind::Main(Trigger { channels: vec![], paths: vec![], locales: codes.iter().take(n).copied().collect() })
+    };
+    assert!(Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX), chain(1, 2))]).is_ok());
+    let many = Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX + 1), chain(1, 2))]);
+    assert_eq!(many, Err(GraphError::Trigger(f(1))));
     // Identifiant demandé : code de la liste fermée de la configuration ; Réponse et Marquer.
     assert_eq!(PromptCode::parse("numero_mosquee").unwrap().as_str(), "numero_mosquee");
     assert!(PromptCode::parse(&"a".repeat(limits::BOT_PROMPT_CODE_MAX_CHARS)).is_ok());

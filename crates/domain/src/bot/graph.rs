@@ -263,6 +263,7 @@ impl Graph {
                 }
                 FlowKind::Main(t)
                     if t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX
+                        || t.locales.len() > limits::BOT_LANGUAGES_MAX
                         || !(distinct(&t.paths) && distinct(&t.channels) && distinct(&t.locales)) =>
                 {
                     return Err(GraphError::Trigger(flow.id));
