@@ -3,7 +3,7 @@
 
 use domain::ResponseId;
 use domain::bot::Label;
-use domain::bot::graph::{BlockId, BlockKind, ButtonMark, Channel, ConvertError, FlowKind, GraphError, from_outline};
+use domain::bot::graph::{BlockId, BlockKind, Channel, ConvertError, FlowKind, GraphError, from_outline};
 use domain::response::AllowedLinks;
 use kb::bot_format::{FormatError, GRAPH_FORMAT, read, read_graph};
 use std::path::Path;
@@ -49,10 +49,7 @@ fn ac_p5_t2_graph_file_read() {
     assert_eq!(trigger.paths.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["/aide"]);
     assert_eq!(main.name.as_str(), "Aide en ligne");
     let BlockKind::Buttons { buttons, .. } = &main.blocks.get(1).unwrap().kind else { panic!("boutons") };
-    assert_eq!(
-        buttons.iter().map(|x| (x.next, x.mark)).collect::<Vec<_>>(),
-        [(Some(b(3)), ButtonMark::Sensitive), (Some(b(4)), ButtonMark::Ordinary)]
-    );
+    assert_eq!(buttons.iter().map(|x| x.next).collect::<Vec<_>>(), [Some(b(3)), Some(b(4))]);
     assert!(matches!(&main.blocks.get(3).unwrap().kind, BlockKind::GoTo { exits, .. } if exits == &[Some(b(5))]));
     let default = flows.get(1).unwrap();
     assert_eq!(default.kind, FlowKind::Default);
@@ -134,7 +131,8 @@ fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatE
         ("duplicate key", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"id\": 9", 1))),
         ("unknown type", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"secret\"", 1))),
         ("bad channel", edited(|f| f.replacen("[\"site\"]", "[\"secret\"]", 1))),
-        ("bad mark", edited(|f| f.replacen("\"sensitive\"", "\"secret\"", 1))),
+        // Plus de marque « délicat » dans le graphe (choix du propriétaire, 17 déc. 2026) : le champ est inconnu.
+        ("button mark", edited(|f| f.replacen("\"next\": 3 }", "\"next\": 3, \"mark\": \"sensitive\" }", 1))),
         (
             "trigger on default",
             edited(|f| {
@@ -174,7 +172,7 @@ fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatE
         (
             "one button",
             edited(|f| {
-                f.replacen(",\n            { \"label\": { \"fr\": \"Utiliser l'application\" }, \"next\": 4, \"mark\": \"ordinary\" }", "", 1)
+                f.replacen(",\n            { \"label\": { \"fr\": \"Utiliser l'application\" }, \"next\": 4 }", "", 1)
             }),
         ),
         ("exit out of bounds", edited(|f| f.replacen("\"exit\": 0", "\"exit\": 1", 1))),
@@ -208,7 +206,7 @@ fn ac_p5_t2_graph_hostile_file_rejected() {
     let code = |name: &str| codes.iter().find(|(n, _)| *n == name).map(|(_, e)| e.clone()).unwrap();
     assert_eq!(code("future"), Err(FormatError::FutureFormat));
     assert_eq!(code("too large"), Err(FormatError::TooLarge));
-    for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "bad mark"] {
+    for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "button mark"] {
         assert!(matches!(code(name), Err(FormatError::Shape { .. })), "{name}");
     }
     for name in [

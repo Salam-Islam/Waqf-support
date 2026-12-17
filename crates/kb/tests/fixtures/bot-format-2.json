@@ -17,8 +17,8 @@
           "type": "buttons",
           "text": { "fr": "Que voulez-vous faire ?" },
           "buttons": [
-            { "label": { "fr": "Changer le responsable" }, "next": 3, "mark": "sensitive" },
-            { "label": { "fr": "Utiliser l'application" }, "next": 4, "mark": "ordinary" }
+            { "label": { "fr": "Changer le responsable" }, "next": 3 },
+            { "label": { "fr": "Utiliser l'application" }, "next": 4 }
           ]
         },
         { "id": 3, "type": "team" },

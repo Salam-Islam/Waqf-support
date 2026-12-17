@@ -147,19 +147,10 @@ pub enum FlowKind {
     Sub { exits: Vec<Label> },
 }
 
-/// Marque d'un bouton. « Délicat » (changement d'administrateur, propriété d'une mosquée…) : le bouton doit mener
-/// directement à l'équipe ou à une réponse « procédure officielle » (F-SENSITIVE-3), vérifié à « prêt ».
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonMark {
-    Ordinary,
-    Sensitive,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Button {
     pub label: Texts<Label>,
     pub next: Option<BlockId>,
-    pub mark: ButtonMark,
 }
 
 /// Catalogue fermé (ADR 0019 §5). Réponse et Équipe finissent la marche ; les boutons fixes sont ajoutés par le moteur.

@@ -4,8 +4,8 @@
 //! les plus grands du graphe). Le format 1 se lit aussi, converti par `domain::bot::graph::from_outline`.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError,
-    PathPrefix, PromptCode, Trigger, from_outline,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, PathPrefix,
+    PromptCode, Trigger, from_outline,
 };
 use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
@@ -137,14 +137,6 @@ enum Sort {
 struct ButtonFile {
     label: Pairs,
     next: Option<u32>,
-    mark: MarkFile,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MarkFile {
-    Ordinary,
-    Sensitive,
 }
 
 /// Lit un fichier d'échange au format 1 ou 2 ; `name` nomme l'unique parcours d'un fichier au format 1. Les liens des
@@ -295,9 +287,5 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
 }
 
 fn button(file: ButtonFile) -> Result<Button, FormatError> {
-    let mark = match file.mark {
-        MarkFile::Ordinary => ButtonMark::Ordinary,
-        MarkFile::Sensitive => ButtonMark::Sensitive,
-    };
-    Ok(Button { label: texts(file.label, Label::parse)?, next: link(file.next)?, mark })
+    Ok(Button { label: texts(file.label, Label::parse)?, next: link(file.next)? })
 }

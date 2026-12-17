@@ -4,8 +4,8 @@
 
 use domain::bot::graph::walk::{Arrival, Origin, Screen, Tap, start, step};
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp,
-    PromptCode, Trigger, compile, compile_within,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphOp, PromptCode,
+    Trigger, compile, compile_within,
 };
 use domain::bot::{Label, Message, Texts};
 use domain::{Locale, ResponseId, limits};
@@ -46,10 +46,7 @@ fn buttons(targets: &[Option<u32>]) -> BlockKind {
     let label = Texts::new(vec![(fr(), name("Choix"))]).unwrap();
     BlockKind::Buttons {
         text: text(),
-        buttons: targets
-            .iter()
-            .map(|t| Button { label: label.clone(), next: t.map(b), mark: ButtonMark::Ordinary })
-            .collect(),
+        buttons: targets.iter().map(|t| Button { label: label.clone(), next: t.map(b) }).collect(),
     }
 }
 

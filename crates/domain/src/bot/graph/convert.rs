@@ -3,11 +3,12 @@
 //! ligne plus 2 (1 pour le Début, 2 pour l'accueil) : les chiffres par sujet se suivent d'un format à l'autre. Un
 //! sujet sans réponse choisie garde une sortie sans suite : le graphe n'est pas « prêt », comme le plan. Refus, pour
 //! ne rien perdre : un seul thème (l'accueil ne peut pas être un bloc Boutons d'un seul bouton), un thème de moins de
-//! 2 sujets. Un sujet « délicat » devient un bouton délicat (F-SENSITIVE-3). La marque « pour tout le reste » n'est
-//! qu'un conseil : elle n'est pas portée.
+//! 2 sujets. Les marques ne sont pas portées : « pour tout le reste » n'est qu'un conseil, et le graphe n'a plus de
+//! marque « délicat » (choix du propriétaire du 17 déc. 2026 : une demande sensible est traitée comme les autres, avec
+//! une étiquette).
 
-use super::{Block, BlockId, BlockKind, Button, ButtonMark, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError};
-use crate::bot::{Label, Outline, TopicId, TopicKind, TopicMark};
+use super::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError};
+use crate::bot::{Label, Outline, TopicId, TopicKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ConvertError {
@@ -44,7 +45,7 @@ pub fn from_outline(outline: &Outline, name: Label) -> Result<GraphDraft, Conver
             text: outline.welcome().clone(),
             buttons: themes
                 .iter()
-                .map(|t| Ok(Button { label: t.label.clone(), next: Some(id_of(t.id)?), mark: ButtonMark::Ordinary }))
+                .map(|t| Ok(Button { label: t.label.clone(), next: Some(id_of(t.id)?) }))
                 .collect::<Result<_, ConvertError>>()?,
         },
     });
@@ -58,8 +59,7 @@ pub fn from_outline(outline: &Outline, name: Label) -> Result<GraphDraft, Conver
                 TopicKind::Team => Some(BlockKind::Team),
                 TopicKind::Unanswered => None,
             };
-            let mark = if topic.mark == TopicMark::Sensitive { ButtonMark::Sensitive } else { ButtonMark::Ordinary };
-            buttons.push(Button { label: topic.label.clone(), next: kind.as_ref().map(|_| id), mark });
+            buttons.push(Button { label: topic.label.clone(), next: kind.as_ref().map(|_| id) });
             ends.extend(kind.map(|kind| Block { id, kind }));
         }
         blocks.push(Block { id: id_of(theme.id)?, kind: BlockKind::Buttons { text: theme.message.clone(), buttons } });
