@@ -83,9 +83,15 @@ jobs:
       - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
 
   # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
+  # Réparties sur 4 runners (≈ 17 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
+  # sur un même runner l'ont fait arrêter, faute de mémoire probablement (PR 214). Chaque preuve est vérifiée une fois.
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,9 +118,24 @@ jobs:
           export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
           cargo kani setup
-          # Deux preuves à la fois (option stable depuis Kani 0.63, qui exige la sortie `terse`) : mêmes preuves, même verdict.
-          # Pas quatre : le runner (16 Gio) a été arrêté, faute de mémoire probablement, avec quatre preuves de front (PR 214).
-          cargo kani --tests -p domain -j 2 --output-format=terse
+          set -o pipefail
+          # Noms complets des preuves (module tiré du chemin du fichier), une sur quatre pour ce runner. Comptes contrôlés
+          # avant (autant de noms que de `#[kani::proof]`) et après (bilan de Kani) : aucune preuve oubliée ni ignorée.
+          names=()
+          while IFS= read -r file; do
+            module="${file#crates/domain/src/}"; module="${module%.rs}"; module="${module%/mod}"; module="${module//\//::}"
+            [ "$module" = lib ] && module="" || module="$module::"
+            while IFS= read -r fn; do names+=("$module$fn"); done < <(grep -A4 '#\[kani::proof' "$file" | grep -oE 'fn kani_[A-Za-z0-9_]+' | cut -c4-)
+          done < <(grep -rl '#\[kani::proof' crates/domain/src | sort)
+          total="$(grep -rho '#\[kani::proof' crates | wc -l)"
+          [ "${#names[@]}" -eq "$total" ] || { echo "kani : $total preuves, ${#names[@]} noms lus" >&2; exit 1; }
+          args=(); mine=0
+          for k in "${!names[@]}"; do
+            if [ $((k % 4)) -eq ${{ matrix.shard }} ]; then args+=(--harness "${names[$k]}"); mine=$((mine + 1)); fi
+          done
+          [ "$mine" -gt 0 ] || { echo "kani : aucune preuve pour ce runner"; exit 0; }
+          cargo kani --tests -p domain --exact "${args[@]}" | tee kani.out
+          grep -q "Complete - $mine successfully verified harnesses, 0 failures, $mine total" kani.out
 
   # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
   # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job. Cache Cargo relu sans être écrit (il est rempli par `check`).
