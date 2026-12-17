@@ -321,9 +321,12 @@ fn answers(graph: &Graph) -> Vec<ResponseId> {
 }
 
 /// Écrit le fichier canonique au format 2 : clés dans un ordre fixe (celui des structures), seuls les champs de la
-/// sorte de chaque bloc, sorties sans suite écrites `null`, langues et réponses triées, retrait de deux espaces. Relu
-/// par [`read_graph`] à l'identique ; refusé au-delà de `BOT_FILE_MAX_BYTES`. Les exports écrivent encore le format 1
-/// (ADR 0019 : le lecteur d'abord).
+/// sorte de chaque bloc, sorties sans suite écrites `null`, langues et réponses triées, retrait de deux espaces ; à graphe
+/// égal, mêmes octets (l'ordre des canaux, chemins et langues d'un déclencheur est celui du graphe). [`read_graph`] rend
+/// le même graphe et les mêmes réponses, pas le même brouillon : révision remise à zéro et compteurs d'identifiants
+/// recalculés depuis le plus grand présent ; un identifiant retiré peut donc resservir, et le stockage (P5-T3e) garde ses
+/// propres compteurs sans jamais les reculer à l'import. Refusé au-delà de `BOT_FILE_MAX_BYTES`. Les exports écrivent
+/// encore le format 1 (ADR 0019 : le lecteur d'abord).
 pub fn write_graph(exchange: &GraphExchange) -> Result<Vec<u8>, FormatError> {
     let file = GraphFile {
         _format: GRAPH_FORMAT,
@@ -410,7 +413,7 @@ fn block_file(block: &Block) -> BlockFile {
             file.prompt = Some(Some(prompt.as_str().to_owned()));
             (file.received, file.skipped) = (id(*received), id(*skipped));
         }
-        BlockKind::Team => {}
+        BlockKind::Team => file.sort = Sort::Team,
         BlockKind::Mark { tag, next } => {
             (file.sort, file.tag, file.next) = (Sort::Mark, some(tag.as_uuid().hyphenated().to_string()), id(*next))
         }
