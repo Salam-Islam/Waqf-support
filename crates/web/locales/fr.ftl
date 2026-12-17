@@ -355,3 +355,6 @@ macro-actions-none = Aucune
 macro-actions-save = Enregistrer les actions
 macro-actions-error = action refusée : plus de 5 étiquettes, étiquette archivée ou inconnue, compte indisponible, ou statut hors de la liste.
 macro-actions-unavailable = indisponible, à retirer
+macro-actions-queued = Après l'envoi
+macro-actions-remove = Retirer
+macro-actions-queued-me = moi

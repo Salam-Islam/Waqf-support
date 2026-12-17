@@ -2,16 +2,23 @@
 //! les réponses actives pour la palette ; `GET /c/{number}/responses/{id}` rend une réponse pour cette demande : la
 //! langue du contact, sinon l'anglais, sinon le français (`fallback` pour l'avertissement), le texte d'email s'il
 //! existe, variables remplacées (`empty` : variables restées vides). Rien n'est écrit : l'agent relit le texte dans
-//! le champ de réponse avant d'envoyer.
+//! le champ de réponse avant d'envoyer. `actions` : les actions de la macro (P1-T12e4), champs du formulaire de réponse
+//! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::response::{LanguageChoice, Values, choose_language, render};
+use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::{ConversationNumber, Locale, ResponseId};
-use serde_json::json;
+use serde_json::{Value, json};
+use store::agents::Assignable;
 use store::responses::{self, ResponseState, ResponsesError};
+use store::tags::{CatalogueTag, TagState};
+
+use crate::conversation_page::tag_label;
+use crate::i18n::Tr;
 
 use crate::responses_page::{internal, rights};
 use crate::{AppState, no_store};
@@ -24,6 +31,40 @@ fn first_name(name: Option<&str>) -> Option<&str> {
         word.chars().filter(|c| c.is_alphabetic()).count() >= 2
             && !word.chars().any(|c| c == '@' || c == '.' || c.is_numeric())
     })
+}
+
+/// Actions de la macro en champs du formulaire de réponse (`name`, `value`, `label`). Une étiquette archivée ou un
+/// compte qui n'est plus assignable sont omis : l'envoi les refuserait, l'agent ne doit pas les voir en file.
+fn queued_actions(
+    actions: &MacroActions,
+    catalogue: &[CatalogueTag],
+    agents: &[Assignable],
+    tr: &Tr<'_>,
+) -> Vec<Value> {
+    let field = |name: &str, value: String, label: String| json!({ "name": name, "value": value, "label": label });
+    let (_, assign, status) = actions.to_parts();
+    let tags = actions.tags().iter().filter_map(|id| {
+        let tag = catalogue.iter().find(|t| t.id == *id && t.state == TagState::Active)?;
+        Some(field("macro_tag", tag.id.as_uuid().to_string(), tag_label(tag, tr.lang())))
+    });
+    let assign = actions.assign().zip(assign).and_then(|(who, value)| {
+        let label = match who {
+            MacroAssign::Me => tr.msg("macro-actions-queued-me"),
+            MacroAssign::Agent(_) => agents.iter().find(|a| a.id == value)?.display_name.clone(),
+        };
+        Some(field("macro_assign", value, label))
+    });
+    let status = actions.status().zip(status).and_then(|(what, value)| {
+        let label = match what {
+            MacroStatus::Resolve => tr.msg("action-resolve"),
+            MacroStatus::Snooze { secs } => {
+                let key = crate::triage::SNOOZE_CHOICES.iter().find(|c| c.1 == secs)?.2;
+                format!("{} {}", tr.msg("snooze-for"), tr.msg(key))
+            }
+        };
+        Some(field("macro_status", value, label))
+    });
+    tags.chain(assign).chain(status).collect()
 }
 
 pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
@@ -75,9 +116,11 @@ pub(crate) async fn insert(
         };
         let response = responses::get(&mut conn, id).await?;
         let agent = store::agents::display_name(&mut conn, reply.agent()).await?;
-        Ok((context, response, agent))
+        let catalogue = store::tags::list(&mut conn).await.map_err(|_| ResponsesError::Corrupt)?;
+        let agents = store::agents::assignable(&mut conn).await?;
+        Ok((context, response, agent, catalogue, agents))
     };
-    let (context, response, agent) = match read.await {
+    let (context, response, agent, catalogue, agents) = match read.await {
         Ok(read) => read,
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
@@ -107,6 +150,7 @@ pub(crate) async fn insert(
                 "fallback": fallback,
                 "text": rendered.text,
                 "empty": rendered.empty,
+                "actions": queued_actions(&response.actions, &catalogue, &agents, &state.i18n.negotiate(&headers)),
             }))
             .into_response(),
         ),

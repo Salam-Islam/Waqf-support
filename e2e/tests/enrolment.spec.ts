@@ -1769,6 +1769,64 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info) => {
+  // Actions d'une macro insérée (P1-T12e4) : montrées sous le champ, une puce par action, retirables au clavier ;
+  // une seconde insertion ne les double pas ; elles partent avec la réponse (sans l'action retirée) et la file est
+  // vidée. Aucune violation axe en français et en arabe, thème clair et sombre. Suit `ac_p1_t12_macro_actions_e2e`.
+  const number = replyableConversation("Actions sous le champ");
+  const queued = (tab: Page) => tab.locator("#reply-actions");
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.setViewportSize(laptop);
+      await tab.goto(`/c/WS-${number}`);
+      await expect(queued(tab)).toBeHidden();
+      await tab.locator("#reply-body").press("Control+k");
+      await tab.keyboard.type("heure pri");
+      await tab.keyboard.press("Enter");
+      await expect(queued(tab).getByRole("listitem")).toHaveCount(3);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      if (colorScheme === "light") await tab.screenshot({ path: info.outputPath(`macro-actions-${language}.png`) });
+      await context.close();
+    }
+  }
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  const problems: string[] = [];
+  tab.on("pageerror", (err) => problems.push(err.message));
+  tab.on("console", (msg) => {
+    if (msg.type() === "error") problems.push(msg.text());
+  });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  for (let i = 0; i < 2; i++) {
+    await field.press("Control+k");
+    await tab.keyboard.type("heure pri");
+    await tab.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+  }
+  const chips = queued(tab).getByRole("listitem");
+  await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
+  await expect(chips).toHaveText(["Étiquette Horaires×", "Assigner à moi×", "Résoudre×"]);
+  const remove = queued(tab).getByRole("button", { name: "Retirer Résoudre" });
+  await remove.focus();
+  await remove.press("Enter");
+  await expect(chips).toHaveCount(2);
+  await expect(field).toBeFocused();
+  const posted = tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  expect((await posted).status()).toBe(200);
+  await expect(tab.getByText("en file d'envoi")).toBeVisible();
+  await expect(queued(tab)).toBeHidden();
+  const row = sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
+                   JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
+                   WHERE c.number = ${number}`);
+  expect(row).toBe("1 me -");
+  expect(problems).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.
