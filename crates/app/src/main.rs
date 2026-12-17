@@ -528,21 +528,6 @@ fn log_panics_without_payload() {
     }));
 }
 
-/// Première version du bot (BOT §6) : à partir des changements en attente, une seule fois, bot arrêté. L'empreinte donnée
-/// est celle que l'équipe a relue : un contenu changé depuis est refusé.
-async fn bot_first_version(config: &Config, served: &[Locale], seen: &store::bot_review::ContentDigest) -> Result<u64> {
-    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
-    let now = Timestamp::from_unix_micros(micros)?;
-    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
-        .await
-        .context("connexion à la base impossible")?;
-    let number = store::bot_review::first_version(&mut conn, served, seen, &allowed_links(config)?, now)
-        .await
-        .context("première version refusée")?;
-    tracing::info!(version = number, "première version du bot créée");
-    Ok(number)
-}
-
 /// Invite le premier admin : refusé dès qu'un agent existe. Le lien (qui contient le jeton) est affiché une seule fois,
 /// seul sur la sortie standard, jamais dans les journaux (sortie d'erreur) ; seule son empreinte est enregistrée.
 async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
@@ -723,7 +708,23 @@ async fn main() -> Result<ExitCode> {
         }
         Command::BotFirstVersion(served, seen) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
-            let number = bot_first_version(&config, &served, &seen).await?;
+            // Première version du bot (BOT §6) : à partir des changements en attente, une seule fois, bot arrêté ; refusée si
+            // le contenu n'est plus celui que l'équipe a relu (empreinte donnée).
+            let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+            let mut conn = PgConnection::connect_with(&database_options(&config, "db_password")?)
+                .await
+                .context("connexion à la base impossible")?;
+            let allowed = allowed_links(&config)?;
+            let number = store::bot_review::first_version(
+                &mut conn,
+                &served,
+                &seen,
+                &allowed,
+                Timestamp::from_unix_micros(micros)?,
+            )
+            .await
+            .context("première version refusée")?;
+            tracing::info!(version = number, "première version du bot créée");
             writeln!(std::io::stdout(), "version {number} créée ; le bot reste arrêté")
                 .context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
@@ -1279,6 +1280,8 @@ mod tests {
             &["bot-first-version", "--languages", "fr", "--digest", &upper],
             &["bot-first-version", "--languages", "fr", "--digest", &short],
             &["bot-first-version", "--digest", &hex, "--languages", "fr"],
+            &["bot-first-version", "--langues", "fr", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr", "--empreinte", &hex],
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
