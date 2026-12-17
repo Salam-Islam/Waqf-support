@@ -584,6 +584,10 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 
 -- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
 
+-- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
+--   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
+--   bot_flow_stops (arrêt d'un parcours, motif en liste fermée), bot_delegations (P5-T13) ; compteurs par bloc (P5-T8).
+
 -- État : Existe (migration 0040, P5-T3a). Colonnes exactes dans la migration ; résumé :
 -- bot_versions  : number PK, origin (first|publish|fix|withdraw|rollback), languages, plan, texts (copie des textes),
 --                 content_digest, record_digest, note ≤ 300, author_id (absent pour « first »), approver_id ≠ auteur,
@@ -599,6 +603,18 @@ ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id)
 --                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
 --                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
 --                 empreinte du contenu, note).
+-- 0044 (P5-T3b3) : bot_live.stop_reason, motif du dernier arrêt en liste fermée (account_at_risk, wrong_answer, broken,
+--                 other), jamais pour un bot en marche ; app_rw : UPDATE de la colonne. Arrêt et relance : store::bot_live.
+-- 0045 (P5-T3b3b) : CHECK ((origin = 'first') = (number = 1)) sur bot_versions : la première version (commande du serveur,
+--                 sans auteur) est la seule d'origine « first » ; toute autre porte un auteur.
+-- 0046 (P5-T3b4b) : bot_discarded, écarts entre la dernière mise en ligne et la version remise par le dernier retour :
+--                 version (le retour), change (added|removed|moved|text|kind|mark|response), topic, place
+--                 (welcome|label|message, pour « text »), response_id (pour « response »), lang ; codes seulement, jamais
+--                 de texte. Remplacés à chaque retour ; la mise en ligne est refusée tant qu'il en reste. app_rw : SELECT,
+--                 INSERT, DELETE. Retour arrière : store::bot_rollback (les gestes en attente sont gardés).
+-- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
+--                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
+--                 app_rw : UPDATE de la colonne.
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (

@@ -17,6 +17,8 @@ use unicode_normalization::UnicodeNormalization;
 
 mod diff;
 mod edit;
+pub mod graph;
+pub mod graph_ready;
 mod ready;
 pub use diff::{Change, TextAt, diff};
 pub use edit::{Draft, Edit, MessageAt};
@@ -194,6 +196,34 @@ pub enum TopicMark {
     Ordinary,
     Sensitive,
     CatchAll,
+}
+
+/// Motif d'un arrêt du bot (BOT §7), en liste fermée : jamais de texte libre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// Doute sérieux, compte peut-être volé.
+    AccountAtRisk,
+    /// Une réponse en ligne est fausse.
+    WrongAnswer,
+    /// Le bot ne fonctionne plus comme prévu.
+    Broken,
+    Other,
+}
+
+impl StopReason {
+    /// Code stocké et écrit à l'audit.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::AccountAtRisk => "account_at_risk",
+            Self::WrongAnswer => "wrong_answer",
+            Self::Broken => "broken",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        [Self::AccountAtRisk, Self::WrongAnswer, Self::Broken, Self::Other].into_iter().find(|r| r.code() == code)
+    }
 }
 
 /// Une ligne du plan, telle qu'un import ou une requête la décrit.

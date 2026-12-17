@@ -10,7 +10,8 @@ version en ligne atteint le public.
 
 ## 1. Cinq règles
 
-1. Le bot est un **plan indenté** (accueil, thèmes, sujets, réponses), pas un dessin à flèches.
+1. Le bot est un **graphe borné sans boucle** de parcours et de blocs, montré en canevas et en plan indenté (§16, ADR 0019, qui remplace
+   le « plan indenté » du 15 décembre).
 2. Rien n'arrive au public sans le geste **« Mettre en ligne »**, signé par la clé d'accès (passkey) de la personne. Chaque mise en ligne crée
    une **version figée, textes compris**.
 3. Une mise en ligne ne passe que si la **vérification automatique** ne trouve aucune erreur.
@@ -306,7 +307,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
 - **Historique** : retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
-- **Réorganiser** (palier 3) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
+- **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
   dialogue, qui compte ses sujets.
@@ -329,12 +330,12 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 
 | Fonction | Verdict |
 |---|---|
-| Dessin à flèches modifiable | Non |
+| Dessin à flèches modifiable | Oui depuis le 17 déc. 2026 : canevas sur un graphe borné (§16) |
 | Traduction automatique mise en ligne | Non |
 | Tests A/B, mise en ligne progressive, programmée, ou délai d'annulation après mise en ligne | Non à ce volume |
-| Conditions (pays, appareil, heure) | Non, sauf cas réel d'une autre association |
+| Conditions (pays, appareil, heure) | Langue, page, canal et heures d'ouverture au lot 2 (§16, W4) ; pays et appareil non |
 | Annonce temporaire dans le bot | Non : les bulletins (F-BULLETIN) la portent |
-| Glisser-déposer | Plus tard, si trois testeurs sur cinq ne trouvent pas « Déplacer » en 30 secondes |
+| Glisser-déposer | Oui depuis le 17 déc. 2026, toujours doublé d'un geste au clavier et d'un menu (§16) |
 | Question libre au visiteur | Plus tard, si un sujet exige un identifiant dans une demande sur cinq |
 | Dates de début et de fin par sujet | Plus tard, si deux sujets saisonniers par an le demandent |
 | Commentaires entre rédacteurs, présence en direct | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
@@ -345,3 +346,75 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source, listes de sites et de coordonnées
 dans la configuration du serveur. Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
 l'association.
+
+## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)
+
+Le 17 décembre, le propriétaire a validé un éditeur visuel (décisions W1 à W8, `DECISIONS.md`). Il **remplace la règle 1 de la §1** (le plan
+indenté devient une des deux vues d'un graphe borné) et les lignes « Dessin à flèches modifiable » et « Glisser-déposer » de la §14. Tout le
+reste de ce document (versions, mise en ligne, urgence, droits, chiffres, règles de texte) s'applique sans changement. Les §3, §4, §5 et §13
+décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec P5-T1e.
+
+### Modèle
+
+- Un **bot** = des **parcours** ordonnés par priorité (un déclencheur chacun ; le parcours par défaut, « tout le reste », toujours en dernier) et
+  des **sous-parcours** (sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau).
+- **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (liste fermée,
+  sorties « reçu » et « passer »), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
+  Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
+- Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
+- **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
+  sites autorisés (10 au plus), langues. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
+  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
+
+### Règles du graphe (s'ajoutent à la §4)
+
+| Règle | Bien formé | Prêt | Conseil |
+|---|---|---|---|
+| Boucles | Aucune, sous-parcours dépliés | | |
+| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 écrans |
+| Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
+| Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
+| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint | |
+| Fin | | Toute marche en avant finit sur Réponse, Équipe ou fin de sous-parcours | |
+| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois |
+
+Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
+
+### Écran
+
+- **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
+  glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
+- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % avec détail selon le zoom,
+  « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
+  couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
+- **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
+- **Clavier** : un seul arrêt de tabulation ; les flèches suivent les liens (pas la géométrie) ; Alt + flèche déplace d'une case ; Ctrl L
+  « Relier à… » (liste cherchable) ; Entrée ou F2 ouvre le panneau ; Ctrl K, Ctrl Z, Ctrl Maj Z, Ctrl C / V / D, Suppr ; aucune touche-lettre
+  seule. Une table d'équivalence des gestes (souris, clavier, menu) est vérifiée par un test bout en bout.
+- **Arabe** : le canevas suit le sens de l'interface (Début à droite) ; positions stockées en coordonnées logiques, miroir à l'affichage.
+- **Téléphone** (sous 60 rem) : vue Plan par défaut ; le canevas se lit (pincer, deux doigts) sans glisser-déposer ; les gestes de la §13
+  restent faisables jusqu'à 320 px.
+
+### Enregistrement et versions
+
+- Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu et inverse (annuler, 50 gestes). La **disposition**
+  (positions, notes) est envoyée groupée dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
+- Une mise en ligne fige **tous les parcours ensemble** ; la relecture montre une comparaison sur le canevas et en liste. Changements à risque
+  ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
+  parcours supprimé.
+- Chiffres (§11) comptés par **bloc** ; entonnoir par parcours ; liste « À regarder » des blocs qui perdent le plus de visiteurs.
+- L'administrateur pourra déléguer « mettre en ligne » et « relancer » à une personne nommée, pour une durée choisie, sans contourner le
+  blocage de 24 heures ni la deuxième personne (P5-T13, après la refonte des rôles).
+
+### Décisions du propriétaire (17 déc. 2026)
+
+| N° | Décision |
+|---|---|
+| W1 | Graphe borné sans boucle à la place du plan indenté (ADR 0019) |
+| W2 | Une mise en ligne fige tous les parcours ensemble |
+| W3 | Déclencheurs du premier lot : canal, page, langue ; heures d'ouverture et pays plus tard |
+| W4 | Bloc Condition au lot 2, après l'essai |
+| W5 | Pas de question libre au visiteur (seul l'identifiant numérique reste) |
+| W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
+| W7 | Profondeur maximale d'un parcours : 12 blocs |
+| W8 | Ordre gardé : voir, corriger, puis canevas modifiable après l'essai du palier 2 |

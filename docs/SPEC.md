@@ -79,6 +79,7 @@ Conventions :
 - **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
 - **F-INBOX-5** : l'interface est utilisable sur mobile (largeur ≥ 360 px) et accessible (WCAG 2.2 AA sur les parcours principaux).
+- **F-INBOX-6** : l'interface s'installe sur un téléphone comme application web (PWA : manifeste, icône, plein écran), sans application native. Le service worker ne garde en cache que des fichiers statiques versionnés, jamais une page ni une donnée personnelle ; sans réseau, il affiche une page « pas de connexion ».
 - **AC-INBOX-1** : un message reçu apparaît chez un autre agent connecté en moins de 2 s (E2E à deux navigateurs).
 - **AC-INBOX-2** : axe-core ne signale aucune erreur critique sur les 5 écrans principaux.
 
@@ -170,17 +171,20 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 
 Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'architecture est fixée par l'ADR 0016.
 
-- **F-BOT-1** : le bot est **une donnée**, pas du code : un plan indenté (accueil, thèmes, sujets) dont chaque sujet mène à une réponse de la bibliothèque (F-MACRO-4) ou à l'équipe. Il est importé et exporté en **JSON** canonique numéroté par format, avec les réponses citées (BOT §8). Le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json` ; le contenu réel ne va jamais dans le dépôt ni sur le site d'essai.
+- **F-BOT-1** : le bot est **une donnée**, pas du code : un plan indenté (accueil, thèmes, sujets) dont chaque sujet mène à une réponse de la bibliothèque (F-MACRO-4) ou à l'équipe. Il est importé et exporté en **JSON** canonique numéroté par format, avec les réponses citées (BOT §8). Le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json` ; le contenu réel ne va jamais dans le dépôt ni sur le site d'essai. **Depuis le 17 déc. 2026 (ADR 0019)**, le plan indenté devient un **graphe borné sans boucle** de parcours et de blocs (BOT §16) ; le format d'échange passe au format 2, le format 1 restant lisible.
 - **F-BOT-2** : écrans vus par le visiteur (BOT §3) : accueil (thèmes), thème (sujets), réponse, équipe (formulaire, avec au besoin un identifiant numérique de 10 chiffres au plus). Les boutons fixes « Je ne sais pas », « Écrire à l'équipe », « Retour », « Retour au début » et « C'est réglé » sont ajoutés par le moteur.
 - **F-BOT-3** : vérification à trois niveaux (BOT §4) : **bien formé** à l'enregistrement (9 sujets par thème, 60/300/1 200 caractères, 3 liens, 100 lignes, caractères, liens limités aux sites de la configuration, aucune coordonnée hors liste officielle), **prêt** à la mise en ligne (au moins 2 sujets par thème, texte présent dans chaque langue servie, réponse existante, publique, non archivée et sans variable d'email, sujet délicat vers l'équipe ou une procédure officielle), **conseil** sans blocage (au-delà de 7 sujets, de 40 ou 600 caractères, traduction en retard).
 - **F-BOT-4** : le chemin (dernier sujet et version suivie) est enregistré dans la conversation créée et montré à l'agent comme « déclaré par le visiteur ». Le produit et le thème deviennent des attributs.
 - **F-BOT-5** : à partir de la phase P7, après le choix du sujet, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
 - **F-BOT-6** : **versions figées**. Rien n'atteint le public sans « Mettre en ligne », signé par la clé d'accès de la personne et lié à l'empreinte du contenu. Chaque mise en ligne crée une version qui copie le plan et tous ses textes, en ajout seul ; une seule version est désignée. « Enregistrer » ne change rien pour le public ni pour les macros d'une réponse citée en ligne. Retour à une version en un geste (copie exacte sous un nouveau numéro). Une deuxième personne donne son accord pour les changements à risque (BOT §12, V1).
 - **F-BOT-7** : **urgence**. Tout agent arrête le bot (le public ne voit plus que le formulaire) ; seul un administrateur le relance, après avoir vu ce qui a changé. Un rédacteur retire un sujet tout de suite (il mène alors à l'équipe). Le bot démarre arrêté sans version, et après toute restauration de la base.
-- **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px.
+- **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px. Depuis le 17 déc. 2026, l'éditeur a deux vues d'un même modèle : **canevas** (glisser-déposer, zoom, mini-carte, liens) et **vue Plan**, chaque geste à la souris ayant un équivalent au clavier et dans un menu (BOT §16).
 - **F-BOT-9** : **langues**. Le français est la langue source ; chaque traduction retient la révision du français qu'elle traduit et passe à « à mettre à jour » quand il change. Les langues servies font partie de la version. Aucune traduction automatique n'est mise en ligne.
 - **F-BOT-10** : **chiffres anonymes** par jour et par sujet (BOT §11), sans cookie ni identifiant, conservés 25 mois, petits nombres masqués.
-- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes).
+- **F-BOT-11** : **plusieurs parcours** (BOT §16) : chacun a un déclencheur en liste fermée (canal, préfixe de chemin pris dans la liste des sites autorisés, langue) et un rang de priorité ; un parcours par défaut est toujours en dernier ; le serveur choisit le parcours par une fonction pure unique ; un agent peut arrêter un seul parcours. Une mise en ligne fige tous les parcours ensemble (W2).
+- **F-BOT-12** : **canevas** (BOT §16) : blocs d'un catalogue fermé reliés par des liens, déplacer, zoomer (25 à 200 %), ajuster, mini-carte, grille, ranger automatiquement, sélection multiple, copier-coller, notes internes, couches Traductions, Changements et Chiffres ; la disposition est stockée à part, hors empreinte ; en arabe le canevas se lit de droite à gauche ; sous 60 rem, vue Plan par défaut.
+- **F-BOT-13** : **sous-parcours** réutilisables : sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau d'appel.
+- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes). Depuis le 17 déc. 2026 : sur le graphe, aucun cycle, toute marche en avant finit en 12 blocs au plus et tout bloc à écran est atteignable (K10 réécrite).
 - **AC-BOT-2** : un plan mal formé est refusé à l'enregistrement, même par une requête forgée ou un import, et un plan bien formé mais pas prêt rend toutes ses erreurs, dans l'ordre du plan, sous forme de codes sans texte du bot.
 - **AC-BOT-3** : modifier ou archiver une réponse ne change ni ce que voit le public ni la macro d'une réponse citée en ligne, jusqu'à la mise en ligne.
 - **AC-BOT-4** : la mise en ligne est refusée si le contenu a changé depuis la relecture (texte de la bibliothèque compris), sans clé d'accès, ou avec un jeton émis pour un autre geste ou une autre empreinte.
@@ -188,6 +192,16 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **AC-BOT-6** : l'adresse publique ne sert que la version désignée et non arrêtée, ignore la session, et toute autre réponse fait afficher le formulaire de contact.
 - **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création ou un changement de rôle.
 - **AC-BOT-8** : la table des compteurs n'a que les colonnes autorisées, ignore les événements hors liste et purge après 25 mois.
+- **AC-BOT-9** : un lien qui ferme une boucle, vise un autre parcours ou dépasse la profondeur de 12 est refusé par `domain`, y compris par requête forgée et par import.
+- **AC-BOT-10** : un changement de disposition ne modifie ni l'empreinte du contenu, ni la table d'écrans, ni le journal d'audit.
+- **AC-BOT-11** : pour un canal, une page et une langue, le serveur choisit le premier parcours non arrêté dont le déclencheur correspond, sinon le parcours par défaut, sinon le formulaire ; l'outil « Qui voit quoi ? » donne la même réponse.
+- **AC-BOT-12** : la vue Plan contient chaque bloc et chaque lien exactement une fois (hors renvois) pour tout parcours bien formé.
+- **AC-BOT-13** : chaque geste de la table d'équivalence (BOT §16) est réalisable au clavier seul et à un seul pointeur.
+- **AC-BOT-14** : un plan prêt de format 1 se convertit en un graphe prêt dont la table d'écrans est identique.
+- **AC-BOT-15** : un texte de bloc contenant du balisage s'affiche comme texte sur le canevas, dans le panneau et dans l'essai.
+- **AC-BOT-16** : une personne qui a reçu une délégation ne peut ni déléguer, ni mettre en ligne pendant le blocage de 24 heures, ni passer outre l'accord d'une deuxième personne.
+- **AC-BOT-17** : un parcours arrêté donne au public la même réponse que l'absence de parcours.
+- **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
 
 ## 12. Centre d'aide (F-HC) et éditeur (F-KB)
 
@@ -215,11 +229,18 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
 - **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande de compte ou de propriété de mosquée au-delà du lien vers la procédure (F-SENSITIVE-3), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
 - **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
+- **F-AI-SANDBOX** : un administrateur peut essayer l'IA sur une question fictive et voir les sources trouvées, le brouillon, les vérifications et la décision de passer la main, sans rien écrire ni envoyer.
+  - **AC-AI-1** : un essai dans le bac à sable ne crée aucune conversation, aucun message, aucune ligne d'outbox ni aucun compteur du bot ; il écrit une ligne d'audit sans le texte de la question.
+- **F-AI-GAPS** : chaque passage de main du bot ou de l'IA porte une raison prise dans une liste fermée ; un rapport regroupe les demandes non couvertes et propose des améliorations qu'un humain valide.
+  - **AC-AI-2** : une demande d'humain, un sujet réservé, l'IA coupée ou le budget atteint ne sont jamais comptés comme manque dans le rapport.
 
 ## 15. SLA, notifications, rapports (F-SLA, F-NOTIF, F-REPORT)
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
 - **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
+- **F-NOTIF-2** : une notification Web Push ne contient aucun contenu de demande (ni texte, ni nom, ni adresse) : seulement le type d'événement et un lien interne. L'abonnement est retiré à la déconnexion, à la désactivation du compte et au retrait d'une passkey. Chaque agent choisit ses notifications et ses heures calmes.
+  - **AC-NOTIF-1** : la charge utile de chaque notification Web Push ne contient que le type d'événement et un lien interne.
+  - **AC-NOTIF-2** : après la déconnexion d'un agent, aucune notification n'est plus envoyée à son appareil.
 Les chiffres servent à piloter le support : voir où l'équipe est débordée, si les réponses règlent vraiment les problèmes, et ce qu'il faut
 mettre dans le bot. Ils se calculent à partir de ce que l'outil enregistre déjà (conversations, `conversation_events`, compteurs du bot) : aucune
 collecte nouvelle sur les personnes qui écrivent. Une **semaine** va du lundi 00:00 au dimanche 24:00 UTC ; l'écran montre 4 ou 13 semaines

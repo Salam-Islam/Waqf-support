@@ -262,6 +262,18 @@ pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatErro
     Exchange::new(outline, responses)
 }
 
+/// Une réponse citée et ses textes par code de langue, tels qu'écrits.
+pub type RawResponse = (ResponseId, Vec<(String, String)>);
+
+/// Le plan et le texte de chaque réponse par code de langue, tels qu'écrits, sans relire les liens : pour comparer deux
+/// versions (retour arrière, P5-T3b4b), jamais pour servir ni mettre en ligne.
+pub fn read_for_compare(bytes: &[u8]) -> Result<(Outline, Vec<RawResponse>), FormatError> {
+    let (outline, files) = parse(bytes)?;
+    let responses =
+        files.into_iter().map(|r| Ok((response_id(&r.id)?, r.texts.0))).collect::<Result<_, FormatError>>()?;
+    Ok((outline, responses))
+}
+
 /// Le plan et les réponses du fichier, encore à vérifier.
 fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
     if bytes.len() > limits::BOT_FILE_MAX_BYTES {

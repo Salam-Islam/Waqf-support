@@ -1,6 +1,6 @@
 //! P5-T1a : plan du bot et règles « bien formé » (BOT §3 et §4). Textes inventés.
 
-use domain::bot::{BotError, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
+use domain::bot::{BotError, Label, Line, Message, Outline, StopReason, Texts, TopicId, TopicKind, TopicMark};
 use domain::limits;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
 use domain::{Locale, ResponseId};
@@ -334,4 +334,19 @@ fn ac_p5_t1_contact_in_text_rejected() {
 fn ac_p5_t2_file_limit_is_512_kib() {
     // BOT §8 : un fichier d'échange de plus de 512 Kio est refusé en bloc (lecture dans `kb::bot_format`).
     assert_eq!(limits::BOT_FILE_MAX_BYTES, 512 * 1024);
+}
+
+/// Motif d'arrêt du bot (BOT §7) : liste fermée, code relu à l'identique, rien d'autre.
+#[test]
+fn ac_p5_t3_stop_reason_closed_list() {
+    for reason in [StopReason::AccountAtRisk, StopReason::WrongAnswer, StopReason::Broken, StopReason::Other] {
+        assert_eq!(StopReason::parse(reason.code()), Some(reason));
+    }
+    // Les codes stockés : ceux du CHECK de la migration 0044.
+    let codes: Vec<&str> = [StopReason::AccountAtRisk, StopReason::WrongAnswer, StopReason::Broken, StopReason::Other]
+        .map(StopReason::code)
+        .to_vec();
+    assert_eq!(codes, ["account_at_risk", "wrong_answer", "broken", "other"]);
+    assert_eq!(StopReason::parse("un motif libre"), None);
+    assert_eq!(StopReason::parse(""), None);
 }

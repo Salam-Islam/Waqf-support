@@ -35,6 +35,22 @@ pub enum BotStoreError {
     /// `BOT_PUBLISH_PER_DAY_MAX` mises en ligne par ce compte sur les dernières 24 heures écoulées.
     #[error("quota de mises en ligne atteint")]
     Quota,
+    /// Aucune version : rien à relancer, et la première version vient d'une commande du serveur.
+    #[error("aucune version du bot")]
+    NoVersion,
+    #[error("la première version existe déjà")]
+    HasVersion,
+    #[error("il faut au moins deux administrateurs actifs pour relancer le bot")]
+    TooFewAdmins,
+    /// Retour à une autre version que la précédente : accord d'une deuxième personne (V1), pas encore possible (P5-T3c).
+    #[error("seule la version précédente se remet sans accord")]
+    NeedsApproval,
+    /// La version à remettre cite un lien sorti de la liste du jour.
+    #[error("un lien n'est plus autorisé")]
+    LinkRefused,
+    /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
+    #[error("changements écartés par un retour arrière à confirmer ou annuler")]
+    Discarded,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,

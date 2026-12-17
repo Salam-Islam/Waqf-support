@@ -188,6 +188,10 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
 2. `docker compose run --rm app bootstrap-admin --email <adresse> /etc/waqf/config.toml` : nouveau lien, affiché une seule fois
    (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).
 
+Première version du bot (BOT §6, P5-T3b3b) : une fois le contenu importé dans les changements en attente et relu, `app bot-first-version --languages fr,ar,en --digest <empreinte> [config.toml]` crée la version 1 (l'empreinte est celle que montre la relecture : un contenu changé depuis est refusé), sans auteur, une seule fois (la base refuse toute autre version d'origine « première »). Elle passe les mêmes vérifications qu'une mise en ligne (bot prêt, liens de `allowed_links`). Le bot reste arrêté : un administrateur le relance quand l'équipe a relu (il faut deux administrateurs actifs). Aucune mise en ligne n'est possible avant cette commande.
+
+Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) : empreintes recalculées, comparées au journal d'audit de sa mise en ligne si le secret `db_ro_password` est présent (sinon empreintes seules, ce qui ne voit pas une réécriture complète : le donner en production), liens relus avec `allowed_links`. Un écart arrête le bot (motif « broken »), écrit `bot.load.refused` (version, cause : `tampered`, `link_refused`, `unreadable`) et alerte les administrateurs (un bot déjà arrêté le reste tel quel, sans nouvelle alerte) ; le service démarre quand même, et une base injoignable ne donne qu'un avertissement. Retirer un site de `allowed_links` arrête donc le bot au redémarrage suivant si sa version en ligne y renvoie. Une base d'essai où une mise en ligne a créé une version 1 d'origine `publish` (avant la migration 0045) fait échouer `migrate` : la remettre à zéro (`just db-reset`), il n'y a aucune version réelle à garder.
+
 ## 3. Sauvegardes et restauration
 - **Prévu** (P2-T7, production) — **pgBackRest** : sauvegarde complète hebdomadaire, différentielle quotidienne, WAL en continu ⇒ restauration à n'importe quel instant (PITR). Cible : stockage objet S3 de l'hébergeur, **chiffré côté client**.
 - **Prévu** (P2-T7 ; décision du propriétaire, stockage payant) — **restic** : copie quotidienne chiffrée vers un **second fournisseur** (règle 3-2-1). Rétention de 35 jours.
@@ -253,6 +257,13 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
   `ON_ERROR_STOP` (les rôles déjà créés par l'initialisation, dont `postgres`, donnent des erreurs « existe déjà » attendues), créer la base comme
   `deploy/staging/initdb/10-waqf.sql` (`OWNER migrator`, collation intégrée), restaurer l'export avec `pg_restore --exit-on-error`, puis remettre les
   mots de passe des rôles depuis les secrets.
+- **Bot après une restauration** (X39) : au premier démarrage sur une base restaurée (export rejoué ou reprise à un instant passé),
+  l'application voit que l'instance PostgreSQL a changé et arrête le bot s'il tournait (alerte aux administrateurs, audit
+  `bot.restore.detected`). Relire la version désignée, puis un administrateur relance. Une mise à niveau majeure de PostgreSQL
+  et la bascule sur un serveur secondaire (nouvelle ligne de temps, vue au plus tard au démarrage suivant) produisent le même
+  arrêt. Non détecté : un instantané du disque ou de la machine remis en place (même instance, même ligne de temps) et une
+  copie faite avant le premier démarrage avec la migration 0047 ; dans ces cas, arrêter le bot à la main avant d'ouvrir le
+  service.
 - **Exercice complet sur une machine jetable (cible, pas encore joué)** : à faire avant la production, puis chaque mois, avec les mêmes vérifications
   (nombre de conversations, dernier message reçu, chaîne d'audit). Le résultat est consigné.
 - Objectifs : RPO 15 min, RTO 4 h.
