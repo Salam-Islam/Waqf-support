@@ -89,6 +89,9 @@ fn ac_p5_t1_graph_cycle_refused() {
     // Un bloc qui se vise lui-même, même hors de toute marche depuis le Début.
     let selfish = vec![start(1, 2), team(2), message(3, Some(3))];
     assert_eq!(Graph::new(vec![flow(1, site(), selfish)]), Err(GraphError::Cycle(f(1))));
+    // Boucle par une des sorties d'un bloc Boutons.
+    let by_button = vec![start(1, 2), buttons(2, &[Some(3), Some(4)]), team(3), message(4, Some(2))];
+    assert_eq!(Graph::new(vec![flow(1, site(), by_button)]), Err(GraphError::Cycle(f(1))));
     // Un bloc à deux entrées n'est pas une boucle.
     let diamond = vec![start(1, 2), buttons(2, &[Some(3), Some(4)]), message(3, Some(4)), team(4)];
     let graph = Graph::new(vec![flow(1, site(), diamond)]).unwrap();
@@ -104,6 +107,9 @@ fn ac_p5_t1_graph_cross_flow_link_refused() {
     assert_eq!(Graph::new(vec![flow(1, site(), dangling), other.clone()]), Err(GraphError::UnknownLink(b(2))));
     let to_start = vec![start(1, 2), message(2, Some(1))];
     assert_eq!(Graph::new(vec![flow(1, site(), to_start), other]), Err(GraphError::LinkToStart(b(2))));
+    // Le Début d'un sous-parcours non plus.
+    let sub = flow(5, FlowKind::Sub { exits: vec![name("Fini")] }, vec![start(50, 51), message(51, Some(50))]);
+    assert_eq!(Graph::new(vec![sub]), Err(GraphError::LinkToStart(b(51))));
 }
 
 #[test]
@@ -131,6 +137,17 @@ fn ac_p5_t1_graph_depth_refused() {
     assert_eq!(Graph::new(vec![caller(9), sub(5)]), Err(GraphError::TooDeep(f(1))));
     let graph = Graph::new(vec![caller(8), sub(5)]).unwrap();
     assert_eq!((graph.depth(f(1)), graph.depth(f(9))), (Some(12), Some(5)));
+    // Sous-parcours absent : « Aller à » compte pour un bloc ; un appel sans sortie est refusé.
+    assert_eq!(Graph::new(vec![caller(11)]).map(|g| g.depth(f(1))), Ok(Some(12)));
+    assert_eq!(Graph::new(vec![caller(12)]), Err(GraphError::TooDeep(f(1))));
+    let empty = vec![start(1, 2), block(2, BlockKind::GoTo { flow: f(9), exits: vec![] })];
+    assert_eq!(Graph::new(vec![flow(1, site(), empty)]), Err(GraphError::Exits(b(2))));
+    // Un sous-parcours trop profond est refusé pour lui-même.
+    assert_eq!(Graph::new(vec![sub(max + 1)]), Err(GraphError::TooDeep(f(9))));
+    // Une chaîne non atteinte depuis le Début ne compte pas (constat « prêt »), même plus longue que 12.
+    let mut unreached = chain(1, 2);
+    unreached.extend(chain(100, max + 5).into_iter().skip(1));
+    assert_eq!(Graph::new(vec![flow(1, site(), unreached)]).map(|g| g.depth(f(1))), Ok(Some(2)));
 }
 
 #[test]
@@ -213,7 +230,7 @@ fn ac_p5_t1_graph_sub_flows_one_level() {
 #[test]
 fn ac_p5_t1_graph_sizes_bounded() {
     let per_flow = u32::try_from(limits::BOT_FLOW_BLOCKS_MAX).unwrap();
-    // Un parcours plein : Début vers des boutons, le reste des blocs en « Équipe » isolés (un bloc non atteint est un
+    // Un parcours plein : Début vers une Équipe, le reste des blocs en « Équipe » isolés (un bloc non atteint est un
     // constat « prêt », pas « bien formé »).
     let full = |id: u32, first: u32, count: u32| {
         let mut blocks = vec![start(first, first + 1), team(first + 1)];
@@ -222,24 +239,18 @@ fn ac_p5_t1_graph_sizes_bounded() {
     };
     assert!(Graph::new(vec![full(1, 1, per_flow)]).is_ok());
     assert_eq!(Graph::new(vec![full(1, 1, per_flow + 1)]), Err(GraphError::FlowBlocks(f(1))));
-    // 600 blocs au plus dans le bot : quatre parcours pleins passent, un bloc de plus est refusé.
-    let mains = |extra: u32| {
-        let mut flows: Vec<Flow> = (1..=4).map(|i| full(i, i * 1000, per_flow)).collect();
-        if extra > 0 {
-            flows.insert(0, full(1, 9000, extra));
-            for (n, flow) in flows.iter_mut().enumerate() {
-                flow.id = f(u32::try_from(n).unwrap() + 1);
-                flow.kind = site();
-            }
-        } else {
-            for flow in &mut flows {
-                flow.kind = site();
-            }
+    // 600 blocs au plus dans le bot : quatre parcours plus un de 2 blocs, 600 passent, 601 sont refusés.
+    let bot = |first_size: u32| {
+        let mut flows = vec![full(1, 1000, first_size)];
+        flows.extend((2..=4).map(|i| full(i, i * 1000, per_flow)));
+        flows.push(full(5, 9000, 2));
+        for flow in &mut flows {
+            flow.kind = site();
         }
         Graph::new(flows)
     };
-    assert!(mains(0).is_ok());
-    assert_eq!(mains(2), Err(GraphError::TooManyBlocks));
+    assert!(bot(per_flow - 2).is_ok());
+    assert_eq!(bot(per_flow - 1), Err(GraphError::TooManyBlocks));
     // 20 parcours et sous-parcours au plus.
     let flows = |count: u32| {
         Graph::new(
@@ -263,7 +274,7 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
         assert!(PathPrefix::parse(good).is_ok(), "{good}");
     }
     let long = format!("/{}", "a".repeat(limits::BOT_TRIGGER_PATH_MAX_CHARS));
-    for bad in ["", "aide", "/a b", "/a?b=1", "/a#b", "//hôte", long.as_str()] {
+    for bad in ["", "aide", "/a b", "/a?b=1", "/a#b", "//hôte", "/a/../b", "/./a", "/a/..", long.as_str()] {
         assert!(PathPrefix::parse(bad).is_err(), "{bad}");
     }
     assert!(PathPrefix::parse(long.get(..limits::BOT_TRIGGER_PATH_MAX_CHARS).unwrap()).is_ok());
@@ -282,6 +293,7 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert_eq!(Graph::new(vec![flow(1, locales, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     // Identifiant demandé : code de la liste fermée de la configuration ; Réponse et Marquer.
     assert!(PromptCode::parse("numero_mosquee").is_ok());
+    assert!(PromptCode::parse(&"a".repeat(limits::BOT_PROMPT_CODE_MAX_CHARS)).is_ok());
     for bad in ["", "Numero", "numéro", &"a".repeat(33)] {
         assert!(PromptCode::parse(bad).is_err(), "{bad}");
     }

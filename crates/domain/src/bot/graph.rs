@@ -12,7 +12,6 @@ use crate::{Locale, ResponseId, TagId, limits};
 /// Pourquoi un graphe est refusé. Chaque variante nomme le parcours ou le bloc en cause, jamais un texte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum GraphError {
-    /// Identifiant nul, préfixe de chemin ou code de demande mal formé.
     #[error("identifiant, chemin ou code invalide")]
     Invalid,
     #[error("trop de parcours")]
@@ -35,8 +34,6 @@ pub enum GraphError {
     SubExits(FlowId),
     #[error("nombre de boutons du bloc {0:?} hors limites")]
     Buttons(BlockId),
-    /// Sorties d'un appel différentes de celles du sous-parcours, ou fin vers une sortie non déclarée (ou hors d'un
-    /// sous-parcours).
     #[error("sortie du bloc {0:?} absente du sous-parcours")]
     Exits(BlockId),
     #[error("le bloc {0:?} vise un bloc inconnu")]
@@ -49,7 +46,6 @@ pub enum GraphError {
     Cycle(FlowId),
     #[error("parcours {0:?} trop profond")]
     TooDeep(FlowId),
-    /// Appel depuis un sous-parcours, ou d'un parcours qui n'est pas un sous-parcours (un seul niveau).
     #[error("appel de parcours refusé (bloc {0:?})")]
     Call(BlockId),
 }
@@ -75,19 +71,17 @@ impl FlowId {
     pub fn new(n: u32) -> Result<Self, GraphError> {
         if n == 0 { Err(GraphError::Invalid) } else { Ok(Self(n)) }
     }
-    pub fn get(self) -> u32 {
-        self.0
-    }
 }
 
 /// Début de chemin d'une page du site : « / » puis lettres et chiffres ASCII, « / », « - », « _ », « . » ; ni « // »,
-/// ni paramètre, ni ancre. Il est relu avec la liste des sites autorisés à la vérification « prêt ».
+/// ni segment « . » ou « .. », ni paramètre, ni ancre. Il est relu avec la liste des sites autorisés à la vérification « prêt ».
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathPrefix(String);
 
 impl PathPrefix {
     pub fn parse(input: &str) -> Result<Self, GraphError> {
-        let safe = input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'));
+        let safe = input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+            && !input.split('/').any(|segment| segment == "." || segment == "..");
         if !input.starts_with('/') || !safe || input.contains("//") || input.len() > limits::BOT_TRIGGER_PATH_MAX_CHARS
         {
             return Err(GraphError::Invalid);
@@ -106,7 +100,8 @@ pub struct PromptCode(String);
 
 impl PromptCode {
     pub fn parse(input: &str) -> Result<Self, GraphError> {
-        if input.is_empty() || input.len() > 32 || !input.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        let fits = !input.is_empty() && input.len() <= limits::BOT_PROMPT_CODE_MAX_CHARS;
+        if !fits || !input.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
             return Err(GraphError::Invalid);
         }
         Ok(Self(input.to_owned()))
@@ -314,7 +309,9 @@ fn check_block(
             }
             Some(FlowKind::Sub { .. }) => {}
             Some(_) => return Err(GraphError::Call(block.id)),
-            None if exits.len() > limits::BOT_SUB_EXITS_MAX => return Err(GraphError::Exits(block.id)),
+            None if exits.is_empty() || exits.len() > limits::BOT_SUB_EXITS_MAX => {
+                return Err(GraphError::Exits(block.id));
+            }
             None => {}
         },
         BlockKind::SubEnd { exit } => match &flow.kind {
@@ -337,8 +334,9 @@ fn check_block(
     Ok(())
 }
 
-/// Plus longue marche du parcours, par tri topologique (Kahn) : un bloc qui reste non traité est sur une boucle. Un
-/// « Aller à » compte pour la marche du sous-parcours appelé sans son Début (un bloc si le sous-parcours manque).
+/// Plus longue marche depuis le Début, par tri topologique (Kahn) sur tout le parcours : un bloc qui reste non traité est
+/// sur une boucle ; un bloc non atteint ne compte pas (constat « prêt »). Un « Aller à » compte pour la plus longue
+/// marche du sous-parcours sans son Début (un bloc s'il manque), quelle que soit la sortie suivie : prudent.
 fn depth(flow: &Flow, subs: &[(FlowId, usize)]) -> Result<usize, GraphError> {
     let weight = |kind: &BlockKind| match kind {
         BlockKind::GoTo { flow: target, .. } => {
@@ -346,26 +344,26 @@ fn depth(flow: &Flow, subs: &[(FlowId, usize)]) -> Result<usize, GraphError> {
         }
         _ => 1,
     };
+    let by_id: BTreeMap<BlockId, &Block> = flow.blocks.iter().map(|b| (b.id, b)).collect();
     let mut incoming: BTreeMap<BlockId, usize> = flow.blocks.iter().map(|b| (b.id, 0)).collect();
     for target in flow.blocks.iter().flat_map(|b| b.kind.exits()).flatten() {
         if let Some(n) = incoming.get_mut(&target) {
             *n += 1;
         }
     }
-    let mut best: BTreeMap<BlockId, usize> = BTreeMap::new();
+    let mut best: BTreeMap<BlockId, usize> = flow.blocks.first().map(|b| (b.id, 1)).into_iter().collect();
     let mut ready: Vec<&Block> = flow.blocks.iter().filter(|b| incoming.get(&b.id) == Some(&0)).collect();
-    for block in &ready {
-        best.insert(block.id, weight(&block.kind));
-    }
     let (mut done, mut deepest) = (0, 0);
     while let Some(block) = ready.pop() {
         done += 1;
-        let here = best.get(&block.id).copied().unwrap_or(0);
-        deepest = deepest.max(here);
+        let here = best.get(&block.id).copied();
+        deepest = deepest.max(here.unwrap_or(0));
         for target in block.kind.exits().into_iter().flatten() {
-            let Some(next) = flow.blocks.iter().find(|b| b.id == target) else { continue };
-            let reach = here + weight(&next.kind);
-            best.entry(target).and_modify(|d| *d = (*d).max(reach)).or_insert(reach);
+            let Some(next) = by_id.get(&target).copied() else { continue };
+            if let Some(here) = here {
+                let reach = here + weight(&next.kind);
+                best.entry(target).and_modify(|d| *d = (*d).max(reach)).or_insert(reach);
+            }
             if let Some(n) = incoming.get_mut(&target) {
                 *n = n.saturating_sub(1);
                 if *n == 0 {

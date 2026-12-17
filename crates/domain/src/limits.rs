@@ -509,7 +509,7 @@ pub const BOT_FILE_MAX_BYTES: usize = 512 * KIB;
 // Graphe du bot (P5-T1e, ADR 0019, BOT §16) : règles « bien formé », non réglables (la preuve K10 les suppose) :
 // parcours et sous-parcours d'un bot, blocs d'un parcours, blocs du bot, blocs d'une marche du Début à une fin
 // (sous-parcours dépliés, W7), sorties d'un bloc Boutons, sorties nommées d'un sous-parcours, préfixes de chemin d'un
-// déclencheur et longueur de chacun en caractères.
+// déclencheur et longueur de chacun en caractères, code d'une demande d'identifiant en caractères.
 pub const BOT_FLOWS_MAX: usize = 20;
 pub const BOT_FLOW_BLOCKS_MAX: usize = 150;
 pub const BOT_BLOCKS_MAX: usize = 600;
@@ -519,6 +519,7 @@ pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
+pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
