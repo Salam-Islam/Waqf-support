@@ -669,6 +669,16 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
         },
     )
     .await?;
+    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "pas encore partie");
+    sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE id = $1::uuid")
+        .bind(message.to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(store::reply::take_actions(&app, &message.to_string(), now).await?, None, "annulée");
+    sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid")
+        .bind(message.to_string())
+        .execute(&pool)
+        .await?;
     let taken = store::reply::take_actions(&app, &message.to_string(), now).await?;
     let expected =
         store::reply::TakenActions { author: AgentId::parse(AGENT)?, conversation: id, actions: actions.clone() };

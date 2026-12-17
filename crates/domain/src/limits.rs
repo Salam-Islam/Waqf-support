@@ -449,6 +449,9 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;
 /// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
+/// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
+/// assignation, statut) ; au-delà, refusé.
+pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2;
 /// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).

@@ -842,6 +842,32 @@ async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
     let rows: Vec<(Vec<String>, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT tags::text[], assign, status FROM reply_actions").fetch_all(&pool).await?;
     assert_eq!(rows, [(vec![tag], Some("me".to_owned()), Some("snooze:3600".to_owned()))]);
+    // Formulaire le plus long permis : confirmation, 5 étiquettes, assignation et statut ; aucune action perdue.
+    let mut tags = Vec::new();
+    for slug in ["a", "b", "c", "d", "e"] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO tags (slug, label, color) VALUES ($1, '{\"fr\":\"É\",\"ar\":\"ش\",\"en\":\"S\"}', '#336699')
+             RETURNING id::text",
+        )
+        .bind(slug)
+        .fetch_one(&pool)
+        .await?;
+        tags.push(format!("&macro_tag={id}"));
+    }
+    let version = form_version(&app, n, &agent).await?;
+    let full = format!("{}&confirm=1{}&macro_assign=me&macro_status=resolve", form(&version, "Fin"), tags.concat());
+    let (status, _, _) = post(&app, n, &agent, full.clone(), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT status FROM reply_actions WHERE cardinality(tags) = 5").fetch_one(&pool).await?;
+    assert_eq!(last.as_deref(), Some("resolve"), "le dixième champ est lu");
+    // Un champ de plus : formulaire refusé (400, comme tout formulaire mal formé), rien n'est mis en file.
+    let before = queued(&pool).await?;
+    let version = form_version(&app, n, &agent).await?;
+    let over =
+        format!("{}&confirm=1{}&macro_assign=me&macro_status=resolve&body=x", form(&version, "Fin"), tags.concat());
+    assert_eq!(post(&app, n, &agent, over, true).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(queued(&pool).await?, before);
     Ok(())
 }
 

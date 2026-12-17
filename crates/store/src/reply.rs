@@ -255,12 +255,14 @@ pub struct TakenActions {
 type TakenRow = (String, String, Vec<String>, Option<String>, Option<String>);
 
 /// Prend les actions de la réponse `message` qui n'ont pas encore été prises (`applied_at` écrit) : une seule fois,
-/// même si deux travailleurs passent. `None` sans action ou déjà prises. Une forme illisible est close et `Corrupt`.
+/// même si deux travailleurs passent, et seulement pour une réponse partie (`delivery = 'sent'`) de leur auteur.
+/// `None` sans action, déjà prises, ou réponse pas encore partie, annulée ou en échec. Une forme illisible est close et `Corrupt`.
 pub async fn take_actions(pool: &PgPool, message: &str, now: Timestamp) -> Result<Option<TakenActions>, RepoError> {
     let row: Option<TakenRow> = sqlx::query_as(
         "UPDATE reply_actions r SET applied_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
          FROM messages m
          WHERE r.message_id = $1::uuid AND m.id = r.message_id AND r.applied_at IS NULL
+           AND m.kind = 'public_reply' AND m.delivery = 'sent' AND m.author_agent_id = r.agent_id
          RETURNING r.agent_id::text, m.conversation_id::text, r.tags::text[], r.assign, r.status",
     )
     .bind(message)

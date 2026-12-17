@@ -26,12 +26,14 @@ use crate::session::signed_in;
 use crate::{AppState, i18n, no_store, render};
 
 /// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
-/// une autre demande en cours, P1-T15c) ; rien d'autre.
+/// une autre demande en cours, P1-T15c) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
+/// `REPLY_FORM_MAX_FIELDS` champs en tout.
 pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
-    let pairs: Vec<_> = url::form_urlencoded::parse(form)
-        .take(limits::FORM_MAX_FIELDS + 1)
-        .filter(|(key, _)| !key.starts_with(MACRO_PREFIX))
-        .collect();
+    let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
+    if all.len() > limits::REPLY_FORM_MAX_FIELDS {
+        return None;
+    }
+    let pairs: Vec<_> = all.into_iter().filter(|(key, _)| !key.starts_with(MACRO_PREFIX)).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
         match (found.next(), found.next()) {
@@ -53,7 +55,11 @@ const MACRO_PREFIX: &str = "macro_";
 
 fn macro_fields(form: &[u8]) -> Option<MacroActions> {
     let (mut tags, mut assign, mut status) = (Vec::new(), None, None);
-    for (key, value) in url::form_urlencoded::parse(form).take(limits::FORM_MAX_FIELDS + 1) {
+    let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
+    if all.len() > limits::REPLY_FORM_MAX_FIELDS {
+        return None;
+    }
+    for (key, value) in all {
         let slot = match key.as_ref() {
             "macro_tag" => {
                 tags.push(value.into_owned());

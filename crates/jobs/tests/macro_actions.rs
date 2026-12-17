@@ -51,7 +51,7 @@ async fn tag(pool: &PgPool, slug: &str, archived: bool) -> TestResult<String> {
     .await?)
 }
 
-/// Une réponse d'Aïcha mise en file avec ces actions.
+/// Une réponse d'Aïcha mise en file avec ces actions, puis notée partie.
 async fn queued(pool: &PgPool, id: ConversationId, actions: &MacroActions) -> TestResult<MessageId> {
     let repo = PgRepo::new(pool.clone());
     let conversation = repo.load(id).await?.ok_or("absente")?;
@@ -71,6 +71,11 @@ async fn queued(pool: &PgPool, id: ConversationId, actions: &MacroActions) -> Te
         },
     )
     .await?;
+    // Le travailleur d'envoi n'exécute les actions qu'une fois la réponse partie.
+    sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid")
+        .bind(message.to_string())
+        .execute(pool)
+        .await?;
     Ok(message)
 }
 
