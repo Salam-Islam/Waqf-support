@@ -357,9 +357,13 @@ fn any_visit() -> impl Strategy<Value = Visit> {
 
 proptest! {
     /// AC-BOT-11 : le premier parcours non arrêté dont chaque critère correspond (liste vide = tout, page sous un
-    /// préfixe par segment), sinon le défaut s'il n'est pas arrêté, sinon le formulaire ; jamais un sous-parcours.
+    /// préfixe par segment), sinon le défaut s'il n'est pas arrêté, sinon le formulaire ; jamais un sous-parcours ;
+    /// arrêter un sous-parcours ou un parcours inconnu ne change rien.
     #[test]
-    fn ac_p5_t10_route_first_matching_flow(visit in any_visit(), stopped in proptest::collection::vec(1u32..5, 0..4)) {
+    fn ac_p5_t10_route_first_matching_flow(
+        visit in any_visit(),
+        stopped in proptest::collection::vec(prop_oneof![1u32..5, Just(7), Just(9)], 0..4),
+    ) {
         let graph = Graph::new(routes()).unwrap();
         let stopped: Vec<FlowId> = stopped.into_iter().map(f).collect();
         let page = visit.page.as_ref().map(|p| p.as_str().to_owned());

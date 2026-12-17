@@ -168,6 +168,35 @@ fn ac_p5_t10_layout_longest_walk_and_unreached() {
     );
 }
 
+#[test]
+fn ac_p5_t10_layout_rows_follow_parents() {
+    // Les suites suivent l'ordre des boutons, puis la rangée de leur parent, pas l'ordre du parcours.
+    let graph = Graph::new(vec![flow(
+        1,
+        FlowKind::Default,
+        vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, buttons(&[Some(4), Some(3)])),
+            block(3, BlockKind::Message { text: text(), next: Some(b(5)) }),
+            block(4, BlockKind::Message { text: text(), next: Some(b(6)) }),
+            block(5, BlockKind::Team),
+            block(6, BlockKind::Team),
+        ],
+    )])
+    .unwrap();
+    assert_eq!(
+        layout(&graph, f(1)).unwrap(),
+        [
+            (b(1), place(0, 0)),
+            (b(2), place(1, 0)),
+            (b(3), place(2, 1)),
+            (b(4), place(2, 0)),
+            (b(5), place(3, 1)),
+            (b(6), place(3, 0)),
+        ]
+    );
+}
+
 proptest! {
     /// Pour tout graphe bien formé obtenu par des gestes, chaque parcours : chaque bloc a une place, une seule, sans
     /// chevauchement ; le Début en haut à gauche ; tout lien va vers une colonne plus à droite ; rangées serrées ; même

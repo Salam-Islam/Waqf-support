@@ -53,8 +53,8 @@ pub fn layout(graph: &Graph, flow: FlowId) -> Option<Vec<(BlockId, Cell)>> {
                 (parent, i)
             })
             .collect();
-        // Les blocs sans parent (Début, non atteints) viennent après les autres, dans l'ordre du parcours.
-        here.sort_by_key(|(parent, i)| (parent.is_none(), *parent, *i));
+        // Seule la première colonne a des blocs sans parent (Début, non atteints) : elle suit l'ordre du parcours.
+        here.sort_by_key(|(parent, i)| (*parent, *i));
         for (r, (_, i)) in here.into_iter().enumerate() {
             if let Some(slot) = row.get_mut(i) {
                 *slot = r;
