@@ -75,11 +75,11 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
     let first = conversation(&pool).await?;
     let second = conversation(&pool).await?;
     let app = app_pool(&pool).await?;
-    assert!(drafts::read(&app, &aisha, first).await?.is_none());
+    assert!(drafts::read(&mut *app.acquire().await?, &aisha, first).await?.is_none());
     drafts::save(&app, &aisha, first, &body("Salam,\nje regarde.")?, Version::new(3)?, at(0)?).await?;
     drafts::save(&app, &bilal, first, &body("Bonjour")?, Version::new(3)?, at(1)?).await?;
     drafts::save(&app, &aisha, second, &body("Autre demande")?, Version::new(0)?, at(2)?).await?;
-    let read = drafts::read(&app, &aisha, first).await?.ok_or("brouillon d'Aïsha")?;
+    let read = drafts::read(&mut *app.acquire().await?, &aisha, first).await?.ok_or("brouillon d'Aïsha")?;
     assert_eq!(
         (read.body.as_str(), read.base_version, read.updated_at),
         ("Salam,\nje regarde.", Version::new(3)?, at(0)?)
@@ -88,16 +88,25 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
     // Un enregistrement parti plus tôt et arrivé plus tard (deux onglets) ne remplace pas le plus récent.
     let late = drafts::save(&app, &aisha, first, &body("Salam")?, Version::new(4)?, at(4)?).await?;
     assert_eq!(late, Saved::Superseded);
-    let read = drafts::read(&app, &aisha, first).await?.ok_or("brouillon remplacé")?;
+    let read = drafts::read(&mut *app.acquire().await?, &aisha, first).await?.ok_or("brouillon remplacé")?;
     assert_eq!(
         (read.body.as_str(), read.base_version, read.updated_at),
         ("Salam,\nc'est réglé.", Version::new(4)?, at(5)?)
     );
-    assert_eq!(drafts::read(&app, &bilal, first).await?.map(|d| d.body), Some("Bonjour".to_owned()));
+    assert_eq!(
+        drafts::read(&mut *app.acquire().await?, &bilal, first).await?.map(|d| d.body),
+        Some("Bonjour".to_owned())
+    );
     drafts::clear(&app, &aisha, first).await?;
-    assert!(drafts::read(&app, &aisha, first).await?.is_none());
-    assert!(drafts::read(&app, &bilal, first).await?.is_some(), "le brouillon d'un collègue reste");
-    assert!(drafts::read(&app, &aisha, second).await?.is_some(), "celui d'une autre demande aussi");
+    assert!(drafts::read(&mut *app.acquire().await?, &aisha, first).await?.is_none());
+    assert!(
+        drafts::read(&mut *app.acquire().await?, &bilal, first).await?.is_some(),
+        "le brouillon d'un collègue reste"
+    );
+    assert!(
+        drafts::read(&mut *app.acquire().await?, &aisha, second).await?.is_some(),
+        "celui d'une autre demande aussi"
+    );
     drafts::clear(&app, &aisha, first).await?; // rien à effacer : pas d'erreur
     // Demande inconnue : rien n'est écrit.
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
@@ -123,14 +132,17 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
     let command = Command::SendPublicReply { cap, expected: c.version(), message: new_message_id(&app).await? };
     let decided = decide(&state, command, at(10)?)?;
     queue_public_reply(&app, QueuedReply { decided: &decided, body: &body("Salam")?, now: at(10)? }).await?;
-    assert!(drafts::read(&app, &aisha, id).await?.is_none());
-    assert!(drafts::read(&app, &bilal, id).await?.is_some());
+    assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none());
+    assert!(drafts::read(&mut *app.acquire().await?, &bilal, id).await?.is_some());
     let stale = drafts::save(&app, &aisha, id, &body("Salam")?, Version::new(0)?, at(11)?).await?;
     assert_eq!(stale, Saved::Superseded);
-    assert!(drafts::read(&app, &aisha, id).await?.is_none(), "le texte envoyé ne revient pas");
+    assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none(), "le texte envoyé ne revient pas");
     let fresh = drafts::save(&app, &aisha, id, &body("Autre chose")?, Version::new(1)?, at(12)?).await?;
     assert_eq!(fresh, Saved::Written);
-    assert_eq!(drafts::read(&app, &aisha, id).await?.map(|d| d.body), Some("Autre chose".to_owned()));
+    assert_eq!(
+        drafts::read(&mut *app.acquire().await?, &aisha, id).await?.map(|d| d.body),
+        Some("Autre chose".to_owned())
+    );
     Ok(())
 }
 
@@ -146,7 +158,7 @@ async fn ac_p1_t12_draft_purged_after_keep(pool: PgPool) -> R {
     drafts::save(&app, &bilal, id, &body("Récent")?, Version::new(0)?, at(1)?).await?;
     assert_eq!(drafts::purge(&app, at(keep)?).await?, 0, "pile à la limite : gardé");
     assert_eq!(drafts::purge(&app, at(keep + 1)?).await?, 1);
-    assert!(drafts::read(&app, &aisha, id).await?.is_none());
-    assert!(drafts::read(&app, &bilal, id).await?.is_some());
+    assert!(drafts::read(&mut *app.acquire().await?, &aisha, id).await?.is_none());
+    assert!(drafts::read(&mut *app.acquire().await?, &bilal, id).await?.is_some());
     Ok(())
 }

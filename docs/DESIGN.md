@@ -153,6 +153,11 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   aperçu et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque ; l'avertissement d'adresse
   non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
+  Il est aussi enregistré sur le serveur toutes les 5 s quand il a changé, et quand l'onglet est quitté (P1-T12f2) : un
+  autre onglet ou un autre poste le retrouve dans le champ vide, avec le message « Brouillon enregistré remis dans le
+  champ. » ; un texte gardé dans l'onglet passe avant. Deux onglets ouverts sur la même demande s'écrasent : le dernier
+  enregistrement gagne, sans signal. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien
+  brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit dans le panneau
   Détails (l'en-tête est trop étroit sur un portable). Les demandes reportées ont leur vue « En pause » (lune).

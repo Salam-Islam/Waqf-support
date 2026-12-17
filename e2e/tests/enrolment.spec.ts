@@ -1457,6 +1457,29 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
   await context.close();
 });
 
+test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
+  // Brouillon enregistré (P1-T12f2) : le texte du champ part au serveur toutes les 5 s ; un autre onglet (sans le
+  // brouillon de l'onglet) le retrouve dans le champ ; une fois la réponse envoyée, il ne revient plus.
+  const number = replyableConversation("Brouillon enregistré");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Salam, je vérifie l'heure du Asr.");
+  await expect
+    .poll(() => sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`), { timeout: 15000 })
+    .toBe("Salam, je vérifie l'heure du Asr.");
+  const other = await context.newPage();
+  await other.goto(`/c/WS-${number}`);
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue("Salam, je vérifie l'heure du Asr.");
+  await expect(other.locator("#reply-status")).toHaveText("Brouillon enregistré remis dans le champ.");
+  await other.close();
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();
+  const again = await context.newPage();
+  await again.goto(`/c/WS-${number}`);
+  await expect(again.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
 test("ac_p1_t20_cancel_gives_back_the_cancelled_text", async ({ browser }, info) => {
   // Deux réponses envoyées dans les 10 s : annuler la première remet la première, jamais la seconde (déjà partie).
   const number = replyableConversation("Deux envois, une annulation");
