@@ -11,6 +11,9 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
+mod graph;
+pub use graph::{GRAPH_FORMAT, GraphExchange, read_graph};
+
 /// Format écrit par cette version. Chaque format garde un fichier doré dans `crates/kb/tests/fixtures/`.
 pub const FORMAT: u32 = 1;
 
@@ -45,6 +48,13 @@ pub enum FormatError {
     DuplicateResponse,
     #[error("écriture impossible")]
     Write,
+    /// Graphe refusé par `Graph::new` ; l'identifiant en cause reste dans la variante, jamais dans le message.
+    #[error("graphe refusé")]
+    Graph(domain::bot::graph::GraphError),
+    #[error("conversion du format 1 refusée")]
+    Convert(domain::bot::graph::ConvertError),
+    #[error("étiquette invalide")]
+    Tag,
 }
 
 impl From<BotError> for FormatError {
@@ -78,22 +88,7 @@ pub struct Exchange {
 impl Exchange {
     /// Les textes de chaque réponse sont triés par langue ; une langue en double, plus de `BOT_LANGUAGES_MAX` langues
     /// ou un texte d'email sont refusés, comme à la lecture : tout ce qui s'écrit se relit à l'identique.
-    pub fn new(outline: Outline, mut responses: Vec<CitedResponse>) -> Result<Self, FormatError> {
-        for r in &mut responses {
-            r.texts.sort_by_key(|(l, _)| *l);
-            if r.texts.len() > limits::BOT_LANGUAGES_MAX
-                || r.texts.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0))
-            {
-                return Err(FormatError::Locale);
-            }
-            if r.texts.iter().any(|(_, t)| t.kind() != TextKind::Common) {
-                return Err(FormatError::Response(ResponseError::Malformed));
-            }
-        }
-        responses.sort_by_key(|r| r.id);
-        if responses.windows(2).any(|w| matches!(w, [a, b] if a.id == b.id)) {
-            return Err(FormatError::DuplicateResponse);
-        }
+    pub fn new(outline: Outline, responses: Vec<CitedResponse>) -> Result<Self, FormatError> {
         let cited: Vec<ResponseId> = outline
             .themes()
             .iter()
@@ -103,12 +98,7 @@ impl Exchange {
                 TopicKind::Unanswered | TopicKind::Team => None,
             })
             .collect();
-        if cited.iter().any(|id| !responses.iter().any(|r| r.id == *id)) {
-            return Err(FormatError::MissingResponse);
-        }
-        if responses.iter().any(|r| !cited.contains(&r.id)) {
-            return Err(FormatError::UncitedResponse);
-        }
+        let responses = sorted(&cited, responses)?;
         Ok(Self { outline, responses })
     }
     pub fn outline(&self) -> &Outline {
@@ -117,6 +107,31 @@ impl Exchange {
     pub fn responses(&self) -> &[CitedResponse] {
         &self.responses
     }
+}
+
+/// Les réponses triées par identifiant, leurs textes triés par langue ; une langue en double, plus de
+/// `BOT_LANGUAGES_MAX` langues, un texte d'email, une réponse en double, manquante ou non citée sont refusés.
+fn sorted(cited: &[ResponseId], mut responses: Vec<CitedResponse>) -> Result<Vec<CitedResponse>, FormatError> {
+    for r in &mut responses {
+        r.texts.sort_by_key(|(l, _)| *l);
+        if r.texts.len() > limits::BOT_LANGUAGES_MAX || r.texts.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0)) {
+            return Err(FormatError::Locale);
+        }
+        if r.texts.iter().any(|(_, t)| t.kind() != TextKind::Common) {
+            return Err(FormatError::Response(ResponseError::Malformed));
+        }
+    }
+    responses.sort_by_key(|r| r.id);
+    if responses.windows(2).any(|w| matches!(w, [a, b] if a.id == b.id)) {
+        return Err(FormatError::DuplicateResponse);
+    }
+    if cited.iter().any(|id| !responses.iter().any(|r| r.id == *id)) {
+        return Err(FormatError::MissingResponse);
+    }
+    if responses.iter().any(|r| !cited.contains(&r.id)) {
+        return Err(FormatError::UncitedResponse);
+    }
+    Ok(responses)
 }
 
 /// Textes par langue, écrits comme un objet JSON. À la lecture, toutes les entrées sont gardées, doublons compris :
@@ -246,20 +261,32 @@ pub fn read_plan(bytes: &[u8]) -> Result<Outline, FormatError> {
 /// octets (BOM) est refusé comme JSON mal formé.
 pub fn read(bytes: &[u8], allowed: &AllowedLinks) -> Result<Exchange, FormatError> {
     let (outline, files) = parse(bytes)?;
-    let mut responses = Vec::new();
-    for r in files {
-        // Nombre de langues vérifié avant d'analyser les textes ; doublons et tri dans `Exchange::new`.
-        if r.texts.0.len() > limits::BOT_LANGUAGES_MAX {
-            return Err(FormatError::Locale);
-        }
-        let mut texts = Vec::new();
-        for (code, text) in r.texts.0 {
-            texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
-        }
-        let title = ResponseTitle::parse(&r.title)?;
-        responses.push(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts });
-    }
+    let responses = files.into_iter().map(|r| response(r, allowed)).collect::<Result<_, _>>()?;
     Exchange::new(outline, responses)
+}
+
+/// Une réponse du fichier, ses liens relus avec la liste du jour.
+fn response(r: ResponseFile, allowed: &AllowedLinks) -> Result<CitedResponse, FormatError> {
+    // Nombre de langues vérifié avant d'analyser les textes ; doublons et tri dans `sorted`.
+    if r.texts.0.len() > limits::BOT_LANGUAGES_MAX {
+        return Err(FormatError::Locale);
+    }
+    let mut texts = Vec::new();
+    for (code, text) in r.texts.0 {
+        texts.push((locale(&code)?, ResponseText::parse(&text, TextKind::Common, allowed)?));
+    }
+    let title = ResponseTitle::parse(&r.title)?;
+    Ok(CitedResponse { id: response_id(&r.id)?, title, official: r.official, texts })
+}
+
+/// Les réponses du fichier, qui doivent être exactement celles que `ids` cite, chacune une fois.
+fn cited(
+    ids: Vec<ResponseId>,
+    files: Vec<ResponseFile>,
+    allowed: &AllowedLinks,
+) -> Result<Vec<CitedResponse>, FormatError> {
+    let responses = files.into_iter().map(|r| response(r, allowed)).collect::<Result<_, _>>()?;
+    sorted(&ids, responses)
 }
 
 /// Une réponse citée et ses textes par code de langue, tels qu'écrits.

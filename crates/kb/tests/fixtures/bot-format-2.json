@@ -1,0 +1,63 @@
+{
+  "format": 2,
+  "flows": [
+    {
+      "id": 1,
+      "name": "Aide en ligne",
+      "kind": "main",
+      "trigger": {
+        "channels": ["site"],
+        "paths": ["/aide"],
+        "locales": ["fr"]
+      },
+      "blocks": [
+        { "id": 1, "type": "start", "next": 2 },
+        {
+          "id": 2,
+          "type": "buttons",
+          "text": { "fr": "Que voulez-vous faire ?" },
+          "buttons": [
+            { "label": { "fr": "Changer le responsable" }, "next": 3, "mark": "sensitive" },
+            { "label": { "fr": "Utiliser l'application" }, "next": 4, "mark": "ordinary" }
+          ]
+        },
+        { "id": 3, "type": "team" },
+        { "id": 4, "type": "go_to", "flow": 3, "exits": [5] },
+        { "id": 5, "type": "answer", "response": "0193b5f0-0000-7000-8000-000000000001" }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Tout le reste",
+      "kind": "default",
+      "blocks": [
+        { "id": 10, "type": "start", "next": 11 },
+        { "id": 11, "type": "message", "text": { "fr": "Bonjour.", "ar": "مرحبا." }, "next": 12 },
+        { "id": 12, "type": "mark", "tag": "0193b5f0-0000-7000-8000-0000000000b1", "next": 13 },
+        { "id": 13, "type": "ask_id", "prompt": "numero", "received": 14, "skipped": null },
+        { "id": 14, "type": "team" }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Consignes",
+      "kind": "sub",
+      "exits": ["Fini"],
+      "blocks": [
+        { "id": 20, "type": "start", "next": 21 },
+        { "id": 21, "type": "message", "text": { "fr": "Ouvrez les réglages." }, "next": 22 },
+        { "id": 22, "type": "sub_end", "exit": 0 }
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "id": "0193b5f0-0000-7000-8000-000000000001",
+      "title": "Réglages",
+      "official": false,
+      "texts": {
+        "fr": "Ouvrez les réglages de l'application."
+      }
+    }
+  ]
+}

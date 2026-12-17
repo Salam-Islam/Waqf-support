@@ -202,6 +202,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
 - **Export** : administrateur seul, avec clé d'accès, tracé, jamais mis en cache.
+- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label`, `next` et `mark`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; l'écrivain du format 2 vient une version après lui. La disposition sur le canevas n'est pas dans le fichier.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 

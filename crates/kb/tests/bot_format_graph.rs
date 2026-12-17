@@ -1,0 +1,168 @@
+//! P5-T2 (format 2, ADR 0019) : lecture du fichier d'échange du graphe du bot, relu en bloc ou refusé en bloc, erreurs
+//! sans valeur du fichier ; le format 1 se lit aussi, converti en graphe. Textes inventés.
+
+use domain::ResponseId;
+use domain::bot::Label;
+use domain::bot::graph::{BlockId, BlockKind, ButtonMark, Channel, ConvertError, FlowKind, GraphError, from_outline};
+use domain::response::AllowedLinks;
+use kb::bot_format::{FormatError, GRAPH_FORMAT, read, read_graph};
+use std::path::Path;
+
+#[cfg(test)]
+fn fixture(n: u32) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/bot-format-{n}.json"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[cfg(test)]
+fn allowed() -> AllowedLinks {
+    AllowedLinks::parse(&["aide.example.org/articles"]).unwrap()
+}
+
+#[cfg(test)]
+fn name() -> Label {
+    Label::parse("Parcours").unwrap()
+}
+
+#[cfg(test)]
+fn edited(edit: impl Fn(String) -> String) -> Result<kb::bot_format::GraphExchange, FormatError> {
+    let text = edit(fixture(2));
+    read_graph(text.as_bytes(), &allowed(), &name())
+}
+
+#[cfg(test)]
+fn b(n: u32) -> BlockId {
+    BlockId::new(n).unwrap()
+}
+
+#[test]
+fn ac_p5_t2_graph_file_read() {
+    assert_eq!(GRAPH_FORMAT, 2);
+    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    let draft = exchange.draft();
+    assert_eq!((draft.revision(), draft.next_block(), draft.next_flow()), (0, 23, 4));
+    let flows = draft.graph().flows();
+    assert_eq!(flows.len(), 3);
+    let main = flows.first().unwrap();
+    let FlowKind::Main(trigger) = &main.kind else { panic!("parcours à déclencheur") };
+    assert_eq!(trigger.channels, [Channel::Site]);
+    assert_eq!(trigger.paths.iter().map(|p| p.as_str()).collect::<Vec<_>>(), ["/aide"]);
+    assert_eq!(main.name.as_str(), "Aide en ligne");
+    let BlockKind::Buttons { buttons, .. } = &main.blocks.get(1).unwrap().kind else { panic!("boutons") };
+    assert_eq!(
+        buttons.iter().map(|x| (x.next, x.mark)).collect::<Vec<_>>(),
+        [(Some(b(3)), ButtonMark::Sensitive), (Some(b(4)), ButtonMark::Ordinary)]
+    );
+    assert!(matches!(&main.blocks.get(3).unwrap().kind, BlockKind::GoTo { exits, .. } if exits == &[Some(b(5))]));
+    let default = flows.get(1).unwrap();
+    assert_eq!(default.kind, FlowKind::Default);
+    let kinds: Vec<&str> = default
+        .blocks
+        .iter()
+        .map(|x| match &x.kind {
+            BlockKind::Start { .. } => "start",
+            BlockKind::Message { text, .. } if text.entries().len() == 2 => "message",
+            BlockKind::Mark { .. } => "mark",
+            BlockKind::AskId { prompt, received, skipped: None }
+                if prompt.as_str() == "numero" && *received == Some(b(14)) =>
+            {
+                "ask_id"
+            }
+            BlockKind::Team => "team",
+            _ => "?",
+        })
+        .collect();
+    assert_eq!(kinds, ["start", "message", "mark", "ask_id", "team"]);
+    let sub = flows.get(2).unwrap();
+    assert!(matches!(&sub.kind, FlowKind::Sub { exits } if exits.len() == 1));
+    assert!(matches!(sub.blocks.last().unwrap().kind, BlockKind::SubEnd { exit: 0 }));
+    let ids: Vec<ResponseId> = exchange.responses().iter().map(|r| r.id).collect();
+    assert_eq!(ids, [ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap()]);
+}
+
+#[test]
+fn ac_p5_t2_graph_reads_format_1() {
+    let example = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/bot-exemple.json")).unwrap();
+    let none = AllowedLinks::parse(&[]).unwrap();
+    let exchange = read_graph(&example, &none, &name()).unwrap();
+    let plan = read(&example, &none).unwrap();
+    let converted = from_outline(plan.outline(), name()).unwrap();
+    assert_eq!(exchange.draft(), &converted);
+    assert_eq!(exchange.responses(), plan.responses());
+    // Ce que la conversion refuse est refusé à la lecture, sans rien perdre.
+    let single = read_graph(fixture(1).as_bytes(), &allowed(), &name());
+    assert_eq!(single.map(|_| ()), Err(FormatError::Convert(ConvertError::SingleTheme)));
+}
+
+#[cfg(test)]
+fn hostile() -> Vec<(&'static str, Result<kb::bot_format::GraphExchange, FormatError>)> {
+    let big = format!("{{\"format\": 2, \"x\": \"{}\"}}", "a".repeat(domain::limits::BOT_FILE_MAX_BYTES));
+    vec![
+        ("future", edited(|f| f.replacen("\"format\": 2", "\"format\": 3", 1))),
+        ("unknown key", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"secret\": 1", 1))),
+        ("duplicate key", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"team\", \"id\": 9", 1))),
+        ("unknown type", edited(|f| f.replacen("\"type\": \"team\"", "\"type\": \"secret\"", 1))),
+        ("bad channel", edited(|f| f.replacen("[\"site\"]", "[\"secret\"]", 1))),
+        ("bad mark", edited(|f| f.replacen("\"sensitive\"", "\"secret\"", 1))),
+        (
+            "trigger on default",
+            edited(|f| {
+                f.replacen(
+                    "\"kind\": \"default\",",
+                    "\"kind\": \"default\", \"trigger\": {\"channels\": [], \"paths\": [], \"locales\": []},",
+                    1,
+                )
+            }),
+        ),
+        ("main without trigger", edited(|f| f.replacen("\"kind\": \"default\",", "\"kind\": \"main\",", 1))),
+        (
+            "exits on main",
+            edited(|f| f.replacen("\"kind\": \"main\",", "\"kind\": \"main\", \"exits\": [\"Fini\"],", 1)),
+        ),
+        ("cycle", edited(|f| f.replacen("\"received\": 14", "\"received\": 11", 1))),
+        ("missing response", edited(|f| f.replacen("000000000001\" }", "000000000002\" }", 1))),
+        ("bad path", edited(|f| f.replacen("\"/aide\"", "\"/../secret\"", 1))),
+        ("bad prompt", edited(|f| f.replacen("\"numero\"", "\"Secret\"", 1))),
+        ("bad tag", edited(|f| f.replacen("0000000000b1", "secret", 1))),
+        ("bad locale", edited(|f| f.replacen("[\"fr\"]", "[\"secret\"]", 1))),
+        ("contact in text", edited(|f| f.replacen("Bonjour.", "Écrivez à secret@example.org", 1))),
+        ("link not allowed", edited(|f| f.replacen("de l'application.", "https://secret.example/x", 1))),
+        ("too large", read_graph(big.as_bytes(), &allowed(), &name())),
+    ]
+}
+
+#[test]
+fn ac_p5_t2_graph_hostile_file_rejected() {
+    let codes: Vec<(&str, Result<_, FormatError>)> = hostile().into_iter().map(|(n, r)| (n, r.map(|_| ()))).collect();
+    let code = |name: &str| codes.iter().find(|(n, _)| *n == name).map(|(_, e)| e.clone()).unwrap();
+    assert_eq!(code("future"), Err(FormatError::FutureFormat));
+    assert_eq!(code("too large"), Err(FormatError::TooLarge));
+    for name in ["unknown key", "duplicate key", "unknown type", "bad channel", "bad mark"] {
+        assert!(matches!(code(name), Err(FormatError::Shape { .. })), "{name}");
+    }
+    for name in ["trigger on default", "main without trigger", "exits on main"] {
+        assert_eq!(code(name), Err(FormatError::Kind), "{name}");
+    }
+    assert!(matches!(code("cycle"), Err(FormatError::Graph(GraphError::Cycle(_)))));
+    assert_eq!(code("missing response"), Err(FormatError::MissingResponse));
+    for name in ["bad path", "bad prompt"] {
+        assert_eq!(code(name), Err(FormatError::Graph(GraphError::Invalid)), "{name}");
+    }
+    assert_eq!(code("bad tag"), Err(FormatError::Tag));
+    assert_eq!(code("bad locale"), Err(FormatError::Locale));
+    assert!(matches!(code("contact in text"), Err(FormatError::Plan(_))));
+    assert!(matches!(code("link not allowed"), Err(FormatError::Response(_))));
+}
+
+#[test]
+fn ac_p5_t2_graph_errors_carry_no_value() {
+    for (name, result) in hostile() {
+        let error = result.err().unwrap();
+        let shown = error.to_string();
+        assert!(!shown.to_lowercase().contains("secret") && !shown.contains("aide"), "{name}: {shown}");
+        // Hors ligne et colonne du JSON, aucun nombre : ni identifiant de bloc ni de parcours.
+        if !matches!(error, FormatError::Shape { .. } | FormatError::Syntax { .. }) {
+            assert!(!shown.chars().any(|c| c.is_ascii_digit()), "{name}: {shown}");
+        }
+    }
+}
