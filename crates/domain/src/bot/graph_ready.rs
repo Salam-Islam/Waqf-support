@@ -4,9 +4,10 @@
 
 use std::collections::BTreeSet;
 
+use super::graph::compile;
 use super::graph::{BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger};
 use super::{Label, Level, ResponseUse, Texts, length};
-use crate::{Locale, ResponseId, limits};
+use crate::{Locale, ResponseId, TagId, limits};
 
 const CHANNELS: [Channel; 2] = [Channel::Site, Channel::App];
 
@@ -35,6 +36,10 @@ pub enum GraphCode {
     UnknownPrompt,
     /// Préfixe de chemin hors des pages autorisées par la configuration du serveur.
     PathNotAllowed,
+    /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
+    TagUnavailable,
+    /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
+    TableTooLarge,
     LongLabel,
     LongAnswer,
     /// Plus de `BOT_TOPICS_PER_THEME_ADVICE` boutons dans un bloc.
@@ -73,6 +78,8 @@ pub struct Served {
     pub responses: Vec<(ResponseId, ResponseUse)>,
     pub prompts: Vec<PromptCode>,
     pub pages: Vec<PathPrefix>,
+    /// Étiquettes actives (ni archivées ni supprimées) qu'un bloc Marquer peut poser.
+    pub tags: Vec<TagId>,
 }
 
 /// Graphe vérifié pour des langues servies : champs privés, construit seulement par [`ready_graph`]. Comme `Ready`, il
@@ -116,6 +123,9 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
     }
     if !graph.flows().iter().any(|f| f.kind == FlowKind::Default) {
         out.push(Level::Error, GraphCode::NoDefault, GraphPlace::Bot, None);
+    }
+    if compile(graph).is_err() {
+        out.push(Level::Error, GraphCode::TableTooLarge, GraphPlace::Bot, None);
     }
     let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(reach).collect();
     // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
@@ -186,6 +196,9 @@ pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
                 }
                 BlockKind::AskId { prompt, .. } if !served.prompts.contains(prompt) => {
                     out.push(Level::Error, GraphCode::UnknownPrompt, place, None);
+                }
+                BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
+                    out.push(Level::Error, GraphCode::TagUnavailable, place, None);
                 }
                 BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
                     out.push(Level::Error, GraphCode::MissingSub, place, None);
