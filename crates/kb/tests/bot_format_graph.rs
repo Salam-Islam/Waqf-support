@@ -103,6 +103,21 @@ fn many_locales() -> String {
 }
 
 #[test]
+fn ac_p5_t2_graph_limits_exact() {
+    // Un fichier de 512 Kio tout juste est lu ; un octet de plus est refusé.
+    let mut exact = fixture(2);
+    exact.push_str(&" ".repeat(domain::limits::BOT_FILE_MAX_BYTES - exact.len()));
+    assert!(read_graph(exact.as_bytes(), &allowed(), &name()).is_ok());
+    exact.push(' ');
+    assert_eq!(read_graph(exact.as_bytes(), &allowed(), &name()).map(|_| ()), Err(FormatError::TooLarge));
+    // Format 0 inconnu, format 2 lu (le format futur est refusé plus haut).
+    assert_eq!(
+        edited(|f| f.replacen("\"format\": 2", "\"format\": 0", 1)).map(|_| ()),
+        Err(FormatError::UnknownFormat)
+    );
+}
+
+#[test]
 fn ac_p5_t2_graph_counters_cover_called_flows() {
     // Un « Aller à » vers un sous-parcours absent (constat « prêt ») réserve son identifiant : un nouveau parcours ne
     // le reprend jamais.

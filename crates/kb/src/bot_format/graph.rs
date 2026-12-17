@@ -154,6 +154,9 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
         return Err(FormatError::TooLarge);
     }
     let head: Head = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
+    if head.format > u64::from(GRAPH_FORMAT) {
+        return Err(FormatError::FutureFormat);
+    }
     match head.format {
         1 => {
             let old = super::read(bytes, allowed)?;
@@ -161,14 +164,9 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
             return Ok(GraphExchange { draft, responses: old.responses().to_vec() });
         }
         2 => {}
-        n if n > u64::from(GRAPH_FORMAT) => return Err(FormatError::FutureFormat),
         _ => return Err(FormatError::UnknownFormat),
     }
     let file: GraphFile = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
-    // Bornes vérifiées avant d'analyser les textes ; `Graph::new` les revérifie.
-    if file.flows.len() > limits::BOT_FLOWS_MAX {
-        return Err(FormatError::Graph(GraphError::TooManyFlows));
-    }
     let flows = file.flows.into_iter().map(flow).collect::<Result<Vec<_>, _>>()?;
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
     let answers = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| match b.kind {
@@ -194,16 +192,9 @@ fn invalid<E>(_: E) -> FormatError {
 }
 
 fn flow(file: FlowFile) -> Result<Flow, FormatError> {
-    if file.blocks.len() > limits::BOT_FLOW_BLOCKS_MAX {
-        return Err(FormatError::Graph(GraphError::FlowBlocks(FlowId::new(file.id).map_err(invalid)?)));
-    }
     let kind = match (file.kind, file.trigger, file.exits) {
-        (FlowKindFile::Main, Some(Some(t)), None) => {
-            if t.locales.len() > limits::BOT_LANGUAGES_MAX || t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX {
-                return Err(FormatError::Graph(GraphError::Trigger(FlowId::new(file.id).map_err(invalid)?)));
-            }
-            trigger(t)?
-        }
+        // Tailles et doublons du déclencheur : `Graph::new`, qui borne les listes avant de chercher les doublons.
+        (FlowKindFile::Main, Some(Some(t)), None) => trigger(t)?,
         (FlowKindFile::Default, None, None) => FlowKind::Default,
         (FlowKindFile::Sub, None, Some(Some(exits))) => {
             FlowKind::Sub { exits: exits.iter().map(|e| Label::parse(e)).collect::<Result<_, _>>()? }
