@@ -434,9 +434,7 @@ fn kani_bot_outline_human_exit() {
 use crate::bot::graph::walk::{
     At, Origin as GOrigin, Screen as GScreen, Tap, offers as goffers, start as gstart, step as gstep,
 };
-use crate::bot::graph::{
-    Block, BlockId, BlockKind, Button as GButton, ButtonMark, Flow, FlowId, FlowKind, Graph, PromptCode,
-};
+use crate::bot::graph::{Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, PromptCode};
 use crate::bot::{Label, Texts};
 
 /// Nombre de blocs du modèle de la preuve K10 sur le graphe (Début compris).
@@ -464,7 +462,7 @@ fn k10g_graph() -> Graph {
             0 => BlockKind::Message { text, next: k10g_next(n) },
             1 => {
                 let label = assumed(Texts::new(Vec::new()));
-                let button = |next| GButton { label: label.clone(), next, mark: ButtonMark::Ordinary };
+                let button = |next| GButton { label: label.clone(), next };
                 BlockKind::Buttons { text, buttons: vec![button(k10g_next(n)), button(k10g_next(n))] }
             }
             2 => BlockKind::Answer(assumed(crate::ResponseId::from_uuid(Uuid::from_u128(1)))),

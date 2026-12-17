@@ -69,7 +69,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
-| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3) | |
+| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
 | Table d'écrans d'une langue | | 256 Kio au plus | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
 
@@ -361,7 +361,6 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
 - **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (liste fermée,
   sorties « reçu » et « passer »), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
-- Un **bouton** peut être marqué « délicat » (F-SENSITIVE-3) : il doit alors mener directement à un bloc Équipe ou à une réponse « procédure officielle », sinon le bot n'est pas « prêt » (marque sur le bouton plutôt que sur un bloc : c'est le choix du visiteur qui est délicat, et un même bloc peut être atteint par plusieurs boutons).
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
   sites autorisés (10 au plus), langues. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
