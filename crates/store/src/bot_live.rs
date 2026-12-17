@@ -216,13 +216,14 @@ type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option
 
 /// Empreintes (contenu, enregistrement) et auteur notés à l'audit de la mise en ligne de cette version, s'il y en a
 /// exactement une.
-async fn audited(
+pub(crate) async fn audited(
     reader: &mut PgConnection,
     number: i64,
 ) -> Result<Option<(String, String, Option<String>)>, BotStoreError> {
     let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT details->>'content', details->>'record', actor_id::text FROM audit.audit_log
-         WHERE action IN ('bot.version.first', 'bot.version.published') AND details->>'version' = $1::bigint::text
+         WHERE action IN ('bot.version.first', 'bot.version.published', 'bot.version.rollback')
+           AND details->>'version' = $1::bigint::text
          LIMIT 2",
     )
     .bind(number)

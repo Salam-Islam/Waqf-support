@@ -207,7 +207,7 @@ pub async fn publish(
 }
 
 /// Version déjà créée par cette opération et cet auteur : son numéro et son empreinte de contenu.
-async fn replayed(
+pub(crate) async fn replayed(
     conn: &mut PgConnection,
     editor: &CanEditKb,
     op: BotOpId,
@@ -256,6 +256,11 @@ async fn publish_once(
     if draft.revision() != ask.seen.revision {
         return Err(BotStoreError::Conflict);
     }
+    // Écarts d'un retour arrière encore marqués : ils seraient remis en ligne sans que personne les ait confirmés.
+    let discarded: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_discarded)").fetch_one(&mut *tx).await?;
+    if discarded {
+        return Err(BotStoreError::Discarded);
+    }
     let (uses, cited) = library(&mut tx, draft.outline(), &ask.served, allowed).await?;
     let done = ready(draft.outline(), &ask.served, &uses).map_err(|_| BotStoreError::NotReady)?;
     let exchange = Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
@@ -275,7 +280,7 @@ async fn publish_once(
         return Err(BotStoreError::Quota);
     }
     let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
-    let number = write_version(&mut tx, new, &done, &exchange, &content, now).await?;
+    let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
     tx.commit().await?;
     number_u64(number)
 }
@@ -310,30 +315,48 @@ pub async fn first_version(
         return Err(BotStoreError::Changed);
     }
     let new = NewVersion { origin: "first", author: None, op: None, note: "" };
-    let number = write_version(&mut tx, new, &done, &exchange, &content, now).await?;
+    let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
     tx.commit().await?;
     number_u64(number)
 }
 
-async fn has_version(tx: &mut Transaction<'_, Postgres>) -> Result<bool, BotStoreError> {
+pub(crate) async fn has_version(tx: &mut Transaction<'_, Postgres>) -> Result<bool, BotStoreError> {
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_versions)").fetch_one(&mut **tx).await?)
 }
 
 /// Ce qui distingue une version de la suivante : origine, auteur (aucun pour la première), opération, note.
-struct NewVersion<'a> {
-    origin: &'static str,
-    author: Option<AgentId>,
-    op: Option<String>,
-    note: &'a str,
+pub(crate) struct NewVersion<'a> {
+    pub(crate) origin: &'static str,
+    pub(crate) author: Option<AgentId>,
+    pub(crate) op: Option<String>,
+    pub(crate) note: &'a str,
 }
 
-/// Écrit la version et ses suites, dans la transaction de l'appelant : version (copie des textes), pointeur (état
-/// inchangé), changements en attente rattachés à la version et gestes vidés, alerte aux administrateurs, audit.
-async fn write_version(
+/// Ce que la version garde, octet pour octet : langues servies, plan et fichier d'échange (copie des textes).
+pub(crate) struct Stored {
+    pub(crate) languages: Vec<String>,
+    pub(crate) plan: String,
+    pub(crate) texts: String,
+}
+
+impl Stored {
+    fn of(done: &Ready, exchange: &Exchange) -> Result<Self, BotStoreError> {
+        let texts = String::from_utf8(bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?)
+            .map_err(|_| BotStoreError::Corrupt)?;
+        let plan = String::from_utf8(bot_format::write_plan(done.outline()).map_err(|_| BotStoreError::TooLarge)?)
+            .map_err(|_| BotStoreError::Corrupt)?;
+        let languages = done.served().iter().map(|l| l.as_str().to_owned()).collect();
+        Ok(Self { languages, plan, texts })
+    }
+}
+
+/// Écrit la version et ses suites, dans la transaction de l'appelant : version, pointeur (état inchangé), changements
+/// en attente rattachés à la version (révision suivante ; gestes vidés, sauf après un retour arrière où ils restent en
+/// attente), alerte aux administrateurs, audit.
+pub(crate) async fn write_version(
     tx: &mut Transaction<'_, Postgres>,
     new: NewVersion<'_>,
-    done: &Ready,
-    exchange: &Exchange,
+    copy: &Stored,
     content: &ContentDigest,
     now: Timestamp,
 ) -> Result<i64, BotStoreError> {
@@ -341,11 +364,6 @@ async fn write_version(
     let number: i64 =
         sqlx::query_scalar("SELECT coalesce(max(number), 0) + 1 FROM bot_versions").fetch_one(&mut **tx).await?;
     let record = record_digest(number, new.origin, content, new.note);
-    let texts = String::from_utf8(bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?)
-        .map_err(|_| BotStoreError::Corrupt)?;
-    let plan = String::from_utf8(bot_format::write_plan(done.outline()).map_err(|_| BotStoreError::TooLarge)?)
-        .map_err(|_| BotStoreError::Corrupt)?;
-    let languages: Vec<&str> = done.served().iter().map(Locale::as_str).collect();
     sqlx::query(
         "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, note,
                                    author_id, op_id, created_at)
@@ -354,9 +372,9 @@ async fn write_version(
     )
     .bind(number)
     .bind(new.origin)
-    .bind(&languages)
-    .bind(plan)
-    .bind(texts)
+    .bind(&copy.languages)
+    .bind(&copy.plan)
+    .bind(&copy.texts)
     .bind(content.0.to_vec())
     .bind(record.to_vec())
     .bind(new.note)
@@ -379,14 +397,18 @@ async fn write_version(
         .bind(number)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("DELETE FROM bot_draft_ops").execute(&mut **tx).await?;
+    if new.origin != "rollback" {
+        sqlx::query("DELETE FROM bot_draft_ops").execute(&mut **tx).await?;
+    }
+    let template = if new.origin == "rollback" { "bot_rolled_back" } else { "bot_published" };
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', 'bot.published:' || $1 || ':' || id,
-                jsonb_build_object('template', 'bot_published', 'agent_id', id::text, 'version', $1)
+                jsonb_build_object('template', $2::text, 'agent_id', id::text, 'version', $1)
          FROM agents WHERE role = 'admin' AND disabled_at IS NULL",
     )
     .bind(number)
+    .bind(template)
     .execute(&mut **tx)
     .await?;
     let actor = new.author.map_or(AuditActor::System, AuditActor::Agent);
@@ -397,7 +419,7 @@ async fn write_version(
     Ok(number)
 }
 
-fn number_u64(number: i64) -> Result<u64, BotStoreError> {
+pub(crate) fn number_u64(number: i64) -> Result<u64, BotStoreError> {
     u64::try_from(number).map_err(|_| BotStoreError::Corrupt)
 }
 
@@ -429,7 +451,11 @@ fn published(
     }
     Ok(AuditEntry {
         actor,
-        action: code(if origin == "first" { "bot.version.first" } else { "bot.version.published" })?,
+        action: code(match origin {
+            "first" => "bot.version.first",
+            "rollback" => "bot.version.rollback",
+            _ => "bot.version.published",
+        })?,
         target: None,
         ip_hash: None,
         details,
