@@ -2,8 +2,7 @@
 //! des identifiants. Textes inventés.
 
 use domain::bot::graph::{
-    Block, BlockId, BlockKind, Button, ButtonMark, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode,
-    Trigger,
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger,
 };
 use domain::bot::graph_ready::{GraphCode, GraphPlace, Served, check_graph, ready_graph};
 use domain::bot::{Label, Level, Message, ResponseUse, Texts};
@@ -58,8 +57,7 @@ fn start(n: u32, next: Option<u32>) -> Block {
 
 #[cfg(test)]
 fn buttons(n: u32, targets: &[Option<u32>]) -> Block {
-    let buttons =
-        targets.iter().map(|t| Button { label: label("Choix"), next: t.map(b), mark: ButtonMark::Ordinary }).collect();
+    let buttons = targets.iter().map(|t| Button { label: label("Choix"), next: t.map(b) }).collect();
     block(n, BlockKind::Buttons { text: text("Que voulez-vous ?"), buttons })
 }
 
@@ -430,8 +428,8 @@ fn ac_p5_t1_graph_ready_tags_and_table() {
     let mut sub = fan(1000, &|end| BlockKind::Buttons {
         text: text("Que voulez-vous ?"),
         buttons: vec![
-            Button { label: label("Oui"), next: Some(b(end)), mark: ButtonMark::Ordinary },
-            Button { label: label("Non"), next: Some(b(end)), mark: ButtonMark::Ordinary },
+            Button { label: label("Oui"), next: Some(b(end)) },
+            Button { label: label("Non"), next: Some(b(end)) },
         ],
     });
     sub.push(block(1092, BlockKind::SubEnd { exit: 0 }));
@@ -445,119 +443,4 @@ fn ac_p5_t1_graph_ready_tags_and_table() {
     let errors: Vec<GraphCode> =
         seen(&graph, &served()).into_iter().filter(|x| x.0 == Level::Error).map(|x| x.1).collect();
     assert_eq!(errors, [GraphCode::TableTooLarge]);
-}
-
-#[test]
-fn ac_p5_t1_graph_ready_sensitive_button() {
-    // Un bouton « délicat » mène directement à l'équipe ou à une procédure officielle (F-SENSITIVE-3).
-    let marked = |second: BlockKind| {
-        let mut blocks = base(1);
-        if let Some(Block { kind: BlockKind::Buttons { buttons, .. }, .. }) = blocks.get_mut(1) {
-            for button in buttons.iter_mut() {
-                button.mark = ButtonMark::Sensitive;
-            }
-        }
-        if let Some(block) = blocks.get_mut(3) {
-            block.kind = second;
-        }
-        Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap()
-    };
-    // Blocs de base inchangés : bouton délicat vers une réponse ordinaire (erreur) et vers l'équipe (admis).
-    let usable = marked(BlockKind::Team);
-    assert_eq!(seen(&usable, &served()), one(Level::Error, GraphCode::SensitiveNotOfficial, GraphPlace::Block(b(2))));
-    let mut official = served();
-    official.responses = vec![(rid(1), ResponseUse::Official { lengths: vec![(fr(), 40)] })];
-    assert_eq!(seen(&usable, &official), []);
-    let message = marked(BlockKind::Message { text: text("Suite."), next: Some(b(3)) });
-    assert_eq!(seen(&message, &official), one(Level::Error, GraphCode::SensitiveNotOfficial, GraphPlace::Block(b(2))));
-    // Sortie délicate sans suite : seulement « non reliée ».
-    let mut blocks = base(1);
-    blocks.truncate(3);
-    blocks.push(block(4, BlockKind::Team));
-    if let Some(Block { kind: BlockKind::Buttons { buttons, .. }, .. }) = blocks.get_mut(1) {
-        for x in buttons.iter_mut() {
-            x.mark = ButtonMark::Sensitive;
-        }
-        if let Some(first) = buttons.first_mut() {
-            first.next = None;
-        }
-    }
-    let graph = Graph::new(vec![flow(1, FlowKind::Default, blocks)]).unwrap();
-    assert_eq!(
-        seen(&graph, &official),
-        [
-            (Level::Error, GraphCode::Unlinked, GraphPlace::Block(b(2)), None),
-            (Level::Error, GraphCode::Unreached, GraphPlace::Block(b(3)), None),
-        ]
-    );
-}
-
-/// Début → Boutons (deux boutons : marque et suite données) → les deux suites, puis un bloc Équipe (5) qu'elles
-/// peuvent viser. Compte les constats `SensitiveNotOfficial`.
-#[cfg(test)]
-fn sensitive_count(
-    kind: &FlowKind,
-    first: (ButtonMark, BlockKind),
-    second: (ButtonMark, BlockKind),
-    s: &Served,
-) -> usize {
-    let button = |mark, next| Button { label: label("Choix"), next: Some(b(next)), mark };
-    let blocks = vec![
-        start(1, Some(2)),
-        block(
-            2,
-            BlockKind::Buttons {
-                text: text("Que voulez-vous ?"),
-                buttons: vec![button(first.0, 3), button(second.0, 4)],
-            },
-        ),
-        block(3, first.1),
-        block(4, second.1),
-        block(5, BlockKind::Team),
-    ];
-    let mut flows = vec![flow(1, kind.clone(), blocks)];
-    if matches!(kind, FlowKind::Sub { .. }) {
-        flows.push(flow(2, FlowKind::Default, vec![start(10, Some(11)), block(11, BlockKind::Team)]));
-    }
-    let graph = Graph::new(flows).unwrap();
-    seen(&graph, s).into_iter().filter(|x| x.1 == GraphCode::SensitiveNotOfficial).count()
-}
-
-#[test]
-fn ac_p5_t1_graph_ready_sensitive_button_targets() {
-    use ButtonMark::{Ordinary, Sensitive};
-    let s = served();
-    let usable = || BlockKind::Answer(rid(1));
-    let team = || BlockKind::Team;
-    let main = FlowKind::Default;
-    // Délicat vers l'équipe, ordinaire vers une réponse ordinaire : rien.
-    assert_eq!(sensitive_count(&main, (Sensitive, team()), (Ordinary, usable()), &s), 0);
-    // Deux boutons délicats fautifs : une seule erreur pour le bloc.
-    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Sensitive, usable()), &s), 1);
-    // Toute suite qui n'est ni l'équipe ni une réponse : erreur (Marquer, Aller à, Boutons, Identifiant).
-    let others = [
-        BlockKind::Mark { tag: tag(), next: Some(b(5)) },
-        BlockKind::GoTo { flow: f(9), exits: vec![Some(b(5))] },
-        BlockKind::Buttons {
-            text: text("Encore ?"),
-            buttons: vec![
-                Button { label: label("Oui"), next: Some(b(5)), mark: Ordinary },
-                Button { label: label("Non"), next: Some(b(5)), mark: Ordinary },
-            ],
-        },
-        BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(5)), skipped: Some(b(5)) },
-    ];
-    for other in others {
-        assert_eq!(sensitive_count(&main, (Sensitive, other), (Ordinary, team()), &s), 1);
-    }
-    // Réponse délicate archivée ou absente : seul le constat de la réponse.
-    let mut archived = served();
-    archived.responses = vec![(rid(1), ResponseUse::Archived)];
-    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Ordinary, team()), &archived), 0);
-    let mut missing = served();
-    missing.responses.clear();
-    assert_eq!(sensitive_count(&main, (Sensitive, usable()), (Ordinary, team()), &missing), 0);
-    // Même règle dans un sous-parcours.
-    let sub = FlowKind::Sub { exits: vec![Label::parse("Fini").unwrap()] };
-    assert_eq!(sensitive_count(&sub, (Sensitive, usable()), (Ordinary, team()), &s), 1);
 }
