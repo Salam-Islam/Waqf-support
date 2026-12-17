@@ -7,8 +7,10 @@
 use std::collections::BTreeMap;
 
 mod ops;
+mod table;
 pub mod walk;
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
+pub use table::{Entry, Row, TableError, compile, compile_within};
 
 use super::{Label, Message, Texts};
 use crate::{Locale, ResponseId, TagId, limits};

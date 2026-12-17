@@ -523,6 +523,8 @@ pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 /// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
 pub const BOT_DEPTH_ADVICE: usize = 6;
 pub const BOT_FLOW_BLOCKS_ADVICE: usize = 80;
+/// Lignes de la table d'écrans du graphe, tous parcours compris (un sous-parcours compte une fois par appel).
+pub const BOT_TABLE_ROWS_MAX: usize = 20_000;
 // L'accueil, plus chaque thème et ses sujets, tient dans `BOT_LINES_MAX`.
 const _: () = assert!(BOT_THEMES_MAX * (1 + BOT_TOPICS_PER_THEME_MAX) < BOT_LINES_MAX);
 /// IA : requêtes gardées par le faux modèle (tests, simulation), au plus.
