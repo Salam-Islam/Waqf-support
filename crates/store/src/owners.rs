@@ -26,6 +26,8 @@ pub enum OwnerError {
     LastOwner,
     #[error("base de données ({code:?})")]
     Database { code: Option<String> },
+    #[error(transparent)]
+    Audit(#[from] audit::AuditStoreError),
     #[error("ligne illisible ou audit refusé")]
     Corrupt,
 }
@@ -130,10 +132,7 @@ async fn announce(
         ip_hash: None,
         details,
     };
-    let seq = audit::append(tx, &entry).await.map_err(|e| match e {
-        audit::AuditStoreError::Database { sqlstate } => OwnerError::Database { code: sqlstate },
-        _ => OwnerError::Corrupt,
-    })?;
+    let seq = audit::append(tx, &entry).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2 || ':' || id,
