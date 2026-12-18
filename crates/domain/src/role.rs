@@ -6,11 +6,13 @@ pub enum Role {
     Agent,
     KbEditor,
     Viewer,
+    /// Propriétaire (ADR 0020), nommé seulement par une commande du serveur (G9).
+    Owner,
 }
 
 impl Role {
-    /// Tous les rôles, dans l'ordre de l'énumération SQL.
-    pub const ALL: [Role; 4] = [Role::Admin, Role::Agent, Role::KbEditor, Role::Viewer];
+    /// Rôles de l'énumération SQL, dans son ordre.
+    pub const ALL: [Role; 5] = [Role::Admin, Role::Agent, Role::KbEditor, Role::Viewer, Role::Owner];
 
     #[must_use]
     pub fn as_str(&self) -> &'static str {
@@ -19,6 +21,7 @@ impl Role {
             Role::Agent => "agent",
             Role::KbEditor => "kb_editor",
             Role::Viewer => "viewer",
+            Role::Owner => "owner",
         }
     }
 

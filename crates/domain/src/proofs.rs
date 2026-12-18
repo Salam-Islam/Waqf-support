@@ -49,7 +49,7 @@ fn any_actor() -> Actor {
 }
 
 fn any_principal() -> Principal {
-    assumed(Principal::new(any_agent(), Role::ALL[usize::from(kani::any::<u8>() % 4)], AccountState::Active))
+    assumed(Principal::new(any_agent(), Role::ALL[usize::from(kani::any::<u8>() % 5)], AccountState::Active))
 }
 
 /// Capacités d'un rôle quelconque, supposées accordées (les refus d'`authz` sont testés à part).

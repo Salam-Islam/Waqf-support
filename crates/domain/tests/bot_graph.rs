@@ -286,6 +286,8 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert!(Graph::new(vec![flow(1, with(paths(limits::BOT_TRIGGER_PATHS_MAX)), chain(1, 2))]).is_ok());
     let many = Graph::new(vec![flow(1, with(paths(limits::BOT_TRIGGER_PATHS_MAX + 1)), chain(1, 2))]);
     assert_eq!(many, Err(GraphError::Trigger(f(1))));
+    // Le numéro d'un parcours se relit tel quel (fichier d'échange, P5-T2e).
+    assert_eq!([f(1).get(), f(7).get()], [1, 7]);
     let twice = vec![PathPrefix::parse("/a").unwrap(), PathPrefix::parse("/a").unwrap()];
     assert_eq!(Graph::new(vec![flow(1, with(twice), chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     let channels =

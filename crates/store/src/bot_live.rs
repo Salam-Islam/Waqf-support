@@ -46,9 +46,10 @@ pub async fn resume(conn: &mut PgConnection, admin: &CanAdmin, now: Timestamp) -
         Live::Stopped { version: None } => return Err(BotStoreError::NoVersion),
         running => return Ok(running),
     };
-    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE role = 'admin' AND disabled_at IS NULL")
-        .fetch_one(&mut *tx)
-        .await?;
+    let admins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL")
+            .fetch_one(&mut *tx)
+            .await?;
     if admins < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
@@ -147,7 +148,7 @@ async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2 || ':' || id, jsonb_build_object('template', $1, 'agent_id', id::text)
-         FROM agents WHERE role = 'admin' AND disabled_at IS NULL",
+         FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL",
     )
     .bind(template)
     .bind(event)

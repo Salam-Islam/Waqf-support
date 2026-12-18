@@ -274,7 +274,12 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert!(watch.contains(triggers), "déclencheurs : planifié chaque jour et lancement à la main, rien d'autre");
     let rights: Vec<&str> =
         watch.lines().map(str::trim).filter(|l| l.ends_with(": read") || l.contains(": read #")).collect();
-    let expected = ["contents: read", "contents: read", "packages: read # tirer l'image publiée (GHCR privé)"];
+    let expected = [
+        "contents: read",
+        "actions: read # trouver la dernière CI de main terminée",
+        "contents: read",
+        "packages: read # tirer l'image publiée (GHCR privé)",
+    ];
     assert_eq!(rights, expected, "droits du workflow de veille");
     // Lecture seule et jamais muette : aucun droit d'écriture, un seul secret (le jeton du job image), aucun échec avalé.
     for word in ["write", "continue-on-error", "|| true", "cache/save", "pull_request", "push:"] {
@@ -292,7 +297,15 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
     let pin = ci.lines().find(|l| l.contains("TRIVY_IMAGE: ")).ok_or("Trivy absent de ci.yml")?;
     assert!(watch.lines().any(|l| l.trim() == pin.trim()), "même Trivy épinglé que le job publish : {pin}");
-    assert!(image.contains("IMAGE=\"ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA\""), "image publiée du commit de main");
+    // Image de la dernière CI de main terminée, pas du commit de tête : la veille partait parfois pendant la
+    // publication (« manifest unknown » du 17 déc. 2026). Une CI de main terminée en échec reste un signal rouge.
+    assert!(!image.contains("$GITHUB_SHA"), "pas l'image du commit de tête, peut-être pas encore publiée");
+    assert!(
+        image.contains("actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1"),
+        "dernière CI de main terminée"
+    );
+    assert!(image.contains("if [ \"$conclusion\" != success ]; then"), "CI de main en échec : veille rouge");
+    assert!(image.contains("IMAGE=\"ghcr.io/${GITHUB_REPOSITORY,,}:$sha\""), "image publiée par cette CI");
     let scan = image.lines().find(|l| l.contains("--exit-code 1")).ok_or("scan Trivy absent")?;
     assert!(scan.contains("--input /out/image.tar"), "Trivy lit une archive : {scan}");
     // Images tierces (lues dans le fichier compose, pas recopiées) et paquets npm : même Trivy, mêmes gravités bloquantes.
