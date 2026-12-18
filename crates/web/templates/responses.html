@@ -16,7 +16,7 @@
 <tbody>
 {%- for r in rows %}
 <tr>
-<td><bdi>{{ r.title.as_str() }}</bdi>{% if r.official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}{% if r.state == ResponseState::Archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</td>
+<td><a href="/responses/{{ r.id.as_uuid().hyphenated() }}"><bdi>{{ r.title.as_str() }}</bdi></a>{% if r.official %} <span class="badge">{{ tr.msg("responses-official") }}</span>{% endif %}{% if r.state == ResponseState::Archived %} <span class="badge">{{ tr.msg("responses-archived") }}</span>{% endif %}</td>
 <td>{% if r.scope == ResponseScope::Public %}{{ tr.msg("responses-scope-public") }}{% else %}{{ tr.msg("responses-scope-agents") }}{% endif %}</td>
 <td><bdi>{% for l in r.languages %}{% if !loop.first %}, {% endif %}{{ l.as_str()|upper }}{% endfor %}</bdi></td>
 </tr>
@@ -43,7 +43,7 @@
 <label><input type="radio" name="scope" value="public"{% if draft.public %} checked{% endif %}> {{ tr.msg("responses-scope-public") }}</label>
 {%- endif %}
 </fieldset>
-<label>{{ tr.msg("responses-field-body") }}
+<label>{{ tr.msg("responses-body-fr") }}
 <textarea name="body" required maxlength="1200" rows="6" lang="fr" dir="auto" aria-describedby="body-help">{{ draft.body }}</textarea></label>
 <p class="hint" id="body-help">{{ tr.msg("responses-body-help") }}</p>
 <label>{{ tr.msg("responses-field-email") }}

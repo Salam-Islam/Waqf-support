@@ -1,0 +1,273 @@
+//! Page `/responses/{id}` (P1-T12c2, BOT §5) : une réponse, la dernière révision de chaque langue, et pour qui peut la
+//! modifier un formulaire par langue (français, arabe, anglais, puis les autres langues déjà écrites). Une modification
+//! part de la révision lue : si quelqu'un a écrit entre-temps, elle est refusée, la saisie reste à l'écran à côté du
+//! texte en vigueur. Une traduction note la révision du français qu'elle traduit ; elle est signalée « à revoir » quand
+//! le français a changé depuis. La page montre aussi le responsable et la date de dernière vérification, et offre les
+//! gestes de gestion (`response_manage`) à qui peut les faire.
+
+use askama::Template;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::inbox::utc_date;
+use domain::response::{ResponseScope, Translation};
+use domain::response_actions::{MacroActions, MacroAssign};
+use domain::{Locale, ResponseId};
+use store::agents::Assignable;
+use store::responses::{self, Editor, ResponseState, ResponsesError, Revise};
+use store::tags::{CatalogueTag, TagState};
+
+use crate::admin_tags::field;
+use crate::conversation_page::{LANGUAGES, tag_label};
+use crate::responses_page::{internal, rights, translation};
+use crate::{AppState, assets, i18n, no_store, render, with_csrf};
+
+/// Une langue de la page : son texte en vigueur, et la saisie refusée s'il y en a une.
+struct Block {
+    code: String,
+    name: String,
+    revision: Option<u32>,
+    /// Texte commun et texte d'email en vigueur, sous la forme où on les écrit.
+    body: String,
+    email: String,
+    /// Traduction faite sur une révision du français plus ancienne que la dernière : (celle-là, la dernière).
+    stale: Option<(u32, u32)>,
+    refused: Option<Refused>,
+}
+
+pub(crate) struct Refused {
+    error: (&'static str, &'static str),
+    body: String,
+    email: String,
+}
+
+#[derive(Template)]
+#[template(path = "response_edit.html")]
+struct EditPage<'a> {
+    tr: i18n::Tr<'a>,
+    csrf_token: String,
+    id: String,
+    title: String,
+    public: bool,
+    official: bool,
+    archived: bool,
+    can_edit: bool,
+    fr_revision: Option<u32>,
+    blocks: Vec<Block>,
+    owner_id: String,
+    owner_name: String,
+    /// Dernière vérification, `AAAA-MM-JJ` (UTC).
+    verified: String,
+    /// Archiver, restaurer, marquer vérifiée : qui peut modifier la réponse, archivée ou non.
+    can_manage: bool,
+    /// Transférer, changer la portée : rédacteur, réponse non archivée ; comptes qui peuvent tenir une réponse.
+    kb_manage: bool,
+    agents: Vec<Assignable>,
+    /// Le responsable figure dans `agents` ; sinon le choix part d'une option vide (aucun transfert par mégarde).
+    owner_listed: bool,
+    /// Refus d'un geste de gestion (clé de traduction).
+    alert: Option<&'static str>,
+    /// Actions de la macro (P1-T12e), pour qui peut modifier la réponse active.
+    macro_form: Option<MacroForm>,
+}
+
+/// Choix du formulaire des actions : (valeur, libellé, choisi). Les libellés des statuts sont des clés de traduction.
+/// Une étiquette archivée ou un agent hors liste déjà enregistrés restent affichés, choisis et marqués indisponibles
+/// (dernier champ `false`) : l'enregistrement suivant les refuse au lieu de les effacer sans le dire.
+struct MacroForm {
+    tags: Vec<(String, String, bool, bool)>,
+    assign: Vec<(String, String, bool, bool)>,
+    status: Vec<(String, &'static str, bool)>,
+}
+
+fn macro_form(actions: &MacroActions, catalogue: &[CatalogueTag], agents: &[Assignable], lang: &str) -> MacroForm {
+    let tags = catalogue
+        .iter()
+        .filter(|t| t.state == TagState::Active || actions.tags().contains(&t.id))
+        .map(|t| {
+            let chosen = actions.tags().contains(&t.id);
+            (t.id.as_uuid().to_string(), tag_label(t, lang), chosen, t.state == TagState::Active)
+        })
+        .collect();
+    let (_, assign, status) = actions.to_parts();
+    let assign_choices = agents.iter().map(|a| (a.id.clone(), a.display_name.clone()));
+    let mut assign: Vec<_> = std::iter::once(("me".to_owned(), String::new()))
+        .chain(assign_choices)
+        .map(|(value, label)| {
+            let chosen = assign.as_deref() == Some(value.as_str());
+            (value, label, chosen, true)
+        })
+        .collect();
+    if let Some(MacroAssign::Agent(stored)) = actions.assign() {
+        let stored = stored.as_uuid().to_string();
+        if !assign.iter().any(|(value, ..)| *value == stored) {
+            assign.push((stored, String::new(), true, false));
+        }
+    }
+    let choices = crate::triage::SNOOZE_CHOICES.iter().map(|(_, secs, label)| (format!("snooze:{secs}"), *label));
+    let status = std::iter::once(("resolve".to_owned(), "action-resolve"))
+        .chain(choices)
+        .map(|(value, label)| {
+            let chosen = status.as_deref() == Some(value.as_str());
+            (value, label, chosen)
+        })
+        .collect();
+    MacroForm { tags, assign, status }
+}
+
+fn written(translation: &Translation) -> (String, String) {
+    (translation.common().authored(), translation.email().map(|e| e.authored()).unwrap_or_default())
+}
+
+/// Ce qu'une page montre en plus de la réponse : la saisie refusée d'une langue, ou le refus d'un geste de gestion.
+pub(crate) enum Shown {
+    Plain,
+    Refused(String, Refused),
+    Alert(&'static str),
+}
+
+/// La page, avec ce qui a été refusé s'il y a lieu.
+pub(crate) async fn show(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: ResponseId,
+    status: StatusCode,
+    shown: Shown,
+) -> Response {
+    let (refused, alert) = match shown {
+        Shown::Plain => (None, None),
+        Shown::Refused(lang, refused) => (Some((lang, refused)), None),
+        Shown::Alert(key) => (None, Some(key)),
+    };
+    let (reply, kb) = match rights(state, headers).await {
+        Ok(rights) => rights,
+        Err(res) => return *res,
+    };
+    let read = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        let response = responses::get(&mut conn, id).await?;
+        let owner = store::agents::display_name(&mut conn, response.owner).await?.unwrap_or_default();
+        // Noms des comptes : choix du responsable (rédacteur) et assignation d'une macro (qui peut la modifier).
+        let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+        let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+        let agents = if can_manage { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+        let catalogue = if can_manage {
+            store::tags::list(&mut conn).await.map_err(|_| ResponsesError::Corrupt)?
+        } else {
+            Vec::new()
+        };
+        Ok::<_, ResponsesError>((response, owner, agents, catalogue))
+    };
+    let (response, owner_name, agents, catalogue) = match read.await {
+        Ok(read) => read,
+        Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return internal(&error),
+    };
+    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+    let fr_revision = response.revisions.iter().find(|r| r.lang.as_str() == "fr").map(|r| r.revision);
+    let first: Vec<String> = LANGUAGES.iter().take(3).map(|(code, _)| (*code).to_owned()).collect();
+    let others = response.revisions.iter().map(|r| r.lang.as_str().to_owned()).filter(|c| !first.contains(c));
+    let codes: Vec<String> = first.clone().into_iter().chain(others).collect();
+    let mut refused = refused;
+    let blocks = codes
+        .into_iter()
+        .map(|code| {
+            let current = response.revisions.iter().find(|r| r.lang.as_str() == code);
+            let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
+            let stale = current.and_then(|r| r.source_fr_revision).zip(fr_revision).filter(|(from, now)| from < now);
+            let name =
+                LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.clone(), |(_, n)| (*n).to_owned());
+            let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);
+            Block { code, name, revision: current.map(|r| r.revision), body, email, stale, refused }
+        })
+        .collect();
+    let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+    let can_edit = response.state == ResponseState::Active && can_manage;
+    let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
+    let mut res = with_csrf(state, headers, |tr, csrf_token| {
+        let macro_form = can_edit.then(|| macro_form(&response.actions, &catalogue, &agents, tr.lang()));
+        render(&EditPage {
+            tr,
+            csrf_token,
+            id: response.id.as_uuid().hyphenated().to_string(),
+            title: response.title.as_str().to_owned(),
+            public: response.scope == ResponseScope::Public,
+            official: response.official,
+            archived: response.state == ResponseState::Archived,
+            can_edit,
+            fr_revision,
+            blocks,
+            owner_listed: agents.iter().any(|a| a.id == response.owner.as_uuid().hyphenated().to_string()),
+            owner_id: response.owner.as_uuid().hyphenated().to_string(),
+            owner_name,
+            verified: format!("{year:04}-{month:02}-{day:02}"),
+            can_manage,
+            kb_manage: kb.is_some() && response.state == ResponseState::Active,
+            agents,
+            alert,
+            macro_form,
+        })
+    });
+    if res.status().is_success() {
+        *res.status_mut() = status;
+    }
+    res
+}
+
+pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    show(&state, &headers, id, StatusCode::OK, Shown::Plain).await
+}
+
+/// Numéro de révision d'un champ caché : vide = aucun.
+fn number(form: &[u8], name: &str) -> Result<Option<u32>, ()> {
+    let value = field(form, name);
+    if value.is_empty() { Ok(None) } else { value.parse().map(Some).map_err(|_| ()) }
+}
+
+pub(crate) async fn revise(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    form: Bytes,
+) -> Response {
+    let (reply, kb) = match rights(&state, &headers).await {
+        Ok(rights) => rights,
+        Err(res) => return *res,
+    };
+    let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    // Langues proposées par la page seulement (au plus `LANGUAGES`, sous `RESPONSE_LANGUAGES_MAX`).
+    let code = field(&form, "lang");
+    let known = LANGUAGES.iter().any(|(c, _)| *c == code);
+    let (true, Ok(lang), Ok(expected), Ok(source)) =
+        (known, Locale::parse(&code), number(&form, "expected"), number(&form, "source"))
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (body, email) = (field(&form, "body"), field(&form, "email"));
+    let refuse = |status, error| {
+        let refused = Refused { error, body: body.clone(), email: email.clone() };
+        show(&state, &headers, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
+    };
+    let translation = match translation(&state, &body, &email) {
+        Ok(translation) => translation,
+        Err(error) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, error).await,
+    };
+    let change = Revise { lang, expected, translation, source_fr_revision: source };
+    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+    let done = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::revise(&mut conn, editor, id, &change, state.clock.now()).await
+    };
+    let conflict = |key| refuse(StatusCode::CONFLICT, ("responses-field-body", key));
+    match done.await {
+        Ok(_) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, ("", "responses-error-edit-denied")).await,
+        Err(ResponsesError::Conflict | ResponsesError::Busy) => conflict("responses-error-conflict").await,
+        Err(ResponsesError::Source) => conflict("responses-error-source").await,
+        Err(ResponsesError::Archived) => refuse(StatusCode::CONFLICT, ("", "responses-error-archived")).await,
+        Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => internal(&error),
+    }
+}

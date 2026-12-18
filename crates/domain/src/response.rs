@@ -6,6 +6,7 @@
 
 use crate::limits;
 use crate::richtext::{Inline, authored_line};
+use crate::{ConversationNumber, ConversationPrefix, Locale};
 
 /// Pourquoi un texte est refusé. Aucune variante ne recopie le texte : une erreur peut être journalisée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -154,7 +155,7 @@ fn mark(c: char) -> bool {
         | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
 }
 
-fn check_chars(text: &str) -> Result<(), ResponseError> {
+pub(crate) fn check_chars(text: &str) -> Result<(), ResponseError> {
     let mut run = 0_usize;
     for c in text.chars() {
         if forbidden(c) {
@@ -168,20 +169,23 @@ fn check_chars(text: &str) -> Result<(), ResponseError> {
     Ok(())
 }
 
-/// Copie repliée pour chercher des coordonnées : signes pleine chasse ramenés à l'ASCII, points et arobases de
-/// substitution ramenés aux leurs. Les chiffres de toutes les écritures sont reconnus par `char::is_numeric`.
-fn fold(c: char) -> char {
+/// Copie repliée pour chercher des coordonnées (ici et dans le masquage de `ai::redact`) : signes pleine chasse ramenés
+/// à l'ASCII, points et arobases de substitution ramenés aux leurs. Les chiffres de toutes les écritures sont reconnus
+/// par `char::is_numeric`.
+pub fn fold(c: char) -> char {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
         '\u{2024}' | '\u{3002}' | '\u{FE12}' | '\u{FE52}' | '\u{FF61}' => '.',
         '\u{FE6B}' => '@',
+        '\u{2236}' => ':',
+        '\u{2044}' | '\u{2215}' => '/',
         _ => c,
     }
 }
 
 /// Un mot qui ressemble à une adresse web : `www.…`, ou `nom.extension` (extension en lettres) dans un des morceaux
 /// que séparent les signes autres que lettres, chiffres, `.` et `-` (`site:exemple.com`, `exemple.com?x`).
-fn web_like(word: &str) -> bool {
+pub fn web_like(word: &str) -> bool {
     let domain = |piece: &str| {
         let tail = piece.rsplit('.').next().unwrap_or_default();
         piece.contains('.')
@@ -195,7 +199,7 @@ fn web_like(word: &str) -> bool {
 }
 
 /// Coordonnées dans le texte visible (hors liens et variables) : adresse email, adresse web, numéro.
-fn check_contact_details(visible: &str) -> Result<(), ResponseError> {
+pub(crate) fn check_contact_details(visible: &str) -> Result<(), ResponseError> {
     let folded: String = visible.chars().map(fold).collect();
     if folded.contains('@') {
         return Err(ResponseError::EmailAddress);
@@ -331,6 +335,9 @@ impl ResponseText {
     pub fn template(&self) -> &str {
         &self.template
     }
+    pub fn kind(&self) -> TextKind {
+        self.kind
+    }
     pub fn links(&self) -> &[LinkParts] {
         &self.links
     }
@@ -418,4 +425,136 @@ impl Translation {
     pub fn email(&self) -> Option<&ResponseText> {
         self.email.as_ref()
     }
+}
+/// Valeurs des variables. Un prénom est nettoyé : il ne garde que lettres (ni chiffre, ni chiffre romain), signes
+/// diacritiques (aucun en tête, 4 à la suite au plus), espaces, `-` et apostrophes, sans tiret ni apostrophe de bord,
+/// `RESPONSE_VALUE_MAX_CHARS` caractères au plus. Le numéro vient de la demande (`ConversationNumber`), jamais d'une
+/// saisie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Values {
+    contact_first_name: String,
+    agent_first_name: String,
+    conversation_number: String,
+    /// Le numéro sans ses chiffres (`WS-`), pour relire le texte rendu sans compter ces chiffres-là.
+    number_prefix: String,
+}
+
+fn clean_name(value: &str) -> String {
+    let kept = |c: &char| {
+        !forbidden(*c)
+            && (c.is_alphabetic() && !c.is_numeric() || mark(*c) || matches!(c, ' ' | '-' | '\'' | '\u{2019}'))
+    };
+    let mut marks = 0_usize;
+    let mut out = String::new();
+    for c in value.chars().filter(kept).skip_while(|c| mark(*c)).take(limits::RESPONSE_VALUE_MAX_CHARS) {
+        marks = if mark(c) { marks + 1 } else { 0 };
+        if marks <= limits::RESPONSE_MARKS_MAX {
+            out.push(c);
+        }
+    }
+    out.trim_matches(|c: char| matches!(c, ' ' | '-' | '\'' | '\u{2019}')).to_owned()
+}
+
+impl Values {
+    pub fn new(
+        contact_first_name: Option<&str>,
+        agent_first_name: Option<&str>,
+        number: &ConversationNumber,
+        prefix: &ConversationPrefix,
+    ) -> Self {
+        Self {
+            contact_first_name: clean_name(contact_first_name.unwrap_or_default()),
+            agent_first_name: clean_name(agent_first_name.unwrap_or_default()),
+            conversation_number: number.to_text(prefix),
+            number_prefix: format!("{}-", prefix.as_str()),
+        }
+    }
+}
+
+/// Texte prêt à relire dans le champ de réponse, et les variables restées vides (pour avertir l'agent).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub text: String,
+    pub empty: Vec<&'static str>,
+}
+
+/// Remplace les variables (`values` dans l'ordre de `VARIABLES`) ; renvoie aussi les variables vides rencontrées.
+fn fill(text: &ResponseText, values: [&str; 3]) -> Result<(String, Vec<&'static str>), ResponseError> {
+    let mut out = String::new();
+    let mut empty = Vec::new();
+    scan_variables(&text.authored(), |before, name| {
+        out.push_str(before);
+        let found = VARIABLES.iter().zip(values).find(|(known, _)| Some(**known) == name);
+        if let Some((known, value)) = found {
+            out.push_str(value);
+            if value.is_empty() && !empty.contains(known) {
+                empty.push(*known);
+            }
+        }
+    })?;
+    Ok((out, empty))
+}
+
+/// Le texte rendu ne porte que les liens de la réponse, aucun caractère interdit ni trop de signes, et son texte
+/// visible (`checked`, rendu avec le numéro sans ses chiffres) aucune coordonnée.
+fn sound(text: &ResponseText, out: &str, checked: &str) -> bool {
+    let expected: Vec<String> = text.links.iter().map(LinkParts::url).collect();
+    let mut found = Vec::new();
+    for part in out.split('\n').flat_map(authored_line) {
+        match part {
+            Inline::Link(_) => return false,
+            Inline::Named { url, .. } => found.push(url),
+            Inline::Text(_) | Inline::Bold(_) => {}
+        }
+    }
+    let mut visible = String::new();
+    for line in checked.split('\n') {
+        for part in authored_line(line) {
+            match part {
+                Inline::Text(s) | Inline::Bold(s) | Inline::Named { label: s, .. } | Inline::Link(s) => {
+                    visible.push_str(&s);
+                }
+            }
+            visible.push(' ');
+        }
+        visible.push('\n');
+    }
+    found == expected && check_chars(out).is_ok() && check_contact_details(&visible).is_ok()
+}
+
+/// Rend une réponse au moment de l'insérer : liens reconstruits, variables remplacées. Le texte rendu est relu
+/// (`sound`) ; si le prénom du contact, collé au texte, le rend non conforme, il est retiré et signalé vide. Sinon
+/// `Malformed`.
+pub fn render(text: &ResponseText, values: &Values) -> Result<Rendered, ResponseError> {
+    let agent = values.agent_first_name.as_str();
+    for contact in [values.contact_first_name.as_str(), ""] {
+        let (out, empty) = fill(text, [contact, agent, values.conversation_number.as_str()])?;
+        let (checked, _) = fill(text, [contact, agent, values.number_prefix.as_str()])?;
+        if sound(text, &out, &checked) {
+            return Ok(Rendered { text: out, empty });
+        }
+    }
+    Err(ResponseError::Malformed)
+}
+
+/// Langue retenue pour insérer une réponse (SPEC F-MACRO-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageChoice {
+    /// La langue du contact.
+    Exact(Locale),
+    /// Repli (anglais, sinon français) : l'écran avertit l'agent.
+    Fallback(Locale),
+    /// Ni la langue du contact, ni l'anglais, ni le français.
+    Missing,
+}
+
+/// Langue du contact si la réponse l'a, sinon l'anglais, sinon le français.
+pub fn choose_language(available: &[Locale], wanted: Option<&Locale>) -> LanguageChoice {
+    if let Some(wanted) = wanted.filter(|w| available.contains(w)) {
+        return LanguageChoice::Exact(*wanted);
+    }
+    ["en", "fr"]
+        .iter()
+        .find_map(|code| available.iter().find(|l| l.as_str() == *code))
+        .map_or(LanguageChoice::Missing, |l| LanguageChoice::Fallback(*l))
 }

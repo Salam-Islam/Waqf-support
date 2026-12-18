@@ -223,6 +223,22 @@ pub fn utc_day(unix_micros: i64) -> i64 {
     unix_micros.div_euclid(MICROS_PER_DAY)
 }
 
+/// Date UTC (année, mois, jour) d'un instant en microsecondes, calendrier grégorien proleptique.
+#[must_use]
+pub fn utc_date(unix_micros: i64) -> (i64, u32, u32) {
+    // Jours comptés depuis le 1er mars de l'an 0 : le 29 février tombe en fin d'année, une ère fait 400 ans.
+    let days = utc_day(unix_micros) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, u32::try_from(month).unwrap_or(1), u32::try_from(day).unwrap_or(1))
+}
+
 /// Âge de `updated` à `now` (microsecondes UTC) : moins d'une minute « à l'instant », puis minutes, puis heures
 /// (moins de 24 h), puis « hier » (jour UTC précédent), sinon la date. Un instant futur vaut « à l'instant ».
 #[must_use]

@@ -16,8 +16,9 @@ use sqlx::postgres::PgPoolOptions;
 /// Toutes les migrations, embarquées dans le binaire.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
-/// Migrations qui exigent un superutilisateur : 0001 (rôles, extension), 0003 (rôle et objets `audit_owner`).
-pub const SUPERUSER_MIGRATIONS: [i64; 2] = [1, 3];
+/// Migrations qui exigent un superutilisateur : 0001 (rôles, extension), 0003 (rôle et objets `audit_owner`), 0041
+/// (règle des détails d'audit, fonction d'`audit_owner`).
+pub const SUPERUSER_MIGRATIONS: [i64; 3] = [1, 3, 41];
 
 #[derive(Debug, thiserror::Error)]
 pub enum SetupError {
@@ -31,6 +32,8 @@ pub enum SetupError {
     NotMigrator,
     #[error("la migration {0} exige le superutilisateur : lancer d'abord app migrate --bootstrap <rôle>")]
     NeedsBootstrap(i64),
+    #[error("table de suivi des migrations modifiée (déclencheur, règle, défaut…) : amorçage refusé")]
+    LedgerTampered,
     #[error("rôle superutilisateur refusé pour l'application")]
     AppIsSuperuser,
     #[error("le rôle de l'application possède la base ou un de ses objets")]
@@ -96,15 +99,52 @@ async fn applied(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
     Ok(sqlx::query_scalar("SELECT version FROM _sqlx_migrations").fetch_all(&mut *conn).await?)
 }
 
-/// Amorçage, en superutilisateur : jusqu'à la dernière migration qui l'exige, puis la table de suivi à `migrator`.
+/// Amorçage, en superutilisateur : chaque migration qui l'exige, et celles d'entre deux jouées en `migrator` comme à
+/// une livraison (leurs objets lui appartiennent) ; `migrator` crée la table de suivi, qui est vérifiée avant chaque écriture du superutilisateur. Sur une base déjà livrée,
+/// seule la migration en attente qui exige le superutilisateur est jouée.
 pub async fn bootstrap(conn: &mut PgConnection) -> Result<(), SetupError> {
     check_database(conn).await?;
     if !is_superuser(conn).await? {
         return Err(SetupError::NotSuperuser);
     }
-    let last = SUPERUSER_MIGRATIONS.iter().max().copied().unwrap_or(0);
-    MIGRATOR.run_to(last, &mut *conn).await?;
-    sqlx::query("ALTER TABLE _sqlx_migrations OWNER TO migrator").execute(&mut *conn).await?;
+    // Pas de schéma « $user » : `migrator`, propriétaire de la base, pourrait créer un schéma au nom du superutilisateur
+    // et y placer une fausse table de suivi.
+    sqlx::query("SET search_path = public").execute(&mut *conn).await?;
+    for version in SUPERUSER_MIGRATIONS {
+        // Pour 0001, rien avant : `migrator` crée seulement la table de suivi.
+        sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;
+        let ran = MIGRATOR.run_to(version - 1, &mut *conn).await;
+        sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+        ran?;
+        ledger_plain(conn).await?;
+        MIGRATOR.run_to(version, &mut *conn).await?;
+    }
+    Ok(())
+}
+
+/// La table de suivi appartient à `migrator` : avant que le superutilisateur y écrive, elle ne doit porter aucun code
+/// qu'il exécuterait (déclencheur, règle, politique, valeur par défaut, contrainte ou index à expression, type maison).
+async fn ledger_plain(conn: &mut PgConnection) -> Result<(), SetupError> {
+    let plain: bool = sqlx::query_scalar(
+        "SELECT c.relkind = 'r' AND NOT c.relrowsecurity AND NOT c.relhasrules
+            AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = c.oid OR h.inhrelid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype NOT IN ('p', 'n'))
+            AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid
+                              AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL))
+            AND NOT EXISTS (SELECT 1 FROM pg_attrdef d WHERE d.adrelid = c.oid
+                              AND pg_get_expr(d.adbin, d.adrelid) <> 'now()')
+            AND NOT EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_type y ON y.oid = a.atttypid
+                              WHERE a.attrelid = c.oid AND a.attnum > 0
+                                AND (y.typnamespace <> 'pg_catalog'::regnamespace OR y.typtype <> 'b'))
+         FROM pg_class c WHERE c.oid = 'public._sqlx_migrations'::regclass",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if !plain {
+        return Err(SetupError::LedgerTampered);
+    }
     Ok(())
 }
 

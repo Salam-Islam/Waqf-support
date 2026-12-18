@@ -4,7 +4,7 @@
 > - **Existe** : créée par une migration de `crates/store/migrations/` au 9 déc. 2026 (numéro indiqué). Les migrations font foi sur les colonnes : en cas d'écart, c'est la migration qui a raison.
 > - **Prévu** : aucune migration ne la crée ; la tâche de `docs/PLAN.md` qui la livre est indiquée, par ex. « Prévu (P4-T1) ».
 >
-> Tables **Prévues** (12) : `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`, `bot_trees` (remplacée par les tables `bot_*` de P5-T3a, BOT §5),
+> Tables **Prévues** (11) : `drafts`, `presence`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
 > Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task`, `ai_verdict`
@@ -37,7 +37,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS unaccent;
 
 -- ===== Agents et authentification =====
-CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer');
+CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer','owner');   -- 'owner' : migration 0048
 
 -- État : Existe (migration 0001).
 CREATE TABLE agents (
@@ -52,7 +52,32 @@ CREATE TABLE agents (
 );
 -- [DOM] au moins un admin actif : vérifié dans la commande DisableAgent/ChangeRole + test.
 
--- État : Existe (migration 0001, modifiée par 0004 à 0006).
+-- État : Existe (P5-T14b, migrations 0048 et 0049 ; ADR 0020, SPEC §0). agent_role a la valeur 'owner' (propriétaire).
+--   Une invitation 'owner' n'existe que sans créateur (commande du serveur, G9) ; une invitation sans créateur reste
+--   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur.
+--   Prévu (P5-T14c) : les comptes 'kb_editor' deviennent 'agent' avec bot_edit, bot_publish, kb_edit, kb_publish, sans
+--   date de fin (granted_by NULL), puis une contrainte refuse 'kb_editor' (la valeur reste dans le type : PostgreSQL ne
+--   retire pas une valeur d'énumération). Prévu (P5-T14b2) : commande du serveur qui nomme ou retire un propriétaire et
+--   refuse de retirer le dernier actif.
+--   Les droits (D1 à D24) ne sont jamais stockés : domain::rights les calcule à partir du rôle et des lignes ci-dessous
+--   (store::agents::grants les relit).
+CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit','kb_publish',
+                                 'shared_macros','tag_catalog','bulk_reply');   -- D10, D11, D12, D13, D14, D5, D6, D24
+CREATE TABLE agent_grants (
+  agent_id    uuid NOT NULL REFERENCES agents(id),
+  grant_name  agent_grant NOT NULL,
+  granted_by  uuid REFERENCES agents(id) CHECK (granted_by IS DISTINCT FROM agent_id),  -- G8 : jamais sur soi ;
+                                                  -- NULL seulement pour la conversion des comptes kb_editor (P5-T14c)
+  granted_at  timestamptz NOT NULL,
+  ends_at     timestamptz,  -- [DB] seulement bot_publish et bot_resume, de 24 à 2 160 heures après granted_at
+  PRIMARY KEY (agent_id, grant_name)
+);
+-- app_rw : SELECT, INSERT, DELETE (un droit se donne ou se retire, jamais modifié en place).
+-- [DOM] seulement sur un compte de rôle 'agent' ; bot_publish exige bot_edit, kb_publish exige kb_edit ; un retrait supprime
+-- la ligne. Chaque ajout, retrait ou changement de rôle : audit + email (outbox) dans la même transaction (G5, P5-T14c).
+-- Remplace bot_delegations (ancienne P5-T13).
+
+-- État : Existe (migration 0001, modifiée par 0004 à 0006 et 0049).
 CREATE TABLE agent_invitations (
   token_hash  bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- [DB] SHA-256 du jeton (jamais le jeton en clair)
   email       citext NOT NULL,
@@ -60,10 +85,11 @@ CREATE TABLE agent_invitations (
   created_by  uuid REFERENCES agents(id),         -- NULL : invitation du premier admin (`app bootstrap-admin`, migration 0005)
   expires_at  timestamptz NOT NULL,
   used_at     timestamptz,
-  CHECK (created_by IS NOT NULL OR role = 'admin')
+  CHECK (role <> 'owner' OR created_by IS NULL),                    -- G9 (0049)
+  CHECK (created_by IS NOT NULL OR role IN ('admin', 'owner'))      -- 0005, élargie par 0049
 );
 -- Règle d'acceptation écrite une seule fois : fonction agent_invitation_acceptable(invitation, instant), STABLE, search_path figé,
--- EXECUTE pour app_rw seul (migration 0006) : ni utilisée ni expirée, et créateur admin actif, ou, sans créateur, aucun agent.
+-- EXECUTE pour app_rw seul (migration 0006) : ni utilisée ni expirée, et créateur admin ou propriétaire actif (0049), ou, sans créateur, aucun agent.
 CREATE UNIQUE INDEX agent_invitations_one_bootstrap_used ON agent_invitations ((created_by IS NULL))
   WHERE created_by IS NULL AND used_at IS NOT NULL;     -- une seule invitation sans créateur utilisée (migration 0005)
 
@@ -415,7 +441,11 @@ CREATE TABLE responses (
   owner_id     uuid NOT NULL REFERENCES agents(id), -- responsable (transférable)
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
-  created_at   timestamptz NOT NULL
+  created_at   timestamptz NOT NULL,
+  -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
+  action_tags   uuid[] NOT NULL DEFAULT '{}',       -- étiquettes à poser, 5 au plus, sans NULL
+  action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
+  action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
 -- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
@@ -433,18 +463,34 @@ CREATE TABLE response_revisions (
   PRIMARY KEY (response_id, lang, revision),
   FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
--- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at
--- sur responses. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
+-- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
 
--- État : Prévu (P1-T12). Aucune migration ne la crée.
+-- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
+-- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
+-- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
-  conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
-  agent_id        uuid REFERENCES agents(id) ON DELETE CASCADE,
-  body            text NOT NULL,
-  base_version    bigint NOT NULL,                -- version vue à l'ouverture
-  updated_at      timestamptz NOT NULL DEFAULT now(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  body            text,                           -- 1 à 20 000 caractères (REPLY_MAX_CHARS) ; NULL : réponse partie
+  base_version    bigint NOT NULL,                -- version de la demande vue par l'agent
+  updated_at      timestamptz NOT NULL,
   PRIMARY KEY (conversation_id, agent_id)
 );
+-- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
+
+-- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
+-- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).
+CREATE TABLE reply_actions (
+  message_id  uuid PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  agent_id    uuid NOT NULL REFERENCES agents(id),  -- auteur de la réponse
+  tags        uuid[] NOT NULL DEFAULT '{}',          -- 5 au plus
+  assign      text,                                 -- NULL, 'me' ou l'uuid d'un agent
+  status      text,                                 -- NULL, 'resolve' ou 'snooze:<secondes>'
+  applied_at  timestamptz,                          -- exécutées (P1-T12e3)
+  CHECK (cardinality(tags) > 0 OR assign IS NOT NULL OR status IS NOT NULL)
+);
+-- [DB] app_rw : SELECT, INSERT ; UPDATE de applied_at. app_ro : aucun droit.
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Prévu (P1-T11c). Aucune migration ne la crée.
@@ -467,7 +513,7 @@ CREATE TABLE outbox (
   message_id       uuid REFERENCES messages(id) DEFERRABLE INITIALLY DEFERRED,
                    -- 0025 (M10) : lien propre vers le message à envoyer ; clé étrangère vérifiée au COMMIT (la ligne s'écrit avant le message, dans la même transaction) ; obligatoire pour send_email (CHECK outbox_send_email_message_link). Les lectures passent par cette colonne, plus par le JSON
   payload          jsonb NOT NULL,                -- identifiants seulement pour send_email (P1-T9a : message, conversation, Message-ID) ; le corps reste dans messages ; vidé ('{}') 30 jours après sent_at/dead_at/cancelled_at et à l'effacement RGPD
-  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (10 s)
+  not_before       timestamptz NOT NULL DEFAULT now(),   -- annulation d'envoi (délai réglé, 10 s par défaut)
   attempts         int NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),  -- limits::OUTBOX_MAX_ATTEMPTS
   next_attempt_at  timestamptz NOT NULL DEFAULT now(),
   send_error       text CHECK (send_error ~ '^(smtp_permanent|smtp_transient|network|tls|unknown_result|no_recipient|compose_failed)(:[245][0-9]{2})?$'),
@@ -562,13 +608,40 @@ CREATE TABLE bulletins (
 );
 ALTER TABLE conversations ADD FOREIGN KEY (bulletin_id) REFERENCES bulletins(id);
 
--- État : Prévu, mais REMPLACÉE par les tables bot_* de P5-T3a (ADR 0016, BOT §5) : elle ne sera pas créée.
-CREATE TABLE bot_trees (
-  id           uuid PRIMARY KEY DEFAULT uuidv7(),
-  version      int NOT NULL UNIQUE,
-  tree         jsonb NOT NULL,                    -- validé par domain::bot::Tree::parse
-  published_at timestamptz, created_by uuid NOT NULL REFERENCES agents(id)
-);
+-- État : jamais créée, REMPLACÉE par les tables bot_* ci-dessous (ADR 0016, BOT §5).
+
+-- État : Prévu (ADR 0019, BOT §16, P5-T3) : bot_draft et bot_versions passent au format 2 (graphe de parcours et de blocs) ;
+--   bot_layout (positions logiques et notes par parcours, hors empreinte, sans audit, JSON ≤ 64 Kio),
+--   bot_flow_stops (arrêt d'un parcours, motif en liste fermée) ; compteurs par bloc (P5-T8). La délégation
+--   (ancienne P5-T13) devient les droits en plus bot_publish et bot_resume de agent_grants (P5-T14b).
+
+-- État : Existe (migration 0040, P5-T3a). Colonnes exactes dans la migration ; résumé :
+-- bot_versions  : number PK, origin (first|publish|fix|withdraw|rollback), languages, plan, texts (copie des textes),
+--                 content_digest, record_digest, note ≤ 300, author_id (absent pour « first »), approver_id ≠ auteur,
+--                 created_at. app_rw : SELECT, INSERT seulement (ajout seul).
+-- bot_live      : une ligne (id = 1), version → bot_versions, state (running|stopped), jamais en marche sans version ;
+--                 insérée « stopped » sans version par la migration. app_rw : SELECT, UPDATE de version et d'état.
+-- bot_draft     : une ligne (id = 1), format, revision, next_id, base_version, plan (format du fichier d'échange sans
+--                 réponses, en text octet pour octet, ≤ 512 Kio), updated_by, updated_at.
+--                 Relue par kb::bot_format::read_plan puis le domaine.
+-- bot_draft_ops : un geste par ligne, op_id UNIQUE (rejeu sans effet), revision, gesture, target, author_id, created_at,
+--                 previous (plan d'avant, gardé pour les 50 derniers gestes seulement). Vidée à la mise en ligne (P5-T3b).
+-- 0041 (P5-T3b2) : bot_versions.op_id uuid UNIQUE, identifiant de l'opération de mise en ligne (rejeu sans seconde version),
+--                 absent pour la première version (commande du serveur). texts = fichier d'échange canonique (plan et réponses
+--                 citées, textes des langues servies) ; record_digest = empreinte de l'enregistrement (numéro, origine,
+--                 empreinte du contenu, note).
+-- 0044 (P5-T3b3) : bot_live.stop_reason, motif du dernier arrêt en liste fermée (account_at_risk, wrong_answer, broken,
+--                 other), jamais pour un bot en marche ; app_rw : UPDATE de la colonne. Arrêt et relance : store::bot_live.
+-- 0045 (P5-T3b3b) : CHECK ((origin = 'first') = (number = 1)) sur bot_versions : la première version (commande du serveur,
+--                 sans auteur) est la seule d'origine « first » ; toute autre porte un auteur.
+-- 0046 (P5-T3b4b) : bot_discarded, écarts entre la dernière mise en ligne et la version remise par le dernier retour :
+--                 version (le retour), change (added|removed|moved|text|kind|mark|response), topic, place
+--                 (welcome|label|message, pour « text »), response_id (pour « response »), lang ; codes seulement, jamais
+--                 de texte. Remplacés à chaque retour ; la mise en ligne est refusée tant qu'il en reste. app_rw : SELECT,
+--                 INSERT, DELETE. Retour arrière : store::bot_rollback (les gestes en attente sont gardés).
+-- 0047 (P5-T3, X39) : bot_live.instance, empreinte « système/ligne de temps/base » de l'instance PostgreSQL qui sert la
+--                 base, relevée au démarrage (store::bot_live::check_instance) ; un écart (restauration) arrête le bot.
+--                 app_rw : UPDATE de la colonne.
 
 -- État : Prévu (P4-T2). Aucune migration ne la crée.
 CREATE TABLE kb_feedback (
@@ -629,7 +702,7 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
   action     text NOT NULL,                       -- code « a.b.c » : minuscules, chiffres, _ et points
   target     text,                                -- « genre:uuid » seulement
   ip_hash    bytea,                               -- HMAC à clé de l'IP (pas l'IP en clair), 32 octets
-  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid
+  details    jsonb NOT NULL DEFAULT '{}',         -- audit.details_ok : objet plat, ≤ 16 clés, ≤ 4 Kio, valeurs nombre/booléen/code/uuid/empreinte SHA-256 en 64 caractères hexadécimaux (0041)
   prev_hash  bytea NOT NULL UNIQUE,               -- 32 octets ; 32 octets nuls pour la première ligne
   hash       bytea NOT NULL                       -- audit.audit_hash(...) = SHA-256(prev_hash || ligne canonique)
 );

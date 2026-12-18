@@ -7,7 +7,8 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
 use domain::authz::{CanEditKb, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
-use domain::{AgentId, IdError, Locale, ResponseId, Timestamp, limits};
+use domain::response_actions::{MacroActions, MacroAssign};
+use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
 
 use crate::audit::{self, AuditStoreError};
@@ -28,7 +29,7 @@ impl Editor<'_> {
     }
     /// Une réponse publique ou une procédure officielle demande un rédacteur ; une réponse réservée aux agents, un
     /// rédacteur ou son responsable.
-    fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
+    pub fn may_edit(self, scope: ResponseScope, official: bool, owner: AgentId) -> bool {
         match self {
             Self::Kb(_) => true,
             Self::Agent(cap) => scope == ResponseScope::Agents && !official && cap.agent() == owner,
@@ -38,6 +39,8 @@ impl Editor<'_> {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ResponsesError {
+    #[error("trop de langues pour une réponse")]
+    TooManyLanguages,
     #[error("droit insuffisant")]
     Denied,
     #[error("réponse inconnue")]
@@ -47,6 +50,9 @@ pub enum ResponsesError {
     Conflict,
     #[error("agent inconnu")]
     UnknownAgent,
+    /// Étiquette d'une action de macro inconnue ou archivée.
+    #[error("étiquette inconnue")]
+    UnknownTag,
     /// La réponse est verrouillée par une autre écriture au-delà du délai d'attente.
     #[error("réponse occupée")]
     Busy,
@@ -127,6 +133,8 @@ pub struct Response {
     pub state: ResponseState,
     /// Dernière révision de chaque langue, triées par code de langue.
     pub revisions: Vec<Revision>,
+    /// Actions de la macro, appliquées à l'envoi (P1-T12e).
+    pub actions: MacroActions,
 }
 
 fn entry(editor: Editor<'_>, action: &'static str, id: ResponseId) -> Result<AuditEntry, AuditError> {
@@ -263,7 +271,15 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     let max = i64::try_from(limits::RESPONSE_LANGUAGES_MAX).unwrap_or(i64::MAX);
     let rows: Vec<RevisionRow> =
         sqlx::query_as(SQL).bind(id.as_uuid().to_string()).bind(max + 1).fetch_all(&mut *tx).await?;
+    let (tags, assign, status): (Vec<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT action_tags::text[], action_assign, action_status FROM responses WHERE id = $1::uuid")
+            .bind(id.as_uuid().to_string())
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let actions =
+        MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
     if rows.len() > limits::RESPONSE_LANGUAGES_MAX {
         return Err(ResponsesError::Corrupt);
     }
@@ -276,7 +292,57 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
         verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
         revisions: rows.into_iter().map(revision).collect::<Result<_, _>>()?,
+        actions,
     })
+}
+
+/// Remplace les actions de la macro (`response.actions_changed`) : qui peut modifier la réponse, pas sur une réponse
+/// archivée. Chaque étiquette est active (`UnknownTag` sinon) et l'agent nommé est un compte actif qui peut recevoir
+/// une demande (`UnknownAgent` sinon), verrouillés en partage jusqu'au COMMIT ; un refus n'écrit rien.
+pub async fn set_actions(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    actions: &MacroActions,
+) -> Result<(), ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == ResponseState::Archived {
+        return Err(ResponsesError::Archived);
+    }
+    let (tags, assign, status) = actions.to_parts();
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM tags WHERE id = ANY($1::uuid[]) AND archived_at IS NULL FOR SHARE) t",
+    )
+    .bind(&tags)
+    .fetch_one(&mut *tx)
+    .await?;
+    if usize::try_from(active).ok() != Some(tags.len()) {
+        return Err(ResponsesError::UnknownTag);
+    }
+    if let Some(MacroAssign::Agent(agent)) = actions.assign() {
+        let found: Option<(i32,)> = sqlx::query_as(
+            "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin', 'owner')
+             FOR SHARE",
+        )
+        .bind(agent.as_uuid().to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if found.is_none() {
+            return Err(ResponsesError::UnknownAgent);
+        }
+    }
+    sqlx::query(
+        "UPDATE responses SET action_tags = $2::uuid[], action_assign = $3, action_status = $4 WHERE id = $1::uuid",
+    )
+    .bind(id.as_uuid().to_string())
+    .bind(&tags)
+    .bind(assign)
+    .bind(status)
+    .execute(&mut *tx)
+    .await?;
+    audit::append(&mut tx, &entry_with(editor, "response.actions_changed", id, &[])?).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Nouvelle révision dans une langue, sur la dernière révision lue (`expected`, `None` si la langue n'existe pas).
@@ -318,8 +384,10 @@ pub async fn revise(
     if lock(&mut tx, editor, id).await? == ResponseState::Archived {
         return Err(ResponsesError::Archived);
     }
-    let current: Option<i64> = sqlx::query_scalar(
-        "SELECT max(revision)::bigint FROM response_revisions WHERE response_id = $1::uuid AND lang = $2",
+    // Sous le verrou : dernière révision de cette langue et du français, nombre de langues déjà écrites.
+    let (current, fr, languages): (Option<i64>, Option<i64>, i64) = sqlx::query_as(
+        "SELECT max(revision) FILTER (WHERE lang = $2)::bigint, max(revision) FILTER (WHERE lang = 'fr')::bigint,
+                count(DISTINCT lang) FROM response_revisions WHERE response_id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
     .bind(change.lang.as_str())
@@ -328,7 +396,12 @@ pub async fn revise(
     if current != change.expected.map(i64::from) {
         return Err(ResponsesError::Conflict);
     }
-    if (change.lang.as_str() == "fr") != change.source_fr_revision.is_none() {
+    if current.is_none() && usize::try_from(languages).map_or(true, |n| n >= limits::RESPONSE_LANGUAGES_MAX) {
+        return Err(ResponsesError::TooManyLanguages);
+    }
+    // Une traduction cite la dernière révision du français ; le français n'en cite aucune.
+    let wanted = if change.lang.as_str() == "fr" { None } else { fr.or(Some(0)) };
+    if change.source_fr_revision.map(i64::from) != wanted {
         return Err(ResponsesError::Source);
     }
     // La colonne est un `integer` : au-delà, la réponse ne prend plus de révision dans cette langue.
@@ -436,7 +509,8 @@ pub async fn mark_verified(
 }
 
 /// Transfère la réponse à un autre responsable (`response.owner_changed`) : rédacteur seulement ; le nouveau
-/// responsable est un compte actif d'agent, de rédacteur ou d'administrateur (`UnknownAgent` sinon).
+/// responsable est un compte actif d'agent, de rédacteur ou d'administrateur (`UnknownAgent` sinon), verrouillé en
+/// partage jusqu'au COMMIT comme pour une assignation : une désactivation concurrente attend.
 pub async fn set_owner(
     conn: &mut PgConnection,
     kb: &CanEditKb,
@@ -445,7 +519,8 @@ pub async fn set_owner(
 ) -> Result<(), ResponsesError> {
     let query = sqlx::query(
         "UPDATE responses SET owner_id = $2::uuid WHERE id = $1::uuid AND EXISTS (
-           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin'))",
+           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin', 'owner')
+           FOR SHARE)",
     )
     .bind(id.as_uuid().to_string())
     .bind(owner.as_uuid().to_string());
@@ -526,4 +601,29 @@ fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
             .collect::<Result<_, _>>()
             .map_err(|_| ResponsesError::Corrupt)?,
     })
+}
+
+/// Ce qu'il faut savoir d'une demande pour y insérer une réponse : nom du contact et langue de la demande.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct InsertContext {
+    pub contact_name: Option<String>,
+    /// Langue de la demande (P1-T13c), code en minuscules ; `None` : inconnue.
+    pub language: Option<String>,
+    /// Une demande email reçoit le texte d'email d'une réponse ; widget et bot, le texte commun.
+    pub email: bool,
+}
+
+/// `None` : aucune demande de ce numéro.
+pub async fn insert_context(
+    conn: &mut PgConnection,
+    number: ConversationNumber,
+) -> Result<Option<InsertContext>, ResponsesError> {
+    let number = i64::try_from(number.get()).map_err(|_| ResponsesError::Corrupt)?;
+    Ok(sqlx::query_as(
+        "SELECT ct.display_name AS contact_name, c.language, c.channel = 'email' AS email
+         FROM conversations c JOIN contacts ct ON ct.id = c.contact_id WHERE c.number = $1",
+    )
+    .bind(number)
+    .fetch_optional(conn)
+    .await?)
 }

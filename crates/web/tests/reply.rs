@@ -21,6 +21,10 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    app_with(pool, domain::reply::CancelWindow::default())
+}
+
+fn app_with(pool: &PgPool, reply_cancel: domain::reply::CancelWindow) -> R<Router> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -29,6 +33,7 @@ fn app(pool: &PgPool) -> R<Router> {
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel,
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -140,7 +145,10 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     assert_eq!(queued(&pool).await?, (1, 1));
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(html.contains("<p dir=\"auto\">Wa alaykum salam,<br>C&#39;est corrigé.</p>"), "{html}");
-    assert!(html.contains("badge-delivery\">en file d&#39;envoi</span>"), "{html}");
+    // Réponse juste mise en file : sa pastille se relit seule (P1-T20h).
+    assert!(html.contains("class=\"badge-delivery\" hx-get="), "{html}");
+    let trigger = format!("hx-trigger=\"load delay:{}s\">en file", domain::limits::DELIVERY_REFRESH_INTERVAL_SECS);
+    assert!(html.contains(&trigger), "{html}");
     assert_eq!(post(&app, 999_999, &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
@@ -801,5 +809,107 @@ async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true), "{body}");
     assert!(!body.contains(&format!("WS-{other}")), "{body}");
     assert_eq!(queued(&pool).await?, (1, 1));
+    Ok(())
+}
+
+/// Actions d'une macro insérée (P1-T12e2) : le formulaire de réponse les porte (`macro_tag` répété, `macro_assign`,
+/// `macro_status`) ; elles partent en file avec la réponse ; une valeur hors liste ou un champ en double refuse la
+/// réponse (422) sans rien écrire ; sans action, rien n'est enregistré.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    for bad in ["&macro_status=spam", "&macro_assign=me&macro_assign=me", "&macro_tag=pas-un-id", "&macro_autre=1"] {
+        let version = form_version(&app, n, &agent).await?;
+        let (status, _, _) = post(&app, n, &agent, format!("{}{bad}", form(&version, "Salam")), true).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    assert_eq!(queued(&pool).await?, (0, 0));
+    let version = form_version(&app, n, &agent).await?;
+    let (status, _, _) = post(&app, n, &agent, form(&version, "Salam"), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let version = form_version(&app, n, &agent).await?;
+    let with = format!("{}&macro_tag={tag}&macro_assign=me&macro_status=snooze%3A3600", form(&version, "C'est réglé"));
+    let (status, _, _) = post(&app, n, &agent, with, true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let rows: Vec<(Vec<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT tags::text[], assign, status FROM reply_actions").fetch_all(&pool).await?;
+    assert_eq!(rows, [(vec![tag], Some("me".to_owned()), Some("snooze:3600".to_owned()))]);
+    // Formulaire le plus long permis : confirmation, 5 étiquettes, assignation et statut ; aucune action perdue.
+    let mut tags = Vec::new();
+    for slug in ["a", "b", "c", "d", "e"] {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO tags (slug, label, color) VALUES ($1, '{\"fr\":\"É\",\"ar\":\"ش\",\"en\":\"S\"}', '#336699')
+             RETURNING id::text",
+        )
+        .bind(slug)
+        .fetch_one(&pool)
+        .await?;
+        tags.push(format!("&macro_tag={id}"));
+    }
+    let version = form_version(&app, n, &agent).await?;
+    let full = format!("{}&confirm=1{}&macro_assign=me&macro_status=resolve", form(&version, "Fin"), tags.concat());
+    let (status, _, _) = post(&app, n, &agent, full.clone(), true).await?;
+    assert_eq!(status, StatusCode::OK);
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT status FROM reply_actions WHERE cardinality(tags) = 5").fetch_one(&pool).await?;
+    assert_eq!(last.as_deref(), Some("resolve"), "le dixième champ est lu");
+    // Un champ de plus : formulaire refusé (400, comme tout formulaire mal formé), rien n'est mis en file.
+    let before = queued(&pool).await?;
+    let version = form_version(&app, n, &agent).await?;
+    let over =
+        format!("{}&confirm=1{}&macro_assign=me&macro_status=resolve&body=x", form(&version, "Fin"), tags.concat());
+    assert_eq!(post(&app, n, &agent, over, true).await?.0, StatusCode::BAD_REQUEST);
+    assert_eq!(queued(&pool).await?, before);
+    Ok(())
+}
+
+/// P1-T9c5 : le délai d'annulation vient de la configuration : la ligne d'outbox part à sa fin et le bouton
+/// « Annuler l'envoi » porte ce temps restant.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_window_from_settings(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let not_before: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM not_before) * 1000000)::bigint FROM outbox")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(not_before, NOW + 3_000_000);
+    assert!(!claim_at(&pool, 2).await?, "pas de départ avant la fin des 3 s");
+    assert!(claim_at(&pool, 3).await?, "part à la fin des 3 s");
+    Ok(())
+}
+
+/// Délai réglé à 3 s : le bouton porte 3 000 ms.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_cancel_button_follows_settings(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    queued_reply(&app, &agent, n, &pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(html.contains(r#"data-hide-after-ms="3000""#), "{html}");
+    Ok(())
+}
+
+/// Délai réglé à 0 : aucun bouton d'annulation, l'annulation est refusée, la réponse part au premier passage.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t9c_zero_window_no_cancel(pool: PgPool) -> R<()> {
+    let app = app_with(&pool, domain::reply::CancelWindow::parse(0)?)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(!html.contains(&format!("/c/WS-{n}/cancel")), "{html}");
+    assert_eq!(cancel(&app, n, &agent, &message, true).await?, StatusCode::CONFLICT);
+    assert!(claim_at(&pool, 0).await?, "part tout de suite");
     Ok(())
 }

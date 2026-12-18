@@ -24,8 +24,9 @@ struct Message {
     id: String,
     /// Bouton « renvoyer » : seulement pour un envoi au résultat inconnu, et pour qui peut répondre (P1-T9c2).
     resend: bool,
-    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre, et seulement dans la fenêtre de
-    /// 10 s (P1-T9c3) ; la valeur est le temps restant en millisecondes, que le script de la page utilise pour le retirer.
+    /// Bouton « annuler l'envoi » : sous une réponse en file, pour qui peut répondre, et seulement pendant le délai
+    /// réglé, 10 s par défaut (P1-T9c3, P1-T9c5) ; la valeur est le temps restant en millisecondes, que le script de la
+    /// page utilise pour le retirer.
     cancel: Option<u64>,
     cancel_until_us: Option<i64>,
     /// Heure seule (UTC) : le jour est porté par le séparateur de jour ; `at` (infobulle) est complet.
@@ -58,6 +59,8 @@ struct Message {
     delivery: Option<&'static str>,
     /// Échec ou résultat inconnu : style de danger.
     delivery_failed: bool,
+    /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
+    refresh: bool,
     warnings: Vec<&'static str>,
 }
 
@@ -106,6 +109,7 @@ impl Message {
             day: None,
             at: row.at,
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
+            refresh: false,
             inbound: row.kind == "inbound",
             author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
@@ -145,8 +149,12 @@ struct ConversationPage<'a> {
     older: i64,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
+    /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
+    refresh_secs: u64,
     /// Agent qui répond : le brouillon gardé dans l'onglet lui est propre (P1-T20).
     reply_owner: String,
+    /// Brouillon enregistré de cet agent (P1-T12f2), vide s'il n'en a pas.
+    draft: String,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
     snoozed_until: Option<(String, String)>,
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
@@ -164,6 +172,8 @@ struct ConversationPage<'a> {
     /// Celles qui sont en cours (bandeau au-dessus du fil), et leur nombre exact.
     others_open: Vec<Recent>,
     others_open_total: i64,
+    /// L'une d'elles est un doublon possible : le bandeau replié le dit sur sa ligne.
+    others_duplicate: bool,
     /// Adresse non confirmée (contact provisoire) : le nombre de ses autres demandes, sans rien d'autre.
     others_hidden: Option<i64>,
     /// Raccourcis de la page, pour l'aide : (touche, clé de traduction).
@@ -318,9 +328,22 @@ pub(crate) async fn page(
             }
             None => (Vec::new(), Vec::new()),
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed)))
+        // Brouillon de l'agent qui répond (P1-T12f2) : rendu dans le champ s'il n'a rien de plus récent dans l'onglet.
+        // Un brouillon illisible n'empêche pas d'ouvrir la demande : le champ reste vide.
+        let draft = match (page.as_ref(), can_reply(&principal)) {
+            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                Ok(id) => store::drafts::read(&mut conn, &cap, id).await.unwrap_or_else(|error| {
+                    tracing::error!(%error, "conversation : brouillon illisible");
+                    None
+                }),
+                Err(_) => None,
+            }
+            .map(|draft| draft.body),
+            _ => None,
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft)))
     };
-    let (page, agents, recent, catalogue, posed) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -423,6 +446,7 @@ pub(crate) async fn page(
         .into_iter()
         .map(|row| {
             let day = utc_day(row.at_us);
+            let row_at_us = row.at_us;
             // Seul l'auteur d'une réponse peut l'annuler (F-MAIL-OUT-4) : le bouton n'est offert qu'à lui.
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
@@ -433,6 +457,11 @@ pub(crate) async fn page(
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             message.resend = can && message.delivery == Some("reply-unknown");
+            let window_us =
+                i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
+            // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
+            let age_us = now.as_unix_micros().saturating_sub(row_at_us);
+            message.refresh = message.delivery == Some("reply-queued") && (-window_us..window_us).contains(&age_us);
             let left_us = message.cancel_until_us.map(|until| until.saturating_sub(now.as_unix_micros()));
             message.cancel = left_us.filter(|left| own && *left > 0).and_then(|left| u64::try_from(left / 1_000).ok());
             message
@@ -461,7 +490,8 @@ pub(crate) async fn page(
         Some(AddressRequests::Hidden { total }) => (Vec::new(), 0, Some(total)),
         None => (Vec::new(), 0, None),
     };
-    let others_open = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
+    let others_open: Vec<Recent> = recent.iter().filter(|r: &&Recent| r.open && !r.unconfirmed).cloned().collect();
+    let others_duplicate = others_open.iter().any(|r| r.duplicate);
     with_csrf(&state, &headers, |tr, csrf_token| {
         let mut screen = screen;
         screen.localise(&tr);
@@ -489,6 +519,7 @@ pub(crate) async fn page(
             recent,
             others_open,
             others_open_total,
+            others_duplicate,
             others_hidden,
             number,
             subject,
@@ -498,7 +529,9 @@ pub(crate) async fn page(
             messages,
             older,
             reply_version,
+            refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
+            draft: draft.unwrap_or_default(),
             snoozed_until: head
                 .snoozed_until
                 .as_deref()

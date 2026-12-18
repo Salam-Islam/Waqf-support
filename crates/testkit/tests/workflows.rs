@@ -331,14 +331,18 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     assert_eq!(watch.matches("--ignorefile /exceptions.yaml").count(), 1, "une seule lecture des exceptions");
     let exceptions = fs::read_to_string(root.join(".github/veille-exceptions.yaml"))?;
     let count = |needle: &str| exceptions.lines().filter(|l| l.starts_with(needle)).count();
-    assert_eq!(count("  - id: CVE-"), 33, "33 exceptions accordées le 8 déc. 2026");
-    assert_eq!(count("    expired_at: 2026-12-22"), 33, "chaque exception finit le 22 déc. 2026");
-    assert_eq!(count("    statement: "), 33, "chaque exception est justifiée");
-    assert_eq!(count("      - usr/"), 27, "exceptions des binaires Go limitées à leur fichier");
+    assert_eq!(count("  - id: CVE-"), 36, "33 exceptions accordées le 8 déc. 2026, 3 de plus le 16 déc.");
+    assert_eq!(count("    expired_at: 2026-12-30"), 36, "chaque exception finit le 30 déc. 2026");
+    assert_eq!(count("    statement: "), 36, "chaque exception est justifiée");
+    // Une justification est une valeur YAML nue : « : » ou « # » la casseraient, et Trivy refuserait tout le fichier.
+    for line in exceptions.lines().filter_map(|l| l.strip_prefix("    statement: ")) {
+        assert!(!line.contains(": ") && !line.contains(" #"), "justification illisible en YAML : {line}");
+    }
+    assert_eq!(count("      - usr/"), 28, "exceptions des binaires Go limitées à leur fichier");
     // Rien d'autre dans le fichier : une entrée d'une autre forme ou une autre section change ce compte.
     let data: Vec<&str> = exceptions.lines().filter(|l| !l.starts_with('#')).collect();
     assert_eq!(data.first(), Some(&"vulnerabilities:"), "une seule section : vulnerabilities");
-    assert_eq!(data.len(), 1 + 33 * 3 + 27 * 2, "lignes du fichier d'exceptions");
+    assert_eq!(data.len(), 1 + 36 * 3 + 28 * 2, "lignes du fichier d'exceptions");
     // Aucun autre moyen de taire un constat, dans aucun job : ni autre fichier, ni politique, ni VEX, ni fichier sauté.
     let quiet = |l: &&str| !l.trim_start().starts_with('#') && l.replace("--ignore-unfixed", "").contains("ignore");
     assert_eq!(watch.lines().filter(quiet).count(), 1, "une seule ligne lit des exceptions");

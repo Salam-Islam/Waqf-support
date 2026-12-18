@@ -1,0 +1,273 @@
+//! Gestes logiques sur le graphe (P5-T1e3, BOT §16 « Enregistrement et versions ») : chaque geste est décidé ici, rend
+//! le graphe suivant, relu par [`Graph::new`] (donc bien formé par construction), et son inverse exact (annuler). Un
+//! identifiant de bloc ou de parcours est attribué ici et n'est jamais rendu : une restauration ne reprend qu'un
+//! identifiant déjà attribué. La disposition (positions, notes) n'est pas un geste logique (`bot_layout`).
+
+use std::mem::replace;
+
+use super::{Block, BlockId, BlockKind, Flow, FlowId, FlowKind, Graph, GraphError};
+use crate::bot::Label;
+use crate::limits;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GraphOpError {
+    #[error("graphe refusé : {0}")]
+    Graph(GraphError),
+    #[error("bloc ou parcours inconnu")]
+    Unknown,
+    #[error("sortie absente")]
+    Exit,
+    #[error("place hors de la liste")]
+    Position,
+    /// Identifiant jamais attribué (restauration), ou compteur qui ne couvre pas le graphe.
+    #[error("identifiant non attribué")]
+    Fresh,
+    #[error("compteur épuisé")]
+    Exhausted,
+}
+
+/// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
+/// parcours par défaut, les autres à la fin. Retirer un bloc délie les sorties qui y menaient.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphOp {
+    NewBlock {
+        flow: FlowId,
+        kind: BlockKind,
+    },
+    RemoveBlock {
+        id: BlockId,
+    },
+    /// Inverse d'un retrait : le bloc à sa place et les sorties `(bloc, rang)`, libres, à relier de nouveau. Les deux
+    /// restaurations ne viennent que d'un inverse gardé par le serveur (pile d'annulation, P5-T6) : l'écran ne les envoie
+    /// jamais, et le stockage les refuse d'une requête.
+    RestoreBlock {
+        flow: FlowId,
+        at: usize,
+        block: Block,
+        relink: Vec<(BlockId, usize)>,
+    },
+    SetBlock {
+        id: BlockId,
+        kind: BlockKind,
+    },
+    Link {
+        from: BlockId,
+        exit: usize,
+        to: Option<BlockId>,
+    },
+    NewFlow {
+        name: Label,
+        kind: FlowKind,
+    },
+    RemoveFlow {
+        id: FlowId,
+    },
+    RestoreFlow {
+        at: usize,
+        flow: Flow,
+    },
+    SetFlow {
+        id: FlowId,
+        name: Label,
+        kind: FlowKind,
+    },
+    /// Change la priorité : le parcours va au rang `to`.
+    MoveFlow {
+        id: FlowId,
+        to: usize,
+    },
+}
+
+impl GraphOp {
+    /// Code de l'opération, pour l'événement et le journal (aucun texte du bot).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NewBlock { .. } => "new_block",
+            Self::RemoveBlock { .. } => "remove_block",
+            Self::RestoreBlock { .. } => "restore_block",
+            Self::SetBlock { .. } => "set_block",
+            Self::Link { .. } => "link",
+            Self::NewFlow { .. } => "new_flow",
+            Self::RemoveFlow { .. } => "remove_flow",
+            Self::RestoreFlow { .. } => "restore_flow",
+            Self::SetFlow { .. } => "set_flow",
+            Self::MoveFlow { .. } => "move_flow",
+        }
+    }
+}
+
+/// Graphe en attente, son numéro de révision et les prochains identifiants : un geste accepté avance la révision d'un,
+/// un refus ne change rien.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphDraft {
+    graph: Graph,
+    revision: u64,
+    next_block: u32,
+    next_flow: u32,
+}
+
+impl GraphDraft {
+    /// Les compteurs doivent dépasser tout identifiant du graphe (relus du stockage, jamais d'un import).
+    pub fn new(graph: Graph, revision: u64, next_block: u32, next_flow: u32) -> Result<Self, GraphOpError> {
+        let flows = graph.flows();
+        if flows.iter().any(|f| f.id.0 >= next_flow || f.blocks.iter().any(|b| b.id.0 >= next_block)) {
+            return Err(GraphOpError::Fresh);
+        }
+        Ok(Self { graph, revision, next_block, next_flow })
+    }
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn next_block(&self) -> u32 {
+        self.next_block
+    }
+    pub fn next_flow(&self) -> u32 {
+        self.next_flow
+    }
+
+    /// Décide un geste : l'état suivant et le geste inverse, ou un refus sans effet.
+    pub fn decide(&self, op: GraphOp) -> Result<(Self, GraphOp), GraphOpError> {
+        let revision = self.revision.checked_add(1).ok_or(GraphOpError::Exhausted)?;
+        let mut flows = self.graph.flows().to_vec();
+        let (mut next_block, mut next_flow) = (self.next_block, self.next_flow);
+        let mut fresh_block = || {
+            let id = BlockId::new(next_block).map_err(GraphOpError::Graph)?;
+            next_block = next_block.checked_add(1).ok_or(GraphOpError::Exhausted)?;
+            Ok::<BlockId, GraphOpError>(id)
+        };
+        let inverse = match op {
+            GraphOp::NewBlock { flow, kind } => {
+                let id = fresh_block()?;
+                flow_mut(&mut flows, flow)?.blocks.push(Block { id, kind });
+                GraphOp::RemoveBlock { id }
+            }
+            GraphOp::RemoveBlock { id } => {
+                let flow =
+                    flows.iter_mut().find(|f| f.blocks.iter().any(|b| b.id == id)).ok_or(GraphOpError::Unknown)?;
+                let at = flow.blocks.iter().position(|b| b.id == id).ok_or(GraphOpError::Unknown)?;
+                let block = flow.blocks.remove(at);
+                let mut relink = Vec::new();
+                for other in &mut flow.blocks {
+                    for (exit, target) in other.kind.exits().into_iter().enumerate() {
+                        if target == Some(id) {
+                            set_exit(&mut other.kind, exit, None)?;
+                            relink.push((other.id, exit));
+                        }
+                    }
+                }
+                GraphOp::RestoreBlock { flow: flow.id, at, block, relink }
+            }
+            GraphOp::RestoreBlock { flow, at, block, relink } => {
+                restore_block(&mut flows, self.next_block, flow, at, block, relink)?
+            }
+            GraphOp::SetBlock { id, kind } => {
+                let block = block_mut(&mut flows, id)?;
+                GraphOp::SetBlock { id, kind: replace(&mut block.kind, kind) }
+            }
+            GraphOp::Link { from, exit, to } => {
+                let block = block_mut(&mut flows, from)?;
+                let old = set_exit(&mut block.kind, exit, to)?;
+                GraphOp::Link { from, exit, to: old }
+            }
+            GraphOp::NewFlow { name, kind } => {
+                let id = FlowId::new(next_flow).map_err(GraphOpError::Graph)?;
+                next_flow = next_flow.checked_add(1).ok_or(GraphOpError::Exhausted)?;
+                let start = Block { id: fresh_block()?, kind: BlockKind::Start { next: None } };
+                let at = match kind {
+                    FlowKind::Main(_) => flows.iter().position(|f| f.kind == FlowKind::Default),
+                    FlowKind::Default | FlowKind::Sub { .. } => None,
+                };
+                flows.insert(at.unwrap_or(flows.len()), Flow { id, name, kind, blocks: vec![start] });
+                GraphOp::RemoveFlow { id }
+            }
+            GraphOp::RemoveFlow { id } => {
+                let at = flows.iter().position(|f| f.id == id).ok_or(GraphOpError::Unknown)?;
+                GraphOp::RestoreFlow { at, flow: flows.remove(at) }
+            }
+            GraphOp::RestoreFlow { at, flow } => {
+                if flow.id.0 >= self.next_flow || flow.blocks.iter().any(|b| b.id.0 >= self.next_block) {
+                    return Err(GraphOpError::Fresh);
+                }
+                if at > flows.len() {
+                    return Err(GraphOpError::Position);
+                }
+                let id = flow.id;
+                flows.insert(at, flow);
+                GraphOp::RemoveFlow { id }
+            }
+            GraphOp::SetFlow { id, name, kind } => {
+                let flow = flow_mut(&mut flows, id)?;
+                GraphOp::SetFlow { id, name: replace(&mut flow.name, name), kind: replace(&mut flow.kind, kind) }
+            }
+            GraphOp::MoveFlow { id, to } => {
+                let at = flows.iter().position(|f| f.id == id).ok_or(GraphOpError::Unknown)?;
+                if to >= flows.len() {
+                    return Err(GraphOpError::Position);
+                }
+                let flow = flows.remove(at);
+                flows.insert(to, flow);
+                GraphOp::MoveFlow { id, to: at }
+            }
+        };
+        let graph = Graph::new(flows).map_err(GraphOpError::Graph)?;
+        Ok((Self { graph, revision, next_block, next_flow }, inverse))
+    }
+}
+
+/// Remet un bloc retiré à sa place et relie de nouveau les sorties libres qui y menaient.
+fn restore_block(
+    flows: &mut [Flow],
+    next_block: u32,
+    flow: FlowId,
+    at: usize,
+    block: Block,
+    relink: Vec<(BlockId, usize)>,
+) -> Result<GraphOp, GraphOpError> {
+    if block.id.0 >= next_block {
+        return Err(GraphOpError::Fresh);
+    }
+    if relink.len() > limits::BOT_FLOW_BLOCKS_MAX * limits::BOT_BUTTONS_MAX {
+        return Err(GraphOpError::Position);
+    }
+    let target = flow_mut(flows, flow)?;
+    if at > target.blocks.len() {
+        return Err(GraphOpError::Position);
+    }
+    let id = block.id;
+    for (from, exit) in relink {
+        let other = target.blocks.iter_mut().find(|b| b.id == from).ok_or(GraphOpError::Exit)?;
+        // Seule une sortie libre se relie : un geste forgé n'écrase pas un lien existant.
+        if set_exit(&mut other.kind, exit, Some(id))?.is_some() {
+            return Err(GraphOpError::Exit);
+        }
+    }
+    target.blocks.insert(at, block);
+    Ok(GraphOp::RemoveBlock { id })
+}
+
+fn flow_mut(flows: &mut [Flow], id: FlowId) -> Result<&mut Flow, GraphOpError> {
+    flows.iter_mut().find(|f| f.id == id).ok_or(GraphOpError::Unknown)
+}
+
+fn block_mut(flows: &mut [Flow], id: BlockId) -> Result<&mut Block, GraphOpError> {
+    flows.iter_mut().flat_map(|f| f.blocks.iter_mut()).find(|b| b.id == id).ok_or(GraphOpError::Unknown)
+}
+
+/// Pose la suite de la sortie `exit` et rend l'ancienne ; refus si le bloc n'a pas cette sortie.
+fn set_exit(kind: &mut BlockKind, exit: usize, to: Option<BlockId>) -> Result<Option<BlockId>, GraphOpError> {
+    match kind {
+        BlockKind::Start { next } | BlockKind::Message { next, .. } | BlockKind::Mark { next, .. } if exit == 0 => {
+            Ok(replace(next, to))
+        }
+        BlockKind::Buttons { buttons, .. } => {
+            buttons.get_mut(exit).map(|b| replace(&mut b.next, to)).ok_or(GraphOpError::Exit)
+        }
+        BlockKind::AskId { received, .. } if exit == 0 => Ok(replace(received, to)),
+        BlockKind::AskId { skipped, .. } if exit == 1 => Ok(replace(skipped, to)),
+        BlockKind::GoTo { exits, .. } => exits.get_mut(exit).map(|e| replace(e, to)).ok_or(GraphOpError::Exit),
+        _ => Err(GraphOpError::Exit),
+    }
+}

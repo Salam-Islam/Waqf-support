@@ -10,6 +10,6 @@ Tâche demandée : $ARGUMENTS
    - la liste des tests d'acceptation et des propriétés que tu écriras en premier ;
    - les risques ;
    - si la tâche dépasse 400 lignes, comment tu la découpes.
-3. Si la tâche touche la sécurité, le schéma de base, les dépendances, la CI ou `docs/` : **attends mon « OK »**.
+3. **Attends mon « OK »** seulement si la tâche est irréversible ou publique, coûte de l'argent, affaiblit une règle de sécurité, ajoute une dépendance directe ou change la CI (règle de `CLAUDE.md`, « Méthode obligatoire »). Sinon, continue et décris tes choix dans la PR.
 4. Ensuite : écris les tests, montre qu'ils échouent, implémente, lance `just check`, mets à jour `docs/PLAN.md` (statut) et `docs/` si besoin.
 5. Termine par un résumé pour non-développeur (5 lignes maximum) : ce qui marche maintenant, comment je peux le vérifier moi-même, ce qui reste risqué.

@@ -1,10 +1,14 @@
 //! Agents et passkeys (P0-T8a) : création d'un agent avec sa première passkey.
 
 use domain::audit::{AuditActor, AuditTarget};
-use domain::{AgentId, DisplayName};
+use domain::authz::AccountState;
+use domain::rights::{Extra, Grant};
+use domain::role::Role;
+use domain::{AgentId, DisplayName, Timestamp};
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::audit;
+use crate::conversation::RepoError;
 use crate::invitations::{AcceptedInvitation, InvitationError, role_entry};
 
 /// Crée l'agent `id` de l'invitation acceptée (son adresse, son rôle) et enregistre sa première passkey
@@ -69,7 +73,7 @@ pub struct Assignable {
 pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id::text AS id, display_name FROM agents
-         WHERE disabled_at IS NULL AND role IN ('admin', 'agent', 'kb_editor') ORDER BY display_name, id LIMIT $1",
+         WHERE disabled_at IS NULL AND role IN ('owner', 'admin', 'agent', 'kb_editor') ORDER BY display_name, id LIMIT $1",
     )
     .bind(i64::try_from(domain::limits::ASSIGNABLE_AGENTS_MAX).unwrap_or(i64::MAX))
     .fetch_all(conn)
@@ -80,7 +84,7 @@ pub async fn assignable(conn: &mut PgConnection) -> Result<Vec<Assignable>, sqlx
 /// celui qu'on peut nommer dans le filtre de la liste. `None` pour un `viewer` ou un identifiant d'aucun agent.
 pub async fn assignee_name(conn: &mut PgConnection, agent: AgentId) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT display_name FROM agents WHERE id = $1::uuid AND role IN ('admin', 'agent', 'kb_editor')",
+        "SELECT display_name FROM agents WHERE id = $1::uuid AND role IN ('owner', 'admin', 'agent', 'kb_editor')",
     )
     .bind(agent.to_string())
     .fetch_optional(conn)
@@ -95,11 +99,44 @@ pub async fn display_name(conn: &mut PgConnection, agent: AgentId) -> Result<Opt
         .await
 }
 
+/// Rôle et état du compte d'un agent, lus en base ; `None` s'il n'existe pas. Seule la couche d'authentification
+/// en fait des droits (`authn::for_queued_actions`, P1-T12e3).
+pub async fn account(conn: &mut PgConnection, agent: AgentId) -> Result<Option<(Role, AccountState)>, sqlx::Error> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT role::text, disabled_at IS NOT NULL FROM agents WHERE id = $1::uuid")
+            .bind(agent.to_string())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.and_then(|(role, disabled)| {
+        let state = if disabled { AccountState::Disabled } else { AccountState::Active };
+        Role::parse(&role).map(|role| (role, state))
+    }))
+}
+
+/// Droits en plus d'un agent (`agent_grants`, P5-T14b), date de fin comprise, échus ou non : `domain::rights`
+/// décide lesquels sont actifs et ce qu'ils permettent. Une ligne illisible rend `Corrupt`, jamais un droit deviné.
+pub async fn grants(conn: &mut PgConnection, agent: AgentId) -> Result<Vec<Grant>, RepoError> {
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT grant_name::text, (extract(epoch FROM ends_at) * 1000000)::bigint FROM agent_grants
+         WHERE agent_id = $1::uuid ORDER BY grant_name",
+    )
+    .bind(agent.to_string())
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|(name, end)| {
+            let extra = Extra::parse(&name).ok_or(RepoError::Corrupt)?;
+            let end = end.map(Timestamp::from_unix_micros).transpose().map_err(|_| RepoError::Corrupt)?;
+            Grant::stored(extra, end).map_err(|_| RepoError::Corrupt)
+        })
+        .collect()
+}
+
 /// Même règle que `assignable`, pour un seul agent, à appeler dans la transaction qui écrit l'assignation : la ligne
 /// est verrouillée en partage jusqu'au COMMIT, donc une désactivation concurrente attend et ne passe pas entre les deux.
 pub(crate) async fn lock_assignable(tx: &mut PgConnection, agent: &str) -> Result<bool, sqlx::Error> {
     let found = sqlx::query(
-        "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('admin', 'agent', 'kb_editor')
+        "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('owner', 'admin', 'agent', 'kb_editor')
          FOR SHARE",
     )
     .bind(agent)

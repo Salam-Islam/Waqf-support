@@ -906,6 +906,35 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Escape");
 });
 
+test("ac_p1_t12_palette_arrow_choice_kept_while_loading", async () => {
+  // La liste des réponses arrive après un choix fait aux flèches : ce choix reste sélectionné.
+  const number = urgentConversation("Palette : liste lente");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/c/WS-${number}/responses`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/c/WS-${number}`);
+  const input = page.locator("#palette-input");
+  const options = page.locator('#palette [role="option"]');
+  await page.locator("#reply-body").click();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palette")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  const chosen = (await options.nth(1).getAttribute("id")) ?? "-";
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  const answered = page.waitForResponse(`**/c/WS-${number}/responses`);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(input).toHaveAttribute("aria-activedescendant", chosen);
+  await page.keyboard.press("Escape");
+  await page.unroute(`**/c/WS-${number}/responses`);
+});
+
 test("ac_p1_t8d_palette_layout_and_empty_filter", async () => {
   // Ctrl K : la lettre produite prime sur la position physique (Dvorak : la touche K physique porte une autre lettre) ;
   // une lettre non latine (clavier arabe) retombe sur la position. Sans résultat, `aria-activedescendant` est retiré.
@@ -1343,7 +1372,7 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
   expect(first).toBeLessThanOrEqual(10);
   const button = form.getByRole("button");
   await expect(button).toHaveAccessibleName("Annuler l'envoi");
-  await expect(button).toHaveAccessibleDescription("possible pendant 10 secondes après l'envoi");
+  await expect(button).toHaveAccessibleDescription("possible pendant quelques secondes après l'envoi");
   const status = tab.locator("#cancel-expired[role=status]");
   await expect(status).toHaveCount(1);
   await expect(status).toHaveText("");
@@ -1425,6 +1454,29 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
   await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();
   await tab.reload();
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("");
+  await context.close();
+});
+
+test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
+  // Brouillon enregistré (P1-T12f2) : le texte du champ part au serveur toutes les 5 s ; un autre onglet (sans le
+  // brouillon de l'onglet) le retrouve dans le champ ; une fois la réponse envoyée, il ne revient plus.
+  const number = replyableConversation("Brouillon enregistré");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.getByLabel("Répondre au contact").fill("Salam, je vérifie l'heure du Asr.");
+  await expect
+    .poll(() => sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`), { timeout: 15000 })
+    .toBe("Salam, je vérifie l'heure du Asr.");
+  const other = await context.newPage();
+  await other.goto(`/c/WS-${number}`);
+  await expect(other.getByLabel("Répondre au contact")).toHaveValue("Salam, je vérifie l'heure du Asr.");
+  await expect(other.locator("#reply-status")).toHaveText("Brouillon enregistré remis dans le champ.");
+  await other.close();
+  await tab.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(tab.locator("form[data-hide-after-ms]")).toBeVisible();
+  const again = await context.newPage();
+  await again.goto(`/c/WS-${number}`);
+  await expect(again.getByLabel("Répondre au contact")).toHaveValue("");
   await context.close();
 });
 
@@ -1531,7 +1583,7 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
   await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
   await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
-  await expect(tab.getByRole("alert")).toContainText("Texte en français : lien");
+  await expect(tab.getByRole("alert")).toContainText("Texte : lien");
   await expect(tab.getByLabel("Titre")).toHaveValue("Changer l'heure de la prière");
   await expect(tab.getByRole("alert")).toBeFocused();
   await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
@@ -1543,6 +1595,173 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
       expect((await tab.goto("/responses"))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_response_edit_e2e", async ({ browser }, info) => {
+  // Page d'une réponse (P1-T12c2) : on l'ouvre depuis la liste, on modifie le français puis on ajoute l'arabe au
+  // clavier ; aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  await expect(tab.getByRole("heading", { level: 1, name: "Changer l'heure de la prière" })).toBeVisible();
+  const french = tab.locator("section", { has: tab.getByRole("heading", { name: "Français" }) });
+  await french.locator("textarea[name=\"body\"]").fill("Ouvrez les réglages, puis l'onglet Horaires.");
+  await Promise.all([tab.waitForEvent("load"), french.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(french.locator("textarea[name=\"body\"]")).toHaveValue("Ouvrez les réglages, puis l'onglet Horaires.");
+  const arabic = tab.locator("section", { has: tab.getByRole("heading", { name: "العربية" }) });
+  await arabic.locator("textarea[name=\"body\"]").fill("افتح الإعدادات ثم تبويب المواقيت.");
+  await Promise.all([tab.waitForEvent("load"), arabic.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(arabic.locator("textarea[name=\"body\"]")).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+  const url = tab.url();
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto(url))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_response_manage_e2e", async ({ browser }, info) => {
+  // Gestion d'une réponse (P1-T12c3), au clavier : archiver puis restaurer, rendre publique et officielle ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const manage = tab.locator("section", { has: tab.getByRole("heading", { name: "Gestion" }) });
+  await expect(tab.getByText("Vérifiée le")).toBeVisible();
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Archiver" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toBeVisible();
+  await expect(manage.getByRole("button", { name: "Marquer vérifiée" })).toHaveCount(0);
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Restaurer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p .badge", { hasText: "Archivée" })).toHaveCount(0);
+  await expect(manage.getByLabel("Responsable")).toBeVisible();
+  await manage.getByLabel("Publique").press("Space");
+  await manage.getByLabel("Procédure officielle").press("Space");
+  await Promise.all([tab.waitForEvent("load"), manage.getByRole("button", { name: "Enregistrer" }).press("Enter")]);
+  await expect(tab.locator("h1 + p")).toContainText("Publique");
+  await expect(tab.locator("h1 + p .badge", { hasText: "Procédure officielle" })).toBeVisible();
+  const url = tab.url();
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      expect((await tab.goto(url))?.status()).toBe(200);
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
+  // Insertion d'une réponse (P1-T12d3), au clavier : Ctrl K depuis le champ de réponse, quelques lettres du titre,
+  // Entrée. Le texte arrive à la place du curseur, dans la langue de la demande ; un repli de langue ou une valeur
+  // manquante est signalé sous le champ. Aucune violation axe, palette ouverte, en français et en arabe.
+  const number = replyableConversation("Insérer une réponse");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/responses");
+  await tab.getByLabel("Titre").fill("Accueil du contact");
+  await tab.getByLabel("Texte en français").fill("Bonjour, merci pour votre message.");
+  await tab.getByLabel("Texte de l'email (facultatif)").fill("Bonjour {{contact.prenom}}, merci pour votre message.");
+  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await expect(tab.getByRole("cell", { name: "Accueil du contact" })).toBeVisible();
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const note = tab.locator("#reply-insert-note");
+  const palette = tab.locator("#palette");
+  await field.pressSequentially("Salam,");
+  await field.press("Enter");
+  await field.press("Control+k");
+  await expect(palette.getByRole("option", { name: "Changer l'heure de la prière" })).toBeVisible();
+  await tab.keyboard.type("heure pri");
+  await tab.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(field).toHaveValue("Salam,\nافتح الإعدادات ثم تبويب المواقيت.");
+  await expect(field).toBeFocused();
+  await expect(note).toHaveText("");
+  // Ctrl Z retire l'insertion ; un texte choisi dans le champ est remplacé par la réponse.
+  await field.press("Control+z");
+  await expect(field).toHaveValue("Salam,\n");
+  await field.fill("Salam, MOT à remplacer.");
+  await field.evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(7, 10));
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Salam, افتح الإعدادات ثم تبويب المواقيت. à remplacer.");
+  // Pas de texte arabe : le français est inséré (texte de l'email, prénom rempli) et l'agent en est averti.
+  await field.fill("");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await expect(palette.getByRole("option", { name: "Accueil du contact" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Bonjour Hafsa, merci pour votre message.");
+  await expect(note).toHaveText("Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
+  // Sans nom du contact, la variable reste vide : l'agent est averti de compléter le texte.
+  sql(`UPDATE contacts SET display_name = NULL WHERE id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
+  await field.fill("");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Bonjour , merci pour votre message.");
+  await expect(note).toContainText("Valeur manquante, complétez le texte : prénom du contact");
+  // Une réponse archivée après la lecture de la liste : rien n'est inséré, l'agent en est averti.
+  sql(`UPDATE responses SET archived_at = now() WHERE title = 'Accueil du contact'`);
+  await field.fill("Salam");
+  await field.press("Control+k");
+  await tab.keyboard.type("accueil");
+  await tab.keyboard.press("Enter");
+  await expect(note).toHaveText("Cette réponse vient d'être archivée : rien n'a été inséré.");
+  await expect(field).toHaveValue("Salam");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").press("Control+k");
+      await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toBeVisible();
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+});
+
+test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
+  // Actions d'une macro (P1-T12e1) : réglées au clavier sur la page d'une réponse, relues après l'enregistrement ;
+  // aucune violation axe en français et en arabe, thème clair et sombre.
+  sql(`INSERT INTO tags (slug, label, color) VALUES ('horaires-e2e',
+       '{"fr":"Horaires","ar":"المواقيت","en":"Times"}', '#2f6b4f') ON CONFLICT (slug) DO NOTHING`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/responses");
+  await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+  const section = tab.locator("#macro-actions");
+  await expect(section.getByRole("heading", { name: "Actions de la macro" })).toBeVisible();
+  await section.getByRole("checkbox", { name: "Horaires" }).check();
+  await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
+  await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
+  await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
+  await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
+  await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
+  await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.setViewportSize(laptop);
+      await tab.goto("/responses");
+      await tab.getByRole("link", { name: "Changer l'heure de la prière" }).click();
+      await expect(tab.locator("#macro-actions")).toBeVisible();
       const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
       await context.close();
@@ -1575,5 +1794,77 @@ test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
   await expect(tab.locator("html")).toHaveAttribute("lang", "en");
   expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe("/inbox?view=open");
+  await context.close();
+});
+
+test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info) => {
+  // Retest du 16 déc. : la pastille restait « en file d'envoi » tant qu'on ne rechargeait pas la page. Elle se relit seule,
+  // sans recharger la page ni toucher au texte en cours de saisie.
+  const number = replyableConversation("Pastille relue");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  await tab.getByLabel("Répondre au contact").fill("brouillon gardé");
+  await tab.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+  sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
+       WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.kind = 'public_reply'`);
+  await expect(badge).toHaveText("envoyée", { timeout: 15000 });
+  await expect(tab.locator("#delivery-news[role=status]")).toHaveText("envoyée");
+  expect(await tab.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+  await expect(tab.getByLabel("Répondre au contact")).toHaveValue("brouillon gardé");
+  await expect(tab.locator("[id^=delivery-][hx-get]")).toHaveCount(0);
+  await context.close();
+});
+
+test("ac_p1_t20_delivery_badge_kept_when_answer_lacks_it", async ({ browser }, info) => {
+  // Réponse relue sans la pastille (session expirée, erreur, message déplacé) : la pastille garde son dernier état au
+  // lieu de disparaître, le titre de l'onglet ne change pas, et la relecture s'arrête.
+  const number = replyableConversation("Pastille absente");
+  const other = replyableConversation("Autre demande");
+  sql(`INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+       SELECT c.id, 'public_reply', (SELECT id FROM agents ORDER BY created_at LIMIT 1), 'Réponse en file', 'queued'
+       FROM conversations c WHERE c.number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const badge = tab.locator(".message-outbound .badge-delivery").last();
+  await expect(badge).toHaveText("en file d'envoi");
+  const title = await tab.title();
+  const asked: string[] = [];
+  tab.on("requestfinished", (r) => asked.push(new URL(r.url()).pathname));
+  sql(`UPDATE messages SET conversation_id = (SELECT id FROM conversations WHERE number = ${other})
+       WHERE kind = 'public_reply' AND conversation_id = (SELECT id FROM conversations WHERE number = ${number})`);
+  sql(`UPDATE conversations SET subject = 'Objet changé' WHERE number = ${number}`);
+  await expect.poll(() => asked.includes(`/c/WS-${number}`), { timeout: 12000 }).toBe(true);
+  await tab.waitForTimeout(500);
+  await expect(badge).toHaveText("en file d'envoi");
+  expect(await tab.title()).toBe(title);
+  await tab.waitForTimeout(6000);
+  expect(asked.filter((p) => p === `/c/WS-${number}`)).toHaveLength(1);
+  await context.close();
+});
+
+test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) => {
+  // Retest du 16 déc. : sur un portable (529 px utiles), le nom de l'agent en bas de la colonne des vues était coupé
+  // depuis l'ajout de « Réponses ». Le pied de la colonne (agent, aide) reste visible ; seules les vues défilent.
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.setViewportSize(laptop);
+  await tab.goto("/inbox");
+  const summary = tab.locator(".profile-menu > summary");
+  const box = await summary.boundingBox();
+  const column = await tab.locator(".zone-views").boundingBox();
+  expect(box && column && box.y >= column.y && box.y + box.height <= column.y + column.height + 0.5).toBeTruthy();
+  await expect(summary).toBeInViewport({ ratio: 1 });
+  await summary.click();
+  await expect(tab.getByRole("button", { name: "Se déconnecter" })).toBeInViewport({ ratio: 1 });
+  await summary.click();
+  // La dernière vue reste accessible en faisant défiler les vues seules.
+  const last = tab.locator(".zone-views nav a").last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(summary).toBeInViewport({ ratio: 1 });
   await context.close();
 });

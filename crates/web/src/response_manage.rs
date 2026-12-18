@@ -1,0 +1,102 @@
+//! Gestes de gestion d'une réponse (P1-T12c3, BOT §5), depuis sa page : archiver ou restaurer, marquer vérifiée (qui
+//! peut la modifier), transférer le responsable, changer la portée et la marque « procédure officielle » (rédacteur).
+//! Le stockage contrôle chaque droit sous le verrou de la réponse ; un refus remontre la page avec son message.
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use domain::response::ResponseScope;
+use domain::response_actions::MacroActions;
+use domain::{AgentId, ResponseId, limits};
+use store::responses::{self, Editor, ResponseState, ResponsesError};
+
+use crate::admin_tags::field;
+use crate::response_edit::{Shown, show};
+use crate::responses_page::{internal, rights};
+use crate::{AppState, no_store};
+
+enum Action {
+    State(ResponseState),
+    Verify,
+    Owner(AgentId),
+    Scope(ResponseScope, bool),
+    /// Actions de la macro (P1-T12e) ; `None` : une valeur hors de la liste fermée.
+    Actions(Option<MacroActions>),
+}
+
+/// Actions d'une macro lues dans le formulaire : étiquettes cochées, assignation et statut (vide = aucune action).
+fn macro_actions(form: &[u8]) -> Option<MacroActions> {
+    let tags: Vec<String> = url::form_urlencoded::parse(form)
+        .take(limits::FORM_MAX_FIELDS)
+        .filter(|(key, _)| key == "tag")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let (assign, status) = (field(form, "assign"), field(form, "status"));
+    let some = |value: &str| if value.is_empty() { None } else { Some(value.to_owned()) };
+    MacroActions::parse(&tags, some(&assign).as_deref(), some(&status).as_deref()).ok()
+}
+
+fn action(form: &[u8]) -> Option<Action> {
+    match field(form, "action").as_str() {
+        "archive" => Some(Action::State(ResponseState::Archived)),
+        "restore" => Some(Action::State(ResponseState::Active)),
+        "verify" => Some(Action::Verify),
+        "owner" => AgentId::parse(&field(form, "owner")).ok().map(Action::Owner),
+        "actions" => Some(Action::Actions(macro_actions(form))),
+        "scope" => {
+            let official = field(form, "official") == "on";
+            ResponseScope::parse(&field(form, "scope")).ok().map(|scope| Action::Scope(scope, official))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) async fn manage(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    form: Bytes,
+) -> Response {
+    let (reply, kb) = match rights(&state, &headers).await {
+        Ok(rights) => rights,
+        Err(res) => return *res,
+    };
+    let (Ok(id), Some(action)) = (ResponseId::parse(&id), action(&form)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let kb_only = matches!(action, Action::Owner(_) | Action::Scope(..));
+    let is_actions = matches!(action, Action::Actions(_));
+    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+    let done = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        let now = state.clock.now();
+        match (action, kb.as_ref()) {
+            (Action::State(wanted), _) => responses::set_state(&mut conn, editor, id, wanted, now).await.map(|_| ()),
+            (Action::Verify, _) => responses::mark_verified(&mut conn, editor, id, now).await,
+            (Action::Owner(owner), Some(kb)) => responses::set_owner(&mut conn, kb, id, owner).await,
+            (Action::Scope(scope, official), Some(kb)) => {
+                responses::set_scope(&mut conn, kb, id, scope, official).await
+            }
+            (Action::Owner(_) | Action::Scope(..), None) => Err(ResponsesError::Denied),
+            (Action::Actions(Some(actions)), _) => responses::set_actions(&mut conn, editor, id, &actions).await,
+            (Action::Actions(None), _) => Err(ResponsesError::UnknownTag),
+        }
+    };
+    let refuse = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    match done.await {
+        Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Err(ResponsesError::Denied) if kb_only => refuse(StatusCode::FORBIDDEN, "responses-error-manage-denied").await,
+        Err(ResponsesError::Denied) => refuse(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
+        Err(ResponsesError::Archived) => refuse(StatusCode::CONFLICT, "responses-error-archived").await,
+        Err(ResponsesError::Busy) => refuse(StatusCode::CONFLICT, "responses-error-busy").await,
+        Err(ResponsesError::UnknownAgent) if is_actions => {
+            refuse(StatusCode::UNPROCESSABLE_ENTITY, "macro-actions-error").await
+        }
+        Err(ResponsesError::UnknownAgent) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-owner").await,
+        Err(ResponsesError::UnknownTag) => refuse(StatusCode::UNPROCESSABLE_ENTITY, "macro-actions-error").await,
+        Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => internal(&error),
+    }
+}

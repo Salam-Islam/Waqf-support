@@ -36,3 +36,31 @@ impl ReplyBody {
         &self.0
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("délai d'annulation trop long")]
+pub struct CancelWindowTooLong;
+
+/// Délai d'annulation d'une réponse mise en file, en secondes (P1-T9c5) : de 0 (aucune annulation) à
+/// `REPLY_CANCEL_WINDOW_MAX_SECS` ; `REPLY_CANCEL_WINDOW_SECS` sans réglage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CancelWindow(u64);
+
+impl CancelWindow {
+    pub fn parse(secs: u64) -> Result<Self, CancelWindowTooLong> {
+        if secs > limits::REPLY_CANCEL_WINDOW_MAX_SECS {
+            return Err(CancelWindowTooLong);
+        }
+        Ok(Self(secs))
+    }
+
+    pub fn secs(self) -> u64 {
+        self.0
+    }
+}
+
+impl Default for CancelWindow {
+    fn default() -> Self {
+        Self(limits::REPLY_CANCEL_WINDOW_SECS)
+    }
+}

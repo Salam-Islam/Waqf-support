@@ -102,8 +102,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   désactivés (un raccourci avec modificateur n'est pas concerné par WCAG 2.1.4) : on tape quelques lettres (sans
   tenir compte de la casse ni des accents) pour trouver une action peu fréquente (priorité, spam, autres actions) ou une vue. Chaque
   ligne rappelle sa touche directe. **La palette ne crée aucune action** : chaque commande clique ou focalise un
-  élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Les macros
-  et les étiquettes y entreront avec P1-T12 et P1-T11b2.
+  élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Seule exception,
+  le groupe « Réponses » (P1-T12d3), sur une demande où l'on peut répondre : choisir une réponse insère son texte dans le
+  champ de réponse, à la place du curseur ; rien n'est envoyé, et un repli de langue ou une valeur vide est signalé sous
+  le champ. Ouverte depuis ce champ, la palette propose d'abord la première réponse, dès que la liste est lue.
   Sur la liste, elle offre une commande par champ du panneau de filtres (« Filtrer par priorité », « Trier la liste »…) :
   la commande ouvre le panneau replié et pose le focus sur le champ ; « Retirer les filtres » n'y figure que si un filtre est posé.
   Comme sur une demande, ces commandes viennent avant les vues : à l'ouverture, Entrée lance la première (« Filtrer par priorité »).
@@ -115,6 +117,16 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - Tout se fait aussi à la souris. Le clavier est un accélérateur, pas une obligation (Nielsen : reconnaître
   plutôt que se souvenir).
 - L'ordre du focus suit l'ordre de lecture ; le focus est toujours visible (contour de 3 px).
+
+### Canevas du bot (ADR 0019, BOT §16)
+
+- Un bloc = bande du type (icône et nom écrit), titre court, contenu selon le zoom, sorties libellées ; un port de 24 × 24 px au moins
+  (44 × 44 px sous 60 rem). Erreur, changement et type se lisent par un mot et une forme, jamais par la couleur seule.
+- Sélection et focus : deux styles distincts, contour de 2 px à contraste 3:1 au moins ; le focus n'est jamais caché par le panneau, la palette
+  ou la mini-carte.
+- Le canevas n'a aucune touche-lettre seule (clavier arabe, lecteurs d'écran) : seulement Ctrl, Alt, Entrée, F2, Suppr, Échap et les flèches.
+- En arabe, le canevas se lit de droite à gauche (Début à droite, palette à droite, panneau à gauche) ; icônes directionnelles retournées.
+- Animations de 300 ms au plus, coupées par `prefers-reduced-motion`.
 
 ## 7. Règles de construction (liées à la sécurité)
 
@@ -151,6 +163,11 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   aperçu et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque ; l'avertissement d'adresse
   non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
+  Il est aussi enregistré sur le serveur toutes les 5 s quand il a changé, et quand l'onglet est quitté (P1-T12f2) : un
+  autre onglet ou un autre poste le retrouve dans le champ vide, avec le message « Brouillon enregistré remis dans le
+  champ. » ; un texte gardé dans l'onglet passe avant. Deux onglets ouverts sur la même demande s'écrasent : le dernier
+  enregistrement gagne, sans signal. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien
+  brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit dans le panneau
   Détails (l'en-tête est trop étroit sur un portable). Les demandes reportées ont leur vue « En pause » (lune).
@@ -158,6 +175,14 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   ligne du panneau ; le destinataire est une ligne fine « À adresse » au-dessus du champ, suivie de « adresse pas
   vérifiée » en or s'il y a lieu ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
+- Écran compact (P1-T20g, retest du 16 déc.) : l'en-tête garde 48 px sur deux lignes, le nom, le numéro et le statut
+  en haut, le sujet seul en dessous. Les autres demandes en cours de la personne tiennent en une ligne repliée
+  (« Autres demandes en cours : 9 », « Doublon possible » s'il y en a un), la liste s'ouvre au clic.
+  « Adresse non vérifiée » n'est dans le panneau que pour qui ne peut pas répondre.
+- État d'envoi (P1-T20h) : après « Envoyer », la pastille passe seule de « en file d'envoi » à « envoyée » ou « échec
+  de l'envoi », sans recharger la page ; au-delà de 2 minutes en file, un rechargement montre l'état.
+- Colonne des vues sur un écran bas (P1-T20i) : seules les vues défilent ; le pied (liens d'administration,
+  recherche, agent, aide des raccourcis) reste en bas de la colonne.
 - Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
   dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
   vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en

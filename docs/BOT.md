@@ -3,14 +3,15 @@
 Ce document décrit le bot de qualification (SPEC §11) et l'écran qui permet à l'équipe de le lire, de le corriger et de le mettre en ligne sans code.
 Il a été validé par le propriétaire le 15 décembre 2026 (décisions V1 à V6 de la §12). L'architecture est fixée par l'ADR 0016, les tâches sont
 P5-T1 à P5-T9 du PLAN, les critères sont `AC-BOT-…` de SPEC §11. Tous les libellés de ce document sont inventés : le dépôt ne contient aucun
-contenu réel de bot (le seul bot du dépôt est l'exemple neutre de `docs/BOT_TREE.yaml`, converti en JSON par P5-T2).
+contenu réel de bot (le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json`, avec un fichier doré par format pour les tests).
 
 **En une phrase** : seul un bot qui a passé la vérification peut devenir une version, seule une version figée peut être en ligne, et seule la
 version en ligne atteint le public.
 
 ## 1. Cinq règles
 
-1. Le bot est un **plan indenté** (accueil, thèmes, sujets, réponses), pas un dessin à flèches.
+1. Le bot est un **graphe borné sans boucle** de parcours et de blocs, montré en canevas et en plan indenté (§16, ADR 0019, qui remplace
+   le « plan indenté » du 15 décembre).
 2. Rien n'arrive au public sans le geste **« Mettre en ligne »**, signé par la clé d'accès (passkey) de la personne. Chaque mise en ligne crée
    une **version figée, textes compris**.
 3. Une mise en ligne ne passe que si la **vérification automatique** ne trouve aucune erreur.
@@ -38,8 +39,11 @@ dans `DECISIONS.md`.
 | Accueil | Les thèmes · « Je ne sais pas » · « Écrire à l'équipe » |
 | Thème | Les sujets · « Je ne sais pas » · « Retour » · « Écrire à l'équipe » |
 | Réponse | « C'est réglé » · « Écrire à l'équipe » · « Retour au début » |
+| Fin (après « C'est réglé ») | « Écrire à l'équipe » · « Retour au début » |
 | Équipe | Le formulaire de contact, thème et produit déjà remplis ; au besoin un identifiant numérique de 10 chiffres au plus |
 
+- Le moteur (`domain::bot_flow`) calcule l'écran suivant et compile la table d'écrans sur la forme du plan, sans texte ; un sujet dont
+  la réponse n'est pas encore choisie mène au formulaire. Les textes de chaque langue s'ajoutent à la table avec la version (P5-T3, P5-T4a).
 - Trois sortes de sujets : **thème** (ouvre une liste de sujets), **réponse**, **équipe** (qui peut demander un identifiant numérique). Pas de
   question libre : elle ouvrirait la collecte de données personnelles.
 - Les boutons fixes sont ajoutés par le moteur : personne ne peut les oublier ni les retirer. « Je ne sais pas » mène au formulaire en gardant
@@ -65,7 +69,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
-| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3) | |
+| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
 | Table d'écrans d'une langue | | 256 Kio au plus | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
 
@@ -79,8 +83,15 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
   Une vidéo passe par un lien typé dont l'hébergeur figure dans la configuration.
 - Aucune règle de contenu ne dépend de l'heure. Trois règles de sécurité en dépendent, en durée écoulée par l'horloge injectée : le blocage de
   24 heures (§10), le quota de mises en ligne (§6), la fenêtre de 24 heures des compteurs (§11).
-- La normalisation Unicode demande une bibliothèque aujourd'hui présente seulement de façon indirecte : son ajout en dépendance directe sera
-  proposé au propriétaire au moment de P5-T1a, selon la règle du dépôt.
+- La normalisation Unicode vient de `unicode-normalization` (dépendance directe de `domain` acceptée par le propriétaire le 16 déc. 2026).
+  Un texte du bot est enregistré en forme NFC ; les longueurs se comptent sur la forme NFC, les signes diacritiques sur la forme NFD
+  (lettre et signes séparés) et les coordonnées se cherchent aussi sur la forme NFKC. Exemples communs : `fixtures/bot/lengths.txt`
+  (le navigateur doit donner les mêmes nombres ; la bibliothèque suit Unicode 18). Les réponses de la bibliothèque gardent leurs
+  comptes sur le texte saisi : les changer rendrait illisibles des réponses déjà enregistrées et dépasserait la limite de la base.
+- Écritures admises (`domain::script`) : alphabet latin pour les langues latines ; alphabet arabe et latin pour les langues à écriture
+  arabe ; chiffres, ponctuation, symboles et émojis partout. Une langue absente des deux listes n'est pas servie (on l'y ajoute au
+  besoin). Exemples : `fixtures/bot/scripts.txt`. Les réponses de la bibliothèque ne sont pas encore contrôlées par langue (elles le
+  seront quand le stockage passera la langue au contrôle).
 
 ## 5. Architecture
 
@@ -88,7 +99,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 |---|---|---|
 | Modèle et règles | `domain::bot` | Types sans I/O. Le plan est une liste de lignes avec une profondeur : un cycle ou une ligne orpheline ne peuvent pas s'écrire. Fonctions pures : décider d'une modification, vérifier, calculer l'écran suivant, compiler la table d'écrans, comparer deux plans |
 | Fichier d'échange | `kb::bot_format` | JSON canonique numéroté par format. Tout ancien format reste lisible ; un format futur est refusé en bloc. Le lecteur d'un nouveau format est livré une version avant son écrivain |
-| Stockage | `store::bot` | Changements en attente, versions en ajout seul, pointeur, compteurs, signalements |
+| Stockage | `store::bot`, `store::bot_review` | Changements en attente, versions en ajout seul, pointeur, relecture et empreinte du contenu, compteurs, signalements |
 | Écran | `web::kb_bot` | Gabarits askama, htmx, un script court sans dépendance |
 | Composant de parcours | `widget/` | Suit la table d'écrans reçue ; ne contient aucune règle de parcours |
 | Bibliothèque | `store::responses` (P1-T12) | Réponses partagées avec les macros |
@@ -121,8 +132,8 @@ ordinaire : son dernier texte enregistré sert tout de suite. Le contrat que la 
 |---|---|---|
 | `bot_draft` | Une seule ligne : plan et textes courts en attente, numéro de révision, format, version de départ | Bien formé à tout instant ; 512 Kio au plus |
 | `bot_draft_ops` | Opérations depuis la version en ligne : code, cible, auteur, date, valeur précédente | Annuler son dernier geste ; nommer tous les auteurs d'un changement. Vidée à la mise en ligne |
-| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (déclencheurs) |
-| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt | Au plus une version en ligne. État initial : aucune version, bot arrêté |
+| `bot_versions` | Une ligne par mise en ligne : numéro, origine, langues servies, plan, **copie des textes**, empreinte du contenu, note, date, auteur, accord éventuel | Ajout seul pour le rôle SQL de l'application (droits SQL : ni UPDATE ni DELETE) |
+| `bot_live` | Une seule ligne : version désignée, indicateur d'arrêt, auteur, date et motif du dernier arrêt (motif ajouté en P5-T3b) | Au plus une version en ligne. État initial : aucune version, bot arrêté |
 | `bot_approvals` | Demandes d'accord en cours : empreinte visée, demandeur, approbateur | Un accord vaut pour une empreinte ; toute modification l'annule |
 | `bot_reports` | Signalements : sujet, motif (liste fermée), commentaire facultatif, auteur, suite donnée | Le commentaire n'entre ni dans l'audit ni dans les journaux |
 | `bot_reviews` | Revues mensuelles closes | |
@@ -220,24 +231,30 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 
 ## 10. Droits
 
-| Geste | Observateur | Agent | Rédacteur | Administrateur |
-|---|---|---|---|---|
-| Voir le plan et l'aperçu de la version en ligne, les chiffres | oui | oui | oui | oui |
-| Voir les changements en attente, l'historique, la page de relecture | non | oui | oui | oui |
-| Signaler une réponse | non | oui | oui | oui |
-| Écarter un signalement | non | non | oui | oui |
-| Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | non | non | oui | oui |
-| Mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version | non | non | clé d'accès | clé d'accès |
-| Donner son accord à la mise en ligne d'un autre | non | non | clé d'accès | clé d'accès |
-| Arrêter le bot | non | oui | oui | oui |
-| Relancer le bot | non | non | non | clé d'accès |
-| Importer, exporter le bot, caviarder une version | non | non | non | clé d'accès |
-| Exporter les chiffres (masqués) | non | oui | oui | oui |
+Droits de SPEC §0 (modèle validé le 17 déc. 2026, ADR 0020 ; **Prévu**, P5-T14). Le **rédacteur** est désormais un agent de support à qui
+l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) : le raccourci « Responsable du bot » coche les deux. Le rôle
+`kb_editor` disparaît. Un propriétaire a tous les droits de l'administrateur.
 
-Rôles de SPEC §0 : observateur = `viewer`, rédacteur = `kb_editor`, administrateur = `admin`. Pas de nouveau rôle : la personne qui traduit est
-une rédactrice. Modifier un texte et modifier la structure sont deux capacités typées distinctes, pour qu'un droit « traduire » puisse être
-ajouté sans réécriture. Les règles de sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du
-serveur) sont dans `SECURITY.md` §4bis.
+| Geste | Droit | Observateur | Agent | Rédacteur (agent + D10, D11) | Administrateur |
+|---|---|---|---|---|---|
+| Voir le plan et l'aperçu de la version en ligne, les chiffres | D7 | oui | oui | oui | oui |
+| Voir les changements en attente, l'historique, la page de relecture | D8 | non | oui | oui | oui |
+| Signaler une réponse | D8 | non | oui | oui | oui |
+| Exporter les chiffres (masqués) | D8 | non | oui | oui | oui |
+| Arrêter le bot | D9 | non | oui | oui | oui |
+| Écarter un signalement | D10 | non | non | oui | oui |
+| Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | D10 | non | non | oui | oui |
+| Mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version | D11 | non | non | clé d'accès | clé d'accès |
+| Donner son accord à la mise en ligne d'un autre | D11 | non | non | clé d'accès | clé d'accès |
+| Relancer le bot | D12 | non | non | si D12 coché, clé d'accès | clé d'accès |
+| Importer, exporter le bot, caviarder une version | D22 | non | non | non | clé d'accès |
+
+Deux changements par rapport au tableau du 15 déc. 2026 : le mot « rédacteur » désigne un agent qui a D10 et D11 (une personne qui traduit
+peut n'avoir que D10), et la **relance** devient un droit en plus (D12) que l'administrateur peut confier à une personne nommée, pour 1 à 90
+jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage de 24 heures (y compris après le droit
+coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11). Modifier un texte et
+modifier la structure restent deux capacités typées distinctes, pour qu'un droit « traduire » puisse être ajouté sans réécriture. Les règles de
+sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du serveur) sont dans `SECURITY.md` §4bis.
 
 ## 11. Chiffres et vie privée
 
@@ -296,7 +313,7 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
   est préremplie, ne peut pas être vide et suit les règles des textes du bot. « Annuler ce changement » un par un ; pas de « tout abandonner ».
   Aucun « Êtes-vous sûr ? » : la page est la confirmation, la clé d'accès la signature.
 - **Historique** : retour arrière par un dialogue dont le bouton par défaut est « Laisser la version N ».
-- **Réorganiser** (palier 3) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
+- **Réorganiser** (palier 3, remplacé par le canevas et la vue Plan de la §16 ; texte gardé pour le cas d'un seul parcours) : « Monter », « Descendre », « Déplacer… », « Retirer », appliqués aux changements en attente, avec une bande
   « Sujet retiré. [Annuler] ». Annuler défait le dernier geste de la personne par l'opération inverse, refusé avec la raison si une collègue a
   modifié la cible depuis. Pas de glisser-déposer. Un thème plein n'offre plus « Ajouter » ; seul le retrait d'un thème non vide ouvre un
   dialogue, qui compte ses sujets.
@@ -319,12 +336,12 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 
 | Fonction | Verdict |
 |---|---|
-| Dessin à flèches modifiable | Non |
+| Dessin à flèches modifiable | Oui depuis le 17 déc. 2026 : canevas sur un graphe borné (§16) |
 | Traduction automatique mise en ligne | Non |
 | Tests A/B, mise en ligne progressive, programmée, ou délai d'annulation après mise en ligne | Non à ce volume |
-| Conditions (pays, appareil, heure) | Non, sauf cas réel d'une autre association |
+| Conditions (pays, appareil, heure) | Langue, page, canal et heures d'ouverture au lot 2 (§16, W4) ; pays et appareil non |
 | Annonce temporaire dans le bot | Non : les bulletins (F-BULLETIN) la portent |
-| Glisser-déposer | Plus tard, si trois testeurs sur cinq ne trouvent pas « Déplacer » en 30 secondes |
+| Glisser-déposer | Oui depuis le 17 déc. 2026, toujours doublé d'un geste au clavier et d'un menu (§16) |
 | Question libre au visiteur | Plus tard, si un sujet exige un identifiant dans une demande sur cinq |
 | Dates de début et de fin par sujet | Plus tard, si deux sujets saisonniers par an le demandent |
 | Commentaires entre rédacteurs, présence en direct | Plus tard, au-delà de trois refus « modifié entre-temps » par mois |
@@ -335,3 +352,75 @@ L'écran « Bot » suit `DESIGN.md` et l'organisation de la boîte de réception
 Aucun thème, site ni texte propre à une association dans le code (ADR 0014) ; langues servies, langue source, listes de sites et de coordonnées
 dans la configuration du serveur. Les règles propres à une écriture (voyelles brèves de l'arabe, pluriels) sont attachées à la langue, pas à
 l'association.
+
+## 16. Éditeur à canevas et plusieurs parcours (17 déc. 2026, ADR 0019)
+
+Le 17 décembre, le propriétaire a validé un éditeur visuel (décisions W1 à W8, `DECISIONS.md`). Il **remplace la règle 1 de la §1** (le plan
+indenté devient une des deux vues d'un graphe borné) et les lignes « Dessin à flèches modifiable » et « Glisser-déposer » de la §14. Tout le
+reste de ce document (versions, mise en ligne, urgence, droits, chiffres, règles de texte) s'applique sans changement. Les §3, §4, §5 et §13
+décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec P5-T1e.
+
+### Modèle
+
+- Un **bot** = des **parcours** ordonnés par priorité (un déclencheur chacun ; le parcours par défaut, « tout le reste », toujours en dernier) et
+  des **sous-parcours** (sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau).
+- **Blocs** (catalogue fermé) : Début (porte le déclencheur), Message, Boutons (2 à 9 sorties), Réponse (bibliothèque), Identifiant (liste fermée,
+  sorties « reçu » et « passer »), Équipe (fin), Marquer (thème, produit ou étiquette sur la demande), Aller à, Fin de sous-parcours. Lot 2 :
+  Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
+- Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
+- **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
+  sites autorisés (10 au plus), langues. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
+  unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
+
+### Règles du graphe (s'ajoutent à la §4)
+
+| Règle | Bien formé | Prêt | Conseil |
+|---|---|---|---|
+| Boucles | Aucune, sous-parcours dépliés | | |
+| Profondeur (blocs du Début à une fin) | 12 au plus | | Au-delà de 6 écrans |
+| Blocs | 150 par parcours, 600 dans le bot | | Au-delà de 80 par parcours |
+| Parcours et sous-parcours | 20 au plus | Un parcours par défaut | Parcours masqué par un plus prioritaire |
+| Liens | Un par sortie au plus, même parcours | Chaque sortie reliée ; chaque bloc atteint | |
+| Fin | | Toute marche en avant finit sur Réponse, Équipe ou fin de sous-parcours | |
+| Sous-parcours | Un niveau d'appel | Existant et prêt | Appelé une seule fois |
+
+Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
+
+### Écran
+
+- **Liste des parcours** : nom, déclencheur en une phrase, état écrit, changements en attente, chiffres sur 4 semaines ; priorité changée par
+  glisser-déposer ou Alt ↑ / Alt ↓ ; parcours masqués et sous-parcours inutilisés signalés ; arrêt d'un seul parcours par tout agent.
+- **Canevas** : blocs et liens dessinés, déplacer (glisser, Espace, deux doigts, flèches), zoom 25 à 200 % avec détail selon le zoom,
+  « Ajuster », mini-carte, grille de 8 px, « Ranger » (disposition en couches déterministe), sélection multiple, copier-coller, notes internes,
+  couches « Traductions », « Changements », « Chiffres », erreurs marquées par un texte et une forme, jamais par la couleur seule.
+- **Vue Plan** : le même graphe en Tree View, un bloc à plusieurs entrées montré une fois puis en renvoi ; tous les gestes logiques y existent.
+- **Clavier** : un seul arrêt de tabulation ; les flèches suivent les liens (pas la géométrie) ; Alt + flèche déplace d'une case ; Ctrl L
+  « Relier à… » (liste cherchable) ; Entrée ou F2 ouvre le panneau ; Ctrl K, Ctrl Z, Ctrl Maj Z, Ctrl C / V / D, Suppr ; aucune touche-lettre
+  seule. Une table d'équivalence des gestes (souris, clavier, menu) est vérifiée par un test bout en bout.
+- **Arabe** : le canevas suit le sens de l'interface (Début à droite) ; positions stockées en coordonnées logiques, miroir à l'affichage.
+- **Téléphone** (sous 60 rem) : vue Plan par défaut ; le canevas se lit (pincer, deux doigts) sans glisser-déposer ; les gestes de la §13
+  restent faisables jusqu'à 320 px.
+
+### Enregistrement et versions
+
+- Chaque geste logique est une opération décidée par `domain`, avec identifiant de rejeu et inverse (annuler, 50 gestes). La **disposition**
+  (positions, notes) est envoyée groupée dans `bot_layout`, sans audit ; elle n'entre ni dans l'empreinte signée ni dans la table d'écrans.
+- Une mise en ligne fige **tous les parcours ensemble** ; la relecture montre une comparaison sur le canevas et en liste. Changements à risque
+  ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
+  parcours supprimé.
+- Chiffres (§11) comptés par **bloc** ; entonnoir par parcours ; liste « À regarder » des blocs qui perdent le plus de visiteurs.
+- L'administrateur confie « mettre en ligne » (D11) et « relancer » (D12) à un agent nommé par un droit en plus, pour 1 à 90 jours ou sans
+  fin, sans contourner le blocage de 24 heures ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
+
+### Décisions du propriétaire (17 déc. 2026)
+
+| N° | Décision |
+|---|---|
+| W1 | Graphe borné sans boucle à la place du plan indenté (ADR 0019) |
+| W2 | Une mise en ligne fige tous les parcours ensemble |
+| W3 | Déclencheurs du premier lot : canal, page, langue ; heures d'ouverture et pays plus tard |
+| W4 | Bloc Condition au lot 2, après l'essai |
+| W5 | Pas de question libre au visiteur (seul l'identifiant numérique reste) |
+| W6 | Sur téléphone, le canevas se lit ; on modifie par la vue Plan |
+| W7 | Profondeur maximale d'un parcours : 12 blocs |
+| W8 | Ordre gardé : voir, corriger, puis canevas modifiable après l'essai du palier 2 |

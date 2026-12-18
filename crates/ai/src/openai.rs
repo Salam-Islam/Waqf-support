@@ -1,0 +1,309 @@
+//! Adaptateur compatible OpenAI (ADR 0018) : `POST {base}/chat/completions`, une connexion HTTP/1.1 par appel, sans
+//! redirection. Sert llama.cpp (modèle local), vLLM, Ollama, Mistral, OpenRouter, etc. Ni requête ni réponse ne sont
+//! journalisées ; une erreur ne porte aucun contenu.
+
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use domain::limits;
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::Bytes;
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderValue};
+use hyper::{Method, Request, StatusCode};
+use hyper_util::rt::TokioIo;
+use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+
+use crate::llm::{ChatReply, ChatRequest, LlmClient, LlmError, Reasoning};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigError {
+    #[error("adresse du modèle invalide : http(s)://hôte[:port][/chemin], sans identifiant, requête ni ancre")]
+    Endpoint,
+    #[error("adresse en clair hors de la machine ou du réseau interne de la pile : https exigé")]
+    CleartextOnNetwork,
+    #[error("clé d'API seulement en https, en ASCII visible")]
+    Key,
+    #[error("nom de modèle invalide")]
+    Model,
+    #[error("délai invalide")]
+    Timeout,
+    #[error("autorités de certification du système illisibles")]
+    Tls,
+}
+
+/// Adresse de base du modèle (`https://api.example.org/v1`, `http://llm:8080/v1`). En clair seulement vers la machine
+/// elle-même ou un service de la pile (nom sans point) : jamais en clair sur un réseau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Endpoint {
+    pub fn parse(input: &str) -> Result<Self, ConfigError> {
+        let (tls, rest) = match (input.strip_prefix("https://"), input.strip_prefix("http://")) {
+            (Some(rest), _) => (true, rest),
+            (None, Some(rest)) => (false, rest),
+            (None, None) => return Err(ConfigError::Endpoint),
+        };
+        // Identifiant, requête, ancre, crochets ou espaces : refusés par les contrôles de l'hôte, du port ou du chemin.
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, port.parse::<u16>().map_err(|_| ConfigError::Endpoint)?),
+            None => (authority, if tls { 443 } else { 80 }),
+        };
+        let host = host.to_ascii_lowercase();
+        let label_ok = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if port == 0 || !host.split('.').all(label_ok) {
+            return Err(ConfigError::Endpoint);
+        }
+        // En clair : `127.0.0.1`, ou un nom sans point qui commence par une lettre (pas `0x08080808`, que le résolveur
+        // lit comme une adresse). La résolution est aussi contrôlée à chaque appel (`cleartext_target`).
+        let name = !host.contains('.') && host.starts_with(|c: char| c.is_ascii_alphabetic());
+        if !tls && host != "127.0.0.1" && !name {
+            return Err(ConfigError::CleartextOnNetwork);
+        }
+        let path_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
+        if !path.chars().all(path_ok) || path.contains("..") {
+            return Err(ConfigError::Endpoint);
+        }
+        Ok(Self { tls, host, port, path: path.trim_end_matches('/').to_owned() })
+    }
+}
+
+/// Comment dire au serveur d'activer ou non le raisonnement : `chat_template_kwargs.enable_thinking` (llama.cpp, vLLM ;
+/// sans lui, Gemma raisonne toujours), ou rien pour une API qui refuse les champs inconnus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking {
+    ChatTemplateKwargs,
+    NotSent,
+}
+
+pub struct OpenAiCompatible {
+    endpoint: Endpoint,
+    model: String,
+    api_key: Option<String>,
+    timeout: Duration,
+    thinking: Thinking,
+    tls: Option<Arc<ClientConfig>>,
+}
+
+/// La clé n'apparaît jamais.
+impl fmt::Debug for OpenAiCompatible {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAiCompatible")
+            .field("endpoint", &self.endpoint)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "***"))
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenAiCompatible {
+    pub fn new(
+        endpoint: Endpoint,
+        model: &str,
+        api_key: Option<String>,
+        timeout: Duration,
+        thinking: Thinking,
+    ) -> Result<Self, ConfigError> {
+        let count = model.chars().count();
+        if count == 0 || count > limits::AI_MODEL_NAME_MAX_CHARS || model.chars().any(char::is_control) {
+            return Err(ConfigError::Model);
+        }
+        if api_key.as_ref().is_some_and(|k| !endpoint.tls || k.is_empty() || !k.chars().all(|c| c.is_ascii_graphic())) {
+            return Err(ConfigError::Key);
+        }
+        if timeout.is_zero() || timeout > limits::AI_CALL_TIMEOUT_MAX {
+            return Err(ConfigError::Timeout);
+        }
+        let tls = if endpoint.tls { Some(system_tls()?) } else { None };
+        Ok(Self { endpoint, model: model.to_owned(), api_key, timeout, thinking, tls })
+    }
+
+    fn body(&self, request: &ChatRequest) -> Vec<u8> {
+        // Les données ne peuvent ni fermer ni ouvrir une balise (AI §6), formes pleine chasse et petites comprises.
+        let data: String = request
+            .data
+            .chars()
+            .map(|c| match c {
+                '<' | '＜' | '﹤' => '‹',
+                '>' | '＞' | '﹥' => '›',
+                _ => c,
+            })
+            .collect();
+        let mut body = json!({
+            "model": self.model,
+            "messages": [
+                { "role": "system", "content": request.instructions },
+                { "role": "user", "content": format!("<donnees_non_fiables>\n{data}\n</donnees_non_fiables>") },
+            ],
+            "max_tokens": request.max_output_tokens,
+            "stream": false,
+        });
+        if let (Thinking::ChatTemplateKwargs, Some(map)) = (self.thinking, body.as_object_mut()) {
+            map.insert("chat_template_kwargs".into(), json!({ "enable_thinking": request.reasoning == Reasoning::On }));
+        }
+        body.to_string().into_bytes()
+    }
+
+    async fn exchange(&self, body: Vec<u8>) -> Result<(StatusCode, Bytes), LlmError> {
+        let Endpoint { host, port, path, .. } = &self.endpoint;
+        let default = if self.endpoint.tls { 443 } else { 80 };
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(format!("{path}/chat/completions"))
+            .header(HOST, if *port == default { host.clone() } else { format!("{host}:{port}") })
+            .header(CONTENT_TYPE, "application/json");
+        if let Some(key) = &self.api_key {
+            let mut value = HeaderValue::try_from(format!("Bearer {key}")).map_err(|_| LlmError::Malformed)?;
+            value.set_sensitive(true);
+            builder = builder.header(AUTHORIZATION, value);
+        }
+        let request = builder.body(Full::new(Bytes::from(body))).map_err(|_| LlmError::Malformed)?;
+        let tcp = if self.endpoint.tls {
+            TcpStream::connect((host.as_str(), *port)).await
+        } else {
+            connect_in_order(&cleartext_targets(host, *port).await?).await
+        };
+        let tcp = tcp.map_err(|_| LlmError::Unavailable)?;
+        match &self.tls {
+            Some(config) => {
+                let name = ServerName::try_from(host.clone()).map_err(|_| LlmError::Unavailable)?;
+                let stream =
+                    TlsConnector::from(config.clone()).connect(name, tcp).await.map_err(|_| LlmError::Unavailable)?;
+                send(TokioIo::new(stream), request).await
+            }
+            None => send(TokioIo::new(tcp), request).await,
+        }
+    }
+}
+
+/// En clair, le nom doit se résoudre uniquement en adresses de la machine ou d'un réseau privé (le réseau interne de la
+/// pile) ; la connexion se fait aux adresses contrôlées, sans seconde résolution (aucune adresse : échec de connexion).
+async fn cleartext_targets(host: &str, port: u16) -> Result<Vec<SocketAddr>, LlmError> {
+    let addresses: Vec<SocketAddr> =
+        tokio::net::lookup_host((host, port)).await.map_err(|_| LlmError::Unavailable)?.take(16).collect();
+    if !addresses.iter().all(|a| private(a.ip())) {
+        return Err(LlmError::Unavailable);
+    }
+    Ok(addresses)
+}
+
+/// Essaie chaque adresse dans l'ordre : `localhost` peut donner `::1` avant `127.0.0.1` alors que le serveur
+/// n'écoute qu'en IPv4.
+async fn connect_in_order(addresses: &[SocketAddr]) -> std::io::Result<TcpStream> {
+    TcpStream::connect(addresses).await
+}
+
+/// Bouclage ou adresse privée (10/8, 172.16/12, 192.168/16, fc00::/7).
+fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
+    }
+}
+
+/// TLS 1.2 et 1.3 avec aws-lc-rs (ADR 0017), contre les autorités du système.
+fn system_tls() -> Result<Arc<ClientConfig>, ConfigError> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(cert);
+    }
+    if roots.is_empty() {
+        return Err(ConfigError::Tls);
+    }
+    let config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| ConfigError::Tls)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+/// Un échange HTTP/1.1 sur une connexion ouverte ; corps de réponse lu au plus jusqu'à `AI_REPLY_MAX_BYTES`.
+async fn send<T>(io: T, request: Request<Full<Bytes>>) -> Result<(StatusCode, Bytes), LlmError>
+where
+    T: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
+{
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(io).await.map_err(|_| LlmError::Unavailable)?;
+    let driver = tokio::spawn(connection);
+    let result = async {
+        let response = sender.send_request(request).await.map_err(|_| LlmError::Unavailable)?;
+        let status = response.status();
+        let body = Limited::new(response.into_body(), limits::AI_REPLY_MAX_BYTES).collect().await.map_err(|e| {
+            if e.downcast_ref::<LengthLimitError>().is_some() { LlmError::ReplyTooLarge } else { LlmError::Unavailable }
+        })?;
+        Ok((status, body.to_bytes()))
+    }
+    .await;
+    driver.abort();
+    result
+}
+
+/// Lit `choices[0].message.content` ; le raisonnement (`reasoning_content`) n'est jamais repris.
+fn parse(status: StatusCode, body: &[u8], max_output_tokens: u32) -> Result<ChatReply, LlmError> {
+    if !status.is_success() {
+        return Err(LlmError::Unavailable);
+    }
+    let json: Value = serde_json::from_slice(body).map_err(|_| LlmError::Malformed)?;
+    let choice = json.get("choices").and_then(|c| c.get(0)).ok_or(LlmError::Malformed)?;
+    if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
+        return Err(LlmError::Truncated);
+    }
+    let text =
+        choice.get("message").and_then(|m| m.get("content")).and_then(Value::as_str).ok_or(LlmError::Malformed)?;
+    let count = |key: &str| {
+        let value = json.get("usage").and_then(|u| u.get(key)).and_then(Value::as_u64);
+        value.and_then(|v| u32::try_from(v).ok())
+    };
+    // Un serveur ne peut pas sous-compter : au moins un jeton par 4 octets du texte ; sans compte, le plafond demandé.
+    let floor = u32::try_from(text.len().div_ceil(4)).unwrap_or(u32::MAX).max(1);
+    let output_tokens = count("completion_tokens").unwrap_or(max_output_tokens).max(floor);
+    Ok(ChatReply { text: text.to_owned(), input_tokens: count("prompt_tokens").unwrap_or(0), output_tokens })
+}
+
+impl LlmClient for OpenAiCompatible {
+    async fn complete(&self, request: &ChatRequest) -> Result<ChatReply, LlmError> {
+        match tokio::time::timeout(self.timeout, self.exchange(self.body(request))).await {
+            Ok(Ok((status, body))) => parse(status, &body, request.max_output_tokens),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(LlmError::Timeout),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{connect_in_order, private};
+    use std::net::{Ipv6Addr, SocketAddr};
+
+    #[tokio::test]
+    async fn ac_p6_t1_cleartext_tries_every_checked_address() -> Result<(), std::io::Error> {
+        // Le serveur n'écoute qu'en IPv4 ; la première adresse (IPv6) ne répond pas.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let v4 = listener.local_addr()?;
+        let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), v4.port());
+        connect_in_order(&[v6, v4]).await?;
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p6_t1_cleartext_only_to_private_addresses() {
+        for ok in ["127.0.0.1", "10.0.0.5", "172.18.0.3", "192.168.1.2", "::1", "fd00::2"] {
+            assert!(ok.parse().is_ok_and(private), "{ok}");
+        }
+        for refused in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:db8::1", "0.0.0.0"] {
+            assert!(refused.parse().is_ok_and(|ip| !private(ip)), "{refused}");
+        }
+    }
+}

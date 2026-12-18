@@ -13,6 +13,8 @@ workspace = true
 domain = { path = "../domain", version = "0.0.0" }
 # Export d'audit : empreintes en hexadécimal, JSONL signé par HMAC-SHA-256 (ADR 0012).
 data-encoding = "2.11.1"
+# Plan du bot stocké au format du fichier d'échange (P5-T3a).
+kb = { path = "../kb", version = "0.0.0" }
 hmac = "0.13.0"
 serde_json = "1.0.157"
 sha2 = "0.11.1"

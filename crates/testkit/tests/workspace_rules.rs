@@ -156,3 +156,72 @@ fn ac_p0_t1_direct_deps_in_adr_0012() -> TestResult {
     assert!(problems.is_empty(), "dépendances directes non conformes :\n{}", problems.join("\n"));
     Ok(())
 }
+
+/// Code de production de chaque crate : tous les fichiers `.rs` sous `crates/*/src`.
+fn production_sources() -> Result<Vec<(std::path::PathBuf, String)>, Box<dyn Error>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut pending: Vec<std::path::PathBuf> = Vec::new();
+    for krate in std::fs::read_dir(&root)? {
+        pending.push(krate?.path().join("src"));
+    }
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        if !dir.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path)?;
+                found.push((path, text));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Règle « jamais de SQL interpolé » (CLAUDE.md) : depuis sqlx 0.9, une requête qui n'est pas une chaîne constante ne compile
+/// qu'enveloppée dans `AssertSqlSafe`. Le code de production n'en a jamais besoin ; seuls les tests peuvent l'employer.
+#[test]
+fn ac_p0_t5c_sql_never_built_at_runtime() -> TestResult {
+    let sources = production_sources()?;
+    assert!(sources.len() > 50, "sources de production introuvables ({} fichiers)", sources.len());
+    for (path, text) in &sources {
+        assert!(!text.contains("AssertSqlSafe"), "requête SQL construite à l'exécution : {}", path.display());
+    }
+    Ok(())
+}
+
+/// ADR 0017 : `ring` a quitté le projet (aucun échange de clés post-quantique) ; un retour, même indirect, se voit ici.
+/// On lit l'arbre compilé (`cargo tree`, fonctionnalités comprises) : `Cargo.lock` et `cargo metadata` gardent `ring`, dépendance
+/// optionnelle de rustls-webpki, qui n'est jamais compilée.
+#[test]
+fn ac_p1_t1b_no_ring_in_binary() -> TestResult {
+    let out = Command::new(env!("CARGO"))
+        .args([
+            "tree",
+            "--locked",
+            "-p",
+            "app",
+            "-e",
+            "normal,build",
+            "--target",
+            "all",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("cargo tree a échoué : {}", String::from_utf8_lossy(&out.stderr)).into());
+    }
+    let tree = String::from_utf8(out.stdout)?;
+    let names: BTreeSet<&str> = tree.lines().filter_map(|l| l.split(' ').next()).collect();
+    assert!(names.contains("aws-lc-rs") && names.contains("rustls"), "arbre du binaire incomplet");
+    assert!(!names.contains("ring"), "ring est revenu dans le binaire");
+    Ok(())
+}

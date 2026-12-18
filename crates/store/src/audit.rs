@@ -99,6 +99,7 @@ fn detail_value(value: &AuditValue) -> Value {
         AuditValue::Bool(b) => json!(b),
         AuditValue::Code(code) => json!(code.as_str()),
         AuditValue::Id(id) => json!(id.to_string()),
+        AuditValue::Digest(bytes) => json!(data_encoding::HEXLOWER.encode(bytes)),
     }
 }
 

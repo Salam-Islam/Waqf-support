@@ -153,6 +153,7 @@ flowchart TD
   web --> domain
   authn --> store
   authn --> domain
+  jobs --> authn
   jobs --> mail
   jobs --> store
   jobs --> domain
@@ -160,8 +161,9 @@ flowchart TD
   store --> domain
   render --> domain
   testkit --> domain
-  ai
-  kb
+  ai --> domain
+  kb --> domain
+  store --> kb
   sim
 ```
 
@@ -170,13 +172,15 @@ flowchart TD
 | `domain` | Règles pures : `decide`, machine à états, capacités, limites, classement, rattachement | aucun |
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
-| `authn` | Seule à créer un `Principal`, depuis une session utilisable | via `store` |
+| `authn` | Seule à créer un `Principal`, depuis une session utilisable ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `audit-check` | tout |
+| `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
-| `ai`, `kb`, `sim` | Réservées (vides aujourd'hui) | aucun |
+| `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
+| `sim` | Réservée (vide aujourd'hui) | aucun |
 
 `domain` ne dépend d'aucune crate du dépôt : c'est le cœur fonctionnel, tout le reste est l'enveloppe.
 
@@ -184,7 +188,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et neuf tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et dix tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -192,11 +196,12 @@ Le conteneur `app` est **un seul processus** : le serveur web et neuf tâches de
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Neuf tâches de fond, surveillées et relancées"]
+    subgraph tasks["Dix tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
         reveil["reveil"]
+        purge_brouillons["purge_brouillons"]
         canari["canari"]
         empreinte_audit["empreinte_audit"]
       end
@@ -227,6 +232,7 @@ flowchart TB
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
+| `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
@@ -333,9 +339,9 @@ sequenceDiagram
     W-->>A: 409, confirmation demandée ; « Envoyer quand même » renvoie avec confirm=1
   end
   D-->>W: PublicReplyQueued
-  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant 10 s), destinataire figé
+  W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
   W-->>A: page mise à jour, annulation possible
-  opt dans les 10 secondes, par son auteur
+  opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
     W->>P: outbox annulée, message cancelled
   end
@@ -420,7 +426,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 30 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 32 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -549,6 +555,8 @@ erDiagram
   messages ||--o{ outbox : "à envoyer"
   outbox ||--o{ outbound_emails : "remises"
   messages ||--o{ outbound_emails : "trace d'envoi"
+  messages ||--o| reply_actions : "actions de macro"
+  agents ||--o{ reply_actions : "auteur"
 
   outbox {
     uuid id PK
@@ -566,6 +574,12 @@ erDiagram
     bytea raw_sha256
     int attempt
   }
+  reply_actions {
+    uuid message_id PK
+    uuid agent_id FK
+    text status
+    timestamptz applied_at
+  }
 ```
 
 **Comptes et sessions.**
@@ -576,6 +590,7 @@ erDiagram
   agents ||--o{ agent_recovery_codes : "possède"
   agents ||--o{ sessions : "ouvre"
   agents ||--o{ agent_invitations : "invite"
+  agents ||--o{ agent_grants : "reçoit"
   agents ||--o{ team_members : "membre"
   teams ||--o{ team_members : "compose"
   agents ||--o{ settings : "modifie"
@@ -595,6 +610,13 @@ erDiagram
     text kind
     timestamptz expires_at
     timestamptz revoked_at
+  }
+  agent_grants {
+    uuid agent_id PK
+    agent_grant grant_name PK
+    uuid granted_by FK
+    timestamptz granted_at
+    timestamptz ends_at
   }
   agent_invitations {
     bytea token_hash PK
@@ -617,8 +639,8 @@ erDiagram
   }
 ```
 
-**Bibliothèque de réponses** (P1-T12) : une réponse, ses révisions immuables par langue ; une traduction pointe la révision du
-français qu'elle traduit.
+**Bibliothèque de réponses et brouillons** (P1-T12) : une réponse, ses révisions immuables par langue ; une traduction pointe la
+révision du français qu'elle traduit. Un brouillon de réponse par agent et par demande.
 
 ```mermaid
 erDiagram
@@ -626,6 +648,8 @@ erDiagram
   responses ||--o{ response_revisions : "révisions"
   response_revisions |o--o{ response_revisions : "traduit"
   agents ||--o{ response_revisions : "auteur"
+  agents ||--o{ drafts : "écrit"
+  conversations ||--o{ drafts : "brouillon"
 
   responses {
     uuid id PK
@@ -633,6 +657,8 @@ erDiagram
     boolean official
     uuid owner_id FK
     timestamptz archived_at
+    text action_assign
+    text action_status
   }
   response_revisions {
     uuid response_id PK
@@ -640,6 +666,65 @@ erDiagram
     int revision PK
     jsonb body_links
     int source_fr_revision FK
+  }
+  drafts {
+    uuid conversation_id PK
+    uuid agent_id PK
+    bigint base_version
+    timestamptz updated_at
+  }
+```
+
+**Bot** (P5-T3a) : versions en ajout seul, un pointeur (une ligne, créée arrêtée et sans version), les changements en attente
+(une ligne, plan au format du fichier d'échange) et les gestes faits depuis la version en ligne (sorte de geste et cible, jamais de texte) ;
+les écarts marqués par le dernier retour arrière (P5-T3b4b), qui bloquent la mise en ligne tant qu'il en reste.
+
+```mermaid
+erDiagram
+  bot_versions ||--o| bot_live : "désignée"
+  bot_versions ||--o| bot_draft : "version de départ"
+  agents ||--o{ bot_versions : "auteur, accord"
+  agents ||--o{ bot_draft_ops : "auteur"
+  bot_versions ||--o{ bot_discarded : "retour qui les marque"
+
+  bot_versions {
+    bigint number PK
+    text origin
+    text plan
+    text texts
+    bytea content_digest
+    uuid author_id FK
+    uuid op_id UK
+  }
+  bot_live {
+    smallint id PK
+    bigint version FK
+    text state
+    text stop_reason
+    text instance
+  }
+  bot_draft {
+    smallint id PK
+    bigint revision
+    bigint next_id
+    text plan
+    bigint base_version FK
+  }
+  bot_draft_ops {
+    bigint id PK
+    uuid op_id UK
+    text gesture
+    bigint target
+    uuid author_id FK
+    text previous
+  }
+  bot_discarded {
+    bigint id PK
+    bigint version FK
+    text change
+    bigint topic
+    uuid response_id
+    text lang
   }
 ```
 
@@ -711,7 +796,7 @@ flowchart TB
 
 ## 12. Écart avec la cible, et tenue à jour
 
-Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb`), IA (`ai`),
+Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 simulation (`sim`), antivirus (`clamd`), stockage objet, flux SSE vers le navigateur (le `NOTIFY` est émis, rien ne l'écoute encore),
 tâches `AutoResolve` et `AutoClose`, alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 

@@ -10,17 +10,102 @@ Conventions :
 
 ## 0. Rôles et permissions
 
-| Rôle | Peut |
-|---|---|
-| `admin` | Tout, dont gérer les agents, la configuration, les exports RGPD, l'IA, le catalogue des étiquettes |
-| `agent` | Lire et traiter toutes les conversations, notes, tags, macros, contacts ; éditer ses propres macros |
-| `kb_editor` | Droits `agent` + créer, modifier et publier des articles et des bulletins ; modifier le bot et le mettre en ligne (« rédacteur », BOT §10) |
-| `viewer` | Lecture seule des conversations et rapports (formation, observateurs) ; lecture du bot en ligne, de son aperçu et de ses chiffres |
+Modèle validé par le propriétaire le 17 déc. 2026 (décisions R1 à R8, ADR 0020). **Prévu** (P5-T14) : jusqu'à son lot **b**, le code
+connaît encore les quatre rôles `admin`, `agent`, `kb_editor`, `viewer` et six capacités (ARCHITECTURE §4) ; le rôle `kb_editor` y vaut
+« agent avec D10, D11, D13 et D14 ».
 
-- **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le rôle via une capacité typée (voir ARCHITECTURE §4).
-- Bot : tout `agent` PEUT arrêter le bot en urgence ; seul un `admin` le relance, l'importe, l'exporte ou caviarde une version. La table complète des gestes est dans BOT §10.
+**Un rôle, plus des droits en plus.** Chaque personne a **un seul rôle** parmi quatre, emboîtés : chacun peut tout ce que peut le précédent.
+Un agent de support peut recevoir jusqu'à **huit droits en plus**. Il n'existe ni rôle sur mesure, ni droit retiré à un rôle, ni double rôle :
+si une personne ne doit pas tout pouvoir, elle reçoit le rôle du dessous et les droits en plus qu'il lui faut. Partout où une règle dit
+« administrateur », un propriétaire compte aussi.
+
+| Rôle (écran) | Code | Pour qui | Ce qu'il ajoute |
+|---|---|---|---|
+| Observateur | `viewer` | Personne en formation, membre du bureau qui veut suivre | Lit les conversations, le bot en ligne et les rapports ; ne change rien |
+| Agent de support | `agent` | Les bénévoles qui répondent | Traite toutes les conversations, macros personnelles, suit le bot, l'arrête en urgence |
+| Administrateur | `admin` | Les responsables du support | Contenus publics (bot, centre d'aide), macros partagées, étiquettes, réponse groupée, équipe des agents et des observateurs, réglages courants, journal, données d'une personne |
+| Propriétaire | `owner` (nouveau) | Deux ou trois personnes de confiance (« administrateur global ») | Nomme et retire les administrateurs, réglages sensibles, sortie complète des données ; nommé seulement par une commande du serveur |
+
+**Liste fermée de 24 droits**, écrite dans le code. Un droit est **calculé** à partir du rôle et des droits en plus, jamais copié sur la
+personne. « Clé » : la clé d'accès est redemandée au moment du geste (§1, SECURITY §3). « En plus » : le droit peut être coché sur un agent.
+
+| N° | Droit | Actions comprises | Observateur | Agent | Admin. | Propr. | En plus |
+|---|---|---|---|---|---|---|---|
+| D1 | Voir les conversations | Boîte de réception, conversation, historique d'une adresse, recherche, fiche du contact, **sans les pièces jointes** | oui | oui | oui | oui | |
+| D7 | Voir le bot | Version en ligne, aperçu, chiffres | oui | oui | oui | oui | |
+| D15 | Voir les rapports | Tableaux et chiffres de l'équipe ; chacun voit ses propres chiffres, l'administrateur ceux de chacun (F-REPORT-4) | oui | oui | oui | oui | |
+| D2 | Traiter les conversations | Ouvrir les pièces jointes, répondre, annuler un envoi, note, assigner, étiqueter, priorité, langue, mettre en attente, résoudre, rouvrir, fusionner, indésirable, corriger un contact ; suggestions de l'IA | non | oui | oui | oui | |
+| D4 | Macros personnelles | Utiliser les macros, créer et modifier les siennes | non | oui | oui | oui | |
+| D8 | Suivre le bot | Changements en attente, historique, signaler une réponse, exporter les chiffres masqués | non | oui | oui | oui | |
+| D9 | Arrêter le bot | Arrêt d'urgence du bot ou d'un parcours, sans clé | non | oui | oui | oui | |
+| D5 | Macros partagées | Créer, modifier, retirer les macros de l'équipe | non | non | oui | oui | oui |
+| D6 | Catalogue des étiquettes | Créer, renommer, fusionner, archiver une étiquette | non | non | oui | oui | oui |
+| D24 | Réponse groupée | Même réponse à toutes les conversations liées à un bulletin (F-BULLETIN-3) | non | non | oui | oui | oui |
+| D10 | Modifier le bot | Modifier un texte, traduire, modifier la structure, annuler un changement, écarter un signalement | non | non | oui | oui | oui |
+| D11 | Mettre en ligne le bot | Mettre en ligne, corriger en ligne, retirer un sujet, revenir à une version, approuver la mise en ligne d'un autre | non | non | clé | clé | oui, exige D10 ; date de fin possible |
+| D12 | Relancer le bot | Relancer après un arrêt, après lecture de ce qui a changé | non | non | clé | clé | oui ; date de fin possible |
+| D13 | Modifier le centre d'aide | Créer et modifier articles et bulletins, traduire, proposer à la relecture | non | non | oui | oui | oui |
+| D14 | Publier le centre d'aide | Publier, dépublier, archiver un article ou un bulletin | non | non | oui | oui | oui, exige D13 |
+| D23 | Réception des emails | Sortir une demande des indésirables, page des emails non traités | non | non | oui | oui | |
+| D3 | Données d'une personne | Exporter ou effacer un contact (RGPD, F-CONTACT-4) | non | non | clé | clé | |
+| D22 | Administrer le bot | Importer, exporter, caviarder une version | non | non | clé | clé | |
+| D16 | Gérer l'équipe | Inviter un agent ou un observateur, changer son rôle entre ces deux-là, donner ou retirer ses droits en plus, désactiver ou réactiver son compte, fermer ses sessions | non | non | clé | clé | |
+| D17 | Réglages courants | Signatures, horaires, équipes, widget, bac à sable de l'IA, couper ou relancer l'IA (avec la clé) | non | non | oui | oui | |
+| D18 | Journal d'audit | Consulter le journal | non | non | oui | oui | |
+| D19 | Gérer les administrateurs | Nommer ou retirer un administrateur, désactiver son compte | non | non | non | clé | |
+| D20 | Réglages sensibles | Boîtes mail connectées, durées de conservation, modèles et budgets de l'IA | non | non | non | clé | |
+| D21 | Sortie des données | Export complet de la base (F-GDPR-3), export du journal d'audit | non | non | non | clé | |
+
+Hors de cette liste, exprès : **son propre compte** (clés d'accès, codes de secours, sessions, langue, pour tout rôle) ; **le serveur**
+(machine, dépôt, nom de domaine, secrets, qui ne se règlent pas dans l'application).
+
+**Droits en plus.** Huit droits se cochent sur un **agent** seulement : D10, D11, D12, D13, D14, D5, D6, D24. L'observateur reste en lecture
+seule ; l'administrateur les a déjà. Deux raccourcis de l'écran cochent d'un coup : **Responsable du bot** (D10 et D11) et **Rédacteur du
+centre d'aide** (D13 et D14) ; seuls les droits cochés sont enregistrés. Pour D11 et D12, celui qui coche choisit une durée de 1 à 90 jours
+ou sans fin ; à la date de fin, le droit tombe seul. Un droit en plus ne se donne pas en cascade et n'exempte ni du blocage de 24 heures
+ni de l'accord d'une deuxième personne (BOT §10, §12).
+
+- **F-RBAC-1** : chaque route et chaque commande de domaine DOIT vérifier le droit via une capacité typée (voir ARCHITECTURE §4). Refus par
+  défaut : ce qui n'est pas dans le tableau est interdit, et cacher un bouton ne suffit jamais.
   - **AC-RBAC-1-1** : un `viewer` qui tente `POST /c/{id}/reply` reçoit 403 et aucun événement n'est écrit.
   - **AC-RBAC-1-2** : la table des permissions est testée de façon exhaustive (rôle × commande).
+- **F-RBAC-2** : les droits d'une personne sont calculés par **une seule fonction pure** de `domain` à partir de son rôle et de ses droits en
+  plus ; la liste des droits et celle des droits en plus sont fermées.
+  - **AC-RBAC-2-1** : pour les 4 rôles × 256 combinaisons de droits en plus × 24 droits, la fonction rend exactement le tableau ci-dessus ; un
+    droit en plus posé sur un observateur, un administrateur ou un propriétaire est refusé, de même que D11 sans D10 et D14 sans D13.
+  - **AC-RBAC-2-2** : un observateur qui demande une pièce jointe reçoit 403.
+  - **AC-RBAC-2-3** : la migration convertit chaque compte `kb_editor` en `agent` avec D10, D11, D13 et D14, sans date de fin, et la valeur
+    `kb_editor` n'est plus attribuable.
+- **F-RBAC-3** : un droit en plus retiré, ou arrivé à sa date de fin, tombe dès l'action suivante de la personne. Seuls D11 et D12 portent une
+  date de fin.
+  - **AC-RBAC-3-1** : après retrait ou à la date de fin, le geste suivant est refusé, même avec une session ouverte avant ; une durée hors de
+    1 à 90 jours, ou une date de fin sur un autre droit, est refusée.
+- **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
+  agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
+  administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
+  email aux autres propriétaires ; elle refuse de retirer le dernier propriétaire actif (G9). Aucune invitation ne crée un propriétaire.
+  - **AC-RBAC-4-1** : une personne qui change son propre rôle ou ses propres droits reçoit 403 et rien n'est écrit.
+  - **AC-RBAC-4-2** : un administrateur qui nomme, modifie ou désactive un administrateur ou un propriétaire reçoit 403 ; aucune route de
+    l'application ne nomme un propriétaire.
+  - **AC-RBAC-4-3** : la commande du serveur refuse de retirer le dernier propriétaire actif ; chaque nomination ou retrait écrit une ligne
+    d'audit et un email aux autres propriétaires dans la même transaction.
+- **F-RBAC-5** : **garde-fous** (SECURITY §4, G5 à G13). Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à
+  la personne, à tous les administrateurs et à tous les propriétaires (G5). Aucun geste à clé d'accès pendant 24 heures après la création du
+  compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours (G6). Après un arrêt du bot
+  pour « compte à risque », seul un administrateur relance (G11). Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en
+  plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (G12). S'il ne reste qu'un propriétaire actif, un
+  avertissement s'affiche aux propriétaires et aux administrateurs (G13).
+  - **AC-RBAC-5-1** : chaque changement de rôle ou de droit écrit, dans la même transaction, une ligne d'audit sans donnée personnelle et un
+    email (outbox) à la personne, à chaque administrateur et à chaque propriétaire actifs.
+  - **AC-RBAC-5-2** : pendant les 24 heures qui suivent chacun des cinq événements de G6, tout geste marqué « clé » est refusé (bot compris,
+    AC-BOT-7), et accepté à 24 heures écoulées.
+  - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
+  - **AC-RBAC-5-4** : la page « Qui peut quoi » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
+    propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.
+- Bot : tout `agent` PEUT arrêter le bot en urgence (D9) ; la relance (D12), l'import, l'export et le caviardage (D22) suivent le tableau. La
+  table complète des gestes est dans BOT §10.
+- Reportés exprès (R7, à revoir après l'essai avec les deux pilotes) : rôles sur mesure, conversations réservées à une équipe ou à l'assigné,
+  droits par langue, double rôle, date de fin ailleurs que sur D11 et D12. Chacun peut s'ajouter par une ligne de la liste et un test.
 
 ---
 
@@ -63,7 +148,7 @@ Conventions :
 - **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte).
 - **F-MAIL-OUT-2** : les en-têtes de threading (`Message-ID`, `In-Reply-To`, `References`) et l'adresse de réponse signée sont corrects (EMAIL.md §4).
 - **F-MAIL-OUT-3** : le format est `multipart/alternative` (texte + HTML simple), avec la signature de l'équipe dans la langue du contact. Le HTML met en forme le texte de l'agent (paragraphes, listes, liens vers les adresses qu'il a écrites en entier ; gras `**texte**` et lien avec libellé `[libellé](adresse)`, que seul un agent peut écrire, P1-T19c), sans image, script ni ressource distante ; le texte cité du contact n'est jamais mis en forme (P1-T19, EMAIL.md §4.1).
-- **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant **10 secondes** (« Annuler l'envoi »).
+- **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant un délai réglable dans la configuration du serveur (**10 secondes** par défaut, de 0, pas d'annulation, à 30) (« Annuler l'envoi »).
 - **F-MAIL-OUT-5** : une note interne ne peut **jamais** produire d'email (garanti par le type, et prouvé).
 - **F-MAIL-OUT-6** : chaque envoi réussi a une copie dans le dossier « Envoyés » de la boîte. Selon la boîte (réglage `mailboxes.sent_copy`) : soit le serveur l'enregistre lui-même (`server`), soit l'application la dépose par `IMAP APPEND` après l'envoi (`append`, cas de beaucoup de serveurs SMTP). Le contrôle du « résultat inconnu » (EMAIL §4.4) n'est possible qu'en mode `server`.
 - **AC-MAIL-OUT-1** : snapshot des emails sortants (en-têtes et corps) pour FR, AR, EN.
@@ -79,6 +164,7 @@ Conventions :
 - **F-INBOX-3** : mise à jour en temps réel (SSE) : nouveaux messages, changements d'assignation, verrous. Aucun rechargement manuel nécessaire.
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
 - **F-INBOX-5** : l'interface est utilisable sur mobile (largeur ≥ 360 px) et accessible (WCAG 2.2 AA sur les parcours principaux).
+- **F-INBOX-6** : l'interface s'installe sur un téléphone comme application web (PWA : manifeste, icône, plein écran), sans application native. Le service worker ne garde en cache que des fichiers statiques versionnés, jamais une page ni une donnée personnelle ; sans réseau, il affiche une page « pas de connexion ».
 - **AC-INBOX-1** : un message reçu apparaît chez un autre agent connecté en moins de 2 s (E2E à deux navigateurs).
 - **AC-INBOX-2** : axe-core ne signale aucune erreur critique sur les 5 écrans principaux.
 
@@ -109,7 +195,7 @@ Conventions :
 
 - **F-MACRO-1** : une macro a un titre, des corps par langue (FR, AR, EN…) et des actions optionnelles (ajouter des tags, changer le statut, assigner).
 - **F-MACRO-2** : variables autorisées (liste fermée) : `{{contact.prenom}}`, `{{agent.prenom}}`, `{{conversation.numero}}`, `{{article:<slug>}}`. Une variable inconnue est une erreur à la **sauvegarde**, pas à l'envoi.
-- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais et un avertissement.
+- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais (puis le français, langue de rédaction) et un avertissement.
 - **F-MACRO-4** : les macros et les réponses du bot viennent d'une **bibliothèque de réponses partagée** (P1-T12) : une réponse a un identifiant stable, une portée (publique ou réservée aux agents), des révisions immuables par langue. Une réponse citée par la version en ligne du bot ne change, pour les macros comme pour le public, qu'à la mise en ligne du bot (BOT §5, ADR 0016). Le contenu réel s'importe hors du dépôt (P5-T9).
 - **AC-MACRO-1** : propriété : le rendu d'une macro valide ne contient jamais `{{`.
 
@@ -135,7 +221,9 @@ procédure et une documentation publiques pour ces demandes ; toute l'équipe le
   demandeur en pièces jointes, purgées comme les autres après 90 jours (DATA_MODEL, `attachments`). L'alerte « expéditeur non vérifié » (EMAIL §2-3)
   s'affiche comme pour toute demande.
 - **F-SENSITIVE-3** : l'IA (bot et brouillons) ne traite **jamais** ces demandes au-delà de l'**orientation vers la procédure
-  officielle** (lien vers la documentation publique).
+  officielle** (lien vers la documentation publique). Le bot à parcours (graphe, BOT §16) n'applique plus cette règle : le
+  propriétaire a choisi le 17 déc. 2026 qu'une demande sensible y soit traitée comme les autres, avec une étiquette
+  (DECISIONS). La règle reste pour les brouillons de l'IA (P6-T5) et pour le plan indenté tant qu'il sert.
 - **AC-SENSITIVE-1** : un `viewer`, un agent et un admin voient les mêmes demandes et les mêmes compteurs, filtre par étiquette
   compris ; un agent classe en spam et réassigne toute demande ; aucune vue *Sensibles* (404). « Pas un spam » (sortir une
   demande du spam) reste réservé à l'admin et audité, pour toutes les demandes.
@@ -170,24 +258,37 @@ Le widget s'intègre aux sites de l'association par une balise `<script>` et un 
 
 Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'architecture est fixée par l'ADR 0016.
 
-- **F-BOT-1** : le bot est **une donnée**, pas du code : un plan indenté (accueil, thèmes, sujets) dont chaque sujet mène à une réponse de la bibliothèque (F-MACRO-4) ou à l'équipe. Il est importé et exporté en **JSON** canonique numéroté par format, avec les réponses citées (BOT §8). Le seul bot du dépôt est l'exemple neutre `docs/BOT_TREE.yaml` (converti en JSON par P5-T2) ; le contenu réel ne va jamais dans le dépôt ni sur le site d'essai.
+- **F-BOT-1** : le bot est **une donnée**, pas du code : un plan indenté (accueil, thèmes, sujets) dont chaque sujet mène à une réponse de la bibliothèque (F-MACRO-4) ou à l'équipe. Il est importé et exporté en **JSON** canonique numéroté par format, avec les réponses citées (BOT §8). Le seul bot du dépôt est l'exemple neutre `docs/bot-exemple.json` ; le contenu réel ne va jamais dans le dépôt ni sur le site d'essai. **Depuis le 17 déc. 2026 (ADR 0019)**, le plan indenté devient un **graphe borné sans boucle** de parcours et de blocs (BOT §16) ; le format d'échange passe au format 2, le format 1 restant lisible.
 - **F-BOT-2** : écrans vus par le visiteur (BOT §3) : accueil (thèmes), thème (sujets), réponse, équipe (formulaire, avec au besoin un identifiant numérique de 10 chiffres au plus). Les boutons fixes « Je ne sais pas », « Écrire à l'équipe », « Retour », « Retour au début » et « C'est réglé » sont ajoutés par le moteur.
 - **F-BOT-3** : vérification à trois niveaux (BOT §4) : **bien formé** à l'enregistrement (9 sujets par thème, 60/300/1 200 caractères, 3 liens, 100 lignes, caractères, liens limités aux sites de la configuration, aucune coordonnée hors liste officielle), **prêt** à la mise en ligne (au moins 2 sujets par thème, texte présent dans chaque langue servie, réponse existante, publique, non archivée et sans variable d'email, sujet délicat vers l'équipe ou une procédure officielle), **conseil** sans blocage (au-delà de 7 sujets, de 40 ou 600 caractères, traduction en retard).
 - **F-BOT-4** : le chemin (dernier sujet et version suivie) est enregistré dans la conversation créée et montré à l'agent comme « déclaré par le visiteur ». Le produit et le thème deviennent des attributs.
 - **F-BOT-5** : à partir de la phase P7, après le choix du sujet, l'utilisateur PEUT écrire en langage naturel. L'IA répond (F-AI-ANSWER) ou passe la main.
 - **F-BOT-6** : **versions figées**. Rien n'atteint le public sans « Mettre en ligne », signé par la clé d'accès de la personne et lié à l'empreinte du contenu. Chaque mise en ligne crée une version qui copie le plan et tous ses textes, en ajout seul ; une seule version est désignée. « Enregistrer » ne change rien pour le public ni pour les macros d'une réponse citée en ligne. Retour à une version en un geste (copie exacte sous un nouveau numéro). Une deuxième personne donne son accord pour les changements à risque (BOT §12, V1).
 - **F-BOT-7** : **urgence**. Tout agent arrête le bot (le public ne voit plus que le formulaire) ; seul un administrateur le relance, après avoir vu ce qui a changé. Un rédacteur retire un sujet tout de suite (il mène alors à l'équipe). Le bot démarre arrêté sans version, et après toute restauration de la base.
-- **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px.
+- **F-BOT-8** : **éditeur pour l'équipe**, en trois paliers essayés chacun avec cinq personnes (voir, corriger, réorganiser ; BOT §2 et §13) : plan, panneau, aperçu par le même moteur que le bouton public, vue « À faire », historique, signalement d'une réponse depuis une demande, faisable au clavier seul et jusqu'à 320 px. Depuis le 17 déc. 2026, l'éditeur a deux vues d'un même modèle : **canevas** (glisser-déposer, zoom, mini-carte, liens) et **vue Plan**, chaque geste à la souris ayant un équivalent au clavier et dans un menu (BOT §16).
 - **F-BOT-9** : **langues**. Le français est la langue source ; chaque traduction retient la révision du français qu'elle traduit et passe à « à mettre à jour » quand il change. Les langues servies font partie de la version. Aucune traduction automatique n'est mise en ligne.
 - **F-BOT-10** : **chiffres anonymes** par jour et par sujet (BOT §11), sans cookie ni identifiant, conservés 25 mois, petits nombres masqués.
-- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes).
+- **F-BOT-11** : **plusieurs parcours** (BOT §16) : chacun a un déclencheur en liste fermée (canal, préfixe de chemin pris dans la liste des sites autorisés, langue) et un rang de priorité ; un parcours par défaut est toujours en dernier ; le serveur choisit le parcours par une fonction pure unique ; un agent peut arrêter un seul parcours. Une mise en ligne fige tous les parcours ensemble (W2).
+- **F-BOT-12** : **canevas** (BOT §16) : blocs d'un catalogue fermé reliés par des liens, déplacer, zoomer (25 à 200 %), ajuster, mini-carte, grille, ranger automatiquement, sélection multiple, copier-coller, notes internes, couches Traductions, Changements et Chiffres ; la disposition est stockée à part, hors empreinte ; en arabe le canevas se lit de droite à gauche ; sous 60 rem, vue Plan par défaut.
+- **F-BOT-13** : **sous-parcours** réutilisables : sans déclencheur, sorties nommées, appelés par un bloc « Aller à », un seul niveau d'appel.
+- **AC-BOT-1** : preuve et propriété : pour tout plan prêt, « Écrire à l'équipe » est à un clic de tout écran et toute marche en avant aboutit à une réponse ou au formulaire en 3 clics au plus (K10, 8 lignes). Depuis le 17 déc. 2026 : sur le graphe, aucun cycle, toute marche en avant finit en 12 blocs au plus et tout bloc à écran est atteignable (K10 réécrite).
 - **AC-BOT-2** : un plan mal formé est refusé à l'enregistrement, même par une requête forgée ou un import, et un plan bien formé mais pas prêt rend toutes ses erreurs, dans l'ordre du plan, sous forme de codes sans texte du bot.
 - **AC-BOT-3** : modifier ou archiver une réponse ne change ni ce que voit le public ni la macro d'une réponse citée en ligne, jusqu'à la mise en ligne.
 - **AC-BOT-4** : la mise en ligne est refusée si le contenu a changé depuis la relecture (texte de la bibliothèque compris), sans clé d'accès, ou avec un jeton émis pour un autre geste ou une autre empreinte.
 - **AC-BOT-5** : une version ne peut être ni modifiée ni supprimée par le rôle SQL de l'application, hors caviardage ; une version dont l'empreinte ne correspond pas à l'audit arrête le bot avec une alerte.
 - **AC-BOT-6** : l'adresse publique ne sert que la version désignée et non arrêtée, ignore la session, et toute autre réponse fait afficher le formulaire de contact.
-- **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création ou un changement de rôle.
+- **AC-BOT-7** : un compte ne peut faire aucun geste à clé d'accès du bot ni donner son accord pendant 24 heures après l'ajout d'une clé d'accès, l'usage d'un code de récupération, sa création, un changement de rôle ou un droit en plus coché (étendu le 17 déc. 2026, G6, AC-RBAC-5-2).
 - **AC-BOT-8** : la table des compteurs n'a que les colonnes autorisées, ignore les événements hors liste et purge après 25 mois.
+- **AC-BOT-9** : un lien qui ferme une boucle, vise un autre parcours ou dépasse la profondeur de 12 est refusé par `domain`, y compris par requête forgée et par import.
+- **AC-BOT-10** : un changement de disposition ne modifie ni l'empreinte du contenu, ni la table d'écrans, ni le journal d'audit.
+- **AC-BOT-11** : pour un canal, une page et une langue, le serveur choisit le premier parcours non arrêté dont le déclencheur correspond, sinon le parcours par défaut, sinon le formulaire ; l'outil « Qui voit quoi ? » donne la même réponse.
+- **AC-BOT-12** : la vue Plan contient chaque bloc et chaque lien exactement une fois (hors renvois) pour tout parcours bien formé.
+- **AC-BOT-13** : chaque geste de la table d'équivalence (BOT §16) est réalisable au clavier seul et à un seul pointeur.
+- **AC-BOT-14** : un plan prêt de format 1 se convertit en un graphe prêt dont la table d'écrans est identique.
+- **AC-BOT-15** : un texte de bloc contenant du balisage s'affiche comme texte sur le canevas, dans le panneau et dans l'essai.
+- **AC-BOT-16** : un agent qui a reçu D11 ou D12 en droit en plus (ce qui remplace la délégation, 17 déc. 2026) ne peut ni le donner, ni mettre en ligne ou relancer pendant le blocage de 24 heures, ni passer outre l'accord d'une deuxième personne.
+- **AC-BOT-17** : un parcours arrêté donne au public la même réponse que l'absence de parcours.
+- **AC-BOT-18** : le contrôle d'accessibilité automatique ne trouve aucune erreur sur la liste des parcours, le canevas, la vue Plan et le panneau, en clair et sombre, en français, arabe et anglais.
 
 ## 12. Centre d'aide (F-HC) et éditeur (F-KB)
 
@@ -206,7 +307,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 
 - **F-BULLETIN-1** : champs : titre et message par langue, produits et versions concernés, symptômes (mots-clés), contournement, sévérité, statut (`investigating`, `identified`, `monitoring`, `resolved`), début, fin prévue.
 - **F-BULLETIN-2** : un bulletin publié apparaît en tête du widget et du centre d'aide et dans la vue agent en **moins de 60 s**. Il est prioritaire dans le contexte de l'IA.
-- **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, il PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
+- **F-BULLETIN-3** : un agent peut lier des conversations à un bulletin. À sa résolution, une personne qui a le droit **D24** (administrateur, ou agent à qui il est coché, SPEC §0) PEUT envoyer une réponse groupée (macro) aux conversations liées, avec prévisualisation et confirmation.
 - **AC-BULLETIN-1** : un bulletin expiré n'est plus servi (horloge simulée).
 
 ## 14. IA (F-AI) — détails dans AI.md
@@ -215,21 +316,70 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-AI-ANSWER** (bot) : réponse sourcée ou abstention, au format de sortie contractuel (AI.md §4), avec vérifications déterministes. Désactivable globalement en 1 clic (coupe-circuit).
 - **F-AI-SAFETY** : pas d'horaire de prière, pas d'avis religieux, pas de demande de compte ou de propriété de mosquée au-delà du lien vers la procédure (F-SENSITIVE-3), pas de données personnelles envoyées sans masquage, budget journalier plafonné.
 - **F-AI-EVAL** : jeu doré, métriques, CI bloquante, mode ombre avant activation (AI.md §7).
+- **F-AI-SANDBOX** : un administrateur peut essayer l'IA sur une question fictive et voir les sources trouvées, le brouillon, les vérifications et la décision de passer la main, sans rien écrire ni envoyer.
+  - **AC-AI-1** : un essai dans le bac à sable ne crée aucune conversation, aucun message, aucune ligne d'outbox ni aucun compteur du bot ; il écrit une ligne d'audit sans le texte de la question.
+- **F-AI-GAPS** : chaque passage de main du bot ou de l'IA porte une raison prise dans une liste fermée ; un rapport regroupe les demandes non couvertes et propose des améliorations qu'un humain valide.
+  - **AC-AI-2** : une demande d'humain, un sujet réservé, l'IA coupée ou le budget atteint ne sont jamais comptés comme manque dans le rapport.
 
 ## 15. SLA, notifications, rapports (F-SLA, F-NOTIF, F-REPORT)
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
 - **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
-- **F-REPORT-1** : volume par canal, langue, produit et thème ; délais de première réponse et de résolution (médiane et p90) ; taux de résolution du bot ; satisfaction (CSAT 1 à 5 après résolution, facultatif) ; coût IA par jour.
-- **F-REPORT-2** : export CSV de chaque rapport.
+- **F-NOTIF-2** : une notification Web Push ne contient aucun contenu de demande (ni texte, ni nom, ni adresse) : seulement le type d'événement et un lien interne. L'abonnement est retiré à la déconnexion, à la désactivation du compte et au retrait d'une passkey. Chaque agent choisit ses notifications et ses heures calmes.
+  - **AC-NOTIF-1** : la charge utile de chaque notification Web Push ne contient que le type d'événement et un lien interne.
+  - **AC-NOTIF-2** : après la déconnexion d'un agent, aucune notification n'est plus envoyée à son appareil.
+Les chiffres servent à piloter le support : voir où l'équipe est débordée, si les réponses règlent vraiment les problèmes, et ce qu'il faut
+mettre dans le bot. Ils se calculent à partir de ce que l'outil enregistre déjà (conversations, `conversation_events`, compteurs du bot) : aucune
+collecte nouvelle sur les personnes qui écrivent. Une **semaine** va du lundi 00:00 au dimanche 24:00 UTC ; l'écran montre 4 ou 13 semaines
+entières, jamais le jour en cours.
+
+- **F-REPORT-1** (priorité 1, tableau de la semaine), par semaine :
+  1. **demandes reçues** par canal, langue, produit et thème, avec l'écart à la moyenne des 13 semaines précédentes (« tendance ») ;
+  2. **stock** : demandes `Open` au dimanche 24:00, réparties par âge depuis leur ouverture (moins de 3 jours, 3 à 7 jours, plus de 7 jours) ;
+     les demandes `Pending` (en attente du client) et `Snoozed` sont comptées à part ;
+  3. **première réponse** : délai entre l'ouverture et la première réponse publique d'un agent, médiane et p90, et part des demandes
+     dans l'objectif de F-SLA-1 ;
+  4. **résolution** : délai entre l'ouverture et le passage à `Resolved` par un agent, médiane et p90, et part dans l'objectif de F-SLA-1.
+     Les demandes résolues par le système (sans réponse du client, F-CONV-4) sont comptées à part et n'entrent pas dans ce délai ;
+  5. **bot et équipe** : issues du bot (réglé, transmis à l'équipe, parti sans répondre, BOT §11) à côté des demandes résolues par l'équipe ;
+     part des demandes de l'équipe venues du bot, et les sujets du bot qui transmettent le plus ;
+  6. **réouvertures** : part des demandes résolues qui reviennent dans les 7 jours (la même rouverte par le client, ou une nouvelle demande
+     liée à elle par `previous_conversation_id`). Une demande compte une fois, même rouverte plusieurs fois ; satisfaction (CSAT 1 à 5 après
+     résolution, facultatif, P2-T15) et coût IA par jour quand l'IA existe.
+- **F-REPORT-2** : export CSV de chaque tableau, avec les mêmes masquages que l'écran (F-REPORT-5).
+- **F-REPORT-3** (priorité 2, améliorer le bot et les réponses), par semaine :
+  1. **échanges par demande** : nombre de réponses publiques avant résolution, par thème (médiane) ;
+  2. **usage de la bibliothèque de réponses** : combien de fois chaque réponse est insérée, et les réponses jamais utilisées depuis 13 semaines.
+     L'insertion écrit l'événement `ResponseInserted`, qui ne porte que l'identifiant de la réponse et sa langue, jamais de texte ;
+  3. **sujets à automatiser** : thèmes fréquents dont la majorité des demandes est résolue en une seule réponse tirée de la bibliothèque,
+     proposés comme candidats au bot (la décision reste humaine) ;
+  4. **charge par jour et par tranche de 4 heures**, affichée dans le fuseau réglé par l'association, pour caler les créneaux des bénévoles.
+- **F-REPORT-4** : **chiffres par agent** (décision du propriétaire, 16 déc. 2026) : demandes résolues, réponses publiques envoyées, délais
+  médians de première réponse et de résolution des demandes qui lui étaient assignées. Un `admin` voit chaque agent ; un `agent` ne voit que
+  les siens ; `kb_editor` hors `admin` et `viewer` ne voient que les totaux de l'équipe (après P5-T14b, `kb_editor` n'existe plus : ses titulaires sont des
+  agents et voient les leurs). Les agents sont listés par ordre alphabétique, jamais
+  classés, sans note ni palmarès : la justesse prime sur la vitesse.
+- **F-REPORT-5** : **vie privée** : aucune adresse, aucun nom de contact, aucun texte de message ni de note dans un chiffre ou un export ;
+  lecture par le rôle `app_ro` seulement ; « moins de 5 » sous 5 et aucun pourcentage sous 20 demandes, export compris (mêmes règles que
+  BOT §11) ; rien n'est envoyé à un service extérieur, tout est calculé par l'application. Un contact effacé (F-CONTACT-4) reste compté.
+  - **AC-REPORT-1** : sur un jeu de données construit, les chiffres de F-REPORT-1 (volume, tendance, stock par âge, délais médian et p90,
+    part dans l'objectif) sont exactement ceux attendus, semaine par semaine.
+  - **AC-REPORT-2** : une demande résolue par le système n'entre pas dans le délai de résolution et est comptée à part ; une demande rouverte
+    deux fois dans les 7 jours compte une seule réouverture ; une rouverte au 8ᵉ jour n'en compte aucune.
+  - **AC-REPORT-3** : sous 5, l'écran et le CSV disent « moins de 5 » ; sous 20 demandes, aucun pourcentage, à l'écran comme dans le CSV.
+  - **AC-REPORT-4** : un `agent` qui demande les chiffres d'un autre agent reçoit 403 ; un `viewer` ne voit aucun chiffre par agent ; un
+    `admin` voit chaque agent, par ordre alphabétique.
+  - **AC-REPORT-5** : aucun export ne contient d'adresse, de nom de contact ni de texte ; les requêtes passent par `app_ro`.
+  - **AC-REPORT-6** : insérer une réponse de la bibliothèque écrit un `ResponseInserted` sans texte, et le compte de cette réponse augmente de 1.
+  - **AC-REPORT-7** : 13 semaines de chiffres s'affichent en moins de 2 s sur 200 000 demandes synthétiques.
 
 ## 16. Administration et conformité (F-ADMIN, F-GDPR)
 
-- **F-ADMIN-1** : gestion des agents, rôles, équipes, tags, signatures, horaires, boîtes mail connectées, modèles et budgets IA, durées de rétention.
+- **F-ADMIN-1** : gestion des agents, rôles, équipes, tags, signatures, horaires, boîtes mail connectées, modèles et budgets IA, durées de rétention (qui peut quoi : SPEC §0, droits D16 à D20).
 - **F-ADMIN-2** : **journal d'audit** consultable et exportable, chaîné par hachage et exporté chaque jour vers un stockage immuable (Object Lock).
 - **F-GDPR-1** : durées de rétention appliquées par un job quotidien (valeurs par défaut dans SECURITY.md §7).
 - **F-GDPR-2** : registre des traitements et politique de confidentialité publiés (textes fournis par l'association).
-- **F-GDPR-3** : export complet des données de l'association (portabilité, sortie d'outil) : base + fichiers, avec un format documenté.
+- **F-GDPR-3** : export complet des données de l'association (portabilité, sortie d'outil) : base + fichiers, avec un format documenté. Réservé au propriétaire (D21, SPEC §0).
 
 ## 17. Recherche (F-SEARCH)
 

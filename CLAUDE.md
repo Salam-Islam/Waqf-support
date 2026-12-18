@@ -6,28 +6,26 @@ les horaires de prière de leur mosquée. Le support répond aux mosquées et au
 chaque fin de tâche se termine par une explication simple en 5 lignes maximum.
 
 ## Lire avant toute tâche
-- `docs/PLAN.md` : la liste des tâches. Tu ne fais **qu'une tâche à la fois** (identifiant `Px-Ty`).
-- `docs/SPEC.md` : ce que le produit doit faire (exigences `F-…` et critères `AC-…`).
-- `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` : comment c'est construit.
+Lire ce que la tâche touche, pas tout le dossier `docs/` (liste réduite avec l'accord du propriétaire du 9 déc. 2026).
+- **Toujours** : la tâche dans `docs/PLAN.md` (tu ne fais **qu'une tâche à la fois**, identifiant `Px-Ty`) et les exigences `F-…` et critères `AC-…` de `docs/SPEC.md` qu'elle cite.
+- **La section concernée seulement**, selon le sujet : `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` (comment c'est construit ; **Existe** = vérifié dans le code, **Prévu** = pas encore), `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et son éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/SCHEMAS.md` : schémas de ce qui existe dans le code. À mettre à jour **dans la même PR** que tout changement qu'il décrit (sa section 12 dit lequel).
-- Selon le sujet : `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et son éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
-- `docs/TRACEABILITY.md` : quelle tâche et quel test couvrent chaque critère `AC-…`.
-- `docs/DECISIONS.md` : journal de toutes les décisions (une ligne chacune : date, décision, raison, qui, référence). Le lire avant de proposer un changement de direction.
-- `docs/adr/` : décisions déjà prises. Ne les contredis pas sans proposer un nouvel ADR.
-- `docs/ARCHITECTE.md` : rôle de l'architecte, règles de décision (qui décide quoi) et méthode de relecture et de fusion des PR. À suivre pour tout découpage, relecture ou fusion.
+- `docs/TRACEABILITY.md` : quelle tâche et quel test couvrent chaque critère `AC-…` (à mettre à jour, pas à relire en entier).
+- **Avant de proposer un changement de direction** : `docs/DECISIONS.md` (journal, une ligne par décision : date, décision, raison, qui, référence) et `docs/adr/` (ne contredis pas un ADR sans en proposer un nouveau).
+- **Pour découper, relire ou fusionner** : `docs/ARCHITECTE.md` (rôle de l'architecte, qui décide quoi, méthode de relecture et de fusion).
 
 ## Stack (figée par ADR)
-- Rust stable, édition 2024, workspace. axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 + SSE.
+- Rust stable, édition 2024, workspace. axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (SSE prévu, P1-T8c).
 - Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
-- Crates : `domain` (pur, sans I/O) · `mail` · `kb` · `ai` · `store` · `web` · `jobs` · `app` (binaire) · `sim` (simulation) · `testkit`.
+- Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle d'IA et masquage, pas encore branché) · `app` (binaire) · `testkit`. `kb` (fichier d'échange du bot ; base de connaissances prévue). Encore vide : `sim`.
 
 ## Commandes (via `just`)
 - `just check` : fmt + clippy `-D warnings` + nextest (sur un vrai PostgreSQL : chaque requête SQL est exécutée par un test) + cargo-deny. Les requêtes ne sont pas vérifiées à la compilation (pas de macro `query!`). **Doit être vert avant de déclarer fini.**
 - `just test-crate <nom>` : tests d'une seule crate (à préférer pendant le travail, c'est plus rapide).
 - `just db-up` / `just db-reset` : PostgreSQL de dev (Docker).
 - `just mail-up` : serveur IMAP de test (Dovecot) ; `just mail-test` : contrat IMAP rejoué dessus.
-- `just kani` : preuves formelles (lent, plutôt en CI) · `just sim SEED=n` : rejouer une simulation.
-- `just e2e` : Playwright · `just eval` : jeu doré IA (consomme de l'API, à lancer seulement si demandé).
+- `just kani` : preuves formelles (lent, plutôt en CI) · `just e2e` : Playwright · `just mutants-diff` : test de mutation sur le diff (la CI le lance sur chaque PR).
+- Pas encore là : `just sim` (P2-T1) et `just eval` (jeu doré IA, P6-T6).
 
 ## Méthode obligatoire
 1. Lis la tâche dans `docs/PLAN.md`. Résume-la en moins de 10 lignes, liste les tests d'acceptation que tu vas écrire,

@@ -1,6 +1,7 @@
 # ADR 0016 — Bot : changements en attente en document, versions autonomes en ajout seul, textes figés à la mise en ligne, JSON pour l'échange
 
-- Statut : accepté (15 décembre 2026, validé par le propriétaire avec la spécification de l'éditeur du bot, décisions V1 à V6).
+- Statut : accepté (15 décembre 2026, validé par le propriétaire avec la spécification de l'éditeur du bot, décisions V1 à V6). Décision 1
+  (plan indenté) et option écartée « graphe libre avec éditeur à flèches » remplacées le 17 décembre 2026 par l'ADR 0019.
 - Contexte : le bot à boutons est une surface de diffusion de masse vers le public, pour moitié en arabe. L'équipe (cinq à six bénévoles) doit
   pouvoir le lire, le corriger et revenir en arrière sans code, et les réponses du bot sont aussi des macros des agents (P1-T12). La
   spécification précédente (F-BOT-1) prévoyait un arbre en YAML, des versions numérotées et des macros copiées depuis l'arbre (ancienne
