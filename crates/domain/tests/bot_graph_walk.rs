@@ -324,3 +324,65 @@ proptest! {
         }
     }
 }
+
+/// Trois parcours à déclencheur (site sous /aide ; arabe ; application), puis le défaut ; un sous-parcours.
+#[cfg(test)]
+fn routes() -> Vec<Flow> {
+    let team = |start: u32| vec![begin(start, Some(start + 1)), block(start + 1, BlockKind::Team)];
+    vec![
+        flow(1, trigger(vec![Channel::Site], &["/aide"], vec![]), team(1)),
+        flow(2, trigger(vec![], &[], vec![Locale::parse("ar").unwrap()]), team(10)),
+        flow(3, trigger(vec![Channel::App], &[], vec![]), team(20)),
+        flow(4, FlowKind::Default, team(30)),
+        flow(
+            9,
+            FlowKind::Sub { exits: vec![name("Fin")] },
+            vec![begin(90, Some(91)), block(91, BlockKind::SubEnd { exit: 0 })],
+        ),
+    ]
+}
+
+#[cfg(test)]
+fn any_visit() -> impl Strategy<Value = Visit> {
+    let page = proptest::option::of(prop_oneof![Just("/aide"), Just("/aide/compte"), Just("/aidex"), Just("/")]);
+    let channel = prop_oneof![Just(Channel::Site), Just(Channel::App)];
+    (channel, page, prop_oneof![Just("fr"), Just("ar"), Just("en")]).prop_map(|(channel, page, locale)| Visit {
+        channel,
+        page: page.map(|p| PathPrefix::parse(p).unwrap()),
+        locale: Locale::parse(locale).unwrap(),
+    })
+}
+
+proptest! {
+    /// AC-BOT-11 : le premier parcours non arrêté dont chaque critère correspond (liste vide = tout, page sous un
+    /// préfixe par segment), sinon le défaut s'il n'est pas arrêté, sinon le formulaire ; jamais un sous-parcours ;
+    /// arrêter un sous-parcours ou un parcours inconnu ne change rien.
+    #[test]
+    fn ac_p5_t10_route_first_matching_flow(
+        visit in any_visit(),
+        stopped in proptest::collection::vec(prop_oneof![1u32..5, Just(7), Just(9)], 0..4),
+    ) {
+        let graph = Graph::new(routes()).unwrap();
+        let stopped: Vec<FlowId> = stopped.into_iter().map(f).collect();
+        let page = visit.page.as_ref().map(|p| p.as_str().to_owned());
+        let under_aide = page.as_deref().is_some_and(|p| p == "/aide" || p.starts_with("/aide/"));
+        let wanted = [
+            (1, visit.channel == Channel::Site && under_aide),
+            (2, visit.locale.as_str() == "ar"),
+            (3, visit.channel == Channel::App),
+            (4, true),
+        ]
+        .into_iter()
+        .find(|(id, fits)| *fits && !stopped.contains(&f(*id)))
+        .map(|(id, _)| f(id));
+        prop_assert_eq!(choose(&graph, &stopped, &visit), wanted);
+    }
+
+    /// AC-BOT-17 : un parcours arrêté donne la même réponse que le même bot sans ce parcours.
+    #[test]
+    fn ac_p5_t10_stopped_flow_same_as_absent(visit in any_visit(), gone in 1u32..5) {
+        let graph = Graph::new(routes()).unwrap();
+        let without = Graph::new(routes().into_iter().filter(|fl| fl.id != f(gone)).collect()).unwrap();
+        prop_assert_eq!(choose(&graph, &[f(gone)], &visit), choose(&without, &[], &visit));
+    }
+}
