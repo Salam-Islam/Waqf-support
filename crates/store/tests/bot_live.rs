@@ -243,3 +243,20 @@ async fn ac_p5_t3_restore_without_version(pool: PgPool) -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     Ok(())
 }
+
+/// P5-T14b1 : un propriétaire compte comme administrateur (ADR 0020) : il reçoit l'alerte d'arrêt et compte parmi les
+/// deux administrateurs exigés pour relancer.
+#[sqlx::test]
+async fn ac_p5_t14_owner_counts_as_admin_for_bot(pool: PgPool) -> R {
+    setup(&pool, true).await?;
+    sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
+    stop(&pool, StopReason::AccountAtRisk).await?;
+    let alerts: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'agent_id' FROM outbox WHERE payload->>'template' = 'bot_stopped' ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(alerts, [ADMIN, ADMIN2]);
+    assert_eq!(resume(&pool).await, Ok(Live::Running { version: 2 }));
+    Ok(())
+}

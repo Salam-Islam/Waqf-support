@@ -13,12 +13,12 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 |---|---|---|
 | AC-RBAC-1-1 | P1-T8b, P1-T9a | `ac_p1_t8_viewer_cannot_see_reply_button`, `ac_p1_t9a_viewer_reply_forbidden` |
 | AC-RBAC-1-2 | P0-T4 | `ac_p0_t4_permission_matrix_exhaustive` |
-| AC-RBAC-2-1 | P5-T14 | `ac_p5_t14_rights_table_exhaustive`, `ac_p5_t14_grant_on_non_agent_refused`, `ac_p5_t14_grant_dependencies_enforced` |
+| AC-RBAC-2-1 | P5-T14 | `ac_p5_t14_rights_table_exhaustive`, `ac_p5_t14_grant_on_non_agent_refused`, `ac_p5_t14_grant_dependencies_enforced`, `ac_p5_t14_owner_has_every_admin_capability`, `ac_p5_t14_owner_read_and_assignable`, `ac_p5_t14_owner_counts_as_admin_for_bot` |
 | AC-RBAC-2-2 | P5-T14 | `ac_p5_t14_viewer_attachment_forbidden` |
 | AC-RBAC-2-3 | P5-T14 | `ac_p5_t14_kb_editor_converted` |
-| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds` |
+| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds`, `ac_p5_t14_grants_read_back`, `ac_p5_t14_grants_schema_constraints` |
 | AC-RBAC-4-1 | P5-T14 | `ac_p5_t14_cannot_change_own_rights` |
-| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_owner_only_by_server_command` |
+| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command` |
 | AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command` |
 | AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced` |
 | AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
