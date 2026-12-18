@@ -405,7 +405,7 @@ pub(crate) async fn write_version(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', 'bot.published:' || $1 || ':' || id,
                 jsonb_build_object('template', $2::text, 'agent_id', id::text, 'version', $1)
-         FROM agents WHERE role = 'admin' AND disabled_at IS NULL",
+         FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL",
     )
     .bind(number)
     .bind(template)

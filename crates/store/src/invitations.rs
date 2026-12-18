@@ -140,7 +140,8 @@ pub(crate) fn role_entry(
     Ok(AuditEntry { actor, action: AuditCode::from_static(action)?, target, ip_hash: None, details })
 }
 
-/// Invitation du premier admin (P0-T8c) : sans créateur, rôle admin, créée seulement si aucun agent n'existe,
+/// Invitation du premier compte (P0-T8c) : sans créateur, rôle propriétaire depuis P5-T14b2 (ADR 0020), créée seulement
+/// si aucun agent n'existe,
 /// et inscrite à l'audit dans la même transaction (sans l'adresse : ni email ni phrase dans l'audit).
 pub async fn create_bootstrap(
     conn: &mut PgConnection,
@@ -152,7 +153,7 @@ pub async fn create_bootstrap(
     let mut tx = conn.begin().await?;
     let created = sqlx::query(
         "INSERT INTO agent_invitations (token_hash, email, role, expires_at)
-         SELECT $1, $2, 'admin',
+         SELECT $1, $2, 'owner',
                 to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          WHERE NOT EXISTS (SELECT 1 FROM agents)",
     )
@@ -164,7 +165,7 @@ pub async fn create_bootstrap(
     if created.rows_affected() != 1 {
         return Err(InvitationError::AgentsExist);
     }
-    let entry = role_entry(AuditActor::System, "agent.invitation.bootstrap", None, Role::Admin)?;
+    let entry = role_entry(AuditActor::System, "agent.invitation.bootstrap", None, Role::Owner)?;
     audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(())

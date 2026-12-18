@@ -17,6 +17,7 @@ pub mod inbox;
 pub mod ingest;
 pub mod invitations;
 pub mod mailboxes;
+pub mod owners;
 pub mod passkeys;
 pub mod recipient;
 pub mod recovery;

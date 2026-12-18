@@ -158,7 +158,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 33] = [
+    let more_objects: [(&str, &str, &str); 34] = [
+        // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
+        ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
         // changements en attente sur une ligne, gestes vidés à la mise en ligne.
         ("app_rw", "bot_versions", "INSERT SELECT"),
