@@ -109,6 +109,16 @@ fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
     Ok(())
 }
 
+/// P5-T14a : le propriétaire a d'office tout ce que peut l'administrateur (rôles emboîtés, ADR 0020), et la base ne peut
+/// pas encore le donner (`Role::parse` l'ignore jusqu'à la migration de P5-T14b).
+#[test]
+fn ac_p5_t14_owner_has_every_admin_capability() -> TestResult {
+    assert_eq!(granted(&active(1, Role::Owner)?), [true; 6]);
+    assert_eq!(Role::parse("owner"), None);
+    assert!(!Role::ALL.contains(&Role::Owner));
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t4_disabled_agent_gets_no_capability() -> TestResult {
     for role in Role::ALL {
