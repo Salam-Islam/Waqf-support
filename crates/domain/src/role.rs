@@ -6,14 +6,13 @@ pub enum Role {
     Agent,
     KbEditor,
     Viewer,
-    /// Propriétaire (ADR 0020). Absent de `ALL` et de `parse` tant que la base ne connaît pas la valeur (P5-T14b) :
-    /// aucun compte lu en base ne peut l'avoir d'ici là.
+    /// Propriétaire (ADR 0020), nommé seulement par une commande du serveur (G9).
     Owner,
 }
 
 impl Role {
     /// Rôles de l'énumération SQL, dans son ordre.
-    pub const ALL: [Role; 4] = [Role::Admin, Role::Agent, Role::KbEditor, Role::Viewer];
+    pub const ALL: [Role; 5] = [Role::Admin, Role::Agent, Role::KbEditor, Role::Viewer, Role::Owner];
 
     #[must_use]
     pub fn as_str(&self) -> &'static str {
