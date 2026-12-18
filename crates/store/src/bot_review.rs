@@ -11,7 +11,7 @@ use domain::bot::Message;
 use domain::bot::{Finding, Outline, Ready, ResponseUse, TopicKind, check, ready};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
 use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
-use kb::bot_format::{self, CitedResponse, Exchange};
+use kb::bot_format::{self, CitedResponse, Exchange, FormatError};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
@@ -82,7 +82,15 @@ const ENCODING: &[u8] = b"waqf-bot-content/format-1\n";
 
 fn digest(served: &[Locale], exchange: &Exchange) -> Result<ContentDigest, BotStoreError> {
     let codes: Vec<&str> = served.iter().map(Locale::as_str).collect();
-    Ok(content_of(&codes, &bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?))
+    Ok(content_of(&codes, &file(exchange)?))
+}
+
+/// Le fichier des textes d'une version ; un bot trop gros pour être relu est refusé ici, avant toute écriture.
+fn file(exchange: &Exchange) -> Result<Vec<u8>, BotStoreError> {
+    bot_format::write(exchange).map_err(|e| match e {
+        FormatError::TooLarge => BotStoreError::TooLarge,
+        _ => BotStoreError::Corrupt,
+    })
 }
 
 /// Empreinte du contenu à partir des langues servies et des octets du fichier d'échange (ceux de `bot_versions.texts`).
@@ -374,8 +382,7 @@ pub(crate) struct Stored {
 
 impl Stored {
     fn of(done: &Ready, exchange: &Exchange) -> Result<Self, BotStoreError> {
-        let texts = String::from_utf8(bot_format::write(exchange).map_err(|_| BotStoreError::Corrupt)?)
-            .map_err(|_| BotStoreError::Corrupt)?;
+        let texts = String::from_utf8(file(exchange)?).map_err(|_| BotStoreError::Corrupt)?;
         let plan = String::from_utf8(bot_format::write_plan(done.outline()).map_err(|_| BotStoreError::TooLarge)?)
             .map_err(|_| BotStoreError::Corrupt)?;
         let languages = done.served().iter().map(|l| l.as_str().to_owned()).collect();

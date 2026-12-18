@@ -348,13 +348,14 @@ fn parse(bytes: &[u8]) -> Result<(Outline, Vec<ResponseFile>), FormatError> {
     Ok((Outline::from_lines(lines, next_id)?, file.responses))
 }
 
-/// Écrit le fichier canonique : clés dans un ordre fixe, langues et réponses triées, retrait de deux espaces.
+/// Écrit le fichier canonique : clés dans un ordre fixe, langues et réponses triées, retrait de deux espaces. Refusé
+/// au-delà de `BOT_FILE_MAX_BYTES`, la limite de [`read`] : ce qui est écrit, et gardé dans une version, se relit.
 pub fn write(exchange: &Exchange) -> Result<Vec<u8>, FormatError> {
     let mut file = file(exchange.outline());
     file.responses = exchange.responses().iter().map(response_file).collect();
     let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
     out.push(b'\n');
-    Ok(out)
+    bounded(out)
 }
 
 fn response_file(r: &CitedResponse) -> ResponseFile {

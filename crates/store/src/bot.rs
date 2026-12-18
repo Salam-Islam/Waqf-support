@@ -21,7 +21,8 @@ pub enum BotStoreError {
     Conflict,
     #[error("geste refusé : {0}")]
     Edit(BotError),
-    #[error("plan trop gros")]
+    /// Plan, ou fichier des textes d'une version, au-delà de `BOT_FILE_MAX_BYTES` ; ou trop de langues servies.
+    #[error("bot trop gros")]
     TooLarge,
     /// `BOT_DRAFT_OPS_MAX` gestes depuis la version en ligne : il faut mettre en ligne ou repartir de la version.
     #[error("trop de gestes en attente")]
