@@ -590,6 +590,7 @@ erDiagram
   agents ||--o{ agent_recovery_codes : "possède"
   agents ||--o{ sessions : "ouvre"
   agents ||--o{ agent_invitations : "invite"
+  agents ||--o{ agent_grants : "reçoit"
   agents ||--o{ team_members : "membre"
   teams ||--o{ team_members : "compose"
   agents ||--o{ settings : "modifie"
@@ -609,6 +610,13 @@ erDiagram
     text kind
     timestamptz expires_at
     timestamptz revoked_at
+  }
+  agent_grants {
+    uuid agent_id PK
+    agent_grant grant_name PK
+    uuid granted_by FK
+    timestamptz granted_at
+    timestamptz ends_at
   }
   agent_invitations {
     bytea token_hash PK
