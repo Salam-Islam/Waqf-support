@@ -7,7 +7,7 @@ use domain::authz::{CanEditKb, can_edit_kb};
 use domain::bot::{Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::response::AllowedLinks;
 use domain::role::Role;
-use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp};
+use domain::{AgentId, BotOpId, Locale, ResponseId, Timestamp, limits};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use store::bot::{self, BotStoreError, Live};
@@ -362,5 +362,61 @@ async fn ac_p5_t3_rollback_and_publish_one_wins(pool: PgPool) -> R {
     let (back, forward) = (back.await?, forward.await?);
     assert!(matches!((&back, &forward), (Ok(3), Err(_)) | (Err(_), Ok(3))), "{back:?} {forward:?}");
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 3);
+    Ok(())
+}
+
+/// Le retour arrière a son propre quota par compte sur 24 heures écoulées (relecture de sécurité du 17 déc. 2026, M3) :
+/// au-delà, refus sans rien écrire ; les retours de plus de 24 heures ne comptent plus.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_quota_per_account(pool: PgPool) -> R {
+    setup(&pool).await?;
+    let max = u32::try_from(limits::BOT_ROLLBACK_PER_DAY_MAX)?;
+    for i in 0..max {
+        let live = u64::from(i) + 2;
+        assert_eq!(rollback(&pool, 10 + i, live - 1).await, Ok(live + 1));
+    }
+    let live = u64::from(max) + 2;
+    assert_eq!(rollback(&pool, 10 + max, live - 1).await, Err(BotStoreError::Quota));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, i64::from(max) + 2);
+    sqlx::query("UPDATE bot_versions SET created_at = created_at - interval '24 hours' WHERE number = 3")
+        .execute(&pool)
+        .await?;
+    assert_eq!(rollback(&pool, 10 + max, live - 1).await, Ok(live + 1));
+    Ok(())
+}
+
+/// Attend qu'une écriture soit bloquée sur la chaîne d'audit tenue par le test (au plus 4 s), pour que son instantané
+/// soit pris avant la validation de l'autre transaction : sans cela le test pourrait passer sans rien rejouer.
+async fn blocked_on_audit(pool: &PgPool) -> R {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err("aucune écriture en attente de la chaîne d'audit".into())
+}
+
+/// Une ligne d'audit écrite par une autre transaction pendant le retour : le retour est rejoué au lieu d'échouer.
+#[sqlx::test]
+async fn ac_p5_t3_rollback_survives_concurrent_audit(pool: PgPool) -> R {
+    setup(&pool).await?;
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'test.other', NULL, NULL, '{}'::jsonb)")
+        .execute(&mut *other)
+        .await?;
+    let p = pool.clone();
+    let returning = tokio::spawn(async move { rollback(&p, 5, 1).await });
+    blocked_on_audit(&pool).await?;
+    other.commit().await?;
+    assert_eq!(returning.await?, Ok(3));
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.rollback'").await?, 1);
+    let broken: Option<i64> = sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&pool).await?;
+    assert_eq!(broken, None);
     Ok(())
 }

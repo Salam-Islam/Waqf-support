@@ -6,10 +6,13 @@
 
 use std::collections::BTreeMap;
 
+mod compare;
 mod convert;
+pub mod layout;
 mod ops;
 mod table;
 pub mod walk;
+pub use compare::{GraphChange, TextOf, compare};
 pub use convert::{ConvertError, from_outline};
 pub use ops::{GraphDraft, GraphOp, GraphOpError};
 pub use table::{Entry, Row, TableError, compile, compile_within};
@@ -78,6 +81,9 @@ pub struct FlowId(u32);
 impl FlowId {
     pub fn new(n: u32) -> Result<Self, GraphError> {
         if n == 0 { Err(GraphError::Invalid) } else { Ok(Self(n)) }
+    }
+    pub fn get(self) -> u32 {
+        self.0
     }
 }
 
@@ -251,6 +257,7 @@ impl Graph {
                 }
                 FlowKind::Main(t)
                     if t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX
+                        || t.locales.len() > limits::BOT_LANGUAGES_MAX
                         || !(distinct(&t.paths) && distinct(&t.channels) && distinct(&t.locales)) =>
                 {
                     return Err(GraphError::Trigger(flow.id));

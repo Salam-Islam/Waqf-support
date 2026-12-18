@@ -32,8 +32,9 @@ pub enum BotStoreError {
     /// Le contenu a changé depuis la relecture (empreinte différente) : il faut relire.
     #[error("contenu changé depuis la relecture")]
     Changed,
-    /// `BOT_PUBLISH_PER_DAY_MAX` mises en ligne par ce compte sur les dernières 24 heures écoulées.
-    #[error("quota de mises en ligne atteint")]
+    /// `BOT_PUBLISH_PER_DAY_MAX` mises en ligne, ou `BOT_ROLLBACK_PER_DAY_MAX` retours, par ce compte sur les
+    /// dernières 24 heures écoulées.
+    #[error("quota de mises en ligne ou de retours atteint")]
     Quota,
     /// Aucune version : rien à relancer, et la première version vient d'une commande du serveur.
     #[error("aucune version du bot")]
@@ -51,6 +52,9 @@ pub enum BotStoreError {
     /// Des écarts marqués par un retour arrière attendent d'être confirmés ou annulés un par un.
     #[error("changements écartés par un retour arrière à confirmer ou annuler")]
     Discarded,
+    /// La chaîne d'audit a été allongée par d'autres à chaque essai (`BOT_VERSION_WRITE_TRIES_MAX`) : à refaire.
+    #[error("journal d'audit occupé")]
+    Busy,
     /// Une valeur lue en base ne passe pas le domaine.
     #[error("bot illisible en base")]
     Corrupt,

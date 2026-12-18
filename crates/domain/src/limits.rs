@@ -502,6 +502,11 @@ pub const BOT_UNDO_MAX: usize = 50;
 pub const BOT_DRAFT_OPS_MAX: usize = 5_000;
 /// Mises en ligne d'un compte sur 24 heures écoulées (BOT §6) ; revenir à la version d'avant et retirer un sujet n'y comptent pas.
 pub const BOT_PUBLISH_PER_DAY_MAX: usize = 20;
+/// Retours à la version d'avant d'un compte sur 24 heures écoulées : hors du quota des mises en ligne, mais bornés
+/// (chaque retour écrit une version entière et alerte chaque administrateur).
+pub const BOT_ROLLBACK_PER_DAY_MAX: usize = 10;
+/// Essais d'une écriture de version du bot quand une autre transaction a allongé la chaîne d'audit entre-temps.
+pub const BOT_VERSION_WRITE_TRIES_MAX: usize = 3;
 /// Textes de réponse lus pour une relecture du bot : un par sujet et par langue servie, au plus.
 pub const BOT_CITED_TEXTS_MAX: usize = BOT_THEMES_MAX * BOT_TOPICS_PER_THEME_MAX * BOT_LANGUAGES_MAX;
 /// Fichier d'échange du bot (BOT §8), au plus ; au-delà, refusé en bloc avant lecture.
@@ -538,3 +543,7 @@ pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;
 // Une marche tient dans un parcours, un parcours dans le bot.
 const _: () = assert!(BOT_DEPTH_MAX < BOT_FLOW_BLOCKS_MAX && BOT_FLOW_BLOCKS_MAX <= BOT_BLOCKS_MAX);
 const _: () = assert!(BOT_DEPTH_ADVICE < BOT_DEPTH_MAX && BOT_FLOW_BLOCKS_ADVICE < BOT_FLOW_BLOCKS_MAX);
+
+// Rôles et droits (SPEC §0, ADR 0020) : durée d'un droit en plus « mettre en ligne » ou « relancer le bot », en jours de 24 h écoulées.
+pub const GRANT_MIN_DAYS: u16 = 1;
+pub const GRANT_MAX_DAYS: u16 = 90;

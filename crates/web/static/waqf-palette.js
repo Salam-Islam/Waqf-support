@@ -140,6 +140,53 @@
       }
     };
 
+    // Actions de la macro insérée (P1-T12e4) : une puce par action sous le champ, avec son champ caché du formulaire et
+    // un bouton pour la retirer. Une seconde macro ajoute ses étiquettes (sans dépasser le plafond) et remplace
+    // l'assignation et le statut quand elle en a. Rend le nombre d'actions en file, annoncé sous le champ. Elles partent avec la réponse ; le serveur les vérifie de nouveau.
+    const actions = document.getElementById("reply-actions");
+    const queued = actions?.querySelector("ul");
+    function queue(list) {
+      if (!actions || !queued || !Array.isArray(list)) return 0;
+      const max = Number(actions.dataset.tagsMax) || 0;
+      for (const item of list) {
+        const { name, value, label } = item ?? {};
+        if (!["macro_tag", "macro_assign", "macro_status"].includes(name)) continue;
+        if (typeof value !== "string" || typeof label !== "string") continue;
+        const same = Array.from(queued.querySelectorAll("input")).filter((input) => input.name === name);
+        if (name !== "macro_tag") for (const input of same) input.closest("li")?.remove();
+        else if (same.some((input) => input.value === value) || same.length >= max) continue;
+        const chip = document.createElement("li");
+        chip.className = "chip reply-action";
+        const kind = { macro_tag: actions.dataset.labelKind, macro_assign: actions.dataset.assignKind }[name];
+        if (kind) {
+          const span = document.createElement("span");
+          span.className = "chip-kind";
+          span.textContent = kind;
+          chip.append(span, " ");
+        }
+        const text = document.createElement("bdi");
+        text.textContent = label;
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "reply-action-remove";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", `${actions.dataset.remove ?? ""} ${kind ?? ""} ${label}`.replace(/\s+/g, " ").trim());
+        remove.addEventListener("click", () => {
+          chip.remove();
+          actions.hidden = queued.children.length === 0;
+          field.focus();
+        });
+        chip.append(text, input, remove);
+        queued.append(chip);
+      }
+      actions.hidden = queued.children.length === 0;
+      return queued.children.length;
+    }
+
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
     // `insertText` garde l'annulation (Ctrl Z). L'avertissement dit un repli de langue ou une valeur restée vide.
     function insert(id) {
@@ -172,6 +219,8 @@
           };
           if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
+          const count = queue(data.actions);
+          if (count > 0) lines.push(`${actions?.dataset.queued ?? ""} ${count}`);
           note.textContent = lines.join(" · ");
         })
         .catch((code) => {

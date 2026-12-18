@@ -22,24 +22,25 @@ fn active(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> 
 
 /// Ce qu'un rôle peut faire, d'après SPEC §0. `✓` = permis.
 /// Colonnes : répondre, note, traiter (assigner, taguer, statut), administrer, éditer la base de connaissances, inviter.
-const MATRIX: [(Role, [bool; 6]); 4] = [
+const MATRIX: [(Role, [bool; 6]); 5] = [
     (Role::Admin, [true, true, true, true, true, true]),
     (Role::Agent, [true, true, true, false, false, false]),
     (Role::KbEditor, [true, true, true, false, true, false]),
     (Role::Viewer, [false, false, false, false, false, false]),
+    (Role::Owner, [true, true, true, true, true, true]),
 ];
 
 /// Commandes de conversation × rôle, d'après SPEC §0 (« lire et traiter », notes, tags ; `viewer` : lecture seule).
-/// Rôles dans l'ordre de `Role::ALL` : admin, agent, `kb_editor`, viewer.
-const COMMANDS: [(&str, [bool; 4]); 8] = [
-    ("note", [true, true, true, false]),
-    ("assign", [true, true, true, false]),
-    ("tag", [true, true, true, false]),
-    ("snooze", [true, true, true, false]),
-    ("resolve", [true, true, true, false]),
-    ("reopen", [true, true, true, false]),
-    ("unsnooze", [true, true, true, false]),
-    ("spam", [true, true, true, false]),
+/// Rôles dans l'ordre de `Role::ALL` : admin, agent, `kb_editor`, viewer, owner.
+const COMMANDS: [(&str, [bool; 5]); 8] = [
+    ("note", [true, true, true, false, true]),
+    ("assign", [true, true, true, false, true]),
+    ("tag", [true, true, true, false, true]),
+    ("snooze", [true, true, true, false, true]),
+    ("resolve", [true, true, true, false, true]),
+    ("reopen", [true, true, true, false, true]),
+    ("unsnooze", [true, true, true, false, true]),
+    ("spam", [true, true, true, false, true]),
 ];
 
 fn granted(p: &Principal) -> [bool; 6] {
@@ -109,6 +110,15 @@ fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
     Ok(())
 }
 
+/// P5-T14a : le propriétaire a d'office tout ce que peut l'administrateur (rôles emboîtés, ADR 0020) ; la base le
+/// connaît depuis P5-T14b (migration 0048).
+#[test]
+fn ac_p5_t14_owner_has_every_admin_capability() -> TestResult {
+    assert_eq!(granted(&active(1, Role::Owner)?), [true; 6]);
+    assert_eq!(Role::parse("owner"), Some(Role::Owner));
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t4_disabled_agent_gets_no_capability() -> TestResult {
     for role in Role::ALL {
@@ -130,7 +140,7 @@ fn ac_p0_t4_capability_carries_its_agent() -> TestResult {
 #[test]
 fn ac_p0_t4_role_names_match_sql_enum() {
     let names: Vec<&str> = Role::ALL.iter().map(Role::as_str).collect();
-    assert_eq!(names, ["admin", "agent", "kb_editor", "viewer"]);
+    assert_eq!(names, ["admin", "agent", "kb_editor", "viewer", "owner"]);
     assert_eq!(Role::parse("kb_editor"), Some(Role::KbEditor));
     assert_eq!(Role::parse("Admin"), None);
 }
