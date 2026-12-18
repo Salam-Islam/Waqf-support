@@ -4,6 +4,7 @@
 
 use domain::authz::{can_admin, can_note};
 use domain::bot::StopReason;
+use domain::response::AllowedLinks;
 use domain::role::Role;
 use domain::{AgentId, Timestamp};
 use sqlx::PgPool;
@@ -34,7 +35,8 @@ async fn resume(pool: &PgPool) -> Result<Live, BotStoreError> {
         .map_err(|_| BotStoreError::Corrupt)?;
     let cap = can_admin(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
-    bot_live::resume(&mut conn, &cap, now().map_err(|_| BotStoreError::Corrupt)?).await
+    let allowed = AllowedLinks::parse(&["aide.example.org/articles"]).map_err(|_| BotStoreError::Corrupt)?;
+    bot_live::resume(&mut conn, None, &cap, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
@@ -57,11 +59,17 @@ async fn setup(pool: &PgPool, version: bool) -> R {
         )
         .execute(pool)
         .await?;
+        // Version 2 lisible, aux empreintes exactes : la relance la recontrôle.
         sqlx::query(
             "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
-             VALUES (2, 'publish', '{fr}', '{}', '{}', sha256('a'), sha256('b'), $1::uuid, now())",
+             SELECT 2, 'publish', '{fr}', '{}', t, c,
+                    sha256(convert_to('waqf-bot-version/1' || chr(10) || '2' || chr(10) || 'publish' || chr(10), 'UTF8') || c),
+                    $1::uuid, now()
+             FROM (SELECT t, sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || t, 'UTF8')) AS c
+                   FROM (SELECT $2::text AS t) AS texts) AS content",
         )
         .bind(AGENT)
+        .bind(r#"{"format":1,"welcome":{"fr":"Bonjour."},"themes":[],"responses":[]}"#)
         .execute(pool)
         .await?;
         sqlx::query("UPDATE bot_live SET version = 2, state = 'running'").execute(pool).await?;
