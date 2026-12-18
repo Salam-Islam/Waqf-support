@@ -201,6 +201,8 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
   réponse absente de la bibliothèque est créée ; une réponse déjà citée par la version en ligne reçoit une nouvelle révision, sans effet avant
   la mise en ligne ; une réponse existante qui sert de macro sans être citée par le bot n'est pas modifiée et figure dans la liste des écarts à
   régler à la main. Rejouer le même import ne change rien.
+- La même limite de 512 Kio vaut à l'écriture : un bot dont le fichier des textes la dépasse est refusé comme trop gros dès la relecture,
+  puis à la mise en ligne et à la première version ; il n'est jamais mis en ligne pour être jugé illisible ensuite.
 - Un fichier de plus de 512 Kio, d'un format futur, avec une clé inconnue ou en double, ou mal formé, est refusé en bloc ; l'erreur ne répète
   aucune valeur du fichier.
 - Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
