@@ -709,3 +709,76 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries(pool: PgPool) -> R {
     assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 1);
     Ok(())
 }
+
+/// Relecture de sécurité du 17 déc. 2026 (G1) : un bot dont le fichier des textes dépasse `BOT_FILE_MAX_BYTES` est
+/// refusé comme trop gros dès la relecture et à l'écriture d'une version. Avant, il était mis en ligne puis jugé
+/// illisible au chargement (bot arrêté, retour arrière impossible). Neuf réponses de 1 200 caractères en 26 langues.
+#[sqlx::test]
+async fn ac_p5_t3_oversized_bot_refused_before_live(pool: PgPool) -> R {
+    for (id, role) in [(KB, "kb_editor"), (ADMIN, "admin")] {
+        sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
+            .bind(id)
+            .bind(role)
+            .execute(&pool)
+            .await?;
+    }
+    let codes: Vec<String> = [
+        "fr", "en", "es", "de", "it", "pt", "nl", "tr", "id", "ms", "sq", "bs", "sw", "ha", "so", "wo", "ff", "ro",
+        "pl", "sv", "da", "no", "fi", "cs", "hr", "sl",
+    ]
+    .iter()
+    .map(|c| (*c).to_owned())
+    .collect();
+    let served = codes.iter().map(|c| Locale::parse(c)).collect::<Result<Vec<_>, _>>()?;
+    let label = |text: &str| {
+        Ok::<_, Box<dyn std::error::Error>>(Texts::new(
+            served.iter().map(|l| Ok((*l, Label::parse(text)?))).collect::<R<Vec<_>>>()?,
+        )?)
+    };
+    let msg = |text: &str| {
+        Ok::<_, Box<dyn std::error::Error>>(Texts::new(
+            served.iter().map(|l| Ok((*l, Message::parse(text)?))).collect::<R<Vec<_>>>()?,
+        )?)
+    };
+    let mut lines = vec![
+        Line::Welcome { message: msg("Bonjour.")? },
+        Line::Theme { id: TopicId::new(1)?, label: label("Compte")?, message: msg("Quel souci ?")? },
+    ];
+    let body = "é".repeat(limits::BOT_ANSWER_MAX_CHARS);
+    for n in 1..=9_u32 {
+        let id = format!("0193b5f0-0000-7000-8000-0000000000b{n}");
+        let (kind, mark) = (TopicKind::Answer(ResponseId::parse(&id)?), TopicMark::Ordinary);
+        lines.push(Line::Topic { id: TopicId::new(n + 1)?, label: label("Sujet")?, kind, mark });
+        sqlx::query(
+            "INSERT INTO responses (id, title, scope, owner_id, verified_at, created_at)
+             VALUES ($1::uuid, 'Sujet', 'public', $2::uuid, now(), now())",
+        )
+        .bind(&id)
+        .bind(KB)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO response_revisions
+               (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
+             SELECT $1::uuid, lang, 1, $2, '[]', CASE WHEN lang <> 'fr' THEN 1 END, $3::uuid, now()
+             FROM unnest($4::text[]) AS lang",
+        )
+        .bind(&id)
+        .bind(&body)
+        .bind(KB)
+        .bind(&codes)
+        .execute(&pool)
+        .await?;
+    }
+    let mut conn = pool.acquire().await?;
+    bot::start(&mut conn, &editor()?, op(1)?, &Outline::from_lines(lines, 20)?, now()?).await?;
+    assert_eq!(bot_review::review(&mut conn, &served, &allowed()?).await.err(), Some(BotStoreError::TooLarge));
+    let any = ContentDigest::parse_hex(&"00".repeat(32))?;
+    assert_eq!(
+        bot_review::first_version(&mut conn, &served, &any, &allowed()?, now()?).await,
+        Err(BotStoreError::TooLarge)
+    );
+    conn.close().await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 0);
+    Ok(())
+}

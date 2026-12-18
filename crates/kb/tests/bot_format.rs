@@ -467,3 +467,37 @@ fn ac_p5_t3_rollback_compares_without_link_list() {
     assert!(read_for_compare(bad.as_bytes()).is_err());
     assert!(read_for_compare(b"{\"format\": 1}").is_err());
 }
+
+/// Relecture de sécurité du 17 déc. 2026 (G1) : une seule limite pour écrire et relire. Un bot que `read` refuserait
+/// comme trop gros n'est jamais écrit : sans cela il serait mis en ligne puis jugé illisible au chargement.
+#[test]
+fn ac_p5_t3_write_refuses_what_read_refuses() {
+    let codes: Vec<String> = (b'a'..=b'z').take(limits::BOT_LANGUAGES_MAX).map(|c| format!("q{}", c as char)).collect();
+    let body = "字".repeat(limits::BOT_ANSWER_MAX_CHARS);
+    let big = |n: u8| CitedResponse {
+        id: rid(n),
+        title: ResponseTitle::parse("Réponse").unwrap(),
+        official: false,
+        texts: codes
+            .iter()
+            .map(|c| (lang(c), ResponseText::parse(&body, TextKind::Common, &allowed()).unwrap()))
+            .collect(),
+    };
+    let exchange = |answers: u8| {
+        let mut lines = vec![
+            Line::Welcome { message: message("Bonjour.") },
+            Line::Theme { id: id(1), label: label("Compte", None), message: message("Quel souci ?") },
+        ];
+        for n in 1..=answers {
+            let (kind, mark) = (TopicKind::Answer(rid(n)), TopicMark::Ordinary);
+            lines.push(Line::Topic { id: id(u32::from(n) + 1), label: label("Sujet", None), kind, mark });
+        }
+        Exchange::new(Outline::from_lines(lines, 20).unwrap(), (1..=answers).map(big).collect()).unwrap()
+    };
+    // Sous la limite : écrit, et relu à l'identique.
+    let small = write(&exchange(2)).unwrap();
+    assert!(small.len() <= limits::BOT_FILE_MAX_BYTES);
+    assert_eq!(write(&read(&small, &allowed()).unwrap()).unwrap(), small);
+    // Au-dessus (9 réponses de 1 200 caractères en 26 langues) : refusé à l'écriture, comme à la lecture.
+    assert_eq!(write(&exchange(9)).err(), Some(FormatError::TooLarge));
+}
