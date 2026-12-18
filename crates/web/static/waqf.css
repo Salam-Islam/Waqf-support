@@ -332,6 +332,15 @@ bdi { overflow-wrap: anywhere; }
 .reply-recipient .unverified::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.25em; }
 .reply-insert-note { margin: 0.25rem 1rem 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-insert-note:empty { margin: 0; } /* reste dans l'arbre d'accessibilité : la zone `status` est annoncée */
+/* Actions d'une macro insérée (P1-T12e4) : en file sous le champ, une puce retirable par action. */
+.reply-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; margin: 0.375rem 1rem 0; font-size: 0.8125rem; }
+.reply-actions[hidden] { display: none; }
+.reply-actions-title { margin: 0; color: var(--muted); }
+.reply-actions-list { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
+.chip.reply-action { gap: 0.125rem; padding-inline-end: 0; }
+.chip.reply-action::after { content: none; }
+.reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: 0.75rem; background: none; color: var(--muted); font-size: 0.9375rem; font-weight: 400; line-height: 1; }
+.reply-actions .reply-action-remove:hover { color: var(--text); }
 .reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.125rem 0.5rem 0.25rem 1rem; }
 @container (max-width: 36rem) { .reply-hint { display: none; } }
 .reply-bar p { margin: 0; }
