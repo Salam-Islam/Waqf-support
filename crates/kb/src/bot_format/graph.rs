@@ -9,10 +9,13 @@ use domain::bot::graph::{
 };
 use domain::bot::{Label, Message};
 use domain::response::AllowedLinks;
-use domain::{TagId, limits};
-use serde::Deserialize;
+use domain::{ResponseId, TagId, limits};
+use serde::{Deserialize, Serialize};
 
-use super::{CitedResponse, FormatError, Head, Pairs, ResponseFile, cited, json_error, locale, response_id, texts};
+use super::{
+    CitedResponse, FormatError, Head, Pairs, ResponseFile, bounded, cited, json_error, locale, pairs, response_file,
+    response_id, sorted, texts,
+};
 
 /// Format du graphe, lu par cette version.
 pub const GRAPH_FORMAT: u32 = 2;
@@ -25,6 +28,12 @@ pub struct GraphExchange {
 }
 
 impl GraphExchange {
+    /// Comme `Exchange::new` : exactement les réponses citées par les blocs Réponse, chacune une fois ; textes triés
+    /// par langue, réponses triées par identifiant.
+    pub fn new(draft: GraphDraft, responses: Vec<CitedResponse>) -> Result<Self, FormatError> {
+        let responses = sorted(&answers(draft.graph()), responses)?;
+        Ok(Self { draft, responses })
+    }
     pub fn draft(&self) -> &GraphDraft {
         &self.draft
     }
@@ -33,7 +42,7 @@ impl GraphExchange {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphFile {
     /// Déjà lu par `Head`.
@@ -43,20 +52,20 @@ struct GraphFile {
     responses: Vec<ResponseFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FlowFile {
     id: u32,
     name: String,
     kind: FlowKindFile,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     trigger: Given<TriggerFile>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<String>>,
     blocks: Vec<BlockFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum FlowKindFile {
     Main,
@@ -64,7 +73,7 @@ enum FlowKindFile {
     Sub,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TriggerFile {
     channels: Vec<ChannelFile>,
@@ -72,7 +81,7 @@ struct TriggerFile {
     locales: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ChannelFile {
     Site,
@@ -88,37 +97,37 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<
 }
 
 /// Un bloc : sa sorte et les seuls champs de cette sorte (vérifié après lecture, refus sinon).
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlockFile {
     id: u32,
     #[serde(rename = "type")]
     sort: Sort,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     next: Given<u32>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     text: Given<Pairs>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     buttons: Given<Vec<ButtonFile>>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     response: Given<String>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     prompt: Given<String>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     received: Given<u32>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     skipped: Given<u32>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     tag: Given<String>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     flow: Given<u32>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exits: Given<Vec<Option<u32>>>,
-    #[serde(default, deserialize_with = "given")]
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
     exit: Given<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Sort {
     Start,
@@ -132,7 +141,7 @@ enum Sort {
     SubEnd,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ButtonFile {
     label: Pairs,
@@ -161,11 +170,7 @@ pub fn read_graph(bytes: &[u8], allowed: &AllowedLinks, name: &Label) -> Result<
     let file: GraphFile = serde_json::from_slice(bytes).map_err(|e| json_error(&e))?;
     let flows = file.flows.into_iter().map(flow).collect::<Result<Vec<_>, _>>()?;
     let graph = Graph::new(flows).map_err(FormatError::Graph)?;
-    let answers = graph.flows().iter().flat_map(|f| &f.blocks).filter_map(|b| match b.kind {
-        BlockKind::Answer(id) => Some(id),
-        _ => None,
-    });
-    let responses = cited(answers.collect(), file.responses, allowed)?;
+    let responses = cited(answers(&graph), file.responses, allowed)?;
     let after = |n: Option<u32>| n.unwrap_or(0).checked_add(1).ok_or(FormatError::Ids);
     let blocks = || graph.flows().iter().flat_map(|f| &f.blocks);
     let next_block = after(blocks().map(|b| b.id.get()).max())?;
@@ -288,4 +293,115 @@ fn block(file: BlockFile) -> Result<Block, FormatError> {
 
 fn button(file: ButtonFile) -> Result<Button, FormatError> {
     Ok(Button { label: texts(file.label, Label::parse)?, next: link(file.next)? })
+}
+
+/// Identifiants des réponses citées par les blocs Réponse, dans l'ordre du graphe.
+fn answers(graph: &Graph) -> Vec<ResponseId> {
+    graph
+        .flows()
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .filter_map(|b| match b.kind {
+            BlockKind::Answer(id) => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Écrit le fichier canonique au format 2 : clés dans un ordre fixe (celui des structures), seuls les champs de la
+/// sorte de chaque bloc, sorties sans suite écrites `null`, langues et réponses triées, retrait de deux espaces ; à graphe
+/// égal, mêmes octets (l'ordre des canaux, chemins et langues d'un déclencheur est celui du graphe). [`read_graph`] rend
+/// le même graphe et les mêmes réponses, pas le même brouillon : révision remise à zéro et compteurs d'identifiants
+/// recalculés depuis le plus grand présent ; un identifiant retiré peut donc resservir, et le stockage (P5-T3e) garde ses
+/// propres compteurs sans jamais les reculer à l'import. Refusé au-delà de `BOT_FILE_MAX_BYTES`. Les exports écrivent
+/// encore le format 1 (ADR 0019 : le lecteur d'abord).
+pub fn write_graph(exchange: &GraphExchange) -> Result<Vec<u8>, FormatError> {
+    let file = GraphFile {
+        _format: GRAPH_FORMAT,
+        flows: exchange.draft().graph().flows().iter().map(flow_file).collect(),
+        responses: exchange.responses().iter().map(response_file).collect(),
+    };
+    let mut out = serde_json::to_vec_pretty(&file).map_err(|_| FormatError::Write)?;
+    out.push(b'\n');
+    bounded(out)
+}
+
+fn flow_file(flow: &Flow) -> FlowFile {
+    let (kind, trigger, exits) = match &flow.kind {
+        FlowKind::Main(t) => {
+            let trigger = TriggerFile {
+                channels: t
+                    .channels
+                    .iter()
+                    .map(|c| match c {
+                        Channel::Site => ChannelFile::Site,
+                        Channel::App => ChannelFile::App,
+                    })
+                    .collect(),
+                paths: t.paths.iter().map(|p| p.as_str().to_owned()).collect(),
+                locales: t.locales.iter().map(|l| l.as_str().to_owned()).collect(),
+            };
+            (FlowKindFile::Main, Some(Some(trigger)), None)
+        }
+        FlowKind::Default => (FlowKindFile::Default, None, None),
+        FlowKind::Sub { exits } => {
+            (FlowKindFile::Sub, None, Some(Some(exits.iter().map(|e| e.as_str().to_owned()).collect())))
+        }
+    };
+    FlowFile {
+        id: flow.id.get(),
+        name: flow.name.as_str().to_owned(),
+        kind,
+        trigger,
+        exits,
+        blocks: flow.blocks.iter().map(block_file).collect(),
+    }
+}
+
+fn block_file(block: &Block) -> BlockFile {
+    let id = |n: Option<BlockId>| Some(n.map(BlockId::get));
+    let some = |text: String| Some(Some(text));
+    let mut file = BlockFile {
+        id: block.id.get(),
+        sort: Sort::Team,
+        next: None,
+        text: None,
+        buttons: None,
+        response: None,
+        prompt: None,
+        received: None,
+        skipped: None,
+        tag: None,
+        flow: None,
+        exits: None,
+        exit: None,
+    };
+    match &block.kind {
+        BlockKind::Start { next } => (file.sort, file.next) = (Sort::Start, id(*next)),
+        BlockKind::Message { text, next } => {
+            (file.sort, file.text, file.next) = (Sort::Message, Some(Some(pairs(text))), id(*next));
+        }
+        BlockKind::Buttons { text, buttons } => {
+            let buttons =
+                buttons.iter().map(|b| ButtonFile { label: pairs(&b.label), next: b.next.map(BlockId::get) }).collect();
+            (file.sort, file.text, file.buttons) = (Sort::Buttons, Some(Some(pairs(text))), Some(Some(buttons)));
+        }
+        BlockKind::Answer(r) => (file.sort, file.response) = (Sort::Answer, some(r.as_uuid().hyphenated().to_string())),
+        BlockKind::AskId { prompt, received, skipped } => {
+            file.sort = Sort::AskId;
+            file.prompt = Some(Some(prompt.as_str().to_owned()));
+            (file.received, file.skipped) = (id(*received), id(*skipped));
+        }
+        BlockKind::Team => file.sort = Sort::Team,
+        BlockKind::Mark { tag, next } => {
+            (file.sort, file.tag, file.next) = (Sort::Mark, some(tag.as_uuid().hyphenated().to_string()), id(*next))
+        }
+        BlockKind::GoTo { flow, exits } => {
+            file.sort = Sort::GoTo;
+            file.flow = Some(Some(flow.get()));
+            file.exits = Some(Some(exits.iter().map(|e| e.map(BlockId::get)).collect()));
+        }
+        BlockKind::SubEnd { exit } => (file.sort, file.exit) = (Sort::SubEnd, Some(Some(*exit))),
+    }
+    file
 }

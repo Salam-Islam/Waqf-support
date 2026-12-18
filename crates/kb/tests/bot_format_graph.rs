@@ -1,11 +1,13 @@
 //! P5-T2 (format 2, ADR 0019) : lecture du fichier d'échange du graphe du bot, relu en bloc ou refusé en bloc, erreurs
 //! sans valeur du fichier ; le format 1 se lit aussi, converti en graphe. Textes inventés.
 
-use domain::ResponseId;
-use domain::bot::Label;
-use domain::bot::graph::{BlockId, BlockKind, Channel, ConvertError, FlowKind, GraphError, from_outline};
+use domain::bot::graph::{
+    BlockId, BlockKind, Button, Channel, ConvertError, FlowId, FlowKind, GraphError, GraphOp, PromptCode, from_outline,
+};
+use domain::bot::{Label, Message, Texts};
 use domain::response::AllowedLinks;
-use kb::bot_format::{FormatError, GRAPH_FORMAT, read, read_graph};
+use domain::{Locale, ResponseId, TagId};
+use kb::bot_format::{FormatError, GRAPH_FORMAT, GraphExchange, read, read_graph, write_graph};
 use std::path::Path;
 
 #[cfg(test)]
@@ -252,5 +254,90 @@ fn ac_p5_t2_graph_errors_carry_no_value() {
         if !matches!(error, FormatError::Shape { .. } | FormatError::Syntax { .. }) {
             assert!(!shown.chars().any(|c| c.is_ascii_digit()), "{name}: {shown}");
         }
+    }
+}
+
+#[test]
+fn ac_p5_t2_graph_written_canonical() {
+    // Écrit puis relu : même contenu, mêmes octets à la réécriture ; seuls les champs de chaque sorte, sorties sans
+    // suite écrites `null`.
+    let exchange = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+    let written = write_graph(&exchange).unwrap();
+    let again = read_graph(&written, &allowed(), &name()).unwrap();
+    assert_eq!(again, exchange);
+    assert_eq!(write_graph(&again).unwrap(), written);
+    let text = String::from_utf8(written).unwrap();
+    assert!(text.starts_with("{\n  \"format\": 2,\n  \"flows\": [\n") && text.ends_with("}\n"));
+    assert!(text.contains("\"type\": \"team\"\n        }"));
+    assert!(text.contains("\"received\": 14,\n          \"skipped\": null\n"));
+    // Un graphe et des réponses qui ne correspondent pas sont refusés, comme à la lecture.
+    let mut extra = exchange.responses().to_vec();
+    extra.extend(exchange.responses().iter().cloned());
+    assert_eq!(GraphExchange::new(exchange.draft().clone(), extra).map(|_| ()), Err(FormatError::DuplicateResponse));
+    assert_eq!(GraphExchange::new(exchange.draft().clone(), vec![]).map(|_| ()), Err(FormatError::MissingResponse));
+}
+
+#[cfg(test)]
+fn any_op() -> impl proptest::strategy::Strategy<Value = GraphOp> {
+    use proptest::prelude::*;
+    let id = || prop_oneof![1u32..6, 10u32..15, 20u32..23, 100u32..106];
+    let text = || Texts::new(vec![(Locale::parse("fr").unwrap(), Message::parse("Suite ?").unwrap())]).unwrap();
+    let label = || Texts::new(vec![(Locale::parse("ar").unwrap(), Label::parse("نعم").unwrap())]).unwrap();
+    let kind = (0usize..8, proptest::option::of(id()), proptest::option::of(id()), any::<bool>()).prop_map(
+        move |(k, x, y, swap)| {
+            let button = |next: Option<u32>| Button { label: label(), next: next.map(b) };
+            let (x, y) = if swap { (y, x) } else { (x, y) };
+            match k {
+                0 => BlockKind::Message { text: text(), next: x.map(b) },
+                1 => BlockKind::Team,
+                2 => BlockKind::Buttons { text: text(), buttons: vec![button(x), button(y)] },
+                3 => BlockKind::Answer(ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap()),
+                4 => BlockKind::GoTo { flow: FlowId::new(3).unwrap(), exits: vec![x.map(b)] },
+                5 => BlockKind::Mark {
+                    tag: TagId::parse("0193b5f0-0000-7000-8000-0000000000b1").unwrap(),
+                    next: x.map(b),
+                },
+                6 => BlockKind::SubEnd { exit: 0 },
+                _ => BlockKind::AskId {
+                    prompt: PromptCode::parse("numero").unwrap(),
+                    received: x.map(b),
+                    skipped: y.map(b),
+                },
+            }
+        },
+    );
+    prop_oneof![
+        (prop_oneof![Just(1u32), Just(2), Just(3)], kind.clone())
+            .prop_map(|(fl, kind)| GraphOp::NewBlock { flow: FlowId::new(fl).unwrap(), kind }),
+        (id(), kind).prop_map(|(n, kind)| GraphOp::SetBlock { id: b(n), kind }),
+        (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
+            from: b(n),
+            exit: e,
+            to: t.map(b)
+        }),
+        id().prop_map(|n| GraphOp::RemoveBlock { id: b(n) }),
+    ]
+}
+
+proptest::proptest! {
+    /// Pour tout graphe obtenu par des gestes depuis le fichier doré : écrit puis relu, même graphe ; réécrit, mêmes
+    /// octets.
+    #[test]
+    fn prop_bot_graph_file_roundtrip(ops in proptest::collection::vec(any_op(), 0..30)) {
+        let golden = read_graph(fixture(2).as_bytes(), &allowed(), &name()).unwrap();
+        let mut draft = golden.draft().clone();
+        for op in ops {
+            if let Ok((next, _)) = draft.decide(op) {
+                draft = next;
+            }
+        }
+        let cites = draft.graph().flows().iter().flat_map(|f| &f.blocks).any(|x| matches!(x.kind, BlockKind::Answer(_)));
+        let responses = if cites { golden.responses().to_vec() } else { vec![] };
+        let exchange = GraphExchange::new(draft, responses).unwrap();
+        let written = write_graph(&exchange).unwrap();
+        let again = read_graph(&written, &allowed(), &name()).unwrap();
+        proptest::prop_assert_eq!(again.draft().graph(), exchange.draft().graph());
+        proptest::prop_assert_eq!(again.responses(), exchange.responses());
+        proptest::prop_assert_eq!(write_graph(&again).unwrap(), written);
     }
 }
