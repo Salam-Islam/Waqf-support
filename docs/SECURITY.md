@@ -61,7 +61,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G6 | Aucun geste à clé d'accès pendant 24 heures après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | À étendre (aujourd'hui : gestes du bot, sans les droits cochés, §4bis) |
 | G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
 | G8 | Personne ne change son propre rôle ni ses propres droits | Prévu |
-| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Prévu |
+| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox ; l'email part au lot e, aucun travailleur ne lit encore `notify_agent` ; tient au code : `app_rw` peut modifier `agents`) |
 | G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Prévu |
 | G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Prévu |
 | G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Prévu |

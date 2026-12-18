@@ -57,8 +57,8 @@ CREATE TABLE agents (
 --   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur.
 --   Prévu (P5-T14c) : les comptes 'kb_editor' deviennent 'agent' avec bot_edit, bot_publish, kb_edit, kb_publish, sans
 --   date de fin (granted_by NULL), puis une contrainte refuse 'kb_editor' (la valeur reste dans le type : PostgreSQL ne
---   retire pas une valeur d'énumération). Prévu (P5-T14b2) : commande du serveur qui nomme ou retire un propriétaire et
---   refuse de retirer le dernier actif.
+--   retire pas une valeur d'énumération). Commande du serveur (P5-T14b2, store::owners) : nomme ou retire un propriétaire,
+--   refuse de retirer le dernier actif ; l'invitation du premier compte porte 'owner'.
 --   Les droits (D1 à D24) ne sont jamais stockés : domain::rights les calcule à partir du rôle et des lignes ci-dessous
 --   (store::agents::grants les relit).
 CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit','kb_publish',
@@ -82,7 +82,7 @@ CREATE TABLE agent_invitations (
   token_hash  bytea PRIMARY KEY CHECK (octet_length(token_hash) = 32),  -- [DB] SHA-256 du jeton (jamais le jeton en clair)
   email       citext NOT NULL,
   role        agent_role NOT NULL,
-  created_by  uuid REFERENCES agents(id),         -- NULL : invitation du premier admin (`app bootstrap-admin`, migration 0005)
+  created_by  uuid REFERENCES agents(id),         -- NULL : invitation du premier compte, propriétaire (`app bootstrap-admin`, migration 0005, 0049)
   expires_at  timestamptz NOT NULL,
   used_at     timestamptz,
   CHECK (role <> 'owner' OR created_by IS NULL),                    -- G9 (0049)
