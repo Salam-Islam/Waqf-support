@@ -206,12 +206,17 @@ fn ac_p5_t1_graph_convert_refusals() {
     let short =
         topics_plan(&[vec![(Kind::Team, false)], vec![(Kind::Team, false), (Kind::Team, false)]], TopicMark::Ordinary);
     assert!(matches!(from_outline(&short, Label::parse("P").unwrap()), Err(ConvertError::Graph(_))));
-    // Un seul thème, ou un sujet délicat : refus plutôt qu'une perte (libellé du thème, F-SENSITIVE-3).
+    // Un seul thème : refus plutôt qu'une perte (libellé du thème).
     let single = outline(&[vec![true, false]]);
     assert_eq!(from_outline(&single, Label::parse("P").unwrap()).map(|_| ()), Err(ConvertError::SingleTheme));
     let two = vec![(Kind::Team, false), (Kind::Team, false)];
+    // Plus de marque « délicat » dans le graphe (choix du propriétaire, 17 déc. 2026) : un sujet délicat se convertit
+    // comme un sujet ordinaire.
     let sensitive = topics_plan(&[two.clone(), two.clone()], TopicMark::Sensitive);
-    assert_eq!(from_outline(&sensitive, Label::parse("P").unwrap()).map(|_| ()), Err(ConvertError::Sensitive));
+    let ordinary = topics_plan(&[two.clone(), two.clone()], TopicMark::Ordinary);
+    let graph = |plan: &Outline| from_outline(plan, Label::parse("P").unwrap()).map(|d| d.graph().clone());
+    assert!(graph(&sensitive).is_ok());
+    assert_eq!(graph(&sensitive), graph(&ordinary));
     let catch_all = topics_plan(&[two.clone(), two], TopicMark::CatchAll);
     assert!(from_outline(&catch_all, Label::parse("P").unwrap()).is_ok());
     let empty = Outline::from_lines(vec![Line::Welcome { message: messages("Bienvenue.") }], 1).unwrap();

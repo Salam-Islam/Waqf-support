@@ -3,11 +3,12 @@
 //! ligne plus 2 (1 pour le Début, 2 pour l'accueil) : les chiffres par sujet se suivent d'un format à l'autre. Un
 //! sujet sans réponse choisie garde une sortie sans suite : le graphe n'est pas « prêt », comme le plan. Refus, pour
 //! ne rien perdre : un seul thème (l'accueil ne peut pas être un bloc Boutons d'un seul bouton), un thème de moins de
-//! 2 sujets, un sujet marqué « délicat » (F-SENSITIVE-3 n'a pas encore d'équivalent dans le graphe). La marque « pour
-//! tout le reste » n'est qu'un conseil : elle n'est pas portée.
+//! 2 sujets. Les marques ne sont pas portées : « pour tout le reste » n'est qu'un conseil, et le graphe n'a plus de
+//! marque « délicat » (choix du propriétaire du 17 déc. 2026 : une demande sensible est traitée comme les autres, avec
+//! une étiquette).
 
 use super::{Block, BlockId, BlockKind, Button, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError};
-use crate::bot::{Label, Outline, TopicId, TopicKind, TopicMark};
+use crate::bot::{Label, Outline, TopicId, TopicKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ConvertError {
@@ -15,8 +16,6 @@ pub enum ConvertError {
     Empty,
     #[error("un seul thème")]
     SingleTheme,
-    #[error("sujet délicat")]
-    Sensitive,
     #[error("numéro de ligne trop grand")]
     Id,
     #[error("graphe refusé : {0}")]
@@ -38,9 +37,6 @@ pub fn from_outline(outline: &Outline, name: Label) -> Result<GraphDraft, Conver
         0 => return Err(ConvertError::Empty),
         1 => return Err(ConvertError::SingleTheme),
         _ => {}
-    }
-    if themes.iter().flat_map(crate::bot::Theme::topics).any(|t| t.mark == TopicMark::Sensitive) {
-        return Err(ConvertError::Sensitive);
     }
     let mut blocks = vec![Block { id: start, kind: BlockKind::Start { next: Some(welcome) } }];
     blocks.push(Block {

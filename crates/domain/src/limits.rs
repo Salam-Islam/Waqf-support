@@ -538,3 +538,7 @@ pub const AI_MODEL_NAME_MAX_CHARS: usize = 200;
 // Une marche tient dans un parcours, un parcours dans le bot.
 const _: () = assert!(BOT_DEPTH_MAX < BOT_FLOW_BLOCKS_MAX && BOT_FLOW_BLOCKS_MAX <= BOT_BLOCKS_MAX);
 const _: () = assert!(BOT_DEPTH_ADVICE < BOT_DEPTH_MAX && BOT_FLOW_BLOCKS_ADVICE < BOT_FLOW_BLOCKS_MAX);
+
+// Rôles et droits (SPEC §0, ADR 0020) : durée d'un droit en plus « mettre en ligne » ou « relancer le bot », en jours de 24 h écoulées.
+pub const GRANT_MIN_DAYS: u16 = 1;
+pub const GRANT_MAX_DAYS: u16 = 90;

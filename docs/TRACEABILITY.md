@@ -13,6 +13,17 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 |---|---|---|
 | AC-RBAC-1-1 | P1-T8b, P1-T9a | `ac_p1_t8_viewer_cannot_see_reply_button`, `ac_p1_t9a_viewer_reply_forbidden` |
 | AC-RBAC-1-2 | P0-T4 | `ac_p0_t4_permission_matrix_exhaustive` |
+| AC-RBAC-2-1 | P5-T14 | `ac_p5_t14_rights_table_exhaustive`, `ac_p5_t14_grant_on_non_agent_refused`, `ac_p5_t14_grant_dependencies_enforced`, `ac_p5_t14_owner_has_every_admin_capability`, `ac_p5_t14_owner_read_and_assignable`, `ac_p5_t14_owner_counts_as_admin_for_bot` |
+| AC-RBAC-2-2 | P5-T14 | `ac_p5_t14_viewer_attachment_forbidden` |
+| AC-RBAC-2-3 | P5-T14 | `ac_p5_t14_kb_editor_converted` |
+| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds`, `ac_p5_t14_grants_read_back`, `ac_p5_t14_grants_schema_constraints` |
+| AC-RBAC-4-1 | P5-T14 | `ac_p5_t14_cannot_change_own_rights` |
+| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command` |
+| AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_concurrent_removals_keep_one_owner`, `ac_p5_t14_disabled_owner_not_counted`, `ac_p5_t14_owner_command_line`, `ac_p5_t14_owner_command_refuses_bad_address`, `ac_p5_t14_owner_database_error_keeps_code` |
+| AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced` |
+| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
+| AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only` |
+| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
 | AC-AUTH-2 | P0-T8a | `ac_p0_t8a_invitation_single_use`, `ac_p0_t8a_invitation_concurrent_accepts_single_winner` |
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |
@@ -48,7 +59,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
 | AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
 | AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
-| AC-BOT-7 | P5-T3 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries` |
+| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
 | AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
 | AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` |
@@ -57,7 +68,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-13 | P5-T7 | `ac_p5_t7_every_gesture_has_keyboard_path` |
 | AC-BOT-14 | P5-T1 | `prop_bot_outline_to_graph_ready`, `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_any_outline` |
 | AC-BOT-15 | P5-T11 | `ac_p5_t11_block_text_never_markup` |
-| AC-BOT-16 | P5-T13 | `ac_p5_t13_delegate_cannot_delegate`, `ac_p5_t13_delegation_respects_lockout_and_second_person` |
+| AC-BOT-16 | P5-T14 | `ac_p5_t14_grantee_cannot_grant`, `ac_p5_t14_grant_respects_lockout_and_second_person` |
 | AC-BOT-17 | P5-T10 | `ac_p5_t10_stopped_flow_same_as_absent` |
 | AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` |
 | AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` |
@@ -79,7 +90,8 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 
 | Exigence | Tâche |
 |---|---|
-| F-RBAC-1 | P0-T4 |
+| F-RBAC-1 | P0-T4, P5-T14 |
+| F-RBAC-2 à F-RBAC-5 | P5-T14 |
 | F-AUTH-1 à F-AUTH-6 | P0-T8a, P0-T8b, P0-T8c (premier admin) |
 | F-MAIL-IN-1 à F-MAIL-IN-9 | P1-T1a à P1-T7 |
 | F-MAIL-OUT-1 à F-MAIL-OUT-6 | P1-T9a, P1-T9b, P1-T9c, P1-T10 |
@@ -100,11 +112,11 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-BOT-1 à F-BOT-4 | P5-T1, P5-T2, P5-T4 |
 | F-BOT-6, F-BOT-7, F-BOT-9 | P5-T3, P5-T5, P5-T6 |
 | F-BOT-8 | P5-T5, P5-T6, P5-T7 ; essai d'usage de chaque palier (BOT §2) ; import du vrai contenu : P5-T9 |
-| F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T13 (ADR 0019, BOT §16) |
+| F-BOT-11 à F-BOT-13 | P5-T1 (lot e), P5-T7, P5-T10, P5-T11, P5-T12, P5-T14 (ADR 0019, BOT §16) |
 | F-BOT-10 | P5-T8 |
 | F-BOT-5 | P7-T1 à P7-T3 |
 | F-HC-1 à F-HC-4, F-KB-1 à F-KB-4 | P4-T1 à P4-T5 |
-| F-BULLETIN-1 à F-BULLETIN-3 | P4-T4 |
+| F-BULLETIN-1 à F-BULLETIN-3 | P4-T4, P5-T14 (droit D24 de la réponse groupée) |
 | F-AI-ASSIST | P6-T1 à P6-T5 |
 | F-AI-ANSWER, F-AI-EVAL | P6-T6, P7-T1 à P7-T3 |
 | F-AI-SAFETY | P6-T1, P6-T5 |
@@ -281,7 +293,7 @@ Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche
 | Gestes logiques du graphe (BOT §16 « Enregistrement et versions », `domain::bot::graph::GraphDraft::decide`) : nouveau bloc (identifiant attribué par `domain`, jamais rendu), retrait (délie les sorties qui y menaient) et restauration (identifiant déjà attribué seulement), changement de bloc, « Relier », nouveau parcours (avec son Début ; à déclencheur avant le parcours par défaut), retrait et restauration de parcours, changement de nom ou de déclencheur, priorité ; chaque geste rend son inverse exact, toute suite se défait et se refait ; refus sans effet : graphe mal formé, cible inconnue, sortie absente, place hors liste, compteurs qui ne couvrent pas le graphe, révision ou identifiant épuisés ; code sans texte | P5-T1 | `ac_p5_t1_graph_ops_new_block_gets_fresh_id`, `ac_p5_t1_graph_ops_remove_unlinks_and_restores`, `ac_p5_t1_graph_ops_flows`, `ac_p5_t1_graph_ops_refused_without_effect`, `ac_p5_t1_graph_ops_codes_without_text`, `ac_p5_t1_graph_ops_inverse_round_trip` |
 | Marche du visiteur dans le graphe (BOT §3 et §16, `domain::bot::graph::walk`) : choix du premier parcours non arrêté dont le déclencheur correspond (canal, page par segment, langue ; liste vide = tout), sinon le défaut, sinon le formulaire ; Début, messages, marques, « Aller à » et fins de sous-parcours traversés (messages et marques rendus avec l'écran) ; boutons fixes ajoutés par le moteur ; un sous-parcours rend à l'appel qui l'a ouvert ; « Retour au début » sur tout écran du bot revient au parcours choisi ; un écran hors du parcours choisi (arrêté, autre canal) n'a aucun bouton ; sortie sans suite ou sous-parcours absent : formulaire ; écran forgé (autre parcours, appel inventé) : aucun bouton ; un bouton non montré ne mène nulle part | P5-T1 | `ac_p5_t1_graph_walk_flow_chosen_by_trigger`, `ac_p5_t1_graph_walk_screens_and_fixed_buttons`, `ac_p5_t1_graph_walk_sub_flow_returns_to_caller`, `ac_p5_t1_graph_walk_answer_inside_sub_flow`, `ac_p5_t1_graph_walk_gaps_lead_to_team`, `ac_p5_t1_graph_walk_step_only_offered` |
 | Table d'écrans du graphe (BOT §9 et §16, `domain::bot::graph::compile`) : par parcours à déclencheur ou par défaut, premier écran puis chaque écran atteignable avec exactement les boutons du moteur et leur arrivée, sans écran orphelin ni en double ; pour tout graphe bien formé, « Écrire à l'équipe » mène au formulaire depuis tout écran du bot, le formulaire n'a aucun bouton, toute marche en avant finit en 12 boutons au plus (version graphe de K10, par propriété) ; plus de 20 000 lignes : refus | P5-T1 | `ac_p5_t1_graph_table_follows_engine`, `ac_p5_t1_graph_table_bounded_for_wide_bot`, `ac_p5_t1_graph_table_too_large_refused`, `ac_p5_t1_graph_table_human_exit` |
-| Conversion du plan indenté en graphe (ADR 0019, `domain::bot::graph::from_outline`) : un parcours par défaut, accueil puis thèmes puis sujets, mêmes boutons, mêmes textes, mêmes buts (réponse ou équipe) ; un bloc garde le numéro de sa ligne plus 2 ; prochain bloc = prochain numéro du plan + 2 ; le graphe a une erreur « prêt » si et seulement si le plan en a une (sujet sans réponse, libellé manquant, réponse archivée) ; refus plutôt que perte : plan sans thème ou d'un seul thème, thème à un sujet, sujet délicat, numéro qui déborde | P5-T1 | `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_ready_stays_ready`, `ac_p5_t1_graph_convert_refusals`, `ac_p5_t1_graph_convert_any_outline` |
+| Conversion du plan indenté en graphe (ADR 0019, `domain::bot::graph::from_outline`) : un parcours par défaut, accueil puis thèmes puis sujets, mêmes boutons, mêmes textes, mêmes buts (réponse ou équipe) ; un bloc garde le numéro de sa ligne plus 2 ; prochain bloc = prochain numéro du plan + 2 ; le graphe a une erreur « prêt » si et seulement si le plan en a une (sujet sans réponse, libellé manquant, réponse archivée) ; refus plutôt que perte : plan sans thème ou d'un seul thème, thème à un sujet, numéro qui déborde ; un sujet délicat se convertit comme un sujet ordinaire (pas de marque délicate dans le graphe) | P5-T1 | `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_ready_stays_ready`, `ac_p5_t1_graph_convert_refusals`, `ac_p5_t1_graph_convert_any_outline` |
 | Fichier d'échange du bot (F-BOT-1, BOT §8, `kb::bot_format`) : JSON canonique (clés dans un ordre fixe, langues et réponses triées) ; exporter, relire, exporter rend les mêmes octets ; le fichier porte le plan et exactement les réponses citées (titre, procédure officielle, texte par langue), le prochain identifiant n'est pas lu du fichier ; un fichier doré par format reste lisible ; format futur ou inconnu, clé inconnue ou en double (langue comprise), plus de 512 Kio, JSON mal formé, sorte et réponse incohérentes, lien hors liste, texte hors règles refusés en bloc ; l'erreur ne répète aucune valeur ; le dépôt ne contient que l'exemple neutre (prêt en fr, ar, en, sans conseil) et les fichiers dorés | P5-T2 | `ac_p5_t2_export_carries_cited_responses`, `ac_p5_t2_old_format_still_reads`, `ac_p5_t2_hostile_file_rejected`, `ac_p5_t2_errors_carry_no_value`, `ac_p5_t2_repository_has_only_example`, `ac_p5_t2_example_is_ready`, `ac_p5_t2_texts_must_be_an_object`, `ac_p5_t2_file_limit_is_512_kib`, `prop_bot_export_roundtrip_bytes` |
 | Insertion dans une demande (F-MACRO-3) : langue du contact, repli signalé, texte d'email, prénoms et numéro remplacés, variables vides signalées ; réponses actives seulement ; observateur refusé | P1-T12 | `ac_p1_t12_insert_in_contact_language`, `ac_p1_t12_insert_list_and_refusals`, `ac_p1_t12_insert_context_read_by_number` |
 | Stockage du bot (BOT §5, `store::bot`, migration 0040) : pointeur unique créé arrêté et sans version, jamais en marche sans version, ni créé ni supprimé par l'application ; versions en ajout seul (ni UPDATE ni DELETE pour `app_rw`), première version sans auteur ; changements en attente relus à l'identique (prochain identifiant compris), révision + 1 par geste, révision périmée refusée sans rien écraser, geste refusé par le domaine sans écriture ; un départ seulement s'il n'existe ni changement ni version ; geste rejoué sans second effet ; tous les auteurs gardés, plan d'avant gardé pour les 50 derniers gestes ; plan trop gros refusé ; plan stocké sans réponses ; identifiant de geste relu à l'identique, nul refusé ; même identifiant pour un autre geste refusé ; au plus 5 000 gestes entre deux mises en ligne | P5-T3 | `ac_p5_t3_single_pointer_initially_stopped`, `ac_p5_t3_version_append_only`, `ac_p5_t3_draft_saved_with_revision`, `ac_p5_t3_replayed_operation_no_second_effect`, `ac_p5_t3_all_authors_kept`, `ac_p5_t3_draft_size_bounded`, `ac_p5_t3_plan_stored_without_responses`, `ac_p5_t3_plan_written_within_file_limit`, `ac_p5_t3_operation_id_roundtrip`, `ac_p5_t3_gesture_log_bounded` |
