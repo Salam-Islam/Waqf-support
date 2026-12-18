@@ -131,7 +131,8 @@ mail-test: mail-up
 # « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée ici, en `--exclude`
 # (pas de `.cargo/mutants.toml` : `.cargo/` ne garde que le délai de publication, test `ac_p0_t1_publish_age_three_days`).
 # Exclu : `crates/domain/src/proofs.rs`, compilé seulement sous `cfg(kani)` (aucun `cargo test` ne le voit, ses mutants
-# survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Exclu aussi : le remplacement du corps de `main` du binaire
+# survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Exclues pour la même raison : les aides `kani_*`
+# (`#[cfg(kani)]`, par exemple `Graph::kani_unchecked`), qui n'existent que pour ces preuves. Exclu aussi : le remplacement du corps de `main` du binaire
 # (`--exclude-re`), que seuls les tests de l'image et `e2e` exécutent (jobs `image` et `e2e`, pas ce job). Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
 mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     #!/usr/bin/env bash
@@ -141,13 +142,13 @@ mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
     if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
     # Un diff Rust sans fonction à muter (constantes seules, comme les empreintes SRI) ne produit aucun bilan :
     # on le constate avec la même liste que le vrai passage, plutôt que de le confondre avec un échec.
-    if [ -z "$(cargo mutants --in-diff target/mutants.diff --exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --list {{ARGS}})" ]; then
+    if [ -z "$(cargo mutants --in-diff target/mutants.diff --exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' --list {{ARGS}})" ]; then
         echo "mutants : aucun mutant dans le code modifié depuis {{BASE}}"; exit 0
     fi
     status=0
     rm -rf target/mutants.out
     cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs \
-        --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --no-shuffle --output target {{ARGS}} || status=$?
+        --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' --no-shuffle --output target {{ARGS}} || status=$?
     # Le code de sortie ne suffit pas : avec un délai dépassé ET un mutant manqué, cargo-mutants rend 3 (délai), pas 2.
     # La liste des manqués fait donc foi, quel que soit le code ; son absence est un échec, jamais un succès.
     if [ ! -f target/mutants.out/missed.txt ]; then

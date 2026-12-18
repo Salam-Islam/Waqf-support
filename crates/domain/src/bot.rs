@@ -95,6 +95,12 @@ fn parse_text(input: &str, max_chars: usize) -> Result<String, BotError> {
 pub struct Label(String);
 
 impl Label {
+    /// Libellé vide, pour les preuves Kani seulement : `parse` (normalisation Unicode) est hors de portée du vérificateur
+    /// et les preuves du graphe ne lisent pas les textes.
+    #[cfg(kani)]
+    pub(crate) fn kani_blank() -> Self {
+        Self(String::new())
+    }
     pub fn parse(input: &str) -> Result<Self, BotError> {
         if input.contains(['\n', '\r', '\t']) {
             return Err(BotError::NotOneLine);
