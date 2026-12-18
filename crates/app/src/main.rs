@@ -1,7 +1,8 @@
 //! Binaire unique de Waqf Support : lit la configuration, démarre les journaux JSON puis le serveur web.
 //!
 //! Usage : `app [chemin/config.toml]` (par défaut `config.toml`) démarre le service ;
-//! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier admin (P0-T8c) ;
+//! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier compte, propriétaire (P0-T8c, P5-T14b2) ;
+//! `app owner-add|owner-remove --email <adresse> [chemin/config.toml]` nomme ou retire un propriétaire (G9, P5-T14b2) ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
@@ -546,6 +547,25 @@ async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nomme (`add`) ou retire un propriétaire (G9) : seulement ici, sur le serveur, jamais par une route. Écrit au journal
+/// d'audit et annoncé à l'administration par `store::owners` ; le dernier propriétaire actif n'est jamais retiré.
+async fn owner_change(config: &Config, email: &str, add: bool) -> Result<String> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let (result, done) = if add {
+        (store::owners::name(&mut conn, &email, now).await, "nommé propriétaire")
+    } else {
+        (store::owners::remove(&mut conn, &email, now).await, "n'est plus propriétaire (administrateur)")
+    };
+    let agent = result.context("changement refusé")?;
+    tracing::info!(add, "propriétaire changé");
+    Ok(format!("compte {agent} {done}"))
+}
+
 /// Sous systemd (`$CREDENTIALS_DIRECTORY` défini), le fichier est exigé, sans repli sur la variable d'environnement :
 /// celle-ci est lisible dans `/proc/<pid>/environ` et héritée par les processus enfants. Elle sert au développement.
 fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<String>) -> Result<String> {
@@ -560,6 +580,7 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 }
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
+                     | app owner-add --email <adresse> [config.toml] | app owner-remove --email <adresse> [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -568,6 +589,8 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
 enum Command {
     Serve,
     BootstrapAdmin(String),
+    OwnerAdd(String),
+    OwnerRemove(String),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -579,6 +602,13 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
     let (command, rest) = match args {
         [command, rest @ ..] if command == "bootstrap-admin" => match rest {
             [flag, email, rest @ ..] if flag == "--email" => (Command::BootstrapAdmin(email.clone()), rest),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "owner-add" || command == "owner-remove" => match rest {
+            [flag, email, rest @ ..] if flag == "--email" && command == "owner-add" => {
+                (Command::OwnerAdd(email.clone()), rest)
+            }
+            [flag, email, rest @ ..] if flag == "--email" => (Command::OwnerRemove(email.clone()), rest),
             _ => anyhow::bail!(USAGE),
         },
         [command, flag, role, rest @ ..] if command == "migrate" && flag == "--bootstrap" && !role.starts_with('-') => {
@@ -691,6 +721,12 @@ async fn main() -> Result<ExitCode> {
             // Journaux sur la sortie d'erreur : la sortie standard ne porte que le lien (qui contient le jeton).
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             return bootstrap_admin(&config, &email).await.map(|()| ExitCode::SUCCESS);
+        }
+        Command::OwnerAdd(ref email) | Command::OwnerRemove(ref email) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = owner_change(&config, email, matches!(command, Command::OwnerAdd(_))).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
         }
         Command::Migrate => {
             logs.finish().with(log_filter(level)).init();
@@ -1287,6 +1323,29 @@ mod tests {
         assert_eq!(parse_args(&args(&["c.toml"]))?, (Command::Serve, "c.toml".into()));
         for bad in [&["bootstrap-admin"][..], &["bootstrap-admin", "a@example.org"], &["a.toml", "b.toml"]] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t14_owner_command_line() -> anyhow::Result<()> {
+        let add = parse_args(&args(&["owner-add", "--email", "a@example.org", "c.toml"]))?;
+        assert_eq!(add, (Command::OwnerAdd("a@example.org".into()), "c.toml".into()));
+        let remove = parse_args(&args(&["owner-remove", "--email", "a@example.org"]))?;
+        assert_eq!(remove, (Command::OwnerRemove("a@example.org".into()), "config.toml".into()));
+        for bad in [&["owner-add"][..], &["owner-add", "a@example.org"], &["owner-remove", "--mail", "a@example.org"]] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Une adresse invalide est refusée à la frontière, avant toute connexion à la base.
+    #[tokio::test]
+    async fn ac_p5_t14_owner_command_refuses_bad_address() -> anyhow::Result<()> {
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        for add in [true, false] {
+            let refused = super::owner_change(&config, "pas-une-adresse", add).await.err().map(|e| e.to_string());
+            assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         }
         Ok(())
     }

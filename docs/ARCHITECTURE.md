@@ -57,7 +57,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE). En attendant, seule la pastille d'une réponse en file se relit par la page de la demande, 2 minutes au plus (P1-T20h).
-- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
@@ -313,7 +313,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
 | GET/POST | `/responses` | agent (réservée aux agents), kb_editor (publique) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
-| GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact (JSON, rien n'est écrit) | **Existe** (P1-T12d2) ; palette **Prévue** (T12d3) |
+| GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |

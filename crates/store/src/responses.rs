@@ -321,7 +321,7 @@ pub async fn set_actions(
     }
     if let Some(MacroAssign::Agent(agent)) = actions.assign() {
         let found: Option<(i32,)> = sqlx::query_as(
-            "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin')
+            "SELECT 1 FROM agents WHERE id = $1::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin', 'owner')
              FOR SHARE",
         )
         .bind(agent.as_uuid().to_string())
@@ -519,7 +519,7 @@ pub async fn set_owner(
 ) -> Result<(), ResponsesError> {
     let query = sqlx::query(
         "UPDATE responses SET owner_id = $2::uuid WHERE id = $1::uuid AND EXISTS (
-           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin')
+           SELECT 1 FROM agents WHERE id = $2::uuid AND disabled_at IS NULL AND role IN ('agent', 'kb_editor', 'admin', 'owner')
            FOR SHARE)",
     )
     .bind(id.as_uuid().to_string())
