@@ -355,3 +355,7 @@ macro-actions-none = None
 macro-actions-save = Save actions
 macro-actions-error = action refused: more than 5 tags, archived or unknown tag, unavailable account, or status not in the list.
 macro-actions-unavailable = unavailable, remove it
+macro-actions-queued = After sending
+macro-actions-remove = Remove
+macro-actions-queued-count = Actions after sending:
+macro-actions-queued-me = me

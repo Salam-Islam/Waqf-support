@@ -80,6 +80,9 @@ impl FlowId {
     pub fn new(n: u32) -> Result<Self, GraphError> {
         if n == 0 { Err(GraphError::Invalid) } else { Ok(Self(n)) }
     }
+    pub fn get(self) -> u32 {
+        self.0
+    }
 }
 
 /// Début de chemin d'une page du site : « / » puis lettres et chiffres ASCII, « / », « - », « _ », « . » ; ni « // »,
@@ -252,6 +255,7 @@ impl Graph {
                 }
                 FlowKind::Main(t)
                     if t.paths.len() > limits::BOT_TRIGGER_PATHS_MAX
+                        || t.locales.len() > limits::BOT_LANGUAGES_MAX
                         || !(distinct(&t.paths) && distinct(&t.channels) && distinct(&t.locales)) =>
                 {
                     return Err(GraphError::Trigger(flow.id));

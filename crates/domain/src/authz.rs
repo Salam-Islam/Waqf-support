@@ -164,10 +164,10 @@ impl CanEditKb {
     }
 }
 
-/// SPEC §0 : `agent`, `kb_editor` et `admin` traitent les conversations ; `viewer` ne fait que lire.
+/// SPEC §0 : `agent`, `kb_editor`, `admin` et `owner` traitent les conversations ; `viewer` ne fait que lire.
 fn handles_conversations(role: Role) -> bool {
     match role {
-        Role::Admin | Role::Agent | Role::KbEditor => true,
+        Role::Admin | Role::Agent | Role::KbEditor | Role::Owner => true,
         Role::Viewer => false,
     }
 }
@@ -189,14 +189,15 @@ pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
 }
 
 pub fn can_admin(p: &Principal) -> Result<CanAdmin, Denied> {
-    allow(p.role == Role::Admin).map(|()| CanAdmin { agent: p.agent, _p: Private })
+    allow(matches!(p.role, Role::Admin | Role::Owner)).map(|()| CanAdmin { agent: p.agent, _p: Private })
 }
 
 /// Administrateur seulement. La ré-authentification pour inviter un admin et l'audit arrivent avec P0-T8c.
 pub fn can_invite_agent(p: &Principal) -> Result<CanInviteAgent, Denied> {
-    allow(p.role == Role::Admin).map(|()| CanInviteAgent { agent: p.agent, _p: Private })
+    allow(matches!(p.role, Role::Admin | Role::Owner)).map(|()| CanInviteAgent { agent: p.agent, _p: Private })
 }
 
 pub fn can_edit_kb(p: &Principal) -> Result<CanEditKb, Denied> {
-    allow(matches!(p.role, Role::Admin | Role::KbEditor)).map(|()| CanEditKb { agent: p.agent, _p: Private })
+    allow(matches!(p.role, Role::Admin | Role::Owner | Role::KbEditor))
+        .map(|()| CanEditKb { agent: p.agent, _p: Private })
 }

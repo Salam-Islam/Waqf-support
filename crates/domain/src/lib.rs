@@ -28,6 +28,7 @@ pub mod reply_token;
 pub mod response;
 pub mod response_actions;
 pub mod richtext;
+pub mod rights;
 pub mod role;
 pub mod script;
 pub mod tag;

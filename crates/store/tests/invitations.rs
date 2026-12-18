@@ -171,7 +171,7 @@ async fn ac_p0_t8c_bootstrap_only_when_empty(pool: PgPool) -> R<()> {
     invitations::create_bootstrap(&mut conn, &TokenHash::of_token(&[9; 32]), &invitee()?, at(NOW)?).await?;
     let stored: (String, Option<String>) =
         sqlx::query_as("SELECT role::text, created_by::text FROM agent_invitations").fetch_one(&mut *conn).await?;
-    assert_eq!(stored, ("admin".to_owned(), None));
+    assert_eq!(stored, ("owner".to_owned(), None));
 
     admin(&pool).await?;
     let refused =
@@ -200,7 +200,7 @@ async fn ac_p0_t8c_bootstrap_audited(pool: PgPool) -> R<()> {
         sqlx::query_as("SELECT actor_kind, actor_id::text, action, target, details::text FROM audit.audit_log")
             .fetch_one(&pool)
             .await?;
-    let expected = ("system", None, "agent.invitation.bootstrap", None, r#"{"role": "admin"}"#);
+    let expected = ("system", None, "agent.invitation.bootstrap", None, r#"{"role": "owner"}"#);
     assert_eq!((line.0.as_str(), line.1, line.2.as_str(), line.3, line.4.as_str()), expected);
 
     admin(&pool).await?;
@@ -224,7 +224,7 @@ async fn ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent(pool: PgPoo
         invitations::create_bootstrap(&mut conn, hash, &invitee()?, at(NOW)?).await?;
     }
     let accepted = accept(&mut conn, &first, at(NOW + 1)?).await?;
-    assert_eq!((accepted.email().as_str(), accepted.role()), ("invitee@example.org", Role::Admin));
+    assert_eq!((accepted.email().as_str(), accepted.role()), ("invitee@example.org", Role::Owner));
     admin(&pool).await?;
     let late = accept(&mut conn, &second, at(NOW + 1)?).await;
     assert!(matches!(late, Err(InvitationError::Revoked)), "{late:?}");
