@@ -257,3 +257,82 @@ async fn ac_p1_t12_palette_offers_responses(pool: PgPool) -> R<()> {
     assert!(!page.contains("reply-insert-note"), "{page}");
     Ok(())
 }
+
+/// Actions d'une macro (P1-T12e4) : l'insertion les renvoie, libellées dans la langue de l'agent, pour les montrer
+/// sous le champ de réponse ; une étiquette archivée ou un compte qui n'est plus assignable sont omis (l'envoi les
+/// refuserait), une réponse sans action renvoie une liste vide.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t12_insert_returns_macro_actions(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    signed_in(&app, &pool, "omar@example.org", "agent").await?;
+    let other_id: String =
+        sqlx::query_scalar("SELECT id::text FROM agents WHERE email = 'omar@example.org'").fetch_one(&pool).await?;
+    let gone_id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role, disabled_at) VALUES ('ancien@example.org', 'ANCIEN', 'agent', now())
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let tag: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color) VALUES ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699')
+         RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let old: String = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color, archived_at)
+         VALUES ('ancien', '{\"fr\":\"Ancien\",\"ar\":\"قديم\",\"en\":\"Old\"}', '#336699', now()) RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    create(&app, &agent, "Écran noir", "agents").await?;
+    let id = id_of(&pool, "Écran noir").await?;
+    let number = conversation(&pool, Some("Yusuf"), Some("fr")).await?;
+    let uri = format!("/c/{number}/responses/{id}");
+    // Sans action : liste vide.
+    let got = json(&get(&app, &uri, &agent).await?.1)?;
+    assert_eq!(got["actions"], serde_json::json!([]));
+    let set =
+        "UPDATE responses SET action_tags = $2::uuid[], action_assign = $3, action_status = $4 WHERE id = $1::uuid";
+    sqlx::query(set)
+        .bind(&id)
+        .bind(vec![tag.clone(), old.clone()])
+        .bind("me")
+        .bind("snooze:86400")
+        .execute(&pool)
+        .await?;
+    let got = json(&get(&app, &uri, &agent).await?.1)?;
+    assert_eq!(
+        got["actions"],
+        serde_json::json!([
+            { "name": "macro_tag", "value": tag, "label": "Écran" },
+            { "name": "macro_assign", "value": "me", "label": "moi" },
+            { "name": "macro_status", "value": "snooze:86400", "label": "Reporter de 1 jour" },
+        ])
+    );
+    // Un autre agent, la résolution ; libellés en arabe pour un agent arabophone.
+    sqlx::query(set).bind(&id).bind(vec![tag.clone()]).bind(&other_id).bind("resolve").execute(&pool).await?;
+    let res = app
+        .clone()
+        .oneshot(
+            Request::get(&uri)
+                .header(header::COOKIE, &agent.cookies)
+                .header(header::ACCEPT_LANGUAGE, "ar")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let got = json(&String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?)?;
+    assert_eq!(got["actions"][0]["label"], "شاشة");
+    assert_eq!(got["actions"][1], serde_json::json!({ "name": "macro_assign", "value": other_id, "label": "OMAR" }));
+    assert_eq!(
+        got["actions"][2],
+        serde_json::json!({ "name": "macro_status", "value": "resolve", "label": "تمت المعالجة" })
+    );
+    assert_eq!(got["actions"].as_array().map(Vec::len), Some(3));
+    // Compte désactivé : l'assignation est omise.
+    sqlx::query(set).bind(&id).bind(Vec::<String>::new()).bind(&gone_id).bind(None::<String>).execute(&pool).await?;
+    let got = json(&get(&app, &uri, &agent).await?.1)?;
+    assert_eq!(got["actions"], serde_json::json!([]));
+    Ok(())
+}

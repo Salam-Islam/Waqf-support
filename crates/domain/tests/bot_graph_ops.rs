@@ -257,6 +257,20 @@ fn ac_p5_t1_graph_ops_refused_without_effect() {
     assert_eq!(full.decide(GraphOp::Link { from: b(1), exit: 0, to: None }), Err(GraphOpError::Exhausted));
     let last = GraphDraft::new(graph, 0, u32::MAX, 4).unwrap();
     assert_eq!(last.decide(GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }), Err(GraphOpError::Exhausted));
+    // Un « Aller à » vers un sous-parcours absent réserve son identifiant : le compteur doit le dépasser.
+    let calling = Graph::new(vec![Flow {
+        id: f(1),
+        name: name("Tout le reste"),
+        kind: FlowKind::Default,
+        blocks: vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, BlockKind::GoTo { flow: f(7), exits: vec![Some(b(3))] }),
+            block(3, BlockKind::Team),
+        ],
+    }])
+    .unwrap();
+    assert_eq!(GraphDraft::new(calling.clone(), 0, 4, 7), Err(GraphOpError::Fresh));
+    assert!(GraphDraft::new(calling, 0, 4, 8).is_ok());
 }
 
 #[test]

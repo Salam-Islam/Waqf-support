@@ -107,10 +107,12 @@ pub struct GraphDraft {
 }
 
 impl GraphDraft {
-    /// Les compteurs doivent dépasser tout identifiant du graphe (relus du stockage, jamais d'un import).
+    /// Les compteurs doivent dépasser tout identifiant du graphe, sous-parcours visés par un « Aller à » compris même
+    /// absents (relus du stockage, jamais d'un import) : un nouveau parcours ne reprend jamais un identifiant appelé.
     pub fn new(graph: Graph, revision: u64, next_block: u32, next_flow: u32) -> Result<Self, GraphOpError> {
         let flows = graph.flows();
-        if flows.iter().any(|f| f.id.0 >= next_flow || f.blocks.iter().any(|b| b.id.0 >= next_block)) {
+        let called = |b: &super::Block| matches!(b.kind, BlockKind::GoTo { flow, .. } if flow.0 >= next_flow);
+        if flows.iter().any(|f| f.id.0 >= next_flow || f.blocks.iter().any(|b| b.id.0 >= next_block || called(b))) {
             return Err(GraphOpError::Fresh);
         }
         Ok(Self { graph, revision, next_block, next_flow })

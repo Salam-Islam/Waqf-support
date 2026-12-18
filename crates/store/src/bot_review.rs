@@ -195,15 +195,22 @@ pub async fn publish(
     now: Timestamp,
 ) -> Result<u64, BotStoreError> {
     let (op, seen) = (ask.op, ask.seen.digest);
-    match publish_once(conn, editor, ask, allowed, now).await {
-        // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou puis vu la ligne changée.
-        // Si la première a créé la version, c'est un rejeu : on rend son numéro.
-        Err(BotStoreError::Conflict) => match (seen, replayed(conn, editor, op).await?) {
-            (Some(seen), Some((number, content))) if content == seen.0 => number_u64(number),
-            _ => Err(BotStoreError::Conflict),
-        },
-        other => other,
+    for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
+        match publish_once(conn, editor, ask.clone(), allowed, now).await {
+            // Chaîne d'audit allongée par une autre transaction depuis l'instantané : tout est rejoué.
+            Err(BotStoreError::Busy) => {}
+            // Même opération envoyée deux fois en même temps : la seconde a attendu le verrou puis vu la ligne changée.
+            // Si la première a créé la version, c'est un rejeu : on rend son numéro.
+            Err(BotStoreError::Conflict) => {
+                return match (seen, replayed(conn, editor, op).await?) {
+                    (Some(seen), Some((number, content))) if content == seen.0 => number_u64(number),
+                    _ => Err(BotStoreError::Conflict),
+                };
+            }
+            other => return other,
+        }
     }
+    Err(BotStoreError::Busy)
 }
 
 /// Version déjà créée par cette opération et cet auteur : son numéro et son empreinte de contenu.
@@ -232,7 +239,7 @@ async fn publish_once(
     if ask.served.len() > limits::BOT_LANGUAGES_MAX {
         return Err(BotStoreError::TooLarge);
     }
-    let (agent, op) = (editor.agent().as_uuid().to_string(), ask.op.as_uuid().to_string());
+    let op = ask.op.as_uuid().to_string();
     let mut tx = conn.begin().await?;
     // Un seul instantané pour toute la mise en ligne : changements en attente et bibliothèque lus dans le même état. Une
     // ligne verrouillée ci-dessous et changée par une autre transaction depuis cet instantané rend `Conflict`.
@@ -268,17 +275,7 @@ async fn publish_once(
     if content != seen {
         return Err(BotStoreError::Changed);
     }
-    let recent: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM bot_versions WHERE author_id = $1::uuid AND origin = 'publish' AND created_at > to_timestamp(0)
-           + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond' - interval '24 hours'",
-    )
-    .bind(&agent)
-    .bind(now.as_unix_micros())
-    .fetch_one(&mut *tx)
-    .await?;
-    if usize::try_from(recent).map_err(|_| BotStoreError::Corrupt)? >= limits::BOT_PUBLISH_PER_DAY_MAX {
-        return Err(BotStoreError::Quota);
-    }
+    quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
     let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
     tx.commit().await?;
@@ -299,6 +296,22 @@ pub async fn first_version(
     if served.len() > limits::BOT_LANGUAGES_MAX {
         return Err(BotStoreError::TooLarge);
     }
+    for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
+        match first_once(conn, served, seen, allowed, now).await {
+            Err(BotStoreError::Busy) => {}
+            other => return other,
+        }
+    }
+    Err(BotStoreError::Busy)
+}
+
+async fn first_once(
+    conn: &mut PgConnection,
+    served: &[Locale],
+    seen: &ContentDigest,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<u64, BotStoreError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await?;
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *tx).await?;
@@ -318,6 +331,26 @@ pub async fn first_version(
     let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
     tx.commit().await?;
     number_u64(number)
+}
+
+/// Refuse (`Quota`) si ce compte a déjà créé `max` versions de cette origine sur les dernières 24 heures écoulées.
+pub(crate) async fn quota(
+    tx: &mut Transaction<'_, Postgres>,
+    author: AgentId,
+    origin: &str,
+    max: usize,
+    now: Timestamp,
+) -> Result<(), BotStoreError> {
+    let recent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM bot_versions WHERE author_id = $1::uuid AND origin = $2 AND created_at > to_timestamp(0)
+           + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond' - interval '24 hours'",
+    )
+    .bind(author.as_uuid().to_string())
+    .bind(origin)
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut **tx)
+    .await?;
+    if usize::try_from(recent).map_err(|_| BotStoreError::Corrupt)? >= max { Err(BotStoreError::Quota) } else { Ok(()) }
 }
 
 pub(crate) async fn has_version(tx: &mut Transaction<'_, Postgres>) -> Result<bool, BotStoreError> {
@@ -405,14 +438,18 @@ pub(crate) async fn write_version(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', 'bot.published:' || $1 || ':' || id,
                 jsonb_build_object('template', $2::text, 'agent_id', id::text, 'version', $1)
-         FROM agents WHERE role = 'admin' AND disabled_at IS NULL",
+         FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL",
     )
     .bind(number)
     .bind(template)
     .execute(&mut **tx)
     .await?;
     let actor = new.author.map_or(AuditActor::System, AuditActor::Agent);
+    // La version s'écrit en lecture répétable : si une autre transaction a ajouté une ligne d'audit depuis l'instantané,
+    // la fin de chaîne lue est périmée et l'ajout heurte l'unicité de l'empreinte précédente (23505). Rien n'est écrit :
+    // l'appelant rejoue toute la transaction, un nombre borné de fois ; une chaîne durablement refusée rend `Busy`.
     audit::append(tx, &published(actor, new.origin, number, content, record)?).await.map_err(|e| match e {
+        audit::AuditStoreError::Database { sqlstate } if sqlstate.as_deref() == Some("23505") => BotStoreError::Busy,
         audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
         _ => BotStoreError::Corrupt,
     })?;

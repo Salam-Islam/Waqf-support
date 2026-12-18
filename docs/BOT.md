@@ -69,7 +69,7 @@ exigé qu'à la mise en ligne. Un **conseil** ne bloque jamais.
 | Liens | Hôte et début de chemin pris dans la liste autorisée ; ni identifiant, ni port, ni paramètres hors motif listé | Revérifiés avec la liste du jour | |
 | Coordonnées dans un texte | Aucune adresse web, adresse email, suite de 7 chiffres ou plus, ni numéro de compte hors liste officielle | Revérifiées | |
 | Réponse liée | | Existante, publique, non archivée, sans variable d'email | |
-| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3) | |
+| Sujet « demande délicate » | | Mène à l'équipe ou à une réponse marquée « procédure officielle » (F-SENSITIVE-3 ; plan indenté seulement : le graphe n'a pas de marque délicate, choix du 17 déc. 2026) | |
 | Table d'écrans d'une langue | | 256 Kio au plus | |
 | Traduction en retard sur le français | | | Signalée avec son âge (V3) ; un texte **manquant** est une erreur |
 
@@ -163,9 +163,13 @@ opaque propre à la version, jamais son numéro.
 5. **Revenir à une version.** Copie du contenu d'une ancienne version sous un nouveau numéro, après revérification des liens et des coordonnées
    avec les listes du jour. Les écarts entre la version quittée et la version remise restent en attente, marqués « écartés par le retour
    arrière » ; la mise en ligne suivante les refuse tant qu'ils ne sont pas confirmés ou annulés un par un. Les macros reviennent aussi.
+   Le retour ne compte pas dans le quota des mises en ligne ; il a le sien, 10 par compte sur 24 heures écoulées.
 6. **Arrêter, relancer.** L'indicateur d'arrêt est posé puis levé ; la version désignée ne change pas. Pendant un arrêt, les rédacteurs peuvent
    mettre en place une version corrigée, servie seulement à la relance. L'écran de relance montre la différence entre la dernière version
-   servie et la version désignée ; la clé d'accès de l'administrateur est liée à l'empreinte de celle-ci.
+   servie et la version désignée ; la clé d'accès de l'administrateur est liée à l'empreinte de celle-ci. La relance refait le contrôle du
+   chargement (§8) : une version réécrite en base (même avec des empreintes recalculées quand le journal d'audit est lisible, secret
+   `db_ro_password`), illisible ou qui cite un lien sorti de la liste du jour ne se relance pas ; le refus est
+   noté à l'audit (`bot.resume.refused`) et le bot reste arrêté.
 7. **Caviarder.** Un administrateur, avec sa clé d'accès, peut effacer les textes d'une version qui n'est plus en ligne (donnée personnelle ou
    contenu illicite publiés par erreur). L'empreinte d'origine et une ligne d'audit restent ; la version ne peut plus être remise en ligne. C'est
    la seule exception à l'ajout seul, faite par une fonction SQL réservée.
@@ -202,6 +206,7 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 - Quand la source publique est réglée sur « exemple » (site d'essai), l'import refuse tout fichier qui n'est pas l'exemple.
 - « Partir du modèle » n'est offert que s'il n'existe ni version ni changement en attente ; le modèle passe la vérification.
 - **Export** : administrateur seul, avec clé d'accès, tracé, jamais mis en cache.
+- **Format 2** (graphe, ADR 0019) : `flows` (identifiant, nom, sorte `main` avec `trigger`, `default`, ou `sub` avec `exits`) et leurs `blocks` (identifiant, `type`, et seulement les champs de ce type : `next`, `text`, `buttons` avec `label` et `next`, `response`, `prompt`, `received`, `skipped`, `tag`, `flow`, `exits`, `exit`), puis `responses` comme au format 1. Le lecteur lit les formats 1 et 2 ; l'écrivain du format 2 vient une version après lui. La disposition sur le canevas n'est pas dans le fichier.
 - La conversion de l'export privé d'un ancien outil vers ce format se fait **hors du dépôt**, sur le poste qui détient le contenu (P5-T9) : un
   convertisseur public décrirait la forme du contenu privé.
 
@@ -231,24 +236,30 @@ Les quatre gestes fonctionnent sur téléphone (390 px).
 
 ## 10. Droits
 
-| Geste | Observateur | Agent | Rédacteur | Administrateur |
-|---|---|---|---|---|
-| Voir le plan et l'aperçu de la version en ligne, les chiffres | oui | oui | oui | oui |
-| Voir les changements en attente, l'historique, la page de relecture | non | oui | oui | oui |
-| Signaler une réponse | non | oui | oui | oui |
-| Écarter un signalement | non | non | oui | oui |
-| Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | non | non | oui | oui |
-| Mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version | non | non | clé d'accès | clé d'accès |
-| Donner son accord à la mise en ligne d'un autre | non | non | clé d'accès | clé d'accès |
-| Arrêter le bot | non | oui | oui | oui |
-| Relancer le bot | non | non | non | clé d'accès |
-| Importer, exporter le bot, caviarder une version | non | non | non | clé d'accès |
-| Exporter les chiffres (masqués) | non | oui | oui | oui |
+Droits de SPEC §0 (modèle validé le 17 déc. 2026, ADR 0020 ; **Prévu**, P5-T14). Le **rédacteur** est désormais un agent de support à qui
+l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) : le raccourci « Responsable du bot » coche les deux. Le rôle
+`kb_editor` disparaît. Un propriétaire a tous les droits de l'administrateur.
 
-Rôles de SPEC §0 : observateur = `viewer`, rédacteur = `kb_editor`, administrateur = `admin`. Pas de nouveau rôle : la personne qui traduit est
-une rédactrice. Modifier un texte et modifier la structure sont deux capacités typées distinctes, pour qu'un droit « traduire » puisse être
-ajouté sans réécriture. Les règles de sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du
-serveur) sont dans `SECURITY.md` §4bis.
+| Geste | Droit | Observateur | Agent | Rédacteur (agent + D10, D11) | Administrateur |
+|---|---|---|---|---|---|
+| Voir le plan et l'aperçu de la version en ligne, les chiffres | D7 | oui | oui | oui | oui |
+| Voir les changements en attente, l'historique, la page de relecture | D8 | non | oui | oui | oui |
+| Signaler une réponse | D8 | non | oui | oui | oui |
+| Exporter les chiffres (masqués) | D8 | non | oui | oui | oui |
+| Arrêter le bot | D9 | non | oui | oui | oui |
+| Écarter un signalement | D10 | non | non | oui | oui |
+| Modifier un texte, traduire, modifier la structure, annuler un changement, partir du modèle | D10 | non | non | oui | oui |
+| Mettre en ligne, mettre en ligne une correction, retirer un sujet, revenir à une version | D11 | non | non | clé d'accès | clé d'accès |
+| Donner son accord à la mise en ligne d'un autre | D11 | non | non | clé d'accès | clé d'accès |
+| Relancer le bot | D12 | non | non | si D12 coché, clé d'accès | clé d'accès |
+| Importer, exporter le bot, caviarder une version | D22 | non | non | non | clé d'accès |
+
+Deux changements par rapport au tableau du 15 déc. 2026 : le mot « rédacteur » désigne un agent qui a D10 et D11 (une personne qui traduit
+peut n'avoir que D10), et la **relance** devient un droit en plus (D12) que l'administrateur peut confier à une personne nommée, pour 1 à 90
+jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage de 24 heures (y compris après le droit
+coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11). Modifier un texte et
+modifier la structure restent deux capacités typées distinctes, pour qu'un droit « traduire » puisse être ajouté sans réécriture. Les règles de
+sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du serveur) sont dans `SECURITY.md` §4bis.
 
 ## 11. Chiffres et vie privée
 
@@ -403,8 +414,8 @@ Ces limites sont des constantes `BOT_*` de `domain::limits`, non réglables.
   ajoutés (V1) : déclencheur ajouté ou modifié, priorité qui change le parcours vu, sous-parcours appelé par deux parcours ou plus modifié,
   parcours supprimé.
 - Chiffres (§11) comptés par **bloc** ; entonnoir par parcours ; liste « À regarder » des blocs qui perdent le plus de visiteurs.
-- L'administrateur pourra déléguer « mettre en ligne » et « relancer » à une personne nommée, pour une durée choisie, sans contourner le
-  blocage de 24 heures ni la deuxième personne (P5-T13, après la refonte des rôles).
+- L'administrateur confie « mettre en ligne » (D11) et « relancer » (D12) à un agent nommé par un droit en plus, pour 1 à 90 jours ou sans
+  fin, sans contourner le blocage de 24 heures ni la deuxième personne (§10 ; P5-T13 absorbée par P5-T14, 17 déc. 2026).
 
 ### Décisions du propriétaire (17 déc. 2026)
 
