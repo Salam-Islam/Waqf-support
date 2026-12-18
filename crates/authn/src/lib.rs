@@ -5,6 +5,7 @@
 //! Une session complète n'obtient `CanAddPasskey` qu'après une ré-authentification récente (P0-T8b4c).
 
 use domain::authz::{AccountState, Principal};
+use domain::rights::{self, Extras};
 use domain::{AgentId, Timestamp};
 use sqlx::PgConnection;
 use store::sessions::{self, SessionError, SessionHash, SessionKind};
@@ -20,7 +21,9 @@ pub async fn authenticate(
     if found.kind != SessionKind::Full {
         return Ok(None);
     }
-    match Principal::new(found.agent, found.role, found.state) {
+    // Droits en plus actifs à `now` (P5-T14c1), relus à chaque requête : un droit retiré ou arrivé à sa fin ne vaut plus.
+    let extras = rights::active_extras(&found.grants, now);
+    match Principal::new(found.agent, found.role, extras, found.state) {
         Ok(principal) => Ok(Some(principal)),
         Err(denied) => {
             tracing::warn!(%denied, "session refusée");
@@ -36,7 +39,8 @@ pub async fn authenticate(
 /// ne donne que le droit de tri : jamais un `Principal` entier.
 pub async fn for_queued_actions(conn: &mut PgConnection, agent: AgentId) -> Result<Option<QueuedActor>, sqlx::Error> {
     let Some((role, state)) = store::agents::account(conn, agent).await? else { return Ok(None) };
-    Ok(Principal::new(agent, role, state).ok().map(QueuedActor))
+    // Seul le droit de tri (D2) en sort : les droits en plus n'y changent rien.
+    Ok(Principal::new(agent, role, Extras::EMPTY, state).ok().map(QueuedActor))
 }
 
 /// Auteur d'actions de macro en file (P1-T12e3) : seul le droit de tri en sort.

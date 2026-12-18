@@ -15,7 +15,7 @@ fn agent(n: u128) -> Result<AgentId, Box<dyn std::error::Error>> {
 }
 
 fn principal(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> {
-    Ok(Principal::new(agent(n)?, role, AccountState::Active)?)
+    Ok(Principal::new(agent(n)?, role, domain::rights::Extras::EMPTY, AccountState::Active)?)
 }
 
 fn state(status: ConversationStatus, assignee: Option<AgentId>) -> StateResult {

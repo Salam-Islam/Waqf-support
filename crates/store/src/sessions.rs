@@ -5,6 +5,7 @@ use std::fmt;
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, IpHash};
 use domain::authz::{AccountState, Principal};
+use domain::rights::Grant;
 use domain::{AgentId, Role, Timestamp, TimestampError, limits};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
@@ -51,6 +52,8 @@ pub struct SessionAgent {
     pub kind: SessionKind,
     /// Passkey signée pour cette session depuis moins de `limits::REAUTH_VALIDITY` (et pas encore consommée).
     pub reauthenticated: bool,
+    /// Droits en plus de l'agent (P5-T14c1), échus ou non, lus par la même requête : `domain::rights` décide.
+    pub grants: Vec<Grant>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -207,11 +210,15 @@ pub async fn find(
     hash: &SessionHash,
     now: Timestamp,
 ) -> Result<Option<SessionAgent>, SessionError> {
-    let row: Option<(String, String, bool, i64, String, bool)> = sqlx::query_as(
+    type Row = (String, String, bool, i64, String, bool, Vec<String>, Vec<Option<i64>>);
+    let row: Option<Row> = sqlx::query_as(
         "SELECT a.id::text, a.role::text, a.disabled_at IS NOT NULL,
                 (extract(epoch FROM s.last_seen_at) * 1000000)::bigint, s.kind,
                 coalesce(s.reauth_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
-                     AND s.reauth_at <= to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false)
+                     AND s.reauth_at <= to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond', false),
+                ARRAY(SELECT g.grant_name::text FROM agent_grants g WHERE g.agent_id = a.id ORDER BY g.grant_name),
+                ARRAY(SELECT (extract(epoch FROM g.ends_at) * 1000000)::bigint FROM agent_grants g
+                      WHERE g.agent_id = a.id ORDER BY g.grant_name)
          FROM sessions s JOIN agents a ON a.id = s.agent_id
          WHERE s.id_hash = $1 AND session_usable(s, to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond')",
     )
@@ -220,7 +227,15 @@ pub async fn find(
     .bind(reauth_since(now)?)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((agent, role, disabled, last_seen, kind, reauthenticated)) = row else { return Ok(None) };
+    let Some((agent, role, disabled, last_seen, kind, reauthenticated, names, ends)) = row else { return Ok(None) };
+    if names.len() != ends.len() {
+        return Err(SessionError::Corrupt);
+    }
+    let grants = names
+        .iter()
+        .zip(ends)
+        .map(|(name, end)| crate::agents::stored_grant(name, end).ok_or(SessionError::Corrupt))
+        .collect::<Result<Vec<_>, _>>()?;
     let agent = AgentId::parse(&agent).map_err(|_| SessionError::Corrupt)?;
     let role = Role::parse(&role).ok_or(SessionError::Corrupt)?;
     let kind = match kind.as_str() {
@@ -237,7 +252,7 @@ pub async fn find(
             .execute(conn)
             .await?;
     }
-    Ok(Some(SessionAgent { agent, role, state, kind, reauthenticated }))
+    Ok(Some(SessionAgent { agent, role, state, kind, reauthenticated, grants }))
 }
 
 /// Début de la fenêtre de ré-authentification : une signature plus ancienne (ou égale) ne vaut plus.

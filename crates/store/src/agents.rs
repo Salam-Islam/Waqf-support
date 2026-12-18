@@ -123,13 +123,13 @@ pub async fn grants(conn: &mut PgConnection, agent: AgentId) -> Result<Vec<Grant
     .bind(agent.to_string())
     .fetch_all(conn)
     .await?;
-    rows.into_iter()
-        .map(|(name, end)| {
-            let extra = Extra::parse(&name).ok_or(RepoError::Corrupt)?;
-            let end = end.map(Timestamp::from_unix_micros).transpose().map_err(|_| RepoError::Corrupt)?;
-            Grant::stored(extra, end).map_err(|_| RepoError::Corrupt)
-        })
-        .collect()
+    rows.into_iter().map(|(name, end)| stored_grant(&name, end).ok_or(RepoError::Corrupt)).collect()
+}
+
+/// Un droit en plus lu en base (nom, fin en microsecondes), ou `None` s'il est illisible.
+pub(crate) fn stored_grant(name: &str, end: Option<i64>) -> Option<Grant> {
+    let end = end.map(Timestamp::from_unix_micros).transpose().ok()?;
+    Grant::stored(Extra::parse(name)?, end).ok()
 }
 
 /// Même règle que `assignable`, pour un seul agent, à appeler dans la transaction qui écrit l'assignation : la ligne

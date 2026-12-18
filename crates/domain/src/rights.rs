@@ -205,7 +205,7 @@ impl Extras {
         Extra::ALL.into_iter().filter(move |extra| self.contains(*extra))
     }
 
-    /// Droits en plus que le rôle historique `kb_editor` vaut (ADR 0020), jusqu'à sa conversion (P5-T14b).
+    /// Droits en plus que le rôle historique `kb_editor` vaut (ADR 0020), jusqu'à sa conversion (P5-T14d).
     fn of_kb_editor() -> Extras {
         Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter])
     }

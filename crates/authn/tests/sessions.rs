@@ -243,3 +243,53 @@ async fn ac_p1_t12_queued_actor_read_from_account(pool: PgPool) -> R<()> {
     assert!(authn::for_queued_actions(&mut conn, unknown).await?.is_none(), "inconnu");
     Ok(())
 }
+
+/// P5-T14c1 : le `Principal` d'une session porte les droits en plus actifs à `now`, relus à chaque requête : un droit
+/// arrivé à sa fin ne donne plus rien ; une combinaison incohérente en base (D11 sans D10) ne donne aucun `Principal`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_session_carries_active_grants(pool: PgPool) -> R<()> {
+    use domain::rights::Right;
+    let id = agent(&pool, "a@example.org").await?;
+    let admin = agent(&pool, "b@example.org").await?;
+    let mut conn = app_rw(&pool).await?;
+    let now = at(NOW)?;
+    let hash = open(&mut conn, 1, id, now).await?;
+    let plain = authn::authenticate(&mut conn, &hash, now).await?.ok_or("session")?;
+    assert!(!plain.allows(Right::EditBot) && !plain.allows(Right::ResumeBot));
+    // « Modifier le bot » sans fin, « relancer » pour un jour.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at) VALUES
+           ($1::uuid, 'bot_edit', $2::uuid, to_timestamp($3 / 1e6), NULL),
+           ($1::uuid, 'bot_resume', $2::uuid, to_timestamp($3 / 1e6), to_timestamp($3 / 1e6) + interval '24 hours')",
+    )
+    .bind(id.to_string())
+    .bind(admin.to_string())
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let granted = authn::authenticate(&mut conn, &hash, now).await?.ok_or("session")?;
+    assert!(granted.allows(Right::EditBot) && granted.allows(Right::ResumeBot));
+    let later = after(now, Duration::from_hours(24))?;
+    let fresh = open(&mut conn, 2, id, later).await?;
+    let ended = authn::authenticate(&mut conn, &fresh, later).await?.ok_or("session")?;
+    assert!(ended.allows(Right::EditBot) && !ended.allows(Right::ResumeBot), "fin du droit de relance");
+    // D11 sans D10 : la base l'admet, le domaine le refuse ; la session ne donne rien.
+    sqlx::query("DELETE FROM agent_grants WHERE grant_name = 'bot_edit'").execute(&pool).await?;
+    sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'bot_publish', $2::uuid, now(), NULL)")
+        .bind(id.to_string())
+        .bind(admin.to_string())
+        .execute(&pool)
+        .await?;
+    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_none(), "droits incohérents");
+    // Un droit en plus sur un autre rôle qu'agent : refusé aussi.
+    sqlx::query("DELETE FROM agent_grants").execute(&pool).await?;
+    sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'tag_catalog', $2::uuid, now(), NULL)")
+        .bind(id.to_string())
+        .bind(admin.to_string())
+        .execute(&pool)
+        .await?;
+    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_some(), "agent avec un droit en plus");
+    sqlx::query("UPDATE agents SET role = 'viewer' WHERE id = $1::uuid").bind(id.to_string()).execute(&pool).await?;
+    assert!(authn::authenticate(&mut conn, &hash, now).await?.is_none(), "droit en plus sur un observateur");
+    Ok(())
+}

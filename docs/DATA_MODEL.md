@@ -55,26 +55,27 @@ CREATE TABLE agents (
 -- État : Existe (P5-T14b, migrations 0048 et 0049 ; ADR 0020, SPEC §0). agent_role a la valeur 'owner' (propriétaire).
 --   Une invitation 'owner' n'existe que sans créateur (commande du serveur, G9) ; une invitation sans créateur reste
 --   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur.
---   Prévu (P5-T14c) : les comptes 'kb_editor' deviennent 'agent' avec bot_edit, bot_publish, kb_edit, kb_publish, sans
+--   Prévu (P5-T14d, avec l'écran Équipe) : les comptes 'kb_editor' deviennent 'agent' avec bot_edit, bot_publish, kb_edit, kb_publish, sans
 --   date de fin (granted_by NULL), puis une contrainte refuse 'kb_editor' (la valeur reste dans le type : PostgreSQL ne
 --   retire pas une valeur d'énumération). Commande du serveur (P5-T14b2, store::owners) : nomme ou retire un propriétaire,
 --   refuse de retirer le dernier actif ; l'invitation du premier compte porte 'owner'.
 --   Les droits (D1 à D24) ne sont jamais stockés : domain::rights les calcule à partir du rôle et des lignes ci-dessous
---   (store::agents::grants les relit).
+--   (store::agents::grants les relit ; store::sessions::find les lit avec la session, P5-T14c1 ; une combinaison
+--   refusée par le domaine, comme un droit en plus sur un non-agent, refuse la session entière).
 CREATE TYPE agent_grant AS ENUM ('bot_edit','bot_publish','bot_resume','kb_edit','kb_publish',
                                  'shared_macros','tag_catalog','bulk_reply');   -- D10, D11, D12, D13, D14, D5, D6, D24
 CREATE TABLE agent_grants (
   agent_id    uuid NOT NULL REFERENCES agents(id),
   grant_name  agent_grant NOT NULL,
   granted_by  uuid REFERENCES agents(id) CHECK (granted_by IS DISTINCT FROM agent_id),  -- G8 : jamais sur soi ;
-                                                  -- NULL seulement pour la conversion des comptes kb_editor (P5-T14c)
+                                                  -- NULL seulement pour la conversion des comptes kb_editor (P5-T14d)
   granted_at  timestamptz NOT NULL,
   ends_at     timestamptz,  -- [DB] seulement bot_publish et bot_resume, de 24 à 2 160 heures après granted_at
   PRIMARY KEY (agent_id, grant_name)
 );
 -- app_rw : SELECT, INSERT, DELETE (un droit se donne ou se retire, jamais modifié en place).
 -- [DOM] seulement sur un compte de rôle 'agent' ; bot_publish exige bot_edit, kb_publish exige kb_edit ; un retrait supprime
--- la ligne. Chaque ajout, retrait ou changement de rôle : audit + email (outbox) dans la même transaction (G5, P5-T14c).
+-- la ligne. Chaque ajout, retrait ou changement de rôle : audit + email (outbox) dans la même transaction (G5, P5-T14c2 et d).
 -- Remplace bot_delegations (ancienne P5-T13).
 
 -- État : Existe (migration 0001, modifiée par 0004 à 0006 et 0049).

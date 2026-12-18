@@ -7,5 +7,5 @@ use domain::role::Role;
 
 /// Un agent actif de rôle `role`, comme après la vérification de sa session.
 pub fn active_principal(agent: AgentId, role: Role) -> Result<Principal, Denied> {
-    Principal::new(agent, role, AccountState::Active)
+    Principal::new(agent, role, domain::rights::Extras::EMPTY, AccountState::Active)
 }

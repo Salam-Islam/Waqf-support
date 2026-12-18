@@ -27,16 +27,20 @@ fn agent(n: u128) -> AgentId {
 }
 /// Capacités d'un agent de rôle `agent` (P0-T4).
 fn handler(n: u128) -> CanAssign {
-    can_assign(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+    can_assign(&Principal::new(agent(n), Role::Agent, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
+        .unwrap()
 }
 fn admin(n: u128) -> CanAdmin {
-    can_admin(&Principal::new(agent(n), Role::Admin, AccountState::Active).unwrap()).unwrap()
+    can_admin(&Principal::new(agent(n), Role::Admin, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
+        .unwrap()
 }
 fn noter(n: u128) -> CanNote {
-    can_note(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+    can_note(&Principal::new(agent(n), Role::Agent, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
+        .unwrap()
 }
 fn replier(n: u128) -> CanReply {
-    can_reply(&Principal::new(agent(n), Role::Agent, AccountState::Active).unwrap()).unwrap()
+    can_reply(&Principal::new(agent(n), Role::Agent, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
+        .unwrap()
 }
 fn reply(expected: Version) -> Command {
     Command::SendPublicReply { cap: replier(1), expected, message: MessageId::from_uuid(Uuid::from_u128(99)).unwrap() }
