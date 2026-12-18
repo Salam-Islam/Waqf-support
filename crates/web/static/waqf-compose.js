@@ -154,6 +154,10 @@
       store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
       store.set(keyOf("draft"), "");
       area.value = "";
+      // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
+      const actions = document.getElementById("reply-actions");
+      actions?.querySelector("ul")?.replaceChildren();
+      if (actions) actions.hidden = true;
     } else if (cancel) {
       const id = cancel.querySelector('input[name="message"]')?.value ?? "";
       const sent = store.get(keyOf("sent", `:${id}`)) ?? "";

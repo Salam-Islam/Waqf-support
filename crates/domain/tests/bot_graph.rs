@@ -286,6 +286,8 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert!(Graph::new(vec![flow(1, with(paths(limits::BOT_TRIGGER_PATHS_MAX)), chain(1, 2))]).is_ok());
     let many = Graph::new(vec![flow(1, with(paths(limits::BOT_TRIGGER_PATHS_MAX + 1)), chain(1, 2))]);
     assert_eq!(many, Err(GraphError::Trigger(f(1))));
+    // Le numéro d'un parcours se relit tel quel (fichier d'échange, P5-T2e).
+    assert_eq!([f(1).get(), f(7).get()], [1, 7]);
     let twice = vec![PathPrefix::parse("/a").unwrap(), PathPrefix::parse("/a").unwrap()];
     assert_eq!(Graph::new(vec![flow(1, with(twice), chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     let channels =
@@ -293,6 +295,16 @@ fn ac_p5_t1_graph_trigger_and_blocks_parsed() {
     assert_eq!(Graph::new(vec![flow(1, channels, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
     let locales = FlowKind::Main(Trigger { channels: vec![], paths: vec![], locales: vec![fr(), fr()] });
     assert_eq!(Graph::new(vec![flow(1, locales, chain(1, 2))]), Err(GraphError::Trigger(f(1))));
+    // Au plus `BOT_LANGUAGES_MAX` langues (la vérification des doublons reste bornée).
+    let codes: Vec<Locale> = (b'a'..=b'z')
+        .flat_map(|x| (b'a'..=b'z').map(move |y| Locale::parse(&format!("{}{}", x as char, y as char)).unwrap()))
+        .collect();
+    let languages = |n: usize| {
+        FlowKind::Main(Trigger { channels: vec![], paths: vec![], locales: codes.iter().take(n).copied().collect() })
+    };
+    assert!(Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX), chain(1, 2))]).is_ok());
+    let many = Graph::new(vec![flow(1, languages(limits::BOT_LANGUAGES_MAX + 1), chain(1, 2))]);
+    assert_eq!(many, Err(GraphError::Trigger(f(1))));
     // Identifiant demandé : code de la liste fermée de la configuration ; Réponse et Marquer.
     assert_eq!(PromptCode::parse("numero_mosquee").unwrap().as_str(), "numero_mosquee");
     assert!(PromptCode::parse(&"a".repeat(limits::BOT_PROMPT_CODE_MAX_CHARS)).is_ok());

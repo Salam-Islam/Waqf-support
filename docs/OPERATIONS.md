@@ -177,7 +177,7 @@ Journal de la première mise en service du staging (4 déc. 2026 ; VPS sous Debi
   en premier. Ne jamais contourner en sautant la vérification.
 - Le digest à passer à `deploy.sh` est celui de l'index de l'image : `docker buildx imagetools inspect ghcr.io/salam-islam/waqf-support:<sha du commit> --format '{{.Manifest.Digest}}'`.
   Les lignes `vnd.docker.reference.digest` de la sortie complète sont celles des attestations, pas de l'image.
-- Compte du premier admin : `bootstrap-admin` ne demande **aucun mot de passe** (connexion par passkey). Le lien d'invitation, valable 48 h, est affiché une seule fois ;
+- Compte du premier propriétaire : `bootstrap-admin` ne demande **aucun mot de passe** (connexion par passkey). Le lien d'invitation, valable 48 h, est affiché une seule fois ;
   le propriétaire le lance et l'ouvre lui-même, et il ne le colle jamais dans un chat ni dans un fichier.
 - **Rebascule sur ce dépôt** : ce premier déploiement a été fait avec une image de l'ancien dépôt (archivé), donc avec les anciens noms de dossiers, de base et de variables.
   Il se refait avec `setup-server.sh` et `first-deploy.sh` de ce dépôt (noms `WAQF_*`, base `waqf`, groupe `waqf-secrets`, `/srv/waqf`) : nouveau volume de base, nouveaux secrets ; les données de test sont perdues.
@@ -187,6 +187,18 @@ Lien de `bootstrap-admin` perdu avant usage : l'invitation reste valable 48 h, i
    `DELETE FROM agent_invitations WHERE created_by IS NULL AND used_at IS NULL;`
 2. `docker compose run --rm app bootstrap-admin --email <adresse> /etc/waqf/config.toml` : nouveau lien, affiché une seule fois
    (refusé dès qu'un agent existe ; dans ce cas, un admin invite depuis l'interface).
+
+Propriétaires (G9, ADR 0020, P5-T14b2) : le premier compte, créé par `bootstrap-admin`, est **propriétaire** depuis P5-T14b2
+(un compte créé avant reste administrateur). Un propriétaire se nomme ou se retire **seulement sur le serveur**, jamais dans
+l'interface : `docker compose run --rm app owner-add --email <adresse> /etc/waqf/config.toml` (compte actif existant, ses
+droits en plus sont retirés : un propriétaire les a tous) et `app owner-remove --email <adresse> …` (le compte redevient
+administrateur ; refusé pour le dernier propriétaire actif). Chaque geste écrit `agent.owner.named` ou `agent.owner.removed`
+au journal d'audit (sans l'adresse) et une annonce à la personne, à chaque administrateur et à chaque propriétaire actifs
+(rangée dans l'outbox ; l'email ne part qu'à partir du lot e de P5-T14). Garder au moins deux propriétaires. Un compte de
+propriétaire volé : `owner-remove` (accepté aussi sur un compte déjà désactivé, qui ne compte pas parmi les propriétaires
+actifs), puis désactivation par un autre propriétaire, geste qui n'existe pas encore dans l'interface (écran Équipe, lot d). Limite connue : le rôle SQL `app_rw` peut modifier la table `agents` ; G9 tient au code (aucune route n'écrit
+`owner`). Revenir à un binaire antérieur à P5-T14b1 alors qu'un propriétaire existe ferme sa session (rôle inconnu) :
+`owner-remove` d'abord.
 
 Première version du bot (BOT §6, P5-T3b3b) : une fois le contenu importé dans les changements en attente et relu, `app bot-first-version --languages fr,ar,en --digest <empreinte> [config.toml]` crée la version 1 (l'empreinte est celle que montre la relecture : un contenu changé depuis est refusé), sans auteur, une seule fois (la base refuse toute autre version d'origine « première »). Elle passe les mêmes vérifications qu'une mise en ligne (bot prêt, liens de `allowed_links`). Le bot reste arrêté : un administrateur le relance quand l'équipe a relu (il faut deux administrateurs actifs). Aucune mise en ligne n'est possible avant cette commande.
 

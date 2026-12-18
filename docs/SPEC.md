@@ -83,7 +83,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-RBAC-4** : **on ne donne que ce qu'on a.** Personne ne change son propre rôle ni ses propres droits (G8). Un administrateur gère les
   agents et les observateurs ; il ne nomme, ne modifie ni ne désactive un administrateur ou un propriétaire (G10). Seul un propriétaire gère les
   administrateurs (D19). Un propriétaire n'est nommé ou retiré que par une **commande lancée sur le serveur**, écrite au journal et annoncée par
-  email aux autres propriétaires ; elle refuse de retirer le dernier propriétaire actif (G9). Aucune invitation ne crée un propriétaire.
+  email aux autres propriétaires ; elle refuse de retirer le dernier propriétaire actif (G9). Aucune invitation ne crée un propriétaire, sauf celle du premier compte (sans créateur, tant qu'aucun compte n'existe : `app bootstrap-admin`).
   - **AC-RBAC-4-1** : une personne qui change son propre rôle ou ses propres droits reçoit 403 et rien n'est écrit.
   - **AC-RBAC-4-2** : un administrateur qui nomme, modifie ou désactive un administrateur ou un propriétaire reçoit 403 ; aucune route de
     l'application ne nomme un propriétaire.
