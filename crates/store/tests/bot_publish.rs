@@ -2,7 +2,7 @@
 //! copie des textes, pointeur, gestes vidés, audit, alerte), quota par compte, rejeu sans second effet, une seule de
 //! deux mises en ligne simultanées. Textes inventés.
 
-use domain::authz::{CanEditKb, can_edit_kb};
+use domain::authz::{CanEditKb, can_admin, can_edit_kb};
 use domain::bot::{Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::response::AllowedLinks;
 use domain::role::Role;
@@ -571,5 +571,141 @@ async fn ac_p5_t3_load_ignores_moved_pointer(pool: PgPool) -> R {
         assert_eq!(bot::live(&mut *pool.acquire().await?).await?, after);
     }
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.load.refused'").await?, 0);
+    Ok(())
+}
+
+/// Relance par l'administrateur, avec le journal d'audit et la liste de liens du jour.
+async fn resume(pool: &PgPool, allowed: &AllowedLinks) -> Result<Live, BotStoreError> {
+    resume_with(pool, allowed, true).await
+}
+
+async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Result<Live, BotStoreError> {
+    let principal = testkit::active_principal(AgentId::parse(ADMIN).map_err(|_| BotStoreError::Corrupt)?, Role::Admin)
+        .map_err(|_| BotStoreError::Corrupt)?;
+    let admin = can_admin(&principal).map_err(|_| BotStoreError::Corrupt)?;
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    let mut reader = pool.acquire().await.map_err(BotStoreError::from)?;
+    let now = now().map_err(|_| BotStoreError::Corrupt)?;
+    let reader = if audit { Some(&mut *reader) } else { None };
+    bot_live::resume(&mut conn, reader, &admin, allowed, now).await
+}
+
+/// La relance refait le contrôle du chargement (relecture de sécurité du 17 déc. 2026, G2) : une version dont un lien
+/// est sorti de la liste, ou réécrite en base même avec des empreintes recalculées, ne se relance pas ; le refus est
+/// noté à l'audit, le bot reste arrêté avec son motif.
+#[sqlx::test]
+async fn ac_p5_t3_resume_rechecks_version(pool: PgPool) -> R {
+    setup(&pool).await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'admin')")
+        .bind("0190a8f0-0000-7000-8000-00000000000d")
+        .execute(&pool)
+        .await?;
+    assert_eq!(resume(&pool, &allowed()?).await, Ok(Live::Running { version: 1 }));
+    sqlx::query("UPDATE bot_live SET state = 'stopped', stop_reason = 'wrong_answer'").execute(&pool).await?;
+    let today = AllowedLinks::parse(&["autre.example.org/aide"])?;
+    assert_eq!(resume(&pool, &today).await, Err(BotStoreError::LinkRefused));
+    sqlx::query(
+        "UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir'),
+                content_digest = sha256(convert_to('waqf-bot-content/format-1' || chr(10) || 'fr,' || chr(10) || replace(texts, 'Voir', 'Fuir'), 'UTF8'))",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE bot_versions SET record_digest = sha256(convert_to('waqf-bot-version/1' || chr(10) || '1' || chr(10) || 'first' || chr(10), 'UTF8') || content_digest)",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(resume(&pool, &allowed()?).await, Err(BotStoreError::Corrupt));
+    let state: (String, Option<String>) =
+        sqlx::query_as("SELECT state, stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(state, ("stopped".to_owned(), Some("wrong_answer".to_owned())));
+    let refused: Vec<(Option<String>, serde_json::Value)> = sqlx::query_as(
+        "SELECT actor_id::text, details FROM audit.audit_log WHERE action = 'bot.resume.refused' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let line = |cause: &str| (Some(ADMIN.to_owned()), serde_json::json!({"version": 1, "cause": cause}));
+    assert_eq!(refused, [line("link_refused"), line("tampered")]);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.resumed'").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox WHERE payload->>'template' = 'bot_resumed'").await?, 2);
+    // Sans le journal, les empreintes recalculées suffisent : c'est bien la comparaison au journal qui a refusé.
+    assert_eq!(resume_with(&pool, &allowed()?, false).await, Ok(Live::Running { version: 1 }));
+    Ok(())
+}
+
+/// Attend qu'une écriture soit bloquée sur la chaîne d'audit tenue par le test (au plus 4 s), pour que son instantané
+/// soit pris avant la validation de l'autre transaction : sans cela le test pourrait passer sans rien rejouer.
+async fn blocked_on_audit(pool: &PgPool) -> R {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Err("aucune écriture en attente de la chaîne d'audit".into())
+}
+
+/// Une ligne d'audit écrite par une autre transaction pendant la mise en ligne (relecture de sécurité du 17 déc. 2026,
+/// M2) : l'instantané de la mise en ligne ne la voit pas, l'ajout à la chaîne est refusé, et la mise en ligne est
+/// rejouée au lieu d'échouer. Une seule version, une seule ligne d'audit, chaîne intacte.
+#[sqlx::test]
+async fn ac_p5_t3_publish_survives_concurrent_audit(pool: PgPool) -> R {
+    prepare(&pool).await?;
+    // La première version aussi : la commande du serveur attend la chaîne tenue ailleurs, puis rejoue.
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'test.other', NULL, NULL, '{}'::jsonb)")
+        .execute(&mut *other)
+        .await?;
+    let release = async {
+        blocked_on_audit(&pool).await?;
+        Ok::<(), Box<dyn std::error::Error>>(other.commit().await?)
+    };
+    let (started, released) = tokio::join!(first(&pool), release);
+    released?;
+    assert_eq!(started, Ok(1));
+    let seen = review(&pool).await?;
+    let mut other = pool.begin().await?;
+    sqlx::query("SELECT audit.audit_append('system', NULL, 'test.other', NULL, NULL, '{}'::jsonb)")
+        .execute(&mut *other)
+        .await?;
+    let (p, s) = (pool.clone(), seen.clone());
+    let publishing = tokio::spawn(async move { publish(&p, 2, &s).await });
+    blocked_on_audit(&pool).await?;
+    other.commit().await?;
+    assert_eq!(publishing.await?, Ok(2));
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 2);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.version.published'").await?, 1);
+    let broken: Option<i64> = sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&pool).await?;
+    assert_eq!(broken, None);
+    Ok(())
+}
+
+/// Chaîne d'audit refusée à chaque essai : après `BOT_VERSION_WRITE_TRIES_MAX` essais, la mise en ligne rend « occupé »
+/// et n'a rien écrit ; la boucle est bornée.
+#[sqlx::test]
+async fn ac_p5_t3_publish_gives_up_after_bounded_tries(pool: PgPool) -> R {
+    setup(&pool).await?;
+    let seen = review(&pool).await?;
+    sqlx::query("CREATE SEQUENCE tries").execute(&pool).await?;
+    sqlx::query("GRANT USAGE ON SEQUENCE tries TO PUBLIC").execute(&pool).await?;
+    sqlx::query(
+        "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM pg_catalog.nextval('public.tries'); RAISE EXCEPTION 'pris' USING ERRCODE = '23505'; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("CREATE TRIGGER taken BEFORE INSERT ON audit.audit_log FOR EACH ROW EXECUTE FUNCTION taken()")
+        .execute(&pool)
+        .await?;
+    assert_eq!(publish(&pool, 2, &seen).await, Err(BotStoreError::Busy));
+    // Une séquence ne revient pas en arrière avec la transaction : elle compte les essais.
+    let tries = i64::try_from(limits::BOT_VERSION_WRITE_TRIES_MAX)?;
+    assert_eq!(count(&pool, "SELECT last_value FROM tries").await?, tries);
+    assert_eq!(count(&pool, "SELECT count(*) FROM bot_versions").await?, 1);
     Ok(())
 }

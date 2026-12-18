@@ -3,20 +3,22 @@
 //! `app_ro` est donné) et relecture de ses liens et coordonnées avec la liste du jour ; le pointeur bouge sans changer
 //! l'état. Les changements en attente restent tels quels : ils valent la dernière mise en ligne (ou la première version)
 //! plus les gestes. Les écarts entre ce contenu et la version remise y sont marqués (`bot_discarded`) : la mise en
-//! ligne suivante est refusée tant qu'il en reste. Hors quota. Seule la version précédente se remet ainsi : une autre attend l'accord d'une
+//! ligne suivante est refusée tant qu'il en reste. Hors du quota des mises en ligne, avec son propre quota par compte
+//! (`BOT_ROLLBACK_PER_DAY_MAX`). Seule la version précédente se remet ainsi : une autre attend l'accord d'une
 //! deuxième personne (V1, P5-T3c). Capacité provisoire `CanEditKb`, comme la mise en ligne.
 
 use domain::authz::CanEditKb;
 use domain::bot::{Change, Message, TextAt, diff};
 use domain::response::{AllowedLinks, ResponseError};
-use domain::{BotOpId, Timestamp};
+use domain::{BotOpId, Timestamp, limits};
 use kb::bot_format::{self, FormatError};
 use sqlx::{Connection, PgConnection};
 
 use crate::bot::BotStoreError;
 use crate::bot_live::audited;
 use crate::bot_review::{
-    ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, record_digest, replayed, write_version,
+    ContentDigest, NewVersion, Stored, content_of, has_version, number_u64, quota, record_digest, replayed,
+    write_version,
 };
 
 /// Une demande de retour : la version visée, l'empreinte de son contenu montrée à la personne, et la note.
@@ -45,13 +47,20 @@ pub async fn rollback(
         Some(reader) => Some(audited(reader, i64::try_from(ask.target).map_err(|_| BotStoreError::NoVersion)?).await?),
         None => None,
     };
-    match once(conn, editor, ask, audit, allowed, now).await {
-        Err(BotStoreError::Conflict) => match replayed(conn, editor, op).await? {
-            Some((number, content)) if content.as_slice() == seen.as_bytes().as_slice() => number_u64(number),
-            _ => Err(BotStoreError::Conflict),
-        },
-        other => other,
+    for _ in 0..limits::BOT_VERSION_WRITE_TRIES_MAX {
+        match once(conn, editor, ask.clone(), audit.clone(), allowed, now).await {
+            // Chaîne d'audit allongée par une autre transaction depuis l'instantané : tout est rejoué.
+            Err(BotStoreError::Busy) => {}
+            Err(BotStoreError::Conflict) => {
+                return match replayed(conn, editor, op).await? {
+                    Some((number, content)) if content.as_slice() == seen.as_bytes().as_slice() => number_u64(number),
+                    _ => Err(BotStoreError::Conflict),
+                };
+            }
+            other => return other,
+        }
     }
+    Err(BotStoreError::Busy)
 }
 
 /// origine, langues, plan, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
@@ -120,6 +129,7 @@ async fn once(
         Err(FormatError::Response(ResponseError::LinkNotAllowed)) => return Err(BotStoreError::LinkRefused),
         Err(_) => return Err(BotStoreError::Corrupt),
     }
+    quota(&mut tx, editor.agent(), "rollback", limits::BOT_ROLLBACK_PER_DAY_MAX, now).await?;
     let marks = marks(texts.as_bytes(), pending.as_bytes())?;
     let new = NewVersion { origin: "rollback", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
     let number = write_version(&mut tx, new, &Stored { languages, plan, texts }, &digest, now).await?;

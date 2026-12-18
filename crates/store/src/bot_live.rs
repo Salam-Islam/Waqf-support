@@ -1,5 +1,6 @@
 //! Arrêter et relancer le bot (BOT §6.6, §7, V4). La version désignée ne change pas. Tout agent arrête, avec un motif
-//! en liste fermée ; l'administrateur seul relance, et seulement s'il y a au moins deux administrateurs actifs.
+//! en liste fermée ; l'administrateur seul relance, et seulement s'il y a au moins deux administrateurs actifs et si la
+//! version passe de nouveau le contrôle du chargement (empreintes, audit, liens du jour).
 //! Pointeur, alerte aux administrateurs et audit sont écrits dans la même transaction. Arrêter un bot arrêté ou relancer
 //! un bot en marche ne fait rien (double clic).
 //! Capacités provisoires (`CanNote`, `CanAdmin`) : celles du bot et la clé d'accès viennent en P5-T3c.
@@ -39,7 +40,13 @@ pub async fn stop(
     Ok(Live::Stopped { version: Some(version) })
 }
 
-pub async fn resume(conn: &mut PgConnection, admin: &CanAdmin, now: Timestamp) -> Result<Live, BotStoreError> {
+pub async fn resume(
+    conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
+    admin: &CanAdmin,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Live, BotStoreError> {
     let mut tx = conn.begin().await?;
     let version = match locked(&mut tx).await? {
         Live::Stopped { version: Some(version) } => version,
@@ -52,14 +59,26 @@ pub async fn resume(conn: &mut PgConnection, admin: &CanAdmin, now: Timestamp) -
     if admins < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
+    // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
+    // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
+    let number = as_i64(version)?;
+    let row = version_row(&mut tx, number).await?;
+    let audit = match audit_reader {
+        Some(reader) => Some(audited(reader, number).await?),
+        None => None,
+    };
+    let actor = AuditActor::Agent(admin.agent());
+    if let Some(cause) = verdict(&row, number, allowed, audit) {
+        let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
+        record(&mut tx, actor, "bot.resume.refused", details).await?;
+        tx.commit().await?;
+        return Err(match cause {
+            LoadCause::LinkRefused => BotStoreError::LinkRefused,
+            LoadCause::Tampered | LoadCause::Unreadable => BotStoreError::Corrupt,
+        });
+    }
     change(&mut tx, "running", None, Some(admin.agent()), now).await?;
-    let event = record(
-        &mut tx,
-        AuditActor::Agent(admin.agent()),
-        "bot.resumed",
-        vec![("version", AuditValue::Int(as_i64(version)?))],
-    )
-    .await?;
+    let event = record(&mut tx, actor, "bot.resumed", vec![("version", AuditValue::Int(number))]).await?;
     alert(&mut tx, "bot_resumed", event).await?;
     tx.commit().await?;
     Ok(Live::Running { version })
@@ -229,13 +248,7 @@ pub async fn check_on_load(
         Live::Stopped { version: None } => return Ok(Loaded::NoVersion),
     };
     let number = as_i64(version)?;
-    let row: VersionRow = sqlx::query_as(
-        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
-         FROM bot_versions WHERE number = $1",
-    )
-    .bind(number)
-    .fetch_one(&mut *conn)
-    .await?;
+    let row = version_row(conn, number).await?;
     let cause = match audit_reader {
         Some(reader) => verdict(&row, number, allowed, Some(audited(reader, number).await?)),
         None => verdict(&row, number, allowed, None),
@@ -262,6 +275,16 @@ pub async fn check_on_load(
 
 /// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
 type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+
+async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
+    Ok(sqlx::query_as(
+        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
+         FROM bot_versions WHERE number = $1",
+    )
+    .bind(number)
+    .fetch_one(conn)
+    .await?)
+}
 
 /// Empreintes (contenu, enregistrement) et auteur notés à l'audit de la mise en ligne de cette version, s'il y en a
 /// exactement une.
