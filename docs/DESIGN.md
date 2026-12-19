@@ -4,6 +4,19 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 `crates/web/templates/` ou `crates/web/static/`. Il ne remplace pas `docs/SPEC.md` (ce que le produit fait) ni
 `docs/SECURITY.md` (ce qui est interdit). En cas de conflit, la sécurité gagne.
 
+## 0. Deux états : ce qui existe, ce qui est prévu
+
+- **Existe** (dans le code) : l'habillage « Manuscrit » et l'écran en quatre zones, décrits des sections 1 à 9 ci-dessous.
+- **Prévu** (validé par le propriétaire le 19 déc. 2026, sur maquette) : la direction « on parle, l'outil prépare, une personne décide ».
+  Trois zones (la file dans un volet repliable, le contact, nous), une barre de parole, toute proposition en pointillé à sa vraie place,
+  et chaque geste faisable à la voix, au clavier et à la souris. Règles, mesures, états et ordre de développement : `docs/design/CIBLE.md`,
+  avec `docs/design/jetons.css` (couleurs, caractères, mesures) et `docs/design/systeme.css` (composants de référence).
+  Vue d'ensemble des 19 écrans : `docs/images/design-cible-ensemble.jpg`.
+- Règle de passage : la tâche P1-T21 du PLAN remplace l'existant lot par lot. Chaque lot met à jour les sections ci-dessous qu'il
+  remplace, dans la même PR. Une nouvelle interface suit la cible ; une retouche d'un écran existant suit encore les sections 1 à 9.
+- Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
+  et l'interdit de tout ornement autre que géométrique.
+
 ## 1. But
 
 Un agent bénévole traite une demande en peu de gestes, sans chercher où regarder, sur un ordinateur portable.
