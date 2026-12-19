@@ -5,7 +5,7 @@
 <div role="group" aria-labelledby="palette-actions-title">
 <div id="palette-actions-title" class="palette-group-title" role="presentation">{{ tr.msg("palette-group-actions") }}</div>
 {%- for action in screen.actions %}
-<div role="option" id="palette-action-{{ action.id }}" aria-selected="false" data-run="{{ action.run }}" data-target="{{ action.target }}"><span class="palette-label">{{ tr.msg(action.label) }}</span>{% if let Some(key) = action.key %}<kbd>{{ key }}</kbd>{% endif %}</div>
+<div role="option" id="palette-action-{{ action.id }}" aria-selected="false" data-run="{{ action.run }}" data-target="{{ action.target }}"><span class="palette-label">{{ tr.msg(action.label) }}</span>{% if let Some(key) = action.key %}<kbd class="touche" dir="ltr">{{ key }}</kbd>{% endif %}</div>
 {%- endfor %}
 </div>
 {%- endif %}
@@ -20,4 +20,6 @@
 </div>
 </div>
 <p id="palette-status" class="palette-status" role="status" data-empty='{{ tr.msg("palette-empty") }}'></p>
+{#- Pied (P1-T21d) : rappel visuel du clavier ; un lecteur d'écran a déjà le rôle de liste à choix. #}
+<p class="palette-bas" aria-hidden="true"><span><kbd class="touche" dir="ltr">↑ ↓</kbd> {{ tr.msg("palette-foot-move") }}</span> <span><kbd class="touche" dir="ltr">{{ tr.msg("key-enter") }}</kbd> {{ tr.msg("palette-foot-run") }}</span> <span><kbd class="touche" dir="ltr">{{ tr.msg("key-escape") }}</kbd> {{ tr.msg("palette-foot-close") }}</span></p>
 </dialog>
