@@ -187,6 +187,42 @@
       return queued.children.length;
     }
 
+    // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
+    // tant que l'agent n'y a pas touché. Écarter remet le texte et les actions d'avant la première insertion ; taper
+    // dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer à » reste un geste de la personne.
+    const form = field?.closest("form");
+    const gestures = document.getElementById("prop-gestes");
+    let proposal = null;
+    function adopt() {
+      proposal = null;
+      form?.classList.remove("prop");
+      if (gestures) gestures.hidden = true;
+    }
+    function propose(snapshot) {
+      if (!form || !gestures) return;
+      proposal = proposal ?? snapshot;
+      form.classList.add("prop");
+      gestures.hidden = false;
+    }
+    document.getElementById("prop-edit")?.addEventListener("click", () => {
+      adopt();
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    });
+    document.getElementById("prop-discard")?.addEventListener("click", () => {
+      if (!proposal) return;
+      const { text, chips } = proposal;
+      adopt();
+      field.value = text;
+      if (queued && actions) {
+        queued.replaceChildren(...chips);
+        actions.hidden = chips.length === 0;
+      }
+      note.textContent = "";
+      field.focus();
+      field.dispatchEvent(new Event("input", { bubbles: true })); // le brouillon suit
+    });
+
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
     // `insertText` garde l'annulation (Ctrl Z). L'avertissement dit un repli de langue ou une valeur restée vide.
     function insert(id) {
@@ -203,6 +239,7 @@
           // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
           if (!document.querySelector("dialog[open]")) field.focus();
           field.setSelectionRange(start, end);
+          const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
           if (document.activeElement !== field || !document.execCommand("insertText", false, String(data.text))) {
             field.setRangeText(String(data.text), start, end, "end");
             field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -220,6 +257,7 @@
           if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
           const count = queue(data.actions);
+          propose(snapshot);
           if (count > 0) lines.push(`${actions?.dataset.queued ?? ""} ${count}`);
           note.textContent = lines.join(" · ");
         })
@@ -259,6 +297,7 @@
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
     field?.addEventListener("input", () => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
+      if (proposal && !inserting) adopt();
     });
     input.addEventListener("input", filter);
     input.addEventListener("keydown", (event) => {

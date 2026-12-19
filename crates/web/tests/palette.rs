@@ -103,9 +103,14 @@ fn options(palette: &str) -> Vec<(String, String, Option<String>)> {
         .skip(1)
         .filter_map(|part| {
             let (attrs, rest) = part.split_once('>')?;
+            let rest = rest.split("</div>").next()?;
             let label =
                 rest.split("<span class=\"palette-label\">").nth(1)?.split("</span>").next()?.replace("&#39;", "'");
-            let key = rest.split("<kbd>").nth(1).and_then(|k| k.split("</kbd>").next()).map(str::to_owned);
+            let key = rest
+                .split("<kbd class=\"touche\" dir=\"ltr\">")
+                .nth(1)
+                .and_then(|k| k.split("</kbd>").next())
+                .map(str::to_owned);
             Some((label, attrs.to_owned(), key))
         })
         .collect()
@@ -247,5 +252,28 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
         assert!(html.contains(&format!(r#"<select id="{id}""#)), "{id} absent de la page");
     }
     assert!(p.contains("Aller à") && p.contains(">Actions<"), "{p}");
+    Ok(())
+}
+
+/// P1-T21d (CIBLE §7 et §11) : la palette refondue montre chaque touche comme une touche, gauche à droite même en arabe
+/// (sinon `[` s'affiche `]`), et dit en pied comment s'en servir au clavier.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_palette_keys_read_left_to_right(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let n = conv(&pool, &c, "Horaires", "open", 60).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let palette = palette(&html).ok_or("palette absente")?;
+    assert!(palette.matches("<kbd").count() >= 5, "{palette}");
+    assert_eq!(
+        palette.matches("<kbd").count(),
+        palette.matches("<kbd class=\"touche\" dir=\"ltr\">").count(),
+        "{palette}"
+    );
+    let foot = palette.split("<p class=\"palette-bas\"").nth(1).ok_or("pied absent")?;
+    for word in ["choisir", "Entrée", "Échap"] {
+        assert!(foot.contains(word), "{word} : {foot}");
+    }
     Ok(())
 }

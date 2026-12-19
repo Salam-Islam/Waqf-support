@@ -344,3 +344,26 @@ async fn ac_p1_t12_insert_returns_macro_actions(pool: PgPool) -> R<()> {
     assert_eq!(got["actions"], serde_json::json!([]));
     Ok(())
 }
+
+/// P1-T21d (CIBLE §7) : une réponse type insérée est une proposition ; ses gestes « Modifier » et « Écarter » sont juste
+/// sous le champ, cachés tant que rien n'est proposé (le navigateur les montre, test `ac_p1_t21_inserted_response_is_proposed`).
+/// Ce sont des boutons à trait : le seul bouton plein reste « Envoyer à ». Un observateur n'en a pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
+    let number = conversation(&pool, Some("Nadia"), Some("ar")).await?;
+    let (_, page) = get(&app, &format!("/c/{number}"), &agent).await?;
+    let (_, after) = page.split_once("<textarea id=\"reply-body\"").ok_or("champ absent")?;
+    let (_, after) = after.split_once("</textarea>\n").ok_or("fin du champ")?;
+    let (gestures, _) = after.split_once("</p>").ok_or("fin des gestes")?;
+    assert_eq!(
+        gestures,
+        "<p class=\"prop-gestes\" id=\"prop-gestes\" hidden><button type=\"button\" class=\"btn-2\" id=\"prop-edit\">Modifier</button> <button type=\"button\" class=\"btn-2\" id=\"prop-discard\">Écarter</button>",
+        "{after}"
+    );
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let (_, page) = get(&app, &format!("/c/{number}"), &viewer).await?;
+    assert!(!page.contains("prop-gestes"), "{page}");
+    Ok(())
+}

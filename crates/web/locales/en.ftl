@@ -367,3 +367,12 @@ contact-unknown-address = unknown address
 statut-mine = mine
 statut-free = unassigned
 statut-wakes = wakes
+
+# Proposition en pointillé (P1-T21d)
+proposal-edit = Edit
+proposal-discard = Discard
+palette-foot-move = choose
+palette-foot-run = run
+palette-foot-close = close
+key-enter = Enter
+key-escape = Esc
