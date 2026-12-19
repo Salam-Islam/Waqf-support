@@ -38,9 +38,9 @@
   // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
   // liste est amenée dans la zone visible. Les polices et les images arrivent après DOMContentLoaded et allongent le
   // fil : il est ramené en bas une fois les polices prêtes et la page chargée, sauf si l'agent a déjà fait défiler.
-  // Ainsi « Annuler l'envoi », sous la dernière réponse, est entièrement visible (P1-T20).
+  // Depuis P1-T21c, c'est la moitié du contact (`.lettre`) qui défile, avec son en-tête et le fil.
   document.addEventListener("DOMContentLoaded", () => {
-    const thread = document.querySelector(".thread");
+    const thread = document.querySelector(".lettre");
     document.querySelector('.conversation[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     if (!thread) return;
     let moved = false;

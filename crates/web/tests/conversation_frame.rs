@@ -176,6 +176,7 @@ async fn ac_p1_t19_signature_and_quote_under_one_button(pool: PgPool) -> R<()> {
     let (n, _) = with_message(&pool, "Salam", None, "<p>Salam</p>").await?;
     let (_, _, body) = get_full(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let (_, article) = body.split_once("<article ").ok_or("message")?;
+    let article = article.split("</article>").next().unwrap_or_default();
     assert_eq!(article.matches("<details").count(), 1, "{article}");
     assert!(article.contains("#more\"/></svg>Afficher la mise en forme (HTML)</summary>"), "{article}");
     // Texte nouveau qui n'ouvre pas le message (réponse intercalée) : tout le texte d'origine, sous « Afficher tout ».

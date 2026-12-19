@@ -244,10 +244,10 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
         assert!(line.contains(&format!("</svg>{text}</span>")), "{text} : {line}");
     }
     // Page de la conversation : tous les avertissements d'un message dans un seul encadré role="note" (une ligne chacun),
-    // plus l'avertissement d'adresse de réponse non vérifiée.
+    // L'adresse non vérifiée est dite à côté du nom du contact, en mots (P1-T21c).
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     let notes = page.matches("role=\"note\"").count();
-    assert_eq!(notes, 2, "{page}");
+    assert_eq!(notes, 1, "{page}");
     let group = page
         .split("<div class=\"warnings\" role=\"note\">")
         .nth(1)
@@ -255,8 +255,8 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
         .ok_or("encadré")?;
     // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
     assert_eq!(group.matches("<p>").count(), 4, "{group}");
-    assert!(page.contains("<p class=\"reply-recipient\" id=\"reply-recipient\" role=\"note\">"), "{page}");
-    assert!(page.contains("class=\"message message-inbound\""), "{page}");
+    assert!(page.contains("<span class=\"badge-alerte pan\" id=\"address-alert\">adresse inconnue</span>"), "{page}");
+    assert!(page.contains("class=\"message message-inbound"), "{page}");
     Ok(())
 }
 

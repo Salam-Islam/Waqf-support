@@ -1,0 +1,4 @@
+# Journal des décisions : chaque PR y ajoute une ligne, souvent au même endroit que la PR d'un autre fil. Le pilote
+# « union » de git garde les deux lignes lors d'un `git merge origin/main` local, au lieu d'un conflit. Il ne convient
+# qu'à un fichier où l'on ajoute sans modifier : une ligne corrigée des deux côtés apparaîtrait deux fois (relire le diff).
+docs/DECISIONS.md merge=union

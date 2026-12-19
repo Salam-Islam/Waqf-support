@@ -31,6 +31,12 @@ db-roles:
     for f in crates/store/migrations/*.sql; do {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -1 -U postgres -d waqf_roles < "$f"; done
     {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE waqf_roles'
 
+# Base de test plus rapide (CI) : ni fsync, ni attente du disque à la validation, ni pages complètes dans le journal. Chaque
+# test crée sa base et rejoue les migrations : le disque était le goulot. Une panne de la machine peut alors corrompre le
+# cluster ; réservé au PostgreSQL jetable de la CI (`just db-reset` remet les réglages d'origine en local), jamais au staging.
+db-fast: db-up
+    {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+
 # Tests d'une seule crate (plus rapide pendant le travail). Pour `store`, lancer `just db-up` avant.
 test-crate name:
     cargo nextest run -p {{name}} --locked
@@ -90,6 +96,32 @@ image:
     docker build -t "$WAQF_IMAGE" .
     cargo nextest run --locked -p testkit --profile image
 
+# Cache des montages `--mount=type=cache` du Dockerfile (`target` et registre de Cargo de l'étape `build`), pour le job CI
+# `image`, dont chaque runner part d'un BuildKit vide (3 min 30 de compilation). `image-cache-in` remplit ces montages depuis
+# DIR avant `just image`, `image-cache-out` les recopie dans DIR après. Même image que l'étape `build`, même identifiant de
+# montage (son chemin). Le paramètre NOW force BuildKit à rejouer la copie. Le job `publish` n'utilise jamais ce cache.
+image-cache-in DIR:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{DIR}}/target" "{{DIR}}/registry"
+    from="$(sed -n 's/^FROM \(\S*\) AS build$/\1/p' Dockerfile)"
+    printf '%s\n' "FROM $from" 'ARG NOW' \
+        'RUN --mount=type=cache,target=/src/target --mount=type=cache,target=/usr/local/cargo/registry --mount=type=bind,target=/in : "$NOW" && cp -a /in/target/. /src/target/ && cp -a /in/registry/. /usr/local/cargo/registry/' \
+        | docker build --quiet --build-arg "NOW=$(date +%s%N)" -f - "{{DIR}}" > /dev/null
+    echo "cache de l'image restauré : $(du -sh "{{DIR}}" | cut -f1)"
+
+image-cache-out DIR:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf "{{DIR}}"; context="$(mktemp -d)"
+    from="$(sed -n 's/^FROM \(\S*\) AS build$/\1/p' Dockerfile)"
+    printf '%s\n' "FROM $from AS copy" 'ARG NOW' \
+        'RUN --mount=type=cache,target=/src/target --mount=type=cache,target=/usr/local/cargo/registry : "$NOW" && mkdir /out && cp -a /src/target /usr/local/cargo/registry /out/' \
+        'FROM scratch' 'COPY --from=copy /out /' \
+        | docker build --quiet --build-arg "NOW=$(date +%s%N)" --output "type=local,dest={{DIR}}" -f - "$context"
+    rmdir "$context"
+    echo "cache de l'image sauvé : $(du -sh "{{DIR}}" | cut -f1)"
+
 # Recettes prévues par CLAUDE.md, branchées par les tâches indiquées (`eval` : P6-T6).
 # PostgreSQL 18 de dev (Docker), attend qu'il soit prêt. Sans effet s'il tourne déjà.
 db-up:
@@ -126,6 +158,19 @@ mail-up:
 mail-test: mail-up
     cargo nextest run --locked -p mail --profile mail
 
+# Exclusions de la mutation (raisons dans le commentaire de `mutants-diff`), communes à la liste et au vrai passage.
+mutants_exclusions := '''--exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' '''
+
+# Mutants du code Rust modifié depuis BASE, sans rien compiler (une ligne par mutant ; rien si aucun). ARGS : par exemple
+# `--shard 1/4 --sharding round-robin`, pour la part d'un runner. Sert à `mutants-diff` et au job CI `mutants`.
+mutants-list BASE="origin/main" *ARGS="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target
+    git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
+    if [ ! -s target/mutants.diff ]; then exit 0; fi
+    cargo mutants --in-diff target/mutants.diff {{mutants_exclusions}} --list {{ARGS}}
+
 # Test de mutation sur le seul code Rust modifié depuis BASE (P2-T2a, job CI `mutants`) : cargo-mutants change le code
 # exprès (`>` en `>=`, corps remplacé par `Ok(Default::default())`…) et rejoue les tests des crates touchées. Un mutant
 # « manqué » (aucun test n'échoue) fait échouer la recette : il faut un test, ou une exclusion justifiée ici, en `--exclude`
@@ -134,21 +179,21 @@ mail-test: mail-up
 # survivent toujours) ; ces preuves sont vérifiées par le job `kani`. Exclues pour la même raison : les aides `kani_*`
 # (`#[cfg(kani)]`, par exemple `Graph::kani_unchecked`), qui n'existent que pour ces preuves. Exclu aussi : le remplacement du corps de `main` du binaire
 # (`--exclude-re`), que seuls les tests de l'image et `e2e` exécutent (jobs `image` et `e2e`, pas ce job). Lent (une compilation par mutant) : en CI, pas dans une session. ARGS : `--in-place` en CI.
-mutants-diff BASE="origin/main" *ARGS="": db-up db-roles
+mutants-diff BASE="origin/main" *ARGS="":
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p target
     git diff "{{BASE}}...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*' > target/mutants.diff
     if [ ! -s target/mutants.diff ]; then echo "mutants : aucun code Rust modifié depuis {{BASE}}"; exit 0; fi
     # Un diff Rust sans fonction à muter (constantes seules, comme les empreintes SRI) ne produit aucun bilan :
-    # on le constate avec la même liste que le vrai passage, plutôt que de le confondre avec un échec.
-    if [ -z "$(cargo mutants --in-diff target/mutants.diff --exclude crates/domain/src/proofs.rs --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' --list {{ARGS}})" ]; then
+    # on le constate avec la même liste que le vrai passage (`mutants-list`, qui récrit le même diff), plutôt que de le confondre avec un échec.
+    if [ -z "$({{just_executable()}} mutants-list "{{BASE}}" {{ARGS}})" ]; then
         echo "mutants : aucun mutant dans le code modifié depuis {{BASE}}"; exit 0
     fi
+    {{just_executable()}} db-up db-roles
     status=0
     rm -rf target/mutants.out
-    cargo mutants --in-diff target/mutants.diff --test-tool nextest --exclude crates/domain/src/proofs.rs \
-        --exclude-re 'crates/app/src/main\.rs:\d+:\d+: replace main -> ' --exclude-re 'replace \S*kani_\w+ -> ' --no-shuffle --output target {{ARGS}} || status=$?
+    cargo mutants --in-diff target/mutants.diff --test-tool nextest {{mutants_exclusions}} --no-shuffle --output target {{ARGS}} || status=$?
     # Le code de sortie ne suffit pas : avec un délai dépassé ET un mutant manqué, cargo-mutants rend 3 (délai), pas 2.
     # La liste des manqués fait donc foi, quel que soit le code ; son absence est un échec, jamais un succès.
     if [ ! -f target/mutants.out/missed.txt ]; then

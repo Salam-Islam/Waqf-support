@@ -25,9 +25,8 @@ jobs:
       # Pas de compilation incrémentale en CI : ses fichiers grossissent le cache sans accélérer un build neuf.
       CARGO_INCREMENTAL: 0
     steps:
-      # Disque du runner saturé à la restauration du cache (3 déc. 2026) : retirer les SDK préinstallés inutiles ici.
-      - name: Libérer de l'espace disque
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      # Plus d'étape « Libérer de l'espace disque » (19 déc. 2026) : le disque des runners est passé à 145 Go (plus de 100 Go
+      # libres), elle coûtait 1 à 2 min 30 par job. Le disque saturé du 3 déc. venait d'un runner de 14 Go.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
@@ -38,15 +37,25 @@ jobs:
           # v2 : contient aussi cargo-mutants. Ce cache est écrit par `check` sur main et relu par `image` et `mutants` : le cache
           # d'une PR n'est visible que de cette PR, `mutants` (PR seulement) recompilait donc ses outils à chaque PR (environ 6 min).
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Cache Cargo : écrit par main seulement, à chaque poussée (clé = verrou + commit), relu par les PR et par `mutants`.
+      # Une PR ne recompile donc que ce qu'elle change, et n'écrit aucun cache de 2 Go qui chasserait ceux de main (limite de
+      # 10 Go par dépôt). v4 : la clé suit aussi Cargo.toml (profil de compilation, dont les infos de débogage réduites).
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          # v2 : nouveau préfixe pour ne plus restaurer l'ancien cache, devenu trop gros pour le disque du runner.
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: cargo-v2-${{ runner.os }}-
+          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
+            cargo-v4-${{ runner.os }}-
+      # Sur main, un cache fait avec un autre Cargo.lock (ou un autre Cargo.toml) garde les anciennes versions des dépendances : on repart d'un `target`
+      # vide (le registre reste), pour que le cache ne grossisse pas de version en version.
+      - name: Repartir d'un target vide si Cargo.lock ou Cargo.toml a changé (main)
+        if: github.ref == 'refs/heads/main' && !startsWith(steps.cargo-cache.outputs.cache-matched-key, format('cargo-v4-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml')))
+        run: rm -rf target
       - name: Installer les outils (versions de tools.toml)
         run: |
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
@@ -58,11 +67,20 @@ jobs:
       - run: just actions-origin
       - run: just fmt-check
       - run: just clippy
+      # Base jetable sans fsync (`just db-fast`) : chaque test crée sa base et rejoue les migrations, d'abord limité par le disque.
+      # La traçabilité (`ac_p0_t1_traceability_complete`) fait partie de `just test` : plus d'étape à part qui la relançait.
+      - run: just db-fast
       - run: just test
-      - name: Traçabilité (exigence → tâche → test)
-        run: cargo nextest run --locked -p testkit -E 'test(ac_p0_t1_traceability_complete)'
       - run: just deny
       - run: just sqlx-check
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   gitleaks:
     runs-on: ubuntu-24.04
@@ -78,13 +96,16 @@ jobs:
         with:
           path: /home/runner/.tools
           key: gitleaks-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      # Le cache est lié à tools.toml : un binaire présent est celui de la version écrite. Sinon, compilation (environ 25 s).
       - name: Installer gitleaks (version de tools.toml)
-        run: go install "github.com/zricethezav/gitleaks/v8@v$(sed -n 's/^gitleaks = "\(.*\)"$/\1/p' tools.toml)"
+        run: test -x "$GOBIN/gitleaks" || go install "github.com/zricethezav/gitleaks/v8@v$(sed -n 's/^gitleaks = "\(.*\)"$/\1/p' tools.toml)"
       - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
 
   # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
-  # Réparties sur 4 runners (environ 17 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
+  # Réparties sur 6 runners (environ 26 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
   # sur un même runner l'ont fait arrêter, faute de mémoire probablement (PR 214). Chaque preuve est vérifiée une fois.
+  # Répartition par durée mesurée (la plus longue d'abord, sur la part la moins chargée) : la part la plus lente ne porte
+  # plus que la plus longue preuve. Une preuve absente du tableau compte 400 s, donc d'abord seule sur sa part.
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -129,25 +150,43 @@ jobs:
           done < <(grep -rl '#\[kani::proof' crates/domain/src | sort)
           total="$(grep -rho '#\[kani::proof' crates | wc -l)"
           [ "${#names[@]}" -eq "$total" ] || { echo "kani : $total preuves, ${#names[@]} noms lus" >&2; exit 1; }
+          # Durées en secondes (CI du 19 déc. 2026, PR 233) ; à mettre à jour quand une preuve change beaucoup.
+          declare -A cost=(
+            [proofs::kani_bot_graph_step_stays_human]=326 [proofs::kani_pending_only_after_send]=279
+            [proofs::kani_bot_graph_human_exit]=139 [proofs::kani_version_monotonic_status]=137
+            [proofs::kani_version_monotonic_tag]=136 [proofs::kani_version_monotonic_note_assign]=116
+            [proofs::kani_version_monotonic_untag]=61 [proofs::kani_bot_outline_human_exit]=46
+            [proofs::kani_thread_priority]=46 [proofs::kani_single_reply_per_version]=45
+            [proofs::kani_reply_token]=7 [proofs::kani_reply_token_rejects_others]=6 [proofs::kani_transition_total_and_sound]=2
+          )
+          loads=(); for ((i = 0; i < ${{ strategy.job-total }}; i++)); do loads+=(0); done
           args=(); mine=0
-          for k in "${!names[@]}"; do
-            if [ $((k % ${{ strategy.job-total }})) -eq ${{ strategy.job-index }} ]; then args+=(--harness "${names[$k]}"); mine=$((mine + 1)); fi
-          done
+          while read -r weight name; do
+            best=0
+            for i in "${!loads[@]}"; do if [ "${loads[$i]}" -lt "${loads[$best]}" ]; then best=$i; fi; done
+            loads[best]=$((loads[best] + weight))
+            if [ "$best" -eq ${{ strategy.job-index }} ]; then args+=(--harness "$name"); mine=$((mine + 1)); fi
+          done < <(for n in "${names[@]}"; do echo "${cost[$n]:-400} $n"; done | sort -k1,1nr -k2,2)
           [ "$mine" -gt 0 ] || { echo "kani : aucune preuve pour ce runner"; exit 0; }
           cargo kani --tests -p domain --exact "${args[@]}" | tee kani.out
           grep -q "Complete - $mine successfully verified harnesses, 0 failures, $mine total" kani.out
 
   # Test de mutation (P2-T2a) : sur une PR seulement, et seulement sur le code Rust qu'elle modifie (`just mutants-diff`).
-  # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job. Cache Cargo relu sans être écrit (il est rempli par `check`).
+  # Les fichiers de tests (`crates/*/tests/`) ne sont pas mutés. Un mutant que les tests laissent passer fait échouer le job.
+  # Réparti sur 4 runners (`--shard`, un mutant sur 4 chacun, même liste partout) : 33 mutants prenaient 31 min sur un seul.
+  # Une part sans mutant s'arrête avant de restaurer le cache. Cache Cargo relu sans être écrit (il est rempli par `check`).
   mutants:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       CARGO_INCREMENTAL: 0
+      SHARD: --shard ${{ matrix.shard }}/${{ strategy.job-total }} --sharding round-robin
     steps:
-      - name: Libérer de l'espace disque
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # le job exécute du code tiers
@@ -162,21 +201,12 @@ jobs:
           fi
       - if: steps.scope.outputs.run == 'true'
         run: rustup toolchain install
-      # Lecture seule : outils compilés par `check` sur main. S'ils manquent, la boucle ci-dessous les compile (plus lent, même résultat).
+      # Lecture seule : outils compilés par `check` sur main. S'ils manquent, l'étape suivante les compile (plus lent, même résultat).
       - if: steps.scope.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: cargo-v2-${{ runner.os }}-
       - if: steps.scope.outputs.run == 'true'
         name: Installer just, cargo-nextest et cargo-mutants (versions de tools.toml)
         run: |
@@ -185,7 +215,26 @@ jobs:
             cargo install --locked "$tool@$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" tools.toml)"
           done
       - if: steps.scope.outputs.run == 'true'
-        run: just mutants-diff "origin/${{ github.base_ref }}" --in-place
+        name: Mutants de cette part
+        id: part
+        run: |
+          count="$(just mutants-list "origin/${{ github.base_ref }}" $SHARD | wc -l)"
+          echo "mutants : $count dans la part ${{ matrix.shard }}"; echo "count=$count" >> "$GITHUB_OUTPUT"
+      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
+            cargo-v4-${{ runner.os }}-
+      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+        run: just db-fast
+      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+        run: just mutants-diff "origin/${{ github.base_ref }}" --in-place $SHARD
 
   # Tests bout en bout (P0-T7b) : Playwright sous Chromium, contre le vrai binaire. Aucune exécution de script npm à l'installation.
   e2e:
@@ -199,13 +248,15 @@ jobs:
         with:
           node-version: 24.24.0
       - run: rustup toolchain install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Cache écrit par main seulement (une PR qui change Cargo.lock n'écrit plus un cache que seule elle verrait).
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: e2e-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: e2e-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           restore-keys: e2e-cargo-${{ runner.os }}-
       - run: cargo build --locked -p app
       - name: Installer Playwright (npm ci sans scripts, signatures vérifiées, Chromium seul)
@@ -216,6 +267,14 @@ jobs:
           npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
         working-directory: e2e
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Image Docker de production (P0-T9a1) : construction puis tests (utilisateur non-root, moins de 100 Mio).
   # Ni push, ni signature, ni SBOM, ni scan dans ce job : P0-T9a2, après décision du propriétaire.
@@ -232,22 +291,49 @@ jobs:
         with:
           path: /home/runner/.tools
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: image-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: image-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           restore-keys: image-cargo-${{ runner.os }}-
+      # Compilation de l'image (montages de cache du Dockerfile) : sans ce cache, 3 min 30 à chaque fois. Écrit par main
+      # seulement, quand Cargo.lock, Rust ou le Dockerfile change ; sur main, un cache d'une autre version n'est pas repris
+      # (pas d'anciennes dépendances qui s'accumulent). Le job `publish` compile toujours l'image publiée de zéro.
+      - id: docker-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/docker-cargo
+          key: docker-cargo-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'Dockerfile') }}
+          restore-keys: docker-cargo-v1-${{ runner.os }}-
       - name: Installer just et cargo-nextest (versions de tools.toml)
         run: |
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
           cargo install --locked "just@$(sed -n 's/^just = "\(.*\)"$/\1/p' tools.toml)"
           cargo install --locked "cargo-nextest@$(sed -n 's/^cargo-nextest = "\(.*\)"$/\1/p' tools.toml)"
+      - if: steps.docker-cache.outputs.cache-hit == 'true' || (github.ref != 'refs/heads/main' && steps.docker-cache.outputs.cache-matched-key != '')
+        run: just image-cache-in /home/runner/docker-cargo
       - run: just image
       # Contrat d'`InboundMailSource` sur un vrai serveur IMAP (Dovecot, P1-T1b ; accord du propriétaire, 4 déc. 2026).
       - run: just mail-test
+      - if: github.ref == 'refs/heads/main' && steps.docker-cache.outputs.cache-hit != 'true'
+        run: just image-cache-out /home/runner/docker-cargo
+      - if: github.ref == 'refs/heads/main' && steps.docker-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/docker-cargo
+          key: ${{ steps.docker-cache.outputs.cache-primary-key }}
+      - if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Publication de l'image (P0-T9a2) : seulement sur push vers main, jamais sur une PR, et après tous les autres jobs.
   # L'image est construite et scannée par Trivy (bloquant) AVANT toute connexion au registre : Trivy, outil tiers, ne voit

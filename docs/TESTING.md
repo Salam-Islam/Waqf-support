@@ -92,9 +92,9 @@ tâche `prévu` est encore ouverte dans le PLAN.
 ## 6. CI (GitHub Actions) : ce qui tourne aujourd'hui
 
 `ci.yml`, sur chaque PR et chaque poussée vers main :
-- `check` : origine des actions → fmt → clippy → nextest (unitaires, propriétés et intégration sur PostgreSQL 18) → traçabilité → cargo-deny ;
-- `gitleaks` ; `kani` (si `domain` ou l'outillage change) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
-- `mutants` (**sur PR seulement**) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
+- `check` : origine des actions → fmt → clippy → nextest (unitaires, propriétés, intégration sur PostgreSQL 18, dont la traçabilité) → cargo-deny ;
+- `gitleaks` ; `kani` (si `domain` ou l'outillage change, 6 runners, preuves réparties selon leur durée mesurée) ; `e2e` (Playwright, Chromium) ; `image` (image Docker et ses tests, puis contrat IMAP sur Dovecot) ;
+- `mutants` (**sur PR seulement**, 4 runners qui se partagent les mutants) : `just mutants-diff` mute le seul code Rust modifié par la PR et rejoue les tests des crates touchées.
   Un mutant manqué fait échouer le job, même si un autre mutant a dépassé le délai (la recette lit la liste des manqués, pas le seul code de sortie).
   Chaque mutant n'est confronté qu'aux tests de **sa** crate : un test rangé dans une autre crate ne compte pas. Le correctif est un test qui le détecte. Si le mutant ne change rien d'observable
   (par exemple un message de journal), on l'exclut dans la recette `mutants-diff` du `justfile` (`--exclude` ou `--exclude-re`), avec une ligne de commentaire qui dit pourquoi ;
@@ -108,3 +108,7 @@ se fait à la main (OPERATIONS).
 
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.
 La vérification de la matrice de traçabilité fait partie du job `check`.
+
+Vitesse (19 déc. 2026) : la base PostgreSQL de la CI tourne sans fsync (`just db-fast`, jamais ailleurs que sur une base jetable) ;
+les caches Cargo sont écrits par main seulement et relus par les PR ; la compilation de l'image reprend le cache de main
+(`just image-cache-in`), mais l'image publiée par `publish` est toujours compilée de zéro.
