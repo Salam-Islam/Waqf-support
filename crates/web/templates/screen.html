@@ -1,47 +1,33 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="screen{% block screen_class %}{% endblock %}">
-<div class="zone zone-views">
-<nav aria-label='{{ tr.msg("inbox-views") }}'>
-<p class="screen-title"><svg class="brand" viewBox="0 0 22 22" aria-hidden="true"><rect class="brand-line" x="4" y="4" width="14" height="14"/><rect class="brand-line" x="4" y="4" width="14" height="14" transform="rotate(45 11 11)"/><circle class="brand-dot" cx="11" cy="11" r="2"/></svg>{{ tr.msg("inbox-title") }}</p>
+<section class="zone volet" id="volet" aria-labelledby="list-title">
+<div class="volet-tete">
+<p class="compte"><b>{{ screen.mine_count }}</b> {{ tr.msg("volet-count") }}</p>
+{%- if screen.mine_priority.is_some() || screen.mine_ready.is_some() %}
+<p class="marques">
+{%- if let Some(n) = screen.mine_priority %}<span><i class="s-pri"></i>{{ tr.msg("volet-priority") }} {{ n }}</span>{% endif %}
+{%- if let Some(n) = screen.mine_ready %}<span><i class="s-pret"></i>{{ tr.msg("volet-ready") }} {{ n }}</span>{% endif -%}
+</p>
+{%- endif %}
+<button type="button" id="volet-fold" aria-expanded="true" aria-controls="volet" title='{{ tr.msg("volet-fold") }}'><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#volet"/></svg><span class="visually-hidden">{{ tr.msg("volet-fold") }}</span> <kbd dir="ltr">[</kbd></button>
+</div>
+<nav class="vues" aria-label='{{ tr.msg("inbox-views") }}'>
 <ul class="view-list">
 {%- for (name, label, count) in screen.primary %}
-<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ name }}"/></svg>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
-<p class="group-title" id="views-group">{{ tr.msg("inbox-views-group") }}</p>
-<ul class="view-list" aria-labelledby="views-group">
+<details class="more-views"><summary{% if screen.more_open %} class="ici"{% endif %}><span aria-hidden="true">+</span>{% if screen.more_open %} {{ tr.msg(screen.title) }}{% endif %}<span class="visually-hidden"> {{ tr.msg("inbox-views-group") }}</span></summary>
+<ul class="view-list">
 {%- for (name, label, count) in screen.secondary %}
-<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#view-{{ name }}"/></svg>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
+<li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}
 </ul>
-</nav>
-<svg class="lattice" aria-hidden="true"><defs><pattern id="lattice-tile" width="44" height="44" patternUnits="userSpaceOnUse"><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12"/><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12" transform="rotate(45 22 22)"/></pattern><linearGradient id="lattice-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient><mask id="lattice-mask"><rect width="100%" height="100%" fill="url(#lattice-fade)"/></mask></defs><rect width="100%" height="100%" fill="url(#lattice-tile)" mask="url(#lattice-mask)"/></svg>
-<div class="tools">
-{%- for (href, label, icon) in screen.admin_links %}
-<p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></p>
-{%- endfor %}
-<p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
-</div>
-<div class="agent-bar">
-<details class="profile-menu">
-<summary><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><bdi>{{ screen.agent }}</bdi><span class="visually-hidden"> · {{ tr.msg("profile-menu") }}</span></summary>
-<div class="profile-choices">
-<p id="profile-language">{{ tr.msg("profile-language") }}</p>
-<div role="group" aria-labelledby="profile-language">
-{%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
-<form hx-post="/preferences/language"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
-{%- endfor %}
-</div>
-<form hx-post="/logout"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
-</div>
 </details>
-{% include "shortcuts_help.html" %}
-</div>
-{% include "palette.html" %}
-</div>
-<section class="zone zone-list" aria-labelledby="list-title">
-<h2 id="list-title">{{ tr.msg(screen.title) }}</h2>
+</nav>
+<h2 id="list-title" class="visually-hidden">{{ tr.msg(screen.title) }}</h2>
+<div class="file">
 {%- if !screen.priority_options.is_empty() %}
 <details class="list-filter-panel"><summary>{{ tr.msg("filter-title") }}</summary>
 <form class="list-filter" method="get" action="/inbox">
@@ -115,11 +101,11 @@
 <ul class="conversations">
 {%- for row in screen.rows %}
 <li class="conversation"{% if row.current %} aria-current="true"{% endif %}>
-<span class="avatar" aria-hidden="true">{{ row.initial }}</span>
+{%- if let Some(key) = row.priority %}<i class="s-pri"></i><span class="visually-hidden">{{ tr.msg(key) }}</span>{% endif %}
 <div class="conv-body">
 <p class="conv-head"><a class="conv-name{% if row.awaiting_reply %} is-awaiting{% endif %}" href="/c/{{ row.number }}?view={{ screen.view }}{{ screen.filter_query }}"><bdi>{{ row.contact }}</bdi>{% if row.awaiting_reply %}<span class="visually-hidden"> {{ tr.msg("inbox-awaiting-reply") }}</span>{% endif %}</a>
 <time{% if row.when_key.is_none() %} dir="ltr"{% endif %}{% if let Some(d) = row.datetime %} datetime="{{ d }}"{% endif %} title="{{ row.updated }} UTC">{% if let Some(n) = row.when_count %}{{ n }} {% endif %}{% if let Some(key) = row.when_key %}{{ tr.msg(key) }}{% else %}{{ row.when_date }}{% endif %}</time></p>
-<p class="conv-subject"><bdi>{{ row.subject }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
+<p class="conv-subject">{% if row.ready %}<i class="s-pret"></i><span class="visually-hidden">{{ tr.msg("sign-ready") }}</span>{% endif %}<bdi>{{ row.subject }}</bdi></p>{% if let Some(preview) = row.preview %}<p class="preview"><bdi>{{ preview }}</bdi></p>{% endif %}
 {%- if !row.marks.is_empty() %}
 <p class="conv-marks">
 {%- for (kind, key) in row.marks %}<span class="mark mark-{{ kind }}">{% if *kind != "status" %}<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mark-{{ kind }}"/></svg>{% endif %}{{ tr.msg(key) }}</span>{% endfor -%}
@@ -133,7 +119,33 @@
 {%- if let Some(next) = screen.next %}
 <p class="list-more"><a class="button" href="/inbox?view={{ screen.view }}&amp;after={{ next }}{{ screen.filter_query }}">{{ tr.msg("inbox-next") }}</a></p>
 {%- endif %}
+</div>
+<div class="volet-pied">
+<svg class="lattice" aria-hidden="true"><defs><pattern id="lattice-tile" width="44" height="44" patternUnits="userSpaceOnUse"><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12"/><rect class="lattice-line" x="6.44" y="6.44" width="31.12" height="31.12" transform="rotate(45 22 22)"/></pattern><linearGradient id="lattice-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.5"/></linearGradient><mask id="lattice-mask"><rect width="100%" height="100%" fill="url(#lattice-fade)"/></mask></defs><rect width="100%" height="100%" fill="url(#lattice-tile)" mask="url(#lattice-mask)"/></svg>
+<div class="tools">
+{%- for (href, label, icon) in screen.admin_links %}
+<p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></p>
+{%- endfor %}
+<p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd>Ctrl K</kbd></button></p>
+</div>
+<div class="agent-bar">
+<details class="profile-menu">
+<summary><span class="avatar avatar-agent" aria-hidden="true">{{ screen.agent_initial }}</span><bdi>{{ screen.agent }}</bdi><span class="visually-hidden"> · {{ tr.msg("profile-menu") }}</span></summary>
+<div class="profile-choices">
+<p id="profile-language">{{ tr.msg("profile-language") }}</p>
+<div role="group" aria-labelledby="profile-language">
+{%- for (code, name) in [("fr", "Français"), ("ar", "العربية"), ("en", "English")] %}
+<form hx-post="/preferences/language"><input type="hidden" name="value" value="{{ code }}"><button class="button-link" lang="{{ code }}" aria-pressed="{% if *code == tr.lang() %}true{% else %}false{% endif %}">{{ name }}</button></form>
+{%- endfor %}
+</div>
+<form hx-post="/logout"><button class="button-link">{{ tr.msg("profile-logout") }}</button></form>
+</div>
+</details>
+{% include "shortcuts_help.html" %}
+</div>
+</div>
 </section>
+{% include "palette.html" %}
 <main id="main">
 {%- block main %}{% endblock %}
 </main>

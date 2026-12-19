@@ -160,7 +160,7 @@ async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
         line.contains("<span class=\"visually-hidden\"> Réponse attendue</span>"),
         "texte pour lecteur d'écran : {line}"
     );
-    assert!(line.contains("<span class=\"avatar\" aria-hidden=\"true\">N</span>"), "initiale du contact : {line}");
+    assert!(!line.contains("avatar"), "plus d'initiale du contact dans la file (P1-T21b) : {line}");
     assert!(line.contains(">12 min</time>"), "heure relative : {line}");
     assert!(!line.contains("<time dir="), "une durée n'est pas une date : pas de dir : {line}");
     assert!(line.contains("title=\"") && line.contains(" UTC\""), "date complète en infobulle : {line}");
@@ -173,7 +173,7 @@ async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
     let line = row(&open, "sujet-suspect")?;
     assert_eq!(line.matches("Expéditeur non vérifié").count(), 1, "une seule marque pour suspect + différent : {line}");
     assert!(line.contains("Courrier indésirable") && line.contains("Priorité haute"), "{line}");
-    assert_eq!(line.matches("class=\"mark").count(), 3, "{line}");
+    assert_eq!(line.matches("class=\"mark").count(), 2, "la priorité est un signe, pas une marque (P1-T21b) : {line}");
     assert!(!line.contains("Suspect") && !line.contains("Expéditeur différent"), "anciennes marques retirées : {line}");
 
     assert!(row(&open, "sujet-urgent")?.contains("Priorité urgente"));
@@ -213,25 +213,24 @@ async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
     conversation(&pool, "Nadia", "attente", "pending", "normal").await?;
     let (_, html) = get(&app, "/inbox?view=pending", &agent).await?;
     let at = |needle: &str| html.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
-    // Premier groupe : Ma boîte, Non assignées, Toutes ouvertes ; second groupe titré « Vues » : le reste.
+    // Onglets À moi, Libres, Toutes ; derrière « + » (P1-T21b) : le reste.
     let order = [
         "view=mine\"",
         "view=unassigned\"",
         "view=open\"",
-        ">Vues<",
+        "class=\"more-views\"",
         "view=pending\"",
         "view=resolved\"",
         "view=spam\"",
     ];
     let positions = order.iter().map(|needle| at(needle)).collect::<Result<Vec<_>, _>>()?;
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre des vues : {positions:?}");
-    assert!(html.contains("Boîte de réception"), "titre de la zone");
     assert_eq!(html.matches("aria-current=\"page\"").count(), 1, "une seule vue courante");
     assert!(
         html.contains("<a id=\"view-pending\" href=\"/inbox?view=pending\" aria-current=\"page\">"),
         "vue courante : {html}"
     );
-    assert!(html.contains("Ma boîte") && html.contains("En attente du contact") && html.contains("Toutes ouvertes"));
+    assert!(html.contains("À moi") && html.contains("En attente du contact") && html.contains("Toutes"));
     assert!(html.contains("<span class=\"count\">1</span>"), "compteur : {html}");
     assert!(html.contains("Aïcha"), "nom de l'agent connecté en bas de la zone");
     assert!(html.contains("id=\"shortcuts-open\""), "bouton des raccourcis");

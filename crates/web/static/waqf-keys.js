@@ -19,7 +19,59 @@
       // stockage refusé : le choix reste en mémoire jusqu'au rechargement
     }
   }
+  // Volet de la file (P1-T21b, CIBLE §15) : ouvert dès 80rem, replié de 48 à 80rem ; le dernier choix de la personne est
+  // gardé (`waqf.volet`). Au téléphone, replié sur une demande et ouvert sur l'inbox, sans garder le choix. Renvoie la bascule.
+  function setupVolet() {
+    const screen = document.querySelector(".screen");
+    const fold = document.getElementById("volet-fold");
+    if (!screen || !fold) return null;
+    const wide = window.matchMedia("(min-width: 80rem)");
+    const narrow = window.matchMedia("(max-width: 47.9375rem)");
+    let chosen = null;
+    try {
+      chosen = window.localStorage.getItem("waqf.volet");
+    } catch {
+      // stockage refusé : l'état par défaut de la largeur
+    }
+    const apply = (folded) => {
+      screen.classList.toggle("plie", folded);
+      fold.setAttribute("aria-expanded", String(!folded));
+    };
+    const initial = () => {
+      if (narrow.matches) return screen.classList.contains("has-details");
+      if (chosen === "plie" || chosen === "ouvert") return chosen === "plie";
+      return !wide.matches;
+    };
+    apply(initial());
+    screen.classList.add("volet-js");
+    // Après le premier état seulement : le volet ne s'anime pas au chargement.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => screen.classList.add("volet-anime")));
+    wide.addEventListener("change", () => apply(initial()));
+    narrow.addEventListener("change", () => apply(initial()));
+    const toggle = () => {
+      const folded = !screen.classList.contains("plie");
+      apply(folded);
+      if (narrow.matches) return;
+      chosen = folded ? "plie" : "ouvert";
+      try {
+        window.localStorage.setItem("waqf.volet", chosen);
+      } catch {
+        // stockage refusé : le choix vaut pour cette page
+      }
+    };
+    fold.addEventListener("click", toggle);
+    return () => {
+      toggle();
+      fold.focus();
+    };
+  }
   document.addEventListener("DOMContentLoaded", () => {
+    let toggleVolet = null;
+    try {
+      toggleVolet = setupVolet();
+    } catch {
+      // navigateur trop ancien : le volet reste ouvert, les autres raccourcis marchent
+    }
     const dialog = document.getElementById("shortcuts-help");
     const toggle = document.getElementById("shortcuts-enabled");
     const opener = document.getElementById("shortcuts-open");
@@ -38,14 +90,14 @@
 
     // Menus « Reporter » (P1-T20b) et du profil (P1-T20d) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
     document.addEventListener("keydown", (event) => {
-      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu)[open]") : null;
+      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu, .more-views)[open]") : null;
       if (!menu) return;
       menu.open = false;
       menu.querySelector("summary")?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
-      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu)[open]")) {
+      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu, .more-views)[open]")) {
         if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     });
@@ -57,7 +109,7 @@
 
     // Déplace le focus d'un lien de conversation à l'autre (sans boucler), ou sur le premier (j) / dernier (k).
     function move(step) {
-      const links = Array.from(document.querySelectorAll(".conversation a"));
+      const links = Array.from(document.querySelectorAll(".conversation a")).filter((a) => a.getClientRects().length > 0);
       if (links.length === 0) return false;
       const at = links.indexOf(document.activeElement);
       const next = at < 0 ? (step > 0 ? 0 : links.length - 1) : Math.min(Math.max(at + step, 0), links.length - 1);
@@ -79,6 +131,18 @@
       return true;
     }
 
+    // Touche du volet : « [ » quelle que soit la façon de la taper (AltGr+5 en AZERTY, Option+Maj+5 sur Mac), ou la touche
+    // physique à droite de P sans modificateur (« ج » en arabe), comme la palette lit `event.code`.
+    const isVoletKey = (event) =>
+      !event.metaKey && (event.key === "[" || (event.code === "BracketLeft" && !event.ctrlKey && !event.altKey));
+    document.addEventListener("keydown", (event) => {
+      if (!on || !toggleVolet || event.defaultPrevented || event.isComposing || !isVoletKey(event)) return;
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target;
+      if (target instanceof Element && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+      event.preventDefault();
+      if (!event.repeat) toggleVolet();
+    });
     document.addEventListener("keydown", (event) => {
       if (!on || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       if (document.querySelector("dialog[open]")) return;

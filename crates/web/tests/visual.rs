@@ -209,8 +209,9 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     let icon = |name: &str| {
         format!(r#"<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{name}"/></svg>"#)
     };
+    // P1-T21b : la priorité est un signe (carré tourné) suivi de son texte pour les lecteurs d'écran.
+    assert!(line.contains(r#"<i class="s-pri"></i><span class="visually-hidden">Priorité urgente</span>"#), "{line}");
     for (class, name, text) in [
-        ("mark mark-priority", "mark-priority", "Priorité urgente"),
         ("mark mark-warn", "mark-warn", "Expéditeur non vérifié"),
         ("mark mark-warn", "mark-warn", "Courrier indésirable"),
     ] {
@@ -218,10 +219,10 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     }
     assert!(line.contains(r#"<span class="visually-hidden"> Réponse attendue</span>"#), "{line}");
     let item = line.split("</li>").next().unwrap_or_default();
-    assert_eq!(item.matches("<svg").count(), 3, "{item}");
+    assert_eq!(item.matches("<svg").count(), 2, "{item}");
     assert_eq!(
         item.matches(r#"aria-hidden="true"><use"#).count(),
-        3,
+        2,
         "toute icône de la ligne est décorative : {item}"
     );
     Ok(())
@@ -290,8 +291,8 @@ async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> 
     assert!(lc.contains("texte-reçu-c") && !html.contains("note-secrète-interne"), "{lc}");
     assert!(ld.contains(&"x".repeat(140)) && !ld.contains(&"x".repeat(141)), "{ld}");
     // Priorité : une marque seulement si elle est haute ou urgente.
-    assert!(la.contains("</svg>Priorité haute</span>"), "{la}");
-    assert!(lc.contains("</svg>Priorité urgente</span>"), "{lc}");
+    assert!(la.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité haute</span>"), "{la}");
+    assert!(lc.contains("<i class=\"s-pri\"></i><span class=\"visually-hidden\">Priorité urgente</span>"), "{lc}");
     assert!(!lb.contains("Priorité") && !ld.contains("Priorité"));
     // Réponse attendue : ouverte et dernier message du contact.
     let awaiting = "is-awaiting";
