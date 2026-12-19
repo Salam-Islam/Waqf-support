@@ -290,5 +290,21 @@ async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
     assert_eq!(names(&all), ["Admin", "Admin 2", "Agent", "émile", "Owner", "Viewer"]);
     assert!(!all.truncated);
     assert_eq!(all.owners, 1);
+    // Droits en plus encore actifs seulement : celui qui finit dans un jour reste, celui qui finit à `now` est tombé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at)
+         SELECT $1::uuid, g.n::agent_grant, $2::uuid, to_timestamp($3::float8 / 1000000) - interval '10 days',
+                to_timestamp($3::float8 / 1000000) + g.d
+         FROM (VALUES ('bot_publish', interval '1 day'), ('bot_resume', interval '0')) AS g (n, d)",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let team = team::members(&mut conn, &cap, 6, now()?).await?;
+    let agent = team.members.iter().find(|m| m.name == "Agent").ok_or("Agent absent")?;
+    let extras: Vec<Extra> = agent.grants.iter().map(|g| g.extra()).collect();
+    assert_eq!(extras, [Extra::EditBot, Extra::PublishBot, Extra::TagCatalog]);
     Ok(())
 }

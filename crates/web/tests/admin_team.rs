@@ -142,6 +142,9 @@ async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
     }
     assert_eq!(get(&app, "/admin/team", None).await?.0, StatusCode::SEE_OTHER);
     assert!(get(&app, "/inbox", Some(&admin)).await?.1.contains(r#"href="/admin/team""#));
+    // Base illisible : 500, jamais une page vide.
+    sqlx::query("ALTER TABLE agent_grants RENAME TO agent_grants_hors_service").execute(&pool).await?;
+    assert_eq!(get(&app, "/admin/team", Some(&admin)).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
 
