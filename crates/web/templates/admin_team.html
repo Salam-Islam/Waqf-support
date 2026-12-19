@@ -5,8 +5,8 @@
 <p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
 <h1>{{ tr.msg("team-title") }}</h1>
 <p class="hint">{{ tr.msg("team-intro") }}</p>
-{%- if single_owner %}
-<p role="status" class="form-error">{{ tr.msg("team-single-owner") }}</p>
+{%- if let Some(warning) = owner_warning %}
+<div class="warnings"><p>{{ tr.msg(warning) }}</p></div>
 {%- endif %}
 <table class="tags">
 <caption>{{ tr.msg("team-caption") }}</caption>

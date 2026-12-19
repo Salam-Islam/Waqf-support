@@ -23,7 +23,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced` |
 | AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only`, `ac_p5_t14_account_at_risk_stop_escalates`, `ac_p5_t14_resume_counts_admins_under_lock` |
-| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_single_owner_warning` |
+| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_who_can_what_page_bounded`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
 | AC-AUTH-2 | P0-T8a | `ac_p0_t8a_invitation_single_use`, `ac_p0_t8a_invitation_concurrent_accepts_single_winner` |
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |

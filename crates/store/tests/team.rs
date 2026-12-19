@@ -271,3 +271,24 @@ async fn ac_p5_t14_team_database_error_keeps_code(pool: PgPool) -> R {
     assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
     Ok(())
 }
+
+/// AC-RBAC-5-4 (G12) : la page « Qui peut quoi » liste les comptes actifs par nom, dans l'ordre d'une personne
+/// (« émile » entre « Agent » et « Owner », pas après « Viewer »), au plus `max`, et dit quand la liste est coupée.
+#[sqlx::test]
+async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
+    seed(&pool).await?;
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('e@example.org', 'émile', 'agent')")
+        .execute(&pool)
+        .await?;
+    let cap = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    let names = |team: &team::Team| team.members.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    let cut = team::members(&mut conn, &cap, 3, now()?).await?;
+    assert_eq!(names(&cut), ["Admin", "Admin 2", "Agent"]);
+    assert!(cut.truncated);
+    let all = team::members(&mut conn, &cap, 6, now()?).await?;
+    assert_eq!(names(&all), ["Admin", "Admin 2", "Agent", "émile", "Owner", "Viewer"]);
+    assert!(!all.truncated);
+    assert_eq!(all.owners, 1);
+    Ok(())
+}

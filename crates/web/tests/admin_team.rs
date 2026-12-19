@@ -82,6 +82,20 @@ async fn seed(pool: &PgPool, granted_by: &str) -> R<()> {
     .bind(granted_by)
     .execute(pool)
     .await?;
+    // Droits échus : l'un avant `NOW`, l'autre exactement à `NOW` (fin exclue, comme `rights::active_extras`).
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('h@example.org', 'Hana Borne', 'agent') RETURNING id)
+         INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at)
+         SELECT a.id, 'bot_resume'::agent_grant, (SELECT id FROM agents WHERE email = $1), '2026-11-01 00:00+00'::timestamptz, to_timestamp($2::float8 / 1000000)
+         FROM a
+         UNION ALL
+         SELECT g.agent_id, 'bot_resume'::agent_grant, g.granted_by, '2026-11-01 00:00+00'::timestamptz, '2026-11-20 00:00+00'::timestamptz
+         FROM agent_grants g JOIN agents x ON x.id = g.agent_id WHERE x.email = 'g@example.org' AND g.grant_name = 'bot_edit'",
+    )
+    .bind(granted_by)
+    .bind(NOW)
+    .execute(pool)
+    .await?;
     sqlx::query("INSERT INTO agents (email, display_name, role, disabled_at) VALUES ('d@example.org', 'Parti Depuis', 'agent', now())")
         .execute(pool)
         .await?;
@@ -118,6 +132,10 @@ async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
         assert!(html.contains(expected), "{expected} absent : {html}");
     }
     assert!(!html.contains("Parti Depuis"), "{html}");
+    // Droits échus absents, aucune adresse affichée, « Jamais » pour qui n'a aucune session.
+    assert!(html.contains("<bdi>Hana Borne</bdi>") && !html.contains("Relancer le bot"), "{html}");
+    assert!(!html.contains("@example.org"), "{html}");
+    assert!(html.contains("Jamais"), "{html}");
     for who in [&agent, &viewer] {
         assert_eq!(get(&app, "/admin/team", Some(who)).await?.0, StatusCode::NOT_FOUND);
         assert!(!get(&app, "/inbox", Some(who)).await?.1.contains(r#"href="/admin/team""#));
@@ -128,7 +146,8 @@ async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
 }
 
 /// AC-RBAC-5-4 (G13) : avec un seul propriétaire actif, l'avertissement s'affiche aux administrateurs et aux
-/// propriétaires ; il disparaît dès qu'un deuxième propriétaire est actif.
+/// propriétaires (un propriétaire désactivé ne compte pas) ; il disparaît dès qu'un deuxième propriétaire est actif, et
+/// change de texte quand il n'en reste aucun.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p5_t14_single_owner_warning(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -138,9 +157,18 @@ async fn ac_p5_t14_single_owner_warning(pool: PgPool) -> R<()> {
     for who in [&admin, &owner] {
         assert!(get(&app, "/admin/team", Some(who)).await?.1.contains(warning));
     }
+    // Un propriétaire désactivé ne compte pas.
+    sqlx::query("INSERT INTO agents (email, display_name, role, disabled_at) VALUES ('q@example.org', 'Ancien Proprio', 'owner', now())")
+        .execute(&pool)
+        .await?;
+    assert!(get(&app, "/admin/team", Some(&admin)).await?.1.contains(warning));
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('p@example.org', 'Paul Proprio', 'owner')")
         .execute(&pool)
         .await?;
-    assert!(!get(&app, "/admin/team", Some(&admin)).await?.1.contains(warning));
+    let html = get(&app, "/admin/team", Some(&admin)).await?.1;
+    assert!(!html.contains(warning) && !html.contains("Aucun propriétaire actif"), "{html}");
+    // Plus aucun propriétaire actif : l'avertissement le dit, plus fort.
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE role = 'owner'").execute(&pool).await?;
+    assert!(get(&app, "/admin/team", Some(&admin)).await?.1.contains("Aucun propriétaire actif"));
     Ok(())
 }

@@ -353,7 +353,7 @@ pub struct Member {
     pub last_seen: Option<Timestamp>,
 }
 
-/// Les comptes actifs, par nom, au plus `max` (`truncated` s'il y en a plus), et le nombre de propriétaires actifs (G13).
+/// Les comptes actifs, par nom (collation ICU, ADR 0013), au plus `max` (`truncated` s'il y en a plus), et le nombre de propriétaires actifs (G13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
     pub members: Vec<Member>,
@@ -368,25 +368,26 @@ pub async fn members(
     max: u16,
     now: Timestamp,
 ) -> Result<Team, TeamError> {
-    type Row = (String, String, String, Vec<String>, Vec<Option<i64>>, Option<i64>);
+    type Row = (String, String, String, Vec<String>, Vec<Option<i64>>, Option<i64>, i64);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT a.id::text, a.display_name, a.role::text,
                 ARRAY(SELECT g.grant_name::text FROM agent_grants g WHERE g.agent_id = a.id ORDER BY g.grant_name),
                 ARRAY(SELECT (extract(epoch FROM g.ends_at) * 1000000)::bigint FROM agent_grants g
                       WHERE g.agent_id = a.id ORDER BY g.grant_name),
                 (SELECT (extract(epoch FROM max(s.last_seen_at)) * 1000000)::bigint FROM sessions s
-                 WHERE s.agent_id = a.id)
-         FROM agents a WHERE a.disabled_at IS NULL ORDER BY a.display_name, a.id LIMIT $1",
+                 WHERE s.agent_id = a.id),
+                (SELECT count(*) FROM agents o WHERE o.role = 'owner' AND o.disabled_at IS NULL)
+         FROM agents a WHERE a.disabled_at IS NULL ORDER BY a.display_name COLLATE \"und-x-icu\", a.id LIMIT $1",
     )
     .bind(i64::from(max) + 1)
     .fetch_all(&mut *conn)
     .await?;
-    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM agents WHERE role = 'owner' AND disabled_at IS NULL")
-        .fetch_one(&mut *conn)
-        .await?;
+    // Le compte des propriétaires vient de la même requête, donc du même instantané que la liste ; l'auteur, actif, y
+    // figure toujours, il y a donc au moins une ligne.
+    let owners = rows.first().map_or(0, |row| row.6);
     let truncated = rows.len() > usize::from(max);
     let mut members = Vec::new();
-    for (id, name, role, names, ends, seen) in rows.into_iter().take(usize::from(max)) {
+    for (id, name, role, names, ends, seen, _) in rows.into_iter().take(usize::from(max)) {
         if names.len() != ends.len() {
             return Err(TeamError::Corrupt);
         }

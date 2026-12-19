@@ -38,7 +38,8 @@ struct TeamPage<'a> {
     csrf_token: String,
     rows: Vec<Row>,
     truncated: bool,
-    single_owner: bool,
+    /// Avertissement G13 (clé de traduction) : aucun ou un seul propriétaire actif.
+    owner_warning: Option<&'static str>,
     max: u16,
 }
 
@@ -94,9 +95,13 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
         Ok(found) => found,
         Err(error) => return internal(&error),
     };
-    let single_owner = found.owners == 1;
+    let owner_warning = match found.owners {
+        0 => Some("team-no-owner"),
+        1 => Some("team-single-owner"),
+        _ => None,
+    };
     let rows = found.members.into_iter().map(row).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
-        render(&TeamPage { tr, csrf_token, rows, truncated: found.truncated, single_owner, max })
+        render(&TeamPage { tr, csrf_token, rows, truncated: found.truncated, owner_warning, max })
     })
 }
