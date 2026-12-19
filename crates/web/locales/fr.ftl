@@ -46,10 +46,10 @@ passkeys-remove = Retirer
 passkeys-remove-error = Le retrait a échoué. Confirmez de nouveau avec votre passkey.
 add-passkey-remove-others = Retirer toutes mes autres passkeys (appareil perdu ou volé)
 inbox-views = Vues de l'inbox
-view-unassigned = Non assignées
-view-mine = Ma boîte
+view-unassigned = Libres
+view-mine = À moi
 view-pending = En attente du contact
-view-open = Toutes ouvertes
+view-open = Toutes
 view-resolved = Résolues
 view-spam = Spam
 inbox-title = Boîte de réception
@@ -359,3 +359,10 @@ macro-actions-queued = Après l'envoi
 macro-actions-remove = Retirer
 macro-actions-queued-count = Actions après l'envoi :
 macro-actions-queued-me = moi
+
+# Volet de la file (P1-T21b) : compte de ma file, signes, repli.
+volet-count = dans ma file
+volet-priority = Prioritaires
+volet-ready = Réponses prêtes
+volet-fold = Replier ou ouvrir la file
+sign-ready = Réponse prête

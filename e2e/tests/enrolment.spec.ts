@@ -339,8 +339,7 @@ test("ac_p1_t8d_four_zones_side_by_side", async ({ browser }, info) => {
       };
       const root = document.documentElement;
       return {
-        views: box(".zone-views"),
-        list: box(".zone-list"),
+        volet: box("#volet"),
         main: box("main#main"),
         details: box(".zone-details"),
         scrollWidth: root.scrollWidth,
@@ -349,13 +348,14 @@ test("ac_p1_t8d_four_zones_side_by_side", async ({ browser }, info) => {
         innerHeight: window.innerHeight,
       };
     });
-    const zones = [boxes.views, boxes.list, boxes.main, boxes.details];
-    for (const [a, b] of [[0, 1], [1, 2], [2, 3]]) {
+    // P1-T21b : trois zones, le volet de la file (avec la liste), la demande, ses détails.
+    const zones = [boxes.volet, boxes.main, boxes.details];
+    for (const [a, b] of [[0, 1], [1, 2]]) {
       const [first, second] = language === "ar" ? [zones[b], zones[a]] : [zones[a], zones[b]];
       expect(first.end, `${language} : zone ${a} avant zone ${b}`).toBeLessThanOrEqual(second.start + 1);
     }
-    // Les zones partent de la même hauteur, sous la marge de 8 px du fond (P1-T8e).
-    for (const zone of zones) expect(Math.abs(zone.top - 8), `${language} : même hauteur de départ`).toBeLessThanOrEqual(1);
+    // Les zones partent du haut de la fenêtre, sans marge (P1-T21b).
+    for (const zone of zones) expect(Math.abs(zone.top), `${language} : même hauteur de départ`).toBeLessThanOrEqual(1);
     expect(boxes.scrollWidth, language).toBeLessThanOrEqual(boxes.clientWidth);
     expect(boxes.scrollHeight, `${language} : la page ne défile pas, les zones oui`).toBeLessThanOrEqual(boxes.innerHeight);
     await expect(tab.locator("main#main h1")).toContainText("Imam Youssef");
@@ -395,12 +395,13 @@ test("ac_p1_t8d_no_overflow_at_390px", async ({ browser }, info) => {
       const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
       expect(widths.scroll, `${language} ${path}`).toBeLessThanOrEqual(widths.client);
     }
+    // P1-T21b : au téléphone, l'inbox montre la file en plein écran, les onglets au-dessus de la liste.
     await tab.goto("/inbox?view=open");
     const stacked = await tab.evaluate(() => {
-      const [views, list] = ["zone-views", "zone-list"].map((name) => (document.querySelector(`.${name}`) as HTMLElement).getBoundingClientRect());
-      return list.top >= views.bottom - 1;
+      const [views, list] = [".vues", ".conversations"].map((name) => (document.querySelector(name) as HTMLElement).getBoundingClientRect());
+      return list.top >= views.bottom - 1 && list.width >= 380;
     });
-    expect(stacked, "la liste passe sous la zone des vues").toBe(true);
+    expect(stacked, "la liste passe sous les onglets, sur toute la largeur").toBe(true);
     await context.close();
   }
 });
@@ -427,7 +428,7 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
       stretched: getComputedStyle(link, "::after").position,
       screen: getComputedStyle(document.querySelector(".screen") as HTMLElement).display,
       font: getComputedStyle(document.body).fontFamily,
-      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).clipPath,
+      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
@@ -435,6 +436,45 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
   expect(computed.font).toContain("system-ui");
   expect(computed.avatar).toContain("polygon(");
   expect(problems).toEqual([]);
+  await context.close();
+});
+
+test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
+  // P1-T21b : le volet est ouvert à 1440 px, se replie en bande de 60 px qui garde le compte (bouton ou touche « [ »),
+  // garde ce choix au rechargement, part replié de 768 à 1279 px, et passe derrière un bouton au téléphone.
+  seedInbox();
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
+    await tab.goto(`/c/WS-${number}?view=open`);
+    const volet = tab.locator("#volet");
+    const fold = tab.locator("#volet-fold");
+    expect((await volet.boundingBox())?.width, `${language} : ouvert`).toBe(296);
+    await expect(tab.locator(".conversation[aria-current=true]")).toBeVisible();
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect((await volet.boundingBox())?.width, `${language} : replié`).toBe(60);
+    await expect(volet.locator(".compte b")).toBeVisible();
+    await expect(tab.locator(".conversation").first()).toBeHidden();
+    await tab.reload();
+    expect((await tab.locator("#volet").boundingBox())?.width, `${language} : choix gardé`).toBe(60);
+    await tab.locator("body").press("[");
+    expect((await tab.locator("#volet").boundingBox())?.width, `${language} : touche [`).toBe(296);
+    await expect(tab.locator("#volet-fold")).toBeFocused();
+    const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+    expect(widths.scroll).toBeLessThanOrEqual(widths.client);
+    await context.close();
+  }
+  const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1100 });
+  await tab.goto(`/c/WS-${number}?view=open`);
+  expect((await tab.locator("#volet").boundingBox())?.width, "1100 px : replié par défaut").toBe(60);
+  await tab.setViewportSize({ width: 390, height: 800 });
+  await tab.reload();
+  await expect(tab.locator(".conversation").first()).toBeHidden();
+  await expect(tab.locator("main#main h1")).toBeInViewport();
+  await tab.locator("#volet-fold").click();
+  await expect(tab.locator(".conversation").first()).toBeVisible();
+  expect((await tab.locator("#volet").boundingBox())?.width, "390 px : plein écran").toBe(390);
   await context.close();
 });
 
@@ -553,7 +593,7 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     const thread = await tab.evaluate(() => ({
       days: document.querySelectorAll(".thread .day").length,
       stars: [...document.querySelectorAll(".day svg")].every((s) => s.getAttribute("aria-hidden") === "true" && s.getBoundingClientRect().width > 0),
-      avatar: getComputedStyle(document.querySelector(".conversation .avatar") as HTMLElement).clipPath,
+      avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
       reply: getComputedStyle(document.querySelector(".reply") as HTMLElement).boxShadow,
     }));
     expect(thread.days, language).toBeGreaterThanOrEqual(1);
@@ -584,13 +624,11 @@ test("ac_p1_t8e_targets_at_least_24px", async ({ browser }, info) => {
     icon: (document.querySelector(".conv-header .icon-button") as HTMLElement).getBoundingClientRect().height,
     header: (document.querySelector(".conv-header") as HTMLElement).getBoundingClientRect().height,
     ground: getComputedStyle(document.querySelector(".screen") as HTMLElement).backgroundColor,
-    panel: getComputedStyle(document.querySelector(".zone-list") as HTMLElement).backgroundColor,
-    radius: getComputedStyle(document.querySelector(".zone-list") as HTMLElement).borderStartStartRadius,
+    volet: getComputedStyle(document.querySelector("#volet") as HTMLElement).backgroundColor,
   }));
   expect(sizes.icon).toBe(28);
   expect(Math.round(sizes.header)).toBe(48);
-  expect(sizes.ground).not.toBe(sizes.panel);
-  expect(sizes.radius).toBe("12px");
+  expect(sizes.ground, "le volet de nuit se détache du papier (P1-T21b)").not.toBe(sizes.volet);
   await context.close();
 });
 
@@ -729,7 +767,7 @@ test("ac_p1_t8d_thread_opens_at_latest_message", async ({ browser }, info) => {
   expect(await tab.evaluate(() => (document.querySelector(".thread") as HTMLElement).scrollTop)).toBeGreaterThan(0);
   const list = await tab.evaluate(() => {
     const row = document.querySelector('.conversation[aria-current="true"]') as HTMLElement;
-    const zone = document.querySelector(".zone-list") as HTMLElement;
+    const zone = document.querySelector(".file") as HTMLElement;
     const a = row.getBoundingClientRect();
     const b = zone.getBoundingClientRect();
     return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
@@ -800,7 +838,7 @@ test("ac_p1_t8d_palette_opens_filters_and_runs", async () => {
   await expect(page.locator("#reply-body")).toHaveValue("");
   const all = await visibleOptions();
   expect(all).toContain("Résoudre");
-  expect(all).toContain("Ma boîte");
+  expect(all).toContain("À moi");
   expect(all.length).toBeGreaterThanOrEqual(10);
   const selected = page.locator('#palette [role="option"][aria-selected="true"]');
   await expect(selected).toHaveCount(1);
@@ -1926,14 +1964,14 @@ test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) =>
   await tab.goto("/inbox");
   const summary = tab.locator(".profile-menu > summary");
   const box = await summary.boundingBox();
-  const column = await tab.locator(".zone-views").boundingBox();
+  const column = await tab.locator("#volet").boundingBox();
   expect(box && column && box.y >= column.y && box.y + box.height <= column.y + column.height + 0.5).toBeTruthy();
   await expect(summary).toBeInViewport({ ratio: 1 });
   await summary.click();
   await expect(tab.getByRole("button", { name: "Se déconnecter" })).toBeInViewport({ ratio: 1 });
   await summary.click();
-  // La dernière vue reste accessible en faisant défiler les vues seules.
-  const last = tab.locator(".zone-views nav a").last();
+  // La dernière demande reste accessible en faisant défiler la file seule (P1-T21b).
+  const last = tab.locator(".file .conversation a").last();
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(summary).toBeInViewport({ ratio: 1 });

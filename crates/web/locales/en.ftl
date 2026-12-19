@@ -47,9 +47,9 @@ passkeys-remove-error = Removing failed. Confirm again with your passkey.
 add-passkey-remove-others = Remove all my other passkeys (lost or stolen device)
 inbox-views = Inbox views
 view-unassigned = Unassigned
-view-mine = My inbox
+view-mine = Mine
 view-pending = Waiting for the contact
-view-open = All open
+view-open = All
 view-resolved = Resolved
 view-spam = Spam
 inbox-title = Inbox
@@ -359,3 +359,10 @@ macro-actions-queued = After sending
 macro-actions-remove = Remove
 macro-actions-queued-count = Actions after sending:
 macro-actions-queued-me = me
+
+# Queue panel (P1-T21b): my queue count, signs, folding.
+volet-count = in my queue
+volet-priority = Priority
+volet-ready = Replies ready
+volet-fold = Fold or open the queue
+sign-ready = Reply ready

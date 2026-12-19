@@ -46,10 +46,10 @@ passkeys-remove = إزالة
 passkeys-remove-error = فشلت الإزالة. أكّد من جديد بمفتاح المرور الخاص بك.
 add-passkey-remove-others = إزالة جميع مفاتيح المرور الأخرى (جهاز مفقود أو مسروق)
 inbox-views = عروض صندوق الوارد
-view-unassigned = غير مسندة
-view-mine = صندوقي
+view-unassigned = متاحة
+view-mine = لي
 view-pending = في انتظار جهة الاتصال
-view-open = كل المحادثات المفتوحة
+view-open = الكل
 view-resolved = محلولة
 view-spam = رسائل مزعجة
 inbox-title = صندوق الوارد
@@ -359,3 +359,10 @@ macro-actions-queued = بعد الإرسال
 macro-actions-remove = إزالة
 macro-actions-queued-count = إجراءات بعد الإرسال:
 macro-actions-queued-me = أنا
+
+# لوحة قائمة الطلبات (P1-T21b)
+volet-count = في قائمتي
+volet-priority = ذات أولوية
+volet-ready = ردود جاهزة
+volet-fold = طي القائمة أو فتحها
+sign-ready = رد جاهز

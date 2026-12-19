@@ -19,7 +19,51 @@
       // stockage refusé : le choix reste en mémoire jusqu'au rechargement
     }
   }
+  // Volet de la file (P1-T21b, CIBLE §15) : ouvert dès 80rem, replié de 48 à 80rem ; le dernier choix de la personne est
+  // gardé (`waqf.volet`). Au téléphone, replié sur une demande et ouvert sur l'inbox, sans garder le choix. Renvoie la bascule.
+  function setupVolet() {
+    const screen = document.querySelector(".screen");
+    const fold = document.getElementById("volet-fold");
+    if (!screen || !fold) return null;
+    const wide = window.matchMedia("(min-width: 80rem)");
+    const narrow = window.matchMedia("(max-width: 47.9375rem)");
+    let chosen = null;
+    try {
+      chosen = window.localStorage.getItem("waqf.volet");
+    } catch {
+      // stockage refusé : l'état par défaut de la largeur
+    }
+    const apply = (folded) => {
+      screen.classList.toggle("plie", folded);
+      fold.setAttribute("aria-expanded", String(!folded));
+    };
+    const initial = () => {
+      if (narrow.matches) return screen.classList.contains("has-details");
+      if (chosen === "plie" || chosen === "ouvert") return chosen === "plie";
+      return !wide.matches;
+    };
+    apply(initial());
+    wide.addEventListener("change", () => apply(initial()));
+    narrow.addEventListener("change", () => apply(initial()));
+    const toggle = () => {
+      const folded = !screen.classList.contains("plie");
+      apply(folded);
+      if (narrow.matches) return;
+      chosen = folded ? "plie" : "ouvert";
+      try {
+        window.localStorage.setItem("waqf.volet", chosen);
+      } catch {
+        // stockage refusé : le choix vaut pour cette page
+      }
+    };
+    fold.addEventListener("click", toggle);
+    return () => {
+      toggle();
+      fold.focus();
+    };
+  }
   document.addEventListener("DOMContentLoaded", () => {
+    const toggleVolet = setupVolet();
     const dialog = document.getElementById("shortcuts-help");
     const toggle = document.getElementById("shortcuts-enabled");
     const opener = document.getElementById("shortcuts-open");
@@ -109,6 +153,10 @@
           break;
         case "t":
           acted = focusById("triage-tag");
+          break;
+        case "[":
+          if (toggleVolet) toggleVolet();
+          acted = toggleVolet !== null;
           break;
         case "?":
           openHelp();

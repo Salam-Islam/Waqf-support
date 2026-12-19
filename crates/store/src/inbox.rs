@@ -34,6 +34,8 @@ pub struct InboxRow {
     pub preview: Option<String>,
     /// Conversation ouverte dont le dernier message vient du contact (il n'y a pas d'état lu/non lu par agent).
     pub awaiting_reply: bool,
+    /// L'agent qui lit la liste a un brouillon non vide sur cette demande : une réponse est prête, pas encore envoyée.
+    pub reply_ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +115,9 @@ pub async fn list(
                 coalesce(e.from_junk, false) AS from_junk, coalesce(e.sender_mismatch, false) AS sender_mismatch,
                 coalesce(cardinality(e.suspicion) > 0, false) AS suspicious, c.priority::text AS priority,
                 left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $5) AS preview,
-                coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply
+                coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply,
+                EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
+                        AND d.body IS NOT NULL) AS reply_ready
          FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
@@ -177,6 +181,9 @@ pub struct ViewCounts {
     pub pending: i64,
     pub open: i64,
     pub snoozed: i64,
+    /// Dans ma file (`mine`) : demandes de priorité haute ou urgente, et demandes où j'ai une réponse prête.
+    pub mine_priority: i64,
+    pub mine_ready: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement. Mêmes
@@ -187,7 +194,10 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, 
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
                 count(*) FILTER (WHERE c.status = 'open') AS open,
-                count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed
+                count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed,
+                count(*) FILTER (WHERE c.assignee_id = $1::uuid AND c.priority IN ('high', 'urgent')) AS mine_priority,
+                count(*) FILTER (WHERE c.assignee_id = $1::uuid AND EXISTS (SELECT 1 FROM drafts d
+                    WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready
          FROM conversations c
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )

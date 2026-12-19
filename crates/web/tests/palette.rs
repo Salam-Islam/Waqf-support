@@ -152,9 +152,9 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Langue",
             "Classer en spam",
             "Raccourcis clavier",
-            "Ma boîte",
-            "Non assignées",
-            "Toutes ouvertes",
+            "À moi",
+            "Libres",
+            "Toutes",
             "En attente du contact",
             "En pause",
             "Résolues",
@@ -217,16 +217,7 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
     let labels: Vec<_> = options(p).into_iter().map(|(label, ..)| label).collect();
     assert_eq!(
         labels,
-        [
-            "Raccourcis clavier",
-            "Ma boîte",
-            "Non assignées",
-            "Toutes ouvertes",
-            "En attente du contact",
-            "En pause",
-            "Résolues",
-            "Spam"
-        ],
+        ["Raccourcis clavier", "À moi", "Libres", "Toutes", "En attente du contact", "En pause", "Résolues", "Spam"],
         "{p}"
     );
     assert!(!p.contains("palette-view-sensitive") && !p.contains("#view-sensitive"), "{p}");

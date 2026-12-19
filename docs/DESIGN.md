@@ -6,7 +6,8 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 ## 0. Deux états : ce qui existe, ce qui est prévu
 
-- **Existe** (dans le code) : l'habillage « Manuscrit » et l'écran en quatre zones, décrits des sections 1 à 9 ci-dessous.
+- **Existe** (dans le code) : la coquille cible en trois zones (P1-T21b, section 2) ; pour le reste, l'habillage « Manuscrit »,
+  décrit des sections 1 à 9 ci-dessous.
 - **Prévu** (validé par le propriétaire le 19 déc. 2026, sur maquette) : la direction « on parle, l'outil prépare, une personne décide ».
   Trois zones (la file dans un volet repliable, le contact, nous), une barre de parole, toute proposition en pointillé à sa vraie place,
   et chaque geste faisable à la voix, au clavier et à la souris. Règles, mesures, états et ordre de développement : `docs/design/CIBLE.md`,
@@ -27,19 +28,27 @@ graphisme, les icônes ni les textes d'un autre produit.
 Ordre des priorités : lisible, puis rapide, puis joli. La version mobile vient après ; l'écran doit seulement
 rester utilisable et ne jamais déborder sur un téléphone.
 
-## 2. L'écran : quatre zones, toujours les mêmes
+## 2. L'écran : trois zones, toujours les mêmes (cible, P1-T21b)
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 13,75 rem (12,75 avant P1-T21a : Readex Pro est plus large qu'IBM Plex) |
-| Liste | Les demandes de la vue choisie | 19,75 rem |
-| Conversation | Nom du contact, deux actions, le fil en bulles, la réponse en bas | le reste |
+| Volet de la file | Compte de ma file en grand (« 5 dans ma file »), prioritaires et réponses prêtes s'il y en a ; onglets « À moi », « Libres », « Toutes » avec leur compte, les autres vues derrière « + » ; la file ; au pied, les pages, la recherche (Ctrl K), l'agent et l'aide | 296 px (`--volet`), replié 60 px (`--volet-plie`) |
+| Demande | Nom du contact, deux actions, le fil en bulles, la réponse en bas (refaite en contact et « nous » au lot T21c) | le reste |
 | Détails | Assignation, priorité, statut, contact, demandes récentes | 18 rem |
 
-- La liste, la conversation et les détails sont des **panneaux de papier arrondis** (12 px) posés sur un fond gris
-  chaud, avec 8 px entre eux ; la colonne des vues reste à même le fond. Chaque panneau a un en-tête de 48 px.
+- Le volet est sur fond de nuit (`--nuit`) ; la demande et les détails sont à même le papier, séparés par un trait.
+- Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
+  il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier
+  choix est gardé sur l'appareil (`localStorage`, clé `waqf.volet`). Sous 48 rem, une barre en haut (compte et bouton)
+  sur une demande, la file en plein écran sur l'inbox ou après le bouton ; le choix n'y est pas gardé.
+- Deux signes seulement dans la file (CIBLE §6) : carré tourné plein = priorité haute ou urgente ; carré en pointillé =
+  réponse prête (aujourd'hui, mon brouillon non vide sur la demande ; demain, aussi la proposition de l'outil). Chacun
+  porte son texte pour les lecteurs d'écran. Les autres exceptions restent écrites en mots (§5). Plus d'initiale du
+  contact dans la file.
+- Le motif (étoile à huit branches) n'apparaît qu'au pied du volet, sous la fin de la file : les lignes ont le fond du
+  volet, le motif n'est jamais sous un texte.
 - L'écran occupe toute la hauteur de la fenêtre (`100dvh`). **La page ne défile jamais** : chaque zone défile seule.
-- Sous 60 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
+- Sous 48 rem de large, les zones s'empilent et la page défile d'un bloc. Rien ne déborde à 390 px.
 - La liste reste visible à côté de la conversation ouverte : on passe d'une demande à l'autre sans revenir en arrière.
 - Chaque chose a une seule place. Une action ne figure pas à deux endroits de l'écran.
 
@@ -103,8 +112,8 @@ remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la 
 
 L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980), à condition que le reste soit calme.
 
-- Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent : priorité haute ou urgente,
-  expéditeur non vérifié, courrier indésirable, statut autre que « ouverte ». Une étiquette (par ex. « sensible »)
+- Dans la liste, une demande normale n'a **aucune marque**. Seuls apparaissent : le signe de priorité haute ou urgente
+  et celui de réponse prête (§2), expéditeur non vérifié, courrier indésirable, statut autre que « ouverte ». Une étiquette (par ex. « sensible »)
   se lit dans le panneau de détails et sert de filtre.
 - Le nom est en gras quand une réponse est attendue de notre part (avec un texte caché pour les lecteurs d'écran).
 - Les heures sont relatives (« 3 min », « 4 h ») ; l'heure exacte en UTC est dans l'infobulle.
@@ -203,13 +212,13 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   « Adresse non vérifiée » n'est dans le panneau que pour qui ne peut pas répondre.
 - État d'envoi (P1-T20h) : après « Envoyer », la pastille passe seule de « en file d'envoi » à « envoyée » ou « échec
   de l'envoi », sans recharger la page ; au-delà de 2 minutes en file, un rechargement montre l'état.
-- Colonne des vues sur un écran bas (P1-T20i) : seules les vues défilent ; le pied (liens d'administration,
-  recherche, agent, aide des raccourcis) reste en bas de la colonne.
+- Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,
+  recherche, agent, aide des raccourcis) reste en bas du volet.
 - Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit
   dans la liste de gauche (celle d'avant si c'était la dernière), avec la même vue et les mêmes filtres. Seule dans la
   vue, la demande reste affichée avec sa pastille. La liste à côté d'une demande est sa première page (50 lignes) : en
   bas d'une page qui a une suite, ou pour une demande hors de cette page, la demande reste affichée.
-- Menu du profil (P1-T20d) : le nom de l'agent, en bas de la colonne des vues, ouvre vers le haut « Langue de
+- Menu du profil (P1-T20d) : le nom de l'agent, au pied du volet, ouvre vers le haut « Langue de
   l'interface » (Français, العربية, English, chacun écrit dans sa langue, le choix courant en gras) et « Se déconnecter ».
   Échap ou un clic à côté le ferme.
 - Collision à l'envoi (P1-T11d) : si la demande a changé pendant la saisie, le message d'état dit « La demande a

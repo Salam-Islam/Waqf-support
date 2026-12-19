@@ -27,8 +27,6 @@ pub(crate) struct Row {
     pub(crate) number: String,
     pub(crate) subject: String,
     pub(crate) contact: String,
-    /// Premier caractère du nom du contact, sinon de son adresse.
-    pub(crate) initial: String,
     /// Texte de l'heure relative : le nombre éventuel, puis la clé de traduction de l'unité, ou la date `AAAA-MM-JJ`.
     pub(crate) when_count: Option<u32>,
     pub(crate) when_key: Option<&'static str>,
@@ -36,8 +34,11 @@ pub(crate) struct Row {
     /// Date et heure UTC complètes (infobulle), puis ISO 8601 pour l'attribut `datetime`.
     pub(crate) updated: String,
     pub(crate) datetime: Option<String>,
-    /// Marques d'exception seulement : (variante de style, clé de traduction).
+    /// Marques d'exception écrites en mots : (variante de style, clé de traduction).
     pub(crate) marks: Vec<(&'static str, &'static str)>,
+    /// Signes de la file (P1-T21b) : priorité haute ou urgente (clé du texte lu par les lecteurs d'écran), réponse prête.
+    pub(crate) priority: Option<&'static str>,
+    pub(crate) ready: bool,
     pub(crate) preview: Option<String>,
     pub(crate) awaiting_reply: bool,
     /// Conversation ouverte à côté de la liste (page d'une conversation).
@@ -63,12 +64,11 @@ impl Row {
         let number = ConversationNumber::new(u64::try_from(row.number).ok()?).ok()?;
         let status = status_key(&row.status)?;
         let priority = match priority_key(&row.priority)? {
-            "priority-high" => Some(("priority", "mark-priority-high")),
-            "priority-urgent" => Some(("priority", "mark-priority-urgent")),
+            "priority-high" => Some("mark-priority-high"),
+            "priority-urgent" => Some("mark-priority-urgent"),
             _ => None,
         };
         let marks = [
-            priority,
             (row.status != "open").then_some(("status", status)),
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
@@ -89,12 +89,6 @@ impl Row {
         Some(Self {
             number: number.to_text(prefix),
             subject: neutralize_bidi(&row.subject),
-            initial: contact
-                .trim()
-                .chars()
-                .next()
-                .map(|c| c.to_uppercase().collect())
-                .unwrap_or_else(|| "?".to_owned()),
             contact,
             when_count,
             when_key,
@@ -102,6 +96,8 @@ impl Row {
             datetime: iso_minute(&row.updated),
             updated: row.updated,
             marks: marks.into_iter().flatten().collect(),
+            priority,
+            ready: row.reply_ready,
             preview: row.preview.as_deref().and_then(preview_text),
             awaiting_reply: row.awaiting_reply,
             current: false,
@@ -280,6 +276,12 @@ pub(crate) struct Screen {
     /// Premier groupe (Ma boîte, Non assignées, Toutes ouvertes), puis second groupe titré « Vues » ; seules les vues visibles.
     pub(crate) primary: Vec<NavView>,
     pub(crate) secondary: Vec<NavView>,
+    /// Tête du volet (P1-T21b) : nombre de demandes dans ma file, puis celles qui sont prioritaires ou ont une réponse
+    /// prête (`None` à zéro : rien n'est affiché). `more_open` : la vue en cours est derrière « + ».
+    pub(crate) mine_count: String,
+    pub(crate) mine_priority: Option<String>,
+    pub(crate) mine_ready: Option<String>,
+    pub(crate) more_open: bool,
     pub(crate) agent: String,
     pub(crate) agent_initial: String,
     pub(crate) rows: Vec<Row>,
@@ -409,7 +411,9 @@ pub(crate) async fn load_screen(
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
     let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
-    let secondary = group(&[InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam]);
+    let secondary_views = [InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
+    let secondary = group(&secondary_views);
+    let some = |n: i64| (n > 0).then(|| domain::inbox::count_label(n));
     let agent = neutralize_bidi(&agent.unwrap_or_default());
     let filters = Filters { tag: filters.tag.clone().filter(|_| tag_known), assignee, ..filters.clone() };
     // Du plus pressant au moins pressant, comme le tri de la liste.
@@ -431,6 +435,10 @@ pub(crate) async fn load_screen(
         title: format!("view-{}", view.as_str()),
         primary,
         secondary,
+        mine_count: domain::inbox::count_label(counts.mine),
+        mine_priority: some(counts.mine_priority),
+        mine_ready: some(counts.mine_ready),
+        more_open: secondary_views.contains(&view),
         agent,
         agent_initial,
         rows,
