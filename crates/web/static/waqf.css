@@ -93,11 +93,11 @@
 }
 /* Noms de l'habillage « Manuscrit », gardés le temps de la refonte (P1-T21b et suivants les remplacent écran par écran) :
    chacun lit un jeton, aucun ne porte de valeur à lui. Pas de vert : une chose faite redevient de l'encre. Les deux teintes
-   de sélection sont le lapis dilué dans le papier, pas une couleur de plus. */
+   de sélection sont le lapis dilué dans le papier, et la surface de survol l'encre diluée dans la lettre : pas une couleur de plus. */
 :root {
   --bg: var(--papier);
   --ground: var(--lettre);
-  --surface: var(--lettre);
+  --surface: color-mix(in srgb, var(--encre) 5%, var(--lettre));
   --text: var(--encre);
   --muted: var(--encre-2);
   --line: var(--trait-doux);

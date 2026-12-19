@@ -524,6 +524,21 @@ async fn ac_p1_t21_tokens_match_design_reference() -> R<()> {
             let value = value.as_str().ok_or(format!("{name} : valeur texte attendue"))?;
             assert_eq!(declared.get(&format!("--{name}")), Some(&squeeze(value)), "{theme} : jeton --{name}");
         }
+        if theme == "clair" {
+            // Pas de jeton du côté de la feuille seulement : le bloc des jetons ne déclare que ceux de la référence.
+            for name in declared.keys() {
+                assert!(tokens.contains_key(name.trim_start_matches('-')), "{name} absent de jetons.json");
+            }
+        }
+    }
+    // Un jeton n'est déclaré qu'à sa place (une fois, deux s'il a une valeur sombre, et les deux durées une fois de plus à 0 ms
+    // pour « réduire les animations ») : aucune règle plus loin ne le remplace.
+    let light = reference.get("clair").and_then(|v| v.as_object()).ok_or("jetons clairs absents")?;
+    let dark = reference.get("sombre").and_then(|v| v.as_object()).ok_or("jetons sombres absents")?;
+    for name in light.keys() {
+        let expected =
+            usize::from(dark.contains_key(name)) + usize::from(["vite", "pose"].contains(&name.as_str())) + 1;
+        assert_eq!(css.matches(&format!("--{name}:")).count(), expected, "--{name} déclaré ailleurs dans waqf.css");
     }
     Ok(())
 }

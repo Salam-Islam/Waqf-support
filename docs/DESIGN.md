@@ -58,7 +58,8 @@ rester utilisable et ne jamais déborder sur un téléphone.
   licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 7 fichiers, environ 188 Kio en tout ; chaque jeu,
   latin, latin étendu ou arabe, n'est téléchargé que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP.
   Repli sur les polices du système. Texte courant en 14 px, graisse 350 ; graisses permises : 250, 350, 500, 600
-  (`docs/design/CIBLE.md` §4). Les tailles des zones existantes ci-dessus restent jusqu'à leur lot.
+  (`docs/design/CIBLE.md` §4). Les tailles et les graisses des zones existantes (tableau ci-dessus, « gras », 600 et 700
+  dans `waqf.css`) restent jusqu'au lot qui refait chaque zone.
 - Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
 - Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
   ligne n'apparaît que pour une exception (voir §5).
