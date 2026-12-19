@@ -393,17 +393,20 @@ async fn ac_p1_t8d_stylesheet_has_no_physical_sides() -> R<()> {
     Ok(())
 }
 
-/// Polices de l'interface (P1-T8e) : IBM Plex Sans et IBM Plex Sans Arabic, servies par l'application elle-même.
-/// L'empreinte de chaque fichier est figée ici : un fichier remplacé sans que ce test change le fait échouer.
+/// Polices de l'interface (P1-T21a) : Readex Pro (l'outil), Markazi Text (la voix du contact) et IBM Plex Mono (les
+/// touches), servies par l'application elle-même. Fichiers des paquets npm officiels de Fontsource, non modifiés : l'empreinte
+/// de chaque fichier est figée ici, un fichier remplacé sans que ce test change le fait échouer. Les anciennes polices ne
+/// sont plus servies, et la licence nomme chaque famille servie.
 #[tokio::test]
-async fn ac_p1_t8e_fonts_served_with_fixed_hash() -> R<()> {
+async fn ac_p1_t21_fonts_served_with_fixed_hash() -> R<()> {
     let fonts = [
-        ("plex-sans-400.woff2", "bdb53f2af84b15e0a742428f5e199dacc3e6fd60776f0aebd9f700e2c97c960f"),
-        ("plex-sans-500.woff2", "668a0d9eabbfac0925f431988f56222b8b989ad66a0a78e91bc5889f73fe274a"),
-        ("plex-sans-600.woff2", "8251b7fc61b580c2f52550fa69b3c49fb94fc333815ad301ca6b1f6d15420f85"),
-        ("plex-sans-arabic-400.woff2", "74112e1b7bf2e2c547989a4e947a60cba6cd1f9156e0065670134636e717199d"),
-        ("plex-sans-arabic-500.woff2", "c72f6986f50ded745d06e71e508096209c52a55a6b3a81029954e33c52ba1dd2"),
-        ("plex-sans-arabic-600.woff2", "869b2acd0a9660607a2025f0fe1c640110bf23d33417509328f07722922b8063"),
+        ("readex-pro-latin.woff2", "7074eeb987a25349069ed5c784e204904b928f4c878e9c3c88d636c01081ae52"),
+        ("readex-pro-latin-ext.woff2", "51456344445b98029b9be92e7cbfbb0232054308b30d8ca771f9671fa861606b"),
+        ("readex-pro-arabic.woff2", "b5815b71c48e513b5e65eb281dd53e5d6a556d6dac511a5d2cd00d628850d5c4"),
+        ("markazi-text-latin.woff2", "d2bf11fc30d9789ea87bf1b46e776adc3099700d19096a3caadc1ad292d10268"),
+        ("markazi-text-latin-ext.woff2", "53ca6d45e7f4f8d48aa96ac5a052fa8d515f7d3700e0580dc266e5da86103f93"),
+        ("markazi-text-arabic.woff2", "5e875d6141dfb250334d127d3ac6ea8d412e301f3265474e80d1cffe4fe4da13"),
+        ("plex-mono-400.woff2", "7ced53420784c93cecccb7c27237594f0e41e5a7990581565f0aef8eda9e9d2f"),
     ];
     for (name, expected) in fonts {
         let response = app()?.oneshot(Request::get(format!("/static/{name}")).body(Body::empty())?).await?;
@@ -414,10 +417,17 @@ async fn ac_p1_t8e_fonts_served_with_fixed_hash() -> R<()> {
         assert_eq!(bytes.get(..4), Some(b"wOF2".as_slice()), "{name} : signature woff2");
         assert_eq!(data_encoding::HEXLOWER.encode(&Sha256::digest(&bytes)), expected, "{name}");
     }
+    for gone in ["plex-sans-400.woff2", "plex-sans-arabic-600.woff2"] {
+        let (status, _, _) = get(&format!("/static/{gone}"), None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{gone} n'est plus servie");
+    }
     let (status, headers, licence) = get("/static/OFL.txt", None).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=utf-8");
-    assert!(licence.contains("SIL Open Font License, Version 1.1"), "licence des polices servie avec elles");
+    assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"), "licence des polices servie avec elles");
+    for family in ["The Readex Pro Project Authors", "The Markazi Text Project Authors", "IBM Corp."] {
+        assert!(licence.contains(family), "droits de {family} cités");
+    }
     Ok(())
 }
 
@@ -453,10 +463,11 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
     Ok(())
 }
 
-/// La feuille des polices est servie avec son empreinte SRI et ne nomme que des fichiers de l'application :
-/// chaque `url(` pointe vers `/static/`, aucune adresse externe, et `waqf.css` reste sans `url(`.
+/// La feuille des polices (P1-T21a) est servie avec son empreinte SRI et ne nomme que des fichiers de l'application :
+/// chaque `url(` pointe vers `/static/`, aucune adresse externe, et `waqf.css` reste sans `url(`. Chaque famille est
+/// découpée par écriture (un jeu n'est téléchargé que s'il sert) et l'interface prend Readex Pro, puis le système.
 #[tokio::test]
-async fn ac_p1_t8e_fonts_stylesheet_only_local_urls() -> R<()> {
+async fn ac_p1_t21_fonts_stylesheet_only_local_urls() -> R<()> {
     let (_, _, html) = get("/", None).await?;
     let (status, headers, css) = get("/static/waqf-fonts.css", None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -464,15 +475,89 @@ async fn ac_p1_t8e_fonts_stylesheet_only_local_urls() -> R<()> {
     let integrity = format!("sha384-{}", BASE64.encode(&Sha384::digest(css.as_bytes())));
     let tag = format!(r#"<link rel="stylesheet" href="/static/waqf-fonts.css" integrity="{integrity}">"#);
     assert!(html.contains(&tag), "balise attendue : {tag}");
-    assert_eq!(css.matches("@font-face").count(), 6, "trois graisses, latin et arabe");
-    assert_eq!(css.matches("url(").count(), css.matches("url(\"/static/plex-sans-").count(), "url locales seulement");
-    assert_eq!(css.matches("font-display: swap").count(), 6);
-    for forbidden in ["http:", "https:", "//", "@import", "data:"] {
+    assert_eq!(css.matches("@font-face").count(), 7, "Readex Pro et Markazi Text en trois jeux, Plex Mono en un");
+    assert_eq!(css.matches("url(").count(), css.matches("url(\"/static/").count(), "url locales seulement");
+    assert_eq!(css.matches("font-display: swap").count(), 7);
+    assert_eq!(css.matches("unicode-range:").count(), 7, "chaque jeu limité à son écriture");
+    for family in [r#"font-family: "Readex Pro""#, r#"font-family: "Markazi Text""#, r#"font-family: "Plex Mono""#] {
+        assert!(css.contains(family), "{family} déclarée");
+    }
+    for forbidden in ["http:", "https:", "//", "@import", "data:", "Plex Sans"] {
         assert!(!css.contains(forbidden), "{forbidden} interdit dans waqf-fonts.css");
     }
     let (_, _, main) = get("/static/waqf.css", None).await?;
-    assert!(main.contains(r#""IBM Plex Sans", "IBM Plex Sans Arabic", system-ui"#), "police puis repli sur le système");
+    assert!(
+        main.contains(r#"--outil: "Readex Pro", "Segoe UI", system-ui, sans-serif;"#),
+        "police puis repli sur le système"
+    );
+    assert!(main.contains("font-family: var(--outil);"), "le corps de page prend la police de l'outil");
+    assert!(!main.contains("IBM Plex Sans"), "l'ancienne police n'est plus nommée");
     Ok(())
+}
+
+/// Jetons de design (P1-T21a) : les couleurs, caractères, mesures et durées de `waqf.css` sont exactement ceux de la
+/// référence `docs/design/jetons.json`, en clair (`:root`) et en sombre (`prefers-color-scheme: dark`). Un jeton changé
+/// d'un seul côté fait échouer ce test : le dossier de design et l'application ne divergent pas.
+#[tokio::test]
+async fn ac_p1_t21_tokens_match_design_reference() -> R<()> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/jetons.json");
+    let reference: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let (_, _, css) = get("/static/waqf.css", None).await?;
+    let css = without_comments(&css);
+    let light = css.split_once(":root {").and_then(|(_, rest)| rest.split_once('}')).map(|(block, _)| block);
+    let dark = css
+        .split_once("@media (prefers-color-scheme: dark) {")
+        .and_then(|(_, rest)| rest.split_once(":root {"))
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .map(|(block, _)| block);
+    for (theme, block) in [("clair", light), ("sombre", dark)] {
+        let block = block.ok_or(format!("bloc de jetons {theme} absent de waqf.css"))?;
+        let declared: std::collections::HashMap<String, String> = block
+            .split(';')
+            .filter_map(|line| line.trim().split_once(':'))
+            .filter(|(name, _)| name.trim_start().starts_with("--"))
+            .map(|(name, value)| (name.trim().to_owned(), squeeze(value)))
+            .collect();
+        let tokens = reference.get(theme).and_then(|v| v.as_object()).ok_or(format!("jetons {theme} absents"))?;
+        assert!(tokens.len() > 20, "{theme} : référence trop courte");
+        for (name, value) in tokens {
+            let value = value.as_str().ok_or(format!("{name} : valeur texte attendue"))?;
+            assert_eq!(declared.get(&format!("--{name}")), Some(&squeeze(value)), "{theme} : jeton --{name}");
+        }
+        if theme == "clair" {
+            // Pas de jeton du côté de la feuille seulement : le bloc des jetons ne déclare que ceux de la référence.
+            for name in declared.keys() {
+                assert!(tokens.contains_key(name.trim_start_matches('-')), "{name} absent de jetons.json");
+            }
+        }
+    }
+    // Un jeton n'est déclaré qu'à sa place (une fois, deux s'il a une valeur sombre, et les deux durées une fois de plus à 0 ms
+    // pour « réduire les animations ») : aucune règle plus loin ne le remplace.
+    let light = reference.get("clair").and_then(|v| v.as_object()).ok_or("jetons clairs absents")?;
+    let dark = reference.get("sombre").and_then(|v| v.as_object()).ok_or("jetons sombres absents")?;
+    for name in light.keys() {
+        let expected =
+            usize::from(dark.contains_key(name)) + usize::from(["vite", "pose"].contains(&name.as_str())) + 1;
+        assert_eq!(css.matches(&format!("--{name}:")).count(), expected, "--{name} déclaré ailleurs dans waqf.css");
+    }
+    Ok(())
+}
+
+/// Feuille sans ses commentaires (un commentaire peut contenir « : » ou « ; »).
+fn without_comments(css: &str) -> String {
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some((before, after)) = rest.split_once("/*") {
+        out.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, tail)| tail);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Valeur CSS comparable : sans espaces, en minuscules (`#FCFBF8` et `#fcfbf8` sont la même couleur).
+fn squeeze(value: &str) -> String {
+    value.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase()
 }
 
 /// Santé simulée : ces tâches sont muettes à partir de l'instant donné.
