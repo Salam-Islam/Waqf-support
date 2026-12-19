@@ -34,6 +34,14 @@ const APPROVED: &[(&str, &str)] = &[
     // Demandes sensibles retirées (décision du 9 déc. 2026, SPEC §9) : plus aucun code ne lit ni n'écrit la colonne depuis
     // la PR #106, fusionnée avant celle-ci (OPERATIONS §2).
     ("0028_drop_sensitive.sql", "alter table public.conversations drop column sensitive"),
+    // Conversion de `kb_editor` (P5-T14d1b, ADR 0020) : sans perte, les quatre droits du rôle sont d'abord écrits en
+    // droits en plus. La version précédente lit déjà ces droits avec la session (P5-T14c1, PR 222) : un compte converti y
+    // garde exactement ses droits. Une invitation ouverte devient une invitation d'agent (droits à donner après).
+    ("0050_kb_editor_conversion.sql", "update public.agents set role = '' where role = ''"),
+    (
+        "0050_kb_editor_conversion.sql",
+        "update public.agent_invitations set role = '' where role = '' and used_at is null",
+    ),
 ];
 
 /// Découpe un script en instructions normalisées : minuscules, espaces simples, parenthèses et virgules isolées,

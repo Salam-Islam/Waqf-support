@@ -55,9 +55,11 @@ CREATE TABLE agents (
 -- État : Existe (P5-T14b, migrations 0048 et 0049 ; ADR 0020, SPEC §0). agent_role a la valeur 'owner' (propriétaire).
 --   Une invitation 'owner' n'existe que sans créateur (commande du serveur, G9) ; une invitation sans créateur reste
 --   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur.
---   Prévu (P5-T14d, avec l'écran Équipe) : les comptes 'kb_editor' deviennent 'agent' avec bot_edit, bot_publish, kb_edit, kb_publish, sans
---   date de fin (granted_by NULL), puis une contrainte refuse 'kb_editor' (la valeur reste dans le type : PostgreSQL ne
---   retire pas une valeur d'énumération). Commande du serveur (P5-T14b2, store::owners) : nomme ou retire un propriétaire,
+--   Existe (P5-T14d1b, migration 0050) : les comptes 'kb_editor' actifs sont devenus 'agent' avec bot_edit, bot_publish,
+--   kb_edit, kb_publish, sans date de fin (granted_by NULL) ; désactivés, 'agent' sans droit en plus ; les invitations
+--   ouvertes 'kb_editor' sont devenues 'agent'. Contraintes agents_no_kb_editor et agent_invitations_no_kb_editor
+--   (NOT VALID : l'historique des invitations utilisées reste) : la valeur reste dans le type (PostgreSQL ne retire pas
+--   une valeur d'énumération) mais ne se donne plus. Commande du serveur (P5-T14b2, store::owners) : nomme ou retire un propriétaire,
 --   refuse de retirer le dernier actif ; l'invitation du premier compte porte 'owner'.
 --   Les droits (D1 à D24) ne sont jamais stockés : domain::rights les calcule à partir du rôle et des lignes ci-dessous
 --   (store::agents::grants les relit ; store::sessions::find les lit avec la session, P5-T14c1 ; une combinaison
