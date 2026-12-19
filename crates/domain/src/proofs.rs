@@ -49,7 +49,12 @@ fn any_actor() -> Actor {
 }
 
 fn any_principal() -> Principal {
-    assumed(Principal::new(any_agent(), Role::ALL[usize::from(kani::any::<u8>() % 5)], AccountState::Active))
+    assumed(Principal::new(
+        any_agent(),
+        Role::ALL[usize::from(kani::any::<u8>() % 5)],
+        crate::rights::Extras::EMPTY,
+        AccountState::Active,
+    ))
 }
 
 /// Capacités d'un rôle quelconque, supposées accordées (les refus d'`authz` sont testés à part).
@@ -58,7 +63,12 @@ fn any_handler() -> CanAssign {
 }
 
 fn any_admin() -> CanAdmin {
-    assumed(can_admin(&assumed(Principal::new(any_agent(), Role::Admin, AccountState::Active))))
+    assumed(can_admin(&assumed(Principal::new(
+        any_agent(),
+        Role::Admin,
+        crate::rights::Extras::EMPTY,
+        AccountState::Active,
+    ))))
 }
 
 fn any_noter() -> CanNote {

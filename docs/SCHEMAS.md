@@ -172,7 +172,7 @@ flowchart TD
 | `domain` | Règles pures : `decide`, machine à états, capacités, limites, classement, rattachement | aucun |
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
-| `authn` | Seule à créer un `Principal`, depuis une session utilisable ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
+| `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |

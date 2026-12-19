@@ -127,9 +127,9 @@ const PROBE: &str = "use domain::authz::Principal as SessionUser;
 use domain::authz::{AccountState, Denied};
 use domain::{AgentId, Role};
 type Alias = domain::authz::Principal;
-pub fn by_import(a: AgentId) -> Result<SessionUser, Denied> { SessionUser::new(a, Role::Admin, AccountState::Active) }
-pub fn by_type(a: AgentId) -> Result<Alias, Denied> { Alias::new(a, Role::Admin, AccountState::Active) }
-pub fn by_reference(a: AgentId) -> Result<Alias, Denied> { let mk = Alias::new; mk(a, Role::Admin, AccountState::Active) }
+pub fn by_import(a: AgentId) -> Result<SessionUser, Denied> { SessionUser::new(a, Role::Admin, domain::rights::Extras::EMPTY, AccountState::Active) }
+pub fn by_type(a: AgentId) -> Result<Alias, Denied> { Alias::new(a, Role::Admin, domain::rights::Extras::EMPTY, AccountState::Active) }
+pub fn by_reference(a: AgentId) -> Result<Alias, Denied> { let mk = Alias::new; mk(a, Role::Admin, domain::rights::Extras::EMPTY, AccountState::Active) }
 ";
 
 /// Lance clippy, avec le `clippy.toml` du dépôt, sur une crate `source` hors de l'espace de travail ; rend sa sortie

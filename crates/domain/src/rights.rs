@@ -77,11 +77,11 @@ impl Right {
         Right::BulkReply,
     ];
 
-    /// Numéro `Dn` de SPEC §0 : la place dans [`Right::ALL`], à partir de 1.
+    /// Numéro `Dn` de SPEC §0 : l'ordre de déclaration, qui est celui de [`Right::ALL`], à partir de 1. Sans boucle :
+    /// les preuves Kani passent par ici à chaque capacité.
     #[must_use]
     pub fn number(self) -> u8 {
-        let index = Right::ALL.iter().position(|right| *right == self).unwrap_or_default();
-        u8::try_from(index).map_or(0, |index| index + 1)
+        self as u8 + 1
     }
 
     /// Droits marqués « clé » : la clé d'accès est redemandée au moment du geste.
@@ -178,9 +178,24 @@ impl Extra {
         matches!(self, Extra::PublishBot | Extra::ResumeBot)
     }
 
-    /// Un bit par droit en plus, à sa place dans [`Extra::ALL`].
+    /// Un bit par droit en plus, à sa place dans [`Extra::ALL`] (ordre de déclaration), sans boucle.
     fn bit(self) -> u8 {
-        Extra::ALL.iter().position(|extra| *extra == self).map_or(0, |index| 1 << index)
+        1 << (self as u8)
+    }
+
+    /// Le droit en plus qui donne `right`, s'il y en a un (inverse de [`Extra::right`]).
+    fn giving(right: Right) -> Option<Extra> {
+        match right {
+            Right::EditBot => Some(Extra::EditBot),
+            Right::PublishBot => Some(Extra::PublishBot),
+            Right::ResumeBot => Some(Extra::ResumeBot),
+            Right::EditHelpCenter => Some(Extra::EditHelpCenter),
+            Right::PublishHelpCenter => Some(Extra::PublishHelpCenter),
+            Right::SharedMacros => Some(Extra::SharedMacros),
+            Right::TagCatalog => Some(Extra::TagCatalog),
+            Right::BulkReply => Some(Extra::BulkReply),
+            _ => None,
+        }
     }
 }
 
@@ -205,7 +220,7 @@ impl Extras {
         Extra::ALL.into_iter().filter(move |extra| self.contains(*extra))
     }
 
-    /// Droits en plus que le rôle historique `kb_editor` vaut (ADR 0020), jusqu'à sa conversion (P5-T14b).
+    /// Droits en plus que le rôle historique `kb_editor` vaut (ADR 0020), jusqu'à sa conversion (P5-T14d).
     fn of_kb_editor() -> Extras {
         Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter])
     }
@@ -252,7 +267,7 @@ impl Access {
 
     #[must_use]
     pub fn allows(&self, right: Right) -> bool {
-        self.rank >= right.least_rank() || self.extras.iter().any(|extra| extra.right() == right)
+        self.rank >= right.least_rank() || Extra::giving(right).is_some_and(|extra| self.extras.contains(extra))
     }
 }
 

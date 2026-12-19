@@ -3,6 +3,7 @@
 use domain::authz::{self, AccountState, CanIngest, Denied, Principal};
 use domain::conversation::{Actor, ConversationStatus};
 use domain::decide::{Command, Event, State, apply, decide};
+use domain::rights::{Access, Extra, Extras, Right};
 use domain::{AgentId, ConversationId, IdError, Role, TagId, Timestamp};
 use uuid::Uuid;
 
@@ -17,7 +18,7 @@ fn conversation(n: u128) -> Result<ConversationId, IdError> {
 }
 
 fn active(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> {
-    Ok(Principal::new(agent(n)?, role, AccountState::Active)?)
+    Ok(Principal::new(agent(n)?, role, Extras::EMPTY, AccountState::Active)?)
 }
 
 /// Ce qu'un rôle peut faire, d'après SPEC §0. `✓` = permis.
@@ -119,10 +120,67 @@ fn ac_p5_t14_owner_has_every_admin_capability() -> TestResult {
     Ok(())
 }
 
+/// P5-T14c1 : les droits que demande chaque capacité (colonnes de `granted`), recopiés à la main de SPEC §0.
+/// Administrer (D17) et la base de connaissances (les quatre droits de `kb_editor`) sont provisoires : ces capacités
+/// se scindent par geste au lot c2.
+const RIGHTS_OF: [&[Right]; 6] = [
+    &[Right::HandleConversations],
+    &[Right::HandleConversations],
+    &[Right::HandleConversations],
+    &[Right::Settings],
+    &[Right::EditBot, Right::PublishBot, Right::EditHelpCenter, Right::PublishHelpCenter],
+    &[Right::ManageTeam],
+];
+
+/// Les droits en plus dont le bit `i` de `bits` est mis.
+fn extras_of(bits: u8) -> Extras {
+    let chosen: Vec<Extra> =
+        Extra::ALL.into_iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, e)| e).collect();
+    Extras::from_list(&chosen)
+}
+
+/// P5-T14c1 : pour chaque rôle et chacune des 256 combinaisons de droits en plus, une capacité est donnée si et
+/// seulement si le droit qu'elle demande est permis ; une combinaison interdite (droit en plus hors agent, D11 sans
+/// D10, D14 sans D13) ne donne aucun `Principal`.
+#[test]
+fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
+    let mut refused = 0;
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            let built = Principal::new(agent(1)?, role, extras, AccountState::Active);
+            if let Ok(access) = Access::new(role, extras) {
+                let expected = RIGHTS_OF.map(|rights| rights.iter().all(|r| access.allows(*r)));
+                let principal = built?;
+                assert_eq!(granted(&principal), expected, "{role:?} {bits:#010b}");
+                assert!(Right::ALL.iter().all(|r| principal.allows(*r) == access.allows(*r)), "{role:?} {bits:#010b}");
+            } else {
+                assert_eq!(built.err(), Some(Denied::Grants), "{role:?} {bits:#010b}");
+                refused += 1;
+            }
+        }
+    }
+    // Agent : 256 - 64 - 64 + 16 = 144 combinaisons valides ; les 4 autres rôles n'admettent que la combinaison vide.
+    assert_eq!(refused, 5 * 256 - 144 - 4);
+    // Un seul droit du bot ne donne pas la capacité de la base de connaissances (elle garde aussi la mise en ligne et
+    // les réponses publiques) ; les quatre droits de `kb_editor` la donnent, comme à ce rôle.
+    let some = Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter]);
+    let partial = Principal::new(agent(1)?, Role::Agent, some, AccountState::Active)?;
+    assert_eq!(granted(&partial), [true, true, true, false, false, false]);
+    let four = [Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter];
+    let editor = Principal::new(agent(1)?, Role::Agent, Extras::from_list(&four), AccountState::Active)?;
+    assert_eq!(granted(&editor), granted(&active(1, Role::KbEditor)?));
+    Ok(())
+}
+
 #[test]
 fn ac_p0_t4_disabled_agent_gets_no_capability() -> TestResult {
     for role in Role::ALL {
-        assert_eq!(Principal::new(agent(1)?, role, AccountState::Disabled).err(), Some(Denied::Disabled), "{role:?}");
+        assert_eq!(
+            Principal::new(agent(1)?, role, Extras::EMPTY, AccountState::Disabled).err(),
+            Some(Denied::Disabled),
+            "{role:?}"
+        );
     }
     Ok(())
 }
