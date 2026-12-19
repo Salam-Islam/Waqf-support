@@ -8,7 +8,8 @@
 (() => {
   const MAX_WORDS = 8;
   // Sans casse ni accents : « reso » trouve « Résoudre ».
-  const fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  // Le tatwil et l'alif wasla suivent le repli du serveur (`domain::parole::fold`).
+  const fold = (text) => text.normalize("NFD").replace(/[\p{M}\u0640]/gu, "").replace(/\u0671/g, "\u0627").toLowerCase();
 
   document.addEventListener("DOMContentLoaded", () => {
     const dialog = document.getElementById("palette");
@@ -330,14 +331,26 @@
       bar.hidden = false;
       const label = (option) => option.querySelector(".palette-label")?.textContent ?? "";
       let awaiting = null;
+      // Une phrase à la fois : une seconde Entrée pendant la lecture est ignorée ; une réponse arrivée après une
+      // nouvelle phrase (ou après Annuler) ne fait rien.
+      let asked = 0;
+      let busy = false;
+      // Le même texte deux fois de suite est annoncé de nouveau : la zone est vidée, puis remplie à l'image suivante.
       const settle = (text) => {
-        heard.textContent = text;
+        heard.textContent = "";
+        if (text) requestAnimationFrame(() => (heard.textContent = text));
         confirm.hidden = true;
         awaiting = null;
       };
+      // Vide, le champ suit la page (le texte d'aide en arabe se lit de droite à gauche) ; écrit, il suit la phrase.
+      said.addEventListener("input", () => {
+        if (said.value) said.dir = "auto";
+        else said.removeAttribute("dir");
+      });
       function prepare(words) {
         if (!responses) return settle(bar.dataset.absent ?? "");
         load().then(() => {
+          if (inserting) return; // une réponse arrive déjà dans le champ
           const wanted = fold(words).split(/\s+/).filter(Boolean);
           const hits = options.filter(
             (option) => option.dataset.run === "insert" && wanted.every((word) => fold(label(option)).includes(word)),
@@ -355,17 +368,31 @@
           filter();
         });
       }
-      function understood(data) {
-        said.value = "";
+      // `text` : la phrase envoyée. Comprise, elle quitte le champ (sauf si l'agent l'a déjà changée) ; pas comprise,
+      // elle y reste pour être reformulée.
+      function understood(data, text) {
+        const done = () => {
+          if (said.value.trim() === text) {
+            said.value = "";
+            said.removeAttribute("dir");
+          }
+        };
         if (data?.kind === "refused") return settle(bar.dataset.refused ?? "");
-        if (data?.kind === "prepare") return prepare(String(data.words ?? ""));
+        if (data?.kind === "prepare") {
+          done();
+          return prepare(String(data.words ?? ""));
+        }
         const option = typeof data?.target === "string" ? document.getElementById(data.target) : null;
         if (!option) return settle((data?.kind === "unknown" ? bar.dataset.unknown : bar.dataset.absent) ?? "");
+        done();
         if (data.kind === "act") {
-          heard.textContent = `${bar.dataset.understood} ${label(option)}`;
+          settle("");
+          requestAnimationFrame(() => (heard.textContent = `${bar.dataset.understood} ${label(option)}`));
           confirm.hidden = false;
           awaiting = option;
-          document.getElementById("parole-valider")?.focus();
+          // Le focus ne saute à Valider que si l'agent est resté dans la barre : ailleurs, sa frappe suivante ne
+          // doit pas valider un geste à son insu.
+          if (document.activeElement === said) document.getElementById("parole-valider")?.focus();
           return;
         }
         settle(`${bar.dataset.done} ${label(option)}`);
@@ -374,7 +401,9 @@
       bar.addEventListener("submit", (event) => {
         event.preventDefault();
         const text = said.value.trim();
-        if (!text) return;
+        if (!text || busy) return;
+        busy = true;
+        const mine = ++asked;
         const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
         fetch(bar.dataset.url, {
           method: "POST",
@@ -388,8 +417,15 @@
           redirect: "error",
         })
           .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
-          .then(understood)
-          .catch(() => settle(bar.dataset.failed ?? ""));
+          .then((data) => {
+            if (mine === asked) understood(data, text);
+          })
+          .catch(() => {
+            if (mine === asked) settle(bar.dataset.failed ?? "");
+          })
+          .finally(() => {
+            busy = false;
+          });
       });
       document.getElementById("parole-valider")?.addEventListener("click", () => {
         const option = awaiting;
@@ -399,12 +435,14 @@
         run(option);
       });
       const cancel = () => {
+        asked++;
         settle("");
         said.focus();
       };
       document.getElementById("parole-annuler")?.addEventListener("click", cancel);
-      confirm.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") cancel();
+      // Échap dans la barre (champ ou gestes) : rien n'est fait, même pour une phrase encore en lecture.
+      bar.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && (awaiting || busy)) cancel();
       });
     }
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.

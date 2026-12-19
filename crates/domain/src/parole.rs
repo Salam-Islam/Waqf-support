@@ -66,20 +66,22 @@ pub enum Order {
 pub struct NotUnderstood;
 
 /// Repli d'une phrase pour la comparer aux tables : minuscules, accents latins et voyelles brèves arabes retirés,
-/// formes de l'alif ramenées à « ا », tatwil retiré ; tout ce qui n'est ni lettre ni chiffre sépare les mots.
+/// formes de l'alif ramenées à « ا », tatwil retiré ; un accent tapé à part (é = e + U+0301, après un collage) est retiré
+/// aussi ; tout ce qui n'est ni lettre ni chiffre sépare les mots.
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
         let c = match c {
-            'à' | 'â' | 'ä' | 'á' => 'a',
+            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
             'î' | 'ï' | 'í' => 'i',
-            'ô' | 'ö' | 'ó' => 'o',
+            'ô' | 'ö' | 'ó' | 'õ' => 'o',
             'ù' | 'û' | 'ü' | 'ú' => 'u',
             'ç' => 'c',
+            'ñ' => 'n',
             'ÿ' => 'y',
             'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
-            '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}' => continue,
+            '\u{0300}'..='\u{036F}' | '\u{0640}' | '\u{064B}'..='\u{065F}' | '\u{0670}' => continue,
             c if c.is_alphanumeric() => c,
             _ => ' ',
         };
@@ -87,6 +89,14 @@ pub fn fold(text: &str) -> String {
     }
     out
 }
+
+/// Négations : « ce n'est pas un spam », « ne pas résoudre », « not spam » ne sont pas des ordres (relecture).
+const NEGATIONS: &[&str] = &["pas", "ne", "n", "non", "not", "no", "dont", "don", "لا", "ليس", "لم"];
+
+/// Petits mots retirés du titre d'une réponse cherchée : « insérer la réponse pour l'heure » cherche « heure ».
+const STOP_WORDS: &[&str] = &[
+    "la", "le", "les", "l", "un", "une", "de", "du", "des", "d", "pour", "sur", "the", "a", "an", "for", "about", "of",
+];
 
 /// Phrases qui déclenchent : jamais à la parole.
 const TRIGGERS: &[&str] = &[
@@ -121,7 +131,7 @@ const PREPARE: &[&str] = &[
 const VIEWS: &[(InboxView, &[&str])] = &[
     (InboxView::Mine, &["a moi", "mes demandes", "mine", "my requests", "لي", "طلباتي"]),
     (InboxView::Unassigned, &["libres", "libre", "non assignees", "free", "unassigned", "متاحة"]),
-    (InboxView::Open, &["toutes", "tout", "all", "الكل"]),
+    (InboxView::Open, &["toutes", "all", "الكل"]),
     (InboxView::Pending, &["en attente", "pending"]),
     (InboxView::Snoozed, &["en pause", "snoozed"]),
     (InboxView::Resolved, &["resolues", "resolved"]),
@@ -144,9 +154,12 @@ const GESTURES: &[(Gesture, &[&str])] = &[
             "take it",
         ],
     ),
-    (Gesture::Snooze, &["reporter", "reporte", "plus tard", "snooze", "later", "اجل"]),
+    (
+        Gesture::Snooze,
+        &["reporter", "reporte", "plus tard", "mettre en pause", "mettre en attente", "snooze", "later", "اجل"],
+    ),
     (Gesture::Unsnooze, &["reveiller", "reveille", "unsnooze", "wake"]),
-    (Gesture::Resolve, &["resoudre", "resous", "resolu", "resolue", "resolve", "حل"]),
+    (Gesture::Resolve, &["resoudre", "resous", "resolve", "حل"]),
     (Gesture::Reopen, &["rouvrir", "reouvrir", "reopen", "اعد فتح"]),
     (Gesture::Priority, &["priorite", "prioritaire", "urgent", "urgente", "priority", "اولوية", "عاجل"]),
     (Gesture::Language, &["langue", "language", "لغة"]),
@@ -183,7 +196,14 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     let prefix =
         PREPARE.iter().filter_map(|p| find(&words, p).filter(|(start, _)| *start == 0)).map(|(_, end)| end).max();
     if let Some(end) = prefix {
-        let title = words.get(end..).unwrap_or_default();
+        let mut title: Vec<&str> =
+            words.get(end..).unwrap_or_default().iter().copied().filter(|w| !STOP_WORDS.contains(w)).collect();
+        // « insérer la réponse type colis » : le second début (« réponse type ») n'est pas un mot du titre.
+        while let Some(end) =
+            PREPARE.iter().filter_map(|p| find(&title, p).filter(|(s, _)| *s == 0)).map(|(_, e)| e).max()
+        {
+            title.drain(..end);
+        }
         return if title.is_empty() { Err(NotUnderstood) } else { Ok(Order::Prepare(title.join(" "))) };
     }
     if TRIGGERS.iter().any(|t| find(&words, t).is_some()) {
@@ -208,6 +228,14 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
         if kept.iter().all(|((s, e), _)| span.1 <= *s || span.0 >= *e) {
             kept.push((span, order));
         }
+    }
+    // Une négation hors des phrases reconnues (« non assignées » en est une) : rien.
+    let negated = words
+        .iter()
+        .enumerate()
+        .any(|(at, word)| NEGATIONS.contains(word) && kept.iter().all(|((s, e), _)| at < *s || at >= *e));
+    if negated {
+        return Err(NotUnderstood);
     }
     let first = kept.first().map(|(_, order)| order.clone()).ok_or(NotUnderstood)?;
     if kept.iter().all(|(_, order)| *order == first) { Ok(first) } else { Err(NotUnderstood) }

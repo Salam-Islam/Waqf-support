@@ -1969,6 +1969,7 @@ test("ac_p1_t21_parole_bar_e2e", async ({ browser }, info) => {
   expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number} AND m.kind = 'public_reply'`)).toBe("0");
   await say("bonjour");
   await expect(heard).toContainText("Pas compris");
+  await expect(said).toHaveValue("bonjour"); // à reformuler, pas à retaper
   // Un geste qui change la demande : « Compris », Valider a le focus ; Annuler et Échap ne font rien.
   await say("résoudre");
   await expect(heard).toHaveText("Compris : Résoudre");
@@ -1977,8 +1978,20 @@ test("ac_p1_t21_parole_bar_e2e", async ({ browser }, info) => {
   await expect(confirm).toBeHidden();
   await expect(said).toBeFocused();
   await say("resolve");
+  await expect(confirm).toBeVisible();
   await tab.keyboard.press("Escape");
   await expect(confirm).toBeHidden();
+  // Réponse lente : l'agent est retourné au champ de réponse ; Valider ne lui vole pas le focus.
+  await tab.route("**/parole", async (route) => {
+    await new Promise((done) => setTimeout(done, 800));
+    await route.continue();
+  });
+  await say("résoudre");
+  await tab.locator("#reply-body").focus();
+  await expect(confirm).toBeVisible();
+  await expect(tab.locator("#reply-body")).toBeFocused();
+  await tab.unroute("**/parole");
+  await confirm.getByRole("button", { name: "Annuler" }).click();
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
   // Valider fait le geste.
   await say("je prends");

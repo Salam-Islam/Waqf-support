@@ -97,8 +97,11 @@ fn ac_p1_t21_parole_prepares_response_by_title_words() {
     assert_eq!(interpret("response refund"), Ok(Order::Prepare("refund".into())));
     assert_eq!(interpret("رد جاهز الطرد"), Ok(Order::Prepare("الطرد".into())));
     // Le titre peut contenir un mot qui déclencherait : il reste un titre.
-    assert_eq!(interpret("réponse type envoyer le formulaire"), Ok(Order::Prepare("envoyer le formulaire".into())));
+    assert_eq!(interpret("réponse type envoyer le formulaire"), Ok(Order::Prepare("envoyer formulaire".into())));
     // Sans titre, pas de réponse type ; et le mot n'ouvre une réponse qu'en tête de phrase.
+    assert_eq!(interpret("insérer la réponse type colis"), Ok(Order::Prepare("colis".into())));
+    assert_eq!(interpret("réponse type pour l'heure de la prière"), Ok(Order::Prepare("heure priere".into())));
+    assert_eq!(interpret("insérer la réponse"), Err(NotUnderstood));
     assert_eq!(interpret("réponse type"), Err(NotUnderstood));
     assert_eq!(interpret("réponse"), Err(NotUnderstood));
     assert_eq!(interpret("résoudre réponse"), Ok(act(Gesture::Resolve)));
@@ -111,6 +114,8 @@ fn ac_p1_t21_parole_doubt_does_nothing() {
     assert_eq!(interpret("bonjour"), Err(NotUnderstood));
     assert_eq!(interpret("résoudre et reporter"), Err(NotUnderstood));
     assert_eq!(interpret("libres puis toutes"), Err(NotUnderstood));
+    // La seconde « à moi » est hors de « assigner à moi » : deux ordres.
+    assert_eq!(interpret("assigner à moi puis à moi"), Err(NotUnderstood));
     // Le même ordre dit deux fois reste un seul ordre.
     assert_eq!(interpret("résoudre, oui résoudre"), Ok(act(Gesture::Resolve)));
     // Un mot n'est reconnu qu'entier : « tagine » n'est pas « tag », « allo » n'est pas « all ».
@@ -119,12 +124,34 @@ fn ac_p1_t21_parole_doubt_does_nothing() {
 }
 
 #[test]
+fn ac_p1_t21_parole_negation_or_question_does_nothing() {
+    for text in [
+        "ce n'est pas un spam",
+        "not spam",
+        "ne pas résoudre",
+        "don't resolve",
+        "no snooze",
+        "ليس مزعج",
+        "لا حل",
+        "est-ce résolu ?",
+        "c'est tout",
+    ] {
+        assert_eq!(interpret(text), Err(NotUnderstood), "{text}");
+    }
+    // « non assignées » est une vue : sa négation fait partie de la phrase reconnue.
+    assert_eq!(interpret("non assignées"), Ok(go(InboxView::Unassigned)));
+}
+
+#[test]
 fn ac_p1_t21_parole_longest_phrase_wins() {
     // « assigner à moi » recouvre la vue « à moi » et le geste « assigner ».
     assert_eq!(interpret("assigner à moi"), Ok(act(Gesture::AssignMe)));
-    // « classer en spam » recouvre « spam » (le même geste) ; « les spams » est la vue.
+    // « les spams » est la vue, « spam » le geste ; « mettre en pause » est le geste, pas la vue « en pause ».
     assert_eq!(interpret("les spams"), Ok(go(InboxView::Spam)));
     assert_eq!(interpret("spam"), Ok(act(Gesture::Spam)));
+    assert_eq!(interpret("mettre en pause"), Ok(act(Gesture::Snooze)));
+    assert_eq!(interpret("mettre en attente"), Ok(act(Gesture::Snooze)));
+    assert_eq!(interpret("en pause"), Ok(go(InboxView::Snoozed)));
 }
 
 #[test]
@@ -143,7 +170,9 @@ fn ac_p1_t21_parole_is_bounded() {
 fn ac_p1_t21_parole_fold_and_tables() {
     assert_eq!(fold("Ça, ÉTÉ — À l'œil"), "ca  ete   a l œil");
     assert_eq!(fold("أَجِّلْ إِلى آخر ٱلـيوم"), "اجل الى اخر اليوم");
-    assert_eq!(fold("ÎÏÍ ÔÖÓ ÙÛÜÚ ÄÂÁ ËÈ ÿ"), "iii ooo uuuu aaa ee y");
+    assert_eq!(fold("ÎÏÍ ÔÖÓÕ ÙÛÜÚ ÄÂÁÃÅ ËÈ ÿ Ñ"), "iii oooo uuuu aaaaa ee y n");
+    assert_eq!(fold("re\u{301}soudre"), "resoudre");
+    assert_eq!(interpret("re\u{301}soudre"), Ok(act(Gesture::Resolve)));
     let phrases: Vec<_> = table_phrases().collect();
     assert!(
         phrases.len() > 80
