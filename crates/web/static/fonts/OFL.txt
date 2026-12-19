@@ -1,4 +1,7 @@
-Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+Polices servies par cette application, fichiers non modifiés (paquets npm de Fontsource) :
+- Readex Pro : Copyright 2019 The Readex Pro Project Authors (https://github.com/ThomasJockin/readexpro)
+- Markazi Text : Copyright 2017 The Markazi Text Project Authors (https://github.com/BornaIz/markazitext)
+- IBM Plex Mono : Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 

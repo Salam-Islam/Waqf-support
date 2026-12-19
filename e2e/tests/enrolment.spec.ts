@@ -431,16 +431,16 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
     };
   });
   expect(computed).toMatchObject({ position: "relative", stretched: "absolute", screen: "grid" });
-  expect(computed.font).toContain("IBM Plex Sans");
+  expect(computed.font).toContain("Readex Pro");
   expect(computed.font).toContain("system-ui");
   expect(computed.avatar).toContain("polygon(");
   expect(problems).toEqual([]);
   await context.close();
 });
 
-test("ac_p1_t8e_plex_applied_without_external_request", async ({ browser }, info) => {
-  // P1-T8e : la police IBM Plex est réellement chargée (latin et arabe) depuis l'application, sous la CSP stricte,
-  // et la page ne demande rien à un autre site.
+test("ac_p1_t21_fonts_applied_without_external_request", async ({ browser }, info) => {
+  // P1-T21a : Readex Pro (l'outil) est réellement chargée, en latin et en arabe, depuis l'application et sous la CSP stricte ;
+  // Markazi Text (la voix du contact) et Plex Mono (les touches) se chargent aussi ; la page ne demande rien à un autre site.
   seedInbox();
   for (const language of ["fr", "ar"]) {
     const { context, tab } = await signedInTab(browser, info, { language });
@@ -454,18 +454,25 @@ test("ac_p1_t8e_plex_applied_without_external_request", async ({ browser }, info
       if (msg.type() === "error" || msg.type() === "warning") problems.push(`${msg.type()}: ${msg.text()}`);
     });
     await tab.goto("/inbox?view=open");
-    const loaded = await tab.evaluate(async () => {
+    const loaded = await tab.evaluate(async (language) => {
       await document.fonts.ready;
+      const reading = await document.fonts.load('400 22px "Markazi Text"', "Salam سلام");
+      const keys = await document.fonts.load('400 11px "Plex Mono"', "Ctrl K");
       return {
         family: getComputedStyle(document.body).fontFamily,
-        latin: document.fonts.check('600 14px "IBM Plex Sans"', "Boîte"),
-        arabic: document.fonts.check('400 14px "IBM Plex Sans Arabic"', "الطلبات"),
+        weight: getComputedStyle(document.body).fontWeight,
+        tool: document.fonts.check(`350 14px "Readex Pro"`, language === "ar" ? "الطلبات" : "Boîte"),
+        reading: reading.length,
+        keys: keys.length,
         faces: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replaceAll('"', "")),
       };
-    });
-    expect(loaded.family, language).toContain("IBM Plex Sans");
-    expect(loaded.faces, language).toContain(language === "ar" ? "IBM Plex Sans Arabic" : "IBM Plex Sans");
-    expect(loaded.latin || loaded.arabic, language).toBe(true);
+    }, language);
+    expect(loaded.family, language).toContain("Readex Pro");
+    expect(loaded.weight, language).toBe("350");
+    expect(loaded.tool, language).toBe(true);
+    expect(loaded.faces, language).toEqual(expect.arrayContaining(["Readex Pro", "Markazi Text", "Plex Mono"]));
+    expect(loaded.reading, language).toBeGreaterThan(1);
+    expect(loaded.keys, language).toBe(1);
     expect(foreign, language).toEqual([]);
     expect(problems, language).toEqual([]);
     await context.close();

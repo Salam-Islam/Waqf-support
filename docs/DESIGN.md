@@ -31,7 +31,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 | Zone | Contenu | Largeur |
 |---|---|---|
-| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 12,75 rem |
+| Vues | « Ma boîte », « Non assignées », « Toutes ouvertes », puis le groupe « Vues » ; compteurs ; nom de l'agent | 13,75 rem (12,75 avant P1-T21a : Readex Pro est plus large qu'IBM Plex) |
 | Liste | Les demandes de la vue choisie | 19,75 rem |
 | Conversation | Nom du contact, deux actions, le fil en bulles, la réponse en bas | le reste |
 | Détails | Assignation, priorité, statut, contact, demandes récentes | 18 rem |
@@ -53,11 +53,13 @@ rester utilisable et ne jamais déborder sur un téléphone.
 | Titres de zone et nom du contact (en-tête de la conversation) | 16 px, gras |
 | Nom du contact dans les détails | 15 px, 600 |
 
-- Police **IBM Plex Sans** et **IBM Plex Sans Arabic** (une même famille dessinée pour le latin et l'arabe, licence SIL OFL 1.1),
-  servies par l'application elle-même (`/static/plex-sans-*.woff2`, environ 290 Kio en tout, chaque jeu n'est téléchargé
-  que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP. Repli sur les polices du système
-  si le fichier ne se charge pas. Choix validé par le propriétaire le 8 déc. 2026, après un essai comparé en français et en arabe.
-- Trois graisses au plus : normal, 600, 700. Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
+- **Remplacé par P1-T21a (19 déc. 2026)** : polices **Readex Pro** (l'outil et nous, variable de 160 à 700, latin et arabe),
+  **Markazi Text** (la voix du contact, servie dès ce lot, appliquée au message par T21c) et **IBM Plex Mono** (les touches),
+  licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 7 fichiers, environ 188 Kio en tout ; chaque jeu,
+  latin, latin étendu ou arabe, n'est téléchargé que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP.
+  Repli sur les polices du système. Texte courant en 14 px, graisse 350 ; graisses permises : 250, 350, 500, 600
+  (`docs/design/CIBLE.md` §4). Les tailles des zones existantes ci-dessus restent jusqu'à leur lot.
+- Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
 - Une ligne de liste tient en **trois lignes au plus** : qui et quand ; le sujet ; un aperçu atténué. Une quatrième
   ligne n'apparaît que pour une exception (voir §5).
 - Les bulles ne dépassent pas 70 % de la largeur du fil (90 % sous 600 px, où le fil est étroit) : des lignes courtes se lisent mieux (Dyson et Haselgrove, 2001).
@@ -70,12 +72,15 @@ rester utilisable et ne jamais déborder sur un téléphone.
 
 ## 4. Couleurs
 
-Palette « Manuscrit » (validée par le propriétaire le 8 déc. 2026) : les couleurs des manuscrits enluminés, chacune avec
-un seul rôle. Encre pour le texte, papier pour les surfaces, **bleu lapis** pour l'action et « à nous de répondre »,
-**or** pour la prudence et la note interne, **rouge de rubrique** pour l'urgent et le danger, vert pour ce qui est fait.
-Les valeurs vivent dans les variables de `waqf.css` (thème clair et thème sombre, choisis par le système de l'agent).
-Le thème sombre est un gris nuit à peine teinté, avec un texte blanc cassé et des accents peu saturés : jamais de blanc
-pur ni de couleur vive sur fond sombre (éblouissement).
+**Remplacé par P1-T21a (19 déc. 2026)** : les couleurs sont les jetons de la direction cible (`docs/design/CIBLE.md` §3),
+copiés à l'identique de `docs/design/jetons.json` dans `waqf.css` (le test `ac_p1_t21_tokens_match_design_reference` compare
+les deux, en clair et en sombre). Encre et papier pour le texte et les surfaces, **lapis** pour l'action, les liens, le focus et le
+proposé, **vermillon** pour l'exception à voir tout de suite, **safran** pour la prudence et la note interne. Plus de vert :
+une chose faite redevient de l'encre. Le thème sombre suit le système de l'agent (`prefers-color-scheme`).
+
+Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--gold`…) restent, mais chacun lit un jeton et
+n'a pas de valeur à lui ; les deux teintes de sélection sont le lapis dilué dans le papier (`color-mix`). Chaque lot de P1-T21
+remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la règle des écrans pas encore refaits.
 
 | Rôle | Règle |
 |---|---|

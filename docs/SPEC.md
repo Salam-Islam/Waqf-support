@@ -165,8 +165,10 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-INBOX-4** : raccourcis clavier : `j/k` (suivant/précédent), `r` (répondre), `n` (note), `a` (assigner), `e` (résoudre), `?` (aide).
 - **F-INBOX-5** : l'interface est utilisable sur mobile (largeur ≥ 360 px) et accessible (WCAG 2.2 AA sur les parcours principaux).
 - **F-INBOX-6** : l'interface s'installe sur un téléphone comme application web (PWA : manifeste, icône, plein écran), sans application native. Le service worker ne garde en cache que des fichiers statiques versionnés, jamais une page ni une donnée personnelle ; sans réseau, il affiche une page « pas de connexion ».
+- **F-INBOX-7** : l'habillage suit la direction cible (`docs/design/CIBLE.md`, P1-T21) : une seule source de couleurs, de caractères, de mesures et de durées (`docs/design/jetons.json`), en clair et en sombre ; les polices (Readex Pro pour l'outil, Markazi Text pour la voix du contact, IBM Plex Mono pour les touches, licence SIL OFL 1.1) sont servies par l'application, jamais par un autre site.
 - **AC-INBOX-1** : un message reçu apparaît chez un autre agent connecté en moins de 2 s (E2E à deux navigateurs).
 - **AC-INBOX-2** : axe-core ne signale aucune erreur critique sur les 5 écrans principaux.
+- **AC-INBOX-3** : les jetons de `waqf.css` sont exactement ceux de `docs/design/jetons.json` (clair et sombre) ; chaque fichier de police servi a une empreinte figée, la licence nomme chaque famille, et l'écran, en français comme en arabe, s'affiche en Readex Pro sans aucune requête vers un autre site.
 
 ## 5. Conversation (F-CONV)
 

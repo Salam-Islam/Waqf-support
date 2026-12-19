@@ -1,70 +1,134 @@
 /* Interface Waqf Support (P1-T8d). Propriétés logiques seulement : la page arabe (dir="rtl") se retourne sans règle à part.
-   Palette « Manuscrit » (docs/DESIGN.md §4). Police IBM Plex (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+   Jetons de la direction cible (docs/design/CIBLE.md, P1-T21). Polices Readex Pro, Markazi Text et Plex Mono (waqf-fonts.css), repli sur le système. Aucune ressource externe. Textes ≥ 4,5:1, bordures de champs et focus ≥ 3:1. */
+/* Jetons de la direction cible (P1-T21a) : copie exacte de docs/design/jetons.json, vérifiée par le test
+   ac_p1_t21_tokens_match_design_reference. Rôles : docs/design/CIBLE.md §3 à §5. */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --ground: #efede8;
-  --surface: #f5f4f1;
-  --text: #1b1a17;
-  --muted: #5c5a54;
-  --line: #cfccc4;
-  --field: #8a877f;
-  --accent: #2a3c9c;
-  --on-accent: #ffffff;
-  --focus: #2a3c9c;
-  --gold: #a8780a;
-  --warn-bg: #fbf3dc;
-  --warn-text: #6b4a00;
-  --warn-line: #a8780a;
-  --danger-bg: #fbe9e7;
-  --danger-text: #8a1f18;
-  --danger-line: #a3271f;
-  --info-bg: #e9ecf8;
-  --info-text: #2a3c9c;
-  --hairline: #e5e3dd;
-  --tint: #e9ecf8;
-  --tint-strong: #d5dbf2;
-  --avatar: #eceae4;
-  --solid: #1b1a17;
-  --on-solid: #ffffff;
-  --ok: #1f6b45;
+  --papier: #FCFBF8;
+  --lettre: #F2EFE8;
+  --nuit: #141B34;
+  --encre: #191B22;
+  --encre-2: #4A4D57;
+  --encre-3: #62656E;
+  --sur-nuit: #F3F1EA;
+  --sur-nuit-2: #B9BED0;
+  --sur-nuit-3: #959BB2;
+  --action: #2743B8;
+  --action-fort: #1B308C;
+  --sur-action: #FFFFFF;
+  --alerte: #B3261E;
+  --alerte-nuit: #FF8A70;
+  --prudence: #7A4A00;
+  --prudence-fond: #FAF0DA;
+  --prudence-trait: #B0740C;
+  --trait: #191B22;
+  --trait-doux: #D8D4CA;
+  --voile: rgba(252, 251, 248, .78);
+  --outil: "Readex Pro", "Segoe UI", system-ui, sans-serif;
+  --lecture: "Markazi Text", "Readex Pro", Georgia, serif;
+  --touche: "Plex Mono", ui-monospace, monospace;
+  --t-11: 11px;
+  --t-12: 12px;
+  --t-13: 13px;
+  --t-14: 14px;
+  --t-15: 15px;
+  --t-20: 20px;
+  --t-34: 34px;
+  --t-56: 56px;
+  --gras-fin: 250;
+  --gras-texte: 350;
+  --gras-nom: 500;
+  --gras-titre: 600;
+  --u1: 4px;
+  --u2: 8px;
+  --u3: 12px;
+  --u4: 16px;
+  --u5: 20px;
+  --u6: 24px;
+  --u8: 32px;
+  --u9: 36px;
+  --u12: 48px;
+  --u14: 56px;
+  --volet: 296px;
+  --volet-plie: 60px;
+  --lettre-l: 520px;
+  --angle: 2px;
+  --pan: 7px;
+  --pan-grand: 11px;
+  --trait-l: 1.5px;
+  --ombre: 6px 6px 0 var(--nuit);
+  --vite: 120ms;
+  --pose: 200ms;
+  --courbe: cubic-bezier(.2, 0, 0, 1);
+  --z-voile: 10;
+  --z-flotte: 20;
 }
-/* Thème sombre : gris nuit à peine teinté, texte blanc cassé (jamais de blanc pur), couleurs d'accent peu saturées. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1f28;
-    --ground: #14151b;
-    --surface: #272a35;
-    --text: #dedcd6;
-    --muted: #a3a3b0;
-    --line: #3a3d4b;
-    --field: #6f7285;
-    --accent: #aab4ec;
-    --on-accent: #14162a;
-    --focus: #e2c98c;
-    --gold: #cfa95a;
-    --warn-bg: #35301f;
-    --warn-text: #e2c98c;
-    --warn-line: #cfa95a;
-    --danger-bg: #3a2220;
-    --danger-text: #f3b5ad;
-    --danger-line: #efa39a;
-    --info-bg: #2c3250;
-    --info-text: #c9d0f5;
-    --hairline: #30333f;
-    --tint: #2c3250;
-    --tint-strong: #3b4268;
-    --avatar: #30333f;
-    --solid: #dedcd6;
-    --on-solid: #1d1f28;
-    --ok: #8ccfa6;
+    --papier: #151A2E;
+    --lettre: #1C2239;
+    --nuit: #0A0D1B;
+    --encre: #ECEAE3;
+    --encre-2: #B9BED0;
+    --encre-3: #959BB2;
+    --sur-nuit: #ECEAE3;
+    --sur-nuit-2: #B9BED0;
+    --sur-nuit-3: #8D93AA;
+    --action: #A9B8FF;
+    --action-fort: #C6D0FF;
+    --sur-action: #0A0D1B;
+    --alerte: #FF8A70;
+    --alerte-nuit: #FF8A70;
+    --prudence: #E9BC6A;
+    --prudence-fond: #2B2516;
+    --prudence-trait: #C4861A;
+    --trait: #ECEAE3;
+    --trait-doux: #2F3655;
+    --voile: rgba(10, 13, 27, .78);
+    --ombre: 6px 6px 0 #000;
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --vite: 0ms; --pose: 0ms; }
+}
+/* Noms de l'habillage « Manuscrit », gardés le temps de la refonte (P1-T21b et suivants les remplacent écran par écran) :
+   chacun lit un jeton, aucun ne porte de valeur à lui. Pas de vert : une chose faite redevient de l'encre. Les deux teintes
+   de sélection sont le lapis dilué dans le papier, pas une couleur de plus. */
+:root {
+  --bg: var(--papier);
+  --ground: var(--lettre);
+  --surface: var(--lettre);
+  --text: var(--encre);
+  --muted: var(--encre-2);
+  --line: var(--trait-doux);
+  --field: var(--encre-3);
+  --accent: var(--action);
+  --on-accent: var(--sur-action);
+  --focus: var(--action);
+  --gold: var(--prudence-trait);
+  --warn-bg: var(--prudence-fond);
+  --warn-text: var(--prudence);
+  --warn-line: var(--prudence-trait);
+  --danger-bg: var(--papier);
+  --danger-text: var(--alerte);
+  --danger-line: var(--alerte);
+  --info-bg: var(--tint);
+  --info-text: var(--action);
+  --hairline: var(--trait-doux);
+  --tint: color-mix(in srgb, var(--action) 9%, var(--papier));
+  --tint-strong: color-mix(in srgb, var(--action) 18%, var(--papier));
+  --avatar: var(--lettre);
+  --solid: var(--encre);
+  --on-solid: var(--papier);
+  --ok: var(--encre);
 }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-family: var(--outil);
+  font-size: var(--t-14);
+  font-weight: var(--gras-texte);
   line-height: 1.5;
   text-align: start;
 }
@@ -100,7 +164,7 @@ bdi { overflow-wrap: anywhere; }
 }
 .screen {
   display: grid;
-  grid-template-columns: 12.75rem 19.75rem minmax(0, 1fr);
+  grid-template-columns: 13.75rem 19.75rem minmax(0, 1fr);
   gap: 0.5rem;
   block-size: 100vh;
   block-size: 100dvh;
@@ -110,7 +174,7 @@ bdi { overflow-wrap: anywhere; }
   font-size: 0.9375rem;
   line-height: 1.45;
 }
-.screen.has-details { grid-template-columns: 12.75rem 19.75rem minmax(0, 1fr) 18rem; }
+.screen.has-details { grid-template-columns: 13.75rem 19.75rem minmax(0, 1fr) 18rem; }
 /* Habillage « Manuscrit » (P1-T8e) : la liste, la conversation et les détails sont des panneaux de papier arrondis
    posés sur un fond gris chaud ; la colonne des vues reste à même le fond. */
 .zone-list, .screen > main, .zone-details { border-radius: 0.75rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline); }
@@ -162,7 +226,7 @@ bdi { overflow-wrap: anywhere; }
 .back { margin-block: 0 0.5rem; font-size: 0.875rem; }
 .back a { display: inline-block; min-block-size: 1.5rem; }
 .view-list a[aria-current="page"] { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(27 26 23 / 8%); }
-.count { margin-inline-start: auto; font-size: 0.8125rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.count { margin-inline-start: auto; font-size: 0.8125rem; font-weight: var(--gras-texte); font-variant-numeric: tabular-nums; }
 /* Pied de la colonne : liens d'administration, recherche (Ctrl K), puis l'agent et l'aide des raccourcis. */
 .tools { display: flex; flex-direction: column; gap: 0.5rem; margin-block-start: auto; }
 .agent-bar { display: flex; align-items: center; gap: 0.625rem; padding: 0 0.375rem 0.125rem; font-weight: 500; }
@@ -174,7 +238,7 @@ bdi { overflow-wrap: anywhere; }
 .profile-menu > summary::-webkit-details-marker { display: none; }
 .profile-menu > summary bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .profile-menu > summary:hover, .profile-menu[open] > summary { background: var(--surface); }
-.profile-choices { position: absolute; z-index: 5; inset-block-end: calc(100% + 0.25rem); inset-inline: 0; display: flex; flex-direction: column; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), 0 0.25rem 1rem rgb(0 0 0 / 0.12); font-weight: 400; }
+.profile-choices { position: absolute; z-index: 5; inset-block-end: calc(100% + 0.25rem); inset-inline: 0; display: flex; flex-direction: column; padding: 0.375rem; border-radius: 0.5rem; background: var(--bg); box-shadow: 0 0 0 1px var(--hairline), 0 0.25rem 1rem rgb(0 0 0 / 0.12); font-weight: var(--gras-texte); }
 .profile-choices p { margin: 0 0 0.25rem; padding-inline: 0.5rem; color: var(--muted); font-size: 0.8125rem; }
 .profile-choices form { margin: 0; }
 .profile-choices button { inline-size: 100%; min-block-size: 2rem; padding-inline: 0.5rem; border-radius: 0.375rem; color: var(--text); text-align: start; text-decoration: none; }
@@ -184,8 +248,8 @@ bdi { overflow-wrap: anywhere; }
 .agent-bar .avatar { inline-size: 1.75rem; block-size: 1.75rem; font-size: 0.8125rem; }
 .palette-open span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .zone-views .palette-open { margin: 0; padding-inline: 0; }
-.palette-open button { display: flex; align-items: center; gap: 0.5rem; inline-size: 100%; min-block-size: 2rem; padding-inline: 0.625rem; border-color: var(--line); border-radius: 0.5rem; background: var(--bg); color: var(--muted); font-size: 0.8125rem; font-weight: 400; white-space: nowrap; }
-.palette-open kbd { padding-inline: 0.375rem; border-color: var(--line); background: none; font-size: 0.75rem; font-weight: 400; white-space: nowrap; }
+.palette-open button { display: flex; align-items: center; gap: 0.5rem; inline-size: 100%; min-block-size: 2rem; padding-inline: 0.625rem; border-color: var(--line); border-radius: 0.5rem; background: var(--bg); color: var(--muted); font-size: 0.8125rem; font-weight: var(--gras-texte); white-space: nowrap; }
+.palette-open kbd { padding-inline: 0.375rem; border-color: var(--line); background: none; font-size: 0.75rem; font-weight: var(--gras-texte); white-space: nowrap; }
 .avatar {
   flex: none;
   display: flex;
@@ -212,7 +276,7 @@ bdi { overflow-wrap: anywhere; }
 .conversation[aria-current="true"] .avatar { background: var(--tint-strong); }
 .conv-body { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 1px; }
 .conv-head { display: flex; justify-content: space-between; gap: 0.5rem; }
-.conv-name { color: var(--text); font-weight: 400; overflow-wrap: anywhere; text-decoration: none; }
+.conv-name { color: var(--text); font-weight: var(--gras-texte); overflow-wrap: anywhere; text-decoration: none; }
 .conv-name.is-awaiting { font-weight: 600; }
 /* « À nous de répondre » : nom en gras et point lapis devant l'avatar ; le texte reste écrit pour les lecteurs d'écran. */
 .conv-name.is-awaiting::before { content: ""; position: absolute; inset-inline-start: 0.375rem; inset-block-start: 1.375rem; inline-size: 0.5rem; block-size: 0.5rem; border-radius: 50%; background: var(--accent); }
@@ -230,7 +294,7 @@ bdi { overflow-wrap: anywhere; }
 .mark { display: flex; align-items: center; gap: 0.375rem; }
 .mark-priority { color: var(--danger-text); }
 .mark-warn { color: var(--warn-text); }
-.zone .button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
+.zone .button { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: var(--gras-texte); }
 /* Écran vide : la phrase est posée dans l'arche, sous le treillis qui s'efface. */
 .empty-hint { flex: 1; display: flex; align-items: flex-end; justify-content: center; box-sizing: border-box; inline-size: min(17rem, 70%); margin: 0 auto; padding-block: 1rem min(9.5rem, 22vh); color: var(--text); font-weight: 500; text-align: center; }
 
@@ -262,7 +326,7 @@ bdi { overflow-wrap: anywhere; }
 .badge-danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .badge-warn::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
 .badge-danger::before { content: "✖"; content: "✖" / ""; margin-inline-end: 0.375em; }
-[role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: 400; }
+[role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: var(--gras-texte); }
 
 /* Conversation (maquette) : en-tête, fil de bulles (reçu au début, réponse à la fin), zone de réponse. */
 /* En-tête de 48 px : qui, le numéro et le statut sur une ligne, le sujet seul sur la suivante (retest du 16 déc. : coupé
@@ -339,7 +403,7 @@ bdi { overflow-wrap: anywhere; }
 .reply-actions-list { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
 .chip.reply-action { gap: 0.125rem; padding-inline-end: 0; }
 .chip.reply-action::after { content: none; }
-.reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: 0.75rem; background: none; color: var(--muted); font-size: 0.9375rem; font-weight: 400; line-height: 1; }
+.reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: 0.75rem; background: none; color: var(--muted); font-size: 0.9375rem; font-weight: var(--gras-texte); line-height: 1; }
 .reply-actions .reply-action-remove:hover { color: var(--text); }
 .reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.125rem 0.5rem 0.25rem 1rem; }
 @container (max-width: 36rem) { .reply-hint { display: none; } }
@@ -402,9 +466,9 @@ button, .button {
   cursor: pointer;
   text-decoration: none;
 }
-.button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: 400; }
+.button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: var(--gras-texte); }
 .button-dark { border-color: var(--solid); background: var(--solid); color: var(--on-solid); }
-.button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: 400; text-decoration: underline; }
+.button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
 .reply-bar button { min-block-size: 2rem; padding-inline: 1rem; }
 .reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
 .conv-actions .button-dark { min-block-size: 1.75rem; padding-inline: 0.75rem; border-radius: 999px; font-size: 0.8125rem; }
@@ -433,7 +497,7 @@ dialog h2 { margin-block-start: 0; }
 #email-preview iframe { display: block; block-size: min(35rem, 62vh); border-radius: 0.5rem; }
 dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 0.375rem 1rem; margin: 0; }
 dialog dt, dialog dd { margin: 0; }
-kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 0.25rem; background: var(--surface); font: inherit; font-weight: 600; }
+kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 0.25rem; background: var(--surface); font-family: var(--touche); font-size: var(--t-11); font-weight: 400; }
 
 /* Palette de commandes (Ctrl K) : dialogue natif placé vers le haut de l'écran, options de 36 px, option active sur --tint. */
 .palette { inline-size: min(32rem, 92vw); max-inline-size: 32rem; margin-block: 12vh auto; margin-inline: auto; padding: 0; overflow: hidden; }

@@ -62,28 +62,29 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-mNM9Vv2ugxQfwRgLRYVzVT1yiG+zLwJpsGBG8B/ChadOBTCono6H0IHIrI1NbPeM",
+    integrity: "sha384-u4WFe+/GLEdDFeIuI7qK5Aq/IoThmxJR1iX3hUH4HBzzvU4QJh6K9LozpeDZdJrZ",
     body: include_bytes!("../static/waqf.css"),
 };
 
-/// Polices de l'interface (P1-T8e) : `@font-face` d'IBM Plex Sans et IBM Plex Sans Arabic. Feuille à part, car c'est la
-/// seule qui a le droit de contenir `url(` (vers `/static/` seulement, test `ac_p1_t8e_fonts_stylesheet_only_local_urls`).
+/// Polices de l'interface (P1-T21a) : `@font-face` de Readex Pro, Markazi Text et IBM Plex Mono. Feuille à part, car c'est la
+/// seule qui a le droit de contenir `url(` (vers `/static/` seulement, test `ac_p1_t21_fonts_stylesheet_only_local_urls`).
 pub(crate) const FONT_STYLESHEET: Asset = Asset {
     name: "waqf-fonts.css",
-    integrity: "sha384-J4UqH6g7RIb8dRNg/z4QbQzmxSFFaWqKoBGhJ5KMtA7VOOjFg4L6F4cZYML5OzHJ",
+    integrity: "sha384-vV4E5GpQs5gTasCQtmTBB2HpjSJRnV6MSiuEKNzysRITfus+IUvmTB+gl7xciu2x",
     body: include_bytes!("../static/waqf-fonts.css"),
 };
 
-/// Fichiers de police (paquets npm officiels `@ibm/plex-sans` 2.0.0, jeu « Latin1 », et `@ibm/plex-sans-arabic` 1.1.0),
-/// non modifiés. Une feuille de style ne peut pas porter d'empreinte SRI pour ses `url(` : l'empreinte de chaque fichier
-/// est figée dans le test `ac_p1_t8e_fonts_served_with_fixed_hash`.
-const FONTS: [(&str, &[u8]); 6] = [
-    ("plex-sans-400.woff2", include_bytes!("../static/fonts/plex-sans-400.woff2")),
-    ("plex-sans-500.woff2", include_bytes!("../static/fonts/plex-sans-500.woff2")),
-    ("plex-sans-600.woff2", include_bytes!("../static/fonts/plex-sans-600.woff2")),
-    ("plex-sans-arabic-400.woff2", include_bytes!("../static/fonts/plex-sans-arabic-400.woff2")),
-    ("plex-sans-arabic-500.woff2", include_bytes!("../static/fonts/plex-sans-arabic-500.woff2")),
-    ("plex-sans-arabic-600.woff2", include_bytes!("../static/fonts/plex-sans-arabic-600.woff2")),
+/// Fichiers de police (paquets npm de Fontsource `@fontsource-variable/readex-pro` 5.3.1, `@fontsource-variable/markazi-text`
+/// 5.3.1 et `@fontsource/ibm-plex-mono` 5.3.2), non modifiés, seulement renommés. Une feuille de style ne peut pas porter
+/// d'empreinte SRI pour ses `url(` : l'empreinte de chaque fichier est figée dans le test `ac_p1_t21_fonts_served_with_fixed_hash`.
+const FONTS: [(&str, &[u8]); 7] = [
+    ("readex-pro-latin.woff2", include_bytes!("../static/fonts/readex-pro-latin.woff2")),
+    ("readex-pro-latin-ext.woff2", include_bytes!("../static/fonts/readex-pro-latin-ext.woff2")),
+    ("readex-pro-arabic.woff2", include_bytes!("../static/fonts/readex-pro-arabic.woff2")),
+    ("markazi-text-latin.woff2", include_bytes!("../static/fonts/markazi-text-latin.woff2")),
+    ("markazi-text-latin-ext.woff2", include_bytes!("../static/fonts/markazi-text-latin-ext.woff2")),
+    ("markazi-text-arabic.woff2", include_bytes!("../static/fonts/markazi-text-arabic.woff2")),
+    ("plex-mono-400.woff2", include_bytes!("../static/fonts/plex-mono-400.woff2")),
 ];
 /// Licence des polices (SIL OFL 1.1), servie avec elles.
 const FONT_LICENCE: (&str, &[u8]) = ("OFL.txt", include_bytes!("../static/fonts/OFL.txt"));
