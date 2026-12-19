@@ -126,6 +126,14 @@ just check      # tout ce que la CI vérifie : format, lints, tests, dépendance
 Les règles du dépôt sont dans [`CLAUDE.md`](CLAUDE.md) : le code est écrit avec l'aide d'une IA, sous ces règles et
 avec une revue à chaque modification.
 
+## Sources d'inspiration
+
+Certaines idées viennent d'autres outils de support open source sous la même licence AGPL-3.0, que nous remercions :
+[answel](https://github.com/kirako-ai/answel-source) (Kirako) et Opencom, dont answel est la suite. Nous en reprenons des
+idées et des contrats (bac à sable de l'IA, rapport des demandes non couvertes, traduction à double texte, clé
+d'idempotence, inventaire des routes publiques), réécrits en Rust ; chaque emprunt est cité dans la tâche de
+[`docs/PLAN.md`](docs/PLAN.md) qui le réalise.
+
 ## Licence
 
 [GNU Affero General Public License v3.0](LICENSE). Chacun peut utiliser, modifier et redistribuer ce code ; qui le fait

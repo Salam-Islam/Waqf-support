@@ -1,7 +1,8 @@
 //! Binaire unique de Waqf Support : lit la configuration, démarre les journaux JSON puis le serveur web.
 //!
 //! Usage : `app [chemin/config.toml]` (par défaut `config.toml`) démarre le service ;
-//! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier admin (P0-T8c) ;
+//! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier compte, propriétaire (P0-T8c, P5-T14b2) ;
+//! `app owner-add|owner-remove --email <adresse> [chemin/config.toml]` nomme ou retire un propriétaire (G9, P5-T14b2) ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use domain::{ConversationPrefix, EmailAddress, Timestamp, limits};
+use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::supervise::Exit;
 use serde::Deserialize;
@@ -68,6 +69,9 @@ struct Config {
     /// lien ne s'enregistre.
     #[serde(default)]
     allowed_links: Vec<String>,
+    /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
+    #[serde(default)]
+    reply_cancel_secs: Option<u64>,
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -98,6 +102,12 @@ fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::c
     let origin = web::PublicOrigin::parse(&config.public_origin)?;
     let client_ip = web::client_ip::ClientIpSource::parse(&config.client_ip, &origin)?;
     Ok((config, level, prefix, client_ip))
+}
+
+fn reply_cancel(config: &Config) -> Result<domain::reply::CancelWindow> {
+    config.reply_cancel_secs.map_or(Ok(domain::reply::CancelWindow::default()), |secs| {
+        domain::reply::CancelWindow::parse(secs).context("reply_cancel_secs : de 0 à 30 secondes")
+    })
 }
 
 fn allowed_links(config: &Config) -> Result<domain::response::AllowedLinks> {
@@ -404,8 +414,13 @@ async fn process(
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
 async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
-    let repo = store::conversation::PgRepo::new(pool);
-    jobs::timers::run(&repo, &web::SystemClock, &mut pause).await;
+    // Purge des brouillons oubliés (P1-T12f), même tâche (elle tourne toujours) : son propre battement.
+    let mut drafts_pause = pause.named("purge_brouillons");
+    let repo = store::conversation::PgRepo::new(pool.clone());
+    tokio::join!(
+        jobs::timers::run(&repo, &web::SystemClock, &mut pause),
+        jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+    );
     Exit::Stopped
 }
 
@@ -532,6 +547,25 @@ async fn bootstrap_admin(config: &Config, email: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nomme (`add`) ou retire un propriétaire (G9) : seulement ici, sur le serveur, jamais par une route. Écrit au journal
+/// d'audit et annoncé à l'administration par `store::owners` ; le dernier propriétaire actif n'est jamais retiré.
+async fn owner_change(config: &Config, email: &str, add: bool) -> Result<String> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let (result, done) = if add {
+        (store::owners::name(&mut conn, &email, now).await, "nommé propriétaire")
+    } else {
+        (store::owners::remove(&mut conn, &email, now).await, "n'est plus propriétaire (administrateur)")
+    };
+    let agent = result.context("changement refusé")?;
+    tracing::info!(add, "propriétaire changé");
+    Ok(format!("compte {agent} {done}"))
+}
+
 /// Sous systemd (`$CREDENTIALS_DIRECTORY` défini), le fichier est exigé, sans repli sur la variable d'environnement :
 /// celle-ci est lisible dans `/proc/<pid>/environ` et héritée par les processus enfants. Elle sert au développement.
 fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<String>) -> Result<String> {
@@ -546,16 +580,21 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 }
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
+                     | app owner-add --email <adresse> [config.toml] | app owner-remove --email <adresse> [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
-                     | app audit-check <ligne> <empreinte> [config.toml]";
+                     | app audit-check <ligne> <empreinte> [config.toml] \
+                     | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Serve,
     BootstrapAdmin(String),
+    OwnerAdd(String),
+    OwnerRemove(String),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
+    BotFirstVersion(Vec<Locale>, store::bot_review::ContentDigest),
 }
 
 /// Ligne de commande : `[config]`, `bootstrap-admin --email <adresse> [config]` ou `migrate [--bootstrap <rôle>] [config]`.
@@ -563,6 +602,13 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
     let (command, rest) = match args {
         [command, rest @ ..] if command == "bootstrap-admin" => match rest {
             [flag, email, rest @ ..] if flag == "--email" => (Command::BootstrapAdmin(email.clone()), rest),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "owner-add" || command == "owner-remove" => match rest {
+            [flag, email, rest @ ..] if flag == "--email" && command == "owner-add" => {
+                (Command::OwnerAdd(email.clone()), rest)
+            }
+            [flag, email, rest @ ..] if flag == "--email" => (Command::OwnerRemove(email.clone()), rest),
             _ => anyhow::bail!(USAGE),
         },
         [command, flag, role, rest @ ..] if command == "migrate" && flag == "--bootstrap" && !role.starts_with('-') => {
@@ -573,6 +619,16 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             [seq, hash, rest @ ..] => {
                 let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
                 (Command::AuditCheck(head), rest)
+            }
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "bot-first-version" => match rest {
+            [flag, codes, digest_flag, digest, rest @ ..] if flag == "--languages" && digest_flag == "--digest" => {
+                let served = codes.split(',').map(Locale::parse).collect::<Result<Vec<_>, _>>();
+                let served = served.context("langues : codes séparés par des virgules (fr,ar,en)")?;
+                let seen = store::bot_review::ContentDigest::parse_hex(digest)
+                    .context("empreinte : 64 caractères hexadécimaux minuscules")?;
+                (Command::BotFirstVersion(served, seen), rest)
             }
             _ => anyhow::bail!(USAGE),
         },
@@ -666,6 +722,12 @@ async fn main() -> Result<ExitCode> {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             return bootstrap_admin(&config, &email).await.map(|()| ExitCode::SUCCESS);
         }
+        Command::OwnerAdd(ref email) | Command::OwnerRemove(ref email) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = owner_change(&config, email, matches!(command, Command::OwnerAdd(_))).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Migrate => {
             logs.finish().with(log_filter(level)).init();
             return migrate(&config, None).await.map(|()| ExitCode::SUCCESS);
@@ -680,6 +742,29 @@ async fn main() -> Result<ExitCode> {
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::from(code));
         }
+        Command::BotFirstVersion(served, seen) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            // Première version du bot (BOT §6) : à partir des changements en attente, une seule fois, bot arrêté ; refusée si
+            // le contenu n'est plus celui que l'équipe a relu (empreinte donnée).
+            let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+            let mut conn = PgConnection::connect_with(&database_options(&config, "db_password")?)
+                .await
+                .context("connexion à la base impossible")?;
+            let allowed = allowed_links(&config)?;
+            let number = store::bot_review::first_version(
+                &mut conn,
+                &served,
+                &seen,
+                &allowed,
+                Timestamp::from_unix_micros(micros)?,
+            )
+            .await
+            .context("première version refusée")?;
+            tracing::info!(version = number, "première version du bot créée");
+            writeln!(std::io::stdout(), "version {number} créée ; le bot reste arrêté")
+                .context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
     }
 
@@ -691,6 +776,7 @@ async fn main() -> Result<ExitCode> {
         ip_hash_key: web::IpHashKey::from_hex(&secret("ip_hash_key")?)?,
         conversation_prefix,
         allowed_links: allowed_links(&config)?,
+        reply_cancel: reply_cancel(&config)?,
     };
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
@@ -699,6 +785,33 @@ async fn main() -> Result<ExitCode> {
     let jobs_pool = store::setup::jobs_pool_options().connect_lazy_with(options.clone());
     let pool = store::setup::app_pool_options().connect_lazy_with(options);
     check_mailboxes_at_startup(&pool, &config).await?;
+    // Version du bot contrôlée au démarrage (BOT §8, X38) : réécrite en base ou lien sorti de la liste, le bot est arrêté
+    // avec une alerte. Le journal d'audit se lit avec `app_ro` quand son secret est là ; sinon, empreintes seules. Comme
+    // le contrôle du rôle, une base injoignable n'empêche pas le service de démarrer : avertissement seulement.
+    let bot_check: Result<store::bot_live::Loaded> = async {
+        let now =
+            Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+        let mut conn = pool.acquire().await.context("base injoignable")?;
+        // Base restaurée (X39) : le bot démarre arrêté. Un échec n'empêche pas le contrôle de la version.
+        match store::bot_live::check_instance(&mut conn, now).await {
+            Ok(found) => tracing::info!(resultat = ?found, "contrôle de l'instance de la base"),
+            Err(error) => tracing::warn!(erreur = %error, "contrôle de l'instance de la base impossible"),
+        }
+        let ro = optional_secret("db_ro_password")?.map(|_| read_only_pool(&config)).transpose()?;
+        let mut reader = match &ro {
+            Some(ro) => Some(ro.acquire().await.context("journal d'audit illisible")?),
+            None => None,
+        };
+        if reader.is_none() {
+            tracing::warn!("contrôle du bot sans journal d'audit (secret db_ro_password absent) : empreintes seules");
+        }
+        Ok(store::bot_live::check_on_load(&mut conn, reader.as_deref_mut(), &settings.allowed_links, now).await?)
+    }
+    .await;
+    match bot_check {
+        Ok(loaded) => tracing::info!(resultat = ?loaded, "contrôle de la version du bot"),
+        Err(error) => tracing::warn!(erreur = %error, "contrôle de la version du bot impossible"),
+    }
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let beats = Heartbeats::default();
     let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
@@ -780,8 +893,8 @@ async fn main() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, secret_from,
-        serve_logs, spawn_supervised,
+        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel,
+        secret_from, serve_logs, spawn_supervised,
     };
     use tracing::Level;
 
@@ -919,6 +1032,22 @@ mod tests {
             let (config, _, _, _) = parse_config(&format!("{staging}\nallowed_links = [\"{bad}\"]\n"))?;
             assert!(allowed_links(&config).is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    /// P1-T9c5 : délai d'annulation lu dans la configuration ; absent, 10 s ; au-delà du maximum, refus de démarrer.
+    #[test]
+    fn ac_p1_t9c_cancel_window_from_config() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(reply_cancel(&config)?.secs(), 5, "staging : 5 s");
+        let unset = staging.replace("reply_cancel_secs = 5", "");
+        let (config, _, _, _) = parse_config(&unset)?;
+        assert_eq!(reply_cancel(&config)?, domain::reply::CancelWindow::default());
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 4\n"))?;
+        assert_eq!(reply_cancel(&config)?.secs(), 4);
+        let (config, _, _, _) = parse_config(&format!("{unset}\nreply_cancel_secs = 31\n"))?;
+        assert!(reply_cancel(&config).is_err());
         Ok(())
     }
 
@@ -1193,6 +1322,53 @@ mod tests {
         assert_eq!(parse_args(&args(&[]))?, (Command::Serve, "config.toml".into()));
         assert_eq!(parse_args(&args(&["c.toml"]))?, (Command::Serve, "c.toml".into()));
         for bad in [&["bootstrap-admin"][..], &["bootstrap-admin", "a@example.org"], &["a.toml", "b.toml"]] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t14_owner_command_line() -> anyhow::Result<()> {
+        let add = parse_args(&args(&["owner-add", "--email", "a@example.org", "c.toml"]))?;
+        assert_eq!(add, (Command::OwnerAdd("a@example.org".into()), "c.toml".into()));
+        let remove = parse_args(&args(&["owner-remove", "--email", "a@example.org"]))?;
+        assert_eq!(remove, (Command::OwnerRemove("a@example.org".into()), "config.toml".into()));
+        for bad in [&["owner-add"][..], &["owner-add", "a@example.org"], &["owner-remove", "--mail", "a@example.org"]] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Une adresse invalide est refusée à la frontière, avant toute connexion à la base.
+    #[tokio::test]
+    async fn ac_p5_t14_owner_command_refuses_bad_address() -> anyhow::Result<()> {
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        for add in [true, false] {
+            let refused = super::owner_change(&config, "pas-une-adresse", add).await.err().map(|e| e.to_string());
+            assert_eq!(refused.as_deref(), Some("adresse email invalide"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t3_first_version_command_line() -> anyhow::Result<()> {
+        let fr_ar = vec![domain::Locale::parse("fr")?, domain::Locale::parse("ar")?];
+        let hex = "ab".repeat(32);
+        let seen = store::bot_review::ContentDigest::parse_hex(&hex)?;
+        let parsed = parse_args(&args(&["bot-first-version", "--languages", "fr,ar", "--digest", &hex, "c.toml"]))?;
+        assert_eq!(parsed, (Command::BotFirstVersion(fr_ar, seen), "c.toml".into()));
+        let (upper, short) = ("AB".repeat(32), "ab".repeat(31));
+        for bad in [
+            &["bot-first-version"][..],
+            &["bot-first-version", "--languages", "fr,ar"],
+            &["bot-first-version", "--languages", "fr,", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr;ar", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr", "--digest", &upper],
+            &["bot-first-version", "--languages", "fr", "--digest", &short],
+            &["bot-first-version", "--digest", &hex, "--languages", "fr"],
+            &["bot-first-version", "--langues", "fr", "--digest", &hex],
+            &["bot-first-version", "--languages", "fr", "--empreinte", &hex],
+        ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
         Ok(())

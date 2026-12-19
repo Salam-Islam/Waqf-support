@@ -57,7 +57,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
 - **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE). En attendant, seule la pastille d'une réponse en file se relit par la page de la demande, 2 minutes au plus (P1-T20h).
-- **Prévu** — `KB` (crate `kb`, vide : une ligne de commentaire ; P4-T1) et le centre d'aide public (P4-T2).
+- **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
@@ -92,16 +92,17 @@ app ──► (web, jobs, mail, store, domain)
           web ──► (authn, mail, store, domain)
           authn ──► (domain, store)   seule à créer un `Principal`, depuis une session utilisable (P0-T8b)
           jobs ──► (domain, store, mail)
-          mail ──► domain          store ──► domain          render ──► domain          testkit ──► domain
-Cible, pas encore dans le code (crates `kb`, `ai` et `sim` vides) :
+          mail ──► domain          store ──► (domain, kb)    render ──► domain          testkit ──► domain
+          kb ──► domain   (format d'échange du bot, P5-T2)
+Cible, pas encore dans le code (`sim` vide ; `kb` et `ai` partiels) :
           web ──► (kb, ai)         jobs ──► ai
-          kb ──► domain            ai ──► (domain, kb)
+          ai ──► (domain, kb)
           sim ──► (domain, mail, kb, ai, testkit)   [dev uniquement]
 domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```
 
 - `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Une règle `cargo-deny`/`xtask` le vérifie en CI.
-- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — contenu de `kb` (P4-T1), `ai` (P6-T1), `sim` (P2-T1) : les trois crates existent mais sont vides.
+- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1), `sim` (P2-T1, vide).
 - **Existe** — `store` appelle `domain::decide` lui-même (`store/src/ingest.rs`, `store/src/send.rs`) ; `web` passe par `store::conversation::PgRepo`.
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi
@@ -188,7 +189,7 @@ pub enum ConversationStatus {
 | Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open |
 
 - « — » : transition refusée (`DomainError::InvalidTransition`).
-- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation de 10 s et acceptation par le serveur SMTP), pas à la mise en file.
+- `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation, 10 s par défaut, et acceptation par le serveur SMTP), pas à la mise en file.
   Il naît de la seule commande `RecordPublicReplySent`, qui exige la capacité système `CanRecordSend` (P1-T9c) : seul le travailleur d'envoi
   (`jobs::outbox`) la crée (`for_send_worker`, `disallowed-methods` + garde textuelle, comme `CanIngest`). Elle s'applique dans la même transaction que
   `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
@@ -282,7 +283,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
-`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
@@ -305,12 +306,14 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |
 | POST | `/c/{number}/reply` | agent | Réponse publique (version attendue obligatoire) | **Existe** |
-| POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler dans les 10 s | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
+| POST | `/c/{number}/draft` | agent | Brouillon de la réponse (version vue, texte ; vide : effacé), `204` | **Existe** (P1-T12f2) |
+| POST | `/c/{number}/reply/{id}/cancel` | agent | Annuler pendant le délai réglé | **Existe** sous `/c/{number}/cancel` (et `/resend`, non décrit ici) |
 | POST | `/c/{number}/note` | agent | Note interne | **Prévu** (P1-T10) : pas de route |
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
 | GET/POST | `/responses` | agent (réservée aux agents), kb_editor (publique) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
+| GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
 | GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |

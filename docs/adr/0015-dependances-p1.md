@@ -110,3 +110,25 @@ Bello a validé l'option « Oui : image, 4 formats » sur la carte du 8 décembr
 | `image` | 0.25.10 | 2026-03-10 | MIT OR Apache-2.0 | 285 M | theotherphil, fintelia, 197g, image-rs (publication automatique) | Décodage et réencodage des images, fonctionnalités `jpeg png gif webp` seulement (ni rayon, ni AVIF, ni TIFF) |
 
 Transitives nouvelles (14, Rust pur) : bytemuck, byteorder-lite, color_quant, fdeflate, gif, image-webp, miniz_oxide (0.8), moxcms, png, pxfm, quick-error, weezl, zune-core, zune-jpeg ; flate2 et miniz_oxide 0.9 étaient déjà dans `Cargo.lock`. Un doublon, `miniz_oxide` 0.8 et 0.9 (png et flate2), devient une exception nommée de `deny.toml`. `cargo deny` n'a pas pu être lancé dans le conteneur du fil (outil absent) : la CI le vérifie.
+
+## 7. Ajout du 16 décembre 2026 : normalisation Unicode (P5-T1a2)
+
+Bello a validé l'option « Oui, l'ajouter » sur la carte du 16 décembre 2026 (16 h 08 UTC). BOT §4 demande de compter les longueurs après normalisation et de chercher les coordonnées sur une copie repliée ; la bibliothèque standard ne normalise pas. Utilisée seulement dans `domain` (sans I/O).
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `unicode-normalization` | 0.1.26 | 2026-10-16 | (MIT OR Apache-2.0) AND Unicode-3.0 | 769 M | Manishearth, SimonSapin, huonw, kwantam, sujayakar (unicode-rs) | Formes NFC, NFD et NFKC des textes du bot |
+
+Aucune crate nouvelle dans `Cargo.lock` : elle y était déjà, à la même version, par `stringprep` (sqlx).
+
+## 8. Ajout du 16 décembre 2026 : client HTTP de l'adaptateur d'IA (P6-T1c)
+
+Bello a validé l'option « hyper, déjà dans le projet » sur la carte du 16 décembre 2026, puis « Oui, want et try-lock » sur une seconde carte le même jour. L'adaptateur compatible OpenAI (ADR 0018) envoie une requête HTTP/1.1 au serveur du modèle ; la bibliothèque standard n'a pas de client HTTP. Ces trois crates étaient déjà dans `Cargo.lock` (par axum), aux mêmes versions ; elles deviennent des dépendances directes de `ai` seulement.
+
+| Crate | Version | Publiée le | Licence | Téléchargements | Propriétaires | Usage |
+|---|---|---|---|---|---|---|
+| `hyper` | 1.13.0 | 2026-11-23 | MIT | 1 280 M | seanmonstar, hyperium:core | Client HTTP/1.1, fonctionnalités `client http1` seulement |
+| `hyper-util` | 0.1.21 | 2026-09-24 | MIT | 758 M | seanmonstar | Adaptateur entre tokio et hyper (`TokioIo`) |
+| `http-body-util` | 0.1.5 | 2026-08-12 | MIT | 741 M | seanmonstar | Lecture du corps de réponse avec plafond (`Limited`) |
+
+Crates nouvelles dans `Cargo.lock`, tirées par `hyper/client` : `want` 0.3.2 et `try-lock` 0.2.5 (seanmonstar, MIT), notées dans `docs/DECISIONS.md`.

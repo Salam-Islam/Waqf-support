@@ -1,0 +1,337 @@
+//! Arrêter et relancer le bot (BOT §6.6, §7, V4). La version désignée ne change pas. Tout agent arrête, avec un motif
+//! en liste fermée ; l'administrateur seul relance, et seulement s'il y a au moins deux administrateurs actifs et si la
+//! version passe de nouveau le contrôle du chargement (empreintes, audit, liens du jour).
+//! Pointeur, alerte aux administrateurs et audit sont écrits dans la même transaction. Arrêter un bot arrêté ou relancer
+//! un bot en marche ne fait rien (double clic).
+//! Capacités provisoires (`CanNote`, `CanAdmin`) : celles du bot et la clé d'accès viennent en P5-T3c.
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
+use domain::authz::{CanAdmin, CanNote};
+use domain::bot::StopReason;
+use domain::response::{AllowedLinks, ResponseError};
+use domain::{AgentId, Timestamp};
+use kb::bot_format::{self, FormatError};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+
+use crate::audit;
+use crate::bot::{BotStoreError, Live, live};
+use crate::bot_review::{content_of, record_digest};
+
+/// Administrateurs actifs exigés pour relancer (V4).
+const ADMINS_TO_RESUME: i64 = 2;
+
+pub async fn stop(
+    conn: &mut PgConnection,
+    agent: &CanNote,
+    reason: StopReason,
+    now: Timestamp,
+) -> Result<Live, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    let version = match locked(&mut tx).await? {
+        Live::Running { version } => version,
+        stopped => return Ok(stopped),
+    };
+    change(&mut tx, "stopped", Some(reason), Some(agent.agent()), now).await?;
+    let details =
+        vec![("version", AuditValue::Int(as_i64(version)?)), ("reason", AuditValue::Code(code(reason.code())?))];
+    let event = record(&mut tx, AuditActor::Agent(agent.agent()), "bot.stopped", details).await?;
+    alert(&mut tx, "bot_stopped", event).await?;
+    tx.commit().await?;
+    Ok(Live::Stopped { version: Some(version) })
+}
+
+pub async fn resume(
+    conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
+    admin: &CanAdmin,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Live, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    let version = match locked(&mut tx).await? {
+        Live::Stopped { version: Some(version) } => version,
+        Live::Stopped { version: None } => return Err(BotStoreError::NoVersion),
+        running => return Ok(running),
+    };
+    let admins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    if admins < ADMINS_TO_RESUME {
+        return Err(BotStoreError::TooFewAdmins);
+    }
+    // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
+    // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
+    let number = as_i64(version)?;
+    let row = version_row(&mut tx, number).await?;
+    let audit = match audit_reader {
+        Some(reader) => Some(audited(reader, number).await?),
+        None => None,
+    };
+    let actor = AuditActor::Agent(admin.agent());
+    if let Some(cause) = verdict(&row, number, allowed, audit) {
+        let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
+        record(&mut tx, actor, "bot.resume.refused", details).await?;
+        tx.commit().await?;
+        return Err(match cause {
+            LoadCause::LinkRefused => BotStoreError::LinkRefused,
+            LoadCause::Tampered | LoadCause::Unreadable => BotStoreError::Corrupt,
+        });
+    }
+    change(&mut tx, "running", None, Some(admin.agent()), now).await?;
+    let event = record(&mut tx, actor, "bot.resumed", vec![("version", AuditValue::Int(number))]).await?;
+    alert(&mut tx, "bot_resumed", event).await?;
+    tx.commit().await?;
+    Ok(Live::Running { version })
+}
+
+/// Ce que le contrôle de l'instance a trouvé au démarrage (X39).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// Première empreinte relevée : rien à comparer.
+    Recorded,
+    Same,
+    /// Base servie par une autre instance ou restaurée à un instant passé : bot arrêté s'il tournait, audit écrit.
+    Restored,
+}
+
+/// Compare l'empreinte de l'instance PostgreSQL qui sert la base (système, ligne de temps, base) à celle relevée au
+/// démarrage précédent. Un écart veut dire une restauration : le bot en marche s'arrête (motif « broken », alerte), un
+/// bot arrêté garde son motif ; l'audit le note dans les deux cas. L'empreinte est ensuite mise à jour.
+pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<Instance, BotStoreError> {
+    let mut tx = conn.begin().await?;
+    let state = locked(&mut tx).await?;
+    let (stored, current): (Option<String>, String) = sqlx::query_as(
+        "SELECT instance, format('%s/%s/%s', (pg_control_system()).system_identifier,
+                (pg_control_checkpoint()).timeline_id, (SELECT oid FROM pg_database WHERE datname = current_database()))
+         FROM bot_live WHERE id = 1",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let found = match stored {
+        None => Instance::Recorded,
+        Some(stored) if stored == current => Instance::Same,
+        Some(_) => Instance::Restored,
+    };
+    if found == Instance::Same {
+        tx.commit().await?;
+        return Ok(found);
+    }
+    sqlx::query("UPDATE bot_live SET instance = $1 WHERE id = 1").bind(&current).execute(&mut *tx).await?;
+    if found == Instance::Restored {
+        let version = match state {
+            Live::Running { version } | Live::Stopped { version: Some(version) } => Some(as_i64(version)?),
+            Live::Stopped { version: None } => None,
+        };
+        let details = version.map(|v| ("version", AuditValue::Int(v))).into_iter().collect();
+        let event = record(&mut tx, AuditActor::System, "bot.restore.detected", details).await?;
+        if let Live::Running { .. } = state {
+            change(&mut tx, "stopped", Some(StopReason::Broken), None, now).await?;
+            alert(&mut tx, "bot_restored", event).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
+/// Le pointeur, verrouillé : deux gestes passent l'un après l'autre.
+async fn locked(tx: &mut Transaction<'_, Postgres>) -> Result<Live, BotStoreError> {
+    sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut **tx).await?;
+    live(tx).await
+}
+
+async fn change(
+    tx: &mut Transaction<'_, Postgres>,
+    state: &str,
+    reason: Option<StopReason>,
+    by: Option<AgentId>,
+    now: Timestamp,
+) -> Result<(), BotStoreError> {
+    sqlx::query(
+        "UPDATE bot_live SET state = $1, stop_reason = $2, changed_by = $3::uuid,
+                changed_at = to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond'
+         WHERE id = 1",
+    )
+    .bind(state)
+    .bind(reason.map(StopReason::code))
+    .bind(by.map(|a| a.as_uuid().to_string()))
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Alerte à chaque administrateur actif, sans texte : seulement le modèle. La clé reprend le numéro de la ligne d'audit
+/// du geste, unique.
+async fn alert(tx: &mut Transaction<'_, Postgres>, template: &str, event: i64) -> Result<(), BotStoreError> {
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', $1 || ':' || $2 || ':' || id, jsonb_build_object('template', $1, 'agent_id', id::text)
+         FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL",
+    )
+    .bind(template)
+    .bind(event)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: AuditActor,
+    action: &'static str,
+    values: Vec<(&'static str, AuditValue)>,
+) -> Result<i64, BotStoreError> {
+    let mut details = AuditDetails::new();
+    for (key, value) in values {
+        details.insert(code(key)?, value).map_err(|_| BotStoreError::Corrupt)?;
+    }
+    let entry = AuditEntry { actor, action: code(action)?, target: None, ip_hash: None, details };
+    audit::append(tx, &entry).await.map_err(|e| match e {
+        audit::AuditStoreError::Database { sqlstate } => BotStoreError::Database { code: sqlstate },
+        _ => BotStoreError::Corrupt,
+    })
+}
+
+fn code(text: &'static str) -> Result<AuditCode, BotStoreError> {
+    AuditCode::from_static(text).map_err(|_| BotStoreError::Corrupt)
+}
+
+fn as_i64(version: u64) -> Result<i64, BotStoreError> {
+    i64::try_from(version).map_err(|_| BotStoreError::Corrupt)
+}
+
+/// Pourquoi la version désignée est refusée au chargement (X38). Code écrit à l'audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadCause {
+    /// Empreintes qui ne correspondent plus au contenu, ou au journal d'audit de la mise en ligne.
+    Tampered,
+    /// Un lien n'est plus dans la liste du jour.
+    LinkRefused,
+    /// Contenu illisible ou hors des règles du jour (coordonnées comprises).
+    Unreadable,
+}
+
+impl LoadCause {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Tampered => "tampered",
+            Self::LinkRefused => "link_refused",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loaded {
+    NoVersion,
+    Fine {
+        version: u64,
+    },
+    /// Audit écrit ; le bot en marche est arrêté (motif « broken ») avec une alerte, un bot déjà arrêté le reste tel quel.
+    Refused {
+        version: u64,
+        cause: LoadCause,
+    },
+}
+
+/// Contrôle au chargement (BOT §8, X38) de la version désignée : empreintes recalculées depuis la ligne, comparées à
+/// celles du journal d'audit de sa mise en ligne quand `audit_reader` (rôle `app_ro`) est donné, et textes relus avec
+/// la liste de liens du jour. Un écart arrête le bot avec une alerte ; rien n'est retiré en silence.
+pub async fn check_on_load(
+    conn: &mut PgConnection,
+    audit_reader: Option<&mut PgConnection>,
+    allowed: &AllowedLinks,
+    now: Timestamp,
+) -> Result<Loaded, BotStoreError> {
+    let version = match live(conn).await? {
+        Live::Running { version } | Live::Stopped { version: Some(version) } => version,
+        Live::Stopped { version: None } => return Ok(Loaded::NoVersion),
+    };
+    let number = as_i64(version)?;
+    let row = version_row(conn, number).await?;
+    let cause = match audit_reader {
+        Some(reader) => verdict(&row, number, allowed, Some(audited(reader, number).await?)),
+        None => verdict(&row, number, allowed, None),
+    };
+    let Some(cause) = cause else { return Ok(Loaded::Fine { version }) };
+    let mut tx = conn.begin().await?;
+    // Le pointeur a pu bouger depuis la lecture (mise en ligne, arrêt) : on ne touche qu'à la version contrôlée.
+    let running = match locked(&mut tx).await? {
+        Live::Running { version: now_live } if now_live == version => true,
+        Live::Stopped { version: Some(now_live) } if now_live == version => false,
+        _ => return Err(BotStoreError::Conflict),
+    };
+    let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
+    let event = record(&mut tx, AuditActor::System, "bot.load.refused", details).await?;
+    // Déjà arrêté : motif et auteur de l'arrêt gardés, pas de nouvelle alerte à chaque redémarrage (l'audit, lui, note
+    // chaque contrôle refusé).
+    if running {
+        change(&mut tx, "stopped", Some(StopReason::Broken), None, now).await?;
+        alert(&mut tx, "bot_load_refused", event).await?;
+    }
+    tx.commit().await?;
+    Ok(Loaded::Refused { version, cause })
+}
+
+/// origine, langues, textes, empreinte du contenu, empreinte de l'enregistrement, note, auteur.
+type VersionRow = (String, Vec<String>, String, Vec<u8>, Vec<u8>, String, Option<String>);
+
+async fn version_row(conn: &mut PgConnection, number: i64) -> Result<VersionRow, BotStoreError> {
+    Ok(sqlx::query_as(
+        "SELECT origin, languages, texts, content_digest, record_digest, note, author_id::text
+         FROM bot_versions WHERE number = $1",
+    )
+    .bind(number)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// Empreintes (contenu, enregistrement) et auteur notés à l'audit de la mise en ligne de cette version, s'il y en a
+/// exactement une.
+pub(crate) async fn audited(
+    reader: &mut PgConnection,
+    number: i64,
+) -> Result<Option<(String, String, Option<String>)>, BotStoreError> {
+    let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT details->>'content', details->>'record', actor_id::text FROM audit.audit_log
+         WHERE action IN ('bot.version.first', 'bot.version.published', 'bot.version.rollback')
+           AND details->>'version' = $1::bigint::text
+         LIMIT 2",
+    )
+    .bind(number)
+    .fetch_all(&mut *reader)
+    .await?;
+    Ok(match rows.as_slice() {
+        [(Some(content), Some(record), author)] => Some((content.clone(), record.clone(), author.clone())),
+        _ => None,
+    })
+}
+
+/// `None` : la version est saine. `audit` : `Some(None)` quand le journal n'a pas exactement une mise en ligne lisible.
+fn verdict(
+    row: &VersionRow,
+    number: i64,
+    allowed: &AllowedLinks,
+    audit: Option<Option<(String, String, Option<String>)>>,
+) -> Option<LoadCause> {
+    let (origin, languages, texts, content, record, note, author) = row;
+    let codes: Vec<&str> = languages.iter().map(String::as_str).collect();
+    let recomputed = content_of(&codes, texts.as_bytes());
+    let record_now = record_digest(number, origin, &recomputed, note);
+    if recomputed.as_bytes().as_slice() != content.as_slice() || record_now.as_slice() != record.as_slice() {
+        return Some(LoadCause::Tampered);
+    }
+    if let Some(audit) = audit {
+        let hex = |bytes: &[u8]| data_encoding::HEXLOWER.encode(bytes);
+        let expected = (hex(content), hex(record), author.clone());
+        if audit.as_ref() != Some(&expected) {
+            return Some(LoadCause::Tampered);
+        }
+    }
+    match bot_format::read(texts.as_bytes(), allowed) {
+        Ok(_) => None,
+        Err(FormatError::Response(ResponseError::LinkNotAllowed)) => Some(LoadCause::LinkRefused),
+        Err(_) => Some(LoadCause::Unreadable),
+    }
+}

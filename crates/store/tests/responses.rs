@@ -469,3 +469,117 @@ async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
     assert_eq!((listed.rows.len(), listed.truncated), (limits::RESPONSE_LIST_MAX, true));
     Ok(())
 }
+
+/// Insertion dans une demande (P1-T12d2) : nom du contact, langue de la demande et canal, lus par numéro ; `None` pour
+/// un numéro inconnu.
+#[sqlx::test]
+async fn ac_p1_t12_insert_context_read_by_number(pool: PgPool) -> R {
+    let number: i64 = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia Benali') RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, language)
+         SELECT id, 'email', 'open', now(), 'ar' FROM c RETURNING number",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let found = responses::insert_context(&mut conn, domain::ConversationNumber::new(u64::try_from(number)?)?).await?;
+    let expected = responses::InsertContext {
+        contact_name: Some("Nadia Benali".to_owned()),
+        language: Some("ar".to_owned()),
+        email: true,
+    };
+    assert_eq!(found, Some(expected));
+    let unknown = domain::ConversationNumber::new(u64::try_from(number + 1)?)?;
+    assert_eq!(responses::insert_context(&mut conn, unknown).await?, None);
+    Ok(())
+}
+
+/// Actions d'une macro (P1-T12e) : enregistrées par qui peut modifier la réponse, relues avec elle ; étiquette
+/// archivée ou inconnue et agent inactif refusés, rien n'est écrit ; réponse archivée refusée ; chaque changement audité.
+#[sqlx::test]
+async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
+    use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
+    let other = agent(&pool, OTHER).await?;
+    let author = agent(&pool, AGENT).await?;
+    let id = create(&pool, Editor::Agent(&author), ResponseScope::Agents, false).await?;
+    let tags: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO tags (slug, label, color, archived_at) VALUES
+           ('ecran', '{\"fr\":\"Écran\",\"ar\":\"شاشة\",\"en\":\"Screen\"}', '#336699', NULL),
+           ('ancien', '{\"fr\":\"Ancien\",\"ar\":\"قديم\",\"en\":\"Old\"}', '#336699', now())
+         RETURNING id::text",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let [active, archived] = tags.as_slice() else { return Err("deux étiquettes".into()) };
+    let mut conn = pool.acquire().await?;
+    assert!(responses::get(&mut conn, id).await?.actions.is_empty(), "aucune action à la création");
+    let wanted = MacroActions::parse(&[active], Some(AGENT), Some("snooze:3600"))?;
+    responses::set_actions(&mut conn, Editor::Agent(&author), id, &wanted).await?;
+    let read = responses::get(&mut conn, id).await?.actions;
+    assert_eq!(read, wanted);
+    assert_eq!(read.assign(), Some(MacroAssign::Agent(AgentId::parse(AGENT)?)));
+    assert_eq!(read.status(), Some(MacroStatus::Snooze { secs: 3_600 }));
+    // Refus : étiquette archivée, étiquette inconnue, agent inconnu ; un autre agent n'a pas le droit.
+    let bad_tag = MacroActions::parse(&[archived], None, None)?;
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&author), id, &bad_tag).await,
+        Err(ResponsesError::UnknownTag)
+    );
+    let missing = MacroActions::parse(&["0190a8f0-0000-7000-8000-0000000000ff"], None, None)?;
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&author), id, &missing).await,
+        Err(ResponsesError::UnknownTag)
+    );
+    let nobody = MacroActions::parse(&[], Some(KB_UNKNOWN), None)?;
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&author), id, &nobody).await,
+        Err(ResponsesError::UnknownAgent)
+    );
+    for (who, role, disabled) in [(KB_UNKNOWN, "agent", true), (KB, "viewer", false)] {
+        insert_agent(&pool, who, role).await?;
+        if disabled {
+            sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(who).execute(&pool).await?;
+        }
+        let unusable = MacroActions::parse(&[], Some(who), None)?;
+        assert_eq!(
+            responses::set_actions(&mut conn, Editor::Agent(&author), id, &unusable).await,
+            Err(ResponsesError::UnknownAgent),
+            "{role}, désactivé : {disabled}"
+        );
+    }
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&other), id, &MacroActions::none()).await,
+        Err(ResponsesError::Denied)
+    );
+    assert_eq!(responses::get(&mut conn, id).await?.actions, wanted, "rien n'a changé");
+    // « me » : l'agent qui enverra ; aucune action : tout est retiré.
+    let me = MacroActions::parse(&[], Some("me"), Some("resolve"))?;
+    responses::set_actions(&mut conn, Editor::Agent(&author), id, &me).await?;
+    assert_eq!(responses::get(&mut conn, id).await?.actions, me);
+    responses::set_actions(&mut conn, Editor::Agent(&author), id, &MacroActions::none()).await?;
+    assert!(responses::get(&mut conn, id).await?.actions.is_empty());
+    responses::set_state(&mut conn, Editor::Agent(&author), id, ResponseState::Archived, now()?).await?;
+    assert_eq!(responses::set_actions(&mut conn, Editor::Agent(&author), id, &me).await, Err(ResponsesError::Archived));
+    let audited: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'response.actions_changed'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(audited, 3);
+    // Une réponse publique : un rédacteur règle ses actions, son responsable (simple agent) non.
+    sqlx::query("DELETE FROM agents WHERE id = $1::uuid").bind(KB).execute(&pool).await?;
+    let kb = kb(&pool).await?;
+    let public = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    responses::set_actions(&mut conn, Editor::Kb(&kb), public, &me).await?;
+    assert_eq!(responses::get(&mut conn, public).await?.actions, me);
+    assert_eq!(
+        responses::set_actions(&mut conn, Editor::Agent(&author), public, &MacroActions::none()).await,
+        Err(ResponsesError::Denied)
+    );
+    // La base refuse une forme stockée hors liste (filet sous `domain::response_actions`).
+    let forged = sqlx::query("UPDATE responses SET action_status = 'spam' WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .execute(&pool)
+        .await;
+    assert_eq!(sqlstate(forged)?, Some(CHECK_VIOLATION.to_string()));
+    Ok(())
+}

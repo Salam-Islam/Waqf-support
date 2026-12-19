@@ -131,6 +131,8 @@ pub enum AuditValue {
     Bool(bool),
     Code(AuditCode),
     Id(Uuid),
+    /// Empreinte SHA-256 d'un contenu (version du bot) : elle le désigne sans le révéler.
+    Digest([u8; 32]),
 }
 
 /// Détails d'une entrée : objet plat d'au plus `AUDIT_DETAILS_MAX_ENTRIES` clés distinctes.

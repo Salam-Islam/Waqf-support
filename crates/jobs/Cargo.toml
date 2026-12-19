@@ -11,6 +11,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# Droits de l'auteur d'une réponse en file pour ses actions de macro (P1-T12e3).
+authn = { path = "../authn", version = "0.0.0" }
 domain = { path = "../domain", version = "0.0.0" }
 # `SecretRef` : chaque secret de boîte revérifié avant le lancement de sa relève (P1-T1d).
 mail = { path = "../mail", version = "0.0.0" }

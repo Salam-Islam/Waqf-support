@@ -56,6 +56,19 @@ dependencies = [
 [[package]]
 name = "ai"
 version = "0.0.0"
+dependencies = [
+ "domain",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "proptest",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+]
 
 [[package]]
 name = "allocator-api2"
@@ -933,6 +946,7 @@ version = "0.0.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "uuid",
 ]
 
@@ -1537,6 +1551,7 @@ dependencies = [
  "pin-project-lite",
  "smallvec",
  "tokio",
+ "want",
 ]
 
 [[package]]
@@ -1902,6 +1917,7 @@ dependencies = [
 name = "jobs"
 version = "0.0.0"
 dependencies = [
+ "authn",
  "domain",
  "mail",
  "sha2",
@@ -1937,6 +1953,13 @@ dependencies = [
 [[package]]
 name = "kb"
 version = "0.0.0"
+dependencies = [
+ "domain",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "kbkdf"
@@ -3378,6 +3401,7 @@ dependencies = [
  "data-encoding",
  "domain",
  "hmac",
+ "kb",
  "serde_json",
  "sha2",
  "sqlx",
@@ -3840,6 +3864,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "trybuild"
 version = "1.0.127"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3993,6 +4023,15 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
+]
 
 [[package]]
 name = "wasi"

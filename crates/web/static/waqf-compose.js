@@ -154,6 +154,10 @@
       store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
       store.set(keyOf("draft"), "");
       area.value = "";
+      // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
+      const actions = document.getElementById("reply-actions");
+      actions?.querySelector("ul")?.replaceChildren();
+      if (actions) actions.hidden = true;
     } else if (cancel) {
       const id = cancel.querySelector('input[name="message"]')?.value ?? "";
       const sent = store.get(keyOf("sent", `:${id}`)) ?? "";
@@ -184,8 +188,16 @@
     const focus = store.get(keyOf("focus"));
     store.set(keyOf("stale"), "");
     store.set(keyOf("focus"), "");
-    const kept = store.get(keyOf("draft"));
-    if (kept && !area.value) area.value = kept;
+    const tab = store.get(keyOf("draft"));
+    const saved = area.dataset.saved ?? "";
+    lastSaved = saved;
+    if (tab && !area.value) area.value = tab;
+    else if (saved && !area.value) {
+      // Brouillon venu du serveur (autre onglet ou autre poste) : annoncé, sans prendre le focus.
+      area.value = saved;
+      const status = document.getElementById("reply-status");
+      if (status && !stale) status.textContent = area.form?.dataset.draftRestored ?? "";
+    }
     const status = document.getElementById("reply-status");
     if (status && stale) status.textContent = area.form?.dataset.restored ?? "";
     if (stale || focus) {
@@ -193,6 +205,70 @@
       area.setSelectionRange(area.value.length, area.value.length);
     }
   };
+  // Brouillon enregistré sur le serveur (P1-T12f2, F-COLLAB-5) : toutes les 5 s, le texte du champ part s'il a changé
+  // depuis le dernier enregistrement accepté, jamais pendant l'envoi de la réponse ; aussi quand l'onglet est quitté.
+  // Le serveur ignore un enregistrement arrivé après l'envoi : rien à faire ici en cas de course.
+  const SAVE_EVERY_MS = 5000;
+  // Un envoi `keepalive` (onglet quitté) est limité à 64 Kio par le navigateur : au-delà, envoi ordinaire.
+  const KEEPALIVE_MAX_BYTES = 60000;
+  let lastSaved = "";
+  let refused = "";
+  let sending = false;
+  let saving = false;
+  let again = false;
+  let stopped = false;
+  const saveDraft = (leaving = false) => {
+    const area = field();
+    const url = area?.form?.dataset.draft;
+    const version = area?.form?.querySelector('input[name="version"]')?.value;
+    if (!area || !url || !version || sending || stopped) return;
+    const value = area.value;
+    if (value === lastSaved || value === refused) return;
+    // Un enregistrement est en route : celui-ci partira juste après, pour ne pas perdre les dernières frappes.
+    if (saving) {
+      again = again || leaving;
+      return;
+    }
+    const body = new URLSearchParams({ version, body: value });
+    const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+    saving = true;
+    fetch(url, {
+      method: "POST",
+      headers: { "HX-CSRF": token, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+      body,
+      credentials: "same-origin",
+      redirect: "error",
+      keepalive: leaving && body.toString().length <= KEEPALIVE_MAX_BYTES,
+    })
+      .then((res) => {
+        if (res.status === 204) lastSaved = value;
+        // Texte refusé (trop long) : pas de nouvel essai tant qu'il ne change pas. Session ou jeton refusés : arrêt.
+        else if (res.status === 422) refused = value;
+        else if (res.status === 401 || res.status === 403) stopped = true;
+      })
+      .catch(() => {})
+      .finally(() => {
+        saving = false;
+        if (again) {
+          again = false;
+          saveDraft(true);
+        }
+      });
+  };
+  document.addEventListener("htmx:before:request", (event) => {
+    if (event.detail?.ctx?.sourceElement?.closest?.("form.reply")) sending = true;
+  });
+  document.addEventListener("htmx:finally:request", (event) => {
+    const source = event.detail?.ctx?.sourceElement;
+    if (!source?.closest?.("form.reply")) return;
+    sending = false;
+    // Réponse acceptée : le champ est vide et le serveur a effacé le brouillon.
+    if (event.detail.ctx.response?.headers?.get("HX-Redirect")) lastSaved = field()?.value ?? "";
+  });
+  window.setInterval(() => saveDraft(), SAVE_EVERY_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveDraft(true);
+  });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;

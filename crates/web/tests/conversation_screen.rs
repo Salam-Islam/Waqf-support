@@ -29,6 +29,7 @@ fn app(pool: &PgPool) -> R<Router> {
         csrf_key_previous: None,
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -822,7 +823,9 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     );
     // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
     let line = form.find("class=\"reply-recipient\" id=\"reply-recipient\"").ok_or("id de la ligne")?;
-    let field = form.find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient\"").ok_or("champ décrit")?;
+    let field = form
+        .find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient reply-insert-note\"")
+        .ok_or("champ décrit")?;
     assert!(line < field, "{form}");
     assert_eq!(form.matches("bilal@example.net").count(), 1, "{form}");
     assert!(!form.contains("badge-warn"), "plus d'encadré jaune : {form}");

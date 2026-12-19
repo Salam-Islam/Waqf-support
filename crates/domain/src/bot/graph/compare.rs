@@ -1,0 +1,153 @@
+//! Comparaison de deux graphes du bot (P5-T1e7, BOT §6 et §16) : ce qui diffère, en codes et en identifiants, jamais
+//! en texte (l'écran insère les libellés). Sert à la relecture (couche « Changements »), au retour arrière (écarts à
+//! confirmer, P5-T3b4b2) et aux changements à risque (V1, codes de l'alerte X48). Ordre fixe : chaque parcours du
+//! graphe d'arrivée dans l'ordre (ajout, ou rang, nom, sorte et déclencheur, ordre des blocs, puis ses blocs dans
+//! l'ordre : ajout, ou sorte, liens, texte du bloc puis de chaque bouton par langue ; puis ses blocs
+//! retirés), puis les parcours retirés. Les boutons se comparent rang par rang : retirer un bouton au milieu annonce
+//! aussi le libellé des suivants. Déplacer un parcours annonce chaque parcours dont le rang change.
+//! Deux graphes égaux ne donnent rien, et deux graphes différents donnent au moins un écart.
+
+use super::{Block, BlockId, BlockKind, Flow, FlowId, Graph};
+use crate::Locale;
+use crate::bot::Texts;
+
+/// Quel texte d'un bloc a changé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextOf {
+    /// Texte d'un Message ou d'un bloc Boutons.
+    Block,
+    /// Libellé du bouton de ce rang.
+    Button(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphChange {
+    FlowAdded(FlowId),
+    FlowRemoved(FlowId),
+    /// Rang changé parmi les parcours présents des deux côtés : la priorité, donc le parcours vu, peut changer.
+    FlowMoved(FlowId),
+    FlowName(FlowId),
+    /// Sorte du parcours, déclencheur, ou sorties nommées du sous-parcours.
+    FlowKind(FlowId),
+    /// Ordre des blocs du parcours (sans effet pour le visiteur, compté pour que rien ne passe inaperçu).
+    BlockOrder(FlowId),
+    BlockAdded(BlockId),
+    BlockRemoved(BlockId),
+    /// Autre sorte de bloc, ou autre réponse, demande d'identifiant, étiquette, sous-parcours ou sortie de fin.
+    Kind(BlockId),
+    /// Suites des sorties, ou nombre de boutons.
+    Links(BlockId),
+    Text {
+        block: BlockId,
+        at: TextOf,
+        locale: Locale,
+    },
+}
+
+fn texts<T: AsRef<str> + PartialEq>(
+    before: &Texts<T>,
+    after: &Texts<T>,
+    block: BlockId,
+    at: TextOf,
+) -> Vec<GraphChange> {
+    let mut locales: Vec<Locale> = before.entries().iter().chain(after.entries()).map(|(l, _)| *l).collect();
+    locales.sort();
+    locales.dedup();
+    locales
+        .into_iter()
+        .filter(|l| before.get(l) != after.get(l))
+        .map(|locale| GraphChange::Text { block, at, locale })
+        .collect()
+}
+
+/// Même sorte et mêmes données hors liens et textes.
+fn same_kind(before: &BlockKind, after: &BlockKind) -> bool {
+    match (before, after) {
+        (BlockKind::Start { .. }, BlockKind::Start { .. })
+        | (BlockKind::Message { .. }, BlockKind::Message { .. })
+        | (BlockKind::Buttons { .. }, BlockKind::Buttons { .. })
+        | (BlockKind::Team, BlockKind::Team) => true,
+        (BlockKind::Answer(a), BlockKind::Answer(b)) => a == b,
+        (BlockKind::AskId { prompt: a, .. }, BlockKind::AskId { prompt: b, .. }) => a == b,
+        (BlockKind::Mark { tag: a, .. }, BlockKind::Mark { tag: b, .. }) => a == b,
+        (BlockKind::GoTo { flow: a, .. }, BlockKind::GoTo { flow: b, .. }) => a == b,
+        (BlockKind::SubEnd { exit: a }, BlockKind::SubEnd { exit: b }) => a == b,
+        _ => false,
+    }
+}
+
+fn block(before: &Block, after: &Block, out: &mut Vec<GraphChange>) {
+    let id = after.id;
+    if !same_kind(&before.kind, &after.kind) {
+        out.push(GraphChange::Kind(id));
+    }
+    if before.kind.exits() != after.kind.exits() {
+        out.push(GraphChange::Links(id));
+    }
+    match (&before.kind, &after.kind) {
+        (BlockKind::Message { text: a, .. }, BlockKind::Message { text: b, .. }) => {
+            out.extend(texts(a, b, id, TextOf::Block));
+        }
+        (BlockKind::Buttons { text: a, buttons: x }, BlockKind::Buttons { text: b, buttons: y }) => {
+            out.extend(texts(a, b, id, TextOf::Block));
+            for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                out.extend(texts(&p.label, &q.label, id, TextOf::Button(i)));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rangs, dans `list`, des éléments présents des deux côtés.
+fn shared<T: PartialEq>(list: &[T], other: &[T]) -> Vec<usize> {
+    (0..list.len()).filter(|i| list.get(*i).is_some_and(|x| other.contains(x))).collect()
+}
+
+fn flow(before: &Flow, after: &Flow, out: &mut Vec<GraphChange>) {
+    let id = after.id;
+    if before.name != after.name {
+        out.push(GraphChange::FlowName(id));
+    }
+    if before.kind != after.kind {
+        out.push(GraphChange::FlowKind(id));
+    }
+    let ids = |f: &Flow| f.blocks.iter().map(|b| b.id).collect::<Vec<BlockId>>();
+    let (old, new) = (ids(before), ids(after));
+    let common = |list: &[BlockId], other: &[BlockId]| -> Vec<BlockId> {
+        shared(list, other).into_iter().filter_map(|i| list.get(i).copied()).collect()
+    };
+    if common(&old, &new) != common(&new, &old) {
+        out.push(GraphChange::BlockOrder(id));
+    }
+    for b in &after.blocks {
+        match before.blocks.iter().find(|x| x.id == b.id) {
+            Some(a) => block(a, b, out),
+            None => out.push(GraphChange::BlockAdded(b.id)),
+        }
+    }
+    out.extend(old.iter().filter(|b| !new.contains(b)).map(|b| GraphChange::BlockRemoved(*b)));
+}
+
+/// Les écarts de `before` à `after`. Un bloc passé d'un parcours à l'autre compte comme retiré puis ajouté.
+pub fn compare(before: &Graph, after: &Graph) -> Vec<GraphChange> {
+    let ids = |g: &Graph| g.flows().iter().map(|f| f.id).collect::<Vec<FlowId>>();
+    let (old, new) = (ids(before), ids(after));
+    let order = |list: &[FlowId], other: &[FlowId]| -> Vec<FlowId> {
+        shared(list, other).into_iter().filter_map(|i| list.get(i).copied()).collect()
+    };
+    let (old_order, new_order) = (order(&old, &new), order(&new, &old));
+    let mut out = Vec::new();
+    for f in after.flows() {
+        let Some(a) = before.flows().iter().find(|x| x.id == f.id) else {
+            out.push(GraphChange::FlowAdded(f.id));
+            continue;
+        };
+        let rank = |list: &[FlowId]| list.iter().position(|x| *x == f.id);
+        if rank(&old_order) != rank(&new_order) {
+            out.push(GraphChange::FlowMoved(f.id));
+        }
+        flow(a, f, &mut out);
+    }
+    out.extend(old.iter().filter(|f| !new.contains(f)).map(|f| GraphChange::FlowRemoved(*f)));
+    out
+}

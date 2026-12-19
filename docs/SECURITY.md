@@ -23,7 +23,7 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | **R** – répudiation | « Je n'ai pas envoyé cette réponse » | Chaque événement porte l'acteur ; audit inaltérable |
 | **I** – divulgation | XSS via un email HTML ; conversation d'un autre utilisateur via le lien de suivi ; données personnelles vers le LLM ; journaux trop bavards | ammonia + iframe sandbox + CSP ; jetons de 128 bits hachés ; masquage IA ; journaux sans contenu |
 | **D** – déni de service | Inondation du widget ; bombe MIME ; boucle d'auto-réponses ; facture LLM qui explose | Limites TigerStyle ; preuve de travail ; limites de débit ; budget LLM plafonné ; anti-boucle |
-| **E** – élévation de privilèges | Agent qui s'auto-promeut admin ; injection de prompt qui pousse l'IA à agir | Capacités typées ; changement de rôle réservé à l'admin et audité ; IA sans outil |
+| **E** – élévation de privilèges | Agent qui s'auto-promeut admin ; injection de prompt qui pousse l'IA à agir | Capacités typées ; rôle et droits en plus gérés seulement par une autre personne, un administrateur ne touche ni aux administrateurs ni aux propriétaires, propriétaires nommés par commande du serveur, chaque changement audité et annoncé (§4, G5 à G13) ; IA sans outil |
 
 ## 3. Authentification et sessions (ASVS V6, V7 — niveau 3)
 - WebAuthn (passkeys) avec `webauthn-rs`, `userVerification=required`, origine et RP ID vérifiés. `residentKey=discouraged`, imposé par
@@ -36,11 +36,42 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
   retour à la page demandée, par un chemin relatif seulement). Rotation à la connexion et à toute élévation ; 12 h d'inactivité ; 7 jours au maximum
   (fonction SQL `session_usable` et contrainte de la migration 0007) ; désactiver un compte révoque ses sessions.
 - Ré-authentification (passkey) exigée pour : changer un rôle, exporter des données, effacer un contact, gérer les clés, désactiver l'IA ou une boîte mail.
+  Et, depuis le modèle du 17 déc. 2026 (ADR 0020, **Prévu** P5-T14), pour chaque droit marqué « clé » dans SPEC §0 : D3, D11, D12, D16, D19 à D22.
   Et pour les gestes du bot listés au §4bis, avec un jeton lié au geste et à l'empreinte du contenu visé.
+- Droits sans session, une seule exception (décision du propriétaire du 16 déc. 2026, P1-T12e3) : quand une réponse est partie
+  (après son délai d'annulation), le travailleur d'envoi exécute les actions de macro que son auteur y a jointes, avec les droits du
+  compte de l'auteur relus à cet instant (`authn::for_queued_actions` : compte désactivé ou inconnu, rien ne s'exécute). Ces droits ne
+  servent qu'à ces actions, une seule fois par réponse, et chaque action s'inscrit au journal de la demande au nom de l'auteur.
 - Protection contre l'énumération : réponses identiques que l'email existe ou non.
 
 ## 4. Autorisation (ASVS V8)
 - Refus par défaut. Capacités typées (ARCHITECTURE §4). Test exhaustif rôle × commande.
+- **Rôles et droits** (validés par le propriétaire le 17 déc. 2026, ADR 0020, SPEC §0 ; **Prévu**, P5-T14) : un seul rôle par personne parmi
+  quatre emboîtés (`viewer`, `agent`, `admin`, `owner`), plus au plus huit droits en plus sur un agent ; liste fermée de 24 droits, calculés
+  par une fonction pure à partir du rôle et des droits en plus, jamais copiés ; test exhaustif 4 rôles × 256 combinaisons × 24 droits.
+  L'observateur n'ouvre pas les pièces jointes (justificatifs des mosquées). Garde-fous :
+
+| N° | Règle | État |
+|---|---|---|
+| G1 | Refus par défaut : ce qui n'est pas dans le tableau de SPEC §0 est interdit | Existe |
+| G2 | Le serveur vérifie chaque geste ; cacher un bouton ne suffit jamais | Existe |
+| G3 | Clé d'accès redemandée pour les gestes marqués « clé » (§3) | Existe en partie |
+| G4 | Compte désactivé : tous les droits et toutes les sessions tombent tout de suite | Existe |
+| G5 | Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à la personne, à tous les administrateurs et à tous les propriétaires | À étendre (aujourd'hui : le rôle, la personne seule) |
+| G6 | Aucun geste à clé d'accès pendant 24 heures après la création du compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours | À étendre (aujourd'hui : gestes du bot, sans les droits cochés, §4bis) |
+| G7 | Les tâches automatiques (réception, envoi des emails) ont leurs propres droits et ne passent par aucun rôle | Existe |
+| G8 | Personne ne change son propre rôle ni ses propres droits | Prévu |
+| G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox ; l'email part au lot e, aucun travailleur ne lit encore `notify_agent` ; tient au code : `app_rw` peut modifier `agents`) |
+| G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Prévu |
+| G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Prévu |
+| G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Prévu |
+| G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Prévu |
+
+- Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
+  se donne pas en cascade et ne dispense ni du blocage de 24 heures ni de la deuxième personne.
+- Pourquoi le serveur pour les propriétaires : si un propriétaire pouvait en nommer un autre depuis l'application, le voleur d'un seul compte
+  de propriétaire pourrait écarter tous les autres. L'accès au serveur est une deuxième barrière, gardée par une clé distincte ; c'est aussi la
+  porte qui crée le premier compte et rétablit un propriétaire qui a perdu ses clés d'accès et ses codes de secours.
 - Les jetons de suivi du widget ne donnent accès qu'aux messages **publics** d'une seule conversation, révocables, expirant 90 jours après la dernière activité.
 
 ## 4bis. Bot et éditeur du bot (ajouté le 15 déc. 2026, ADR 0016, détails dans BOT.md)
@@ -53,17 +84,19 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
   ré-authentification existant (`ReauthPurpose`, trois gestes du compte) est **étendu** : une valeur par geste du bot, et l'empreinte du contenu
   visé dans ce qu'il couvre. Un jeton émis pour un geste ou une empreinte est refusé pour un autre. L'empreinte est recalculée dans la
   transaction de mise en ligne : un texte de la bibliothèque changé entre la relecture et la signature fait échouer la mise en ligne.
+  Depuis le 17 déc. 2026 (ADR 0020) : rédacteur = agent avec D10 et D11 ; la relance peut être confiée à un agent par le droit en plus D12
+  (clé d'accès, date de fin possible), sauf après un arrêt pour « compte à risque » (G11).
 - **Blocage de 24 heures** : aucun geste à clé d'accès du bot, ni accord, pendant 24 heures écoulées après l'ajout d'une clé d'accès, l'usage
-  d'un code de récupération, la création du compte ou un changement de rôle. Chacun de ces événements alerte le titulaire et les
-  administrateurs.
+  d'un code de récupération, la création du compte, un changement de rôle ou un droit en plus coché. Chacun de ces événements alerte le
+  titulaire, les administrateurs et les propriétaires (G5, G6 au §4, qui étend ce blocage à tous les gestes à clé).
 - **Deuxième personne** (décision du propriétaire V1) : réglage du serveur, hors de portée de l'écran (`changements à risque` par défaut,
   `toujours`, `jamais`). Changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont
   la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente. L'accord vient d'un autre rédacteur ou
   administrateur, hors blocage, que le demandeur n'a ni créé ni promu ; il vaut pour une empreinte précise et toute modification l'annule. Les
   chemins courts (correction seule, retrait d'un sujet) y sont soumis.
 - **Arrêt d'urgence** : tout agent, sans clé d'accès, motif en liste fermée ; un deuxième arrêt du même compte en 24 heures exige sa clé
-  d'accès. Relance par un administrateur seul, après lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins
-  deux administrateurs.
+  d'accès. Relance par un administrateur, ou par un agent qui a le droit en plus D12 (hors arrêt pour « compte à risque », G11), après
+  lecture de la différence, clé d'accès liée à l'empreinte de la version désignée. Au moins deux administrateurs.
 - **Configuration du serveur, pas l'écran** : listes de sites (hôte et début de chemin) et de coordonnées officielles, langues, langue source,
   réglage de la deuxième personne, source publique. Un compte volé, même administrateur, ne peut pas les élargir. Un réglage inconnu ou une
   liste vide empêchent le démarrage.
@@ -184,4 +217,4 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 ## 15. Vérifications de sécurité planifiées
 - À chaque PR : revue par une session Claude « relecteur sécurité » séparée (sans contexte de l'auteur) + CI (clippy, deny, audit, gitleaks, tests de sécurité).
 - Avant la bascule en production : **test d'intrusion** du staging par le propriétaire (expert sécurité) avec la checklist ASVS ; scan ZAP de base automatisé.
-- Mensuel : restauration de sauvegarde testée. Trimestriel : revue des accès et des rôles. Semestriel : rotation des clés.
+- Mensuel : restauration de sauvegarde testée. Trimestriel : revue des accès et des rôles, sur la page « Qui peut quoi » (G12). Semestriel : rotation des clés.

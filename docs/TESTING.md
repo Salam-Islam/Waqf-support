@@ -87,6 +87,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 6. Demande de changement d'administrateur : le sujet délicat mène à l'équipe ou à la réponse « procédure officielle » (F-SENSITIVE-3, BOT §4).
 7. Effacement RGPD : plus aucune trace recherchable.
 8. Bulletin publié → visible dans le widget en moins de 60 s.
+9. Éditeur du bot (P5-T7, P5-T12) : chaque geste de la table d'équivalence de BOT §16 au glisser-déposer réel, au clavier seul et par le menu ; contrôle d'accessibilité du canevas et de la vue Plan en arabe, en sombre et à 320 px.
 
 ## 6. CI (GitHub Actions) : ce qui tourne aujourd'hui
 

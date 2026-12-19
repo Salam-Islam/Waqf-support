@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a1fca559caa7c1a5c2727b541058514895c731b260a350105e86960803f59bc7 # shrinks to exchange = Exchange { outline: Outline { welcome: Texts([(Locale { code: [102, 114, 0], len: 2 }, Message("Salam."))]), themes: [], next_id: 1 }, responses: [] }

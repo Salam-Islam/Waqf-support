@@ -69,6 +69,21 @@ impl ResponseId {
     }
 }
 
+/// Identifiant d'une opération sur le bot, choisi par le navigateur : une opération rejouée (double clic, renvoi après
+/// coupure) n'a pas de second effet (BOT §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BotOpId(u128);
+
+impl BotOpId {
+    pub fn parse(input: &str) -> Result<Self, IdError> {
+        parse_hyphenated(input).map(|u| Self(u.as_u128()))
+    }
+    #[must_use]
+    pub fn as_uuid(&self) -> Uuid {
+        Uuid::from_u128(self.0)
+    }
+}
+
 impl ConversationId {
     pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
         check(uuid).map(|u| Self(u.as_u128()))

@@ -1,0 +1,299 @@
+//! Règles « prêt » (bloquent la mise en ligne) et conseils (ne bloquent jamais) du graphe du bot (ADR 0019, BOT §16).
+//! Un constat ne porte que des codes et des identifiants : jamais de texte. Pas encore ici (convertisseur de P5-T1e4) :
+//! la marque « procédure officielle » des sujets délicats (F-SENSITIVE-3) et l'état de l'étiquette d'un bloc Marquer.
+
+use std::collections::BTreeSet;
+
+use super::graph::compile;
+use super::graph::{BlockId, BlockKind, Channel, Flow, FlowId, FlowKind, Graph, PathPrefix, PromptCode, Trigger};
+use super::{Label, Level, ResponseUse, Texts, length};
+use crate::{Locale, ResponseId, TagId, limits};
+
+const CHANNELS: [Channel; 2] = [Channel::Site, Channel::App];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphCode {
+    NoLanguage,
+    /// Aucun parcours « tout le reste ».
+    NoDefault,
+    /// Une sortie du bloc ne mène nulle part.
+    Unlinked,
+    /// Aucune marche depuis le Début n'atteint ce bloc.
+    Unreached,
+    /// « Aller à » vers un sous-parcours absent.
+    MissingSub,
+    /// Le texte d'un Message ou d'un bloc Boutons manque dans une langue servie.
+    MissingText,
+    /// Le texte d'au moins un bouton manque dans une langue servie.
+    MissingLabel,
+    MissingAnswerText,
+    ResponseMissing,
+    ResponseAgentsOnly,
+    ResponseArchived,
+    ResponseEmailVariables,
+    ResponseLinkRefused,
+    /// Demande d'identifiant absente de la configuration du serveur.
+    UnknownPrompt,
+    /// Préfixe de chemin hors des pages autorisées par la configuration du serveur.
+    PathNotAllowed,
+    /// Bloc Marquer dont l'étiquette est archivée ou supprimée.
+    TagUnavailable,
+    /// Table d'écrans de plus de `BOT_TABLE_ROWS_MAX` lignes.
+    TableTooLarge,
+    LongLabel,
+    LongAnswer,
+    /// Plus de `BOT_TOPICS_PER_THEME_ADVICE` boutons dans un bloc.
+    ManyButtons,
+    /// Plus de `BOT_DEPTH_ADVICE` blocs sur la plus longue marche.
+    LongWalk,
+    /// Plus de `BOT_FLOW_BLOCKS_ADVICE` blocs dans le parcours.
+    ManyBlocks,
+    /// Un parcours plus prioritaire couvre tous ses critères : il ne sera jamais choisi.
+    Masked,
+    /// Appelé par un seul parcours.
+    SubCalledOnce,
+    SubUnused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphPlace {
+    Bot,
+    Flow(FlowId),
+    Block(BlockId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphFinding {
+    pub level: Level,
+    pub code: GraphCode,
+    pub place: GraphPlace,
+    pub locale: Option<Locale>,
+}
+
+/// Ce que la mise en ligne lit à côté du graphe : langues servies, état des réponses citées, demandes d'identifiant et
+/// pages autorisées par la configuration du serveur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    pub locales: Vec<Locale>,
+    pub responses: Vec<(ResponseId, ResponseUse)>,
+    pub prompts: Vec<PromptCode>,
+    pub pages: Vec<PathPrefix>,
+    /// Étiquettes actives (ni archivées ni supprimées) qu'un bloc Marquer peut poser.
+    pub tags: Vec<TagId>,
+}
+
+/// Graphe vérifié pour des langues servies : champs privés, construit seulement par [`ready_graph`]. Comme `Ready`, il
+/// ne vaut que pour l'état lu à cet instant : la mise en ligne le refait dans sa transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphReady {
+    graph: Graph,
+    served: Vec<Locale>,
+}
+
+impl GraphReady {
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+    /// Langues servies, triées et sans doublon.
+    pub fn served(&self) -> &[Locale] {
+        &self.served
+    }
+}
+
+/// Le graphe, s'il n'a aucune erreur ; sinon tous les constats.
+pub fn ready_graph(graph: &Graph, served: &Served) -> Result<GraphReady, Vec<GraphFinding>> {
+    let findings = check_graph(graph, served);
+    if findings.iter().any(|f| f.level == Level::Error) {
+        return Err(findings);
+    }
+    let mut locales = served.locales.clone();
+    locales.sort_unstable();
+    locales.dedup();
+    Ok(GraphReady { graph: graph.clone(), served: locales })
+}
+
+/// Tous les constats : ceux du bot, puis chaque parcours dans l'ordre (le parcours, puis ses blocs dans l'ordre).
+pub fn check_graph(graph: &Graph, served: &Served) -> Vec<GraphFinding> {
+    let mut locales = served.locales.clone();
+    locales.sort_unstable();
+    locales.dedup();
+    let mut out = Out(Vec::new(), locales);
+    if out.1.is_empty() {
+        out.push(Level::Error, GraphCode::NoLanguage, GraphPlace::Bot, None);
+    }
+    if !graph.flows().iter().any(|f| f.kind == FlowKind::Default) {
+        out.push(Level::Error, GraphCode::NoDefault, GraphPlace::Bot, None);
+    }
+    if compile(graph).is_err() {
+        out.push(Level::Error, GraphCode::TableTooLarge, GraphPlace::Bot, None);
+    }
+    let reached: Vec<BTreeSet<BlockId>> = graph.flows().iter().map(reach).collect();
+    // (parcours appelant, sous-parcours appelé), une fois chacun ; un appel depuis un bloc non atteint ne compte pas.
+    let calls: BTreeSet<(FlowId, FlowId)> = graph
+        .flows()
+        .iter()
+        .zip(&reached)
+        .flat_map(|(flow, seen)| flow.blocks.iter().filter(move |b| seen.contains(&b.id)).map(move |b| (flow.id, b)))
+        .filter_map(|(caller, b)| match b.kind {
+            BlockKind::GoTo { flow, .. } => Some((caller, flow)),
+            _ => None,
+        })
+        .collect();
+    let mut earlier: Vec<&Trigger> = Vec::new();
+    let everything = Trigger { channels: Vec::new(), paths: Vec::new(), locales: Vec::new() };
+    for (flow, seen) in graph.flows().iter().zip(&reached) {
+        let place = GraphPlace::Flow(flow.id);
+        let trigger = match &flow.kind {
+            FlowKind::Main(t) => Some(t),
+            FlowKind::Default => Some(&everything),
+            FlowKind::Sub { .. } => None,
+        };
+        if let Some(t) = trigger {
+            if t.paths.iter().any(|p| !served.pages.iter().any(|a| under(p, a))) {
+                out.push(Level::Error, GraphCode::PathNotAllowed, place, None);
+            }
+            if earlier.iter().any(|e| covers(e, t)) {
+                out.push(Level::Advice, GraphCode::Masked, place, None);
+            }
+            earlier.push(t);
+        } else {
+            match calls.iter().filter(|(_, called)| *called == flow.id).count() {
+                0 => out.push(Level::Advice, GraphCode::SubUnused, place, None),
+                1 => out.push(Level::Advice, GraphCode::SubCalledOnce, place, None),
+                _ => {}
+            }
+        }
+        if graph.depth(flow.id).unwrap_or(0) > limits::BOT_DEPTH_ADVICE {
+            out.push(Level::Advice, GraphCode::LongWalk, place, None);
+        }
+        if flow.blocks.len() > limits::BOT_FLOW_BLOCKS_ADVICE {
+            out.push(Level::Advice, GraphCode::ManyBlocks, place, None);
+        }
+        for block in &flow.blocks {
+            let place = GraphPlace::Block(block.id);
+            if !seen.contains(&block.id) {
+                out.push(Level::Error, GraphCode::Unreached, place, None);
+                continue;
+            }
+            if block.kind.exits().contains(&None) {
+                out.push(Level::Error, GraphCode::Unlinked, place, None);
+            }
+            match &block.kind {
+                BlockKind::Message { text, .. } => {
+                    out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+                }
+                BlockKind::Buttons { text, buttons } => {
+                    out.missing(GraphCode::MissingText, place, |l| text.get(l).is_some());
+                    let labels: Vec<&Texts<Label>> = buttons.iter().map(|b| &b.label).collect();
+                    out.missing(GraphCode::MissingLabel, place, |l| labels.iter().all(|t| t.get(l).is_some()));
+                    out.long_labels(place, &labels);
+                    if buttons.len() > limits::BOT_TOPICS_PER_THEME_ADVICE {
+                        out.push(Level::Advice, GraphCode::ManyButtons, place, None);
+                    }
+                }
+                BlockKind::Answer(id) => {
+                    out.answer(place, served.responses.iter().find(|(r, _)| r == id).map(|(_, u)| u));
+                }
+                BlockKind::AskId { prompt, .. } if !served.prompts.contains(prompt) => {
+                    out.push(Level::Error, GraphCode::UnknownPrompt, place, None);
+                }
+                BlockKind::Mark { tag, .. } if !served.tags.contains(tag) => {
+                    out.push(Level::Error, GraphCode::TagUnavailable, place, None);
+                }
+                BlockKind::GoTo { flow: target, .. } if !graph.flows().iter().any(|f| f.id == *target) => {
+                    out.push(Level::Error, GraphCode::MissingSub, place, None);
+                }
+                _ => {}
+            }
+        }
+    }
+    out.0
+}
+
+/// Blocs atteints depuis le Début (premier bloc, garanti par `Graph::new`) ; chaque bloc n'est visité qu'une fois.
+fn reach(flow: &Flow) -> BTreeSet<BlockId> {
+    let mut seen = BTreeSet::new();
+    let mut todo: Vec<BlockId> = flow.blocks.first().map(|b| b.id).into_iter().collect();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(block) = flow.blocks.iter().find(|b| b.id == id) {
+            todo.extend(block.kind.exits().into_iter().flatten());
+        }
+    }
+    seen
+}
+
+/// `path` est `allowed` ou sous lui, segment par segment : « /aidex » n'est pas sous « /aide ». Le choix du parcours
+/// (P5-T1e4) reprend cette règle, pour que « masqué » et « page autorisée » disent la même chose que le serveur.
+pub fn under(path: &PathPrefix, allowed: &PathPrefix) -> bool {
+    match path.as_str().strip_prefix(allowed.as_str()) {
+        Some(rest) => rest.is_empty() || rest.starts_with('/') || allowed.as_str().ends_with('/'),
+        None => false,
+    }
+}
+
+/// Tout visiteur choisi par `later` l'est déjà par `first` ; une liste vide ne filtre pas.
+fn covers(first: &Trigger, later: &Trigger) -> bool {
+    // Les deux canaux nommés valent « tous les canaux ».
+    let all_channels = |t: &Trigger| if t.channels.len() == CHANNELS.len() { Vec::new() } else { t.channels.clone() };
+    within(&all_channels(first), &all_channels(later), |x, y| x == y)
+        && within(&first.locales, &later.locales, |x, y| x == y)
+        && within(&first.paths, &later.paths, under)
+}
+
+/// Chaque élément de `inner` (non vide) est dans `outer`, ou `outer` est vide.
+fn within<T>(outer: &[T], inner: &[T], inside: impl Fn(&T, &T) -> bool) -> bool {
+    outer.is_empty() || (!inner.is_empty() && inner.iter().all(|x| outer.iter().any(|y| inside(x, y))))
+}
+
+/// Constats, et langues servies triées sans doublon.
+struct Out(Vec<GraphFinding>, Vec<Locale>);
+
+impl Out {
+    fn push(&mut self, level: Level, code: GraphCode, place: GraphPlace, locale: Option<Locale>) {
+        self.0.push(GraphFinding { level, code, place, locale });
+    }
+
+    fn missing(&mut self, code: GraphCode, place: GraphPlace, present: impl Fn(&Locale) -> bool) {
+        for locale in self.1.clone().iter().filter(|l| !present(l)) {
+            self.push(Level::Error, code, place, Some(*locale));
+        }
+    }
+
+    /// Un conseil par langue servie où au moins un bouton est long.
+    fn long_labels(&mut self, place: GraphPlace, labels: &[&Texts<Label>]) {
+        for locale in self.1.clone() {
+            if labels
+                .iter()
+                .any(|t| t.get(&locale).is_some_and(|l| length(l.as_str()) > limits::BOT_LABEL_ADVICE_CHARS))
+            {
+                self.push(Level::Advice, GraphCode::LongLabel, place, Some(locale));
+            }
+        }
+    }
+
+    fn answer(&mut self, place: GraphPlace, state: Option<&ResponseUse>) {
+        let code = match state {
+            None => GraphCode::ResponseMissing,
+            Some(ResponseUse::AgentsOnly) => GraphCode::ResponseAgentsOnly,
+            Some(ResponseUse::Archived) => GraphCode::ResponseArchived,
+            Some(ResponseUse::EmailVariables) => GraphCode::ResponseEmailVariables,
+            Some(ResponseUse::LinkRefused) => GraphCode::ResponseLinkRefused,
+            Some(ResponseUse::Usable { lengths } | ResponseUse::Official { lengths }) => {
+                for locale in self.1.clone() {
+                    match lengths.iter().find(|(l, _)| *l == locale) {
+                        None => self.push(Level::Error, GraphCode::MissingAnswerText, place, Some(locale)),
+                        Some((_, n)) if *n > limits::BOT_ANSWER_ADVICE_CHARS => {
+                            self.push(Level::Advice, GraphCode::LongAnswer, place, Some(locale));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                return;
+            }
+        };
+        self.push(Level::Error, code, place, None);
+    }
+}

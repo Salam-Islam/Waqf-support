@@ -6,6 +6,8 @@ use crate::authz::{
     AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
     can_note, can_reply,
 };
+use crate::bot::TopicId;
+use crate::bot_flow::{Button, Node, NodeKind, Origin, Screen, offers, step};
 use crate::conversation::{Actor, ConversationStatus, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
@@ -47,7 +49,7 @@ fn any_actor() -> Actor {
 }
 
 fn any_principal() -> Principal {
-    assumed(Principal::new(any_agent(), Role::ALL[usize::from(kani::any::<u8>() % 4)], AccountState::Active))
+    assumed(Principal::new(any_agent(), Role::ALL[usize::from(kani::any::<u8>() % 5)], AccountState::Active))
 }
 
 /// Capacités d'un rôle quelconque, supposées accordées (les refus d'`authz` sont testés à part).
@@ -331,5 +333,233 @@ fn kani_thread_priority() {
     if let ThreadDecision::Attach { conversation, via, sender } = decision {
         assert!(via == ThreadVia::Token || sender == SenderCheck::Contact);
         assert!(find(conversation).is_some_and(|k| k.state != ConversationState::Closed));
+    }
+}
+
+/// Modèle de K10 : plan de 8 lignes au plus (thèmes et sujets, identifiants 1 à 8), sans texte.
+const K10_LINES: usize = 8;
+
+fn k10_id(n: u32) -> TopicId {
+    assumed(TopicId::new(n))
+}
+
+/// Un identifiant du plan, ou 9 (absent du plan).
+fn k10_any_id() -> TopicId {
+    let n: u32 = kani::any();
+    kani::assume((1..=9).contains(&n));
+    k10_id(n)
+}
+
+fn k10_any_screen() -> Screen {
+    match kani::any::<u8>() % 5 {
+        0 => Screen::Welcome,
+        1 => Screen::Theme(k10_any_id()),
+        2 => Screen::Answer(k10_any_id()),
+        3 => Screen::Solved(k10_any_id()),
+        _ => Screen::Team(match kani::any::<u8>() % 7 {
+            0 => Origin::Home,
+            1 => Origin::Theme(k10_any_id()),
+            2 => Origin::Topic(k10_any_id()),
+            3 => Origin::Answer(k10_any_id()),
+            4 => Origin::Solved(k10_any_id()),
+            5 => Origin::DontKnow(None),
+            _ => Origin::DontKnow(Some(k10_any_id())),
+        }),
+    }
+}
+
+fn k10_any_button() -> Button {
+    match kani::any::<u8>() % 7 {
+        0 => Button::Theme(k10_any_id()),
+        1 => Button::Topic(k10_any_id()),
+        2 => Button::DontKnow,
+        3 => Button::Back,
+        4 => Button::Solved,
+        5 => Button::Restart,
+        _ => Button::WriteTeam,
+    }
+}
+
+/// K10 (VERIFICATION §2, BOT §3) : pour tout plan de 8 lignes au plus, le formulaire ne montre aucun bouton ; depuis
+/// tout écran du plan, « Écrire à l'équipe » est montré et mène au formulaire, et tout pas mène au formulaire ou à un
+/// écran du plan (qui montre donc à son tour « Écrire à l'équipe ») ; toute marche en avant (thème, sujet, « Je ne sais
+/// pas », « Écrire à l'équipe ») va de l'accueil à un thème ou au but, et d'un thème au but (réponse du plan ou
+/// formulaire) : deux clics au plus. Les identifiants du modèle valent 1 à 8 dans l'ordre du plan : le moteur ne les
+/// compare que par égalité. Le plan réel est couvert par `prop_bot_tree_human_exit`.
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_bot_outline_human_exit() {
+    let kinds = [NodeKind::Theme, NodeKind::Answer, NodeKind::Unanswered, NodeKind::Team];
+    let mut all = [Node { id: k10_id(1), kind: NodeKind::Theme }; K10_LINES];
+    for (n, node) in (1_u32..).zip(all.iter_mut()) {
+        let kind = kinds.get(usize::from(kani::any::<u8>() % 4)).copied().unwrap_or(NodeKind::Theme);
+        *node = Node { id: k10_id(n), kind };
+    }
+    let len: usize = kani::any();
+    kani::assume(len <= K10_LINES);
+    let nodes = all.get(..len).unwrap_or(&[]);
+    // Bien formé : un sujet suit toujours un thème.
+    kani::assume(nodes.first().is_none_or(|n| n.kind == NodeKind::Theme));
+    let kind_of = |id: TopicId| nodes.iter().find(|n| n.id == id).map(|n| n.kind);
+    let in_plan = |screen: Screen| match screen {
+        Screen::Welcome => true,
+        Screen::Theme(t) => kind_of(t) == Some(NodeKind::Theme),
+        Screen::Answer(x) | Screen::Solved(x) => kind_of(x) == Some(NodeKind::Answer),
+        Screen::Team(_) => false,
+    };
+    let (screen, button) = (k10_any_screen(), k10_any_button());
+    if let Screen::Team(_) = screen {
+        assert!(!offers(nodes, screen, button));
+    }
+    if !in_plan(screen) {
+        return;
+    }
+    assert!(offers(nodes, screen, Button::WriteTeam));
+    assert!(matches!(step(nodes, screen, Button::WriteTeam), Some(Screen::Team(_))));
+    let Some(next) = step(nodes, screen, button) else { return };
+    let form = matches!(next, Screen::Team(_));
+    assert!(form || in_plan(next));
+    let forward = matches!(button, Button::Theme(_) | Button::Topic(_) | Button::DontKnow | Button::WriteTeam);
+    if forward {
+        let goal = form || matches!(next, Screen::Answer(_));
+        match screen {
+            Screen::Welcome => assert!(goal || matches!(next, Screen::Theme(_))),
+            _ => assert!(goal),
+        }
+    }
+}
+
+// ---- K10 sur le graphe (ADR 0019, P5-T1e) ----
+
+use crate::bot::graph::walk::{
+    At, Origin as GOrigin, Screen as GScreen, Tap, offers as goffers, start as gstart, step as gstep,
+};
+use crate::bot::graph::{Block, BlockId, BlockKind, Button as GButton, Flow, FlowId, FlowKind, Graph, PromptCode};
+use crate::bot::{Label, Texts};
+
+/// Nombre de blocs du modèle de la preuve K10 sur le graphe (Début compris).
+const K10G_BLOCKS: u32 = 3;
+
+fn k10g_block(n: u32) -> BlockId {
+    assumed(BlockId::new(n))
+}
+
+/// Une sortie du bloc `from` : aucune suite, ou un bloc plus loin dans la liste (le modèle est donc sans boucle, et
+/// tout graphe sans boucle de `K10G_BLOCKS` blocs s'y ramène en numérotant ses blocs dans un ordre topologique).
+fn k10g_next(from: u32) -> Option<BlockId> {
+    let n: u32 = kani::any();
+    kani::assume(n == 0 || (n > from && n <= K10G_BLOCKS));
+    if n == 0 { None } else { Some(k10g_block(n)) }
+}
+
+/// Un graphe d'un parcours par défaut : Début, puis des blocs de sortes et de liens quelconques vers l'avant. Les
+/// sortes traversées (Message, Marquer) se comportent de même : Message les représente.
+fn k10g_graph() -> Graph {
+    let mut blocks = vec![Block { id: k10g_block(1), kind: BlockKind::Start { next: k10g_next(1) } }];
+    for n in 2..=K10G_BLOCKS {
+        let text = assumed(Texts::new(Vec::new()));
+        let kind = match kani::any::<u8>() % 5 {
+            0 => BlockKind::Message { text, next: k10g_next(n) },
+            1 => {
+                let label = assumed(Texts::new(Vec::new()));
+                let button = |next| GButton { label: label.clone(), next };
+                BlockKind::Buttons { text, buttons: vec![button(k10g_next(n)), button(k10g_next(n))] }
+            }
+            2 => BlockKind::Answer(assumed(crate::ResponseId::from_uuid(Uuid::from_u128(1)))),
+            3 => BlockKind::AskId {
+                prompt: assumed(PromptCode::parse("n")),
+                received: k10g_next(n),
+                skipped: k10g_next(n),
+            },
+            _ => BlockKind::Team,
+        };
+        blocks.push(Block { id: k10g_block(n), kind });
+    }
+    let root = assumed(FlowId::new(1));
+    Graph::kani_unchecked(vec![Flow { id: root, name: Label::kani_blank(), kind: FlowKind::Default, blocks }])
+}
+
+/// Un écran quelconque d'un bloc du parcours 1 (bloc, ou fin après « C'est réglé »).
+fn k10g_screen() -> GScreen {
+    let id: u32 = kani::any();
+    kani::assume(id >= 1 && id <= K10G_BLOCKS);
+    let at = At { flow: assumed(FlowId::new(1)), block: k10g_block(id), call: None };
+    if kani::any() { GScreen::Block(at) } else { GScreen::Solved(at) }
+}
+
+fn k10g_tap() -> Tap {
+    match kani::any::<u8>() % 8 {
+        0 => Tap::Choice(0),
+        1 => Tap::Choice(1),
+        2 => Tap::Received,
+        3 => Tap::Skipped,
+        4 => Tap::DontKnow,
+        5 => Tap::Solved,
+        6 => Tap::Restart,
+        _ => Tap::WriteTeam,
+    }
+}
+
+/// Vrai si l'écran est le formulaire, ou un écran du parcours qui montre « Écrire à l'équipe ».
+fn k10g_human(graph: &Graph, screen: GScreen) -> bool {
+    matches!(screen, GScreen::Team(_)) || goffers(graph, assumed(FlowId::new(1)), screen, Tap::WriteTeam)
+}
+
+/// K10 sur le graphe (ADR 0019, VERIFICATION §2), première partie : sur un modèle d'un parcours de `K10G_BLOCKS` blocs
+/// sans boucle, de sortes et de liens quelconques, le premier écran est le formulaire ou montre « Écrire à l'équipe » ;
+/// tout écran qui montre un bouton montre aussi « Écrire à l'équipe », qui mène au formulaire ; le formulaire ne montre
+/// aucun bouton. L'absence de boucle et la profondeur de 12 sont garanties par `Graph::new` (propriétés de
+/// `bot_graph.rs`) ; le graphe réel (600 blocs, sous-parcours) est couvert par `ac_p5_t1_graph_table_human_exit`.
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_bot_graph_human_exit() {
+    let graph = k10g_graph();
+    let root = assumed(FlowId::new(1));
+    assert!(gstart(&graph, root).is_some_and(|a| k10g_human(&graph, a.screen)));
+    let (screen, tap) = (k10g_screen(), k10g_tap());
+    let at = At { flow: root, block: k10g_block(1), call: None };
+    assert!(!goffers(&graph, root, GScreen::Team(GOrigin::Gap(at)), tap));
+    if goffers(&graph, root, screen, tap) {
+        assert!(goffers(&graph, root, screen, Tap::WriteTeam));
+        assert!(gstep(&graph, root, screen, Tap::WriteTeam).is_some_and(|a| matches!(a.screen, GScreen::Team(_))));
+    }
+}
+
+/// K10 sur le graphe, seconde partie : sur le même modèle, tout bouton « en avant » montré (un bouton du bloc, « reçu »,
+/// « passer ») mène, après au plus autant de blocs traversés que le parcours en a, au formulaire ou à un écran de
+/// bloc Boutons, Identifiant ou Réponse du parcours choisi, écrans qui montrent « Écrire à l'équipe » (première
+/// partie). Les autres boutons ne traversent rien : formulaire, même écran, ou premier écran (première partie).
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_bot_graph_step_stays_human() {
+    let graph = k10g_graph();
+    let root = assumed(FlowId::new(1));
+    // Seul l'écran d'un bloc montre un bouton en avant (la fin après « C'est réglé » n'en a pas, première partie).
+    let id: u32 = kani::any();
+    kani::assume(id >= 1 && id <= K10G_BLOCKS);
+    let screen = GScreen::Block(At { flow: root, block: k10g_block(id), call: None });
+    let tap = match kani::any::<u8>() % 4 {
+        0 => Tap::Choice(0),
+        1 => Tap::Choice(1),
+        2 => Tap::Received,
+        _ => Tap::Skipped,
+    };
+    let blocks = usize::try_from(K10G_BLOCKS).unwrap_or(usize::MAX);
+    let kind_of =
+        |id: BlockId| graph.flows().first().and_then(|f| f.blocks.iter().find(|b| b.id == id)).map(|b| &b.kind);
+    if let Some(arrival) = gstep(&graph, root, screen, tap) {
+        assert!(arrival.passed.len() <= blocks);
+        // Un bouton en avant ne mène jamais à la fin après « C'est réglé ».
+        assert!(!matches!(arrival.screen, GScreen::Solved(_)));
+        match arrival.screen {
+            GScreen::Team(_) | GScreen::Solved(_) => {}
+            GScreen::Block(at) => {
+                assert!(at.flow == root && at.call.is_none());
+                assert!(matches!(
+                    kind_of(at.block),
+                    Some(BlockKind::Buttons { .. } | BlockKind::AskId { .. } | BlockKind::Answer(_))
+                ));
+            }
+        }
     }
 }

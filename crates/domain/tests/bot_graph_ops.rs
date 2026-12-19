@@ -1,0 +1,357 @@
+//! P5-T1e3 : gestes logiques sur le graphe du bot (BOT §16 « Enregistrement et versions ») : chaque geste est décidé par
+//! `domain`, rend le graphe suivant (relu par `Graph::new`, donc bien formé) et son inverse exact. Textes inventés.
+
+use domain::bot::graph::{
+    Block, BlockId, BlockKind, Button, Channel, Flow, FlowId, FlowKind, Graph, GraphDraft, GraphError, GraphOp,
+    GraphOpError, PromptCode, Trigger,
+};
+use domain::bot::{Label, Message, Texts};
+use domain::{Locale, ResponseId, limits};
+use proptest::prelude::*;
+
+#[cfg(test)]
+fn fr() -> Locale {
+    Locale::parse("fr").unwrap()
+}
+
+#[cfg(test)]
+fn b(n: u32) -> BlockId {
+    BlockId::new(n).unwrap()
+}
+
+#[cfg(test)]
+fn f(n: u32) -> FlowId {
+    FlowId::new(n).unwrap()
+}
+
+#[cfg(test)]
+fn name(t: &str) -> Label {
+    Label::parse(t).unwrap()
+}
+
+#[cfg(test)]
+fn message(next: Option<u32>) -> BlockKind {
+    BlockKind::Message {
+        text: Texts::new(vec![(fr(), Message::parse("Bonjour.").unwrap())]).unwrap(),
+        next: next.map(b),
+    }
+}
+
+#[cfg(test)]
+fn buttons(targets: &[Option<u32>]) -> BlockKind {
+    let label = Texts::new(vec![(fr(), name("Choix"))]).unwrap();
+    let buttons = targets.iter().map(|t| Button { label: label.clone(), next: t.map(b) }).collect();
+    BlockKind::Buttons {
+        text: Texts::new(vec![(fr(), Message::parse("Que voulez-vous ?").unwrap())]).unwrap(),
+        buttons,
+    }
+}
+
+#[cfg(test)]
+fn block(n: u32, kind: BlockKind) -> Block {
+    Block { id: b(n), kind }
+}
+
+#[cfg(test)]
+fn site() -> FlowKind {
+    FlowKind::Main(Trigger { channels: vec![Channel::Site], paths: vec![], locales: vec![] })
+}
+
+/// Parcours 1 (site) : Début 1 → Boutons 2 → (Réponse 3 | Équipe 4). Parcours 2 (défaut) : Début 5 → Équipe 6.
+/// Sous-parcours 3 : Début 7 → Fin 8.
+#[cfg(test)]
+fn sample() -> GraphDraft {
+    let answer = ResponseId::parse("0193b5f0-0000-7000-8000-000000000001").unwrap();
+    let graph = Graph::new(vec![
+        Flow {
+            id: f(1),
+            name: name("Site"),
+            kind: site(),
+            blocks: vec![
+                block(1, BlockKind::Start { next: Some(b(2)) }),
+                block(2, buttons(&[Some(3), Some(4)])),
+                block(3, BlockKind::Answer(answer)),
+                block(4, BlockKind::Team),
+            ],
+        },
+        Flow {
+            id: f(2),
+            name: name("Tout le reste"),
+            kind: FlowKind::Default,
+            blocks: vec![block(5, BlockKind::Start { next: Some(b(6)) }), block(6, BlockKind::Team)],
+        },
+        Flow {
+            id: f(3),
+            name: name("Identifiant"),
+            kind: FlowKind::Sub { exits: vec![name("Fini")] },
+            blocks: vec![block(7, BlockKind::Start { next: Some(b(8)) }), block(8, BlockKind::SubEnd { exit: 0 })],
+        },
+    ])
+    .unwrap();
+    GraphDraft::new(graph, 4, 9, 4).unwrap()
+}
+
+/// Décide `op`, vérifie que l'inverse rend le graphe de départ (identifiants jamais rendus), et rend l'état suivant.
+#[cfg(test)]
+fn round_trip(draft: &GraphDraft, op: GraphOp) -> GraphDraft {
+    let (next, inverse) = draft.decide(op).unwrap();
+    assert_eq!(next.revision(), draft.revision() + 1);
+    let (back, again) = next.decide(inverse).unwrap();
+    assert_eq!(back.graph(), draft.graph());
+    assert_eq!((back.next_block(), back.next_flow()), (next.next_block(), next.next_flow()));
+    let (forward, _) = back.decide(again).unwrap();
+    assert_eq!(forward.graph(), next.graph());
+    next
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_new_block_gets_fresh_id() {
+    let draft = sample();
+    let next = round_trip(&draft, GraphOp::NewBlock { flow: f(1), kind: message(Some(4)) });
+    assert_eq!(next.next_block(), 10);
+    let added = next.graph().flows().first().and_then(|fl| fl.blocks.last()).unwrap();
+    assert_eq!(added, &block(9, message(Some(4))));
+    // Une nouvelle sortie se relie ensuite par un geste « Relier ».
+    let linked = round_trip(&next, GraphOp::Link { from: b(2), exit: 1, to: Some(b(9)) });
+    assert_eq!(
+        linked.graph().flows().first().and_then(|fl| fl.blocks.get(1)),
+        Some(&block(2, buttons(&[Some(3), Some(9)])))
+    );
+    // Le geste ne change pas le graphe reçu ; l'inverse ne rend pas l'identifiant.
+    let (back, _) = next.decide(GraphOp::RemoveBlock { id: b(9) }).unwrap();
+    assert_eq!(back.next_block(), 10);
+    let (again, _) = back.decide(GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }).unwrap();
+    assert_eq!(again.graph().flows().first().and_then(|fl| fl.blocks.last()).map(|bl| bl.id), Some(b(10)));
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_remove_unlinks_and_restores() {
+    let draft = sample();
+    let (next, inverse) = draft.decide(GraphOp::RemoveBlock { id: b(3) }).unwrap();
+    let blocks = &next.graph().flows().first().unwrap().blocks;
+    assert_eq!(
+        blocks,
+        &vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, buttons(&[None, Some(4)])),
+            block(4, BlockKind::Team)
+        ]
+    );
+    assert!(
+        matches!(&inverse, GraphOp::RestoreBlock { flow, at: 2, relink, .. } if *flow == f(1) && relink == &vec![(b(2), 0)])
+    );
+    round_trip(&draft, GraphOp::RemoveBlock { id: b(3) });
+    round_trip(&draft, GraphOp::RemoveBlock { id: b(2) });
+    round_trip(&draft, GraphOp::SetBlock { id: b(2), kind: buttons(&[Some(4), Some(3), None]) });
+    round_trip(&draft, GraphOp::Link { from: b(1), exit: 0, to: None });
+    // « Aller à » : une suite par sortie du sous-parcours.
+    let (more, _) = draft.decide(GraphOp::NewBlock { flow: f(2), kind: BlockKind::Team }).unwrap();
+    let goto = BlockKind::GoTo { flow: f(3), exits: vec![None] };
+    let calling = round_trip(&more, GraphOp::SetBlock { id: b(6), kind: goto });
+    round_trip(&calling, GraphOp::Link { from: b(6), exit: 0, to: Some(b(9)) });
+    assert_eq!(calling.decide(GraphOp::Link { from: b(6), exit: 1, to: None }), Err(GraphOpError::Exit));
+    // Demande d'identifiant : deux sorties, « reçu » (0) et « passer » (1).
+    let ask = BlockKind::AskId { prompt: PromptCode::parse("numero").unwrap(), received: Some(b(4)), skipped: None };
+    let asking = round_trip(&draft, GraphOp::SetBlock { id: b(2), kind: ask });
+    round_trip(&asking, GraphOp::Link { from: b(2), exit: 1, to: Some(b(3)) });
+    round_trip(&asking, GraphOp::Link { from: b(2), exit: 0, to: Some(b(3)) });
+    assert_eq!(asking.decide(GraphOp::Link { from: b(2), exit: 2, to: None }), Err(GraphOpError::Exit));
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_flows() {
+    let draft = sample();
+    // Un nouveau parcours à déclencheur se place avant le parcours par défaut, avec son Début.
+    let next = round_trip(
+        &draft,
+        GraphOp::NewFlow {
+            name: name("Application"),
+            kind: FlowKind::Main(Trigger { channels: vec![Channel::App], paths: vec![], locales: vec![] }),
+        },
+    );
+    let ids: Vec<FlowId> = next.graph().flows().iter().map(|fl| fl.id).collect();
+    assert_eq!(ids, [f(1), f(4), f(2), f(3)]);
+    assert_eq!(
+        next.graph().flows().get(1).map(|fl| fl.blocks.clone()),
+        Some(vec![block(9, BlockKind::Start { next: None })])
+    );
+    assert_eq!((next.next_flow(), next.next_block()), (5, 10));
+    let sub =
+        round_trip(&draft, GraphOp::NewFlow { name: name("Sous"), kind: FlowKind::Sub { exits: vec![name("Fin")] } });
+    assert_eq!(sub.graph().flows().last().map(|fl| fl.id), Some(f(4)));
+    round_trip(&next, GraphOp::MoveFlow { id: f(4), to: 0 });
+    round_trip(&draft, GraphOp::MoveFlow { id: f(3), to: 0 });
+    round_trip(&draft, GraphOp::RemoveFlow { id: f(1) });
+    round_trip(&draft, GraphOp::RemoveFlow { id: f(3) });
+    round_trip(&draft, GraphOp::SetFlow { id: f(1), name: name("Site web"), kind: site() });
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_refused_without_effect() {
+    let draft = sample();
+    let refused = |op: GraphOp| draft.decide(op).unwrap_err();
+    // Bien formé toujours : boucle, autre parcours, Début retiré, défaut déplacé.
+    assert_eq!(
+        refused(GraphOp::Link { from: b(2), exit: 0, to: Some(b(2)) }),
+        GraphOpError::Graph(GraphError::Cycle(f(1)))
+    );
+    assert_eq!(
+        refused(GraphOp::Link { from: b(2), exit: 0, to: Some(b(6)) }),
+        GraphOpError::Graph(GraphError::CrossFlow(b(2)))
+    );
+    assert_eq!(refused(GraphOp::RemoveBlock { id: b(1) }), GraphOpError::Graph(GraphError::Start(f(1))));
+    assert_eq!(refused(GraphOp::MoveFlow { id: f(2), to: 0 }), GraphOpError::Graph(GraphError::DefaultMisplaced(f(1))));
+    assert_eq!(
+        refused(GraphOp::NewBlock { flow: f(1), kind: BlockKind::Start { next: None } }),
+        GraphOpError::Graph(GraphError::Start(f(1)))
+    );
+    // Cible inconnue, sortie absente, place hors liste.
+    assert_eq!(refused(GraphOp::RemoveBlock { id: b(99) }), GraphOpError::Unknown);
+    assert_eq!(refused(GraphOp::NewBlock { flow: f(9), kind: BlockKind::Team }), GraphOpError::Unknown);
+    assert_eq!(refused(GraphOp::RemoveFlow { id: f(9) }), GraphOpError::Unknown);
+    assert_eq!(refused(GraphOp::Link { from: b(2), exit: 2, to: None }), GraphOpError::Exit);
+    assert_eq!(refused(GraphOp::Link { from: b(4), exit: 0, to: None }), GraphOpError::Exit);
+    assert_eq!(refused(GraphOp::MoveFlow { id: f(1), to: 3 }), GraphOpError::Position);
+    let restore = |id: u32, at: usize, relink: Vec<(BlockId, usize)>| GraphOp::RestoreBlock {
+        flow: f(2),
+        at,
+        block: block(id, BlockKind::Team),
+        relink,
+    };
+    assert_eq!(refused(restore(6, 1, vec![])), GraphOpError::Graph(GraphError::DuplicateBlock(b(6))));
+    assert_eq!(refused(restore(3, 3, vec![])), GraphOpError::Position);
+    assert_eq!(refused(restore(4, 1, vec![(b(5), 1)])), GraphOpError::Exit);
+    // Une restauration ne relie qu'une sortie libre (l'inverse resterait sinon inexact).
+    let (gone, _) = draft.decide(GraphOp::RemoveBlock { id: b(3) }).unwrap();
+    let forged = GraphOp::RestoreBlock { flow: f(1), at: 2, block: block(3, BlockKind::Team), relink: vec![(b(2), 1)] };
+    assert_eq!(gone.decide(forged), Err(GraphOpError::Exit));
+    // Liste de liens bornée (un bloc de plus par parcours que la limite, chacun à 9 sorties).
+    let cap = limits::BOT_FLOW_BLOCKS_MAX * limits::BOT_BUTTONS_MAX;
+    assert_eq!(refused(restore(3, 1, vec![(b(5), 0); cap])), GraphOpError::Exit);
+    assert_eq!(refused(restore(3, 1, vec![(b(5), 0); cap + 1])), GraphOpError::Position);
+    assert_eq!(refused(GraphOp::Link { from: b(1), exit: 1, to: None }), GraphOpError::Exit);
+    // Sous-parcours appelé dont les sorties changent ; deuxième parcours par défaut.
+    let (calling, _) =
+        draft.decide(GraphOp::SetBlock { id: b(6), kind: BlockKind::GoTo { flow: f(3), exits: vec![None] } }).unwrap();
+    let two = FlowKind::Sub { exits: vec![name("Fini"), name("Passé")] };
+    assert_eq!(
+        calling.decide(GraphOp::SetFlow { id: f(3), name: name("Identifiant"), kind: two }),
+        Err(GraphOpError::Graph(GraphError::Exits(b(6))))
+    );
+    assert_eq!(
+        refused(GraphOp::NewFlow { name: name("Autre"), kind: FlowKind::Default }),
+        GraphOpError::Graph(GraphError::DefaultMisplaced(f(4)))
+    );
+    // Une restauration ne crée jamais d'identifiant : seuls ceux déjà attribués reviennent.
+    assert_eq!(refused(restore(9, 1, vec![])), GraphOpError::Fresh);
+    let stray = Flow { id: f(4), name: name("X"), kind: FlowKind::Sub { exits: vec![name("Fin")] }, blocks: vec![] };
+    assert_eq!(refused(GraphOp::RestoreFlow { at: 3, flow: stray.clone() }), GraphOpError::Fresh);
+    let taken = Flow { id: f(3), blocks: vec![block(9, BlockKind::Start { next: None })], ..stray };
+    assert_eq!(refused(GraphOp::RestoreFlow { at: 3, flow: taken }), GraphOpError::Fresh);
+    assert_eq!(draft, sample());
+    // Les compteurs reçus couvrent tout le graphe ; la révision ne déborde pas.
+    let graph = sample().graph().clone();
+    assert_eq!(GraphDraft::new(graph.clone(), 0, 8, 4), Err(GraphOpError::Fresh));
+    assert_eq!(GraphDraft::new(graph.clone(), 0, 9, 3), Err(GraphOpError::Fresh));
+    let full = GraphDraft::new(graph.clone(), u64::MAX, 9, 4).unwrap();
+    assert_eq!(full.decide(GraphOp::Link { from: b(1), exit: 0, to: None }), Err(GraphOpError::Exhausted));
+    let last = GraphDraft::new(graph, 0, u32::MAX, 4).unwrap();
+    assert_eq!(last.decide(GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }), Err(GraphOpError::Exhausted));
+    // Un « Aller à » vers un sous-parcours absent réserve son identifiant : le compteur doit le dépasser.
+    let calling = Graph::new(vec![Flow {
+        id: f(1),
+        name: name("Tout le reste"),
+        kind: FlowKind::Default,
+        blocks: vec![
+            block(1, BlockKind::Start { next: Some(b(2)) }),
+            block(2, BlockKind::GoTo { flow: f(7), exits: vec![Some(b(3))] }),
+            block(3, BlockKind::Team),
+        ],
+    }])
+    .unwrap();
+    assert_eq!(GraphDraft::new(calling.clone(), 0, 4, 7), Err(GraphOpError::Fresh));
+    assert!(GraphDraft::new(calling, 0, 4, 8).is_ok());
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_codes_without_text() {
+    let ops = [
+        (GraphOp::NewBlock { flow: f(1), kind: BlockKind::Team }, "new_block"),
+        (GraphOp::RemoveBlock { id: b(3) }, "remove_block"),
+        (
+            GraphOp::RestoreBlock { flow: f(1), at: 0, block: block(3, BlockKind::Team), relink: vec![] },
+            "restore_block",
+        ),
+        (GraphOp::SetBlock { id: b(3), kind: BlockKind::Team }, "set_block"),
+        (GraphOp::Link { from: b(1), exit: 0, to: None }, "link"),
+        (GraphOp::NewFlow { name: name("X"), kind: FlowKind::Default }, "new_flow"),
+        (GraphOp::RemoveFlow { id: f(1) }, "remove_flow"),
+        (GraphOp::RestoreFlow { at: 0, flow: sample().graph().flows().first().unwrap().clone() }, "restore_flow"),
+        (GraphOp::SetFlow { id: f(1), name: name("X"), kind: FlowKind::Default }, "set_flow"),
+        (GraphOp::MoveFlow { id: f(1), to: 0 }, "move_flow"),
+    ];
+    for (op, code) in ops {
+        assert_eq!(op.code(), code);
+    }
+}
+
+#[cfg(test)]
+fn any_op() -> impl Strategy<Value = GraphOp> {
+    let id = || 1u32..12;
+    prop_oneof![
+        (1u32..5, 0usize..4, proptest::option::of(id())).prop_map(|(fl, k, t)| GraphOp::NewBlock {
+            flow: f(fl),
+            kind: match k {
+                0 => message(t),
+                1 => BlockKind::Team,
+                2 => buttons(&[t, None]),
+                _ => BlockKind::GoTo { flow: f(3), exits: vec![t.map(b)] },
+            },
+        }),
+        id().prop_map(|n| GraphOp::RemoveBlock { id: b(n) }),
+        (id(), proptest::option::of(id())).prop_map(|(n, t)| GraphOp::SetBlock { id: b(n), kind: message(t) }),
+        (id(), 0usize..3, proptest::option::of(id())).prop_map(|(n, e, t)| GraphOp::Link {
+            from: b(n),
+            exit: e,
+            to: t.map(b)
+        }),
+        (0usize..3).prop_map(|k| GraphOp::NewFlow {
+            name: name("Nouveau"),
+            kind: [site(), FlowKind::Default, FlowKind::Sub { exits: vec![name("Fin")] }].get(k).unwrap().clone(),
+        }),
+        (1u32..6).prop_map(|n| GraphOp::RemoveFlow { id: f(n) }),
+        (1u32..6, 0usize..5).prop_map(|(n, to)| GraphOp::MoveFlow { id: f(n), to }),
+        (1u32..6).prop_map(|n| GraphOp::SetFlow { id: f(n), name: name("Renommé"), kind: site() }),
+    ]
+}
+
+proptest! {
+    /// Toute suite de gestes acceptés se défait exactement, geste par geste, en ordre inverse (annuler, BOT §16).
+    #[test]
+    fn ac_p5_t1_graph_ops_inverse_round_trip(ops in proptest::collection::vec(any_op(), 1..20)) {
+        let start = sample();
+        let mut draft = start.clone();
+        let mut undo = Vec::new();
+        for op in ops {
+            if let Ok((next, inverse)) = draft.decide(op) {
+                undo.push(inverse);
+                draft = next;
+            }
+        }
+        let ended = draft.graph().clone();
+        let mut redo = Vec::new();
+        while let Some(inverse) = undo.pop() {
+            let (back, again) = draft.decide(inverse).unwrap();
+            redo.push(again);
+            draft = back;
+        }
+        prop_assert_eq!(draft.graph(), start.graph());
+        let (blocks, flows) = (draft.next_block(), draft.next_flow());
+        let end = ended.clone();
+        while let Some(op) = redo.pop() {
+            draft = draft.decide(op).unwrap().0;
+        }
+        prop_assert_eq!((draft.next_block(), draft.next_flow()), (blocks, flows));
+        prop_assert_eq!(draft.graph(), &end);
+    }
+}
