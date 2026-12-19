@@ -6,6 +6,7 @@ pub use access_log::note_query;
 mod add_passkey;
 mod admin_emails;
 mod admin_tags;
+mod admin_team;
 mod assets;
 pub mod client_ip;
 mod clock;
@@ -212,6 +213,7 @@ fn build(
                 .layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)),
         )
         .route("/admin/emails", get(admin_emails::page))
+        .route("/admin/team", get(admin_team::page))
         .route(
             "/responses",
             get(responses_page::page)
