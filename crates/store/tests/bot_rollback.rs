@@ -3,7 +3,7 @@
 //! version quittée et la version remise restent en attente, marqués, et bloquent la mise en ligne suivante. Hors quota.
 //! Une autre version que la précédente attend l'accord d'une deuxième personne (V1, P5-T3c). Textes inventés.
 
-use domain::authz::{CanEditKb, can_edit_kb};
+use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot};
 use domain::bot::{Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::response::AllowedLinks;
 use domain::role::Role;
@@ -34,8 +34,12 @@ fn op(n: u32) -> R<BotOpId> {
     Ok(BotOpId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}"))?)
 }
 
-fn editor() -> R<CanEditKb> {
-    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+fn editor() -> R<CanEditBot> {
+    Ok(can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+}
+
+fn publisher() -> R<CanPublishBot> {
+    Ok(can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
 }
 
 fn allowed() -> R<AllowedLinks> {
@@ -101,7 +105,7 @@ async fn publish(pool: &PgPool, n: u32) -> Result<u64, BotStoreError> {
         seen,
         note: Message::parse("Mise en ligne.").map_err(|_| BotStoreError::Corrupt)?,
     };
-    bot_review::publish(&mut conn, &editor().map_err(fail)?, ask, &allowed, now().map_err(fail)?).await
+    bot_review::publish(&mut conn, &publisher().map_err(fail)?, ask, &allowed, now().map_err(fail)?).await
 }
 
 /// Comptes, réponse citée, version 1 (commande du serveur), puis version 2 : sujet 2 renommé et texte de R1 changé.
@@ -156,8 +160,15 @@ async fn rollback_with(
         seen,
         note: Message::parse("Retour.").map_err(|_| BotStoreError::Corrupt)?,
     };
-    bot_rollback::rollback(&mut conn, Some(&mut reader), &editor().map_err(fail)?, ask, allowed, now().map_err(fail)?)
-        .await
+    bot_rollback::rollback(
+        &mut conn,
+        Some(&mut reader),
+        &publisher().map_err(fail)?,
+        ask,
+        allowed,
+        now().map_err(fail)?,
+    )
+    .await
 }
 
 async fn rollback(pool: &PgPool, n: u32, target: u64) -> Result<u64, BotStoreError> {

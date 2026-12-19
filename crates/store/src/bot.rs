@@ -1,10 +1,10 @@
 //! Stockage du bot (P5-T3a, BOT §5) : changements en attente (une ligne, plan au format du fichier d'échange sans
 //! réponses), gestes depuis la version en ligne, pointeur. Chaque geste est décidé par `domain::bot::Draft::decide`,
 //! puis écrit avec son code et sa cible dans la même transaction ; un geste rejoué (même identifiant) n'a pas de second
-//! effet ; une révision périmée est refusée sans rien écraser. Capacité provisoire `CanEditKb` : les capacités propres
-//! au bot viennent avec P5-T3c. Le plan relu passe toujours par le domaine.
+//! effet ; une révision périmée est refusée sans rien écraser. Chaque geste exige `CanEditBot` (D10) ; la clé d'accès
+//! s'ajoute aux gestes qui en demandent une en P5-T3c. Le plan relu passe toujours par le domaine.
 
-use domain::authz::CanEditKb;
+use domain::authz::CanEditBot;
 use domain::bot::{BotError, Draft, Edit, Outline};
 use domain::{AgentId, BotOpId, Timestamp, limits};
 use kb::bot_format::{self, FORMAT, FormatError};
@@ -44,6 +44,9 @@ pub enum BotStoreError {
     HasVersion,
     #[error("il faut au moins deux administrateurs actifs pour relancer le bot")]
     TooFewAdmins,
+    /// Arrêt pour « compte peut-être volé » : le droit D12 donné à un agent ne suffit pas (G11).
+    #[error("après un arrêt pour compte à risque, seul un administrateur relance le bot")]
+    AdminOnly,
     /// Retour à une autre version que la précédente : accord d'une deuxième personne (V1), pas encore possible (P5-T3c).
     #[error("seule la version précédente se remet sans accord")]
     NeedsApproval,
@@ -153,7 +156,7 @@ async fn replayed(
 /// Premiers changements en attente (départ du modèle, ou import en P5-T3d) : refusé s'il en existe déjà, ou une version.
 pub async fn start(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanEditBot,
     op: BotOpId,
     outline: &Outline,
     now: Timestamp,
@@ -193,7 +196,7 @@ pub async fn start(
 /// Applique un geste aux changements en attente lus à la révision `expected`.
 pub async fn apply(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanEditBot,
     op: BotOpId,
     expected: u64,
     edit: Edit,

@@ -189,7 +189,7 @@ opaque propre à la version, jamais son numéro.
 | Une réponse en ligne est fausse | « Retirer ce sujet maintenant » : le sujet mène à l'équipe | Rédacteur ou administrateur, clé d'accès |
 | La dernière mise en ligne a cassé quelque chose | « Revenir à la version d'avant » | Rédacteur ou administrateur, clé d'accès |
 | Doute sérieux, compte peut-être volé | « Arrêter le bot » : le public ne voit plus que le formulaire | Tout agent, sans clé d'accès (V4) ; motif en liste fermée ; un deuxième arrêt du même compte en 24 h exige sa clé d'accès |
-| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur seul, clé d'accès ; il faut au moins deux administrateurs |
+| Reprise après un arrêt | « Relancer le bot », après lecture de ce qui a changé depuis l'arrêt | Administrateur, ou agent à qui on a donné le droit de relancer (D12, sauf après un arrêt « compte à risque », G11), clé d'accès ; il faut au moins deux administrateurs |
 
 Les quatre gestes fonctionnent sur téléphone (390 px).
 
@@ -259,8 +259,9 @@ l'on a coché D10 (modifier) et, pour les gestes à clé, D11 (mettre en ligne) 
 Deux changements par rapport au tableau du 15 déc. 2026 : le mot « rédacteur » désigne un agent qui a D10 et D11 (une personne qui traduit
 peut n'avoir que D10), et la **relance** devient un droit en plus (D12) que l'administrateur peut confier à une personne nommée, pour 1 à 90
 jours ou sans fin. D11 et D12 donnés en plus ne se donnent pas en cascade et ne dispensent ni du blocage de 24 heures (y compris après le droit
-coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11). Modifier un texte et
-modifier la structure restent deux capacités typées distinctes, pour qu'un droit « traduire » puisse être ajouté sans réécriture. Les règles de
+coché) ni de la deuxième personne (V1). Après un arrêt pour « compte à risque », seul un administrateur relance (G11) ; un arrêt « compte à risque » sur un bot déjà
+arrêté pour un autre motif aggrave le motif. Modifier un texte et modifier la structure passent aujourd'hui par la même capacité
+(`CanEditBot`, D10) ; un droit « traduire » demandera de les séparer. Les règles de
 sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, deuxième personne, réglages du serveur) sont dans `SECURITY.md` §4bis.
 
 ## 11. Chiffres et vie privée
@@ -286,7 +287,7 @@ sécurité de ces gestes (clé d'accès liée au contenu, blocage de 24 heures, 
 | V1 | Une deuxième personne donne son accord pour les seuls changements à risque : lien ajouté ou modifié, demande d'identifiant ajoutée ou modifiée, sujet délicat touché ou dont la marque est retirée, langue ajoutée ou retirée, retour à une version autre que la précédente |
 | V2 | Paliers 1 et 2 construits ; le palier 3 se décide après l'essai du palier 2 |
 | V3 | Une traduction en retard est un avertissement daté ; un texte manquant bloque |
-| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs |
+| V4 | Tout agent arrête le bot sans clé d'accès ; l'administrateur seul relance ; au moins deux administrateurs (relance délégable par le droit D12 depuis l'ADR 0020, sauf après un arrêt « compte à risque ») |
 | V5 | Un responsable du bot et un suppléant nommés, revue mensuelle de 30 minutes guidée par la vue « À faire » |
 | V6 | Le bot de l'ancien outil reste en service jusqu'à la réussite de l'essai du palier 2, avec un plafond en mois fixé par le propriétaire |
 

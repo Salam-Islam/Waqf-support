@@ -2,7 +2,7 @@
 //! copie des textes, pointeur, gestes vidés, audit, alerte), quota par compte, rejeu sans second effet, une seule de
 //! deux mises en ligne simultanées. Textes inventés.
 
-use domain::authz::{CanEditKb, can_admin, can_edit_kb};
+use domain::authz::{CanEditBot, CanPublishBot, can_edit_bot, can_publish_bot, can_resume_bot};
 use domain::bot::{Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::response::AllowedLinks;
 use domain::role::Role;
@@ -32,8 +32,12 @@ fn op(n: u32) -> R<BotOpId> {
     Ok(BotOpId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}"))?)
 }
 
-fn editor() -> R<CanEditKb> {
-    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+fn editor() -> R<CanEditBot> {
+    Ok(can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+}
+
+fn publisher() -> R<CanPublishBot> {
+    Ok(can_publish_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
 }
 
 fn allowed() -> R<AllowedLinks> {
@@ -133,7 +137,7 @@ async fn publish(pool: &PgPool, n: u32, seen: &Review) -> Result<u64, BotStoreEr
     };
     bot_review::publish(
         &mut conn,
-        &editor().map_err(|_| BotStoreError::Corrupt)?,
+        &publisher().map_err(|_| BotStoreError::Corrupt)?,
         ask,
         &allowed().map_err(|_| BotStoreError::Corrupt)?,
         now().map_err(|_| BotStoreError::Corrupt)?,
@@ -230,7 +234,7 @@ async fn ac_p5_t3_publish_revalidates(pool: PgPool) -> R {
     let mut conn = pool.acquire().await?;
     for (n, expected) in [(3, BotStoreError::TooLarge), (4, BotStoreError::NotReady)] {
         let ask = bot_review::Publish { op: op(n)?, served: served.clone(), seen: seen.clone(), note: note("Essai.")? };
-        assert_eq!(bot_review::publish(&mut conn, &editor()?, ask, &allowed()?, now()?).await, Err(expected));
+        assert_eq!(bot_review::publish(&mut conn, &publisher()?, ask, &allowed()?, now()?).await, Err(expected));
         served.pop();
     }
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_versions").fetch_one(&pool).await?;
@@ -582,7 +586,7 @@ async fn resume(pool: &PgPool, allowed: &AllowedLinks) -> Result<Live, BotStoreE
 async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Result<Live, BotStoreError> {
     let principal = testkit::active_principal(AgentId::parse(ADMIN).map_err(|_| BotStoreError::Corrupt)?, Role::Admin)
         .map_err(|_| BotStoreError::Corrupt)?;
-    let admin = can_admin(&principal).map_err(|_| BotStoreError::Corrupt)?;
+    let admin = can_resume_bot(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
     let mut reader = pool.acquire().await.map_err(BotStoreError::from)?;
     let now = now().map_err(|_| BotStoreError::Corrupt)?;

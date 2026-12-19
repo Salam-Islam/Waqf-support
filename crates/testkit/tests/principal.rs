@@ -1,4 +1,4 @@
-//! P0-T4 : seul le code d'authentification fabrique un `Principal` (sinon n'importe qui obtiendrait `CanAdmin`).
+//! P0-T4 : seul le code d'authentification fabrique un `Principal` (sinon n'importe qui obtiendrait `CanReception`).
 //! Barrière principale : `disallowed-methods` de `clippy.toml` (résout alias, `type` et références de fonction) ;
 //! exceptions décidées une fois dans le `Cargo.toml` de `domain` et de `testkit`. La garde textuelle reste en filet
 //! pour les fichiers de production de `domain`, couverts par l'exception.
