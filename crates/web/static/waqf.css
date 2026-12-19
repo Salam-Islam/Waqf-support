@@ -545,6 +545,7 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .tags caption, .responses caption { text-align: start; color: var(--muted); padding-block: 0.5rem; }
 .tags th, .tags td, .responses th, .responses td { padding: 0.5rem; border-block-end: 1px solid var(--hairline); text-align: start; vertical-align: middle; }
 .tags form { margin: 0; }
+.tags time { white-space: nowrap; }
 .tag-dot { inline-size: 0.75rem; block-size: 0.75rem; vertical-align: middle; margin-inline-end: 0.25rem; }
 .tag-form input[type="color"] { padding-inline: 0.25rem; inline-size: 4rem; }
 .response-form fieldset { border: 0; padding: 0; margin-block: 0.75rem; }

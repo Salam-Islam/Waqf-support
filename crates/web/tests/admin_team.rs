@@ -112,8 +112,8 @@ async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
         "Observateur",
         "Modifier le bot",
         "Mettre le bot en ligne",
-        r#"<time datetime="2026-12-29">2026-12-29</time>"#,
-        r#"<time datetime="2026-11-30">2026-11-30</time>"#,
+        r#"<time dir="ltr" datetime="2026-12-29">2026-12-29</time>"#,
+        r#"<time dir="ltr" datetime="2026-11-30">2026-11-30</time>"#,
     ] {
         assert!(html.contains(expected), "{expected} absent : {html}");
     }
