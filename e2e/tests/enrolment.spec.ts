@@ -440,41 +440,45 @@ test("ac_p1_t8d_stylesheet_applies_under_csp", async ({ browser }, info) => {
 });
 
 test("ac_p1_t21_volet_folds_and_remembers", async ({ browser }, info) => {
-  // P1-T21b : le volet est ouvert à 1440 px, se replie en bande de 60 px qui garde le compte (bouton ou touche « [ »),
-  // garde ce choix au rechargement, part replié de 768 à 1279 px, et passe derrière un bouton au téléphone.
+  // P1-T21b : le volet est ouvert à 1440 px, se replie en bande de 60 px qui garde le compte (bouton ou touche « [ »,
+  // aussi tapée AltGr+5 en AZERTY), garde ce choix au rechargement, part replié de 768 à 1279 px, et passe derrière un
+  // bouton au téléphone. Le repli dure 200 ms : les largeurs sont relues jusqu'à la fin du mouvement.
   seedInbox();
   const number = sql("SELECT number FROM conversations WHERE subject = 'Horaires du vendredi décalés'");
+  const width = (tab: Page) => async () => (await tab.locator("#volet").boundingBox())?.width;
   for (const language of ["fr", "ar"]) {
     const { context, tab } = await signedInTab(browser, info, { language, width: 1440 });
     await tab.goto(`/c/WS-${number}?view=open`);
-    const volet = tab.locator("#volet");
     const fold = tab.locator("#volet-fold");
-    expect((await volet.boundingBox())?.width, `${language} : ouvert`).toBe(296);
+    await expect.poll(width(tab), `${language} : ouvert`).toBe(296);
     await expect(tab.locator(".conversation[aria-current=true]")).toBeVisible();
     await fold.click();
     await expect(fold).toHaveAttribute("aria-expanded", "false");
-    expect((await volet.boundingBox())?.width, `${language} : replié`).toBe(60);
-    await expect(volet.locator(".compte b")).toBeVisible();
+    await expect.poll(width(tab), `${language} : replié`).toBe(60);
+    await expect(tab.locator("#volet .compte b")).toBeVisible();
     await expect(tab.locator(".conversation").first()).toBeHidden();
     await tab.reload();
-    expect((await tab.locator("#volet").boundingBox())?.width, `${language} : choix gardé`).toBe(60);
+    await expect.poll(width(tab), `${language} : choix gardé`).toBe(60);
     await tab.locator("body").press("[");
-    expect((await tab.locator("#volet").boundingBox())?.width, `${language} : touche [`).toBe(296);
+    await expect.poll(width(tab), `${language} : touche [`).toBe(296);
     await expect(tab.locator("#volet-fold")).toBeFocused();
+    await tab.locator("main#main").click({ position: { x: 5, y: 5 } });
+    await tab.keyboard.press("Control+Alt+[");
+    await expect.poll(width(tab), `${language} : [ tapé avec AltGr`).toBe(60);
     const widths = await tab.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
     expect(widths.scroll).toBeLessThanOrEqual(widths.client);
     await context.close();
   }
   const { context, tab } = await signedInTab(browser, info, { language: "fr", width: 1100 });
   await tab.goto(`/c/WS-${number}?view=open`);
-  expect((await tab.locator("#volet").boundingBox())?.width, "1100 px : replié par défaut").toBe(60);
+  await expect.poll(width(tab), "1100 px : replié par défaut").toBe(60);
   await tab.setViewportSize({ width: 390, height: 800 });
   await tab.reload();
   await expect(tab.locator(".conversation").first()).toBeHidden();
   await expect(tab.locator("main#main h1")).toBeInViewport();
   await tab.locator("#volet-fold").click();
   await expect(tab.locator(".conversation").first()).toBeVisible();
-  expect((await tab.locator("#volet").boundingBox())?.width, "390 px : plein écran").toBe(390);
+  await expect.poll(width(tab), "390 px : plein écran").toBe(390);
   await context.close();
 });
 

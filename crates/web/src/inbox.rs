@@ -665,6 +665,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     let shortcuts = vec![
         ("j", "shortcut-next"),
         ("k", "shortcut-previous"),
+        ("[", "shortcut-volet"),
         ("Ctrl K", "shortcut-palette"),
         ("?", "shortcut-help"),
     ];

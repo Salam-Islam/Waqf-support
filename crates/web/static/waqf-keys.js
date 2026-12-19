@@ -43,6 +43,9 @@
       return !wide.matches;
     };
     apply(initial());
+    screen.classList.add("volet-js");
+    // Après le premier état seulement : le volet ne s'anime pas au chargement.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => screen.classList.add("volet-anime")));
     wide.addEventListener("change", () => apply(initial()));
     narrow.addEventListener("change", () => apply(initial()));
     const toggle = () => {
@@ -63,7 +66,12 @@
     };
   }
   document.addEventListener("DOMContentLoaded", () => {
-    const toggleVolet = setupVolet();
+    let toggleVolet = null;
+    try {
+      toggleVolet = setupVolet();
+    } catch {
+      // navigateur trop ancien : le volet reste ouvert, les autres raccourcis marchent
+    }
     const dialog = document.getElementById("shortcuts-help");
     const toggle = document.getElementById("shortcuts-enabled");
     const opener = document.getElementById("shortcuts-open");
@@ -82,14 +90,14 @@
 
     // Menus « Reporter » (P1-T20b) et du profil (P1-T20d) : Échap les ferme et rend le focus à son bouton ; un clic ailleurs le ferme aussi.
     document.addEventListener("keydown", (event) => {
-      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu)[open]") : null;
+      const menu = event.key === "Escape" ? document.querySelector("details:is(.snooze-menu, .profile-menu, .more-views)[open]") : null;
       if (!menu) return;
       menu.open = false;
       menu.querySelector("summary")?.focus();
       event.preventDefault();
     });
     document.addEventListener("click", (event) => {
-      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu)[open]")) {
+      for (const menu of document.querySelectorAll("details:is(.snooze-menu, .profile-menu, .more-views)[open]")) {
         if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
       }
     });
@@ -101,7 +109,7 @@
 
     // Déplace le focus d'un lien de conversation à l'autre (sans boucler), ou sur le premier (j) / dernier (k).
     function move(step) {
-      const links = Array.from(document.querySelectorAll(".conversation a"));
+      const links = Array.from(document.querySelectorAll(".conversation a")).filter((a) => a.getClientRects().length > 0);
       if (links.length === 0) return false;
       const at = links.indexOf(document.activeElement);
       const next = at < 0 ? (step > 0 ? 0 : links.length - 1) : Math.min(Math.max(at + step, 0), links.length - 1);
@@ -123,6 +131,18 @@
       return true;
     }
 
+    // Touche du volet : « [ » quelle que soit la façon de la taper (AltGr+5 en AZERTY, Option+Maj+5 sur Mac), ou la touche
+    // physique à droite de P sans modificateur (« ج » en arabe), comme la palette lit `event.code`.
+    const isVoletKey = (event) =>
+      !event.metaKey && (event.key === "[" || (event.code === "BracketLeft" && !event.ctrlKey && !event.altKey));
+    document.addEventListener("keydown", (event) => {
+      if (!on || !toggleVolet || event.defaultPrevented || event.isComposing || !isVoletKey(event)) return;
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target;
+      if (target instanceof Element && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+      event.preventDefault();
+      if (!event.repeat) toggleVolet();
+    });
     document.addEventListener("keydown", (event) => {
       if (!on || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       if (document.querySelector("dialog[open]")) return;
@@ -153,10 +173,6 @@
           break;
         case "t":
           acted = focusById("triage-tag");
-          break;
-        case "[":
-          if (toggleVolet) toggleVolet();
-          acted = toggleVolet !== null;
           break;
         case "?":
           openHelp();

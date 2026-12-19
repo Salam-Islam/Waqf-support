@@ -365,4 +365,5 @@ volet-count = dans ma file
 volet-priority = Prioritaires
 volet-ready = Réponses prêtes
 volet-fold = Replier ou ouvrir la file
+shortcut-volet = Replier ou ouvrir la file
 sign-ready = Réponse prête

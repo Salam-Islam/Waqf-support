@@ -139,7 +139,7 @@ async fn ac_p1_t21_volet_count_and_three_tabs(pool: PgPool) -> R<()> {
     let positions = order.iter().map(|needle| at(needle)).collect::<Result<Vec<_>, _>>()?;
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre : {positions:?}");
     assert!(volet.contains("<button type=\"button\" id=\"volet-fold\" aria-expanded=\"true\" aria-controls=\"volet\""));
-    assert!(volet.contains("<kbd>[</kbd>"), "la touche du volet est montrée : {volet}");
+    assert!(volet.contains("<kbd dir=\"ltr\">[</kbd>"), "la touche du volet est montrée : {volet}");
     // Trois zones : le volet, la demande, puis les détails ; plus de colonne des vues à part.
     assert!(!html.contains("zone-views") && !html.contains("zone-list"), "{html}");
     // Une vue secondaire en cours se lit sur le « + » qui la cache.
@@ -165,6 +165,22 @@ async fn ac_p1_t21_row_signs_priority_and_ready(pool: PgPool) -> R<()> {
     }
     draft(&pool, ready, me).await?;
     draft(&pool, theirs, other).await?;
+    // Relecture : le brouillon d'un collègue sur une demande qui m'est assignée ne compte pas pour moi ; un brouillon
+    // déjà envoyé (`body` nul) non plus ; une demande résolue n'est plus dans ma file, même prioritaire.
+    let mine_theirs = conversation(&pool, "Bilal", "sujet-collegue", "open", "normal").await?;
+    assign(&pool, mine_theirs, me).await?;
+    draft(&pool, mine_theirs, other).await?;
+    let sent = conversation(&pool, "Hind", "sujet-envoye", "open", "normal").await?;
+    assign(&pool, sent, me).await?;
+    draft(&pool, sent, me).await?;
+    sqlx::query(
+        "UPDATE drafts SET body = NULL WHERE conversation_id = (SELECT id FROM conversations WHERE number = $1)",
+    )
+    .bind(sent)
+    .execute(&pool)
+    .await?;
+    let done = conversation(&pool, "Yanis", "sujet-resolu", "resolved", "urgent").await?;
+    assign(&pool, done, me).await?;
     let (_, html) = get(&app, "/inbox?view=open", &cookie).await?;
     let pri = "<i class=\"s-pri\"></i><span class=\"visually-hidden\">";
     let pret = "<i class=\"s-pret\"></i><span class=\"visually-hidden\">Réponse prête</span>";
@@ -173,6 +189,9 @@ async fn ac_p1_t21_row_signs_priority_and_ready(pool: PgPool) -> R<()> {
     let line = row(&html, "sujet-pret")?;
     assert!(line.contains(pret) && !line.contains("s-pri"), "{line}");
     // Le brouillon d'un collègue n'est pas une réponse prête pour moi.
+    for subject in ["sujet-collegue", "sujet-envoye"] {
+        assert!(!row(&html, subject)?.contains("s-pret"), "{subject}");
+    }
     let line = row(&html, "sujet-autre")?;
     assert!(line.contains(&format!("{pri}Priorité haute</span>")) && !line.contains("s-pret"), "{line}");
     assert!(

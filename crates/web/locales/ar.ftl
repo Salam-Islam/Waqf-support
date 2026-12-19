@@ -365,4 +365,5 @@ volet-count = في قائمتي
 volet-priority = ذات أولوية
 volet-ready = ردود جاهزة
 volet-fold = طي القائمة أو فتحها
+shortcut-volet = طي القائمة أو فتحها
 sign-ready = رد جاهز

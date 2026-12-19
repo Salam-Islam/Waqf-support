@@ -10,7 +10,7 @@
 {%- if let Some(n) = screen.mine_ready %}<span><i class="s-pret"></i>{{ tr.msg("volet-ready") }} {{ n }}</span>{% endif -%}
 </p>
 {%- endif %}
-<button type="button" id="volet-fold" aria-expanded="true" aria-controls="volet" title='{{ tr.msg("volet-fold") }}'><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#volet"/></svg><span class="visually-hidden">{{ tr.msg("volet-fold") }}</span> <kbd>[</kbd></button>
+<button type="button" id="volet-fold" aria-expanded="true" aria-controls="volet" title='{{ tr.msg("volet-fold") }}'><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#volet"/></svg><span class="visually-hidden">{{ tr.msg("volet-fold") }}</span> <kbd dir="ltr">[</kbd></button>
 </div>
 <nav class="vues" aria-label='{{ tr.msg("inbox-views") }}'>
 <ul class="view-list">

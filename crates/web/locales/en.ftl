@@ -365,4 +365,5 @@ volet-count = in my queue
 volet-priority = Priority
 volet-ready = Replies ready
 volet-fold = Fold or open the queue
+shortcut-volet = Fold or open the queue
 sign-ready = Reply ready
