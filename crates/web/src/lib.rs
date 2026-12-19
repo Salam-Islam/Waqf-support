@@ -216,8 +216,18 @@ fn build(
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route("/admin/team/{id}", get(admin_team_member::page))
-        .route("/admin/team/{id}/role", post(admin_team_member::set_role))
-        .route("/admin/team/{id}/access", post(admin_team_member::set_access))
+        .route(
+            "/admin/team/{id}/role",
+            post(admin_team_member::set_role).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/team/{id}/access",
+            post(admin_team_member::set_access).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
+        )
+        .route(
+            "/admin/team/{id}/extras",
+            post(admin_team_member::set_extras).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
+        )
         .route(
             "/responses",
             get(responses_page::page)

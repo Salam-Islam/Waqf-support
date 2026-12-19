@@ -1,5 +1,5 @@
 //! Page d'un compte de l'équipe, `/admin/team/{id}` (P5-T14d2b1, SPEC F-RBAC-4 et 5, G8, G10) : changer son rôle,
-//! désactiver ou réactiver son compte. La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
+//! désactiver ou réactiver son compte, cocher ou retirer ses droits en plus (P5-T14d2b2, F-RBAC-3). La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
 //! `rights::may_change`) : 404 sinon, sans dire si le compte existe. Chaque geste exige une ré-authentification par
 //! passkey faite pour la gestion de l'équipe (`X-Waqf-Reauth`), consommée par lui seul ; `store::team` relit ensuite
 //! les rôles sous verrou, applique G8 et G10, écrit le journal et l'annonce.
@@ -11,15 +11,16 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{AccountState, CanManageTeam, can_manage_team};
-use domain::rights::{TeamChange, may_change};
+use domain::rights::{Extra, GrantLength, TeamChange, active_extras, may_change};
 use domain::{AgentId, Role};
 use serde::Deserialize;
 use sqlx::{Postgres, Transaction};
 use store::agents;
+use store::conversation::RepoError;
 use store::sessions::{self, ReauthPurpose, SessionError};
 use store::team::{self, TeamError};
 
-use crate::admin_team::role_key;
+use crate::admin_team::{day, extra_key, role_key};
 use crate::login::refused;
 use crate::reauth::presented;
 use crate::session::signed_in;
@@ -29,6 +30,16 @@ use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 struct RoleChoice {
     value: &'static str,
     key: &'static str,
+}
+
+/// Droit en plus proposé sur la page d'un agent : coché s'il est actif, avec sa date de fin.
+struct ExtraChoice {
+    value: &'static str,
+    key: &'static str,
+    held: bool,
+    until: Option<String>,
+    /// D11 et D12 seulement : une durée peut être donnée (F-RBAC-3).
+    may_expire: bool,
 }
 
 #[derive(Template)]
@@ -41,6 +52,11 @@ struct MemberPage<'a> {
     name: String,
     role: &'static str,
     roles: Vec<RoleChoice>,
+    extras: Vec<ExtraChoice>,
+    /// Au moins un droit en plus actif (liste montrée avant la ré-authentification).
+    held_any: bool,
+    /// Bornes d'une durée (`domain::limits`).
+    days: (u16, u16),
     disabled: bool,
 }
 
@@ -83,6 +99,15 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
         .map(|to| RoleChoice { value: to.as_str(), key: role_key(to) })
         .collect();
     let disabled = account == AccountState::Disabled;
+    let extras = if role == Role::Agent && !disabled {
+        match extra_choices(&state, target).await {
+            Ok(extras) => extras,
+            Err(error) => return internal(&error),
+        }
+    } else {
+        Vec::new()
+    };
+    let held_any = extras.iter().any(|e| e.held);
     with_csrf(&state, &headers, |tr, csrf_token| {
         render(&MemberPage {
             tr,
@@ -92,9 +117,34 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path
             name,
             role: role_key(role),
             roles,
+            extras,
+            held_any,
+            days: (domain::limits::GRANT_MIN_DAYS, domain::limits::GRANT_MAX_DAYS),
             disabled,
         })
     })
+}
+
+/// Les huit droits en plus, cochés s'ils sont actifs maintenant.
+async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraChoice>, RepoError> {
+    let now = state.clock.now();
+    let mut conn = state.pool.acquire().await?;
+    let grants = agents::grants(&mut conn, target).await?;
+    let active = active_extras(&grants, now);
+    Ok(Extra::ALL
+        .into_iter()
+        .map(|extra| ExtraChoice {
+            value: extra.as_str(),
+            key: extra_key(extra),
+            held: active.contains(extra),
+            until: grants
+                .iter()
+                .find(|g| g.extra() == extra && active.contains(extra))
+                .and_then(|g| g.ends_at())
+                .map(day),
+            may_expire: extra.may_expire(),
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -105,6 +155,48 @@ pub(crate) struct RoleRequest {
 #[derive(Deserialize)]
 pub(crate) struct AccessRequest {
     disabled: bool,
+}
+
+/// Un droit à cocher, avec sa durée en jours (sans durée : sans fin).
+#[derive(Deserialize)]
+pub(crate) struct GiveRequest {
+    extra: String,
+    days: Option<u16>,
+}
+
+/// Droits à cocher et droits à retirer, en un seul geste.
+#[derive(Deserialize)]
+pub(crate) struct ExtrasRequest {
+    give: Vec<GiveRequest>,
+    remove: Vec<String>,
+}
+
+/// Droits à cocher avec leur durée, et droits à retirer.
+struct ExtrasWanted {
+    give: Vec<(Extra, GrantLength)>,
+    remove: Vec<Extra>,
+}
+
+/// La demande lue en types du domaine ; `None` si elle est vide, trop longue ou fausse (422).
+fn extras_wanted(req: &ExtrasRequest) -> Option<ExtrasWanted> {
+    if req.give.len() + req.remove.len() > Extra::ALL.len() || (req.give.is_empty() && req.remove.is_empty()) {
+        return None;
+    }
+    let mut give = Vec::new();
+    for item in &req.give {
+        let length = match item.days {
+            Some(days) => GrantLength::days(days).ok()?,
+            None => GrantLength::FOREVER,
+        };
+        give.push((Extra::parse(&item.extra)?, length));
+    }
+    let remove = req.remove.iter().map(|name| Extra::parse(name)).collect::<Option<Vec<_>>>()?;
+    // Un même droit nommé deux fois (ou à la fois donné et retiré) est une demande fausse, pas un retrait discret.
+    let named: Vec<Extra> = give.iter().map(|(extra, _)| *extra).chain(remove.iter().copied()).collect();
+    if Extra::ALL.iter().any(|extra| named.iter().filter(|e| *e == extra).count() > 1) {
+        return None;
+    }
+    Some(ExtrasWanted { give, remove })
 }
 
 /// Pourquoi un geste est refusé avant de toucher à l'équipe.
@@ -154,7 +246,9 @@ async fn finish(tx: Transaction<'static, Postgres>, done: Result<(), TeamError>)
     };
     match done {
         Ok(()) => no_store(Json(serde_json::json!({ "done": true })).into_response()),
-        Err(TeamError::Refused(_) | TeamError::Grants(_)) => StatusCode::FORBIDDEN.into_response(),
+        Err(TeamError::Refused(_)) => StatusCode::FORBIDDEN.into_response(),
+        // Droit qui en exige un autre (un compte qui n'est pas agent est déjà refusé par `may_change`, en 403).
+        Err(TeamError::Grants(_)) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         Err(TeamError::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(TeamError::Disabled | TeamError::Stale) => StatusCode::CONFLICT.into_response(),
         Err(error) => internal(&error),
@@ -192,5 +286,24 @@ pub(crate) async fn set_access(
     };
     let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let done = team::set_disabled(&mut tx, &cap, target, req.disabled, state.clock.now()).await;
+    finish(tx, done).await
+}
+
+/// Retire puis coche des droits en plus (retirer D10 emporte D11) : tout ou rien, dans la transaction du geste.
+pub(crate) async fn set_extras(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<ExtrasRequest>,
+) -> Response {
+    let (cap, mut tx) = match authorized(&state, &headers).await {
+        Ok(gate) => gate,
+        Err(refusal) => return refusal.response(&state, &headers),
+    };
+    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(ExtrasWanted { give, remove }) = extras_wanted(&req) else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    let done = team::change_extras(&mut tx, &cap, target, &give, &remove, state.clock.now()).await;
     finish(tx, done).await
 }

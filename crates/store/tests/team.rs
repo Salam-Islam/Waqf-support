@@ -312,3 +312,28 @@ async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
     assert_eq!(extras, [Extra::EditBot, Extra::PublishBot, Extra::TagCatalog]);
     Ok(())
 }
+
+/// Un geste de l'écran Équipe sur les droits en plus : retraits puis ajouts, tout ou rien, au plus une annonce de
+/// retrait et une d'ajout (G5 sans bruit) ; retirer D10 emporte D11 ; une demande refusée ne retire rien.
+#[sqlx::test]
+async fn ac_p5_t14_team_extras_changed_at_once(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    let publish = [(Extra::PublishHelpCenter, GrantLength::FOREVER)];
+    let refused = team::change_extras(&mut conn, &admin, id(AGENT)?, &publish, &[Extra::TagCatalog], now()?).await;
+    assert!(is(refused, &TeamError::Grants(GrantError::Requires(Extra::EditHelpCenter))));
+    assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
+    let give = [(Extra::PublishBot, GrantLength::days(30)?)];
+    team::change_extras(&mut conn, &admin, id(AGENT)?, &give, &[], now()?).await?;
+    let gone = [Extra::EditBot, Extra::TagCatalog];
+    let give = [(Extra::SharedMacros, GrantLength::FOREVER)];
+    team::change_extras(&mut conn, &admin, id(AGENT)?, &give, &gone, now()?).await?;
+    assert_eq!(grants_of(&pool, AGENT).await?, ["shared_macros"], "D11 part avec D10");
+    let audits: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'team.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(audits, ["team.rights.granted", "team.rights.revoked", "team.rights.granted"]);
+    Ok(())
+}
