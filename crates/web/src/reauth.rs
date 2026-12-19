@@ -44,6 +44,7 @@ enum Purpose {
     AddPasskey,
     RenewCodes,
     RemovePasskey,
+    ManageTeam,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +68,7 @@ pub(crate) async fn options(
         Purpose::AddPasskey => ReauthPurpose::AddPasskey,
         Purpose::RenewCodes => ReauthPurpose::RenewCodes,
         Purpose::RemovePasskey => ReauthPurpose::RemovePasskey,
+        Purpose::ManageTeam => ReauthPurpose::ManageTeam,
     };
     let found = async {
         let Some((hash, principal)) = signed_in(&state, &headers).await? else { return Ok(None) };

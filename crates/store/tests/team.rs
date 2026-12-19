@@ -237,6 +237,10 @@ async fn ac_p5_t14_disable_closes_sessions(pool: PgPool) -> R {
     team::set_disabled(&mut conn, &admin, id(AGENT)?, true, now()?).await?;
     let edit = [(Extra::EditBot, GrantLength::FOREVER)];
     assert!(is(team::grant(&mut conn, &admin, id(AGENT)?, &edit, now()?).await, &TeamError::Disabled));
+    // Son rôle non plus ne change pas tant qu'il est désactivé.
+    let role = team::set_role(&mut conn, &admin, id(AGENT)?, Role::Viewer, now()?).await;
+    assert!(is(role, &TeamError::Disabled));
+    assert_eq!(role_of(&pool, AGENT).await?, "agent");
     // G8, G9, G10 : son propre compte, un propriétaire, un administrateur par un administrateur.
     let owner = manager(OWNER, Role::Owner)?;
     let own = team::set_disabled(&mut conn, &owner, id(OWNER)?, true, now()?).await;

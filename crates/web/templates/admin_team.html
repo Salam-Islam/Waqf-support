@@ -21,7 +21,7 @@
 <tbody>
 {%- for r in rows %}
 <tr>
-<td><bdi>{{ r.name }}</bdi></td>
+<td>{% if let Some(href) = r.href %}<a href="{{ href }}"><bdi>{{ r.name }}</bdi></a>{% else %}<bdi>{{ r.name }}</bdi>{% endif %}</td>
 <td>{{ tr.msg(r.role) }}</td>
 <td>
 {%- if r.extras.is_empty() %}{{ tr.msg("team-no-extra") }}{% else %}
