@@ -23,6 +23,7 @@ pub mod login;
 mod login_recovery;
 mod message_action;
 mod os_rng;
+mod parole;
 mod response_edit;
 mod response_insert;
 mod response_manage;
@@ -177,6 +178,7 @@ fn build(
         .route("/reauth/options", post(reauth::options))
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
+        .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))

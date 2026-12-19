@@ -547,3 +547,9 @@ const _: () = assert!(BOT_DEPTH_ADVICE < BOT_DEPTH_MAX && BOT_FLOW_BLOCKS_ADVICE
 // Rôles et droits (SPEC §0, ADR 0020) : durée d'un droit en plus « mettre en ligne » ou « relancer le bot », en jours de 24 h écoulées.
 pub const GRANT_MIN_DAYS: u16 = 1;
 pub const GRANT_MAX_DAYS: u16 = 90;
+
+// Barre de parole (P1-T21d2) : une phrase d'ordre, pas un texte. Au-delà, rien n'est compris.
+pub const PAROLE_MAX_CHARS: usize = 200;
+pub const PAROLE_MAX_WORDS: usize = 24;
+/// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
+pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;

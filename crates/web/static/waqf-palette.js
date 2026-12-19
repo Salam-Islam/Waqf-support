@@ -22,8 +22,9 @@
     const note = document.getElementById("reply-insert-note");
     const responses = source instanceof HTMLTemplateElement && field instanceof HTMLTextAreaElement && note ? source : null;
     let loading = false;
-    let loaded = false;
     let failed = false;
+    // Lecture de la liste des réponses : une seule à la fois, gardée une fois réussie (la barre de parole l'attend aussi).
+    let pending = null;
     // Ouverte depuis le champ de réponse : la première réponse est proposée, et le texte ira à la place du curseur.
     let fromField = false;
     // Un choix fait aux flèches depuis l'ouverture : la liste des réponses qui arrive ensuite ne le remplace pas.
@@ -92,12 +93,12 @@
       );
 
     function load() {
-      if (!responses || loading || loaded) return;
+      if (!responses) return Promise.resolve();
+      if (pending) return pending;
       loading = true;
       failed = false;
-      read(responses.dataset.list)
+      pending = read(responses.dataset.list)
         .then((data) => {
-          loaded = true;
           const group = responses.content.firstElementChild?.cloneNode(true);
           if (!(group instanceof HTMLElement) || !Array.isArray(data.rows) || data.rows.length === 0) return;
           const title = group.querySelector(".palette-group-title");
@@ -124,12 +125,14 @@
         })
         .catch(() => {
           failed = true;
+          pending = null;
         })
         .finally(() => {
           loading = false;
           // Les lettres déjà tapées filtrent aussi les réponses ; un choix fait aux flèches est gardé.
           if (dialog.open) filter(input.value !== "" || !fromField || moved);
         });
+      return pending;
     }
 
     const language = (code) => {
@@ -259,7 +262,9 @@
           // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
           if (!document.querySelector("dialog[open]")) field.focus();
           const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
-          write(String(data.text), start, end);
+          // Ajoutée à la fin d'un texte déjà là (palette ouverte ailleurs, barre de parole) : sur une ligne à elle.
+          const glued = origin === null && start > 0 && !/\s$/.test(field.value.slice(0, start));
+          write(`${glued ? "\n" : ""}${String(data.text)}`, start, end);
           const names = { "contact.prenom": "contact", "agent.prenom": "agent", "conversation.numero": "number" };
           const empty = (Array.isArray(data.empty) ? data.empty : []).map((name) => responses.dataset[names[name]] ?? name);
           const lines = [];
@@ -311,6 +316,97 @@
       open();
     });
     document.getElementById("palette-open")?.addEventListener("click", open);
+
+    // Barre de parole (P1-T21d2, CIBLE §9) : le serveur dit ce qu'il a compris de la phrase (`domain::parole`), jamais
+    // du texte d'une demande. Comme la palette, la barre ne fait qu'un geste déjà offert par la page : la commande du
+    // même nom (`target`). Aller ou montrer se fait tout de suite ; un geste qui change la demande attend « Valider » ;
+    // une réponse type nommée est insérée en proposition, ou la palette s'ouvre sur ses mots s'il y a un doute. Envoyer
+    // est refusé par le serveur : ce geste reste au clavier ou à la souris.
+    const bar = document.getElementById("parole");
+    const said = document.getElementById("parole-texte");
+    const heard = document.getElementById("parole-etat");
+    const confirm = document.getElementById("parole-gestes");
+    if (bar instanceof HTMLFormElement && said instanceof HTMLInputElement && heard && confirm) {
+      bar.hidden = false;
+      const label = (option) => option.querySelector(".palette-label")?.textContent ?? "";
+      let awaiting = null;
+      const settle = (text) => {
+        heard.textContent = text;
+        confirm.hidden = true;
+        awaiting = null;
+      };
+      function prepare(words) {
+        if (!responses) return settle(bar.dataset.absent ?? "");
+        load().then(() => {
+          const wanted = fold(words).split(/\s+/).filter(Boolean);
+          const hits = options.filter(
+            (option) => option.dataset.run === "insert" && wanted.every((word) => fold(label(option)).includes(word)),
+          );
+          if (hits.length === 1 && !inserting) {
+            settle(`${bar.dataset.prepared} ${label(hits[0])}`);
+            fromField = false;
+            insert(hits[0].dataset.response);
+            return;
+          }
+          // Plusieurs réponses, ou aucune : la palette montre les candidates sous ces mots ; rien n'est inséré.
+          settle("");
+          open();
+          input.value = words;
+          filter();
+        });
+      }
+      function understood(data) {
+        said.value = "";
+        if (data?.kind === "refused") return settle(bar.dataset.refused ?? "");
+        if (data?.kind === "prepare") return prepare(String(data.words ?? ""));
+        const option = typeof data?.target === "string" ? document.getElementById(data.target) : null;
+        if (!option) return settle((data?.kind === "unknown" ? bar.dataset.unknown : bar.dataset.absent) ?? "");
+        if (data.kind === "act") {
+          heard.textContent = `${bar.dataset.understood} ${label(option)}`;
+          confirm.hidden = false;
+          awaiting = option;
+          document.getElementById("parole-valider")?.focus();
+          return;
+        }
+        settle(`${bar.dataset.done} ${label(option)}`);
+        run(option);
+      }
+      bar.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const text = said.value.trim();
+        if (!text) return;
+        const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+        fetch(bar.dataset.url, {
+          method: "POST",
+          headers: {
+            "HX-CSRF": token,
+            Accept: "application/json",
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          },
+          body: new URLSearchParams({ texte: text }),
+          credentials: "same-origin",
+          redirect: "error",
+        })
+          .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+          .then(understood)
+          .catch(() => settle(bar.dataset.failed ?? ""));
+      });
+      document.getElementById("parole-valider")?.addEventListener("click", () => {
+        const option = awaiting;
+        if (!option) return;
+        settle(`${bar.dataset.done} ${label(option)}`);
+        said.focus(); // Valider disparaît : le focus revient à la barre avant que le geste agisse
+        run(option);
+      });
+      const cancel = () => {
+        settle("");
+        said.focus();
+      };
+      document.getElementById("parole-annuler")?.addEventListener("click", cancel);
+      confirm.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") cancel();
+      });
+    }
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
     field?.addEventListener("input", (event) => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";

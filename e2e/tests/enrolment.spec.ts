@@ -1940,6 +1940,68 @@ test("ac_p1_t21_inserted_response_is_proposed", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t21_parole_bar_e2e", async ({ browser }, info) => {
+  // P1-T21d2 (CIBLE §9) : la barre de parole tapée. Aller se fait tout de suite ; un geste qui change la demande attend
+  // « Valider » (Annuler ou Échap n'y touchent pas) ; une réponse type nommée arrive en proposition ; envoyer est refusé.
+  // Axe vert avec « Compris », FR et AR.
+  const number = replyableConversation("Barre de parole");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const said = tab.getByRole("textbox", { name: "Dire un ordre" });
+  const heard = tab.locator("#parole-etat");
+  const confirm = tab.locator("#parole-gestes");
+  const say = async (text: string) => {
+    await said.fill(text);
+    await said.press("Enter");
+  };
+  await expect(said).toBeVisible();
+  // Préparer : la réponse nommée est insérée en pointillé, rien n'est envoyé.
+  await tab.locator("#reply-body").fill("Salam,");
+  await say("réponse type heure prière");
+  await expect(tab.locator("#reply-body")).toHaveValue(/^Salam,\n\S[\s\S]*المواقيت/);
+  await expect(tab.locator("#prop-gestes")).toBeVisible();
+  await expect(heard).toHaveText("Réponse proposée : Changer l'heure de la prière");
+  // Envoyer : refusé, le texte reste dans le champ.
+  await say("envoie la réponse");
+  await expect(heard).toContainText("Envoyer ne se fait pas à la parole");
+  await expect(tab.locator("#reply-body")).toHaveValue(/المواقيت/);
+  expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number} AND m.kind = 'public_reply'`)).toBe("0");
+  await say("bonjour");
+  await expect(heard).toContainText("Pas compris");
+  // Un geste qui change la demande : « Compris », Valider a le focus ; Annuler et Échap ne font rien.
+  await say("résoudre");
+  await expect(heard).toHaveText("Compris : Résoudre");
+  await expect(confirm.getByRole("button", { name: "Valider" })).toBeFocused();
+  await confirm.getByRole("button", { name: "Annuler" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(said).toBeFocused();
+  await say("resolve");
+  await tab.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
+  // Valider fait le geste.
+  await say("je prends");
+  await expect(heard).toHaveText("Compris : Me l'assigner");
+  await tab.keyboard.press("Enter");
+  await expect.poll(() => sql(`SELECT assignee_id IS NOT NULL FROM conversations WHERE number = ${number}`)).toBe("t");
+  // Aller : la vue s'ouvre tout de suite (après le rechargement qui suit l'assignation, la barre est vide).
+  await expect(heard).toHaveText("");
+  await say("libres");
+  await expect(tab).toHaveURL(/view=unassigned/);
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#parole-texte").fill(language === "ar" ? "حل" : "résoudre");
+    await tab.locator("#parole-texte").press("Enter");
+    await expect(tab.locator("#parole-gestes")).toBeVisible();
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   // Actions d'une macro (P1-T12e1) : réglées au clavier sur la page d'une réponse, relues après l'enregistrement ;
   // aucune violation axe en français et en arabe, thème clair et sombre.

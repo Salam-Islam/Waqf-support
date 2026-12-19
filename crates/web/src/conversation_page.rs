@@ -431,6 +431,7 @@ pub(crate) async fn page(
         (can_tag, "tag", "palette-tag", "focus", "#triage-tag", Some("t")),
         (offers("spam"), "spam", "action-spam", "click", "#status-spam", None),
         (true, "shortcuts", "shortcuts-open", "click", "#shortcuts-open", Some("?")),
+        (true, "parole", "parole-label", "focus", "#parole-texte", None),
     ];
     let actions: Vec<_> = actions
         .into_iter()

@@ -481,6 +481,17 @@ bdi { overflow-wrap: anywhere; }
 .barre { margin-block-start: auto; padding-block-start: var(--u4); }
 .barre .inline-form { display: flex; margin: 0; padding: var(--u3) var(--u5); border: var(--trait-l) solid var(--trait); }
 .barre .inline-form button { min-block-size: 2rem; padding: 0; border: 0; background: none; color: var(--action); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
+/* Barre de parole (P1-T21d2, CIBLE §7) : à pans coupés de 11 px, trait dessiné par le fond (le pan rognerait une
+   bordure) ; au focus, le trait passe au lapis et s'épaissit. « Compris », puis Valider et Annuler juste dessous. */
+.parole { display: flex; flex-direction: column; gap: var(--u2); margin-block-end: var(--u3); }
+.parole[hidden], .parole-gestes[hidden] { display: none; }
+.parole-champ { --c: 11px; padding: var(--trait-l); background: var(--trait); }
+.parole-champ:focus-within { padding: 2px; background: var(--action); }
+.parole-champ input { display: block; inline-size: 100%; box-sizing: border-box; min-block-size: 44px; margin: 0; padding: var(--u2) var(--u5); border: 0; background: var(--papier); color: var(--encre); font: inherit; clip-path: inherit; }
+.parole-champ input:focus { outline: 0; }
+.parole-champ input::placeholder { color: var(--encre-3); }
+.parole-etat { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.parole-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: 0; }
 /* Sous 48 rem, le contact puis nous, l'un sous l'autre ; la page défile d'un bloc. */
 @media (max-width: 47.9375rem) {
   .demande > main { display: flex; flex-direction: column; }
