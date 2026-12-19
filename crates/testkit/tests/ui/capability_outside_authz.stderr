@@ -22,13 +22,13 @@ error: cannot construct `CanAssign` with struct literal syntax due to private fi
    |
    = note: ...and other private field `_p` that was not provided
 
-error: cannot construct `CanInviteAgent` with struct literal syntax due to private fields
+error: cannot construct `CanManageTeam` with struct literal syntax due to private fields
   --> tests/ui/capability_outside_authz.rs:12:13
    |
-12 |     let _ = CanInviteAgent { agent };
-   |             ^^^^^^^^^^^^^^   ----- private field
+12 |     let _ = CanManageTeam { agent };
+   |             ^^^^^^^^^^^^^   ----- private field
    |
-   = note: ...and other private field `_p` that was not provided
+   = note: ...and other private fields `role` and `_p` that were not provided
 
 error: cannot construct `CanEditBot` with struct literal syntax due to private fields
   --> tests/ui/capability_outside_authz.rs:13:13

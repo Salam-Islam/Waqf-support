@@ -34,11 +34,11 @@ note: required by a bound in `need`
  9 | fn need<T: Clone>() {}
    |            ^^^^^ required by this bound in `need`
 
-error[E0277]: the trait bound `CanInviteAgent: Clone` is not satisfied
+error[E0277]: the trait bound `CanManageTeam: Clone` is not satisfied
   --> tests/ui/capability_not_clone.rs:15:12
    |
-15 |     need::<CanInviteAgent>();
-   |            ^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanInviteAgent`
+15 |     need::<CanManageTeam>();
+   |            ^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanManageTeam`
    |
 note: required by a bound in `need`
   --> tests/ui/capability_not_clone.rs:9:12

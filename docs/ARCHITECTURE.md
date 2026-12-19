@@ -128,7 +128,7 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` existe dans `domain` mais **aucune route web** ne l'appelle (P1-T10). Le code ci-dessous est un schéma de la cible, pas une copie du code.

@@ -1,0 +1,273 @@
+//! P5-T14d1 : changements de l'équipe (SPEC §0, F-RBAC-4 et 5, G5, G8, G10). Le rôle de la cible et celui de l'auteur
+//! sont relus sous verrou ; un changement de rôle retire les droits en plus ; retirer un droit retire ceux qui en
+//! dépendent ; chaque changement est écrit au journal et annoncé à la personne et à toute l'administration active.
+
+use domain::authz::{CanManageTeam, can_manage_team};
+use domain::rights::{Extra, GrantError, GrantLength, ManageError};
+use domain::{AgentId, Role, Timestamp};
+use sqlx::PgPool;
+use store::team::{self, TeamError};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000b";
+const OWNER: &str = "0190a8f0-0000-7000-8000-00000000000c";
+const ADMIN2: &str = "0190a8f0-0000-7000-8000-00000000000d";
+const VIEWER: &str = "0190a8f0-0000-7000-8000-00000000000e";
+const OWNER2: &str = "0190a8f0-0000-7000-8000-00000000000f";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn now() -> R<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW)?)
+}
+
+fn id(text: &str) -> R<AgentId> {
+    Ok(AgentId::parse(text)?)
+}
+
+/// La capacité de gérer l'équipe, avec le rôle annoncé par la session (relu en base par `team`).
+fn manager(agent: &str, role: Role) -> R<CanManageTeam> {
+    Ok(can_manage_team(&testkit::active_principal(id(agent)?, role)?)?)
+}
+
+/// L'erreur attendue (`TeamError` garde l'erreur d'audit, qui ne se compare pas).
+fn is(result: Result<(), TeamError>, want: &TeamError) -> bool {
+    result.is_err_and(|e| format!("{e:?}") == format!("{want:?}"))
+}
+
+async fn seed(pool: &PgPool) -> R {
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role) VALUES
+           ('0190a8f0-0000-7000-8000-00000000000a', 'agent@example.org', 'Agent', 'agent'),
+           ('0190a8f0-0000-7000-8000-00000000000b', 'admin@example.org', 'Admin', 'admin'),
+           ('0190a8f0-0000-7000-8000-00000000000c', 'owner@example.org', 'Owner', 'owner'),
+           ('0190a8f0-0000-7000-8000-00000000000d', 'admin2@example.org', 'Admin 2', 'admin'),
+           ('0190a8f0-0000-7000-8000-00000000000e', 'viewer@example.org', 'Viewer', 'viewer');
+         INSERT INTO agent_grants VALUES
+           ('0190a8f0-0000-7000-8000-00000000000a', 'bot_edit', '0190a8f0-0000-7000-8000-00000000000b', now(), NULL),
+           ('0190a8f0-0000-7000-8000-00000000000a', 'tag_catalog', '0190a8f0-0000-7000-8000-00000000000b', now(), NULL);",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn role_of(pool: &PgPool, agent: &str) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT role::text FROM agents WHERE id = $1::uuid").bind(agent).fetch_one(pool).await?)
+}
+
+async fn grants_of(pool: &PgPool, agent: &str) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT grant_name::text FROM agent_grants WHERE agent_id = $1::uuid ORDER BY 1")
+        .bind(agent)
+        .fetch_all(pool)
+        .await?)
+}
+
+async fn announced(pool: &PgPool, template: &str) -> R<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT payload->>'agent_id' FROM outbox WHERE kind = 'notify_agent' AND payload->>'template' = $1 ORDER BY 1",
+    )
+    .bind(template)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// G5 : un changement de rôle est écrit au journal (auteur, cible, rôles, sans adresse) et annoncé à la personne, à
+/// chaque administrateur et à chaque propriétaire actifs, dans la même transaction ; ses droits en plus tombent.
+#[sqlx::test]
+async fn ac_p5_t14_change_audited_and_announced(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    team::set_role(&mut conn, &manager(ADMIN, Role::Admin)?, id(AGENT)?, Role::Viewer, now()?).await?;
+    assert_eq!(role_of(&pool, AGENT).await?, "viewer");
+    assert!(grants_of(&pool, AGENT).await?.is_empty());
+    let (actor, target, details): (Option<String>, Option<String>, serde_json::Value) = sqlx::query_as(
+        "SELECT actor_id::text, target, details FROM audit.audit_log WHERE action = 'team.role.changed'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((actor.as_deref(), target), (Some(ADMIN), Some(format!("agent:{AGENT}"))));
+    // Les droits tombés avec le rôle sont au journal, sans adresse.
+    let fell = serde_json::json!({"from": "agent", "to": "viewer", "bot_edit": "revoked", "tag_catalog": "revoked"});
+    assert_eq!(details, fell);
+    assert_eq!(announced(&pool, "team_role_changed").await?, [AGENT, ADMIN, OWNER, ADMIN2]);
+    // Les droits en plus donnés puis retirés le sont aussi.
+    team::set_role(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, Role::Agent, now()?).await?;
+    // « Mettre en ligne » seul est refusé : il exige « modifier le bot », déjà donné ou donné en même temps.
+    let publish_only = [(Extra::PublishBot, GrantLength::days(30)?)];
+    let requires = TeamError::Grants(GrantError::Requires(Extra::EditBot));
+    let refused = team::grant(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, &publish_only, now()?).await;
+    assert!(is(refused, &requires));
+    // Une liste vide ne fait rien : ni journal ni annonce.
+    team::grant(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, &[], now()?).await?;
+    assert!(announced(&pool, "team_rights_changed").await?.is_empty());
+    let bot = [(Extra::EditBot, GrantLength::FOREVER), (Extra::PublishBot, GrantLength::days(30)?)];
+    team::grant(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, &bot, now()?).await?;
+    assert_eq!(grants_of(&pool, VIEWER).await?, ["bot_edit", "bot_publish"]);
+    let (by, days): (Option<String>, Option<f64>) = sqlx::query_as(
+        "SELECT granted_by::text, (extract(epoch FROM ends_at - granted_at) / 86400)::float8 FROM agent_grants
+         WHERE agent_id = $1::uuid AND grant_name = 'bot_publish'",
+    )
+    .bind(VIEWER)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((by.as_deref(), days), (Some(ADMIN), Some(30.0)));
+    assert_eq!(announced(&pool, "team_rights_changed").await?.len(), 4);
+    // Retirer « modifier le bot » retire aussi « mettre en ligne », qui en dépend.
+    team::revoke(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, Extra::EditBot, now()?).await?;
+    assert!(grants_of(&pool, VIEWER).await?.is_empty());
+    // Deuxième clic : rien à retirer, ni journal ni annonce de plus.
+    team::revoke(&mut conn, &manager(ADMIN, Role::Admin)?, id(VIEWER)?, Extra::EditBot, now()?).await?;
+    let details: serde_json::Value =
+        sqlx::query_scalar("SELECT details FROM audit.audit_log WHERE action = 'team.rights.revoked'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(details, serde_json::json!({"bot_edit": "revoked", "bot_publish": "revoked"}));
+    let changes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit.audit_log WHERE action IN ('team.rights.granted', 'team.rights.revoked')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(changes, 2);
+    Ok(())
+}
+
+/// G8, G10 : la base relit le rôle de la cible et celui de l'auteur ; personne ne change son propre compte ; un
+/// administrateur ne touche ni à un administrateur ni à un propriétaire ; un propriétaire n'est jamais nommé ici ; un
+/// droit en plus ne va qu'à un agent, et ses dépendances sont exigées. Un refus n'écrit rien.
+#[sqlx::test]
+async fn ac_p5_t14_store_refuses_forbidden_change(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    assert!(is(
+        team::set_role(&mut conn, &admin, id(ADMIN)?, Role::Agent, now()?).await,
+        &TeamError::Refused(ManageError::OwnAccount)
+    ));
+    assert!(is(
+        team::set_role(&mut conn, &admin, id(ADMIN2)?, Role::Agent, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    assert!(is(
+        team::set_role(&mut conn, &admin, id(OWNER)?, Role::Agent, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    assert!(is(
+        team::set_role(&mut conn, &admin, id(AGENT)?, Role::Admin, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    let owner = manager(OWNER, Role::Owner)?;
+    assert!(is(
+        team::set_role(&mut conn, &owner, id(ADMIN)?, Role::Owner, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    assert!(is(
+        team::set_role(&mut conn, &owner, id(AGENT)?, Role::KbEditor, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    let edit = [(Extra::EditBot, GrantLength::FOREVER)];
+    assert!(is(
+        team::grant(&mut conn, &admin, id(VIEWER)?, &edit, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    assert!(is(
+        team::grant(&mut conn, &admin, id(ADMIN)?, &edit, now()?).await,
+        &TeamError::Refused(ManageError::OwnAccount)
+    ));
+    let alone = [(Extra::EditHelpCenter, GrantLength::FOREVER), (Extra::PublishBot, GrantLength::FOREVER)];
+    team::grant(&mut conn, &admin, id(AGENT)?, &alone, now()?).await?;
+    let without = [(Extra::PublishHelpCenter, GrantLength::days(3)?)];
+    let expire = TeamError::Grants(GrantError::CannotExpire(Extra::PublishHelpCenter));
+    assert!(is(team::grant(&mut conn, &admin, id(AGENT)?, &without, now()?).await, &expire));
+    // Session périmée : l'auteur a été rétrogradé entre-temps, son ancien rôle ne vaut plus.
+    // Auteur désactivé depuis sa session : refusé de même.
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(ADMIN).execute(&pool).await?;
+    assert!(is(team::set_role(&mut conn, &admin, id(VIEWER)?, Role::Agent, now()?).await, &TeamError::Stale));
+    sqlx::query("UPDATE agents SET disabled_at = NULL, role = 'agent' WHERE id = $1::uuid")
+        .bind(ADMIN)
+        .execute(&pool)
+        .await?;
+    assert!(is(team::set_role(&mut conn, &admin, id(VIEWER)?, Role::Agent, now()?).await, &TeamError::Stale));
+    team::set_role(&mut conn, &owner, id(VIEWER)?, Role::Admin, now()?).await?;
+    assert!(is(
+        team::set_role(&mut conn, &owner, id(VIEWER)?, Role::Admin, now()?).await,
+        &TeamError::Refused(ManageError::NotAllowed)
+    ));
+    assert_eq!(role_of(&pool, ADMIN2).await?, "admin");
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action LIKE 'team.%'").fetch_one(&pool).await?;
+    assert_eq!(count, 2);
+    Ok(())
+}
+
+/// Désactiver ferme les sessions de la personne et retire ses droits en plus ; réactiver ne les rend pas. Le dernier
+/// propriétaire n'est jamais touché ici (G9).
+#[sqlx::test]
+async fn ac_p5_t14_disable_closes_sessions(pool: PgPool) -> R {
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (sha256('s'), $1::uuid, now() + interval '1 day')",
+    )
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    team::set_disabled(&mut conn, &admin, id(AGENT)?, true, now()?).await?;
+    let (off, open): (bool, i64) = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, (SELECT count(*) FROM sessions WHERE agent_id = $1::uuid AND revoked_at IS NULL)
+         FROM agents WHERE id = $1::uuid",
+    )
+    .bind(AGENT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((off, open), (true, 0));
+    assert!(grants_of(&pool, AGENT).await?.is_empty());
+    assert_eq!(announced(&pool, "team_account_disabled").await?.len(), 4);
+    team::set_disabled(&mut conn, &admin, id(AGENT)?, false, now()?).await?;
+    let off: bool = sqlx::query_scalar("SELECT disabled_at IS NOT NULL FROM agents WHERE id = $1::uuid")
+        .bind(AGENT)
+        .fetch_one(&pool)
+        .await?;
+    assert!(!off);
+    // Un droit en plus ne va pas à un compte désactivé (il reviendrait à la réactivation).
+    team::set_disabled(&mut conn, &admin, id(AGENT)?, true, now()?).await?;
+    let edit = [(Extra::EditBot, GrantLength::FOREVER)];
+    assert!(is(team::grant(&mut conn, &admin, id(AGENT)?, &edit, now()?).await, &TeamError::Disabled));
+    // G8, G9, G10 : son propre compte, un propriétaire, un administrateur par un administrateur.
+    let owner = manager(OWNER, Role::Owner)?;
+    let own = team::set_disabled(&mut conn, &owner, id(OWNER)?, true, now()?).await;
+    assert!(is(own, &TeamError::Refused(ManageError::OwnAccount)));
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'o2@example.org', 'O2', 'owner')",
+    )
+    .bind(OWNER2)
+    .execute(&pool)
+    .await?;
+    let not_allowed = TeamError::Refused(ManageError::NotAllowed);
+    assert!(is(team::set_disabled(&mut conn, &owner, id(OWNER2)?, true, now()?).await, &not_allowed));
+    assert!(is(team::set_disabled(&mut conn, &admin, id(OWNER)?, true, now()?).await, &not_allowed));
+    assert!(is(team::set_disabled(&mut conn, &admin, id(ADMIN2)?, true, now()?).await, &not_allowed));
+    team::set_disabled(&mut conn, &owner, id(ADMIN2)?, true, now()?).await?;
+    Ok(())
+}
+
+/// Une erreur de la base garde son code (SQLSTATE), sans message qui pourrait répéter une ligne ; rien n'est écrit.
+#[sqlx::test]
+async fn ac_p5_t14_team_database_error_keeps_code(pool: PgPool) -> R {
+    seed(&pool).await?;
+    sqlx::query("CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'échec'; END $$")
+        .execute(&pool)
+        .await?;
+    sqlx::query("CREATE TRIGGER fail BEFORE UPDATE ON agents FOR EACH ROW EXECUTE FUNCTION fail()")
+        .execute(&pool)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    let failed = team::set_role(&mut conn, &manager(ADMIN, Role::Admin)?, id(AGENT)?, Role::Viewer, now()?).await;
+    assert!(is(failed, &TeamError::Database { code: Some("P0001".to_owned()) }));
+    assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
+    Ok(())
+}
