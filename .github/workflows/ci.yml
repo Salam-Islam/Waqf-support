@@ -24,9 +24,6 @@ jobs:
     env:
       # Pas de compilation incrémentale en CI : ses fichiers grossissent le cache sans accélérer un build neuf.
       CARGO_INCREMENTAL: 0
-      # Infos de débogage réduites aux numéros de ligne (une trace d'échec reste lisible) : édition de liens plus rapide pour
-      # les 177 binaires de test et cache plus petit. Même valeur dans `mutants`, qui relit ce cache : sinon tout recompile.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       # Plus d'étape « Libérer de l'espace disque » (19 déc. 2026) : le disque des runners est passé à 145 Go (plus de 100 Go
       # libres), elle coûtait 1 à 2 min 30 par job. Le disque saturé du 3 déc. venait d'un runner de 14 Go.
@@ -42,7 +39,7 @@ jobs:
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
       # Cache Cargo : écrit par main seulement, à chaque poussée (clé = verrou + commit), relu par les PR et par `mutants`.
       # Une PR ne recompile donc que ce qu'elle change, et n'écrit aucun cache de 2 Go qui chasserait ceux de main (limite de
-      # 10 Go par dépôt). v3 : nouvelles options de débogage, l'ancien contenu ne servirait plus.
+      # 10 Go par dépôt). v4 : la clé suit aussi Cargo.toml (profil de compilation, dont les infos de débogage réduites).
       - id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -50,14 +47,14 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-v3-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            cargo-v3-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            cargo-v3-${{ runner.os }}-
-      # Sur main, un cache fait avec un autre Cargo.lock garde les anciennes versions des dépendances : on repart d'un `target`
+            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
+            cargo-v4-${{ runner.os }}-
+      # Sur main, un cache fait avec un autre Cargo.lock (ou un autre Cargo.toml) garde les anciennes versions des dépendances : on repart d'un `target`
       # vide (le registre reste), pour que le cache ne grossisse pas de version en version.
-      - name: Repartir d'un target vide si Cargo.lock a changé (main)
-        if: github.ref == 'refs/heads/main' && !startsWith(steps.cargo-cache.outputs.cache-matched-key, format('cargo-v3-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')))
+      - name: Repartir d'un target vide si Cargo.lock ou Cargo.toml a changé (main)
+        if: github.ref == 'refs/heads/main' && !startsWith(steps.cargo-cache.outputs.cache-matched-key, format('cargo-v4-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml')))
         run: rm -rf target
       - name: Installer les outils (versions de tools.toml)
         run: |
@@ -188,7 +185,6 @@ jobs:
         shard: [0, 1, 2, 3]
     env:
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only # comme `check`, pour reprendre son cache tel quel
       SHARD: --shard ${{ matrix.shard }}/${{ strategy.job-total }} --sharding round-robin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -231,10 +227,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-v3-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          key: cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            cargo-v3-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            cargo-v3-${{ runner.os }}-
+            cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
+            cargo-v4-${{ runner.os }}-
       - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
         run: just db-fast
       - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
@@ -260,7 +256,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: e2e-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: e2e-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           restore-keys: e2e-cargo-${{ runner.os }}-
       - run: cargo build --locked -p app
       - name: Installer Playwright (npm ci sans scripts, signatures vérifiées, Chromium seul)
@@ -302,7 +298,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: image-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: image-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           restore-keys: image-cargo-${{ runner.os }}-
       # Compilation de l'image (montages de cache du Dockerfile) : sans ce cache, 3 min 30 à chaque fois. Écrit par main
       # seulement, quand Cargo.lock, Rust ou le Dockerfile change ; sur main, un cache d'une autre version n'est pas repris
@@ -311,7 +307,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/docker-cargo
-          key: docker-cargo-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Dockerfile') }}
+          key: docker-cargo-v1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'Dockerfile') }}
           restore-keys: docker-cargo-v1-${{ runner.os }}-
       - name: Installer just et cargo-nextest (versions de tools.toml)
         run: |
