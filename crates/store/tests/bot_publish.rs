@@ -68,7 +68,7 @@ fn plan() -> R<Outline> {
 
 /// Comptes, changements en attente, réponse citée : prêt pour la première version.
 async fn prepare(pool: &PgPool) -> R {
-    for (id, role) in [(KB, "kb_editor"), (ADMIN, "admin")] {
+    for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)
             .bind(role)
@@ -719,7 +719,7 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries(pool: PgPool) -> R {
 /// illisible au chargement (bot arrêté, retour arrière impossible). Neuf réponses de 1 200 caractères en 26 langues.
 #[sqlx::test]
 async fn ac_p5_t3_oversized_bot_refused_before_live(pool: PgPool) -> R {
-    for (id, role) in [(KB, "kb_editor"), (ADMIN, "admin")] {
+    for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)
             .bind(role)

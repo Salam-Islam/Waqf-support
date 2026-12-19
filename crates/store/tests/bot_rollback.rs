@@ -110,7 +110,7 @@ async fn publish(pool: &PgPool, n: u32) -> Result<u64, BotStoreError> {
 
 /// Comptes, réponse citée, version 1 (commande du serveur), puis version 2 : sujet 2 renommé et texte de R1 changé.
 async fn setup(pool: &PgPool) -> R {
-    for (id, role) in [(KB, "kb_editor"), (ADMIN, "admin")] {
+    for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)
             .bind(role)
@@ -331,7 +331,7 @@ async fn ac_p5_t3_rollback_only_to_previous_version(pool: PgPool) -> R {
 /// Sans version, rien à remettre.
 #[sqlx::test]
 async fn ac_p5_t3_rollback_needs_a_version(pool: PgPool) -> R {
-    for (id, role) in [(KB, "kb_editor")] {
+    for (id, role) in [(KB, "agent")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)
             .bind(role)

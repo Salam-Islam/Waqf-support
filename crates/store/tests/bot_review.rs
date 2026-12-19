@@ -61,12 +61,10 @@ fn plan(second: &str, label: &str) -> R<Outline> {
 }
 
 async fn setup(pool: &PgPool, outline: &Outline) -> R {
-    sqlx::query(
-        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'kb_editor')",
-    )
-    .bind(KB)
-    .execute(pool)
-    .await?;
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'kb@example.org', 'A', 'agent')")
+        .bind(KB)
+        .execute(pool)
+        .await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &editor()?, op(1)?, outline, now()?).await?;
     for (id, title) in [(R1, "Connexion"), (R2, "Adresse")] {
