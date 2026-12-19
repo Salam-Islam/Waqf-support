@@ -4,7 +4,7 @@
 mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
-use domain::authz::{CanEditKb, can_edit_kb};
+use domain::authz::{CanEditBot, can_edit_bot};
 use domain::bot::{BotError, Draft, Edit, Label, Line, Message, Outline, Texts, TopicId, TopicKind, TopicMark};
 use domain::role::Role;
 use domain::{AgentId, BotOpId, Locale, Timestamp, limits};
@@ -25,14 +25,14 @@ fn op(n: u32) -> R<BotOpId> {
     Ok(BotOpId::parse(&format!("0193b5f0-0000-7000-8000-{n:012}"))?)
 }
 
-async fn editor(pool: &PgPool, id: &str) -> R<CanEditKb> {
+async fn editor(pool: &PgPool, id: &str) -> R<CanEditBot> {
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', 'kb_editor')",
     )
     .bind(id)
     .execute(pool)
     .await?;
-    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(id)?, Role::KbEditor)?)?)
+    Ok(can_edit_bot(&testkit::active_principal(AgentId::parse(id)?, Role::KbEditor)?)?)
 }
 
 fn fr() -> R<Locale> {

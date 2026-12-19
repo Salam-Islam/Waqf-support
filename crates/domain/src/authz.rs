@@ -87,10 +87,26 @@ pub struct CanAssign {
     _p: Private,
 }
 
-/// Provisoire : relance du bot (D17 en attendant D12, P5-T14c2b).
+/// D10 : modifier le bot (textes, traductions, structure, annuler un changement).
 #[derive(Debug, PartialEq, Eq)]
-pub struct CanAdmin {
+pub struct CanEditBot {
     agent: AgentId,
+    _p: Private,
+}
+
+/// D11 : mettre le bot en ligne, revenir à une version (exige D10). La clé d'accès s'y ajoute en P5-T3c.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanPublishBot {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D12 : relancer le bot après un arrêt. Dit aussi si l'auteur administre l'équipe (D16) : après un arrêt « compte
+/// peut-être volé », seul un administrateur ou un propriétaire relance (G11).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanResumeBot {
+    agent: AgentId,
+    administers: bool,
     _p: Private,
 }
 
@@ -118,13 +134,6 @@ pub struct CanEditSharedResponses {
 /// Inviter un agent (PLAN P0-T8a : préalable à toute route qui crée une invitation).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanInviteAgent {
-    agent: AgentId,
-    _p: Private,
-}
-
-/// Modifier articles, bulletins et arbre du bot.
-#[derive(Debug, PartialEq, Eq)]
-pub struct CanEditKb {
     agent: AgentId,
     _p: Private,
 }
@@ -179,12 +188,31 @@ impl CanAssign {
         self.agent
     }
 }
-impl CanAdmin {
+impl CanEditBot {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
     }
 }
+
+impl CanPublishBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanResumeBot {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+    #[must_use]
+    pub fn administers(&self) -> bool {
+        self.administers
+    }
+}
+
 impl CanManageTags {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -207,12 +235,6 @@ impl CanEditSharedResponses {
 }
 
 impl CanInviteAgent {
-    #[must_use]
-    pub fn agent(&self) -> AgentId {
-        self.agent
-    }
-}
-impl CanEditKb {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
@@ -241,12 +263,6 @@ pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanAssign { agent: p.agent, _p: Private })
 }
 
-/// Provisoire : D17 (réglages courants, administrateur et propriétaire). Ne sert plus qu'à la relance du bot, qui
-/// passe à D12 avec les capacités du bot (P5-T14c2b).
-pub fn can_admin(p: &Principal) -> Result<CanAdmin, Denied> {
-    allow(p, Right::Settings).map(|()| CanAdmin { agent: p.agent, _p: Private })
-}
-
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
     allow(p, Right::TagCatalog).map(|()| CanManageTags { agent: p.agent, _p: Private })
 }
@@ -270,10 +286,15 @@ pub fn can_invite_agent(p: &Principal) -> Result<CanInviteAgent, Denied> {
     allow(p, Right::ManageTeam).map(|()| CanInviteAgent { agent: p.agent, _p: Private })
 }
 
-/// Provisoire : D10, D11, D13 et D14 ensemble, les droits de `kb_editor` (agent + ces quatre droits en plus). Elle
-/// garde aujourd'hui l'édition et la mise en ligne du bot : un seul de ces droits n'y suffit pas. Scindée au lot c2b en
-/// modifier (D10) et mettre en ligne (D11) ; le centre d'aide (D13, D14) viendra avec P4.
-pub fn can_edit_kb(p: &Principal) -> Result<CanEditKb, Denied> {
-    allow_all(p, &[Right::EditBot, Right::PublishBot, Right::EditHelpCenter, Right::PublishHelpCenter])
-        .map(|()| CanEditKb { agent: p.agent, _p: Private })
+pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {
+    allow(p, Right::EditBot).map(|()| CanEditBot { agent: p.agent, _p: Private })
+}
+
+pub fn can_publish_bot(p: &Principal) -> Result<CanPublishBot, Denied> {
+    allow(p, Right::PublishBot).map(|()| CanPublishBot { agent: p.agent, _p: Private })
+}
+
+pub fn can_resume_bot(p: &Principal) -> Result<CanResumeBot, Denied> {
+    let administers = p.access.allows(Right::ManageTeam);
+    allow(p, Right::ResumeBot).map(|()| CanResumeBot { agent: p.agent, administers, _p: Private })
 }

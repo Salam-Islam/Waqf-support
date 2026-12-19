@@ -34,22 +34,10 @@ note: required by a bound in `need`
  9 | fn need<T: Clone>() {}
    |            ^^^^^ required by this bound in `need`
 
-error[E0277]: the trait bound `CanAdmin: Clone` is not satisfied
+error[E0277]: the trait bound `CanInviteAgent: Clone` is not satisfied
   --> tests/ui/capability_not_clone.rs:15:12
    |
-15 |     need::<CanAdmin>();
-   |            ^^^^^^^^ the trait `Clone` is not implemented for `CanAdmin`
-   |
-note: required by a bound in `need`
-  --> tests/ui/capability_not_clone.rs:9:12
-   |
- 9 | fn need<T: Clone>() {}
-   |            ^^^^^ required by this bound in `need`
-
-error[E0277]: the trait bound `CanInviteAgent: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:16:12
-   |
-16 |     need::<CanInviteAgent>();
+15 |     need::<CanInviteAgent>();
    |            ^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanInviteAgent`
    |
 note: required by a bound in `need`
@@ -58,11 +46,35 @@ note: required by a bound in `need`
  9 | fn need<T: Clone>() {}
    |            ^^^^^ required by this bound in `need`
 
-error[E0277]: the trait bound `CanEditKb: Clone` is not satisfied
+error[E0277]: the trait bound `CanEditBot: Clone` is not satisfied
+  --> tests/ui/capability_not_clone.rs:16:12
+   |
+16 |     need::<CanEditBot>();
+   |            ^^^^^^^^^^ the trait `Clone` is not implemented for `CanEditBot`
+   |
+note: required by a bound in `need`
+  --> tests/ui/capability_not_clone.rs:9:12
+   |
+ 9 | fn need<T: Clone>() {}
+   |            ^^^^^ required by this bound in `need`
+
+error[E0277]: the trait bound `CanPublishBot: Clone` is not satisfied
   --> tests/ui/capability_not_clone.rs:17:12
    |
-17 |     need::<CanEditKb>();
-   |            ^^^^^^^^^ the trait `Clone` is not implemented for `CanEditKb`
+17 |     need::<CanPublishBot>();
+   |            ^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanPublishBot`
+   |
+note: required by a bound in `need`
+  --> tests/ui/capability_not_clone.rs:9:12
+   |
+ 9 | fn need<T: Clone>() {}
+   |            ^^^^^ required by this bound in `need`
+
+error[E0277]: the trait bound `CanResumeBot: Clone` is not satisfied
+  --> tests/ui/capability_not_clone.rs:18:12
+   |
+18 |     need::<CanResumeBot>();
+   |            ^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanResumeBot`
    |
 note: required by a bound in `need`
   --> tests/ui/capability_not_clone.rs:9:12
@@ -71,9 +83,9 @@ note: required by a bound in `need`
    |            ^^^^^ required by this bound in `need`
 
 error[E0277]: the trait bound `CanManageTags: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:18:12
+  --> tests/ui/capability_not_clone.rs:19:12
    |
-18 |     need::<CanManageTags>();
+19 |     need::<CanManageTags>();
    |            ^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanManageTags`
    |
 note: required by a bound in `need`
@@ -83,9 +95,9 @@ note: required by a bound in `need`
    |            ^^^^^ required by this bound in `need`
 
 error[E0277]: the trait bound `CanReception: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:19:12
+  --> tests/ui/capability_not_clone.rs:20:12
    |
-19 |     need::<CanReception>();
+20 |     need::<CanReception>();
    |            ^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanReception`
    |
 note: required by a bound in `need`
@@ -95,9 +107,9 @@ note: required by a bound in `need`
    |            ^^^^^ required by this bound in `need`
 
 error[E0277]: the trait bound `CanEditSharedResponses: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:20:12
+  --> tests/ui/capability_not_clone.rs:21:12
    |
-20 |     need::<CanEditSharedResponses>();
+21 |     need::<CanEditSharedResponses>();
    |            ^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `CanEditSharedResponses`
    |
 note: required by a bound in `need`
@@ -107,9 +119,9 @@ note: required by a bound in `need`
    |            ^^^^^ required by this bound in `need`
 
 error[E0277]: the trait bound `Principal: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:21:12
+  --> tests/ui/capability_not_clone.rs:22:12
    |
-21 |     need::<Principal>();
+22 |     need::<Principal>();
    |            ^^^^^^^^^ the trait `Clone` is not implemented for `Principal`
    |
 note: required by a bound in `need`
@@ -119,9 +131,9 @@ note: required by a bound in `need`
    |            ^^^^^ required by this bound in `need`
 
 error[E0277]: the trait bound `domain::decide::Command: Clone` is not satisfied
-  --> tests/ui/capability_not_clone.rs:22:12
+  --> tests/ui/capability_not_clone.rs:23:12
    |
-22 |     need::<Command>();
+23 |     need::<Command>();
    |            ^^^^^^^ the trait `Clone` is not implemented for `domain::decide::Command`
    |
 note: required by a bound in `need`

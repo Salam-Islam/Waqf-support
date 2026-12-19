@@ -2,7 +2,7 @@
 //! revérifiés avec la liste du jour, constats complets, empreinte du contenu seulement pour un plan prêt. Textes
 //! inventés.
 
-use domain::authz::{CanEditKb, can_edit_kb};
+use domain::authz::{CanEditBot, can_edit_bot};
 use domain::bot::{
     Code, Edit, Finding, Label, Level, Line, Message, Outline, Place, Texts, TopicId, TopicKind, TopicMark,
 };
@@ -113,8 +113,8 @@ async fn revise(pool: &PgPool, id: &str, lang: &str, revision: i32, text: &str, 
     Ok(())
 }
 
-fn editor() -> R<CanEditKb> {
-    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+fn editor() -> R<CanEditBot> {
+    Ok(can_edit_bot(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
 }
 
 fn op(n: u32) -> R<BotOpId> {

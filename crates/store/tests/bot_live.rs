@@ -1,10 +1,11 @@
 //! P5-T3b3a : arrêter et relancer le bot (BOT §6.6, §7, V4). Tout agent arrête, avec un motif en liste fermée ;
-//! l'administrateur seul relance, s'il y a au moins deux administrateurs actifs ; la version désignée ne change pas ;
-//! pointeur, alerte et audit écrits ensemble ou pas du tout.
+//! relance qui a le droit D12 (G11 après un arrêt « compte à risque »), s'il y a au moins deux administrateurs actifs ;
+//! la version désignée ne change pas ; pointeur, alerte et audit écrits ensemble ou pas du tout.
 
-use domain::authz::{can_admin, can_note};
+use domain::authz::{can_note, can_resume_bot};
 use domain::bot::StopReason;
 use domain::response::AllowedLinks;
+use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::{AgentId, Timestamp};
 use sqlx::PgPool;
@@ -31,12 +32,17 @@ async fn stop(pool: &PgPool, reason: StopReason) -> Result<Live, BotStoreError> 
 }
 
 async fn resume(pool: &PgPool) -> Result<Live, BotStoreError> {
-    let principal = testkit::active_principal(AgentId::parse(ADMIN).map_err(|_| BotStoreError::Corrupt)?, Role::Admin)
-        .map_err(|_| BotStoreError::Corrupt)?;
-    let cap = can_admin(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await
+}
+
+/// Relance par `id`, avec le rôle et les droits en plus donnés.
+async fn resume_as(conn: &mut sqlx::PgConnection, id: &str, role: Role, extras: Extras) -> Result<Live, BotStoreError> {
+    let agent = AgentId::parse(id).map_err(|_| BotStoreError::Corrupt)?;
+    let principal = testkit::active_principal_with(agent, role, extras).map_err(|_| BotStoreError::Corrupt)?;
+    let cap = can_resume_bot(&principal).map_err(|_| BotStoreError::Corrupt)?;
     let allowed = AllowedLinks::parse(&["aide.example.org/articles"]).map_err(|_| BotStoreError::Corrupt)?;
-    bot_live::resume(&mut conn, None, &cap, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
+    bot_live::resume(conn, None, &cap, &allowed, now().map_err(|_| BotStoreError::Corrupt)?).await
 }
 
 async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
@@ -258,5 +264,82 @@ async fn ac_p5_t14_owner_counts_as_admin_for_bot(pool: PgPool) -> R {
     .await?;
     assert_eq!(alerts, [ADMIN, ADMIN2]);
     assert_eq!(resume(&pool).await, Ok(Live::Running { version: 2 }));
+    Ok(())
+}
+
+/// P5-T14c2b (G11, SPEC §0) : le droit D12 donné à un agent relance le bot, sauf après un arrêt pour « compte peut-être
+/// volé » : alors seul un administrateur ou un propriétaire relance, et le refus ne change rien.
+#[sqlx::test]
+async fn ac_p5_t14_account_at_risk_resume_admin_only(pool: PgPool) -> R {
+    setup(&pool, true).await?;
+    let delegated = Extras::from_list(&[Extra::ResumeBot]);
+    stop(&pool, StopReason::AccountAtRisk).await?;
+    // Sous le rôle de l'application : le verrou partagé sur `agents` et l'audit du refus lui sont permis.
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("account_at_risk"));
+    // Le refus, signe possible d'un compte volé, est gardé à l'audit.
+    let (actor, details): (Option<String>, serde_json::Value) =
+        sqlx::query_as("SELECT actor_id::text, details FROM audit.audit_log WHERE action LIKE 'bot.resume%'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(actor.as_deref(), Some(AGENT));
+    assert_eq!(details, serde_json::json!({"version": 2, "cause": "admin_only"}));
+    assert_eq!(resume_as(&mut conn, ADMIN2, Role::Owner, Extras::EMPTY).await, Ok(Live::Running { version: 2 }));
+    // Autre motif : l'agent qui a reçu D12 relance, et c'est lui qui est noté.
+    stop(&pool, StopReason::WrongAnswer).await?;
+    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Ok(Live::Running { version: 2 }));
+    let by: Option<String> = sqlx::query_scalar("SELECT changed_by::text FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(by.as_deref(), Some(AGENT));
+    Ok(())
+}
+
+/// P5-T14c2b (G11) : un arrêt pour « compte à risque » sur un bot déjà arrêté pour un autre motif aggrave le motif,
+/// avec audit et alerte ; jamais l'inverse. Sinon un compte volé qui a D12 arrêterait d'abord avec un motif bénin, puis
+/// relancerait malgré l'alerte d'un collègue.
+#[sqlx::test]
+async fn ac_p5_t14_account_at_risk_stop_escalates(pool: PgPool) -> R {
+    setup(&pool, true).await?;
+    stop(&pool, StopReason::Other).await?;
+    assert_eq!(stop(&pool, StopReason::AccountAtRisk).await, Ok(Live::Stopped { version: Some(2) }));
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("account_at_risk"));
+    let reasons: Vec<String> =
+        sqlx::query_scalar("SELECT details->>'reason' FROM audit.audit_log WHERE action = 'bot.stopped' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(reasons, ["other", "account_at_risk"]);
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 4);
+    // Ni second effet, ni retour à un motif plus doux.
+    stop(&pool, StopReason::AccountAtRisk).await?;
+    stop(&pool, StopReason::WrongAnswer).await?;
+    let reason: Option<String> = sqlx::query_scalar("SELECT stop_reason FROM bot_live").fetch_one(&pool).await?;
+    assert_eq!(reason.as_deref(), Some("account_at_risk"));
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'bot.stopped'").await?, 2);
+    let mut conn = pool.acquire().await?;
+    let delegated = Extras::from_list(&[Extra::ResumeBot]);
+    assert_eq!(resume_as(&mut conn, AGENT, Role::Agent, delegated).await, Err(BotStoreError::AdminOnly));
+    Ok(())
+}
+
+/// P5-T14c2b (relecture Fable du bot, 17 déc. 2026) : les administrateurs sont comptés sous verrou. Une désactivation
+/// en cours, pas encore validée, fait attendre la relance au lieu de la laisser compter un administrateur qui part.
+#[sqlx::test]
+async fn ac_p5_t14_resume_counts_admins_under_lock(pool: PgPool) -> R {
+    setup(&pool, true).await?;
+    stop(&pool, StopReason::Broken).await?;
+    let mut leaving = pool.begin().await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
+        .bind(ADMIN2)
+        .execute(&mut *leaving)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET lock_timeout = '200ms'").execute(&mut *conn).await?;
+    let waited = resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await;
+    assert_eq!(waited, Err(BotStoreError::Database { code: Some("55P03".to_owned()) }));
+    leaving.commit().await?;
+    assert_eq!(resume_as(&mut conn, ADMIN, Role::Admin, Extras::EMPTY).await, Err(BotStoreError::TooFewAdmins));
     Ok(())
 }

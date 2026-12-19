@@ -1,12 +1,17 @@
 //! Arrêter et relancer le bot (BOT §6.6, §7, V4). La version désignée ne change pas. Tout agent arrête, avec un motif
-//! en liste fermée ; l'administrateur seul relance, et seulement s'il y a au moins deux administrateurs actifs et si la
-//! version passe de nouveau le contrôle du chargement (empreintes, audit, liens du jour).
+//! en liste fermée ; relance qui a le droit D12 (administrateur, propriétaire, ou agent à qui on l'a donné), mais après un
+//! arrêt pour « compte peut-être volé » seul un administrateur ou un propriétaire relance (G11). Il faut au moins deux
+//! administrateurs actifs, comptés sous verrou, et que la version passe de nouveau le contrôle du chargement
+//! (empreintes, audit, liens du jour).
 //! Pointeur, alerte aux administrateurs et audit sont écrits dans la même transaction. Arrêter un bot arrêté ou relancer
-//! un bot en marche ne fait rien (double clic).
-//! Capacités provisoires (`CanNote`, `CanAdmin`) : celles du bot et la clé d'accès viennent en P5-T3c.
+//! un bot en marche ne fait rien (double clic), sauf un arrêt pour « compte à risque » sur un bot arrêté pour un autre
+//! motif : le motif est aggravé (jamais l'inverse), avec audit et alerte, pour que G11 ne se contourne pas en arrêtant
+//! d'abord avec un motif bénin.
+//! Arrêter exige provisoirement `CanNote` (D9 dans SPEC §0, même population aujourd'hui) ; la clé d'accès de la
+//! relance vient en P5-T3c.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
-use domain::authz::{CanAdmin, CanNote};
+use domain::authz::{CanNote, CanResumeBot};
 use domain::bot::StopReason;
 use domain::response::{AllowedLinks, ResponseError};
 use domain::{AgentId, Timestamp};
@@ -18,7 +23,7 @@ use crate::bot::{BotStoreError, Live, live};
 use crate::bot_review::{content_of, record_digest};
 
 /// Administrateurs actifs exigés pour relancer (V4).
-const ADMINS_TO_RESUME: i64 = 2;
+const ADMINS_TO_RESUME: usize = 2;
 
 pub async fn stop(
     conn: &mut PgConnection,
@@ -29,6 +34,11 @@ pub async fn stop(
     let mut tx = conn.begin().await?;
     let version = match locked(&mut tx).await? {
         Live::Running { version } => version,
+        Live::Stopped { version: Some(version) }
+            if reason == StopReason::AccountAtRisk && stop_reason(&mut tx).await? != Some(reason) =>
+        {
+            version
+        }
         stopped => return Ok(stopped),
     };
     change(&mut tx, "stopped", Some(reason), Some(agent.agent()), now).await?;
@@ -43,7 +53,7 @@ pub async fn stop(
 pub async fn resume(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
-    admin: &CanAdmin,
+    resumer: &CanResumeBot,
     allowed: &AllowedLinks,
     now: Timestamp,
 ) -> Result<Live, BotStoreError> {
@@ -53,22 +63,33 @@ pub async fn resume(
         Live::Stopped { version: None } => return Err(BotStoreError::NoVersion),
         running => return Ok(running),
     };
-    let admins: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL")
-            .fetch_one(&mut *tx)
-            .await?;
-    if admins < ADMINS_TO_RESUME {
+    let number = as_i64(version)?;
+    let actor = AuditActor::Agent(resumer.agent());
+    if stop_reason(&mut tx).await? == Some(StopReason::AccountAtRisk) && !resumer.administers() {
+        // Signe possible d'un compte volé : le refus est gardé à l'audit.
+        let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code("admin_only")?))];
+        record(&mut tx, actor, "bot.resume.refused", details).await?;
+        tx.commit().await?;
+        return Err(BotStoreError::AdminOnly);
+    }
+    // Verrou partagé sur deux administrateurs actifs : leur désactivation ou leur rétrogradation simultanée attend la
+    // fin de la relance, le compte reste juste jusqu'au COMMIT.
+    let admins: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM agents WHERE role IN ('admin', 'owner') AND disabled_at IS NULL ORDER BY id LIMIT 2
+         FOR SHARE",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if admins.len() < ADMINS_TO_RESUME {
         return Err(BotStoreError::TooFewAdmins);
     }
     // Même contrôle qu'au chargement : une version refusée (réécrite en base, lien sorti de la liste, illisible) ne se
     // relance pas. Le refus est noté à l'audit ; le bot reste arrêté, motif gardé.
-    let number = as_i64(version)?;
     let row = version_row(&mut tx, number).await?;
     let audit = match audit_reader {
         Some(reader) => Some(audited(reader, number).await?),
         None => None,
     };
-    let actor = AuditActor::Agent(admin.agent());
     if let Some(cause) = verdict(&row, number, allowed, audit) {
         let details = vec![("version", AuditValue::Int(number)), ("cause", AuditValue::Code(code(cause.code())?))];
         record(&mut tx, actor, "bot.resume.refused", details).await?;
@@ -78,7 +99,7 @@ pub async fn resume(
             LoadCause::Tampered | LoadCause::Unreadable => BotStoreError::Corrupt,
         });
     }
-    change(&mut tx, "running", None, Some(admin.agent()), now).await?;
+    change(&mut tx, "running", None, Some(resumer.agent()), now).await?;
     let event = record(&mut tx, actor, "bot.resumed", vec![("version", AuditValue::Int(number))]).await?;
     alert(&mut tx, "bot_resumed", event).await?;
     tx.commit().await?;
@@ -132,6 +153,13 @@ pub async fn check_instance(conn: &mut PgConnection, now: Timestamp) -> Result<I
     }
     tx.commit().await?;
     Ok(found)
+}
+
+/// Motif de l'arrêt en cours ; un motif hors liste rend le pointeur illisible, jamais une relance permise.
+async fn stop_reason(tx: &mut Transaction<'_, Postgres>) -> Result<Option<StopReason>, BotStoreError> {
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT stop_reason FROM bot_live WHERE id = 1").fetch_one(&mut **tx).await?;
+    stored.map(|code| StopReason::parse(&code).ok_or(BotStoreError::Corrupt)).transpose()
 }
 
 /// Le pointeur, verrouillé : deux gestes passent l'un après l'autre.

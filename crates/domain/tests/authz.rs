@@ -22,7 +22,8 @@ fn active(n: u128, role: Role) -> Result<Principal, Box<dyn std::error::Error>> 
 }
 
 /// Ce qu'un rôle peut faire, d'après SPEC §0. `✓` = permis.
-/// Colonnes : répondre, note, traiter (assigner, taguer, statut), administrer, éditer la base de connaissances, inviter.
+/// Colonnes : répondre, note, traiter (assigner, taguer, statut), réception (D23, administrateur), modifier le bot,
+/// inviter.
 const MATRIX: [(Role, [bool; 6]); 5] = [
     (Role::Admin, [true, true, true, true, true, true]),
     (Role::Agent, [true, true, true, false, false, false]),
@@ -49,8 +50,8 @@ fn granted(p: &Principal) -> [bool; 6] {
         authz::can_reply(p).is_ok(),
         authz::can_note(p).is_ok(),
         authz::can_assign(p).is_ok(),
-        authz::can_admin(p).is_ok(),
-        authz::can_edit_kb(p).is_ok(),
+        authz::can_reception(p).is_ok(),
+        authz::can_edit_bot(p).is_ok(),
         authz::can_invite_agent(p).is_ok(),
     ]
 }
@@ -127,8 +128,8 @@ const RIGHTS_OF: [&[Right]; 6] = [
     &[Right::HandleConversations],
     &[Right::HandleConversations],
     &[Right::HandleConversations],
-    &[Right::Settings],
-    &[Right::EditBot, Right::PublishBot, Right::EditHelpCenter, Right::PublishHelpCenter],
+    &[Right::Reception],
+    &[Right::EditBot],
     &[Right::ManageTeam],
 ];
 
@@ -162,11 +163,7 @@ fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
     }
     // Agent : 256 - 64 - 64 + 16 = 144 combinaisons valides ; les 4 autres rôles n'admettent que la combinaison vide.
     assert_eq!(refused, 5 * 256 - 144 - 4);
-    // Un seul droit du bot ne donne pas la capacité de la base de connaissances (elle garde aussi la mise en ligne) ;
-    // les quatre droits de `kb_editor` la donnent, comme à ce rôle.
-    let some = Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter]);
-    let partial = Principal::new(agent(1)?, Role::Agent, some, AccountState::Active)?;
-    assert_eq!(granted(&partial), [true, true, true, false, false, false]);
+    // Les quatre droits de `kb_editor` donnent ce que donne ce rôle.
     let four = [Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter, Extra::PublishHelpCenter];
     let editor = Principal::new(agent(1)?, Role::Agent, Extras::from_list(&four), AccountState::Active)?;
     assert_eq!(granted(&editor), granted(&active(1, Role::KbEditor)?));
@@ -275,5 +272,50 @@ fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
     assert_eq!(authz::can_manage_tags(&tags).map(|c| c.agent()), Ok(agent(3)?));
     assert_eq!(authz::can_reception(&active(3, Role::Admin)?).map(|c| c.agent()), Ok(agent(3)?));
     assert_eq!(authz::can_edit_shared_responses(&tags).err(), Some(Denied::Role));
+    Ok(())
+}
+
+/// P5-T14c2b : capacités du bot, recopiées à la main de SPEC §0 : modifier (D10), mettre en ligne et revenir à une
+/// version (D11), relancer (D12). La relance dit aussi si l'auteur administre (G11 : après un arrêt « compte peut-être
+/// volé », seul un administrateur ou un propriétaire relance).
+fn bot_gestures(p: &Principal) -> [bool; 4] {
+    [
+        authz::can_edit_bot(p).is_ok(),
+        authz::can_publish_bot(p).is_ok(),
+        authz::can_resume_bot(p).is_ok(),
+        authz::can_resume_bot(p).is_ok_and(|cap| cap.administers()),
+    ]
+}
+
+#[test]
+fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            let Ok(access) = Access::new(role, extras) else { continue };
+            let p = Principal::new(agent(4)?, role, extras, AccountState::Active)?;
+            let expected = [
+                access.allows(Right::EditBot),
+                access.allows(Right::PublishBot),
+                access.allows(Right::ResumeBot),
+                access.allows(Right::ResumeBot) && matches!(role, Role::Admin | Role::Owner),
+            ];
+            assert_eq!(bot_gestures(&p), expected, "{role:?} {bits:#010b}");
+        }
+    }
+    for (role, expected) in [
+        (Role::Admin, [true; 4]),
+        (Role::Owner, [true; 4]),
+        (Role::KbEditor, [true, true, false, false]),
+        (Role::Agent, [false; 4]),
+        (Role::Viewer, [false; 4]),
+    ] {
+        assert_eq!(bot_gestures(&active(4, role)?), expected, "{role:?}");
+    }
+    let resume = Principal::new(agent(4)?, Role::Agent, Extras::from_list(&[Extra::ResumeBot]), AccountState::Active)?;
+    assert_eq!(bot_gestures(&resume), [false, false, true, false]);
+    assert_eq!(authz::can_resume_bot(&resume).map(|c| c.agent()), Ok(agent(4)?));
+    assert_eq!(authz::can_edit_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
+    assert_eq!(authz::can_publish_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
     Ok(())
 }

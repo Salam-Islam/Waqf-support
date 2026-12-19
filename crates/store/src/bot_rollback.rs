@@ -5,9 +5,9 @@
 //! plus les gestes. Les écarts entre ce contenu et la version remise y sont marqués (`bot_discarded`) : la mise en
 //! ligne suivante est refusée tant qu'il en reste. Hors du quota des mises en ligne, avec son propre quota par compte
 //! (`BOT_ROLLBACK_PER_DAY_MAX`). Seule la version précédente se remet ainsi : une autre attend l'accord d'une
-//! deuxième personne (V1, P5-T3c). Capacité provisoire `CanEditKb`, comme la mise en ligne.
+//! deuxième personne (V1, P5-T3c). Exige `CanPublishBot` (D11), comme la mise en ligne.
 
-use domain::authz::CanEditKb;
+use domain::authz::CanPublishBot;
 use domain::bot::{Change, Message, TextAt, diff};
 use domain::response::{AllowedLinks, ResponseError};
 use domain::{BotOpId, Timestamp, limits};
@@ -37,7 +37,7 @@ pub struct Rollback {
 pub async fn rollback(
     conn: &mut PgConnection,
     audit_reader: Option<&mut PgConnection>,
-    editor: &CanEditKb,
+    editor: &CanPublishBot,
     ask: Rollback,
     allowed: &AllowedLinks,
     now: Timestamp,
@@ -71,7 +71,7 @@ type Audited = Option<(String, String, Option<String>)>;
 
 async fn once(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanPublishBot,
     ask: Rollback,
     audit: Option<Audited>,
     allowed: &AllowedLinks,

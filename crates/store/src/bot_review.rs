@@ -6,7 +6,7 @@
 //! Un texte stocké qui ne passe plus les règles du jour, autres que la liste des liens, rend le bot illisible (`Corrupt`).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditValue};
-use domain::authz::CanEditKb;
+use domain::authz::CanPublishBot;
 use domain::bot::Message;
 use domain::bot::{Finding, Outline, Ready, ResponseUse, TopicKind, check, ready};
 use domain::response::{AllowedLinks, ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind};
@@ -197,7 +197,7 @@ pub struct Publish {
 /// changer l'état (arrêté le reste), gestes vidés, alerte à chaque administrateur, audit. Rend le numéro de la version.
 pub async fn publish(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanPublishBot,
     ask: Publish,
     allowed: &AllowedLinks,
     now: Timestamp,
@@ -224,7 +224,7 @@ pub async fn publish(
 /// Version déjà créée par cette opération et cet auteur : son numéro et son empreinte de contenu.
 pub(crate) async fn replayed(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanPublishBot,
     op: BotOpId,
 ) -> Result<Option<(i64, Vec<u8>)>, BotStoreError> {
     Ok(sqlx::query_as(
@@ -238,7 +238,7 @@ pub(crate) async fn replayed(
 
 async fn publish_once(
     conn: &mut PgConnection,
-    editor: &CanEditKb,
+    editor: &CanPublishBot,
     ask: Publish,
     allowed: &AllowedLinks,
     now: Timestamp,
