@@ -198,7 +198,7 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
     let order = ["premier-message", "réponse-envoyée", "dernier-message", "réponse-échouée"];
     let positions = order.iter().map(|t| at(t)).collect::<Result<Vec<_>, _>>()?;
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "ordre chronologique : {positions:?}");
-    let articles: Vec<&str> = html.split("<article ").skip(1).collect();
+    let articles: Vec<&str> = html.split("<article ").skip(1).filter_map(|a| a.split("</article>").next()).collect();
     assert_eq!(articles.len(), 4);
     let kinds: Vec<bool> = articles.iter().map(|a| a.starts_with("class=\"message message-inbound\"")).collect();
     assert_eq!(kinds, [true, false, true, false], "reçu au début, réponse de l'agent à la fin");
@@ -232,7 +232,7 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
 }
 
 /// P1-T8e : un séparateur par jour (UTC) avant le premier message de ce jour, « Aujourd'hui » pour le jour courant,
-/// une étoile décorative de chaque côté.
+/// sans étoile depuis P1-T21c (le motif n'a que quatre places, CIBLE §5).
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -249,9 +249,8 @@ async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
     assert_eq!(days.len(), 2, "trois messages sur deux jours : {days:?}");
     assert!(days[0].contains(r#"<time dir="ltr" datetime="2026-10-21">2026-10-21</time>"#), "{days:?}");
     assert!(days[1].contains("Aujourd'hui") || days[1].contains("Aujourd&#39;hui"), "{days:?}");
-    let star = r#"<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>"#;
-    assert!(days.iter().all(|d| d.matches(star).count() == 2), "{days:?}");
-    let (first, today, second) = (at("premier-message")?, at("</svg>Aujourd")?, at("réponse-envoyée")?);
+    assert!(days.iter().all(|d| !d.contains("khatim")), "{days:?}");
+    let (first, today, second) = (at("premier-message")?, at("<p class=\"day\">Aujourd")?, at("réponse-envoyée")?);
     assert!(at("<p class=\"day\">")? < first && first < today && today < second && second < at("dernier-message")?);
     Ok(())
 }
@@ -272,7 +271,7 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
         .await?;
     let done = conv(&pool, &verified, "close", "resolved", 60).await?;
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau de détails absent")?;
+    let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau de détails absent")?;
     // Le statut est dans l'en-tête, plus dans le panneau (P1-T20 : chaque fait une fois).
     for term in ["Assignée à", "Priorité"] {
         assert!(
@@ -308,10 +307,10 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     );
     let (_, html) = get(&app, &format!("/c/WS-{taken}?view=open"), &agent).await?;
     assert!(!html.contains("Me l&#39;assigner") && !html.contains("Me l'assigner"), "déjà assignée");
-    // Pour qui répond, la mise en garde est sur la ligne du destinataire seulement (P1-T20g).
-    assert!(html.contains("adresse pas vérifiée") && !html.contains("Adresse vérifiée"), "{html}");
+    // L'état de l'adresse ne se dit que s'il y a un problème, à côté du nom (P1-T21c, CIBLE §2 principe 6).
+    assert!(html.contains("adresse inconnue") && !html.contains("Adresse vérifiée"), "{html}");
     let (_, html) = get(&app, &format!("/c/WS-{free}?view=open"), &agent).await?;
-    assert!(html.contains("Adresse vérifiée") && !html.contains("Adresse non vérifiée"));
+    assert!(!html.contains("Adresse vérifiée") && !html.contains("adresse inconnue"));
     assert!(html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"));
     // Actions : « Reporter » (menu de délais sous un bouton-icône nommé ; 1 jour porte le raccourci z, P1-T20b) et
     // « Résoudre » (pastille sombre, raccourci e) en en-tête ; le reste dans « Autres actions ».
@@ -321,7 +320,7 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     assert!(html.contains(snooze) && html.contains(one_day), "{html}");
     assert!(html.contains("data-shortcut=\"e\">Résoudre</button>"), "{html}");
     let page = without_palette(&html);
-    let (head, side) = page.split_once("<aside ").ok_or("aside")?;
+    let (head, side) = page.split_once("<details class=\"fiche\"").ok_or("détails")?;
     assert!(head.contains("Reporter") && head.contains("Résoudre") && !head.contains("Classer en spam"), "en-tête");
     assert!(side.contains("Autres actions") && side.contains("Classer en spam"), "{side}");
     assert!(head.matches("/status\"").count() == 6, "Résoudre et les cinq délais de Reporter en en-tête");
@@ -344,7 +343,7 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {
         assert!(!html.contains(forbidden), "{forbidden} : {html}");
     }
-    assert!(html.contains("Assignée à") && html.contains("Adresse vérifiée"), "le viewer lit les détails");
+    assert!(html.contains("Assignée à") && html.contains("nadia@example.net"), "le viewer lit les détails");
     Ok(())
 }
 
@@ -362,7 +361,7 @@ async fn ac_p1_t8d_recent_requests_same_contact(pool: PgPool) -> R<()> {
     conv(&pool, &other, "autre-contact", "open", 20).await?;
     let admin_change = conv(&pool, &nadia, "changement-admin", "open", 500).await?;
     let (_, html) = get(&app, &format!("/c/WS-{current}?view=open"), &agent).await?;
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
+    let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
     assert!(aside.contains("Demandes récentes"), "{aside}");
     // Les demandes listées, sans le lien « Voir tout l'historique » (P1-T15b) qui suit la liste.
     let (_, list) = aside.split_once("<ul class=\"recent\">").ok_or("liste")?;
@@ -410,7 +409,7 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
         "{html}"
     );
     assert!(html.contains("placeholder=\"Votre réponse…\""), "{html}");
-    assert!(html.contains(">Envoyer</button>"), "{html}");
+    assert!(html.contains("<button class=\"btn pan\">Envoyer à <bdi>"), "{html}");
     Ok(())
 }
 
@@ -482,10 +481,10 @@ async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
     let [day_before, first, second, reply, flagged, after] = all.as_slice() else {
         return Err(format!("six messages attendus : {}", all.len()).into());
     };
-    let avatar = "<span class=\"avatar\" aria-hidden=\"true\">I</span>";
+    // Plus de carreau d'initiale depuis P1-T21c : le nom seul.
     for a in [day_before, first, flagged] {
         assert!(a.starts_with("class=\"message message-inbound\">"), "{a}");
-        assert!(a.contains(avatar) && a.contains("<bdi>imam Youssef</bdi>"), "{a}");
+        assert!(!a.contains("avatar") && a.contains("<bdi>imam Youssef</bdi>"), "{a}");
     }
     // L'en-tête précède la bulle ; un message reçu dit son canal.
     let (head, _) = first.split_once("<div class=\"bubble\">").ok_or("bulle")?;
@@ -498,9 +497,9 @@ async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
     assert!(second.contains("<bdi>imam Youssef</bdi>"), "le nom reste écrit, le style le masque : {second}");
     assert!(second.contains("<time dir=\"ltr\" datetime=\"20"), "l'heure reste : {second}");
     // Après un message venu d'une autre adresse (le message signalé), l'auteur est de nouveau montré.
-    assert!(after.starts_with("class=\"message message-inbound\">"), "{after}");
+    assert!(after.starts_with("class=\"message message-inbound dernier\">"), "{after}");
     assert!(reply.starts_with("class=\"message message-outbound\">"), "{reply}");
-    assert!(reply.contains("<span class=\"avatar avatar-agent\" aria-hidden=\"true\">A</span>"), "{reply}");
+    assert!(!reply.contains("avatar"), "{reply}");
     assert!(!reply.contains("#mail"), "{reply}");
     Ok(())
 }
@@ -649,7 +648,7 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R
     assert!(yusuf.contains("Assignée à") && yusuf.contains("Yusuf") && !yusuf.contains("Doublon possible"), "{yusuf}");
     let twin_item = item(twin);
     assert!(twin_item.contains("Non assignée") && twin_item.contains("Doublon possible"), "{twin_item}");
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
+    let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
     assert!(aside.contains(&format!("WS-{done}?view=open")), "le panneau garde l'historique : {aside}");
     let marked = aside.split("<li").find(|li| li.contains(&format!("WS-{stranger}?"))).ok_or("provisoire")?;
     assert!(marked.contains("adresse non confirmée"), "{marked}");
@@ -809,16 +808,17 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     .execute(&pool)
     .await?;
     let (_, html) = get(&app, &format!("/c/WS-{paused}"), &agent).await?;
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau de détails absent")?;
+    let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau de détails absent")?;
     assert!(!aside.contains(">Statut<") && !aside.contains("En pause"), "{aside}");
-    assert!(aside.contains(">Reprise<") && aside.contains("class=\"snoozed-until\""), "{aside}");
-    assert!(html.contains("<span class=\"badge badge-status\">En pause</span>"), "{html}");
+    // P1-T21c : la reprise se lit sur la ligne d'état de notre moitié, plus dans les détails.
+    assert!(!aside.contains("snoozed-until"), "{aside}");
+    assert!(html.contains("<p class=\"statut\">En pause · reprise <span class=\"snoozed-until\">"), "{html}");
     let form = html.split(&format!("hx-post=\"/c/WS-{paused}/reply\"")).nth(1).ok_or("formulaire")?;
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
     let recipient = form.split("<p class=\"reply-recipient\"").nth(1).ok_or("ligne du destinataire")?;
     let recipient = recipient.split("</p>").next().ok_or("fin")?;
     assert!(
-        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && recipient.contains("pas vérifiée"),
+        recipient.contains("<bdi dir=\"ltr\">bilal@example.net</bdi>") && html.contains("adresse inconnue"),
         "{recipient}"
     );
     // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
@@ -838,7 +838,7 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     let (_, html) = get(&app, &format!("/c/WS-{open}"), &agent).await?;
     let form = html.split(&format!("hx-post=\"/c/WS-{open}/reply\"")).nth(1).ok_or("formulaire")?;
     let form = form.split("</form>").next().ok_or("fin du formulaire")?;
-    assert!(form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !form.contains("pas vérifiée"), "{form}");
+    assert!(form.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>") && !html.contains("adresse inconnue"), "{form}");
     Ok(())
 }
 
@@ -863,24 +863,24 @@ async fn ac_p1_t20_conversation_screen_stays_compact(pool: PgPool) -> R<()> {
     let (summary, list) = banner.split_once("</summary>").ok_or("résumé")?;
     assert!(summary.contains("<span class=\"count\">1</span>") && summary.contains("Doublon possible"), "{summary}");
     assert!(list.contains(&format!("href=\"/c/WS-{twin}?view=open\"")), "{list}");
-    // En-tête : le nom, puis numéro et statut sur la même ligne ; le sujet seul sur la ligne suivante.
+    // En-tête : le nom, puis numéro et alerte sur la même ligne ; le sujet sur la suivante (le statut est dans notre
+    // moitié depuis P1-T21c).
     let (_, header) = html.split_once("<header class=\"conv-header\">").ok_or("en-tête")?;
     let (header, _) = header.split_once("</header>").ok_or("fin de l'en-tête")?;
     let (title, rest) = header.split_once("</h1>").ok_or("titre")?;
     assert!(title.contains("<bdi>Nadia</bdi>"), "{title}");
     let (line, subject) = rest.split_once("<p class=\"conv-sub\">").ok_or("ligne du sujet")?;
-    assert!(line.contains(&format!(">WS-{current}<")) && line.contains("badge-status"), "{line}");
+    assert!(line.contains(&format!(">WS-{current}<")) && line.contains("badge-alerte"), "{line}");
     let (subject, _) = subject.split_once("</p>").ok_or("fin du sujet")?;
     assert_eq!(subject, "<bdi>Horaires faux depuis lundi</bdi>", "{subject}");
-    // Une seule mise en garde sur l'adresse pour qui répond.
-    assert_eq!(html.matches("pas vérifiée").count() + html.matches("non vérifiée").count(), 1, "{html}");
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
-    assert!(!aside.contains("non vérifiée") && aside.contains("nadia@example.net"), "{aside}");
+    // Une seule mise en garde sur l'adresse, à côté du nom (P1-T21c).
+    assert_eq!(without_palette(&html).matches("adresse inconnue").count(), 1, "{html}");
+    let (_, aside) = html.split_once("<details class=\"fiche\"").ok_or("panneau")?;
+    assert!(!aside.contains("inconnue") && aside.contains("nadia@example.net"), "{aside}");
     assert!(html.contains("<p id=\"cancel-expired\" class=\"visually-hidden\" role=\"status\"></p>"), "{html}");
-    // Sans champ de réponse, le panneau garde la mise en garde.
+    // Sans champ de réponse, la mise en garde reste à côté du nom.
     let (_, html) = get(&app, &format!("/c/WS-{current}"), &viewer).await?;
-    let (_, aside) = html.split_once("<aside ").ok_or("panneau")?;
-    assert!(aside.contains("Adresse non vérifiée"), "{aside}");
+    assert_eq!(without_palette(&html).matches("adresse inconnue").count(), 1, "{html}");
     Ok(())
 }
 
@@ -923,5 +923,75 @@ async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> 
         let meta = badge(done)?;
         assert!(meta.contains("id=\"delivery-") && !meta.contains("hx-get"), "{done} : {meta}");
     }
+    Ok(())
+}
+
+/// Le fragment de `html` qui commence à `start` et finit au premier `end` qui suit.
+fn between<'a>(html: &'a str, start: &str, end: &str) -> R<&'a str> {
+    let (_, rest) = html.split_once(start).ok_or_else(|| format!("{start} absent"))?;
+    Ok(rest.split_once(end).ok_or_else(|| format!("{end} absent après {start}"))?.0)
+}
+
+/// P1-T21c (CIBLE §2 et §6) : la moitié du contact porte son nom, l'objet et le fil ; l'exception sur l'adresse est dite
+/// en mots, une seule fois, et seulement si l'adresse n'est pas vérifiée ; le dernier message du contact, s'il est court
+/// et le dernier du fil, est marqué pour la voix du contact en grand.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_contact_half_names_exception_in_words(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
+    let number = conv(&pool, &nadia, "Changement de responsable", "open", 60).await?;
+    msg(&pool, number, "inbound", "Bonjour, avez-vous pu faire le changement ?", 60, "none", false).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    let html = without_palette(&html);
+    let lettre = between(&html, "<section class=\"lettre\"", "</section>")?;
+    let header = between(lettre, "<header class=\"conv-header\">", "</header>")?;
+    assert!(header.contains("<h1><bdi>Nadia</bdi></h1>"), "{header}");
+    assert!(header.contains("<span class=\"badge-alerte pan\">adresse inconnue</span>"), "{header}");
+    assert!(header.contains("<bdi>Changement de responsable</bdi>"), "{header}");
+    assert_eq!(html.matches("adresse inconnue").count(), 1, "une seule mise en garde : {html}");
+    assert!(!html.contains("pas vérifiée") && !html.contains("non vérifiée"), "{html}");
+    let last = between(lettre, "<article class=\"message message-inbound dernier\"", "</article>")?;
+    assert!(last.contains("avez-vous pu faire le changement"), "{last}");
+    // Adresse vérifiée : aucune exception ; un message suivi de notre réponse n'est plus « dernier ».
+    let karim = new_contact(&pool, "Karim", "karim@example.net", true).await?;
+    let other = conv(&pool, &karim, "Écran", "open", 60).await?;
+    msg(&pool, other, "inbound", "Salam", 60, "none", false).await?;
+    msg(&pool, other, "public_reply", "Wa alaykum salam", 30, "sent", false).await?;
+    let (_, html) = get(&app, &format!("/c/WS-{other}"), &agent).await?;
+    assert!(!without_palette(&html).contains("adresse inconnue") && !html.contains(" dernier\""), "{html}");
+    Ok(())
+}
+
+/// P1-T21c (CIBLE §7) : notre moitié dit l'état de la demande sur une ligne, garde les détails derrière « + Détails »,
+/// et n'a qu'un bouton plein, « Envoyer à <nom> » ; plus de bouton plein sombre ni de colonne de détails.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
+    let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
+    let number = conv(&pool, &nadia, "Horaires", "open", 60).await?;
+    msg(&pool, number, "inbound", "Salam", 60, "none", false).await?;
+    sqlx::query("UPDATE conversations SET priority = 'urgent', assignee_id = $2::uuid WHERE number = $1")
+        .bind(number)
+        .bind(me.to_string())
+        .execute(&pool)
+        .await?;
+    let (_, html) = get(&app, &format!("/c/WS-{number}"), &agent).await?;
+    let html = without_palette(&html);
+    assert!(!html.contains("<aside") && !html.contains("button-dark") && !html.contains("button-accent"), "{html}");
+    let (before, nous) = html.split_once("<section class=\"nous\"").ok_or("moitié « nous » absente")?;
+    assert!(before.contains("<section class=\"lettre\""), "le contact vient avant nous");
+    let statut = between(nous, "<p class=\"statut\">", "</p>")?;
+    assert!(statut.contains("Ouverte") && statut.contains("urgente") && statut.contains("à moi"), "{statut}");
+    let fiche = between(nous, "<details class=\"fiche\" id=\"fiche\">", "</details>\n<p id=\"cancel-expired\"")?;
+    assert!(fiche.contains("<summary>") && fiche.contains("Détails"), "{fiche}");
+    for id in ["triage-assignee", "triage-priority", "triage-language", "status-spam"] {
+        assert!(fiche.contains(&format!("id=\"{id}\"")), "{id} dans les détails : {fiche}");
+    }
+    assert!(fiche.contains("nadia@example.net"), "l'adresse reste dans les détails : {fiche}");
+    assert_eq!(html.matches("class=\"btn pan\"").count(), 1, "un seul bouton plein : {html}");
+    let send = between(nous, "<button class=\"btn pan\">", "</button>")?;
+    assert_eq!(send, "Envoyer à <bdi>Nadia</bdi>", "{send}");
     Ok(())
 }

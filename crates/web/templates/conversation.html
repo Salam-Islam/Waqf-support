@@ -1,44 +1,12 @@
 {% extends "screen.html" %}
 {% macro rich_line(line, links) %}{% for part in line %}{% match part %}{% when Inline::Text(text) %}{{ text }}{% when Inline::Link(address) %}{% if links %}<a href="{{ address }}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">{{ address }}</bdi></a>{% else %}<bdi dir="ltr">{{ address }}</bdi>{% endif %}{% when Inline::Bold(text) %}<strong>{{ text }}</strong>{% when Inline::Named with { label, url } %}{% if links %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}</a>{% else %}{{ label }} (<bdi dir="ltr">{{ url }}</bdi>){% endif %}{% endmatch %}{% endfor %}{% endmacro %}
+{% block screen_class %} demande{% endblock %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
-{% block screen_class %} has-details{% endblock %}
 {% block main %}
+<section class="lettre">
 <header class="conv-header">
-<div class="conv-title">
-<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number">{{ number }}</span>{% if !open %} <span class="badge badge-status">{{ tr.msg(status) }}</span>{% endif %}</div>
-<p class="conv-sub"><bdi>{{ subject }}</bdi></p>
-</div>
-{%- if let Some(t) = triage %}
-{%- if !t.head.is_empty() %}
-<div class="conv-actions">
-{%- for (value, key, class) in t.head %}
-{%- if *value == "snooze" %}
-<details class="snooze-menu">
-<summary class="icon-button" aria-label="{{ tr.msg(key) }}" aria-keyshortcuts="z" title="{{ tr.msg(key) }} (Z : {{ tr.msg("snooze-1d") }})"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
-<div class="snooze-choices" role="group" aria-labelledby="snooze-for">
-<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
-{%- for (choice, label) in t.snooze %}
-<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ choice }}">
-{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
-<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
-</form>
-{%- endfor %}
-</div>
-</details>
-{%- else %}
-<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
-<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
-<input type="hidden" name="value" value="{{ value }}">
-{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
-<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#wake"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
-</form>
-{%- endif %}
-{%- endfor %}
-</div>
-{%- endif %}
-{%- endif %}
+<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte pan">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
+<p class="conv-sub"><bdi>{{ subject }}</bdi>{% for tg in tags %} <span class="etq"><bdi>{{ tg.label }}</bdi></span>{% endfor %}</p>
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
@@ -63,11 +31,9 @@
 {%- endif %}
 {%- for m in messages %}
 {%- if let Some(day) = m.day %}
-<p class="day"><svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg>{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}<svg class="icon khatim" aria-hidden="true"><use href="/static/waqf-icons.svg#khatim"/></svg></p>
+<p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
 {%- endif %}
-<article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}">
-
-<span class="avatar{% if !m.inbound %} avatar-agent{% endif %}" aria-hidden="true">{{ m.initial }}</span>
+<article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}">
 <div class="message-main">
 <p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
@@ -123,50 +89,48 @@
 <p id="resend-status-{{ m.id }}" role="status"></p>
 </form>
 {%- endif %}
-{%- if let Some(ms) = m.cancel %}
-<form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
-<input type="hidden" name="message" value="{{ m.id }}">
-<button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
-<span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
-<p id="cancel-status-{{ m.id }}" role="status"></p>
-</form>
-{%- endif %}
+
 </div>
 </article>
 {%- endfor %}
 </div>
-{%- if let Some(version) = reply_version %}
-<p id="cancel-expired" class="visually-hidden" role="status"></p>
-<form class="reply" hx-post="/c/{{ number }}/reply" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
-{#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
-<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
-<p class="reply-recipient" id="reply-recipient"{% if !email_verified %} role="note"{% endif %}>{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi>{% if !email_verified %} <span aria-hidden="true">·</span> <span class="unverified">{{ tr.msg("reply-unverified") }}</span>{% endif %}</p>
-<label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
-<p id="reply-insert-note" class="reply-insert-note" role="status"></p>
-<div id="reply-actions" class="reply-actions" hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
-{#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
-<template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
-<div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
-<button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
-<button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
-<button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
-</div><button type="button" class="button-link reply-preview" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><p class="reply-hint">{{ tr.msg("reply-hint") }}</p><div id="reply-status" role="status"></div><button class="button-accent">{{ tr.msg("reply-send") }}</button></div>
+</section>
+<section class="nous">
+<div class="statut-ligne">
+<p class="statut">{{ tr.msg(status) }}{% if let Some((iso, shown)) = snoozed_until %} · {{ tr.msg("statut-wakes") }} <span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span>{% endif %}{% if urgent %} · <span class="pri">{{ tr.msg(priority) }}</span>{% endif %} · {% if mine %}{{ tr.msg("statut-mine") }}{% else if assignee_name.is_empty() %}{{ tr.msg("statut-free") }}{% else %}<bdi>{{ assignee_name }}</bdi>{% endif %}</p>
+{%- if let Some(t) = triage %}
+{%- if !t.head.is_empty() %}
+<div class="conv-actions">
+{%- for (value, key, class) in t.head %}
+{%- if *value == "snooze" %}
+<details class="snooze-menu">
+<summary class="icon-button" aria-label="{{ tr.msg(key) }}" aria-keyshortcuts="z" title="{{ tr.msg(key) }} (Z : {{ tr.msg("snooze-1d") }})"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#snooze"/></svg></summary>
+<div class="snooze-choices" role="group" aria-labelledby="snooze-for">
+<p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
+{%- for (choice, label) in t.snooze %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ choice }}">
+{%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
+<button{% if *choice == "snooze" %} id="status-snooze" data-shortcut="z"{% endif %} class="button-link">{{ tr.msg(label) }}</button>
 </form>
-<dialog id="email-preview" aria-labelledby="email-preview-title">
-<div class="email-preview-head">
-<h2 id="email-preview-title">{{ tr.msg("email-preview") }}</h2>
-{#- Avant l'iframe et avec le focus à l'ouverture : Échap ne ferme pas un dialogue dont le focus est dans une iframe isolée. #}
-<form method="dialog"><button class="button-neutral" autofocus>{{ tr.msg("shortcuts-close") }}</button></form>
+{%- endfor %}
 </div>
-<p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
-<div id="email-preview-body"></div>
-</dialog>
+</details>
+{%- else %}
+<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
+<input type="hidden" name="value" value="{{ value }}">
+{%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
+<button id="status-{{ value }}" class="{{ class }}"{% if *value == "resolve" %} data-shortcut="e"{% else if *value == "snooze" || *value == "unsnooze" %} data-shortcut="z"{% endif %}{% if *class == "icon-button" %} aria-label="{{ tr.msg(key) }}" title="{{ tr.msg(key) }} (Z)"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#wake"/></svg>{% else %}>{{ tr.msg(key) }}{% endif %}</button>
+</form>
 {%- endif %}
-{% endblock %}
-{% block details %}
-<aside class="zone zone-details" aria-labelledby="details-title">
-<h2 id="details-title">{{ tr.msg("details-title") }}</h2>
+{%- endfor %}
+</div>
+{%- endif %}
+{%- endif %}
+</div>
+<details class="fiche" id="fiche"><summary><span aria-hidden="true">+</span> {{ tr.msg("details-title") }}</summary>
 <div>
 <dl class="facts">
 {%- if let Some(t) = triage %}
@@ -227,10 +191,6 @@
 <dt>{{ tr.msg("details-language") }}</dt>
 <dd>{% if let Some((code, name)) = language %}<bdi lang="{{ code }}">{{ name }}</bdi>{% else %}{{ tr.msg("details-language-unknown") }}{% endif %}</dd>
 {%- endif %}
-{%- if let Some((iso, shown)) = snoozed_until %}
-<dt>{{ tr.msg("details-wakes") }}</dt>
-<dd><span class="snoozed-until"><time dir="ltr" datetime="{{ iso }}">{{ shown }} UTC</time></span></dd>
-{%- endif %}
 <dt class="facts-wide">{{ tr.msg("details-tags") }}</dt>
 <dd class="facts-wide">
 {%- if tags.is_empty() %}
@@ -290,12 +250,6 @@
 <h3 id="contact-title">{{ tr.msg("details-contact") }}</h3>
 <p class="contact-name"><bdi>{{ contact }}</bdi></p>
 <p><bdi dir="ltr">{{ email }}</bdi></p>
-{#- Pour qui répond, la mise en garde est au-dessus du champ de réponse : elle ne se répète pas ici. #}
-{%- if email_verified %}
-<p class="verified">{{ tr.msg("details-verified") }}</p>
-{%- else if reply_version.is_none() %}
-<p class="unverified">{{ tr.msg("details-unverified") }}</p>
-{%- endif %}
 </section>
 {%- if !recent.is_empty() %}
 <section aria-labelledby="recent-title">
@@ -308,5 +262,46 @@
 <p class="back"><a href="/c/{{ number }}/history">{{ tr.msg("details-history-all") }}</a></p>
 </section>
 {%- endif %}
-</aside>
+</details>
+{%- if let Some(version) = reply_version %}
+<p id="cancel-expired" class="visually-hidden" role="status"></p>
+<form class="reply" hx-post="/c/{{ number }}/reply" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+{#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
+<input type="hidden" name="version" value="{{ version }}" autocomplete="off">
+<p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
+<label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
+<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<p id="reply-insert-note" class="reply-insert-note" role="status"></p>
+<div id="reply-actions" class="reply-actions" hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
+{#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
+<template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
+<div class="reply-bar"><div class="reply-tools" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
+<button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
+<button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
+<button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
+</div><button type="button" class="button-link reply-preview" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status"></div><p class="gestes"><button class="btn pan">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}</p></div>
+</form>
+<dialog id="email-preview" aria-labelledby="email-preview-title">
+<div class="email-preview-head">
+<h2 id="email-preview-title">{{ tr.msg("email-preview") }}</h2>
+{#- Avant l'iframe et avec le focus à l'ouverture : Échap ne ferme pas un dialogue dont le focus est dans une iframe isolée. #}
+<form method="dialog"><button class="button-neutral" autofocus>{{ tr.msg("shortcuts-close") }}</button></form>
+</div>
+<p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
+<div id="email-preview-body"></div>
+</dialog>
+{%- endif %}
+<div class="barre" id="barre" role="status">
+{%- for m in messages %}
+{%- if let Some(ms) = m.cancel %}
+<form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<input type="hidden" name="message" value="{{ m.id }}">
+<button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
+<span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>
+<p id="cancel-status-{{ m.id }}" role="status"></p>
+</form>
+{%- endif %}
+{%- endfor %}
+</div>
+</section>
 {% endblock %}

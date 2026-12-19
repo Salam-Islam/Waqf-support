@@ -27,9 +27,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const day = dayOf(at);
     if (day !== previous && model) {
       const separator = model.cloneNode(true);
-      const label = document.createElement("span");
-      label.textContent = day === today ? thread.dataset.today : date.format(at);
-      separator.replaceChildren(separator.firstElementChild, label, separator.lastElementChild);
+      separator.textContent = day === today ? thread.dataset.today : date.format(at);
       message.before(separator);
       message.classList.remove("message-grouped"); // premier message de son jour : il montre son auteur
     }

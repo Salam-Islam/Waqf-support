@@ -172,10 +172,6 @@ bdi { overflow-wrap: anywhere; }
   font-size: 0.9375rem;
   line-height: 1.45;
 }
-.screen.has-details { grid-template-columns: auto minmax(0, 1fr) 18rem; }
-/* Coquille cible (P1-T21b, docs/design/CIBLE.md §5 et §15) : le volet de la file sur fond de nuit, puis la demande et
-   ses détails à même le papier, séparés par un trait. */
-.zone-details { border-inline-start: 1px solid var(--trait-doux); }
 /* Icônes au trait (fichier waqf-icons.svg) : elles prennent la couleur du texte qui les porte. */
 .icon { flex: none; inline-size: 1rem; block-size: 1rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* Bouton réduit à une icône : 28 px de côté, toujours avec un nom accessible et une infobulle. */
@@ -193,7 +189,6 @@ bdi { overflow-wrap: anywhere; }
 .arch-clear { stop-opacity: 0; }
 .arch-outer, .arch-inner { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.55; }
 .arch-inner { stroke: var(--gold); stroke-width: 1; }
-.khatim { inline-size: 0.75rem; block-size: 0.75rem; color: var(--gold); stroke-width: 1.4; }
 .zone { min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; }
 .screen > main { display: flex; flex-direction: column; max-inline-size: none; margin: 0; padding: 0; min-inline-size: 0; min-block-size: 0; overflow: hidden; }
 .profile-menu { position: relative; flex: 1; min-inline-size: 0; }
@@ -328,8 +323,7 @@ bdi { overflow-wrap: anywhere; }
 /* Sous 48rem, les zones s'empilent et la page défile d'un bloc ; rien ne déborde. */
 @media (max-width: 47.9375rem) {
   .screen { display: flex; flex-direction: column; block-size: auto; }
-  .zone, .screen > main, .thread { overflow: visible; }
-  .conv-header { flex-wrap: wrap; padding-block: 0.5rem; }
+  .zone, .screen > main { overflow: visible; }
   .arch { display: none; }
   .empty-hint { padding-block: 2rem; }
 }
@@ -354,37 +348,33 @@ bdi { overflow-wrap: anywhere; }
 .badge-danger::before { content: "✖"; content: "✖" / ""; margin-inline-end: 0.375em; }
 [role="note"].badge { display: block; margin-block: 0.5rem; padding: 0.375rem 0.75rem; font-weight: var(--gras-texte); }
 
-/* Conversation (maquette) : en-tête, fil de bulles (reçu au début, réponse à la fin), zone de réponse. */
-/* En-tête de 48 px : qui, le numéro et le statut sur une ligne, le sujet seul sur la suivante (retest du 16 déc. : coupé
-   à quelques lettres quand il partageait la ligne), puis une icône et une seule pastille pleine. */
-.conv-header { position: relative; flex: none; display: flex; align-items: center; gap: 0.5rem; min-block-size: 3rem; box-sizing: border-box; padding-inline: 1rem 0.625rem; border-block-end: 1px solid var(--hairline); }
-/* Double filet des manuscrits : le trait de l'en-tête, puis un filet d'or à 4 px. */
-.conv-header::after { content: ""; position: absolute; inset-inline: 0; inset-block-end: -4px; block-size: 1px; background: var(--gold); opacity: 0.45; }
-.conv-title { flex: 1; display: flex; flex-direction: column; min-inline-size: 0; padding-block: 0.125rem; }
-.conv-line { display: flex; align-items: baseline; gap: 0.5rem; min-inline-size: 0; }
-.conv-header h1 { flex: 0 1 auto; min-inline-size: 4rem; margin: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
-.conv-sub { margin: 0; overflow: hidden; color: var(--muted); font-size: 0.8125rem; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
-.conv-number { flex: none; color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-.conv-line .badge { flex: none; line-height: 1.25; }
-.conv-actions { flex: none; display: flex; align-items: center; gap: 0.25rem; }
-.conv-actions form, .zone-details form { margin: 0; }
-.thread { flex: 1; min-block-size: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.25rem 1.5rem; }
-.thread-note { align-self: center; margin: 0; color: var(--muted); font-size: 0.8125rem; }
-.day { display: flex; align-items: center; gap: 0.625rem; margin: 0; color: var(--muted); font-size: 0.8125rem; }
-.day::before, .day::after { content: ""; flex: 1; block-size: 1px; background: var(--hairline); }
-/* Message (P1-T19b) : carreau de l'auteur, puis en-tête (nom, heure, canal) au-dessus de la bulle. */
-.message { display: flex; gap: 0.625rem; max-inline-size: 70%; }
-.message-inbound { align-self: flex-start; }
-.message-outbound { align-self: flex-end; flex-direction: row-reverse; }
-/* Message groupé : le carreau garde sa place sans se voir, le nom n'est pas répété. */
-.message-grouped .avatar { visibility: hidden; }
+/* Demande (P1-T21c, docs/design/CIBLE.md §5 et §7) : à gauche (à droite en arabe) la moitié du contact, sur `--lettre` ;
+   puis la nôtre, sur le papier : l'état, les détails derrière « + Détails », la réponse, la barre. Chacune défile seule. */
+.demande > main { display: grid; grid-template-columns: min(var(--lettre-l), 50%) minmax(0, 1fr); }
+.lettre, .nous { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; overflow-y: auto; box-sizing: border-box; padding-block: var(--u8) var(--u6); padding-inline: var(--u9); }
+.lettre { background: var(--lettre); }
+.conv-header { display: flex; flex-direction: column; gap: var(--u3); }
+.conv-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u3); min-inline-size: 0; }
+.conv-header h1 { margin: 0; font-size: var(--t-15); font-weight: var(--gras-titre); line-height: 1.4; }
+.conv-number { color: var(--encre-3); font-size: var(--t-12); font-variant-numeric: tabular-nums; }
+.conv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2); margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+/* Pan coupé (CIBLE §5) : réservé au bouton principal, à la barre de parole et à l'alerte. */
+.pan { --c: var(--pan); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
+.badge-alerte { display: inline-flex; padding: 3px 11px; background: var(--alerte); color: var(--papier); font-size: var(--t-11); font-weight: var(--gras-nom); }
+.badge-alerte.pan { --c: 5px; }
+.etq { display: inline-flex; align-items: center; padding: 2px var(--u2); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); font-size: var(--t-11); white-space: nowrap; }
+.warnings.history { margin-block-start: var(--u3); }
+.thread { display: flex; flex-direction: column; gap: var(--u5); margin-block-start: var(--u6); }
+.thread-note, .day { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
+/* Message : son auteur et l'heure, puis le texte, sans bulle. Le contact parle en Markazi Text ; notre réponse passée
+   garde la voix de l'outil, en retrait derrière un trait. Le dernier mot du contact s'affiche en grand. */
+.message-main { display: flex; flex-direction: column; gap: var(--u1); min-inline-size: 0; }
 .message-grouped .message-meta > bdi { display: none; }
-.message-main { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; min-inline-size: 0; }
-.message-outbound .message-main { align-items: flex-end; }
-.bubble { box-sizing: border-box; max-inline-size: 100%; padding: 0.75rem 1rem; border-radius: 0.875rem; border-start-start-radius: 0.25rem; background: var(--surface); overflow-wrap: anywhere; }
-.message-outbound .bubble { border-start-start-radius: 0.875rem; border-start-end-radius: 0.25rem; background: var(--tint); }
-.message-grouped .bubble { border-radius: 0.875rem; }
-.bubble pre { margin: 0; color: var(--muted); }
+.bubble { overflow-wrap: anywhere; }
+.message-inbound .bubble { font-family: var(--lecture); font-size: var(--t-20); line-height: 1.4; }
+.message-outbound .bubble { padding-inline-start: var(--u3); border-inline-start: var(--trait-l) solid var(--trait-doux); color: var(--encre-2); }
+.dernier .bubble { font-size: var(--t-34); line-height: 1.3; }
+.bubble pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
 .rich { display: flex; flex-direction: column; gap: 0.625rem; }
 .rich :is(p, ul, ol) { margin: 0; }
 .rich strong { font-weight: 600; }
@@ -392,76 +382,108 @@ bdi { overflow-wrap: anywhere; }
 /* Long message : coupé net (sans défilement interne), fondu en bas ; la case cochée le déplie, sans script. */
 .rich-long { max-block-size: 15rem; overflow: clip; mask-image: linear-gradient(#000 75%, transparent); }
 .bubble:has(.rich-toggle :checked, .rich-long :focus-visible) .rich-long { max-block-size: none; mask-image: none; }
-.rich-toggle { display: inline-flex; align-items: center; min-block-size: 1.75rem; margin: 0.25rem 0 0; color: var(--accent); font-weight: 500; text-decoration: underline; cursor: pointer; }
+.rich-toggle { display: inline-flex; align-items: center; min-block-size: 1.75rem; margin: 0.25rem 0 0; color: var(--accent); font-family: var(--outil); font-size: var(--t-13); font-weight: 500; text-decoration: underline; cursor: pointer; }
 .rich-toggle:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .rich-toggle:has(:checked) .when-closed, .rich-toggle:not(:has(:checked)) .when-open { display: none; }
+.more { font-family: var(--outil); font-size: var(--t-13); }
 .more:not(:first-child) { margin-block-start: 0.625rem; }
-.more > summary { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 1.75rem; padding: 0 0.625rem; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 0.8125rem; cursor: pointer; }
+.more > summary { display: inline-flex; align-items: center; gap: 0.375rem; min-block-size: 1.75rem; padding: 0 0.625rem; border: 1px solid var(--line); border-radius: var(--angle); color: var(--muted); cursor: pointer; }
 .more[open] > summary { margin-block-end: 0.5rem; }
 .warnings { box-sizing: border-box; padding: 0.375rem 0.75rem; border: 1px solid var(--warn-line); border-radius: 0.375rem; background: var(--warn-bg); color: var(--warn-text); font-size: 0.875rem; overflow-wrap: anywhere; }
 .warnings p { margin: 0; }
 .history ul { margin: 0.25rem 0 0; padding-inline-start: 1.25rem; }
 /* Bandeau des autres demandes : replié sur une ligne, déplié au clic (retest du 16 déc. : neuf lignes cachaient le fil). */
 .history > summary { cursor: pointer; }
-.history > summary::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.history > summary::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
 .history > summary .badge { margin-inline-start: 0.375em; }
 .history .history-note::before { content: none; }
-.warnings p::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.375em; }
+.warnings p::before { content: "\26A0\FE0E"; content: "\26A0\FE0E" / ""; margin-inline-end: 0.375em; }
 .badge-delivery { color: var(--ok); font-weight: 500; }
-.message-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin: 0; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
-.message-meta > bdi { color: var(--text); font-size: 0.875rem; font-weight: 600; }
+.message-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--u2); margin: 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+.message-meta > bdi { color: var(--encre-2); font-weight: var(--gras-nom); }
 .message-channel { display: inline-flex; align-items: center; gap: 0.25rem; }
 .message-channel .icon { inline-size: 0.8125rem; block-size: 0.8125rem; }
-.reply { container-type: inline-size; display: flex; flex-direction: column; margin: 0 0.875rem 0.5rem; padding: 0.125rem; border: 1px solid var(--field); border-radius: 0.75rem; box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px color-mix(in srgb, var(--gold) 50%, transparent); }
-.reply:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
-/* Champ compact (P1-T20) : deux lignes vide, il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile ; le fil
-   garde la place de lire. L'avertissement d'adresse tient sur une ligne fine. */
-.reply textarea { max-inline-size: none; min-block-size: 3rem; max-block-size: 40vh; margin: 0; border: 0; border-radius: 0.75rem 0.75rem 0 0; outline: none; background: transparent; resize: none; padding: 0.375rem 1rem 0.25rem; field-sizing: content; overflow-y: auto; }
-.reply-recipient { margin: 0.25rem 1rem 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
-.reply-recipient bdi { color: var(--text); }
-.reply-recipient .unverified::before { content: "⚠"; content: "⚠" / ""; margin-inline-end: 0.25em; }
-.reply-insert-note { margin: 0.25rem 1rem 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
+/* Notre moitié : une ligne d'état et ses deux gestes (reporter, résoudre), en boutons à trait. */
+.statut-ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u3); }
+.statut { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.statut .pri { color: var(--alerte); font-weight: var(--gras-nom); }
+.conv-actions { display: flex; align-items: center; gap: var(--u2); }
+.conv-actions form { margin: 0; }
+.btn-2 { display: inline-flex; align-items: center; gap: var(--u2); min-block-size: 36px; padding: 7px 14px; border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: none; color: var(--encre); font-weight: var(--gras-texte); }
+.btn-2:hover { background: var(--encre); color: var(--papier); }
+.btn-2:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+/* Détails repliés derrière « + » (règle 80/20) : assignation, priorité, langue, étiquettes, contact, demandes récentes. */
+.fiche { margin-block-start: var(--u2); font-size: var(--t-13); }
+.fiche > summary { display: inline-flex; align-items: center; gap: 6px; min-block-size: 2.25rem; padding: 0; color: var(--action); list-style: none; }
+.fiche > summary::-webkit-details-marker { display: none; }
+.fiche[open] { padding-block-end: var(--u4); border-block-end: 1px solid var(--trait-doux); }
+.fiche > div, .fiche section { display: flex; flex-direction: column; gap: 6px; }
+.fiche section { padding-block-start: var(--u4); }
+.fiche :is(h3, p, ul, dl, dd) { margin: 0; }
+.fiche h3 { color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-nom); }
+.fiche form { margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.facts dt, .facts label { display: inline; margin: 0; color: var(--muted); }
+.facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-inline-size: 0; }
+#triage-status:not(:empty) { margin-block-start: 0.75rem; }
+.fiche select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
+.facts form { display: flex; flex-direction: column; gap: 0.25rem; inline-size: 100%; }
+.facts form > button[data-save][hidden] { display: none; }
+.fiche :is(select, button:not(.button-link)) { min-block-size: 2.25rem; }
+.contact-name { font-size: var(--t-14); font-weight: var(--gras-nom); overflow-wrap: anywhere; }
+.fiche bdi { overflow-wrap: anywhere; }
+.unverified { color: var(--warn-text); font-weight: 600; }
+.recent { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+/* Réponse : un champ à trait plein, puis les outils, et un seul bouton plein « Envoyer à <nom> ». */
+.reply { container-type: inline-size; display: flex; flex-direction: column; margin-block-start: var(--u6); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); }
+.reply:focus-within { outline: 2px solid var(--action); outline-offset: 3px; }
+/* Champ compact (P1-T20) : il grandit avec le texte jusqu'à 35 % de la hauteur (la ligne d'envoi est dessous), puis défile. */
+.reply textarea { max-inline-size: none; min-block-size: 6rem; max-block-size: 35vh; margin: 0; border: 0; border-radius: var(--angle); outline: none; background: transparent; resize: none; padding: var(--u4) var(--u5) var(--u2); font-size: var(--t-15); line-height: 1.6; field-sizing: content; overflow-y: auto; }
+/* Destinataire toujours lu avant l'envoi (P1-T9a) ; s'il est inconnu, l'alerte est à côté du nom du contact. */
+.reply-recipient { margin: var(--u3) var(--u5) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
+.reply-recipient bdi { color: var(--encre-2); }
+.reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-insert-note:empty { margin: 0; } /* reste dans l'arbre d'accessibilité : la zone `status` est annoncée */
 /* Actions d'une macro insérée (P1-T12e4) : en file sous le champ, une puce retirable par action. */
-.reply-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; margin: 0.375rem 1rem 0; font-size: 0.8125rem; }
+.reply-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; margin: 0.375rem var(--u5) 0; font-size: 0.8125rem; }
 .reply-actions[hidden] { display: none; }
 .reply-actions-title { margin: 0; color: var(--muted); }
 .reply-actions-list { display: flex; flex-wrap: wrap; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
 .chip.reply-action { gap: 0.125rem; padding-inline-end: 0; }
 .chip.reply-action::after { content: none; }
-.reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: 0.75rem; background: none; color: var(--muted); font-size: 0.9375rem; font-weight: var(--gras-texte); line-height: 1; }
+.reply-actions .reply-action-remove { justify-content: center; inline-size: 1.5rem; min-block-size: 1.5rem; padding: 0; border: 0; border-radius: var(--angle); background: none; color: var(--muted); font-size: 0.9375rem; font-weight: var(--gras-texte); line-height: 1; }
 .reply-actions .reply-action-remove:hover { color: var(--text); }
-.reply-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.125rem 0.5rem 0.25rem 1rem; }
-@container (max-width: 36rem) { .reply-hint { display: none; } }
+.reply-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u3); padding: var(--u2) var(--u3) var(--u3) var(--u4); }
 .reply-bar p { margin: 0; }
-.reply-tools { display: flex; flex: none; gap: 0.125rem; margin-inline-start: -0.375rem; }
+.reply-tools { display: flex; flex: none; gap: 0.125rem; }
 .reply-tools span { font-weight: 600; }
-.reply-hint { flex: none; color: var(--muted); font-size: 0.8125rem; }
-.reply-bar #reply-status { flex: 1; padding-inline-start: 0.75rem; }
+.reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
-.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; padding-inline-start: 0; }
+.reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; }
 .reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
-
-/* Panneau de détails. */
-.zone-details { display: flex; flex-direction: column; gap: 1rem; padding: 0 1rem 1rem; font-size: 0.875rem; }
-.zone-details :is(h2, h3, p, ul, dl, dd) { margin: 0; }
-.zone-details h2 { display: flex; align-items: center; min-block-size: 3rem; margin-block-end: -1rem; font-size: 0.9375rem; font-weight: 600; }
-.zone-details h3 { margin-block-end: 0.375rem; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
-.zone-details section { display: flex; flex-direction: column; gap: 0.375rem; padding-block-start: 1rem; border-block-start: 1px solid var(--hairline); }
-.zone-details section > :is(h3, p, form, ul) { margin: 0; }
-.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
-.facts dt, .facts label { display: inline; margin: 0; color: var(--muted); }
-.facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-inline-size: 0; }
-#triage-status:not(:empty) { margin-block-start: 0.75rem; }
-.zone-details select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
-.facts form { display: flex; flex-direction: column; gap: 0.25rem; inline-size: 100%; }
-.facts form > button[data-save][hidden] { display: none; }
-.zone-details :is(select, button:not(.button-link)) { min-block-size: 2.25rem; }
-.contact-name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
-.zone-details bdi { overflow-wrap: anywhere; }
-.verified { color: var(--ok); font-weight: 600; }
-.unverified { color: var(--warn-text); font-weight: 600; }
-.recent { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.gestes { display: flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; gap: var(--u2) var(--u4); }
+.gestes small { color: var(--encre-3); font-size: var(--t-11); }
+/* Bouton principal (CIBLE §7) : un seul par écran, à pans coupés ; au clavier, un double anneau intérieur (le pan coupé
+   rognerait un contour extérieur). */
+.reply-bar .btn { gap: 0.3em; white-space: nowrap; min-inline-size: 0; min-block-size: 40px; max-inline-size: 100%; padding: 10px 22px; border: 0; border-radius: 0; background: var(--action); color: var(--sur-action); font-weight: var(--gras-nom); }
+.btn bdi { display: inline-block; min-inline-size: 0; overflow: hidden; max-inline-size: 14em; white-space: nowrap; text-overflow: ellipsis; }
+.reply-bar .btn:is(:hover, :active) { background: var(--action-fort); }
+.reply-bar .btn:active { transform: translateY(1px); }
+.reply-bar .btn:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--action), inset 0 0 0 4px var(--sur-action); }
+/* Barre du bas de notre moitié : l'annulation de 10 s y vit (plus de bulle de notification). */
+.barre { margin-block-start: auto; padding-block-start: var(--u4); }
+.barre .inline-form { display: flex; margin: 0; padding: var(--u3) var(--u5); border: var(--trait-l) solid var(--trait); }
+.barre .inline-form button { min-block-size: 2rem; padding: 0; border: 0; background: none; color: var(--action); font-weight: var(--gras-nom); text-decoration: underline; text-underline-offset: 4px; }
+/* Sous 48 rem, le contact puis nous, l'un sous l'autre ; la page défile d'un bloc. */
+@media (max-width: 47.9375rem) {
+  .demande > main { display: flex; flex-direction: column; }
+  .lettre, .nous { overflow: visible; padding: var(--u5); }
+  .dernier .bubble { font-size: var(--t-20); }
+}
+/* Téléphone : cible de 44 px pour le bouton principal (CIBLE §7). */
+@media (max-width: 37.5rem) {
+  .reply-bar .btn { min-block-size: 44px; }
+}
 
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; margin-block: 0.5rem; }
 iframe { inline-size: 100%; box-sizing: border-box; border: 1px solid var(--line); background: #ffffff; }
@@ -495,9 +517,7 @@ button, .button {
 .button-neutral { border-color: var(--field); background: var(--bg); color: var(--text); font-weight: var(--gras-texte); }
 .button-dark { border-color: var(--solid); background: var(--solid); color: var(--on-solid); }
 .button-link { min-block-size: 2rem; padding-inline: 0; border: 0; background: none; color: var(--accent); font-weight: var(--gras-texte); text-decoration: underline; }
-.reply-bar button { min-block-size: 2rem; padding-inline: 1rem; }
 .reply-bar .reply-preview { flex: none; min-block-size: 1.75rem; padding-inline: 0.25rem; font-size: 0.8125rem; }
-.conv-actions .button-dark { min-block-size: 1.75rem; padding-inline: 0.75rem; border-radius: 999px; font-size: 0.8125rem; }
 /* Le bouton est un conteneur flex : l'espace avant le compte à rebours y disparaît, on le rend par une marge. */
 button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; margin-inline-end: 0.75rem; }
@@ -505,13 +525,6 @@ button > [aria-hidden="true"] { margin-inline-start: 0.375em; }
 .inline-form p { margin: 0; }
 
 /* Sous 600 px : marges réduites. */
-@media (max-width: 37.5rem) {
-  .message { max-inline-size: 90%; }
-  .thread, .conv-header { padding-inline: 1rem; }
-  .reply { margin-inline: 1rem; }
-  .reply-bar { flex-wrap: wrap; }
-}
-
 /* Aide des raccourcis clavier (dialogue natif) et bouton qui l'ouvre. */
 dialog { max-inline-size: min(32rem, 92vw); border: 1px solid var(--field); border-radius: 0.5rem; background: var(--bg); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / 55%); }
