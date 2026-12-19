@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("team-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
+<h1>{{ tr.msg("team-title") }}</h1>
+<p class="hint">{{ tr.msg("team-intro") }}</p>
+{%- if single_owner %}
+<p role="status" class="form-error">{{ tr.msg("team-single-owner") }}</p>
+{%- endif %}
+<table class="tags">
+<caption>{{ tr.msg("team-caption") }}</caption>
+<thead>
+<tr>
+<th scope="col">{{ tr.msg("team-name") }}</th>
+<th scope="col">{{ tr.msg("team-role") }}</th>
+<th scope="col">{{ tr.msg("team-extras") }}</th>
+<th scope="col">{{ tr.msg("team-last-seen") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for r in rows %}
+<tr>
+<td><bdi>{{ r.name }}</bdi></td>
+<td>{{ tr.msg(r.role) }}</td>
+<td>
+{%- if r.extras.is_empty() %}{{ tr.msg("team-no-extra") }}{% else %}
+
+{%- for e in r.extras %}
+<div>{{ tr.msg(e.key) }}{% if let Some(until) = e.until %}, {{ tr.msg("team-until") }} <time datetime="{{ until }}">{{ until }}</time>{% endif %}</div>
+{%- endfor %}
+
+{%- endif %}
+</td>
+<td>{% if let Some(seen) = r.last_seen %}<time datetime="{{ seen }}">{{ seen }}</time>{% else %}{{ tr.msg("team-never") }}{% endif %}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if truncated %}
+<p class="hint">{{ tr.msg("team-truncated") }} {{ max }}</p>
+{%- endif %}
+</main>
+{% endblock %}

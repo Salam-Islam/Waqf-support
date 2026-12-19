@@ -476,6 +476,9 @@ fn tool_links(principal: &domain::authz::Principal) -> Vec<(&'static str, &'stat
     if domain::authz::can_reception(principal).is_ok() {
         links.push(("/admin/emails", "admin-emails-title", "mail"));
     }
+    if domain::authz::can_manage_team(principal).is_ok() {
+        links.push(("/admin/team", "team-title", "view-mine"));
+    }
     links
 }
 

@@ -64,8 +64,8 @@ Ce document est **protégé** : Claude Code ne le modifie que sur demande explic
 | G9 | Un propriétaire n'est nommé ou retiré que par une commande lancée sur le serveur, écrite au journal et annoncée par email aux autres propriétaires ; la commande refuse de retirer le dernier | Existe en partie (`app owner-add`, `owner-remove`, P5-T14b2 : audit et annonce écrite dans l'outbox ; l'email part au lot e, aucun travailleur ne lit encore `notify_agent` ; tient au code : `app_rw` peut modifier `agents`) |
 | G10 | Un administrateur ne peut ni nommer, ni modifier, ni désactiver un administrateur ou un propriétaire | Existe en partie (`store::team` pour modifier et désactiver, rôles de l'auteur et de la cible relus sous verrou, P5-T14d1) ; « nommer » par invitation passera par la même règle avec l'écran Équipe (P5-T14d2) |
 | G11 | Après un arrêt du bot pour « compte à risque », seul un administrateur ou un propriétaire relance ; D12 donné à un agent ne suffit pas | Existe (`store::bot_live::resume`, P5-T14c2b) |
-| G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Prévu |
-| G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Prévu |
+| G12 | Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (§15) | Existe (`/admin/team`, P5-T14d2a) |
+| G13 | S'il ne reste qu'un propriétaire actif, un avertissement s'affiche aux propriétaires et aux administrateurs jusqu'à ce qu'un deuxième soit nommé | Existe (`/admin/team`, P5-T14d2a) ; pas encore sur l'écran principal |
 
 - Un droit en plus retiré, ou arrivé à sa date de fin (D11 et D12 seulement, 1 à 90 jours ou sans fin), tombe dès l'action suivante ; il ne
   se donne pas en cascade et ne dispense ni du blocage de 24 heures ni de la deuxième personne.
