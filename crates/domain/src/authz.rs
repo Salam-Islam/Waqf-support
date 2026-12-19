@@ -87,9 +87,30 @@ pub struct CanAssign {
     _p: Private,
 }
 
-/// Administrer : agents, configuration, exports RGPD, IA.
+/// Provisoire : relance du bot (D17 en attendant D12, P5-T14c2b).
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanAdmin {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D6 : créer, archiver, restaurer une étiquette du catalogue.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanManageTags {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D23 : réception des emails (sortir une demande des indésirables, page des emails non traités).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanReception {
+    agent: AgentId,
+    _p: Private,
+}
+
+/// D5 ou D10 : créer, modifier, retirer une réponse publique de la bibliothèque (macros de l'équipe, textes du bot).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanEditSharedResponses {
     agent: AgentId,
     _p: Private,
 }
@@ -164,6 +185,27 @@ impl CanAdmin {
         self.agent
     }
 }
+impl CanManageTags {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanReception {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
+impl CanEditSharedResponses {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+
 impl CanInviteAgent {
     #[must_use]
     pub fn agent(&self) -> AgentId {
@@ -199,10 +241,28 @@ pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanAssign { agent: p.agent, _p: Private })
 }
 
-/// Provisoire : D17 (réglages courants, administrateur et propriétaire). Au lot c2, chaque usage demande son droit
-/// (D6 étiquettes, D23 réception, D12 relance du bot…).
+/// Provisoire : D17 (réglages courants, administrateur et propriétaire). Ne sert plus qu'à la relance du bot, qui
+/// passe à D12 avec les capacités du bot (P5-T14c2b).
 pub fn can_admin(p: &Principal) -> Result<CanAdmin, Denied> {
     allow(p, Right::Settings).map(|()| CanAdmin { agent: p.agent, _p: Private })
+}
+
+pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {
+    allow(p, Right::TagCatalog).map(|()| CanManageTags { agent: p.agent, _p: Private })
+}
+
+pub fn can_reception(p: &Principal) -> Result<CanReception, Denied> {
+    allow(p, Right::Reception).map(|()| CanReception { agent: p.agent, _p: Private })
+}
+
+/// D5 (macros de l'équipe) ou D10 (modifier le bot : ses textes sont des réponses publiques de la bibliothèque, BOT §5).
+/// Une révision n'atteint le public qu'à la mise en ligne du bot, qui demande D11 (F-MACRO-4).
+pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses, Denied> {
+    if p.access.allows(Right::SharedMacros) || p.access.allows(Right::EditBot) {
+        Ok(CanEditSharedResponses { agent: p.agent, _p: Private })
+    } else {
+        Err(Denied::Role)
+    }
 }
 
 /// D16 : gérer l'équipe des agents et des observateurs.
@@ -211,8 +271,8 @@ pub fn can_invite_agent(p: &Principal) -> Result<CanInviteAgent, Denied> {
 }
 
 /// Provisoire : D10, D11, D13 et D14 ensemble, les droits de `kb_editor` (agent + ces quatre droits en plus). Elle
-/// garde aujourd'hui la mise en ligne du bot et les réponses publiques : un seul de ces droits n'y suffit pas. Scindée
-/// au lot c2 en réponses partagées (D5), bot (D10, D11) et centre d'aide (D13, D14).
+/// garde aujourd'hui l'édition et la mise en ligne du bot : un seul de ces droits n'y suffit pas. Scindée au lot c2b en
+/// modifier (D10) et mettre en ligne (D11) ; le centre d'aide (D13, D14) viendra avec P4.
 pub fn can_edit_kb(p: &Principal) -> Result<CanEditKb, Denied> {
     allow_all(p, &[Right::EditBot, Right::PublishBot, Right::EditHelpCenter, Right::PublishHelpCenter])
         .map(|()| CanEditKb { agent: p.agent, _p: Private })

@@ -11,7 +11,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
-use domain::authz::{CanAdmin, CanAssign, can_admin, can_assign};
+use domain::authz::{CanAssign, CanReception, can_assign, can_reception};
 use domain::conversation::{DomainError, Priority};
 use domain::decide::{Command, State as Conversation, decide};
 use domain::{AgentId, ConversationNumber, Locale, TagId, Timestamp, Version, limits};
@@ -62,7 +62,7 @@ pub(crate) const SNOOZE_CHOICES: [(&str, u64, &str); 5] = [
 
 /// Action de statut : un mot fermé, jamais une valeur libre. « Pas un spam » n'existe que pour l'admin (le 403 est
 /// rendu avant).
-fn status_command(cap: CanAssign, admin: Option<CanAdmin>, action: &str, now: Timestamp) -> Option<Command> {
+fn status_command(cap: CanAssign, admin: Option<CanReception>, action: &str, now: Timestamp) -> Option<Command> {
     Some(match (action, admin) {
         ("resolve", _) => Command::Resolve { cap },
         ("reopen", _) => Command::Reopen { cap },
@@ -174,7 +174,7 @@ async fn run(
         Some(Ok(next)) if closes => Some(next),
         Some(_) => return StatusCode::BAD_REQUEST.into_response(),
     };
-    let admin = can_admin(&principal).ok();
+    let admin = can_reception(&principal).ok();
     if matches!(kind, Kind::Status) && value == "not-spam" && admin.is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }

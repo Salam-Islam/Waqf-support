@@ -1,5 +1,5 @@
 //! P1-T11b : catalogue de tags et tags d'une conversation. Le schéma (0019) et le domaine posent les mêmes règles ; le
-//! catalogue est géré avec la capacité `CanAdmin` et audité ; un tag archivé ne s'ajoute plus mais reste où il est.
+//! catalogue est géré avec la capacité `CanManageTags` (D6) et audité ; un tag archivé ne s'ajoute plus mais reste où il est.
 
 use domain::authz::{CanAssign, can_assign};
 use domain::conversation::DomainError;

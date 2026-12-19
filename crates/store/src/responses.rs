@@ -1,11 +1,11 @@
 //! Bibliothèque de réponses (P1-T12b, BOT §5, contrat de PLAN P1-T12) : une réponse a un identifiant stable et des
 //! révisions immuables par langue ; une traduction note la révision du français qu'elle traduit. Une réponse publique
-//! ne se crée et ne se modifie qu'avec `CanEditKb` ; une réponse réservée aux agents, aussi par son responsable.
+//! ne se crée et ne se modifie qu'avec `CanEditSharedResponses` ; une réponse réservée aux agents, aussi par son responsable.
 //! Chaque écriture est auditée dans la même transaction. Avant P5, la dernière révision sert tout de suite. Une
 //! réponse archivée ne change plus, sauf pour être restaurée.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget, AuditValue};
-use domain::authz::{CanEditKb, CanReply};
+use domain::authz::{CanEditSharedResponses, CanReply};
 use domain::response::{LinkParts, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::{AgentId, ConversationNumber, IdError, Locale, ResponseId, Timestamp, limits};
@@ -13,10 +13,11 @@ use sqlx::{Connection, PgConnection};
 
 use crate::audit::{self, AuditStoreError};
 
-/// Qui écrit : un rédacteur (`kb_editor`, `admin`) ou un agent, pour ses réponses réservées aux agents.
+/// Qui écrit : un rédacteur (`CanEditSharedResponses` : D5 ou D10, P5-T14c2a) ou un agent, pour ses réponses réservées
+/// aux agents.
 #[derive(Clone, Copy)]
 pub enum Editor<'a> {
-    Kb(&'a CanEditKb),
+    Kb(&'a CanEditSharedResponses),
     Agent(&'a CanReply),
 }
 
@@ -513,7 +514,7 @@ pub async fn mark_verified(
 /// partage jusqu'au COMMIT comme pour une assignation : une désactivation concurrente attend.
 pub async fn set_owner(
     conn: &mut PgConnection,
-    kb: &CanEditKb,
+    kb: &CanEditSharedResponses,
     id: ResponseId,
     owner: AgentId,
 ) -> Result<(), ResponsesError> {
@@ -531,7 +532,7 @@ pub async fn set_owner(
 /// Change la portée et la marque « procédure officielle » (`response.scope_changed`) : rédacteur seulement.
 pub async fn set_scope(
     conn: &mut PgConnection,
-    kb: &CanEditKb,
+    kb: &CanEditSharedResponses,
     id: ResponseId,
     scope: ResponseScope,
     official: bool,

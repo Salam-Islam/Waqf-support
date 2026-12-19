@@ -162,8 +162,8 @@ fn ac_p5_t14_capabilities_follow_rights() -> TestResult {
     }
     // Agent : 256 - 64 - 64 + 16 = 144 combinaisons valides ; les 4 autres rôles n'admettent que la combinaison vide.
     assert_eq!(refused, 5 * 256 - 144 - 4);
-    // Un seul droit du bot ne donne pas la capacité de la base de connaissances (elle garde aussi la mise en ligne et
-    // les réponses publiques) ; les quatre droits de `kb_editor` la donnent, comme à ce rôle.
+    // Un seul droit du bot ne donne pas la capacité de la base de connaissances (elle garde aussi la mise en ligne) ;
+    // les quatre droits de `kb_editor` la donnent, comme à ce rôle.
     let some = Extras::from_list(&[Extra::EditBot, Extra::PublishBot, Extra::EditHelpCenter]);
     let partial = Principal::new(agent(1)?, Role::Agent, some, AccountState::Active)?;
     assert_eq!(granted(&partial), [true, true, true, false, false, false]);
@@ -228,5 +228,52 @@ fn ac_p1_t1_system_spam_recorded_as_system() -> TestResult {
         decided.events(),
         [Event::StatusChanged { to: ConversationStatus::Spam { at: now, by: Actor::System } }]
     );
+    Ok(())
+}
+
+/// P5-T14c2a : capacités par geste, recopiées à la main de SPEC §0 : catalogue des étiquettes (D6), réception des
+/// emails (D23), réponses publiques de la bibliothèque (D5, ou D10 car les textes du bot en sont).
+fn by_gesture(p: &Principal) -> [bool; 3] {
+    [authz::can_manage_tags(p).is_ok(), authz::can_reception(p).is_ok(), authz::can_edit_shared_responses(p).is_ok()]
+}
+
+const GESTURE_RIGHTS: [&[Right]; 3] =
+    [&[Right::TagCatalog], &[Right::Reception], &[Right::SharedMacros, Right::EditBot]];
+
+#[test]
+fn ac_p5_t14_capabilities_by_gesture() -> TestResult {
+    for role in Role::ALL {
+        for bits in 0..=u8::MAX {
+            let extras = extras_of(bits);
+            let Ok(access) = Access::new(role, extras) else { continue };
+            let p = Principal::new(agent(3)?, role, extras, AccountState::Active)?;
+            let expected = GESTURE_RIGHTS.map(|any| any.iter().any(|r| access.allows(*r)));
+            assert_eq!(by_gesture(&p), expected, "{role:?} {bits:#010b}");
+        }
+    }
+    // D'office : administrateur et propriétaire ; ni agent ni observateur ; le rédacteur (`kb_editor` = agent + D10,
+    // D11, D13, D14) garde les réponses publiques par D10.
+    for (role, expected) in [
+        (Role::Admin, [true; 3]),
+        (Role::Owner, [true; 3]),
+        (Role::Agent, [false; 3]),
+        (Role::Viewer, [false; 3]),
+        (Role::KbEditor, [false, false, true]),
+    ] {
+        assert_eq!(by_gesture(&active(3, role)?), expected, "{role:?}");
+    }
+    // Cochés sur un agent : chacun ouvre son geste, et seulement lui.
+    let tags = Principal::new(agent(3)?, Role::Agent, Extras::from_list(&[Extra::TagCatalog]), AccountState::Active)?;
+    assert_eq!(by_gesture(&tags), [true, false, false]);
+    let shared = Extras::from_list(&[Extra::SharedMacros]);
+    assert_eq!(
+        by_gesture(&Principal::new(agent(3)?, Role::Agent, shared, AccountState::Active)?),
+        [false, false, true]
+    );
+    let bot = Extras::from_list(&[Extra::EditBot]);
+    assert_eq!(by_gesture(&Principal::new(agent(3)?, Role::Agent, bot, AccountState::Active)?), [false, false, true]);
+    assert_eq!(authz::can_manage_tags(&tags).map(|c| c.agent()), Ok(agent(3)?));
+    assert_eq!(authz::can_reception(&active(3, Role::Admin)?).map(|c| c.agent()), Ok(agent(3)?));
+    assert_eq!(authz::can_edit_shared_responses(&tags).err(), Some(Denied::Role));
     Ok(())
 }

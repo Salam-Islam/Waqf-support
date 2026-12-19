@@ -462,8 +462,11 @@ fn tool_links(principal: &domain::authz::Principal) -> Vec<(&'static str, &'stat
     if domain::authz::can_reply(principal).is_ok() {
         links.push(("/responses", "responses-title", "list"));
     }
-    if domain::authz::can_admin(principal).is_ok() {
-        links.extend([("/admin/tags", "admin-tags-title", "tag"), ("/admin/emails", "admin-emails-title", "mail")]);
+    if domain::authz::can_manage_tags(principal).is_ok() {
+        links.push(("/admin/tags", "admin-tags-title", "tag"));
+    }
+    if domain::authz::can_reception(principal).is_ok() {
+        links.push(("/admin/emails", "admin-emails-title", "mail"));
     }
     links
 }

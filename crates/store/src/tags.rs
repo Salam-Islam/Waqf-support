@@ -1,8 +1,8 @@
-//! Catalogue des étiquettes (P1-T11b1b, SPEC F-COLLAB-3) : création, archivage et restauration réservés à `CanAdmin`,
+//! Catalogue des étiquettes (P1-T11b1b, SPEC F-COLLAB-3) : création, archivage et restauration réservés à `CanManageTags` (D6),
 //! chacun inscrit à l'audit dans la même transaction. Un tag ne se supprime jamais : il s'archive.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditError, AuditTarget};
-use domain::authz::CanAdmin;
+use domain::authz::CanManageTags;
 use domain::tag::{TagColor, TagError, TagLabels, TagSlug};
 use domain::{IdError, TagId, Timestamp, limits};
 use sqlx::{Connection, PgConnection};
@@ -83,7 +83,7 @@ pub struct CatalogueTag {
 }
 
 /// Entrée d'audit d'une action sur un tag : l'admin agit, le tag est la cible, aucun détail.
-fn entry(admin: &CanAdmin, action: &'static str, tag: TagId) -> Result<AuditEntry, AuditError> {
+fn entry(admin: &CanManageTags, action: &'static str, tag: TagId) -> Result<AuditEntry, AuditError> {
     Ok(AuditEntry {
         actor: AuditActor::Agent(admin.agent()),
         action: AuditCode::from_static(action)?,
@@ -97,7 +97,7 @@ fn entry(admin: &CanAdmin, action: &'static str, tag: TagId) -> Result<AuditEntr
 /// À appeler hors transaction (ou en READ COMMITTED) : le plafond se compte après la prise du verrou.
 pub async fn create(
     conn: &mut PgConnection,
-    admin: &CanAdmin,
+    admin: &CanManageTags,
     slug: &TagSlug,
     labels: &TagLabels,
     color: &TagColor,
@@ -139,7 +139,7 @@ pub async fn create(
 /// Archive un tag : il ne s'ajoute plus, il reste sur les conversations qui l'ont (`tag.archived`).
 pub async fn archive(
     conn: &mut PgConnection,
-    admin: &CanAdmin,
+    admin: &CanManageTags,
     tag: TagId,
     now: Timestamp,
 ) -> Result<CatalogueChange, TagCatalogueError> {
@@ -149,7 +149,7 @@ pub async fn archive(
 /// Remet un tag archivé dans le catalogue actif (`tag.restored`).
 pub async fn restore(
     conn: &mut PgConnection,
-    admin: &CanAdmin,
+    admin: &CanManageTags,
     tag: TagId,
     now: Timestamp,
 ) -> Result<CatalogueChange, TagCatalogueError> {
@@ -158,7 +158,7 @@ pub async fn restore(
 
 async fn set_state(
     conn: &mut PgConnection,
-    admin: &CanAdmin,
+    admin: &CanManageTags,
     tag: TagId,
     wanted: TagState,
     now: Timestamp,
