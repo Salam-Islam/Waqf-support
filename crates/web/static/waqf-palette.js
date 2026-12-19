@@ -188,11 +188,29 @@
     }
 
     // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
-    // tant que l'agent n'y a pas touché. Écarter remet le texte et les actions d'avant la première insertion ; taper
-    // dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer à » reste un geste de la personne.
+    // tant que l'agent n'y a pas touché. Écarter (ou Ctrl Z jusqu'au texte d'avant) remet le texte et les actions d'avant
+    // la première insertion ; taper dans le champ ou Modifier adopte le texte. Rien n'est envoyé : « Envoyer à » reste
+    // un geste de la personne. `applying` : vrai seulement pendant que ce script écrit dans le champ ; une frappe pendant
+    // la lecture d'une réponse adopte donc la proposition en cours, et Écarter n'efface jamais ce que la personne a tapé.
     const form = field?.closest("form");
     const gestures = document.getElementById("prop-gestes");
     let proposal = null;
+    let applying = false;
+    // Écrit `text` à la place de `start`..`end` en gardant l'annulation du navigateur quand c'est possible.
+    function write(text, start, end) {
+      applying = true;
+      field.setSelectionRange(start, end);
+      if (document.activeElement !== field || !document.execCommand("insertText", false, text)) {
+        field.setRangeText(text, start, end, "end");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      applying = false;
+    }
+    function restoreChips(chips) {
+      if (!queued || !actions) return;
+      queued.replaceChildren(...chips);
+      actions.hidden = chips.length === 0;
+    }
     function adopt() {
       proposal = null;
       form?.classList.remove("prop");
@@ -213,14 +231,16 @@
       if (!proposal) return;
       const { text, chips } = proposal;
       adopt();
-      field.value = text;
-      if (queued && actions) {
-        queued.replaceChildren(...chips);
-        actions.hidden = chips.length === 0;
-      }
-      note.textContent = "";
       field.focus();
-      field.dispatchEvent(new Event("input", { bubbles: true })); // le brouillon suit
+      write(text, 0, field.value.length); // Ctrl Z rattrape un Écarter fait par erreur ; le brouillon suit
+      restoreChips(chips);
+      note.textContent = "";
+    });
+    // Après un envoi accepté, le champ est vidé par waqf-compose.js : plus rien n'est proposé.
+    form?.addEventListener("htmx:after:request", (event) => {
+      const ctx = event.detail?.ctx;
+      if (ctx?.sourceElement !== form || !ctx.response || ctx.response.status >= 400) return;
+      if (ctx.response.headers?.get("HX-Redirect")) adopt();
     });
 
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
@@ -238,12 +258,8 @@
             origin === null || field.value === origin ? at : [field.selectionStart, field.selectionEnd];
           // Le focus revient au champ, sauf si un autre dialogue s'est ouvert entre-temps.
           if (!document.querySelector("dialog[open]")) field.focus();
-          field.setSelectionRange(start, end);
           const snapshot = { text: field.value, chips: queued ? Array.from(queued.children) : [] };
-          if (document.activeElement !== field || !document.execCommand("insertText", false, String(data.text))) {
-            field.setRangeText(String(data.text), start, end, "end");
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-          }
+          write(String(data.text), start, end);
           const names = { "contact.prenom": "contact", "agent.prenom": "agent", "conversation.numero": "number" };
           const empty = (Array.isArray(data.empty) ? data.empty : []).map((name) => responses.dataset[names[name]] ?? name);
           const lines = [];
@@ -258,6 +274,7 @@
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
           const count = queue(data.actions);
           propose(snapshot);
+          if (gestures?.dataset.note) lines.unshift(gestures.dataset.note);
           if (count > 0) lines.push(`${actions?.dataset.queued ?? ""} ${count}`);
           note.textContent = lines.join(" · ");
         })
@@ -295,9 +312,12 @@
     });
     document.getElementById("palette-open")?.addEventListener("click", open);
     // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
-    field?.addEventListener("input", () => {
+    field?.addEventListener("input", (event) => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
-      if (proposal && !inserting) adopt();
+      if (!proposal || applying) return;
+      // Ctrl Z jusqu'au texte d'avant l'insertion : comme Écarter, les actions en file de la macro repartent aussi.
+      if (event.inputType === "historyUndo" && field.value === proposal.text) restoreChips(proposal.chips);
+      adopt();
     });
     input.addEventListener("input", filter);
     input.addEventListener("keydown", (event) => {

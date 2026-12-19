@@ -376,3 +376,4 @@ palette-foot-run = valider
 palette-foot-close = fermer
 key-enter = Entrée
 key-escape = Échap
+proposal-note = Réponse proposée : Modifier ou Écarter, juste dessous

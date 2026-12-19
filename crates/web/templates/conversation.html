@@ -272,7 +272,7 @@
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
 <textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 {#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}
-<p class="prop-gestes" id="prop-gestes" hidden><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
+<p class="prop-gestes" id="prop-gestes" hidden data-note="{{ tr.msg("proposal-note") }}"><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
 <p id="reply-insert-note" class="reply-insert-note" role="status"></p>
 <div id="reply-actions" class="reply-actions" hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
 {#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}

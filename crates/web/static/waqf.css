@@ -444,7 +444,9 @@ bdi { overflow-wrap: anywhere; }
 .reply-recipient { margin: var(--u3) var(--u5) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .reply-recipient bdi { color: var(--encre-2); }
 /* Proposition (P1-T21d, CIBLE §7) : réponse type insérée, pas encore retouchée : pointillé lapis, gestes juste dessous. */
+.reply { transition: border-color var(--pose) var(--courbe); }
 .reply.prop { border-style: dashed; border-color: var(--action); }
+.reply.prop:focus-within { outline-style: dashed; outline-offset: 5px; }
 .prop-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: var(--u2) var(--u5) 0; }
 .prop-gestes[hidden] { display: none; }
 .reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
@@ -552,6 +554,7 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .palette [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: var(--u4); min-block-size: 2.5rem; box-sizing: border-box; padding-inline: var(--u3); border-radius: var(--angle); color: var(--encre); font-size: var(--t-15); cursor: pointer; }
 .palette [role="option"]:hover { background: var(--trait-doux); }
 .palette [role="option"][aria-selected="true"] { background: var(--encre); color: var(--papier); }
+@media (forced-colors: active) { .palette [role="option"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 .touche { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; background: none; color: inherit; font-family: var(--touche); font-size: var(--t-11); white-space: nowrap; }
 .palette [hidden] { display: none; }
 .palette-status { margin: 0; }

@@ -376,3 +376,4 @@ palette-foot-run = للتنفيذ
 palette-foot-close = للإغلاق
 key-enter = Enter
 key-escape = Esc
+proposal-note = ردّ مقترح: تعديل أو تجاهل، أسفل الحقل مباشرة

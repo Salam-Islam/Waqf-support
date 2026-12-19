@@ -49,7 +49,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Proposition (P1-T21d1, CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition. Le cadre du
   champ passe en pointillé lapis et « Modifier », « Écarter » (boutons à trait) apparaissent juste dessous. Écarter
   remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte
-  le texte (trait plein, curseur à la fin). « Envoyer à » reste le seul bouton plein, et reste un geste de la personne.
+  le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
+  comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
+  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
+  Avec le focus dans le champ, le contour de focus est lui aussi en pointillé. « Envoyer à » reste le seul bouton
+  plein, et reste un geste de la personne.
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier

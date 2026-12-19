@@ -376,3 +376,4 @@ palette-foot-run = run
 palette-foot-close = close
 key-enter = Enter
 key-escape = Esc
+proposal-note = Suggested reply: Edit or Discard, just below
