@@ -393,3 +393,13 @@ contact-unknown-address = عنوان غير معروف
 statut-mine = مسندة إليّ
 statut-free = غير مسندة
 statut-wakes = تُستأنف
+
+# Proposition en pointillé (P1-T21d)
+proposal-edit = تعديل
+proposal-discard = تجاهل
+palette-foot-move = للاختيار
+palette-foot-run = للتنفيذ
+palette-foot-close = للإغلاق
+key-enter = Enter
+key-escape = Esc
+proposal-note = ردّ مقترح: تعديل أو تجاهل، أسفل الحقل مباشرة

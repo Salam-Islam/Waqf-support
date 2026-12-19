@@ -45,7 +45,15 @@ rester utilisable et ne jamais déborder sur un téléphone.
   que les touches `a`, `p`, `t` et la palette ouvrent d'elles-mêmes. Le destinataire reste écrit au-dessus du champ.
   Un seul bouton plein, « Envoyer à <nom> », à pans coupés (double anneau intérieur au clavier) ; Résoudre et Reporter
   sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié, qui recevra la barre
-  de parole (T21d).
+  de parole (T21d2).
+- Proposition (P1-T21d1, CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition. Le cadre du
+  champ passe en pointillé lapis et « Modifier », « Écarter » (boutons à trait) apparaissent juste dessous. Écarter
+  remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte
+  le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
+  comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
+  saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
+  Avec le focus dans le champ, le contour de focus est lui aussi en pointillé. « Envoyer à » reste le seul bouton
+  plein, et reste un geste de la personne.
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier
@@ -139,7 +147,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
 - **Ctrl K** (ou Cmd K) ouvre la palette de commandes, même depuis le champ de réponse et même si les raccourcis sont
   désactivés (un raccourci avec modificateur n'est pas concerné par WCAG 2.1.4) : on tape quelques lettres (sans
   tenir compte de la casse ni des accents) pour trouver une action peu fréquente (priorité, spam, autres actions) ou une vue. Chaque
-  ligne rappelle sa touche directe. **La palette ne crée aucune action** : chaque commande clique ou focalise un
+  ligne rappelle sa touche directe, en `.touche` gauche à droite même en arabe ; le pied rappelle « ↑ ↓ choisir,
+  Entrée valider, Échap fermer » (P1-T21d1 : papier, trait, ombre nette, ligne choisie à l'encre pleine). **La palette ne crée aucune action** : chaque commande clique ou focalise un
   élément déjà présent dans la page, et n'existe que si cet élément est affiché pour ce rôle et ce statut. Seule exception,
   le groupe « Réponses » (P1-T12d3), sur une demande où l'on peut répondre : choisir une réponse insère son texte dans le
   champ de réponse, à la place du curseur ; rien n'est envoyé, et un repli de langue ou une valeur vide est signalé sous

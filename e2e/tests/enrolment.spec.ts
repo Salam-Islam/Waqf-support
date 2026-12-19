@@ -1795,7 +1795,7 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   await expect(palette).toBeHidden();
   await expect(field).toHaveValue("Salam,\nافتح الإعدادات ثم تبويب المواقيت.");
   await expect(field).toBeFocused();
-  await expect(note).toHaveText("");
+  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter, juste dessous"); // P1-T21d1 : la proposition est annoncée
   // Ctrl Z retire l'insertion ; un texte choisi dans le champ est remplacé par la réponse.
   await field.press("Control+z");
   await expect(field).toHaveValue("Salam,\n");
@@ -1812,7 +1812,7 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   await expect(palette.getByRole("option", { name: "Accueil du contact" })).toHaveAttribute("aria-selected", "true");
   await tab.keyboard.press("Enter");
   await expect(field).toHaveValue("Bonjour Hafsa, merci pour votre message.");
-  await expect(note).toHaveText("Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
+  await expect(note).toHaveText("Réponse proposée : Modifier ou Écarter, juste dessous · Pas de traduction dans la langue de la demande. Langue du texte inséré : français");
   // Sans nom du contact, la variable reste vide : l'agent est averti de compléter le texte.
   sql(`UPDATE contacts SET display_name = NULL WHERE id = (SELECT contact_id FROM conversations WHERE number = ${number})`);
   await field.fill("");
@@ -1840,6 +1840,103 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
       expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
       await context.close();
     }
+  }
+});
+
+test("ac_p1_t21_inserted_response_is_proposed", async ({ browser }, info) => {
+  // P1-T21d (CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition : le champ passe en
+  // pointillé lapis et « Modifier », « Écarter » apparaissent juste dessous. Écarter remet le texte d'avant ; taper ou
+  // Modifier l'adopte (trait plein). Envoyer reste le seul bouton plein. Axe vert en proposition, FR et AR.
+  const number = replyableConversation("Proposition en pointillé");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const reply = tab.locator("form.reply");
+  const gestures = tab.locator("#prop-gestes");
+  const pick = async (page: Page) => {
+    await page.keyboard.type("heure pri");
+    await expect(page.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+  };
+  const insert = async () => {
+    await field.press("Control+k");
+    await pick(tab);
+    await expect(field).toHaveValue(/المواقيت/);
+  };
+  const style = () => reply.evaluate((form) => getComputedStyle(form).borderBlockStartStyle);
+  await expect(gestures).toBeHidden();
+  await field.fill("Salam,\n");
+  await insert();
+  await expect(reply).toHaveClass(/\bprop\b/);
+  expect(await style()).toBe("dashed");
+  await expect(gestures.getByRole("button", { name: "Modifier" })).toBeVisible();
+  await expect(gestures.getByRole("button", { name: "Écarter" })).toBeVisible();
+  await expect(tab.locator("#reply-insert-note")).toContainText("Réponse proposée : Modifier ou Écarter");
+  // Écarter : le texte d'avant revient, la proposition disparaît, le focus revient au champ.
+  await gestures.getByRole("button", { name: "Écarter" }).click();
+  await expect(field).toHaveValue("Salam,\n");
+  await expect(field).toBeFocused();
+  await expect(gestures).toBeHidden();
+  expect(await style()).not.toBe("dashed");
+  // Taper adopte la proposition.
+  await insert();
+  await expect(gestures).toBeVisible();
+  await field.press("End");
+  await field.pressSequentially(" !");
+  await expect(gestures).toBeHidden();
+  await expect(reply).not.toHaveClass(/\bprop\b/);
+  // Une frappe pendant la lecture d'une seconde réponse adopte la première : Écarter ne l'efface jamais.
+  await field.fill("Salam,\n");
+  await insert();
+  await tab.route(/\/responses\/[^/?]+$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 800));
+    await route.continue();
+  });
+  await field.press("Control+k");
+  await pick(tab);
+  await expect(field).toBeFocused();
+  await tab.keyboard.type("merci");
+  await expect(field).toHaveValue(/merci/);
+  await expect(field).toHaveValue(/المواقيت[\s\S]*المواقيت/);
+  await tab.unroute(/\/responses\/[^/?]+$/);
+  await expect(gestures).toBeVisible();
+  await gestures.getByRole("button", { name: "Écarter" }).click();
+  await expect(field).toHaveValue(/merci/);
+  // Ctrl Z jusqu'au texte d'avant défait la proposition.
+  await field.fill("Salam,\n");
+  await insert();
+  await field.press("Control+z");
+  await expect(field).toHaveValue("Salam,\n");
+  await expect(gestures).toBeHidden();
+  // Modifier aussi, au clavier, et le curseur part à la fin du texte.
+  await field.fill("");
+  await insert();
+  await tab.keyboard.press("Tab");
+  await expect(gestures.getByRole("button", { name: "Modifier" })).toBeFocused();
+  await tab.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(gestures).toBeHidden();
+  expect(await field.evaluate((area: HTMLTextAreaElement) => area.selectionStart === area.value.length)).toBe(true);
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").press("Control+k");
+    await pick(tab);
+    await expect(tab.locator("#prop-gestes")).toBeVisible();
+    const filled = await tab.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--action)";
+      document.body.append(probe);
+      const action = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return [...document.querySelectorAll("button")].filter((b) => b.checkVisibility() && getComputedStyle(b).backgroundColor === action).length;
+    });
+    expect(filled, language).toBe(1);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await context.close();
   }
 });
 
@@ -1921,6 +2018,18 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   const chips = queued(tab).getByRole("listitem");
   await expect(queued(tab).getByText("Après l'envoi")).toBeVisible();
   await expect(chips).toHaveText(["Étiquette Horaires×", "Assigner à moi×", "Résoudre×"]);
+  await expect(tab.locator("#reply-insert-note")).toContainText("Actions après l'envoi : 3");
+  // P1-T21d1 : Écarter, après deux insertions, rend le champ et la file d'avant la première (vides) ; Ctrl Z aussi.
+  await tab.locator("#prop-discard").click();
+  await expect(field).toHaveValue("");
+  await expect(queued(tab)).toBeHidden();
+  await insert(tab);
+  await expect(chips).toHaveCount(3);
+  await field.press("Control+z");
+  await expect(field).toHaveValue("");
+  await expect(queued(tab)).toBeHidden();
+  await insert(tab);
+  await expect(chips).toHaveCount(3);
   await expect(tab.locator("#reply-insert-note")).toContainText("Actions après l'envoi : 3");
   const remove = queued(tab).getByRole("button", { name: "Retirer Résoudre" });
   await remove.focus();

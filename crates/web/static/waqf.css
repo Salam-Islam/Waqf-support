@@ -443,6 +443,12 @@ bdi { overflow-wrap: anywhere; }
 /* Destinataire toujours lu avant l'envoi (P1-T9a) ; s'il est inconnu, l'alerte est à côté du nom du contact. */
 .reply-recipient { margin: var(--u3) var(--u5) 0; color: var(--encre-3); font-size: var(--t-12); overflow-wrap: anywhere; }
 .reply-recipient bdi { color: var(--encre-2); }
+/* Proposition (P1-T21d, CIBLE §7) : réponse type insérée, pas encore retouchée : pointillé lapis, gestes juste dessous. */
+.reply { transition: border-color var(--pose) var(--courbe); }
+.reply.prop { border-style: dashed; border-color: var(--action); }
+.reply.prop:focus-within { outline-style: dashed; outline-offset: 5px; }
+.prop-gestes { display: flex; flex-wrap: wrap; gap: var(--u2); margin: var(--u2) var(--u5) 0; }
+.prop-gestes[hidden] { display: none; }
 .reply-insert-note { margin: 0.25rem var(--u5) 0; color: var(--warn-text); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
 .reply-insert-note:empty { margin: 0; } /* reste dans l'arbre d'accessibilité : la zone `status` est annoncée */
 /* Actions d'une macro insérée (P1-T12e4) : en file sous le champ, une puce retirable par action. */
@@ -540,17 +546,20 @@ dialog dt, dialog dd { margin: 0; }
 kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 0.25rem; background: var(--surface); font-family: var(--touche); font-size: var(--t-11); font-weight: 400; }
 
 /* Palette de commandes (Ctrl K) : dialogue natif placé vers le haut de l'écran, options de 36 px, option active sur --tint. */
-.palette { inline-size: min(32rem, 92vw); max-inline-size: 32rem; margin-block: 12vh auto; margin-inline: auto; padding: 0; overflow: hidden; }
-.palette input { display: block; inline-size: 100%; min-block-size: 3rem; border: 0; border-block-end: 1px solid var(--hairline); border-radius: 0; background: transparent; padding-inline: 1rem; font-size: 0.9375rem; outline-offset: -3px; }
-.palette [role="listbox"] { max-block-size: min(30rem, 65vh); overflow-y: auto; padding: 0.25rem 0.5rem 0.5rem; }
-.palette-group-title { padding: 0.5rem 0.5rem 0.25rem; color: var(--muted); font-size: 0.75rem; font-weight: 600; }
-.palette [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-block-size: 2.25rem; box-sizing: border-box; padding-inline: 0.5rem; border-radius: 0.375rem; font-size: 0.875rem; cursor: pointer; }
-.palette [role="option"]:hover { background: var(--hairline); }
-.palette [role="option"][aria-selected="true"] { background: var(--tint); }
-.palette kbd { flex: none; font-size: 0.75rem; }
+/* Palette (P1-T21d, CIBLE §7) : un champ, les gestes de la demande d'abord, les pages ensuite ; chaque touche en `.touche`. */
+.palette { inline-size: min(40rem, 92vw); max-inline-size: 40rem; margin-block: 12vh auto; margin-inline: auto; padding: 0; overflow: hidden; border: var(--trait-l) solid var(--trait); border-radius: var(--angle); background: var(--papier); box-shadow: var(--ombre); }
+.palette input { display: block; inline-size: 100%; min-block-size: 3.25rem; border: 0; border-block-end: 1px solid var(--trait-doux); border-radius: 0; background: transparent; padding-inline: var(--u5); font-size: 1.0625rem; outline-offset: -3px; }
+.palette [role="listbox"] { max-block-size: min(30rem, 60vh); overflow-y: auto; padding: var(--u1) var(--u2) var(--u2); }
+.palette-group-title { padding: var(--u3) var(--u3) var(--u1); color: var(--encre-3); font-size: var(--t-12); font-weight: var(--gras-texte); }
+.palette [role="option"] { display: flex; justify-content: space-between; align-items: center; gap: var(--u4); min-block-size: 2.5rem; box-sizing: border-box; padding-inline: var(--u3); border-radius: var(--angle); color: var(--encre); font-size: var(--t-15); cursor: pointer; }
+.palette [role="option"]:hover { background: var(--trait-doux); }
+.palette [role="option"][aria-selected="true"] { background: var(--encre); color: var(--papier); }
+@media (forced-colors: active) { .palette [role="option"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+.touche { flex: none; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; background: none; color: inherit; font-family: var(--touche); font-size: var(--t-11); white-space: nowrap; }
 .palette [hidden] { display: none; }
 .palette-status { margin: 0; }
-.palette-status:not(:empty) { padding: 1rem; color: var(--muted); font-size: 0.875rem; }
+.palette-status:not(:empty) { padding: var(--u4); color: var(--encre-3); font-size: var(--t-13); }
+.palette-bas { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u5); margin: 0; padding: var(--u2) var(--u5); border-block-start: 1px solid var(--trait-doux); color: var(--encre-3); font-size: var(--t-12); }
 
 [hidden] { display: none; }
 

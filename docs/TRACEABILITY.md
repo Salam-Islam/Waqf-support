@@ -42,6 +42,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-INBOX-2 | P1-T8b, P1-T8d | `ac_p1_t8b_axe_main_screens` (WCAG 2.2 AA, thème clair et sombre, FR et AR) |
 | AC-INBOX-4 | P1-T21 (lot T21b) | `ac_p1_t21_volet_count_and_three_tabs`, `ac_p1_t21_row_signs_priority_and_ready`, `ac_p1_t21_volet_folds_and_remembers` (navigateur, FR et AR, 1440, 1100 et 390 px) ; axe (clair, sombre, FR, AR) par le test de la ligne AC-INBOX-2 |
 | AC-INBOX-5 | P1-T21 (lot T21c) | `ac_p1_t21_contact_half_names_exception_in_words`, `ac_p1_t21_us_half_one_filled_button_details_behind_plus`, `ac_p1_t21_cancel_lives_in_bar`, `ac_p1_t21_halves_voice_and_one_filled_button` (navigateur, FR et AR, 1440 et 390 px) ; axe (clair, sombre, FR, AR) par le test de la ligne AC-INBOX-2 |
+| AC-INBOX-6 | P1-T21 (lot T21d1) | `ac_p1_t21_proposal_gestures_under_field`, `ac_p1_t21_palette_keys_read_left_to_right`, `ac_p1_t21_inserted_response_is_proposed` (navigateur, FR et AR, axe) |
 | AC-INBOX-3 | P1-T21 (lot T21a) | `ac_p1_t21_tokens_match_design_reference`, `ac_p1_t21_fonts_served_with_fixed_hash`, `ac_p1_t21_fonts_stylesheet_only_local_urls`, `ac_p1_t21_fonts_applied_without_external_request` (navigateur, FR et AR) ; les contrastes des nouveaux jetons restent vérifiés par le test axe de la ligne AC-INBOX-2 |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4 | `ac_p2_t4_autoresolve_after_168h` |

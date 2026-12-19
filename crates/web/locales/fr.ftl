@@ -393,3 +393,13 @@ contact-unknown-address = adresse inconnue
 statut-mine = à moi
 statut-free = libre
 statut-wakes = reprise
+
+# Proposition en pointillé (P1-T21d)
+proposal-edit = Modifier
+proposal-discard = Écarter
+palette-foot-move = choisir
+palette-foot-run = valider
+palette-foot-close = fermer
+key-enter = Entrée
+key-escape = Échap
+proposal-note = Réponse proposée : Modifier ou Écarter, juste dessous

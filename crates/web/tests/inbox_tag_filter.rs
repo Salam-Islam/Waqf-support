@@ -251,10 +251,9 @@ async fn ac_p1_t11_filter_bar_hidden_without_tags(pool: PgPool) -> R<()> {
 }
 
 fn palette_has_tag(html: &str) -> bool {
-    html.split("<dialog id=\"palette\"")
-        .nth(1)
-        .and_then(|p| p.split("</dialog>").next())
-        .is_some_and(|p| p.contains(r##"data-target="#triage-tag""##) && p.contains("<kbd>t</kbd>"))
+    html.split("<dialog id=\"palette\"").nth(1).and_then(|p| p.split("</dialog>").next()).is_some_and(|p| {
+        p.contains(r##"data-target="#triage-tag""##) && p.contains("<kbd class=\"touche\" dir=\"ltr\">t</kbd>")
+    })
 }
 
 /// La commande « Étiquette » (touche T) n'existe que si le sélecteur d'ajout est dans la page.
@@ -270,7 +269,10 @@ async fn ac_p1_t11_palette_tag_command(pool: PgPool) -> R<()> {
     let t = tag(&pool, "billing", "Facturation", false).await?;
     let (_, html) = get(&app, &uri, &agent, "fr").await?;
     assert!(palette_has_tag(&html), "{html}");
-    assert!(html.contains("<kbd>t</kbd>") && html.contains(r#"id="triage-tag""#), "{html}");
+    assert!(
+        html.contains("<kbd class=\"touche\" dir=\"ltr\">t</kbd>") && html.contains(r#"id="triage-tag""#),
+        "{html}"
+    );
     let (_, v) = get(&app, &uri, &viewer, "fr").await?;
     assert!(!palette_has_tag(&v), "un viewer ne pose pas d'étiquette");
     put(&pool, n, &t).await?;
