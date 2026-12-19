@@ -17,3 +17,13 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
+
+# Compilation de développement et de test (P2, revue des optimisations du 19 déc. 2026) : les informations de débogage
+# complètes ne servent qu'à un débogueur pas à pas, jamais utilisé ici. Les numéros de ligne suffisent aux traces
+# (`RUST_BACKTRACE`) et aux messages d'échec ; les dépendances n'en gardent aucune. Moins de temps d'édition de liens et
+# un `target/` plus petit (le disque d'une session cloud est compté). Le profil de production (`release`) ne change pas.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
