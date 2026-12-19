@@ -118,97 +118,46 @@ const PREPARE: &[&str] = &[
     "ادرج",
 ];
 
-const VIEWS: &[(&str, InboxView)] = &[
-    ("a moi", InboxView::Mine),
-    ("mes demandes", InboxView::Mine),
-    ("mine", InboxView::Mine),
-    ("my requests", InboxView::Mine),
-    ("لي", InboxView::Mine),
-    ("طلباتي", InboxView::Mine),
-    ("libres", InboxView::Unassigned),
-    ("libre", InboxView::Unassigned),
-    ("non assignees", InboxView::Unassigned),
-    ("free", InboxView::Unassigned),
-    ("unassigned", InboxView::Unassigned),
-    ("متاحة", InboxView::Unassigned),
-    ("toutes", InboxView::Open),
-    ("tout", InboxView::Open),
-    ("all", InboxView::Open),
-    ("الكل", InboxView::Open),
-    ("en attente", InboxView::Pending),
-    ("pending", InboxView::Pending),
-    ("en pause", InboxView::Snoozed),
-    ("snoozed", InboxView::Snoozed),
-    ("resolues", InboxView::Resolved),
-    ("resolved", InboxView::Resolved),
-    ("les spams", InboxView::Spam),
+const VIEWS: &[(InboxView, &[&str])] = &[
+    (InboxView::Mine, &["a moi", "mes demandes", "mine", "my requests", "لي", "طلباتي"]),
+    (InboxView::Unassigned, &["libres", "libre", "non assignees", "free", "unassigned", "متاحة"]),
+    (InboxView::Open, &["toutes", "tout", "all", "الكل"]),
+    (InboxView::Pending, &["en attente", "pending"]),
+    (InboxView::Snoozed, &["en pause", "snoozed"]),
+    (InboxView::Resolved, &["resolues", "resolved"]),
+    (InboxView::Spam, &["les spams"]),
 ];
 
-const GESTURES: &[(&str, Gesture)] = &[
-    ("repondre", Gesture::Reply),
-    ("reponds", Gesture::Reply),
-    ("ecrire", Gesture::Reply),
-    ("reply", Gesture::Reply),
-    ("write", Gesture::Reply),
-    ("رد", Gesture::Reply),
-    ("اكتب", Gesture::Reply),
-    ("assigner", Gesture::Assign),
-    ("assigne", Gesture::Assign),
-    ("attribuer", Gesture::Assign),
-    ("assign", Gesture::Assign),
-    ("اسند", Gesture::Assign),
-    ("me l assigner", Gesture::AssignMe),
-    ("m assigner", Gesture::AssignMe),
-    ("assigner a moi", Gesture::AssignMe),
-    ("assigne moi", Gesture::AssignMe),
-    ("je prends", Gesture::AssignMe),
-    ("assign to me", Gesture::AssignMe),
-    ("assign me", Gesture::AssignMe),
-    ("take it", Gesture::AssignMe),
-    ("reporter", Gesture::Snooze),
-    ("reporte", Gesture::Snooze),
-    ("plus tard", Gesture::Snooze),
-    ("snooze", Gesture::Snooze),
-    ("later", Gesture::Snooze),
-    ("اجل", Gesture::Snooze),
-    ("reveiller", Gesture::Unsnooze),
-    ("reveille", Gesture::Unsnooze),
-    ("unsnooze", Gesture::Unsnooze),
-    ("wake", Gesture::Unsnooze),
-    ("resoudre", Gesture::Resolve),
-    ("resous", Gesture::Resolve),
-    ("resolu", Gesture::Resolve),
-    ("resolue", Gesture::Resolve),
-    ("resolve", Gesture::Resolve),
-    ("حل", Gesture::Resolve),
-    ("rouvrir", Gesture::Reopen),
-    ("reouvrir", Gesture::Reopen),
-    ("reopen", Gesture::Reopen),
-    ("اعد فتح", Gesture::Reopen),
-    ("priorite", Gesture::Priority),
-    ("prioritaire", Gesture::Priority),
-    ("urgent", Gesture::Priority),
-    ("urgente", Gesture::Priority),
-    ("priority", Gesture::Priority),
-    ("اولوية", Gesture::Priority),
-    ("عاجل", Gesture::Priority),
-    ("langue", Gesture::Language),
-    ("language", Gesture::Language),
-    ("لغة", Gesture::Language),
-    ("etiquette", Gesture::Tag),
-    ("etiqueter", Gesture::Tag),
-    ("tag", Gesture::Tag),
-    ("label", Gesture::Tag),
-    ("وسم", Gesture::Tag),
-    ("spam", Gesture::Spam),
-    ("classer en spam", Gesture::Spam),
-    ("indesirable", Gesture::Spam),
-    ("مزعج", Gesture::Spam),
+const GESTURES: &[(Gesture, &[&str])] = &[
+    (Gesture::Reply, &["repondre", "reponds", "ecrire", "reply", "write", "رد", "اكتب"]),
+    (Gesture::Assign, &["assigner", "assigne", "attribuer", "assign", "اسند"]),
+    (
+        Gesture::AssignMe,
+        &[
+            "me l assigner",
+            "m assigner",
+            "assigner a moi",
+            "assigne moi",
+            "je prends",
+            "assign to me",
+            "assign me",
+            "take it",
+        ],
+    ),
+    (Gesture::Snooze, &["reporter", "reporte", "plus tard", "snooze", "later", "اجل"]),
+    (Gesture::Unsnooze, &["reveiller", "reveille", "unsnooze", "wake"]),
+    (Gesture::Resolve, &["resoudre", "resous", "resolu", "resolue", "resolve", "حل"]),
+    (Gesture::Reopen, &["rouvrir", "reouvrir", "reopen", "اعد فتح"]),
+    (Gesture::Priority, &["priorite", "prioritaire", "urgent", "urgente", "priority", "اولوية", "عاجل"]),
+    (Gesture::Language, &["langue", "language", "لغة"]),
+    (Gesture::Tag, &["etiquette", "etiqueter", "tag", "label", "وسم"]),
+    (Gesture::Spam, &["spam", "classer en spam", "indesirable", "مزعج"]),
 ];
 
 /// Toutes les phrases des tables, pour vérifier qu'elles sont déjà repliées.
 pub fn table_phrases() -> impl Iterator<Item = &'static str> {
-    TRIGGERS.iter().chain(PREPARE).copied().chain(VIEWS.iter().map(|(p, _)| *p)).chain(GESTURES.iter().map(|(p, _)| *p))
+    let views = VIEWS.iter().flat_map(|(_, p)| p.iter());
+    TRIGGERS.iter().chain(PREPARE).chain(views).chain(GESTURES.iter().flat_map(|(_, p)| p.iter())).copied()
 }
 
 /// Position de `phrase` (mots séparés par une espace) dans `words`, mot entier par mot entier.
@@ -240,8 +189,8 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
     if TRIGGERS.iter().any(|t| find(&words, t).is_some()) {
         return Ok(Order::Refused);
     }
-    let views = VIEWS.iter().map(|(p, v)| (*p, Order::Go(*v)));
-    let gestures = GESTURES.iter().map(|(p, g)| (*p, Order::Do(*g)));
+    let views = VIEWS.iter().flat_map(|(v, p)| p.iter().map(|p| (*p, Order::Go(*v))));
+    let gestures = GESTURES.iter().flat_map(|(g, p)| p.iter().map(|p| (*p, Order::Do(*g))));
     let mut found: Vec<((usize, usize), Order)> = Vec::new();
     for (phrase, order) in views.chain(gestures) {
         let mut from = 0;

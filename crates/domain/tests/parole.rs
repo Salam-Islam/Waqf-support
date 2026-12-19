@@ -144,7 +144,12 @@ fn ac_p1_t21_parole_fold_and_tables() {
     assert_eq!(fold("Ça, ÉTÉ — À l'œil"), "ca  ete   a l œil");
     assert_eq!(fold("أَجِّلْ إِلى آخر ٱلـيوم"), "اجل الى اخر اليوم");
     assert_eq!(fold("ÎÏÍ ÔÖÓ ÙÛÜÚ ÄÂÁ ËÈ ÿ"), "iii ooo uuuu aaa ee y");
-    for phrase in table_phrases() {
+    let phrases: Vec<_> = table_phrases().collect();
+    assert!(
+        phrases.len() > 80
+            && ["envoyer", "reponse type", "a moi", "resoudre", "ارسل"].iter().all(|p| phrases.contains(p))
+    );
+    for phrase in phrases {
         assert_eq!(fold(phrase), phrase, "table non repliée : {phrase}");
         assert_eq!(phrase.split(' ').filter(|w| w.is_empty()).count(), 0, "espace double : {phrase}");
     }
