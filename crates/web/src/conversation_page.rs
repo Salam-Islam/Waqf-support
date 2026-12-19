@@ -39,10 +39,10 @@ struct Message {
     datetime: Option<String>,
     inbound: bool,
     author: String,
-    /// Première lettre de l'auteur, pour son carreau.
-    initial: String,
-    /// Suit un message du même auteur, le même jour : carreau et nom masqués par le style, l'heure seule (P1-T19b).
+    /// Suit un message du même auteur, le même jour : nom masqué par le style, l'heure seule (P1-T19b).
     grouped: bool,
+    /// Court message du contact qui clôt le fil : il s'affiche en grand, dans la voix du contact (P1-T21c).
+    last: bool,
     from_address: String,
     /// Texte affiché (le texte nouveau, sinon tout le texte), mis en forme par nous : paragraphes, listes, liens.
     blocks: Vec<Block>,
@@ -89,12 +89,8 @@ impl Message {
         let author = neutralize_bidi(row.author_name.as_deref().unwrap_or_default());
         let warnings: Vec<_> = warnings.into_iter().filter(|(on, _)| *on).map(|(_, key)| key).collect();
         Self {
-            initial: author
-                .chars()
-                .find(|c| c.is_alphanumeric())
-                .map(|c| c.to_uppercase().collect())
-                .unwrap_or_default(),
             grouped: false,
+            last: false,
             long: lines > limits::MESSAGE_FOLD_LINES || shown.chars().count() > limits::MESSAGE_FOLD_CHARS,
             links: warnings.is_empty(),
             more: rest.as_ref().map(|(_, key)| *key).or(row.has_html.then_some("conversation-show-html")),
@@ -138,8 +134,6 @@ struct ConversationPage<'a> {
     contact: String,
     email: String,
     status: &'static str,
-    /// Le statut n'est affiché en en-tête que s'il n'est pas « ouverte ».
-    open: bool,
     /// Assignation et priorité en lecture seule, pour qui ne peut pas les modifier.
     assignee_name: String,
     priority: &'static str,
@@ -160,8 +154,13 @@ struct ConversationPage<'a> {
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
     /// précédente ; aucune si la demande est seule.
     next: Option<String>,
-    /// L'adresse affichée dans le formulaire est vérifiée (sinon avertissement).
+    /// L'adresse du contact est vérifiée ; sinon « adresse inconnue » à côté de son nom (P1-T21c).
     email_verified: bool,
+    /// Ligne d'état de notre moitié (P1-T21c) : la demande m'est assignée ; sa priorité est haute ou urgente.
+    mine: bool,
+    urgent: bool,
+    /// Délai d'annulation d'un envoi, en secondes (0 : pas d'annulation), dit sous le bouton d'envoi.
+    cancel_secs: u64,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
@@ -370,7 +369,7 @@ pub(crate) async fn page(
         let actions = status_actions(&head.status, admin);
         let class_of = |value: &str| match value {
             "snooze" | "unsnooze" => Some((0, "icon-button")),
-            "resolve" | "reopen" => Some((1, "button-dark")),
+            "resolve" | "reopen" => Some((1, "btn-2")),
             _ => None,
         };
         let mut top: Vec<_> =
@@ -442,7 +441,7 @@ pub(crate) async fn page(
     let today = utc_day(now.as_unix_micros());
     let mut previous_day = None;
     let mut previous_author = None;
-    let messages = page
+    let mut messages: Vec<Message> = page
         .messages
         .into_iter()
         .map(|row| {
@@ -468,6 +467,9 @@ pub(crate) async fn page(
             message
         })
         .collect();
+    if let Some(last) = messages.last_mut() {
+        last.last = last.inbound && !last.long;
+    }
     let filters = Filters::readable(uri.query().unwrap_or_default());
     let mut screen = match load_screen(&state, &principal, list_view(&uri), None, &filters, Some(&number)).await {
         Ok(screen) => screen,
@@ -516,7 +518,6 @@ pub(crate) async fn page(
                 let name = known_language(code).map_or(code, |(_, name)| name);
                 (code.to_owned(), name.to_owned())
             }),
-            open: head.status == "open",
             recent,
             others_open,
             others_open_total,
@@ -540,6 +541,9 @@ pub(crate) async fn page(
                 .and_then(|at| Some((crate::inbox::iso_minute(at)?, at.to_owned()))),
             next,
             email_verified,
+            mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
+            urgent: matches!(head.priority.as_str(), "high" | "urgent"),
+            cancel_secs: state.settings.reply_cancel.secs(),
             triage,
             shortcuts,
         };

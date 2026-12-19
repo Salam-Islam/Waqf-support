@@ -257,7 +257,7 @@ async fn ac_p1_t12_palette_offers_responses(pool: PgPool) -> R<()> {
     );
     assert!(page.contains("id=\"palette-responses-title\""), "{page}");
     assert!(page.contains("id=\"reply-insert-note\""), "{page}");
-    assert!(page.contains("aria-describedby=\"reply-recipient reply-insert-note\""), "{page}");
+    assert!(page.contains("aria-describedby=\"reply-recipient address-alert reply-insert-note\""), "{page}");
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let (code, page) = get(&app, &format!("/c/{number}"), &viewer).await?;
     assert_eq!(code, StatusCode::OK);

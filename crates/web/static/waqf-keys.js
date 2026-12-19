@@ -38,7 +38,7 @@
       fold.setAttribute("aria-expanded", String(!folded));
     };
     const initial = () => {
-      if (narrow.matches) return screen.classList.contains("has-details");
+      if (narrow.matches) return screen.classList.contains("demande");
       if (chosen === "plie" || chosen === "ouvert") return chosen === "plie";
       return !wide.matches;
     };
@@ -120,6 +120,9 @@
     }
     const focusById = (id) => {
       const element = document.getElementById(id);
+      // Un champ des détails repliés (P1-T21c) ne prend pas le focus : le panneau s'ouvre d'abord.
+      const panel = element?.closest("details");
+      if (panel) panel.open = true;
       element?.focus();
       return element !== null;
     };
