@@ -49,7 +49,7 @@ async fn ac_p1_t14_list_filters_by_agent_and_age(pool: PgPool) -> TestResult {
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role, disabled_at) VALUES
          ('0190a8f0-0000-7000-8000-00000000000c', 'lecteur@example.org', 'Lecteur', 'viewer', NULL),
-         ('0190a8f0-0000-7000-8000-00000000000d', 'partie@example.org', 'Partie', 'kb_editor', now())",
+         ('0190a8f0-0000-7000-8000-00000000000d', 'partie@example.org', 'Partie', 'agent', now())",
     )
     .execute(&pool)
     .await?;

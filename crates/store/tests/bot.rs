@@ -27,7 +27,7 @@ fn op(n: u32) -> R<BotOpId> {
 
 async fn editor(pool: &PgPool, id: &str) -> R<CanEditBot> {
     sqlx::query(
-        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', 'kb_editor')",
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', 'agent')",
     )
     .bind(id)
     .execute(pool)

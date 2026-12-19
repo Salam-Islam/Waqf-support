@@ -27,3 +27,4 @@ pub mod send;
 pub mod sessions;
 pub mod setup;
 pub mod tags;
+pub mod team;

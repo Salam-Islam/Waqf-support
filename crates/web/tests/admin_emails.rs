@@ -42,7 +42,15 @@ struct Agent {
 
 async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
     let id: String = sqlx::query_scalar(
-        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+        "WITH a AS (INSERT INTO agents (email, display_name, role)
+                    VALUES ($1, 'Aïcha', (CASE WHEN $2::text = 'kb_editor' THEN 'agent' ELSE $2::text END)::agent_role)
+                    RETURNING id),
+              -- Ancien rôle `kb_editor` : un agent avec ses quatre droits en plus (migration 0050).
+              g AS (INSERT INTO agent_grants (agent_id, grant_name, granted_at)
+                    SELECT a.id, n::agent_grant, now()
+                    FROM a, unnest(ARRAY['bot_edit', 'bot_publish', 'kb_edit', 'kb_publish']) AS n
+                    WHERE $2::text = 'kb_editor')
+         SELECT id::text FROM a",
     )
     .bind(email)
     .bind(role)

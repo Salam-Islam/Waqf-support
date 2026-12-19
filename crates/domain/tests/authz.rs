@@ -52,7 +52,7 @@ fn granted(p: &Principal) -> [bool; 6] {
         authz::can_assign(p).is_ok(),
         authz::can_reception(p).is_ok(),
         authz::can_edit_bot(p).is_ok(),
-        authz::can_invite_agent(p).is_ok(),
+        authz::can_manage_team(p).is_ok(),
     ]
 }
 
