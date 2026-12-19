@@ -1,6 +1,6 @@
-//! P1-T11b1b : gestion du catalogue de tags par `CanAdmin`, auditée dans la même transaction (F-COLLAB-3).
+//! P1-T11b1b : gestion du catalogue de tags par `CanManageTags` (D6), auditée dans la même transaction (F-COLLAB-3).
 
-use domain::authz::{CanAdmin, can_admin};
+use domain::authz::{CanManageTags, can_manage_tags};
 use domain::role::Role;
 use domain::tag::{TagColor, TagLabels, TagSlug};
 use domain::{AgentId, TagId, Timestamp, limits};
@@ -18,14 +18,14 @@ fn now() -> R<Timestamp> {
 }
 
 /// Un admin (inséré hors du rôle de l'application) et sa capacité.
-async fn admin(pool: &PgPool) -> R<CanAdmin> {
+async fn admin(pool: &PgPool) -> R<CanManageTags> {
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Admin', 'admin')",
     )
     .bind(AGENT)
     .execute(pool)
     .await?;
-    Ok(can_admin(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Admin)?)?)
+    Ok(can_manage_tags(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Admin)?)?)
 }
 
 fn labels() -> R<TagLabels> {
@@ -53,7 +53,7 @@ async fn audit_count(pool: &PgPool) -> R<i64> {
     count(pool, "SELECT count(*) FROM audit.audit_log WHERE action LIKE 'tag.%'").await
 }
 
-async fn create_tag(pool: &PgPool, admin: &CanAdmin, slug: &str) -> R<TagId> {
+async fn create_tag(pool: &PgPool, admin: &CanManageTags, slug: &str) -> R<TagId> {
     let mut conn = pool.acquire().await?;
     Ok(tags::create(&mut conn, admin, &TagSlug::parse(slug)?, &labels()?, &color()?, now()?).await?)
 }

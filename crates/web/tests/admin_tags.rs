@@ -322,3 +322,37 @@ async fn ac_p1_t11_admin_tags_refusal_keeps_input(pool: PgPool) -> R<()> {
     );
     Ok(())
 }
+
+/// P5-T14c2a : chaque page d'administration suit son droit. Le propriétaire a les deux ; un agent à qui « catalogue des
+/// étiquettes » (D6) est donné ouvre les étiquettes, pas la réception des emails (D23) ; le lien du menu suit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_admin_routes_follow_rights(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let owner = signed_in(&app, &pool, "owner@example.org", "owner").await?;
+    assert_eq!(get(&app, "/admin/tags", &owner).await?.0, StatusCode::OK);
+    assert_eq!(get(&app, "/admin/emails", &owner).await?.0, StatusCode::OK);
+    let tagger = signed_in(&app, &pool, "tagger@example.org", "agent").await?;
+    let (_, inbox) = get(&app, "/inbox", &tagger).await?;
+    assert!(!inbox.contains("/admin/tags"), "sans le droit, pas de lien");
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         SELECT t.id, 'tag_catalog', o.id, now() FROM agents t, agents o
+         WHERE t.email = 'tagger@example.org' AND o.email = 'owner@example.org'",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(get(&app, "/admin/tags", &tagger).await?.0, StatusCode::OK);
+    assert_eq!(get(&app, "/admin/emails", &tagger).await?.0, StatusCode::NOT_FOUND);
+    let (_, inbox) = get(&app, "/inbox", &tagger).await?;
+    assert!(inbox.contains("/admin/tags") && !inbox.contains("/admin/emails"), "liens selon les droits");
+    // Le geste aussi, et l'audit est à son nom.
+    assert_eq!(post(&app, "/admin/tags", &tagger, GOOD, true).await?.0, StatusCode::OK);
+    let by_tagger: bool = sqlx::query_scalar(
+        "SELECT a.actor_id = g.id FROM audit.audit_log a, agents g
+         WHERE a.action = 'tag.created' AND g.email = 'tagger@example.org'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(by_tagger);
+    Ok(())
+}

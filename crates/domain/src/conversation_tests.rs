@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 use crate::authz::{
-    AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
-    can_note, can_reply,
+    AccountState, CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply, Principal, can_assign,
+    can_note, can_reception, can_reply,
 };
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::decide::{Command, Conversation, Event, State, apply, decide, language_from_email};
@@ -30,8 +30,8 @@ fn handler(n: u128) -> CanAssign {
     can_assign(&Principal::new(agent(n), Role::Agent, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
         .unwrap()
 }
-fn admin(n: u128) -> CanAdmin {
-    can_admin(&Principal::new(agent(n), Role::Admin, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
+fn admin(n: u128) -> CanReception {
+    can_reception(&Principal::new(agent(n), Role::Admin, crate::rights::Extras::EMPTY, AccountState::Active).unwrap())
         .unwrap()
 }
 fn noter(n: u128) -> CanNote {

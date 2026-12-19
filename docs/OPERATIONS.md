@@ -239,7 +239,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   conversation du contact (il le cite ou s'adresse à lui).
 - **Reprise des emails après sinistre** : si des blobs manquent (copie restic plus ancienne que la base restaurée), remettre à zéro le curseur de la boîte
   (`last_uid`, `uid_validity` et ceux des indésirables à NULL) : tout est relu, et l'idempotence (empreinte du brut, UID) écarte ce qui est déjà inscrit.
-- **Rejouer un email en échec** : la page `/admin/emails` (admin) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur
+- **Rejouer un email en échec** : la page `/admin/emails` (droit D23, administrateur et propriétaire) liste les emails rejetés, refusés ou en échec, avec les 8 derniers caractères de leur
   identifiant. Avant de rejouer : lire la cause dans le journal (`inbound = <identifiant>`) ; un brut absent du disque échouera de nouveau. La ligne
   « processus mort plusieurs fois pendant le traitement de cet email » dit que le processus est mort trois fois pendant son traitement : l'email en est
   peut-être la cause (mémoire), ou seulement le témoin d'une boucle de redémarrages due à autre chose. Après une telle boucle, chercher ces lignes au

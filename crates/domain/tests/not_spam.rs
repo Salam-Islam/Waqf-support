@@ -1,5 +1,5 @@
 //! P1-T8a : tout agent qui traite les conversations classe en spam et réassigne ; « pas un spam » est réservé à
-//! l'admin (capacité `CanAdmin`). Données inventées.
+//! l'admin (capacité `CanReception`, D23). Données inventées.
 
 use domain::authz::{self, AccountState, Principal};
 use domain::conversation::{ConversationStatus, DomainError, Priority};
@@ -44,7 +44,7 @@ fn ac_p1_t8a_agent_unchanged_on_normal_request() -> TestResult {
 fn ac_p1_t8a_not_spam_reopens() -> TestResult {
     let admin = principal(9, Role::Admin)?;
     let in_spam = state(ConversationStatus::Spam { at: now()?, by: domain::conversation::Actor::System }, None)?;
-    let decided = decide(&in_spam, Command::NotSpam { cap: authz::can_admin(&admin)? }, now()?)?;
+    let decided = decide(&in_spam, Command::NotSpam { cap: authz::can_reception(&admin)? }, now()?)?;
     let State::Opened(after) = apply(&in_spam, decided.events())? else { return Err("état perdu".into()) };
     assert_eq!(after.status(), ConversationStatus::Open);
     Ok(())
@@ -54,7 +54,7 @@ fn ac_p1_t8a_not_spam_reopens() -> TestResult {
 fn ac_p1_t8a_not_spam_outside_spam_is_invalid_transition() -> TestResult {
     let admin = principal(9, Role::Admin)?;
     let open = state(ConversationStatus::Open, None)?;
-    let refused = decide(&open, Command::NotSpam { cap: authz::can_admin(&admin)? }, now()?);
+    let refused = decide(&open, Command::NotSpam { cap: authz::can_reception(&admin)? }, now()?);
     assert_eq!(refused.err(), Some(DomainError::InvalidTransition));
     Ok(())
 }

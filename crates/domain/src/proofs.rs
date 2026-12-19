@@ -3,8 +3,8 @@
 use uuid::Uuid;
 
 use crate::authz::{
-    AccountState, CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply, Principal, can_admin, can_assign,
-    can_note, can_reply,
+    AccountState, CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply, Principal, can_assign,
+    can_note, can_reception, can_reply,
 };
 use crate::bot::TopicId;
 use crate::bot_flow::{Button, Node, NodeKind, Origin, Screen, offers, step};
@@ -62,8 +62,8 @@ fn any_handler() -> CanAssign {
     assumed(can_assign(&any_principal()))
 }
 
-fn any_admin() -> CanAdmin {
-    assumed(can_admin(&assumed(Principal::new(
+fn any_admin() -> CanReception {
+    assumed(can_reception(&assumed(Principal::new(
         any_agent(),
         Role::Admin,
         crate::rights::Extras::EMPTY,

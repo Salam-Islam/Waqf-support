@@ -1,5 +1,5 @@
 //! Page `/admin/emails` (P1-T2, audit M1) : les emails reçus que l'outil n'a pas pu traiter, en lecture seule, réservée aux
-//! administrateurs (`store::inbound::unprocessed` exige `CanAdmin`). Aucune donnée personnelle : ni expéditeur, ni sujet,
+//! administrateurs (`store::inbound::unprocessed` exige `CanReception`, D23). Aucune donnée personnelle : ni expéditeur, ni sujet,
 //! ni empreinte. Un agent connecté qui n'est pas admin reçoit 404, un visiteur non connecté est renvoyé à la connexion.
 
 use askama::Template;
@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::can_admin;
+use domain::authz::can_reception;
 use domain::limits;
 use domain::mailbox::MailFolder;
 use store::inbound::{self, Unprocessed, UnprocessedIssue};
@@ -70,7 +70,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
         Err(error) => return internal(&error),
     };
-    let Ok(cap) = can_admin(&principal) else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(cap) = can_reception(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let max = limits::UNPROCESSED_EMAILS_PAGE_MAX;
     let rows = match inbound::unprocessed(&state.pool, &cap, max).await {
         Ok(listed) => listed.into_iter().map(row).collect(),

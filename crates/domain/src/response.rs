@@ -384,7 +384,7 @@ impl ResponseTitle {
     }
 }
 
-/// Portée d'une réponse : publique (bot, macros ; modifiée seulement avec `CanEditKb`) ou réservée aux agents.
+/// Portée d'une réponse : publique (bot, macros ; modifiée seulement avec `CanEditSharedResponses`, D5) ou réservée aux agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseScope {
     Public,

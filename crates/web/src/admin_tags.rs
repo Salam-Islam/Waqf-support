@@ -1,5 +1,5 @@
 //! Page `/admin/tags` (P1-T11b1b, SPEC F-COLLAB-3) : le catalogue des tags, réservé aux administrateurs. Création,
-//! archivage et restauration passent par `store::tags`, qui exige `CanAdmin` et audite. Un agent connecté qui n'est
+//! archivage et restauration passent par `store::tags`, qui exige `CanManageTags` (D6) et audite. Un agent connecté qui n'est
 //! pas admin reçoit 404 (la page n'existe pas pour lui), sans rien écrire.
 
 use askama::Template;
@@ -9,7 +9,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::TagId;
-use domain::authz::{CanAdmin, can_admin};
+use domain::authz::{CanManageTags, can_manage_tags};
 use domain::limits;
 use domain::tag::{TagColor, TagLabels, TagSlug};
 use store::tags::{self, CatalogueChange, CatalogueTag, TagCatalogueError, TagState};
@@ -96,9 +96,11 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
 }
 
 /// Capacité d'administration, ou la réponse à renvoyer : connexion si non connecté, 404 si pas admin.
-async fn admin(state: &AppState, headers: &HeaderMap) -> Result<CanAdmin, Box<Response>> {
+async fn admin(state: &AppState, headers: &HeaderMap) -> Result<CanManageTags, Box<Response>> {
     match signed_in(state, headers).await {
-        Ok(Some((_, principal))) => can_admin(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response())),
+        Ok(Some((_, principal))) => {
+            can_manage_tags(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response()))
+        }
         Ok(None) => Err(Box::new(to_login())),
         Err(error) => Err(Box::new(internal(&error))),
     }

@@ -128,7 +128,7 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanAdmin`, `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` existe dans `domain` mais **aucune route web** ne l'appelle (P1-T10). Le code ci-dessous est un schéma de la cible, pas une copie du code.
@@ -198,7 +198,7 @@ pub enum ConversationStatus {
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
-- `MarkSpam` et `Assign` exigent `CanAssign` (tout rôle qui traite les conversations, admin compris). `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) exige `CanAdmin` ; la couche web l'inscrit au journal d'audit (`conversation.not_spam`).
+- `MarkSpam` et `Assign` exigent `CanAssign` (tout rôle qui traite les conversations, admin compris). `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) exige `CanReception` (D23) ; la couche web l'inscrit au journal d'audit (`conversation.not_spam`).
 - Les délais sont des **durées écoulées en UTC** (168 h = « J+7 », 720 h = « J+30 »), sans calendrier ni fuseau horaire.
 
 La table est codée **une seule fois** dans `domain::conversation::transition()`. Elle est prouvée par Kani et testée par propriétés (VERIFICATION.md).
@@ -313,11 +313,11 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | | **Existe** : `assign`, `status`, `priority`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (viewing/composing) | **Prévu** (P1-T11c) |
 | GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
-| GET/POST | `/responses` | agent (réservée aux agents), kb_editor (publique) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
+| GET/POST | `/responses` | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
-| GET/POST | `/admin/…` | admin | Administration | **Existe** pour `/admin/tags` seulement ; le reste **Prévu** (P2-T8a) |
+| GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6) et `/admin/emails` (D23) ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |

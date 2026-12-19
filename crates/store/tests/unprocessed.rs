@@ -1,7 +1,7 @@
 //! P1-T2 : emails non traités (`store::inbound::unprocessed`), lus par un admin, sans donnée personnelle.
 
 use domain::AgentId;
-use domain::authz::{CanAdmin, can_admin};
+use domain::authz::{CanReception, can_reception};
 use domain::mailbox::MailFolder;
 use domain::role::Role;
 use sqlx::PgPool;
@@ -16,8 +16,8 @@ fn tail(id: &str) -> &str {
     &id[id.len() - 8..]
 }
 
-async fn admin() -> R<CanAdmin> {
-    Ok(can_admin(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Admin)?)?)
+async fn admin() -> R<CanReception> {
+    Ok(can_reception(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Admin)?)?)
 }
 
 async fn mailbox(pool: &PgPool) -> R<String> {

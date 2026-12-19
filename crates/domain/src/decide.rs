@@ -1,7 +1,7 @@
 //! Commandes, événements et décision pure : `decide(&State, Command, now) -> Result<Decided, DomainError>`.
 //! `apply` rejoue les événements d'une commande acceptée et augmente `version` d'exactement 1 (INV-3).
 
-use crate::authz::{CanAdmin, CanAssign, CanIngest, CanNote, CanRecordSend, CanReply};
+use crate::authz::{CanAssign, CanIngest, CanNote, CanReception, CanRecordSend, CanReply};
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
@@ -127,9 +127,9 @@ pub enum Command {
     MarkSpam {
         cap: CanAssign,
     },
-    /// « Ce n'est pas un spam » : Spam vers Ouverte, par un admin seulement.
+    /// « Ce n'est pas un spam » : Spam vers Ouverte, avec le droit de réception des emails (D23).
     NotSpam {
-        cap: CanAdmin,
+        cap: CanReception,
     },
     MarkSpamBySystem {
         cap: CanIngest,

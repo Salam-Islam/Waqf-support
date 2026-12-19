@@ -2,7 +2,7 @@
 //! s'inscrit dans **une** transaction de l'appelant : lignes (stockées ou rejetées), puis curseur du dossier. `\Seen`
 //! ne se pose qu'après son COMMIT (job de réception). Rôle `app_rw`.
 
-use domain::authz::CanAdmin;
+use domain::authz::CanReception;
 use domain::ids::MailboxId;
 use domain::limits;
 use domain::mailbox::{ImapUid, MailCursor, MailFolder, RejectReason, UidValidity};
@@ -236,8 +236,12 @@ fn unprocessed_row(row: UnprocessedRow) -> Result<Unprocessed, InboundError> {
 }
 
 /// Emails reçus que l'outil n'a pas pu traiter (rejetés, refusés, en échec), les plus récents d'abord, au plus `limit`
-/// (borné à `UNPROCESSED_EMAILS_PAGE_MAX`). Lecture seule, réservée à `CanAdmin`.
-pub async fn unprocessed(pool: &PgPool, _admin: &CanAdmin, limit: u16) -> Result<Vec<Unprocessed>, InboundError> {
+/// (borné à `UNPROCESSED_EMAILS_PAGE_MAX`). Lecture seule, réservée à `CanReception` (D23).
+pub async fn unprocessed(
+    pool: &PgPool,
+    _reception: &CanReception,
+    limit: u16,
+) -> Result<Vec<Unprocessed>, InboundError> {
     let limit = i64::from(limit.min(limits::UNPROCESSED_EMAILS_PAGE_MAX));
     let rows: Vec<UnprocessedRow> = sqlx::query_as(UNPROCESSED).bind(limit).fetch_all(pool).await?;
     rows.into_iter().map(unprocessed_row).collect()

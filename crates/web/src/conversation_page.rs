@@ -7,7 +7,7 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_admin, can_assign, can_reply};
+use domain::authz::{can_assign, can_reception, can_reply};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -366,7 +366,7 @@ pub(crate) async fn page(
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
         // En-tête : l'action neutre (reporter ou réveiller), puis l'action principale (résoudre ou rouvrir).
-        let admin = can_admin(&principal).is_ok();
+        let admin = can_reception(&principal).is_ok();
         let actions = status_actions(&head.status, admin);
         let class_of = |value: &str| match value {
             "snooze" | "unsnooze" => Some((0, "icon-button")),

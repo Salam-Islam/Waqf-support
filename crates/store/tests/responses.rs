@@ -3,8 +3,9 @@
 mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
-use domain::authz::{CanEditKb, CanReply, can_edit_kb, can_reply};
+use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{AllowedLinks, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::{AgentId, Locale, ResponseId, Timestamp, limits};
 use sqlx::PgPool;
@@ -31,9 +32,11 @@ async fn insert_agent(pool: &PgPool, id: &str, role: &str) -> R {
     Ok(())
 }
 
-async fn kb(pool: &PgPool) -> R<CanEditKb> {
-    insert_agent(pool, KB, "kb_editor").await?;
-    Ok(can_edit_kb(&testkit::active_principal(AgentId::parse(KB)?, Role::KbEditor)?)?)
+/// Un agent à qui « macros partagées » (D5) est donné : il gère les réponses publiques (P5-T14c2a).
+async fn kb(pool: &PgPool) -> R<CanEditSharedResponses> {
+    insert_agent(pool, KB, "agent").await?;
+    let extras = Extras::from_list(&[Extra::SharedMacros]);
+    Ok(can_edit_shared_responses(&testkit::active_principal_with(AgentId::parse(KB)?, Role::Agent, extras)?)?)
 }
 
 async fn agent(pool: &PgPool, id: &str) -> R<CanReply> {

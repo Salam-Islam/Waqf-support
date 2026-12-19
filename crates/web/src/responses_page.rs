@@ -1,5 +1,5 @@
 //! Page `/responses` (P1-T12c1, SPEC F-MACRO, BOT §4 et §5) : la bibliothèque, lue par qui peut répondre, et sa
-//! création. Une réponse publique se crée avec `CanEditKb` ; une réponse réservée aux agents, par tout agent, qui en
+//! création. Une réponse publique se crée avec `CanEditSharedResponses` (D5) ; une réponse réservée aux agents, par tout agent, qui en
 //! devient le responsable (la marque « procédure officielle » se pose ensuite, T12c3). Les règles du texte sont celles
 //! de `domain::response`, appliquées à l'enregistrement ; un refus réaffiche la saisie.
 
@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{CanEditKb, CanReply, can_edit_kb, can_reply};
+use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
 use store::responses::{self, Editor, ResponseState, ResponsesError, Summary};
 
@@ -50,11 +50,11 @@ pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
 pub(crate) async fn rights(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<(CanReply, Option<CanEditKb>), Box<Response>> {
+) -> Result<(CanReply, Option<CanEditSharedResponses>), Box<Response>> {
     match signed_in(state, headers).await {
         Ok(Some((_, principal))) => {
             let reply = can_reply(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response()))?;
-            Ok((reply, can_edit_kb(&principal).ok()))
+            Ok((reply, can_edit_shared_responses(&principal).ok()))
         }
         Ok(None) => {
             Err(Box::new((StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response()))
