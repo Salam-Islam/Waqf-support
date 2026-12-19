@@ -44,7 +44,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   (assignation, priorité, langue, étiquettes, autres actions, contact, demandes récentes) restent derrière « + Détails »,
   que les touches `a`, `p`, `t` et la palette ouvrent d'elles-mêmes. Le destinataire reste écrit au-dessus du champ.
   Un seul bouton plein, « Envoyer à <nom> », à pans coupés (double anneau intérieur au clavier) ; Résoudre et Reporter
-  sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié (`role="status"`), qui recevra la barre
+  sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié, qui recevra la barre
   de parole (T21d).
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
@@ -200,9 +200,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   clic ne demande qu'un aperçu ; un échec (page périmée, session finie) s'écrit dans le message d'état du champ.
   L'aperçu montre l'email même si l'envoi serait refusé ensuite (demande fermée, contact sans adresse).
 - Champ compact et brouillon (P1-T20) : vide, le champ a deux lignes et laisse au moins 60 % de la colonne au fil,
-  même sur un portable à 529 px utiles ; il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile. Outils,
-  aperçu et « Envoyer » sur une ligne ; l'aide « Ctrl K » se cache quand la place manque ; l'avertissement d'adresse
-  non vérifiée tient sur une ligne fine. Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
+  même sur un portable à 529 px utiles ; il grandit avec le texte jusqu'à 40 % de la hauteur, puis défile. Depuis
+  P1-T21c, outils et aperçu sur une ligne, « Envoyer à <nom> » sur la suivante ; l'aide « Ctrl K » sous le champ est
+  retirée (la palette garde sa touche). Le texte tapé est gardé dans l'onglet, par demande, jusqu'à l'envoi
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
   Il est aussi enregistré sur le serveur toutes les 5 s quand il a changé, et quand l'onglet est quitté (P1-T12f2) : un
   autre onglet ou un autre poste le retrouve dans le champ vide, avec le message « Brouillon enregistré remis dans le
@@ -210,16 +210,15 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   enregistrement gagne, sans signal. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien
   brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
-  4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit dans le panneau
-  Détails (l'en-tête est trop étroit sur un portable). Les demandes reportées ont leur vue « En pause » (lune).
-- Chaque fait une fois (P1-T20) : le statut est la pastille de l'en-tête (rien pour une demande ouverte), pas une
-  ligne du panneau ; le destinataire est une ligne fine « À adresse » au-dessus du champ, suivie de « adresse pas
-  vérifiée » en or s'il y a lieu ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
+  4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit sur la ligne d'état de
+  notre moitié (P1-T21c). Les demandes reportées ont leur vue « En pause » (lune).
+- Chaque fait une fois (P1-T20, revu par P1-T21c) : le statut est la ligne d'état de notre moitié ; le destinataire
+  est une ligne fine « À adresse » au-dessus du champ ; « adresse inconnue » est un badge à côté du nom du contact,
+  relié au champ de réponse (`aria-describedby`) pour les lecteurs d'écran ; le texte d'attente du champ dit seulement « Votre réponse… » ; le canal d'un message
   reçu est une icône (nom au survol et pour les lecteurs d'écran).
-- Écran compact (P1-T20g, retest du 16 déc.) : l'en-tête garde 48 px sur deux lignes, le nom, le numéro et le statut
-  en haut, le sujet seul en dessous. Les autres demandes en cours de la personne tiennent en une ligne repliée
+- Écran compact (P1-T20g, revu par P1-T21c) : l'en-tête du contact tient sur deux lignes, le nom, le numéro et
+  l'alerte d'adresse en haut, l'objet et les étiquettes en dessous. Les autres demandes en cours de la personne tiennent en une ligne repliée
   (« Autres demandes en cours : 9 », « Doublon possible » s'il y en a un), la liste s'ouvre au clic.
-  « Adresse non vérifiée » n'est dans le panneau que pour qui ne peut pas répondre.
 - État d'envoi (P1-T20h) : après « Envoyer », la pastille passe seule de « en file d'envoi » à « envoyée » ou « échec
   de l'envoi », sans recharger la page ; au-delà de 2 minutes en file, un rechargement montre l'état.
 - Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,

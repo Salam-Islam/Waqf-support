@@ -5,7 +5,7 @@
 {% block main %}
 <section class="lettre">
 <header class="conv-header">
-<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte pan">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
+<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte pan" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
 <p class="conv-sub"><bdi>{{ subject }}</bdi>{% for tg in tags %} <span class="etq"><bdi>{{ tg.label }}</bdi></span>{% endfor %}</p>
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
@@ -129,6 +129,9 @@
 </div>
 {%- endif %}
 {%- endif %}
+{%- if triage.is_some() %}
+<p id="triage-status" role="status"></p>
+{%- endif %}
 </div>
 <details class="fiche" id="fiche"><summary><span aria-hidden="true">+</span> {{ tr.msg("details-title") }}</summary>
 <div>
@@ -227,9 +230,6 @@
 {%- endif %}
 </dd>
 </dl>
-{%- if triage.is_some() %}
-<p id="triage-status" role="status"></p>
-{%- endif %}
 </div>
 {%- if let Some(t) = triage %}
 {%- if !t.more.is_empty() %}
@@ -270,7 +270,7 @@
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 <p id="reply-insert-note" class="reply-insert-note" role="status"></p>
 <div id="reply-actions" class="reply-actions" hidden data-tags-max="{{ domain::limits::RESPONSE_ACTION_TAGS_MAX }}" data-remove="{{ tr.msg("macro-actions-remove") }}" data-queued="{{ tr.msg("macro-actions-queued-count") }}" data-label-kind="{{ tr.msg("palette-tag") }}" data-assign-kind="{{ tr.msg("macro-actions-assign") }}"><p id="reply-actions-title" class="reply-actions-title">{{ tr.msg("macro-actions-queued") }}</p><ul class="reply-actions-list" aria-labelledby="reply-actions-title"></ul></div>
 {#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
@@ -291,7 +291,7 @@
 <div id="email-preview-body"></div>
 </dialog>
 {%- endif %}
-<div class="barre" id="barre" role="status">
+<div class="barre" id="barre">
 {%- for m in messages %}
 {%- if let Some(ms) = m.cancel %}
 <form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">

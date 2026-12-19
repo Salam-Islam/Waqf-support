@@ -644,12 +644,12 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
     await tab.locator(".conv-header h1").waitFor();
     const thread = await tab.evaluate(() => ({
       days: document.querySelectorAll(".thread .day").length,
-      stars: [...document.querySelectorAll(".day svg")].every((s) => s.getAttribute("aria-hidden") === "true" && s.getBoundingClientRect().width > 0),
+      stars: document.querySelectorAll(".day svg").length,
       avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
       send: getComputedStyle(document.querySelector(".reply-bar .btn") as HTMLElement).clipPath,
     }));
     expect(thread.days, language).toBeGreaterThanOrEqual(1);
-    expect(thread.stars, language).toBe(true);
+    expect(thread.stars, language).toBe(0); // P1-T21c : séparateur de jour en texte seul, sans étoile
     expect(thread.avatar, language).toContain("polygon(");
     // P1-T21c : plus de double filet autour du champ ; le bouton principal porte le pan coupé.
     expect(thread.send, language).toContain("polygon(");
@@ -752,7 +752,7 @@ test("ac_p1_t8d_shortcuts_do_not_fire_in_inputs", async () => {
   await expect(page.locator("#shortcuts-help[open]")).toHaveCount(0);
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
   // Dans un menu déroulant : « e » choisit une option, il ne résout pas.
-await page.locator("#fiche > summary").click(); // détails repliés derrière « + » (P1-T21c)
+  await page.locator("#fiche > summary").click(); // détails repliés derrière « + » (P1-T21c)
   await page.locator("#triage-priority").focus();
   await page.keyboard.press("e");
   expect(sql(`SELECT status FROM conversations WHERE number = ${number}`)).toBe("open");
@@ -1514,7 +1514,7 @@ test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   await tab.goto(`/c/WS-${number}`);
   const field = tab.getByLabel("Répondre au contact");
   await field.fill("Wa alaykum salam,\nmerci, nous regardons.");
-await tab.locator("#fiche > summary").click(); // détails repliés derrière « + » (P1-T21c)
+  await tab.locator("#fiche > summary").click(); // détails repliés derrière « + » (P1-T21c)
   await tab.locator("#triage-priority").selectOption("high");
   const save = tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" });
   const reloaded = tab.waitForEvent("load");

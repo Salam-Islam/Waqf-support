@@ -824,7 +824,7 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
     // La ligne précède le champ, qui la cite comme description : un lecteur d'écran la dit en entrant dans le champ.
     let line = form.find("class=\"reply-recipient\" id=\"reply-recipient\"").ok_or("id de la ligne")?;
     let field = form
-        .find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient reply-insert-note\"")
+        .find("<textarea id=\"reply-body\" aria-describedby=\"reply-recipient address-alert reply-insert-note\"")
         .ok_or("champ décrit")?;
     assert!(line < field, "{form}");
     assert_eq!(form.matches("bilal@example.net").count(), 1, "{form}");
@@ -947,7 +947,10 @@ async fn ac_p1_t21_contact_half_names_exception_in_words(pool: PgPool) -> R<()> 
     let lettre = between(&html, "<section class=\"lettre\"", "</section>")?;
     let header = between(lettre, "<header class=\"conv-header\">", "</header>")?;
     assert!(header.contains("<h1><bdi>Nadia</bdi></h1>"), "{header}");
-    assert!(header.contains("<span class=\"badge-alerte pan\">adresse inconnue</span>"), "{header}");
+    assert!(
+        header.contains("<span class=\"badge-alerte pan\" id=\"address-alert\">adresse inconnue</span>"),
+        "{header}"
+    );
     assert!(header.contains("<bdi>Changement de responsable</bdi>"), "{header}");
     assert_eq!(html.matches("adresse inconnue").count(), 1, "une seule mise en garde : {html}");
     assert!(!html.contains("pas vérifiée") && !html.contains("non vérifiée"), "{html}");
@@ -990,6 +993,10 @@ async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus(pool: PgPool) -
         assert!(fiche.contains(&format!("id=\"{id}\"")), "{id} dans les détails : {fiche}");
     }
     assert!(fiche.contains("nadia@example.net"), "l'adresse reste dans les détails : {fiche}");
+    // Un refus (version périmée…) des boutons d'état ou de la fiche s'écrit hors du panneau replié, où il reste visible.
+    assert!(!fiche.contains(r#"id="triage-status""#), "{fiche}");
+    let ligne = between(nous, "<div class=\"statut-ligne\">", "<details class=\"fiche\"")?;
+    assert!(ligne.contains("<p id=\"triage-status\" role=\"status\"></p>"), "{ligne}");
     assert_eq!(html.matches("class=\"btn pan\"").count(), 1, "un seul bouton plein : {html}");
     let send = between(nous, "<button class=\"btn pan\">", "</button>")?;
     assert_eq!(send, "Envoyer à <bdi>Nadia</bdi>", "{send}");

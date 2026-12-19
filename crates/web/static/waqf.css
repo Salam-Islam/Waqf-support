@@ -362,7 +362,7 @@ bdi { overflow-wrap: anywhere; }
 .pan { --c: var(--pan); clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
 .badge-alerte { display: inline-flex; padding: 3px 11px; background: var(--alerte); color: var(--papier); font-size: var(--t-11); font-weight: var(--gras-nom); }
 .badge-alerte.pan { --c: 5px; }
-.etq { display: inline-flex; align-items: center; padding: 2px var(--u2); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); font-size: var(--t-11); white-space: nowrap; }
+.etq { display: inline-flex; align-items: center; padding: 2px var(--u2); border: 1px solid var(--trait); border-radius: var(--angle); color: var(--encre); font-size: var(--t-11); white-space: nowrap; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .warnings.history { margin-block-start: var(--u3); }
 .thread { display: flex; flex-direction: column; gap: var(--u5); margin-block-start: var(--u6); }
 .thread-note, .day { margin: 0; color: var(--encre-3); font-size: var(--t-12); }
@@ -425,7 +425,8 @@ bdi { overflow-wrap: anywhere; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
 .facts dt, .facts label { display: inline; margin: 0; color: var(--muted); }
 .facts dd { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-inline-size: 0; }
-#triage-status:not(:empty) { margin-block-start: 0.75rem; }
+#triage-status { flex-basis: 100%; margin: 0; }
+#triage-status:empty { display: none; }
 .fiche select, .facts form > button[data-save] { inline-size: 100%; min-inline-size: 0; }
 .facts form { display: flex; flex-direction: column; gap: 0.25rem; inline-size: 100%; }
 .facts form > button[data-save][hidden] { display: none; }
