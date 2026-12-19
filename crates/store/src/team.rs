@@ -66,8 +66,12 @@ async fn set_role_in(
     to: Role,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (from, _) = lock(tx, cap, target).await?;
+    let (from, disabled) = lock(tx, cap, target).await?;
     rights::may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from, to })?;
+    // Un compte désactivé garde son rôle : le changer en cachette le rendrait autre à sa réactivation.
+    if disabled {
+        return Err(TeamError::Disabled);
+    }
     sqlx::query("UPDATE agents SET role = $2::agent_role WHERE id = $1::uuid")
         .bind(target.to_string())
         .bind(to.as_str())

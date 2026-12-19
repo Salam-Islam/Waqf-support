@@ -7,6 +7,7 @@ mod add_passkey;
 mod admin_emails;
 mod admin_tags;
 mod admin_team;
+mod admin_team_member;
 mod assets;
 pub mod client_ip;
 mod clock;
@@ -214,6 +215,9 @@ fn build(
         )
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
+        .route("/admin/team/{id}", get(admin_team_member::page))
+        .route("/admin/team/{id}/role", post(admin_team_member::set_role))
+        .route("/admin/team/{id}/access", post(admin_team_member::set_access))
         .route(
             "/responses",
             get(responses_page::page)

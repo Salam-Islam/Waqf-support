@@ -8,10 +8,10 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::can_manage_team;
+use domain::authz::{CanManageTeam, can_manage_team};
 use domain::inbox::utc_date;
 use domain::limits;
-use domain::rights::Extra;
+use domain::rights::{Extra, TeamChange, may_change};
 use domain::{Role, Timestamp};
 use store::team::{self, Member};
 
@@ -25,6 +25,8 @@ struct ExtraRow {
 }
 
 struct Row {
+    /// Lien vers la page du compte, si l'auteur peut le gérer (G8, G10).
+    href: Option<String>,
     name: String,
     role: &'static str,
     extras: Vec<ExtraRow>,
@@ -48,7 +50,7 @@ fn day(at: Timestamp) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn role_key(role: Role) -> &'static str {
+pub(crate) fn role_key(role: Role) -> &'static str {
     match role {
         Role::Owner => "team-role-owner",
         Role::Admin => "team-role-admin",
@@ -71,10 +73,12 @@ fn extra_key(extra: Extra) -> &'static str {
     }
 }
 
-fn row(member: Member) -> Row {
+fn row(cap: &CanManageTeam, member: Member) -> Row {
     let extras =
         member.grants.iter().map(|g| ExtraRow { key: extra_key(g.extra()), until: g.ends_at().map(day) }).collect();
-    Row { name: member.name, role: role_key(member.role), extras, last_seen: member.last_seen.map(day) }
+    let account = TeamChange::Account { target: member.agent, role: member.role };
+    let href = may_change(cap.agent(), cap.role(), &account).is_ok().then(|| format!("/admin/team/{}", member.agent));
+    Row { href, name: member.name, role: role_key(member.role), extras, last_seen: member.last_seen.map(day) }
 }
 
 fn internal(error: &dyn std::fmt::Display) -> Response {
@@ -100,7 +104,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
         1 => Some("team-single-owner"),
         _ => None,
     };
-    let rows = found.members.into_iter().map(row).collect();
+    let rows = found.members.into_iter().map(|member| row(&cap, member)).collect();
     with_csrf(&state, &headers, |tr, csrf_token| {
         render(&TeamPage { tr, csrf_token, rows, truncated: found.truncated, owner_warning, max })
     })

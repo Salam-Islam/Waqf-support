@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("team-member-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/admin/team">{{ tr.msg("team-title") }}</a></p>
+<h1><bdi>{{ name }}</bdi></h1>
+<p>{{ tr.msg("team-member-role") }} {{ tr.msg(role) }}{% if disabled %}. {{ tr.msg("team-member-disabled") }}{% endif %}</p>
+{% include "reauth_form.html" %}
+<div id="team-member" data-id="{{ id }}" data-error='{{ tr.msg("team-member-error") }}'>
+{%- if !disabled && !roles.is_empty() %}
+<form id="team-role" data-after-reauth hidden>
+<label for="team-role-choice">{{ tr.msg("team-member-new-role") }}</label>
+<select id="team-role-choice" name="role">
+{%- for r in roles %}
+<option value="{{ r.value }}">{{ tr.msg(r.key) }}</option>
+{%- endfor %}
+</select>
+<button type="submit" class="button-neutral">{{ tr.msg("team-member-change-role") }}</button>
+</form>
+{%- endif %}
+<form id="team-access" data-after-reauth hidden data-disabled="{% if disabled %}false{% else %}true{% endif %}">
+<p class="hint">{% if disabled %}{{ tr.msg("team-member-enable-help") }}{% else %}{{ tr.msg("team-member-disable-help") }}{% endif %}</p>
+<button type="submit" class="button-neutral">{% if disabled %}{{ tr.msg("team-member-enable") }}{% else %}{{ tr.msg("team-member-disable") }}{% endif %}</button>
+</form>
+</div>
+<p id="enrol-status" aria-live="polite"></p>
+</main>
+{% endblock %}
