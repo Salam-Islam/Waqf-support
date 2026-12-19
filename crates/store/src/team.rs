@@ -1,0 +1,342 @@
+//! Changements de l'équipe (P5-T14d1, SPEC §0, F-RBAC-4 et 5) : changer un rôle, donner ou retirer des droits en plus,
+//! désactiver ou réactiver un compte. Chaque geste exige `CanManageTeam` (D16) ; l'auteur et la cible sont relus sous
+//! verrou dans la transaction (rôle de l'auteur égal à celui de sa session, sinon `Stale`), puis `rights::may_change`
+//! décide (G8 : jamais son propre compte ; G10 : un administrateur ne touche ni aux administrateurs ni aux
+//! propriétaires ; aucun propriétaire n'est nommé ni touché ici, G9). Un changement de rôle et une désactivation
+//! retirent les droits en plus ; retirer un droit retire ceux qui en dépendent. Chaque changement est écrit au journal
+//! (sans adresse) et annoncé à la personne, à chaque administrateur et à chaque propriétaire actifs, dans la même
+//! transaction (G5). Un geste qui ne change rien n'écrit rien.
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
+use domain::authz::CanManageTeam;
+use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, TeamChange};
+use domain::{AgentId, Role, Timestamp};
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+
+use crate::agents::stored_grant;
+use crate::audit;
+
+#[derive(Debug, thiserror::Error)]
+pub enum TeamError {
+    #[error(transparent)]
+    Refused(#[from] ManageError),
+    #[error(transparent)]
+    Grants(#[from] GrantError),
+    #[error("compte introuvable")]
+    NotFound,
+    /// Un droit en plus ne se donne pas à un compte désactivé (il reviendrait à la réactivation).
+    #[error("compte désactivé")]
+    Disabled,
+    /// Le rôle de l'auteur a changé, ou son compte est désactivé, depuis l'ouverture de sa session.
+    #[error("vos droits ont changé : rechargez la page")]
+    Stale,
+    #[error("base de données ({code:?})")]
+    Database { code: Option<String> },
+    #[error(transparent)]
+    Audit(#[from] audit::AuditStoreError),
+    #[error("ligne illisible")]
+    Corrupt,
+}
+
+impl From<sqlx::Error> for TeamError {
+    fn from(error: sqlx::Error) -> Self {
+        match error {
+            sqlx::Error::Database(e) => TeamError::Database { code: e.code().map(|c| c.into_owned()) },
+            _ => TeamError::Database { code: None },
+        }
+    }
+}
+
+pub async fn set_role(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    to: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = set_role_in(&mut tx, cap, target, to, now).await;
+    finish(tx, done).await
+}
+
+async fn set_role_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    to: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let (from, _) = lock(tx, cap, target).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from, to })?;
+    sqlx::query("UPDATE agents SET role = $2::agent_role WHERE id = $1::uuid")
+        .bind(target.to_string())
+        .bind(to.as_str())
+        .execute(&mut **tx)
+        .await?;
+    let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
+    details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
+    announce(tx, cap, target, "team.role.changed", "team_role_changed", details, now).await?;
+    Ok(())
+}
+
+/// Donne ces droits en plus à un agent actif, maintenant ; une liste vide ne fait rien ; un droit déjà donné est remplacé (nouvelle date, nouvelle fin).
+/// Les dépendances (D11 exige D10, D14 exige D13) se comptent avec les droits encore actifs.
+pub async fn grant(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    wanted: &[(Extra, GrantLength)],
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = grant_in(&mut tx, cap, target, wanted, now).await;
+    finish(tx, done).await
+}
+
+async fn grant_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    wanted: &[(Extra, GrantLength)],
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let (role, disabled) = lock(tx, cap, target).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
+    if disabled {
+        return Err(TeamError::Disabled);
+    }
+    let mut new = Vec::new();
+    for extra in Extra::ALL {
+        if let Some((_, length)) = wanted.iter().rev().find(|(e, _)| *e == extra) {
+            new.push(Grant::new(extra, now, *length)?);
+        }
+    }
+    let held = held(tx, target).await?;
+    let all: Vec<Extra> = rights::active_extras(&held, now).iter().chain(new.iter().map(Grant::extra)).collect();
+    Access::new(role, Extras::from_list(&all))?;
+    if new.is_empty() {
+        return Ok(());
+    }
+    let extras: Vec<Extra> = new.iter().map(Grant::extra).collect();
+    drop_grants(tx, target, &extras).await?;
+    let mut details = Vec::new();
+    for grant in &new {
+        sqlx::query(
+            "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at)
+             VALUES ($1::uuid, $2::agent_grant, $3::uuid,
+                     to_timestamp(0) + ($4 / 1000000) * interval '1 second' + ($4 % 1000000) * interval '1 microsecond',
+                     to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond')",
+        )
+        .bind(target.to_string())
+        .bind(grant.extra().as_str())
+        .bind(cap.agent().to_string())
+        .bind(now.as_unix_micros())
+        .bind(grant.ends_at().map(|end| end.as_unix_micros()))
+        .execute(&mut **tx)
+        .await?;
+        let end = match grant.ends_at() {
+            Some(end) => AuditValue::Int(end.as_unix_micros()),
+            None => code("none")?,
+        };
+        details.push((grant.extra().as_str(), end));
+    }
+    announce(tx, cap, target, "team.rights.granted", "team_rights_changed", details, now).await?;
+    Ok(())
+}
+
+/// Retire ce droit en plus et ceux qui en dépendent (D10 emporte D11, D13 emporte D14).
+pub async fn revoke(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    extra: Extra,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = revoke_in(&mut tx, cap, target, extra, now).await;
+    finish(tx, done).await
+}
+
+async fn revoke_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    extra: Extra,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let (role, _) = lock(tx, cap, target).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
+    let gone: Vec<Extra> = Extra::ALL.into_iter().filter(|e| *e == extra || e.requires() == Some(extra)).collect();
+    let gone = drop_grants(tx, target, &gone).await?;
+    if gone.is_empty() {
+        return Ok(());
+    }
+    announce(tx, cap, target, "team.rights.revoked", "team_rights_changed", revoked(&gone)?, now).await?;
+    Ok(())
+}
+
+/// Désactive (sessions fermées, droits en plus retirés) ou réactive un compte.
+pub async fn set_disabled(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    disabled: bool,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = set_disabled_in(&mut tx, cap, target, disabled, now).await;
+    finish(tx, done).await
+}
+
+async fn set_disabled_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    disabled: bool,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let (role, was) = lock(tx, cap, target).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role })?;
+    if was == disabled {
+        return Ok(());
+    }
+    let at = disabled.then_some(now.as_unix_micros());
+    sqlx::query(
+        "UPDATE agents
+         SET disabled_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+         WHERE id = $1::uuid",
+    )
+    .bind(target.to_string())
+    .bind(at)
+    .execute(&mut **tx)
+    .await?;
+    let (action, template, details) = if disabled {
+        sqlx::query(
+            "UPDATE sessions
+             SET revoked_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+             WHERE agent_id = $1::uuid AND revoked_at IS NULL",
+        )
+        .bind(target.to_string())
+        .bind(now.as_unix_micros())
+        .execute(&mut **tx)
+        .await?;
+        let gone = drop_grants(tx, target, &Extra::ALL).await?;
+        ("team.account.disabled", "team_account_disabled", revoked(&gone)?)
+    } else {
+        ("team.account.enabled", "team_account_enabled", Vec::new())
+    };
+    announce(tx, cap, target, action, template, details, now).await?;
+    Ok(())
+}
+
+/// Valide la transaction si le geste a réussi ; l'annule tout de suite sinon, pour ne pas garder les verrous tant
+/// que la connexion n'est pas rendue.
+async fn finish(tx: Transaction<'_, Postgres>, done: Result<(), TeamError>) -> Result<(), TeamError> {
+    match done {
+        Ok(()) => tx.commit().await?,
+        Err(_) => tx.rollback().await?,
+    }
+    done
+}
+
+/// Verrouille l'auteur et la cible (dans l'ordre des identifiants, comme `owners::remove`) ; rend le rôle de la cible
+/// et si elle est désactivée. L'auteur doit être actif avec le rôle de sa session.
+async fn lock(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+) -> Result<(Role, bool), TeamError> {
+    let ids = vec![cap.agent().to_string(), target.to_string()];
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id::text, role::text, disabled_at IS NOT NULL FROM agents WHERE id = ANY($1::uuid[]) ORDER BY id
+         FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    let find = |id: AgentId| rows.iter().find(|(row, _, _)| *row == id.to_string());
+    match find(cap.agent()) {
+        Some((_, role, false)) if Role::parse(role) == Some(cap.role()) => {}
+        _ => return Err(TeamError::Stale),
+    }
+    let (_, role, disabled) = find(target).ok_or(TeamError::NotFound)?;
+    Ok((Role::parse(role).ok_or(TeamError::Corrupt)?, *disabled))
+}
+
+/// Droits en plus enregistrés pour cet agent, échus compris.
+async fn held(tx: &mut Transaction<'_, Postgres>, target: AgentId) -> Result<Vec<Grant>, TeamError> {
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT grant_name::text, (extract(epoch FROM ends_at) * 1000000)::bigint FROM agent_grants
+         WHERE agent_id = $1::uuid",
+    )
+    .bind(target.to_string())
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter().map(|(name, end)| stored_grant(&name, end).ok_or(TeamError::Corrupt)).collect()
+}
+
+/// Retire ces droits en plus ; rend ceux qui étaient vraiment enregistrés, pour le journal.
+async fn drop_grants(
+    tx: &mut Transaction<'_, Postgres>,
+    target: AgentId,
+    extras: &[Extra],
+) -> Result<Vec<Extra>, TeamError> {
+    let names: Vec<&str> = extras.iter().map(|e| e.as_str()).collect();
+    let gone: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM agent_grants WHERE agent_id = $1::uuid AND grant_name::text = ANY($2)
+         RETURNING grant_name::text",
+    )
+    .bind(target.to_string())
+    .bind(&names)
+    .fetch_all(&mut **tx)
+    .await?;
+    gone.iter().map(|name| Extra::parse(name).ok_or(TeamError::Corrupt)).collect()
+}
+
+/// Détails d'audit des droits retirés : un code par droit.
+fn revoked(gone: &[Extra]) -> Result<Vec<(&'static str, AuditValue)>, TeamError> {
+    gone.iter().map(|e| Ok((e.as_str(), code("revoked")?))).collect()
+}
+
+fn code(text: &'static str) -> Result<AuditValue, TeamError> {
+    Ok(AuditValue::Code(AuditCode::from_static(text).map_err(|_| TeamError::Corrupt)?))
+}
+
+/// Ligne d'audit (auteur, cible, détails sans adresse) et annonce à la personne (même désactivée : elle apprend
+/// pourquoi elle ne se connecte plus) et à toute l'administration active.
+async fn announce(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    action: &'static str,
+    template: &str,
+    values: Vec<(&'static str, AuditValue)>,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let corrupt = |_| TeamError::Corrupt;
+    let mut details = AuditDetails::new();
+    for (key, value) in values {
+        details.insert(AuditCode::from_static(key).map_err(corrupt)?, value).map_err(corrupt)?;
+    }
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(cap.agent()),
+        action: AuditCode::from_static(action).map_err(corrupt)?,
+        target: Some(AuditTarget::new("agent", target.as_uuid()).map_err(corrupt)?),
+        ip_hash: None,
+        details,
+    };
+    let seq = audit::append(tx, &entry).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', $1 || ':' || $2 || ':' || id,
+                jsonb_build_object('template', $1::text, 'agent_id', id::text, 'about', $3::text, 'at_us', $4::bigint)
+         FROM agents WHERE id = $3::uuid OR (disabled_at IS NULL AND role IN ('admin', 'owner'))",
+    )
+    .bind(template)
+    .bind(seq)
+    .bind(target.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}

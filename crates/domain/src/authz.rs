@@ -131,10 +131,12 @@ pub struct CanEditSharedResponses {
     _p: Private,
 }
 
-/// Inviter un agent (PLAN P0-T8a : préalable à toute route qui crée une invitation).
+/// D16 : gérer l'équipe (inviter, changer un rôle, donner ou retirer un droit en plus, désactiver). Porte le rôle de la
+/// session : `store::team` le relit sous verrou et `rights::may_change` décide quelles cibles il gère (G8, G10).
 #[derive(Debug, PartialEq, Eq)]
-pub struct CanInviteAgent {
+pub struct CanManageTeam {
     agent: AgentId,
+    role: Role,
     _p: Private,
 }
 
@@ -234,10 +236,14 @@ impl CanEditSharedResponses {
     }
 }
 
-impl CanInviteAgent {
+impl CanManageTeam {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
+    }
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.role
     }
 }
 
@@ -281,9 +287,9 @@ pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses
     }
 }
 
-/// D16 : gérer l'équipe des agents et des observateurs.
-pub fn can_invite_agent(p: &Principal) -> Result<CanInviteAgent, Denied> {
-    allow(p, Right::ManageTeam).map(|()| CanInviteAgent { agent: p.agent, _p: Private })
+/// D16 : gérer l'équipe des agents et des observateurs (et des administrateurs pour un propriétaire, D19).
+pub fn can_manage_team(p: &Principal) -> Result<CanManageTeam, Denied> {
+    allow(p, Right::ManageTeam).map(|()| CanManageTeam { agent: p.agent, role: p.role, _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {
