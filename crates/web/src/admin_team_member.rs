@@ -177,9 +177,10 @@ struct ExtrasWanted {
     remove: Vec<Extra>,
 }
 
-/// La demande lue en types du domaine ; `None` si elle est vide, trop longue ou fausse (422).
+/// La demande lue en types du domaine ; `None` si elle est vide ou fausse (422). Sa longueur est bornée par le corps
+/// (`limits::TEAM_FORM_MAX_BYTES`) et, une fois lue, par le refus des doublons : au plus les huit droits en plus.
 fn extras_wanted(req: &ExtrasRequest) -> Option<ExtrasWanted> {
-    if req.give.len() + req.remove.len() > Extra::ALL.len() || (req.give.is_empty() && req.remove.is_empty()) {
+    if req.give.is_empty() && req.remove.is_empty() {
         return None;
     }
     let mut give = Vec::new();
