@@ -173,11 +173,22 @@ pub fn table_phrases() -> impl Iterator<Item = &'static str> {
     TRIGGERS.iter().chain(PREPARE).chain(views).chain(GESTURES.iter().flat_map(|(_, p)| p.iter())).copied()
 }
 
-/// Position de `phrase` (mots séparés par une espace) dans `words`, mot entier par mot entier.
-fn find(words: &[&str], phrase: &str) -> Option<(usize, usize)> {
+/// Toutes les places de `phrase` (mots séparés par une espace) dans `words`, mot entier par mot entier. Aucune boucle
+/// ouverte : une place par fenêtre, au plus autant que de mots (un mutant qui bouclait a fait tomber la machine de CI).
+fn spans(words: &[&str], phrase: &str) -> Vec<(usize, usize)> {
     let wanted: Vec<&str> = phrase.split(' ').collect();
     let n = wanted.len();
-    words.windows(n).position(|window| window == wanted.as_slice()).map(|at| (at, at + n))
+    words
+        .windows(n)
+        .enumerate()
+        .filter(|(_, window)| *window == wanted.as_slice())
+        .map(|(at, _)| (at, at + n))
+        .collect()
+}
+
+/// Fin du plus long début de phrase qui cherche une réponse type, s'il y en a un.
+fn prepare_prefix(words: &[&str]) -> Option<usize> {
+    PREPARE.iter().filter_map(|p| spans(words, p).first().filter(|(start, _)| *start == 0).map(|(_, end)| *end)).max()
 }
 
 /// Interprète la phrase de l'agent. Ordre de lecture : une réponse type nommée en tête de phrase ; puis un mot qui
@@ -193,33 +204,24 @@ pub fn interpret(text: &str) -> Result<Order, NotUnderstood> {
         return Err(NotUnderstood);
     }
     // Le plus long début reconnu : « réponse type » seul n'a pas de titre, ce n'est pas la réponse « type ».
-    let prefix =
-        PREPARE.iter().filter_map(|p| find(&words, p).filter(|(start, _)| *start == 0)).map(|(_, end)| end).max();
-    if let Some(end) = prefix {
+    if let Some(end) = prepare_prefix(&words) {
         let mut title: Vec<&str> =
             words.get(end..).unwrap_or_default().iter().copied().filter(|w| !STOP_WORDS.contains(w)).collect();
         // « insérer la réponse type colis » : le second début (« réponse type ») n'est pas un mot du titre.
-        while let Some(end) =
-            PREPARE.iter().filter_map(|p| find(&title, p).filter(|(s, _)| *s == 0)).map(|(_, e)| e).max()
-        {
+        for _ in 0..PAROLE_MAX_WORDS {
+            let Some(end) = prepare_prefix(&title) else { break };
             title.drain(..end);
         }
         return if title.is_empty() { Err(NotUnderstood) } else { Ok(Order::Prepare(title.join(" "))) };
     }
-    if TRIGGERS.iter().any(|t| find(&words, t).is_some()) {
+    if TRIGGERS.iter().any(|t| !spans(&words, t).is_empty()) {
         return Ok(Order::Refused);
     }
     let views = VIEWS.iter().flat_map(|(v, p)| p.iter().map(|p| (*p, Order::Go(*v))));
     let gestures = GESTURES.iter().flat_map(|(g, p)| p.iter().map(|p| (*p, Order::Do(*g))));
     let mut found: Vec<((usize, usize), Order)> = Vec::new();
     for (phrase, order) in views.chain(gestures) {
-        let mut from = 0;
-        while let Some((start, end)) =
-            find(words.get(from..).unwrap_or_default(), phrase).map(|(s, e)| (s + from, e + from))
-        {
-            found.push(((start, end), order.clone()));
-            from = end;
-        }
+        found.extend(spans(&words, phrase).into_iter().map(|span| (span, order.clone())));
     }
     // La plus longue d'abord ; une phrase recouverte par une phrase déjà retenue est écartée.
     found.sort_by_key(|((start, end), _)| std::cmp::Reverse(end - start));
