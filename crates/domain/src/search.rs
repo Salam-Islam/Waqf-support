@@ -22,7 +22,9 @@ pub enum SearchTextError {
 impl SearchText {
     /// `Ok(None)` : rien à chercher (champ vide ou seulement des blancs) ; la page montre alors toute la période.
     pub fn parse(input: &str) -> Result<Option<Self>, SearchTextError> {
-        let clean = crate::inbox::neutralize_bidi(input);
+        // Marques de direction et caractères de largeur nulle : invisibles à la frappe, ils feraient tout manquer.
+        let clean = crate::inbox::neutralize_bidi(input)
+            .replace(['\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}', '\u{061C}', '\u{FEFF}'], "");
         let text = clean.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             return Ok(None);
@@ -151,6 +153,9 @@ mod tests {
         assert_eq!(SearchText::parse(" \t\n "), Ok(None));
         let text = SearchText::parse("  écran\u{202E}   éteint\u{0007}\n").unwrap().unwrap();
         assert_eq!(text.as_str(), "écran éteint");
+        let text = SearchText::parse("\u{200F}شاشة\u{061C}\u{200B} سوداء\u{FEFF}").unwrap().unwrap();
+        assert_eq!(text.as_str(), "شاشة سوداء");
+        assert_eq!(SearchText::parse("\u{200E}\u{200F}"), Ok(None));
         let longest = "é".repeat(SEARCH_TEXT_MAX_CHARS);
         assert_eq!(SearchText::parse(&longest).unwrap().unwrap().as_str(), longest);
         assert_eq!(SearchText::parse(&format!("{longest}a")), Err(SearchTextError::TooLong));

@@ -77,19 +77,31 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
     let (address, _) = conv(&pool, "", "Imam.Lille@Example.org", "Question", "pending", 180).await?;
     let (inbound, id) = conv(&pool, "Bilal", "bilal@example.net", "Panne", "open", 240).await?;
     message(&pool, &id, "inbound", "none", "Le boîtier ne s'allume plus, l'écran reste noir").await?;
+    // Un tiers écrit ensuite dans la même demande : l'aperçu reste le dernier message du contact.
+    sqlx::query(
+        "WITH t AS (INSERT INTO contacts (display_name) VALUES ('Tiers') RETURNING id)
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+         SELECT $1::uuid, 'inbound', t.id, 'Message du tiers', now() + interval '1 hour' FROM t",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
     let (reply, id) = conv(&pool, "Inès", "ines@example.net", "Merci", "open", 300).await?;
     message(&pool, &id, "public_reply", "sent", "Débranchez l'écran puis rebranchez-le").await?;
+    let (queued, id) = conv(&pool, "Hafsa", "hafsa@example.net", "Merci", "open", 330).await?;
+    message(&pool, &id, "public_reply", "queued", "Rallumez l'écran").await?;
     // Ne font pas trouver : une note interne, une réponse annulée (elle n'a pas atteint le contact), un indésirable.
     let (_, id) = conv(&pool, "Salma", "salma@example.net", "Autre", "open", 360).await?;
     message(&pool, &id, "internal_note", "none", "écran à vérifier").await?;
     message(&pool, &id, "public_reply", "cancelled", "écran annulé").await?;
+    message(&pool, &id, "public_reply", "failed", "écran en échec").await?;
     conv(&pool, "Spam", "spam@example.net", "Écran pas cher", "spam", 420).await?;
     // Plus vieille que la période : trouvée seulement sur toute la période.
     let (old, _) =
         conv(&pool, "Yanis", "yanis@example.net", "écran d'il y a longtemps", "resolved", 40 * 86_400).await?;
     let recent = Some(NOW - 30 * 86_400);
-    assert_eq!(found(&pool, "écran", recent).await?, [subject, inbound, reply]);
-    assert_eq!(found(&pool, "Écran", None).await?, [subject, inbound, reply, old]);
+    assert_eq!(found(&pool, "écran", recent).await?, [subject, inbound, reply, queued]);
+    assert_eq!(found(&pool, "Écran", None).await?, [subject, inbound, reply, queued, old]);
     assert_eq!(found(&pool, "an-nour", recent).await?, [name]);
     assert_eq!(found(&pool, "IMAM.LILLE@", recent).await?, [address]);
     assert_eq!(found(&pool, "boîtier ne", recent).await?, [inbound]);
@@ -97,7 +109,7 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
     assert!(found(&pool, "%", None).await?.is_empty());
     assert!(found(&pool, "_", None).await?.is_empty());
     // Rien à chercher : toute la période, sans les indésirables.
-    assert_eq!(found(&pool, "", recent).await?.len(), 6);
+    assert_eq!(found(&pool, "", recent).await?.len(), 7);
     // La ligne porte de quoi l'afficher et la ranger.
     let mut conn = pool.acquire().await?;
     let page = search::find(&mut conn, SearchText::parse("boîtier")?.as_ref(), None).await?;
@@ -105,7 +117,7 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
     assert_eq!((row.contact_name.as_deref(), row.contact_email.as_deref()), (Some("Bilal"), Some("bilal@example.net")));
     assert_eq!(
         (row.status.as_str(), row.messages, row.preview.as_deref()),
-        ("open", 1, Some("Le boîtier ne s'allume plus, l'écran reste noir"))
+        ("open", 2, Some("Le boîtier ne s'allume plus, l'écran reste noir"))
     );
     assert!(row.tags.is_empty() && row.assignee_id.is_none() && !page.more);
     Ok(())
@@ -127,6 +139,9 @@ async fn ac_p1_t21_search_results_bounded_newest_first(pool: PgPool) -> TestResu
     let page = search::find(&mut conn, SearchText::parse("écran")?.as_ref(), None).await?;
     assert_eq!(page.rows.len(), usize::from(limits::SEARCH_RESULTS_MAX));
     assert!(page.more);
+    // Les plus récentes : seule la plus ancienne manque.
+    let oldest = page.rows.iter().map(|row| row.updated_us).min();
+    assert_eq!(oldest, Some((NOW - i64::from(limits::SEARCH_RESULTS_MAX)) * 1_000_000));
     assert!(page.rows.windows(2).all(|w| matches!(w, [a, b] if a.updated_us >= b.updated_us)));
     // Juste la borne : tout est là, rien d'autre n'est annoncé.
     sqlx::query("UPDATE conversations SET subject = 'Autre' WHERE number = (SELECT min(number) FROM conversations)")
