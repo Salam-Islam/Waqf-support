@@ -558,3 +558,9 @@ pub const OPEN_INVITATIONS_MAX: u16 = 100;
 pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
 /// Annonces d'équipe (P5-T14e1a) : lignes closes ou abandonnées au plus, de chaque sorte, par balayage.
 pub const NOTICE_SWEEP_MAX: u32 = 100;
+
+// Barre de parole (P1-T21d2) : une phrase d'ordre, pas un texte. Au-delà, rien n'est compris.
+pub const PAROLE_MAX_CHARS: usize = 200;
+pub const PAROLE_MAX_WORDS: usize = 24;
+/// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
+pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;

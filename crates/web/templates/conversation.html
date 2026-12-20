@@ -294,6 +294,12 @@
 </dialog>
 {%- endif %}
 <div class="barre" id="barre">
+{#- Barre de parole (P1-T21d2, CIBLE §7 et §9) : un ordre tapé ; waqf-palette.js la montre et désigne l'élément déjà dans la page. Sans script, elle reste cachée. #}
+<form class="parole" id="parole" hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
+<div class="parole-champ pan"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
+<p id="parole-etat" class="parole-etat" role="status"></p>
+<p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
+</form>
 {%- for m in messages %}
 {%- if let Some(ms) = m.cancel %}
 <form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">

@@ -54,6 +54,12 @@ rester utilisable et ne jamais déborder sur un téléphone.
   saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
   Avec le focus dans le champ, le contour de focus est lui aussi en pointillé. « Envoyer à » reste le seul bouton
   plein, et reste un geste de la personne.
+- Barre de parole (P1-T21d2, CIBLE §7 et §9) : en bas de notre moitié, au-dessus de l'annulation de 10 s, un champ à
+  pans coupés de 11 px (trait dessiné par le fond, lapis et plus épais au focus), caché sans script. Entrée envoie la
+  phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
+  la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
+  aller se fait tout de suite (« Fait : … ») ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
+  est refusé en mots. La palette offre « Dire un ordre ».
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier
