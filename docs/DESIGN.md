@@ -46,6 +46,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   Un seul bouton plein, « Envoyer à <nom> », à pans coupés (double anneau intérieur au clavier) ; Résoudre et Reporter
   sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié, qui recevra la barre
   de parole (T21d2).
+- Présence (P1-T11c) : juste au-dessus du champ, en 13 px, les collègues sur la même demande ; « Nour écrit une
+  réponse… » en lapis et gras, d'abord, puis « Karim consulte » en encre atténuée. Rien quand personne d'autre n'est là.
+  Envoyer pendant qu'un collègue écrit fait confirmer dans la zone d'état du champ : le collègue est nommé, et
+  « Envoyer quand même » est un bouton à trait (le seul bouton plein reste « Envoyer à <nom> »).
 - Proposition (P1-T21d1, CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition. Le cadre du
   champ passe en pointillé lapis et « Modifier », « Écarter » (boutons à trait) apparaissent juste dessous. Écarter
   remet le texte et les actions d'avant la première insertion, focus au champ ; taper dans le champ ou Modifier adopte

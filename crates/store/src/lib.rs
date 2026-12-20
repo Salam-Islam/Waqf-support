@@ -20,6 +20,7 @@ pub mod mailboxes;
 pub mod notices;
 pub mod owners;
 pub mod passkeys;
+pub mod presence;
 pub mod recipient;
 pub mod recovery;
 pub mod reply;

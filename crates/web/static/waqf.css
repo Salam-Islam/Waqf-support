@@ -435,6 +435,10 @@ bdi { overflow-wrap: anywhere; }
 .fiche bdi { overflow-wrap: anywhere; }
 .unverified { color: var(--warn-text); font-weight: 600; }
 .recent { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+/* Présence (P1-T11c) : collègues sur la même demande, juste au-dessus du champ de réponse ; qui écrit, en lapis. */
+.presence-list { display: flex; flex-wrap: wrap; gap: var(--u1) var(--u4); color: var(--encre-2); font-size: var(--t-13); }
+.presence-list:not(:empty) { margin-block-start: var(--u6); }
+.presence-composing { color: var(--action); font-weight: var(--gras-nom); }
 /* Réponse : un champ à trait plein, puis les outils, et un seul bouton plein « Envoyer à <nom> ». */
 .reply { container-type: inline-size; display: flex; flex-direction: column; margin-block-start: var(--u6); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); }
 .reply:focus-within { outline: 2px solid var(--action); outline-offset: 3px; }

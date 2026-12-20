@@ -1206,7 +1206,8 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
 
 test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   // AC-COLLAB-1 (P1-T11d) : deux agents ont la même demande ouverte et répondent. Le premier envoi part ; le second
-  // est refusé avec le message de collision et la réponse reste dans le champ. « Recharger en gardant ma réponse »
+  // est refusé avec le message de collision et la réponse reste dans le champ. (Le premier envoi demande d'abord une
+  // confirmation, puisque le second agent écrit : présence, P1-T11c.) « Recharger en gardant ma réponse »
   // montre la réponse du premier agent et remet la réponse du second dans le champ ; il peut alors l'envoyer.
   // Second agent : session posée en base (jeton de test de faible entropie, empreinte SHA-256 comme en production).
   const raw = Buffer.alloc(32, 0xcd);
@@ -1241,9 +1242,16 @@ test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   }
   await first.tab.getByLabel("Répondre au contact").fill("Réponse d'Aïcha");
   const draft = "Réponse de Karim,\nsur deux lignes.";
+  const composing = other.waitForResponse((r) => r.url().endsWith("/presence") && r.request().postData() === "kind=composing");
   await other.getByLabel("Répondre au contact").fill(draft);
-  const ok = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  expect((await composing).status()).toBe(200);
+  // Karim écrit (présence, P1-T11c) : l'envoi d'Aïcha demande d'abord une confirmation, puis part.
+  const asked = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
   await first.tab.getByRole("button", { name: /^Envoyer à / }).click();
+  expect((await asked).status()).toBe(409);
+  await expect(first.tab.locator("#reply-status")).toContainText("Karim écrit une réponse à cette demande.");
+  const ok = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await first.tab.locator("#reply-status").getByRole("button", { name: "Envoyer quand même" }).click();
   expect((await ok).status()).toBe(200);
   const refused = other.waitForResponse((r) => r.url().endsWith("/reply"));
   await other.getByRole("button", { name: /^Envoyer à / }).click();
@@ -1311,6 +1319,68 @@ test("ac_p1_t15_send_confirmation_e2e", async ({ browser }, info) => {
   await expect(tab.locator(".rich p", { hasText: "Wa alaykum salam Imane" })).toBeVisible();
   expect(errors).toEqual([]);
   await context.close();
+});
+
+test("ac_p1_t11_presence_e2e", async ({ browser }, info) => {
+  // P1-T11c (F-COLLAB-4) : deux agents ont la même demande ouverte. Dès que Nour écrit dans le champ de réponse, l'autre
+  // agent voit « Nour écrit une réponse… » (à son battement suivant, au plus 10 s) ; s'il envoie quand même, l'envoi
+  // demande une confirmation qui nomme Nour, puis part. Quand Nour vide le champ, elle redevient « consulte ».
+  // Trois attentes d'un battement (au plus 10 s chacune) : le délai par défaut de 30 s ne suffit pas toujours.
+  test.setTimeout(60_000);
+  // Second agent : session posée en base (jeton de test de faible entropie, empreinte SHA-256 comme en production).
+  const raw = Buffer.alloc(32, 0xce);
+  const hash = createHash("sha256").update(raw).digest("hex");
+  sql(`WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('nour@example.org', 'Nour', 'agent') RETURNING id)
+        INSERT INTO sessions (id_hash, agent_id, expires_at) SELECT decode('${hash}', 'hex'), id, now() + interval '1 day' FROM a`);
+  sql(`WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
+                  VALUES ('support-presence@example.org', 'reply-presence.example.org', 'imap', 993, 'smtp', 465, 'mailbox-presence', false)
+                  RETURNING id),
+             c AS (INSERT INTO contacts (display_name) VALUES ('Yasmine') RETURNING id),
+             e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'yasmine@example.net', id FROM c)
+        INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+        SELECT c.id, b.id, 'email', 'Qui écrit ?', 'open', now() FROM c, b`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Qui écrit ?'");
+  const first = await signedInTab(browser, info, { language: "fr" });
+  const second = await browser.newContext({ baseURL: info.project.use.baseURL, locale: "fr", extraHTTPHeaders: { "Accept-Language": "fr" } });
+  const admin = (await page.context().cookies()).find((c) => c.name === "__Host-sid");
+  if (!admin) throw new Error("pas de session admin");
+  await second.addCookies([{ ...admin, value: raw.toString("base64url") }]);
+  const nour = await second.newPage();
+  const errors: string[] = [];
+  for (const tab of [first.tab, nour]) {
+    tab.on("console", (msg) => {
+      // Le refus 409 (confirmation demandée) est attendu : Chromium l'écrit dans la console comme une ressource en échec.
+      if ((msg.type() === "error" || msg.type() === "warning") && !msg.text().includes("409")) errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.goto(`/c/WS-${number}`);
+  }
+  const seen = first.tab.locator("#presence-list");
+  await expect(seen).toHaveText("Nour consulte", { timeout: 15_000 });
+  await expect(nour.locator("#presence-list")).toContainText("consulte", { timeout: 15_000 });
+  await nour.getByLabel("Répondre au contact").fill("Je m'en occupe");
+  await expect(seen).toHaveText("Nour écrit une réponse…", { timeout: 15_000 });
+  await first.tab.getByLabel("Répondre au contact").fill("Wa alaykum salam Yasmine");
+  const asked = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await first.tab.getByRole("button", { name: /^Envoyer à / }).click();
+  expect((await asked).status()).toBe(409);
+  const status = first.tab.locator("#reply-status");
+  await expect(status).toContainText("Nour écrit une réponse à cette demande.");
+  expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+              WHERE c.number = ${number} AND m.kind = 'public_reply'`)).toBe("0");
+  const sentNow = first.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await status.getByRole("button", { name: "Envoyer quand même" }).click();
+  expect((await sentNow).status()).toBe(200);
+  await expect(first.tab.locator(".rich p", { hasText: "Wa alaykum salam Yasmine" })).toBeVisible();
+  await nour.getByLabel("Répondre au contact").fill("");
+  await expect(first.tab.locator("#presence-list")).toHaveText("Nour consulte", { timeout: 15_000 });
+  expect(errors).toEqual([]);
+  // Battement refusé (session finie, panne) : le bandeau est vidé, il ne montre pas une présence périmée.
+  await first.tab.route("**/presence", (route) => route.fulfill({ status: 401, body: "" }));
+  await first.tab.getByLabel("Répondre au contact").fill("Encore un mot");
+  await expect(first.tab.locator("#presence-list")).toBeEmpty({ timeout: 15_000 });
+  await first.context.close();
+  await second.close();
 });
 
 test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {

@@ -1,7 +1,13 @@
+{#- Un seul bouton plein par écran (« Envoyer à … ») : la confirmation est un bouton à trait (CIBLE). #}
+{%- for name in writers %}
+<p><bdi>{{ name }}</bdi> {{ tr.msg("reply-colleague-composing") }}</p>
+{%- endfor %}
+{%- if !others.is_empty() %}
 {{ tr.msg("reply-other-open") }}
 <ul class="reply-others">
 {%- for o in others %}
 <li><a href="/c/{{ o.number }}" target="_blank" rel="noopener"><bdi>{{ o.number }}</bdi></a> · {% if let Some(name) = o.assignee %}{{ tr.msg(o.reason) }} <bdi>{{ name }}</bdi>{% else %}{{ tr.msg(o.reason) }}{% endif %}</li>
 {%- endfor %}
 </ul>
-<button class="button-accent" name="confirm" value="1">{{ tr.msg("reply-send-anyway") }}</button>
+{%- endif %}
+<button class="btn-2" name="confirm" value="1">{{ tr.msg("reply-send-anyway") }}</button>
