@@ -91,14 +91,15 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
     d'audit et un email aux autres propriétaires dans la même transaction.
 - **F-RBAC-5** : **garde-fous** (SECURITY §4, G5 à G13). Chaque changement de rôle ou de droit est écrit au journal d'audit et annoncé par email à
   la personne, à tous les administrateurs et à tous les propriétaires (G5). Aucun geste à clé d'accès pendant 24 heures après la création du
-  compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours (G6). Après un arrêt du bot
+  compte, un changement de rôle, un droit en plus coché, l'ajout d'une clé d'accès ou l'usage d'un code de secours (G6) ; ce délai vaut pour les gestes du bot, pas pour les
+  gestes de l'équipe, protégés par la ré-authentification et les emails de G5 (décision du propriétaire du 19 déc. 2026, comme Intercom). Après un arrêt du bot
   pour « compte à risque », seul un administrateur relance (G11). Une page « Qui peut quoi » montre chaque personne, son rôle, ses droits en
   plus avec leur date de fin et sa dernière connexion, pour la revue trimestrielle des accès (G12). S'il ne reste qu'un propriétaire actif, un
   avertissement s'affiche aux propriétaires et aux administrateurs (G13).
   - **AC-RBAC-5-1** : chaque changement de rôle ou de droit écrit, dans la même transaction, une ligne d'audit sans donnée personnelle et un
     email (outbox) à la personne, à chaque administrateur et à chaque propriétaire actifs.
-  - **AC-RBAC-5-2** : pendant les 24 heures qui suivent chacun des cinq événements de G6, tout geste marqué « clé » est refusé (bot compris,
-    AC-BOT-7), et accepté à 24 heures écoulées.
+  - **AC-RBAC-5-2** : pendant les 24 heures qui suivent chacun des cinq événements de G6, tout geste du bot marqué « clé » est refusé (AC-BOT-7 ;
+    les gestes de l'équipe, D16, n'attendent pas), et accepté à 24 heures écoulées.
   - **AC-RBAC-5-3** : après un arrêt pour « compte à risque », un agent qui a D12 ne peut pas relancer ; un administrateur le peut.
   - **AC-RBAC-5-4** : la page « Qui peut quoi » liste chaque compte actif avec son rôle, ses droits en plus et leur date de fin ; avec un seul
     propriétaire actif, l'avertissement de G13 s'affiche aux administrateurs et aux propriétaires.

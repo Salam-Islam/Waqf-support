@@ -284,7 +284,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/c/{number}`,
-`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/admin/team/invite`, P5-T14d2b3), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
@@ -317,7 +317,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |
 | GET/POST | `/kb/bot/…` | viewer (lecture), agent (arrêt, signalement), kb_editor, admin | Éditeur du bot (droits par geste : BOT §10) | **Prévu** (P5-T5 à P5-T8) |
-| GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6) et `/admin/emails` (D23) ; le reste **Prévu** (P2-T8a) |
+| GET/POST | `/admin/…` | un droit par page (SPEC §0) | Administration | **Existe** pour `/admin/tags` (D6), `/admin/emails` (D23) et `/admin/team` (D16 ; gestes avec ré-authentification) ; le reste **Prévu** (P2-T8a) |
 | GET | `/{lang}/…` | public | Centre d'aide | **Prévu** (P4-T2) |
 | GET | `/w/v1/bulletins?lang&product` | public | Widget | **Prévu** (P3-T1, P4-T4) |
 | GET | `/w/v1/search?q&lang` | public | Widget | **Prévu** (P3-T1) |

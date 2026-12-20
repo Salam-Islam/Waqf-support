@@ -1,14 +1,16 @@
 // Enrôlement d'une passkey depuis la page d'invitation (P0-T8a), puis codes de récupération (P0-T8b3b) ; ajout d'une
 // passkey à son compte (page `/passkeys/new`, même formulaire `#enrol`, sans nom), précédé si besoin d'une
 // ré-authentification (formulaire `#reauth`, P0-T8b4c) ; nouveaux codes de récupération (formulaire `#codes`) ;
-// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`). Rien n'est injecté en HTML : `textContent` seulement.
+// retrait d'une passkey depuis `/passkeys` (liste `#passkeys`) ; gestes de l'écran Équipe (`#team-member`). Rien n'est injecté en HTML : `textContent` seulement.
 // Chargé dans <head> : on attend que la page soit lue, sinon `#enrol` n'existe pas encore.
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("enrol");
   const reauth = document.getElementById("reauth");
   const renew = document.getElementById("codes");
   const owned = document.getElementById("passkeys");
-  if (!form && !reauth && !renew && !owned) return;
+  const member = document.getElementById("team-member");
+  const invite = document.getElementById("team-invite");
+  if (!form && !reauth && !renew && !owned && !member && !invite) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
   // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
@@ -88,6 +90,61 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
   }
+  // Écran Équipe (P5-T14d2b) : un geste par ré-authentification, puis la page est relue (le jeton ne sert qu'une fois).
+  const gesture = (id, path, body) =>
+    document.getElementById(id)?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await post(`/admin/team/${member.dataset.id}/${path}`, body(event.target));
+        location.reload();
+      } catch {
+        status.textContent = member.dataset.error;
+      }
+    });
+  gesture("team-role", "role", (f) => ({ role: f.elements.role.value }));
+  gesture("team-access", "access", (f) => ({ disabled: f.dataset.disabled === "true" }));
+  // Droits en plus : on envoie ce qui change (cochés en plus, décochés) ; les raccourcis cochent deux cases.
+  for (const button of document.querySelectorAll("#team-extras [data-shortcut]")) {
+    button.addEventListener("click", () => {
+      for (const value of button.dataset.shortcut.split(" ")) {
+        const box = button.form.querySelector(`input[name="extra"][value="${value}"]`);
+        if (box) box.checked = true;
+      }
+    });
+  }
+  gesture("team-extras", "extras", (f) => {
+    const boxes = [...f.querySelectorAll('input[name="extra"]')];
+    return {
+      give: boxes
+        .filter((box) => box.checked && !("held" in box.dataset))
+        .map((box) => {
+          const days = f.elements[`days-${box.value}`]?.value;
+          return days ? { extra: box.value, days: Number(days) } : { extra: box.value };
+        }),
+      remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
+    };
+  });
+  // Invitation (P5-T14d2b3) : le lien est montré une seule fois, à transmettre à la personne.
+  invite?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const send = invite.querySelector("button");
+    if (send.disabled) return;
+    send.disabled = true;
+    try {
+      const res = await post("/admin/team/invite", { email: invite.elements.email.value, role: invite.elements.role.value });
+      const { link } = await res.json();
+      invite.hidden = true;
+      document.getElementById("invite-done").hidden = false;
+      const shown = document.getElementById("invite-link");
+      shown.value = link;
+      shown.focus();
+      shown.select();
+    } catch {
+      status.textContent = invite.dataset.error;
+    } finally {
+      send.disabled = false;
+    }
+  });
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {

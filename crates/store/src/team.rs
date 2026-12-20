@@ -10,11 +10,12 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::CanManageTeam;
 use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, TeamChange};
-use domain::{AgentId, Role, Timestamp};
+use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::agents::stored_grant;
 use crate::audit;
+use crate::invitations::{self, ACCEPT_LOCK, InvitationError, TokenHash, role_entry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TeamError {
@@ -30,6 +31,11 @@ pub enum TeamError {
     /// Le rôle de l'auteur a changé, ou son compte est désactivé, depuis l'ouverture de sa session.
     #[error("vos droits ont changé : rechargez la page")]
     Stale,
+    /// L'adresse invitée est déjà celle d'un compte de l'équipe (actif ou désactivé).
+    #[error("adresse déjà dans l'équipe")]
+    Taken,
+    #[error(transparent)]
+    Invitation(#[from] InvitationError),
     #[error("base de données ({code:?})")]
     Database { code: Option<String> },
     #[error(transparent)]
@@ -45,6 +51,55 @@ impl From<sqlx::Error> for TeamError {
             _ => TeamError::Database { code: None },
         }
     }
+}
+
+/// Invite une personne avec un rôle que l'auteur peut donner (G10 ; ni propriétaire ni `kb_editor`) ; le lien porte
+/// le jeton dont `hash` est l'empreinte. Journal : le rôle, jamais l'adresse.
+pub async fn invite(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    hash: &TokenHash,
+    email: &EmailAddress,
+    role: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = invite_in(&mut tx, cap, hash, email, role, now).await;
+    finish(tx, done).await
+}
+
+async fn invite_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    hash: &TokenHash,
+    email: &EmailAddress,
+    role: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    lock(tx, cap, cap.agent()).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::Invite { role })?;
+    // Même verrou que l'acceptation : aucun compte ne naît de cette adresse entre le contrôle et la validation.
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
+    // Déjà un compte, ou déjà un lien vivant pour cette adresse : un seul à la fois.
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE email = $1::citext)
+             OR EXISTS (SELECT 1 FROM agent_invitations i WHERE i.email = $1::citext
+                          AND agent_invitation_acceptable(i, to_timestamp(0) + ($2 / 1000000) * interval '1 second'
+                                                             + ($2 % 1000000) * interval '1 microsecond'))",
+    )
+    .bind(email.as_str())
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut **tx)
+    .await?;
+    if taken {
+        return Err(TeamError::Taken);
+    }
+    invitations::create(tx, hash, email, role, cap.agent(), now).await?;
+    let entry = role_entry(AuditActor::Agent(cap.agent()), "team.invitation.created", None, role)
+        .map_err(|_| TeamError::Corrupt)?;
+    audit::append(tx, &entry).await?;
+    Ok(())
 }
 
 pub async fn set_role(
@@ -66,8 +121,12 @@ async fn set_role_in(
     to: Role,
     now: Timestamp,
 ) -> Result<(), TeamError> {
-    let (from, _) = lock(tx, cap, target).await?;
+    let (from, disabled) = lock(tx, cap, target).await?;
     rights::may_change(cap.agent(), cap.role(), &TeamChange::SetRole { target, from, to })?;
+    // Un compte désactivé garde son rôle : le changer en cachette le rendrait autre à sa réactivation.
+    if disabled {
+        return Err(TeamError::Disabled);
+    }
     sqlx::query("UPDATE agents SET role = $2::agent_role WHERE id = $1::uuid")
         .bind(target.to_string())
         .bind(to.as_str())
@@ -153,7 +212,25 @@ pub async fn revoke(
     now: Timestamp,
 ) -> Result<(), TeamError> {
     let mut tx = conn.begin().await?;
-    let done = revoke_in(&mut tx, cap, target, extra, now).await;
+    let done = revoke_in(&mut tx, cap, target, &[extra], now).await;
+    finish(tx, done).await
+}
+
+/// Retire `remove` (avec ce qui en dépend) puis coche `give`, tout ou rien : un geste de l'écran Équipe, annoncé
+/// au plus une fois pour les retraits et une fois pour les ajouts (G5).
+pub async fn change_extras(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    give: &[(Extra, GrantLength)],
+    remove: &[Extra],
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = match revoke_in(&mut tx, cap, target, remove, now).await {
+        Ok(()) => grant_in(&mut tx, cap, target, give, now).await,
+        Err(error) => Err(error),
+    };
     finish(tx, done).await
 }
 
@@ -161,12 +238,15 @@ async fn revoke_in(
     tx: &mut Transaction<'_, Postgres>,
     cap: &CanManageTeam,
     target: AgentId,
-    extra: Extra,
+    remove: &[Extra],
     now: Timestamp,
 ) -> Result<(), TeamError> {
     let (role, _) = lock(tx, cap, target).await?;
     rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
-    let gone: Vec<Extra> = Extra::ALL.into_iter().filter(|e| *e == extra || e.requires() == Some(extra)).collect();
+    let gone: Vec<Extra> = Extra::ALL
+        .into_iter()
+        .filter(|e| remove.contains(e) || e.requires().is_some_and(|needed| remove.contains(&needed)))
+        .collect();
     let gone = drop_grants(tx, target, &gone).await?;
     if gone.is_empty() {
         return Ok(());
@@ -339,4 +419,72 @@ async fn announce(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Un compte actif, tel que le montre la page « Qui peut quoi » (G12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub agent: AgentId,
+    pub name: String,
+    pub role: Role,
+    /// Droits en plus encore actifs, avec leur date de fin.
+    pub grants: Vec<Grant>,
+    /// Dernière activité d'une de ses sessions.
+    pub last_seen: Option<Timestamp>,
+}
+
+/// Les comptes actifs, par nom (collation ICU, ADR 0013), au plus `max` (`truncated` s'il y en a plus), et le nombre de propriétaires actifs (G13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Team {
+    pub members: Vec<Member>,
+    pub truncated: bool,
+    pub owners: i64,
+}
+
+/// Comptes actifs, leurs droits en plus actifs à `now` et leur dernière activité. Exige `CanManageTeam` (D16).
+pub async fn members(
+    conn: &mut PgConnection,
+    _cap: &CanManageTeam,
+    max: u16,
+    now: Timestamp,
+) -> Result<Team, TeamError> {
+    type Row = (String, String, String, Vec<String>, Vec<Option<i64>>, Option<i64>, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT a.id::text, a.display_name, a.role::text,
+                ARRAY(SELECT g.grant_name::text FROM agent_grants g WHERE g.agent_id = a.id ORDER BY g.grant_name),
+                ARRAY(SELECT (extract(epoch FROM g.ends_at) * 1000000)::bigint FROM agent_grants g
+                      WHERE g.agent_id = a.id ORDER BY g.grant_name),
+                (SELECT (extract(epoch FROM max(s.last_seen_at)) * 1000000)::bigint FROM sessions s
+                 WHERE s.agent_id = a.id),
+                (SELECT count(*) FROM agents o WHERE o.role = 'owner' AND o.disabled_at IS NULL)
+         FROM agents a WHERE a.disabled_at IS NULL ORDER BY a.display_name COLLATE \"und-x-icu\", a.id LIMIT $1",
+    )
+    .bind(i64::from(max) + 1)
+    .fetch_all(&mut *conn)
+    .await?;
+    // Le compte des propriétaires vient de la même requête, donc du même instantané que la liste ; l'auteur, actif, y
+    // figure toujours, il y a donc au moins une ligne.
+    let owners = rows.first().map_or(0, |row| row.6);
+    let truncated = rows.len() > usize::from(max);
+    let mut members = Vec::new();
+    for (id, name, role, names, ends, seen, _) in rows.into_iter().take(usize::from(max)) {
+        if names.len() != ends.len() {
+            return Err(TeamError::Corrupt);
+        }
+        let mut grants = Vec::new();
+        for (name, end) in names.iter().zip(ends) {
+            let grant = stored_grant(name, end).ok_or(TeamError::Corrupt)?;
+            if grant.ends_at().is_none_or(|end| now < end) {
+                grants.push(grant);
+            }
+        }
+        members.push(Member {
+            agent: AgentId::parse(&id).map_err(|_| TeamError::Corrupt)?,
+            name,
+            role: Role::parse(&role).ok_or(TeamError::Corrupt)?,
+            grants,
+            last_seen: seen.map(Timestamp::from_unix_micros).transpose().map_err(|_| TeamError::Corrupt)?,
+        });
+    }
+    Ok(Team { members, truncated, owners })
 }

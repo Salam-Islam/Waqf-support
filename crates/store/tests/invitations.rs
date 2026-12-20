@@ -74,7 +74,7 @@ async fn ac_p0_t8a_invitation_expires_after_48h(pool: PgPool) -> R<()> {
     let mut conn = app_rw(&pool).await?;
     let (first, second) = (TokenHash::of_token(&[1; 32]), TokenHash::of_token(&[2; 32]));
     for hash in [&first, &second] {
-        invitations::create(&mut conn, hash, &invitee()?, Role::Admin, created_by, at(NOW)?).await?;
+        invitations::create(&mut conn, hash, &invitee()?, Role::Agent, created_by, at(NOW)?).await?;
     }
     let end = at(NOW)?.checked_add(limits::INVITATION_VALIDITY)?;
     let stored: i64 =
@@ -118,7 +118,7 @@ async fn ac_p0_t8a_invitation_refused_when_creator_disabled(pool: PgPool) -> R<(
     let mut conn = app_rw(&pool).await?;
     let (first, second) = (TokenHash::of_token(&[4; 32]), TokenHash::of_token(&[5; 32]));
     for hash in [&first, &second] {
-        invitations::create(&mut conn, hash, &invitee()?, Role::Admin, created_by, at(NOW)?).await?;
+        invitations::create(&mut conn, hash, &invitee()?, Role::Agent, created_by, at(NOW)?).await?;
     }
     sqlx::query("UPDATE agents SET role = 'agent'").execute(&pool).await?;
     let demoted = accept(&mut conn, &first, at(NOW + 1)?).await;

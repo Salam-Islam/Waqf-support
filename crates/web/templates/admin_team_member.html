@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("team-member-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/admin/team">{{ tr.msg("team-title") }}</a></p>
+<h1><bdi>{{ name }}</bdi></h1>
+<p>{{ tr.msg("team-member-role") }} {{ tr.msg(role) }}{% if disabled %}. {{ tr.msg("team-member-disabled") }}{% endif %}</p>
+{%- if !extras.is_empty() %}
+<p>{{ tr.msg("team-member-extras") }}{% if !held_any %} {{ tr.msg("team-no-extra") }}{% endif %}</p>
+{%- if held_any %}
+<ul>
+{%- for e in extras %}{% if e.held %}
+<li>{{ tr.msg(e.key) }}{% if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time dir="ltr" datetime="{{ until }}">{{ until }}</time>){% endif %}</li>
+{%- endif %}{% endfor %}
+</ul>
+{%- endif %}
+{%- endif %}
+{% include "reauth_form.html" %}
+<div id="team-member" data-id="{{ id }}" data-error='{{ tr.msg("team-member-error") }}'>
+{%- if !disabled && !roles.is_empty() %}
+<form id="team-role" data-after-reauth hidden>
+<label for="team-role-choice">{{ tr.msg("team-member-new-role") }}</label>
+<select id="team-role-choice" name="role">
+{%- for r in roles %}
+<option value="{{ r.value }}">{{ tr.msg(r.key) }}</option>
+{%- endfor %}
+</select>
+<button type="submit" class="button-neutral">{{ tr.msg("team-member-change-role") }}</button>
+</form>
+{%- endif %}
+{%- if !extras.is_empty() %}
+<form id="team-extras" data-after-reauth hidden>
+<fieldset>
+<legend>{{ tr.msg("team-extras") }}</legend>
+<p class="hint">{{ tr.msg("team-member-extras-help") }}</p>
+<p><button type="button" class="button-link" data-shortcut="bot_edit bot_publish">{{ tr.msg("team-shortcut-bot") }}</button>
+<button type="button" class="button-link" data-shortcut="kb_edit kb_publish">{{ tr.msg("team-shortcut-kb") }}</button></p>
+{%- for e in extras %}
+<p><label><input type="checkbox" name="extra" value="{{ e.value }}"{% if e.held %} checked data-held{% endif %}> {{ tr.msg(e.key) }}</label>
+{%- if let Some(until) = e.until %} ({{ tr.msg("team-until") }} <time dir="ltr" datetime="{{ until }}">{{ until }}</time>){% endif %}
+{%- if e.may_expire && !e.held %} <label>{{ tr.msg("team-member-days") }} <input type="number" name="days-{{ e.value }}" min="{{ days.0 }}" max="{{ days.1 }}" inputmode="numeric" size="3"></label>{% endif %}</p>
+{%- endfor %}
+</fieldset>
+<button type="submit" class="button-neutral">{{ tr.msg("team-member-save-extras") }}</button>
+</form>
+{%- endif %}
+<form id="team-access" data-after-reauth hidden data-disabled="{% if disabled %}false{% else %}true{% endif %}">
+<p class="hint">{% if disabled %}{{ tr.msg("team-member-enable-help") }}{% else %}{{ tr.msg("team-member-disable-help") }}{% endif %}</p>
+<button type="submit" class="button-neutral">{% if disabled %}{{ tr.msg("team-member-enable") }}{% else %}{{ tr.msg("team-member-disable") }}{% endif %}</button>
+</form>
+</div>
+<p id="enrol-status" aria-live="polite"></p>
+</main>
+{% endblock %}

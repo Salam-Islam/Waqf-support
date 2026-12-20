@@ -11,7 +11,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use crate::audit::{self, AuditStoreError};
 
 /// Clé du verrou consultatif (transactionnel) qui sérialise les acceptations d'invitation.
-const ACCEPT_LOCK: i64 = 0x6d71_5f69_6e76; // « ws_inv »
+pub(crate) const ACCEPT_LOCK: i64 = 0x6d71_5f69_6e76; // « ws_inv »
 
 /// Empreinte SHA-256 du jeton d'une invitation. On ne peut la construire qu'en hachant un jeton :
 /// impossible d'enregistrer par erreur le jeton lui-même à sa place.

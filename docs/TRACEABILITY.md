@@ -16,14 +16,14 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-RBAC-2-1 | P5-T14 | `ac_p5_t14_rights_table_exhaustive`, `ac_p5_t14_grant_on_non_agent_refused`, `ac_p5_t14_grant_dependencies_enforced`, `ac_p5_t14_owner_has_every_admin_capability`, `ac_p5_t14_owner_read_and_assignable`, `ac_p5_t14_owner_counts_as_admin_for_bot`, `ac_p5_t14_capabilities_follow_rights`, `ac_p5_t14_capabilities_by_gesture`, `ac_p5_t14_admin_routes_follow_rights`, `ac_p5_t14_bot_capabilities_follow_rights` |
 | AC-RBAC-2-2 | P5-T14 | `ac_p5_t14_viewer_attachment_forbidden` |
 | AC-RBAC-2-3 | P5-T14 | `ac_p5_t14_kb_editor_converted` |
-| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds`, `ac_p5_t14_grants_read_back`, `ac_p5_t14_grants_schema_constraints`, `ac_p5_t14_session_carries_active_grants` |
-| AC-RBAC-4-1 | P5-T14 | `ac_p5_t14_cannot_change_own_rights` |
-| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_store_refuses_forbidden_change`, `ac_p5_t14_disable_closes_sessions`, `ac_p5_t14_team_database_error_keeps_code` |
+| AC-RBAC-3-1 | P5-T14 | `ac_p5_t14_revoked_or_expired_grant_refused`, `ac_p5_t14_grant_duration_bounds`, `ac_p5_t14_grants_read_back`, `ac_p5_t14_grants_schema_constraints`, `ac_p5_t14_session_carries_active_grants`, `ac_p5_t14_team_extras_from_page`, `ac_p5_t14_team_extras_refused`, `ac_p5_t14_team_extras_changed_at_once` |
+| AC-RBAC-4-1 | P5-T14 | `ac_p5_t14_cannot_change_own_rights`, `ac_p5_t14_team_gestures_follow_rules`, `ac_p5_t14_team_extras_refused` |
+| AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_store_refuses_forbidden_change`, `ac_p5_t14_disable_closes_sessions`, `ac_p5_t14_team_database_error_keeps_code`, `ac_p5_t14_team_gestures_need_reauth`, `ac_p5_t14_team_gestures_follow_rules`, `ac_p5_t14_invite_follows_rules`, `ac_p5_t14_team_invitation`, `ac_p5_t14_team_invitation_refused` |
 | AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_concurrent_removals_keep_one_owner`, `ac_p5_t14_disabled_owner_not_counted`, `ac_p5_t14_owner_command_line`, `ac_p5_t14_owner_command_refuses_bad_address`, `ac_p5_t14_owner_database_error_keeps_code` |
 | AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced` |
 | AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
 | AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only`, `ac_p5_t14_account_at_risk_stop_escalates`, `ac_p5_t14_resume_counts_admins_under_lock` |
-| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_single_owner_warning` |
+| AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_who_can_what_page_bounded`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
 | AC-AUTH-2 | P0-T8a | `ac_p0_t8a_invitation_single_use`, `ac_p0_t8a_invitation_concurrent_accepts_single_winner` |
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |

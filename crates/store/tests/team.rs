@@ -4,8 +4,9 @@
 
 use domain::authz::{CanManageTeam, can_manage_team};
 use domain::rights::{Extra, GrantError, GrantLength, ManageError};
-use domain::{AgentId, Role, Timestamp};
+use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
+use store::invitations::{self, TokenHash};
 use store::team::{self, TeamError};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -237,6 +238,10 @@ async fn ac_p5_t14_disable_closes_sessions(pool: PgPool) -> R {
     team::set_disabled(&mut conn, &admin, id(AGENT)?, true, now()?).await?;
     let edit = [(Extra::EditBot, GrantLength::FOREVER)];
     assert!(is(team::grant(&mut conn, &admin, id(AGENT)?, &edit, now()?).await, &TeamError::Disabled));
+    // Son rôle non plus ne change pas tant qu'il est désactivé.
+    let role = team::set_role(&mut conn, &admin, id(AGENT)?, Role::Viewer, now()?).await;
+    assert!(is(role, &TeamError::Disabled));
+    assert_eq!(role_of(&pool, AGENT).await?, "agent");
     // G8, G9, G10 : son propre compte, un propriétaire, un administrateur par un administrateur.
     let owner = manager(OWNER, Role::Owner)?;
     let own = team::set_disabled(&mut conn, &owner, id(OWNER)?, true, now()?).await;
@@ -269,5 +274,118 @@ async fn ac_p5_t14_team_database_error_keeps_code(pool: PgPool) -> R {
     let failed = team::set_role(&mut conn, &manager(ADMIN, Role::Admin)?, id(AGENT)?, Role::Viewer, now()?).await;
     assert!(is(failed, &TeamError::Database { code: Some("P0001".to_owned()) }));
     assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
+    Ok(())
+}
+
+/// AC-RBAC-5-4 (G12) : la page « Qui peut quoi » liste les comptes actifs par nom, dans l'ordre d'une personne
+/// (« émile » entre « Agent » et « Owner », pas après « Viewer »), au plus `max`, et dit quand la liste est coupée.
+#[sqlx::test]
+async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
+    seed(&pool).await?;
+    sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('e@example.org', 'émile', 'agent')")
+        .execute(&pool)
+        .await?;
+    let cap = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    let names = |team: &team::Team| team.members.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    let cut = team::members(&mut conn, &cap, 3, now()?).await?;
+    assert_eq!(names(&cut), ["Admin", "Admin 2", "Agent"]);
+    assert!(cut.truncated);
+    let all = team::members(&mut conn, &cap, 6, now()?).await?;
+    assert_eq!(names(&all), ["Admin", "Admin 2", "Agent", "émile", "Owner", "Viewer"]);
+    assert!(!all.truncated);
+    assert_eq!(all.owners, 1);
+    // Droits en plus encore actifs seulement : celui qui finit dans un jour reste, celui qui finit à `now` est tombé.
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at, ends_at)
+         SELECT $1::uuid, g.n::agent_grant, $2::uuid, to_timestamp($3::float8 / 1000000) - interval '10 days',
+                to_timestamp($3::float8 / 1000000) + g.d
+         FROM (VALUES ('bot_publish', interval '1 day'), ('bot_resume', interval '0')) AS g (n, d)",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let team = team::members(&mut conn, &cap, 6, now()?).await?;
+    let agent = team.members.iter().find(|m| m.name == "Agent").ok_or("Agent absent")?;
+    let extras: Vec<Extra> = agent.grants.iter().map(|g| g.extra()).collect();
+    assert_eq!(extras, [Extra::EditBot, Extra::PublishBot, Extra::TagCatalog]);
+    Ok(())
+}
+
+/// Un geste de l'écran Équipe sur les droits en plus : retraits puis ajouts, tout ou rien, au plus une annonce de
+/// retrait et une d'ajout (G5 sans bruit) ; retirer D10 emporte D11 ; une demande refusée ne retire rien.
+#[sqlx::test]
+async fn ac_p5_t14_team_extras_changed_at_once(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let mut conn = pool.acquire().await?;
+    let publish = [(Extra::PublishHelpCenter, GrantLength::FOREVER)];
+    let refused = team::change_extras(&mut conn, &admin, id(AGENT)?, &publish, &[Extra::TagCatalog], now()?).await;
+    assert!(is(refused, &TeamError::Grants(GrantError::Requires(Extra::EditHelpCenter))));
+    assert_eq!(grants_of(&pool, AGENT).await?, ["bot_edit", "tag_catalog"]);
+    let give = [(Extra::PublishBot, GrantLength::days(30)?)];
+    team::change_extras(&mut conn, &admin, id(AGENT)?, &give, &[], now()?).await?;
+    let gone = [Extra::EditBot, Extra::TagCatalog];
+    let give = [(Extra::SharedMacros, GrantLength::FOREVER)];
+    team::change_extras(&mut conn, &admin, id(AGENT)?, &give, &gone, now()?).await?;
+    assert_eq!(grants_of(&pool, AGENT).await?, ["shared_macros"], "D11 part avec D10");
+    let audits: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'team.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(audits, ["team.rights.granted", "team.rights.revoked", "team.rights.granted"]);
+    Ok(())
+}
+
+async fn invitations_of(pool: &PgPool) -> R<Vec<(String, String)>> {
+    Ok(sqlx::query_as("SELECT email::text, role::text FROM agent_invitations ORDER BY email").fetch_all(pool).await?)
+}
+
+/// G10 pour l'invitation : on n'invite qu'avec un rôle qu'on peut donner (jamais propriétaire ni l'ancien rôle
+/// `kb_editor`), avec son rôle de session encore vrai ; une adresse déjà dans l'équipe est refusée ; l'invitation
+/// est écrite au journal avec son rôle, sans l'adresse.
+#[sqlx::test]
+async fn ac_p5_t14_invite_follows_rules(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let owner = manager(OWNER, Role::Owner)?;
+    let mut conn = pool.acquire().await?;
+    let hash = |n: u8| TokenHash::of_token(&[n; 32]);
+    let new = EmailAddress::parse("nouvelle@example.org")?;
+    for role in [Role::Admin, Role::Owner, Role::KbEditor] {
+        let refused = team::invite(&mut conn, &admin, &hash(1), &new, role, now()?).await;
+        assert!(is(refused, &TeamError::Refused(ManageError::NotAllowed)), "{role:?}");
+    }
+    let refused = team::invite(&mut conn, &owner, &hash(1), &new, Role::Owner, now()?).await;
+    assert!(is(refused, &TeamError::Refused(ManageError::NotAllowed)), "G9");
+    let taken = EmailAddress::parse("AGENT@example.org")?;
+    assert!(is(team::invite(&mut conn, &admin, &hash(1), &taken, Role::Agent, now()?).await, &TeamError::Taken));
+    let stale = manager(ADMIN, Role::Owner)?;
+    assert!(is(team::invite(&mut conn, &stale, &hash(1), &new, Role::Agent, now()?).await, &TeamError::Stale));
+    assert!(invitations_of(&pool).await?.is_empty());
+    team::invite(&mut conn, &admin, &hash(1), &new, Role::Agent, now()?).await?;
+    let other = EmailAddress::parse("admin3@example.org")?;
+    team::invite(&mut conn, &owner, &hash(2), &other, Role::Admin, now()?).await?;
+    let want = [
+        ("admin3@example.org".to_owned(), "admin".to_owned()),
+        ("nouvelle@example.org".to_owned(), "agent".to_owned()),
+    ];
+    assert_eq!(invitations_of(&pool).await?, want);
+    let audits: Vec<String> = sqlx::query_scalar(
+        "SELECT details::text FROM audit.audit_log WHERE action = 'team.invitation.created' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(audits.len(), 2);
+    // Une adresse qui a déjà une invitation ouverte n'en reçoit pas une deuxième (409) : un seul lien vivant.
+    assert!(is(team::invite(&mut conn, &owner, &hash(3), &new, Role::Viewer, now()?).await, &TeamError::Taken));
+    // G10 jusqu'à l'acceptation : un propriétaire retiré (devenu administrateur) ne nomme plus d'administrateur.
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_some());
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "invitation d'admin tombée");
+    assert!(invitations::peek(&mut conn, &hash(1), now()?).await?.is_some(), "invitation d'agent par un admin");
+    assert!(audits.iter().all(|d| !d.contains('@')) && audits.iter().any(|d| d.contains("admin")), "{audits:?}");
     Ok(())
 }
