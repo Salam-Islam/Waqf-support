@@ -191,6 +191,9 @@ async fn ac_p1_t21_search_rejects_bad_parameters(pool: PgPool) -> R<()> {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"role="alert""#) && html.contains(&format!(r#"value="{long}""#)), "{html}");
     assert!(groups(&html).is_empty(), "{html}");
+    // Que des espaces : pas de recherche, champ vide (et pas d'alerte).
+    let html = get(&app, "/search?q=+++", Some(&agent), "fr").await?.1;
+    assert!(html.contains(r#"name="q" value="""#) && !html.contains(r#"role="alert""#), "{html}");
     // Très long : lu seulement jusqu'à quatre fois la borne, et rendu tel quel au plus.
     let huge = "e".repeat(10_000);
     let html = get(&app, &format!("/search?q={huge}"), Some(&agent), "fr").await?.1;
@@ -238,6 +241,12 @@ async fn ac_p1_t21_search_groups_one_way_at_a_time(pool: PgPool) -> R<()> {
     // Le regroupement choisi est marqué ; les autres le changent en gardant les mots.
     assert!(html.contains(r#"href="/search?q=%C3%A9cran&#38;by=person&amp;period=recent""#), "{html}");
     assert!(html.contains(r#"aria-current="true">étiquette"#), "{html}");
+    // Colonne d'état : « à moi », le nom du collègue, « libre ».
+    for (n, state) in [(a, "à moi"), (b, "<bdi>yanis</bdi>"), (c, "libre")] {
+        let row = html.split(&format!(r#"href="/c/{}""#, ws(n))).nth(1).and_then(|r| r.split("</li>").next());
+        let row = row.ok_or("ligne absente")?;
+        assert!(row.contains(&format!(r#"<span class="q">{state}</span>"#)), "{row}");
+    }
     // Par personne : « à moi » pour moi, le nom d'un collègue, « libres » pour personne (toujours en dernier).
     let titles: Vec<String> =
         groups(&get(&app, &format!("{q}&by=person"), Some(&agent), "fr").await?.1).into_iter().map(|g| g.0).collect();
