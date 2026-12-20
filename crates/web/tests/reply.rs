@@ -755,10 +755,7 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     assert!(body.contains("Cette personne a une autre demande en cours"), "{body}");
     let link = format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener"><bdi>WS-{other}</bdi></a>"#);
     assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
-    assert!(
-        body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#),
-        "{body}"
-    );
+    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#), "{body}");
     assert_eq!(queued(&pool).await?, (0, 0));
     for bad in ["0", "", "oui", "1&confirm=1"] {
         let (status, _, _) = post(&app, n, &me, format!("{}&confirm={bad}", form(&version, "Salam")), true).await?;
