@@ -158,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 34] = [
+    let more_objects: [(&str, &str, &str); 36] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -180,6 +180,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_ro", "tags", "SELECT"),
         ("app_rw", "conversation_tags", "DELETE INSERT SELECT"),
         ("app_ro", "conversation_tags", "SELECT"),
+        // Présence (P1-T11c, 0052) : battement (ajout ou remplacement de `kind` et `expires_at`), effacement des expirées.
+        ("app_rw", "presence", "DELETE INSERT SELECT"),
+        ("app_ro", "presence", "SELECT"),
         // Pièces jointes (P1-T7a, 0022) : rangées et lues ; seule la purge modifie une ligne (colonne `purged_at`).
         ("app_rw", "attachments", "SELECT"),
         // Registre de réception (P1-T2, 0013) : inscrire et lire, jamais modifier ni supprimer.
@@ -219,7 +222,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 28] = [
+    let columns: [(&str, &str, &str, String); 29] = [
+        // Un battement ne change que le type et l'échéance de la présence.
+        ("app_rw", "presence", "UPDATE", "kind expires_at".to_string()),
         ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at stop_reason instance".to_string()),
         (
             "app_rw",

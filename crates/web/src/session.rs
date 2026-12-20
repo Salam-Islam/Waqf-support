@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
 use domain::limits;
 use domain::ports::{SecretRng, SecretRngError};
-use store::sessions::{self, SessionError, SessionHash};
+use store::sessions::{self, Activity, SessionError, SessionHash};
 
 use crate::AppState;
 use crate::os_rng::OsSecretRng;
@@ -87,9 +87,18 @@ pub(crate) async fn signed_in(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
+    signed_in_for(state, headers, Activity::Agent).await
+}
+
+/// Comme `signed_in` ; `Activity::Background` pour une requête que la page envoie seule (n'entretient pas la session).
+pub(crate) async fn signed_in_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    activity: Activity,
+) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
     let Some(hash) = session_hash(headers) else { return Ok(None) };
     let mut conn = state.pool.acquire().await?;
-    let principal = authn::authenticate(&mut conn, &hash, state.clock.now()).await?;
+    let principal = authn::authenticate_for(&mut conn, &hash, state.clock.now(), activity).await?;
     Ok(principal.map(|principal| {
         crate::access_log::note_role(principal.role());
         (hash, principal)

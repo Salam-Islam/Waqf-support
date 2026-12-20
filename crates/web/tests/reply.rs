@@ -6,6 +6,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use domain::presence::PresenceKind;
 use domain::{Timestamp, limits};
 use sqlx::PgPool;
 use store::sessions;
@@ -134,7 +135,9 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
     let n = conversation(&pool).await?;
     let (status, html) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
-    assert!(!html.contains("hx-post=\"/c/") && !html.contains("<textarea"), "{html}");
+    // Seule requête de la page : le battement de présence (P1-T11c), qui dit « consulte ».
+    assert_eq!(html.matches("hx-post=\"/c/").count(), 1, "{html}");
+    assert!(html.contains(&format!("hx-post=\"/c/WS-{n}/presence\"")) && !html.contains("<textarea"), "{html}");
     let version = form_version(&app, n, &agent).await?;
     assert_eq!(post(&app, n, &viewer, form(&version, "Salam"), true).await?.0, StatusCode::FORBIDDEN);
     assert_eq!(post(&app, n, &agent, form(&version, "Salam"), false).await?.0, StatusCode::FORBIDDEN);
@@ -210,7 +213,16 @@ async fn ac_p1_t11_concurrent_replies_exactly_one_queued(pool: PgPool) -> R<()> 
     let field = format!(r#"<input type="hidden" name="version" value="{version}" autocomplete="off">"#);
     assert!(!form_html.contains(&field), "la version a changé après l'envoi : {form_html}");
     assert!(
-        html.matches(r#"name="version" value=""#).count() == html.matches(r#"" autocomplete="off">"#).count(),
+        html.matches(r#"name="version" value=""#).count()
+            == html
+                .split(r#"name="version" value=""#)
+                .skip(1)
+                .filter(|rest| {
+                    rest.split_once('"').is_some_and(|(v, tail)| {
+                        v.bytes().all(|b| b.is_ascii_digit()) && tail.starts_with(r#" autocomplete="off">"#)
+                    })
+                })
+                .count(),
         "{html}"
     );
     assert!(
@@ -743,10 +755,7 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     assert!(body.contains("Cette personne a une autre demande en cours"), "{body}");
     let link = format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener"><bdi>WS-{other}</bdi></a>"#);
     assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
-    assert!(
-        body.contains(r#"<button class="button-accent" name="confirm" value="1">Envoyer quand même</button>"#),
-        "{body}"
-    );
+    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#), "{body}");
     assert_eq!(queued(&pool).await?, (0, 0));
     for bad in ["0", "", "oui", "1&confirm=1"] {
         let (status, _, _) = post(&app, n, &me, format!("{}&confirm={bad}", form(&version, "Salam")), true).await?;
@@ -932,5 +941,45 @@ async fn ac_p1_t21_cancel_lives_in_bar(pool: PgPool) -> R<()> {
         let article = article.split("</article>").next().unwrap_or_default();
         assert!(!article.contains("/cancel"), "plus d'annulation sous le message : {article}");
     }
+    Ok(())
+}
+
+/// P1-T11c (F-COLLAB-4) : un collègue écrit une réponse sur la même demande (battement `composing` de moins de 30 s) :
+/// l'envoi demande une confirmation qui le nomme (409, rien d'écrit), puis part avec `confirm=1`. Un collègue qui ne
+/// fait que consulter ne fait rien confirmer.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
+    let bilal: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let bilal = domain::AgentId::parse(&bilal)?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let n = conversation(&pool).await?;
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1").bind(n).fetch_one(&pool).await?;
+    let id = domain::ConversationId::parse(&id)?;
+    store::presence::beat(&pool, id, bilal, PresenceKind::Composing, now).await?;
+    let version = form_version(&app, n, &me).await?;
+    let (status, redirect, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
+    assert_eq!((status, redirect), (StatusCode::CONFLICT, None));
+    assert!(body.contains("<bdi>Bilal</bdi> écrit une réponse à cette demande"), "{body}");
+    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#));
+    assert_eq!(queued(&pool).await?, (0, 0), "rien n'est écrit avant la confirmation");
+    let (status, redirect, _) = post(&app, n, &me, format!("{}&confirm=1", form(&version, "Salam")), true).await?;
+    assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
+
+    // Page périmée et collègue qui écrit : la collision l'emporte (rien à confirmer sur une page à recharger).
+    let stale = version.clone();
+    store::presence::beat(&pool, id, bilal, PresenceKind::Composing, now).await?;
+    let (status, _, body) = post(&app, n, &me, form(&stale, "Encore"), true).await?;
+    assert_eq!((status, body.contains("confirm")), (StatusCode::CONFLICT, false), "{body}");
+    store::presence::beat(&pool, id, bilal, PresenceKind::Viewing, now).await?;
+    let version = form_version(&app, n, &me).await?;
+    let (status, redirect, _) = post(&app, n, &me, form(&version, "Et la suite"), true).await?;
+    assert_eq!((status, redirect.is_some()), (StatusCode::OK, true), "un collègue qui consulte ne gêne pas l'envoi");
     Ok(())
 }
