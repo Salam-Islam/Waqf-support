@@ -233,3 +233,39 @@ async fn ac_p5_t14_team_notice_unknown_not_resent(pool: PgPool) -> TestResult {
     assert_eq!((again, fake.calls().len()), (0, 3));
     Ok(())
 }
+
+/// P5-T14e2 : une alerte de sécurité part à la personne concernée seule, dans sa langue, avec le lien vers ses
+/// passkeys ; une annonce du bot part à l'administration avec le lien vers l'outil, pas vers l'équipe.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_security_and_bot_notices_emailed(pool: PgPool) -> TestResult {
+    seed(&pool, true).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
+           ('notify_agent', 'agent_login:1', jsonb_build_object('template', 'agent_login', 'agent_id', $1::text, 'about', $1::text)),
+           ('notify_agent', 'bot_stopped:1:b', jsonb_build_object('template', 'bot_stopped', 'agent_id', $2::text))",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .execute(&pool)
+    .await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, result) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0)).await;
+    result?;
+    assert_eq!(handled, 2);
+    let mut seen = Vec::new();
+    for mail in fake.calls() {
+        let email = parsed(&mail)?;
+        seen.push((mail.to.as_str().to_owned(), email.subject.clone(), email.text.clone().unwrap_or_default()));
+    }
+    seen.sort();
+    let [(admin, admin_subject, admin_text), (agent, agent_subject, agent_text)] =
+        <[_; 2]>::try_from(seen).map_err(|_| "deux emails attendus")?;
+    assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Bot stopped"));
+    assert!(
+        admin_text.contains("it no longer answers visitors.\r\n\r\nOpen the tool\r\nhttps://support.example.org/\r\n")
+    );
+    assert!(!admin_text.contains("/admin/team"), "{admin_text}");
+    assert_eq!((agent.as_str(), agent_subject.as_str()), ("zaynab@example.org", "تسجيل دخول جديد إلى حسابك"));
+    assert!(agent_text.contains("عرض مفاتيح المرور\r\nhttps://support.example.org/passkeys\r\n"), "{agent_text}");
+    Ok(())
+}

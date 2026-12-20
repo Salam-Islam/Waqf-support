@@ -105,7 +105,7 @@ async fn ac_p0_t8b_login_audited_without_personal_data(pool: PgPool) -> R<()> {
         sqlx::query_as("SELECT payload::text, idempotency_key FROM outbox WHERE kind = 'notify_agent'")
             .fetch_one(&mut *owner(&pool).await?)
             .await?;
-    assert_eq!(payload, format!(r#"{{"agent_id": "{}", "template": "agent_login"}}"#, id.as_uuid()));
+    assert_eq!(payload, format!(r#"{{"about": "{0}", "agent_id": "{0}", "template": "agent_login"}}"#, id.as_uuid()));
     assert!(!format!("{payload}{key}").contains('@'), "ni adresse ni autre donnée personnelle");
     let (json, used): (String, bool) =
         sqlx::query_as("SELECT passkey_json::text, last_used_at IS NOT NULL FROM agent_passkeys")
@@ -191,5 +191,31 @@ async fn ac_p0_t8b_login_waits_for_account_lock(pool: PgPool) -> R<()> {
     tx.rollback().await?;
     holder.rollback().await?;
     assert_eq!(count(&pool, "SELECT count(*) FROM sessions").await?, 0);
+    Ok(())
+}
+
+/// P5-T14e2 : « fermer mes autres sessions » rend le nombre fermé et prévient le compte lui-même (`about`), une fois ;
+/// sans autre session, rien n'est écrit.
+#[sqlx::test]
+async fn ac_p5_t14_sessions_revoked_alert_for_the_account(pool: PgPool) -> R<()> {
+    let id = agent(&pool, "aicha@example.org", &[1]).await?;
+    let hashes = [SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]), SessionHash::of_token(&[3; 32])];
+    for hash in &hashes {
+        run(&pool, login(id, &[1; 16], hash, None)).await?.ok_or("connexion refusée")?;
+    }
+    let principal = testkit::active_principal(id, domain::Role::Agent)?;
+    let [_, _, current] = &hashes;
+    for expected in [2, 0] {
+        let mut conn = app_rw(&pool).await?;
+        let mut tx = conn.begin().await?;
+        let revoked =
+            sessions::revoke_others(&mut tx, current, &principal, Timestamp::from_unix_micros(NOW + 1)?).await?;
+        tx.commit().await?;
+        assert_eq!(revoked, expected);
+    }
+    let alerts = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'agent_sessions_revoked'
+                  AND payload->>'about' = payload->>'agent_id'";
+    assert_eq!(count(&pool, alerts).await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM sessions WHERE revoked_at IS NULL").await?, 1);
     Ok(())
 }

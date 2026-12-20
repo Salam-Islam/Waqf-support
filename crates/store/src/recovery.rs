@@ -57,7 +57,7 @@ pub async fn replace(
             }
             sqlx::query(
                 "INSERT INTO outbox (kind, idempotency_key, payload)
-                 VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_recovery_codes_renewed', 'agent_id', $2::text))",
+                 VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_recovery_codes_renewed', 'agent_id', $2::text, 'about', $2::text))",
             )
             .bind(format!("{}:{}", sessions::alert_key("agent.recovery_codes", session), now.as_unix_micros()))
             .bind(principal.agent().as_uuid().to_string())
@@ -132,7 +132,7 @@ pub async fn consume(
     let conn: &mut PgConnection = tx;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
-         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_recovery_code', 'agent_id', $2::text))",
+         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_recovery_code', 'agent_id', $2::text, 'about', $2::text))",
     )
     .bind(sessions::alert_key("agent.recovery_code", login.new_session))
     .bind(agent.as_uuid().to_string())

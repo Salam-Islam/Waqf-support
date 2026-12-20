@@ -1,4 +1,4 @@
-//! Travailleur des annonces d'équipe par email (P5-T14e1, SECURITY §4 G5, EMAIL §4.5) : réserve une annonce
+//! Travailleur des annonces par email (P5-T14e, SECURITY §4 G5, SPEC F-AUTH-6, EMAIL §4.5) : réserve une annonce
 //! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
 //! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
 //! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
@@ -36,7 +36,7 @@ where
             exhausted = swept.exhausted,
             stale = swept.stale,
             ineligible = swept.ineligible,
-            "annonces d'équipe qui ne partiront pas"
+            "annonces qui ne partiront pas"
         );
     }
     let mut handled = 0;

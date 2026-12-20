@@ -1,8 +1,8 @@
-//! File des annonces d'équipe par email (P5-T14e1, SECURITY §4 G5, EMAIL §4.5). Les lignes `notify_agent` de
-//! l'outbox sont écrites par `store::team`, `store::owners` et `store::agents` dans la transaction du changement. Une
-//! ligne se réserve à bail, comme une réponse (`send::claim`) : tentative comptée, bail posé, envoi sans transaction
-//! ouverte, puis issue inscrite. Seules les annonces de `domain::notice::Notice::ALL` sont prises ; les autres restent
-//! intactes pour le lot qui les traitera.
+//! File des annonces par email (P5-T14e, SECURITY §4 G5, SPEC F-AUTH-6, EMAIL §4.5). Les lignes `notify_agent` de
+//! l'outbox sont écrites dans la transaction du changement : équipe et propriétaires (`team`, `owners`, `agents`),
+//! alertes du compte (`sessions`, `passkeys`, `recovery`), bot (`bot_live`, `bot_review`). Une ligne se réserve à
+//! bail, comme une réponse (`send::claim`) : tentative comptée, bail posé, envoi sans transaction ouverte, puis issue
+//! inscrite. Seules les annonces de `domain::notice::Notice::ALL` sont prises ; une ligne au nom inconnu reste intacte.
 //!
 //! `sweep` clôt ou abandonne ce qui ne partira pas (bail échu, tentatives épuisées, trop ancienne, lecteur qui n'a plus
 //! à la recevoir) et en rend le compte ; `claim` ne prend jamais ces lignes.
@@ -57,8 +57,9 @@ impl Swept {
 /// `NOTICE_SWEEP_MAX` de chaque sorte par appel. `claim` ne prend jamais ces lignes, balayées ou non.
 ///
 /// L'âge se compte depuis l'instant du changement (`at_us`), sinon depuis la mise en file. Le compte qui lit doit
-/// encore la lire : c'est lui qu'elle concerne (`about`), ou il gère l'équipe (administrateur ou propriétaire actif) ;
-/// un administrateur désactivé ou rétrogradé après la mise en file ne la reçoit plus. Mêmes règles dans `claim`.
+/// encore la lire : c'est lui qu'elle concerne (`about`), ou il est administrateur ou propriétaire actif (annonces de
+/// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
+/// la reçoit plus. Mêmes règles dans `claim`.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
     let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
@@ -110,7 +111,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          WHERE id IN (SELECT o.id FROM outbox o LEFT JOIN agents a ON a.id::text = o.payload->>'agent_id'
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
-             AND (a.id IS NULL OR NOT (a.id::text = o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner'))))
+             AND (a.id IS NULL OR NOT (a.id::text IS NOT DISTINCT FROM o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner'))))
              LIMIT $3 FOR UPDATE OF o SKIP LOCKED)",
     )
     .bind(now.as_unix_micros())
@@ -138,7 +139,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND ((o.attempts = 0 AND o.send_error IS NULL) OR o.next_attempt_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $5::bigint * interval '1 second'
-             AND (a.id::text = o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner')))
+             AND (a.id::text IS NOT DISTINCT FROM o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner')))
              ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
          FROM next, agents a WHERE o.id = next.id AND a.id::text = o.payload->>'agent_id'

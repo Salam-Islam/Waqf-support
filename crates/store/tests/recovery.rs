@@ -94,7 +94,7 @@ async fn ac_p0_t8b_recovery_regeneration_needs_reauth(pool: PgPool) -> R<()> {
     let id = agent(&pool, "aicha@example.org").await?;
     issue(&pool, id, 1).await?;
     assert!(!regenerate(&pool, id, 2, false).await?, "sans ré-authentification");
-    let renewed = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'agent_recovery_codes_renewed'";
+    let renewed = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'agent_recovery_codes_renewed' AND payload->>'about' = payload->>'agent_id'";
     assert_eq!(count(&pool, renewed).await?, 0, "rien d'écrit");
     assert!(regenerate(&pool, id, 2, true).await?);
     assert_eq!(count(&pool, renewed).await?, 1, "agent prévenu");
@@ -223,7 +223,10 @@ async fn ac_p0_t8b_recovery_code_revokes_sessions_audited_and_notified(pool: PgP
     let payload: String = sqlx::query_scalar("SELECT payload::text FROM outbox WHERE kind = 'notify_agent'")
         .fetch_one(&mut *owner(&pool).await?)
         .await?;
-    assert_eq!(payload, format!(r#"{{"agent_id": "{}", "template": "agent_recovery_code"}}"#, id.as_uuid()));
+    assert_eq!(
+        payload,
+        format!(r#"{{"about": "{0}", "agent_id": "{0}", "template": "agent_recovery_code"}}"#, id.as_uuid())
+    );
 
     // Une session « recovery » ne dure jamais plus de 15 min, et l'application ne peut pas en changer le genre.
     let too_long = sqlx::query(
