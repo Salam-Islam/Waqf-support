@@ -329,13 +329,13 @@ async fn ac_p0_t8a_acceptance_creates_agent_and_audits(pool: PgPool) -> R<()> {
     let name = DisplayName::parse("Aïcha")?;
     let mut tx = conn.begin().await?;
     let inv = invitations::accept(&mut tx, &hash, at(NOW + 1)?).await?;
-    let failed = agents::create_with_passkey(&mut tx, inv, id, &name, &[1], "{}").await;
+    let failed = agents::create_with_passkey(&mut tx, inv, id, &name, &[1], "{}", at(NOW + 1)?).await;
     assert!(failed.is_err());
     tx.rollback().await?;
 
     let mut tx = conn.begin().await?;
     let inv = invitations::accept(&mut tx, &hash, at(NOW + 1)?).await?;
-    agents::create_with_passkey(&mut tx, inv, id, &name, &[2], "{}").await?;
+    agents::create_with_passkey(&mut tx, inv, id, &name, &[2], "{}", at(NOW + 1)?).await?;
     tx.commit().await?;
     let agent: (String, String) =
         sqlx::query_as("SELECT email::text, role::text FROM agents WHERE display_name = 'Aïcha'")
