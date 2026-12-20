@@ -27,9 +27,9 @@ use crate::session::signed_in;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Rôle proposé dans la liste : valeur envoyée et clé de traduction.
-struct RoleChoice {
-    value: &'static str,
-    key: &'static str,
+pub(crate) struct RoleChoice {
+    pub(crate) value: &'static str,
+    pub(crate) key: &'static str,
 }
 
 /// Droit en plus proposé sur la page d'un agent : coché s'il est actif, avec sa date de fin.
@@ -60,7 +60,7 @@ struct MemberPage<'a> {
     disabled: bool,
 }
 
-fn internal(error: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "écran Équipe : erreur");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
@@ -201,7 +201,7 @@ fn extras_wanted(req: &ExtrasRequest) -> Option<ExtrasWanted> {
 }
 
 /// Pourquoi un geste est refusé avant de toucher à l'équipe.
-enum Refusal {
+pub(crate) enum Refusal {
     /// Pas le droit de gérer l'équipe (D16) : 404, comme la page.
     NotFound,
     /// Pas de session, ou pas de ré-authentification valable pour ce geste.
@@ -210,7 +210,7 @@ enum Refusal {
 }
 
 impl Refusal {
-    fn response(self, state: &AppState, headers: &HeaderMap) -> Response {
+    pub(crate) fn response(self, state: &AppState, headers: &HeaderMap) -> Response {
         match self {
             Refusal::NotFound => StatusCode::NOT_FOUND.into_response(),
             Refusal::Reauth => refused(state, headers),
@@ -221,7 +221,7 @@ impl Refusal {
 
 /// La capacité de la personne et la transaction du geste, où sa ré-authentification pour la gestion de l'équipe est
 /// déjà consommée : le geste s'y fait, et seul un geste réussi la valide (un refus garde le jeton, comme `passkeys`).
-async fn authorized(
+pub(crate) async fn authorized(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(CanManageTeam, Transaction<'static, Postgres>), Refusal> {
@@ -241,17 +241,26 @@ async fn authorized(
 
 /// Réponse au geste ; la transaction n'est validée (jeton consommé, changement écrit) que s'il a réussi.
 async fn finish(tx: Transaction<'static, Postgres>, done: Result<(), TeamError>) -> Response {
+    finish_with(tx, done, serde_json::json!({ "done": true })).await
+}
+
+/// Comme `finish`, avec la réponse d'un geste réussi.
+pub(crate) async fn finish_with(
+    tx: Transaction<'static, Postgres>,
+    done: Result<(), TeamError>,
+    ok: serde_json::Value,
+) -> Response {
     let done = match done {
         Ok(()) => tx.commit().await.map_err(TeamError::from),
         Err(error) => Err(error),
     };
     match done {
-        Ok(()) => no_store(Json(serde_json::json!({ "done": true })).into_response()),
+        Ok(()) => no_store(Json(ok).into_response()),
         Err(TeamError::Refused(_)) => StatusCode::FORBIDDEN.into_response(),
         // Droit qui en exige un autre (un compte qui n'est pas agent est déjà refusé par `may_change`, en 403).
         Err(TeamError::Grants(_)) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
         Err(TeamError::NotFound) => StatusCode::NOT_FOUND.into_response(),
-        Err(TeamError::Disabled | TeamError::Stale) => StatusCode::CONFLICT.into_response(),
+        Err(TeamError::Disabled | TeamError::Stale | TeamError::Taken) => StatusCode::CONFLICT.into_response(),
         Err(error) => internal(&error),
     }
 }

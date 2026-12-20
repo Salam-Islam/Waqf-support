@@ -9,7 +9,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const renew = document.getElementById("codes");
   const owned = document.getElementById("passkeys");
   const member = document.getElementById("team-member");
-  if (!form && !reauth && !renew && !owned && !member) return;
+  const invite = document.getElementById("team-invite");
+  if (!form && !reauth && !renew && !owned && !member && !invite) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
   // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
@@ -122,6 +123,27 @@ document.addEventListener("DOMContentLoaded", () => {
         }),
       remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
     };
+  });
+  // Invitation (P5-T14d2b3) : le lien est montré une seule fois, à transmettre à la personne.
+  invite?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const send = invite.querySelector("button");
+    if (send.disabled) return;
+    send.disabled = true;
+    try {
+      const res = await post("/admin/team/invite", { email: invite.elements.email.value, role: invite.elements.role.value });
+      const { link } = await res.json();
+      invite.hidden = true;
+      document.getElementById("invite-done").hidden = false;
+      const shown = document.getElementById("invite-link");
+      shown.value = link;
+      shown.focus();
+      shown.select();
+    } catch {
+      status.textContent = invite.dataset.error;
+    } finally {
+      send.disabled = false;
+    }
   });
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();

@@ -88,6 +88,17 @@ async fn get(app: &Router, path: &str, session: &str) -> R<(StatusCode, String)>
 
 /// Geste JSON avec CSRF et, si `token`, le jeton de ré-authentification.
 async fn post(app: &Router, path: &str, session: &str, body: &str, token: bool) -> R<StatusCode> {
+    Ok(post_full(app, path, session, body, token).await?.0)
+}
+
+/// Comme `post`, avec le corps de la réponse et son en-tête `Cache-Control`.
+async fn post_full(
+    app: &Router,
+    path: &str,
+    session: &str,
+    body: &str,
+    token: bool,
+) -> R<(StatusCode, String, String)> {
     let res = app.clone().oneshot(Request::get("/login").header(header::COOKIE, session).body(Body::empty())?).await?;
     let cookie = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
     let cookie = cookie.split(';').next().ok_or("cookie vide")?.to_owned();
@@ -102,7 +113,11 @@ async fn post(app: &Router, path: &str, session: &str, body: &str, token: bool) 
     if token {
         req = req.header("X-Waqf-Reauth", BASE64URL_NOPAD.encode(&TOKEN));
     }
-    Ok(send(app, req.body(Body::from(body.to_owned()))?).await?.0)
+    let res = app.clone().oneshot(req.body(Body::from(body.to_owned()))?).await?;
+    let status = res.status();
+    let cache = res.headers().get(header::CACHE_CONTROL).map(|v| v.to_str().map(str::to_owned)).transpose()?;
+    let body = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    Ok((status, body, cache.unwrap_or_default()))
 }
 
 async fn role_of(pool: &PgPool, id: &str) -> R<String> {
@@ -360,5 +375,78 @@ async fn ac_p5_t14_team_extras_refused(pool: PgPool) -> R<()> {
     assert_eq!(post(&app, &path, &agent, edit, true).await?, StatusCode::NOT_FOUND, "sans D16");
     assert!(extras_of(&pool, &viewer).await?.is_empty() && extras_of(&pool, &owner).await?.is_empty());
     assert_eq!(audited(&pool, "team.rights.granted").await?, 1);
+    Ok(())
+}
+
+/// F-AUTH-2 et G10 depuis l'écran Équipe : la page d'invitation propose les rôles que l'auteur peut donner ; le geste
+/// exige la ré-authentification, crée une invitation à usage unique et rend son lien une seule fois.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_invitation(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (admin_id, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    assert!(get(&app, "/admin/team", &admin).await?.1.contains(r#"href="/admin/team/invite""#));
+    let (status, html) = get(&app, "/admin/team/invite", &admin).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"value="agent""#) && html.contains(r#"value="viewer""#), "{html}");
+    assert!(!html.contains(r#"value="admin""#) && !html.contains(r#"value="owner""#), "G10 : {html}");
+    let body = r#"{"email":"Nouvelle@Example.org","role":"agent"}"#;
+    assert_eq!(post(&app, "/admin/team/invite", &admin, body, false).await?, StatusCode::UNAUTHORIZED);
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    let (status, done, cache) = post_full(&app, "/admin/team/invite", &admin, body, true).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cache.contains("no-store"), "le lien ne reste dans aucun cache : {cache}");
+    let link = done.split(&format!("{ORIGIN}/invitation/")).nth(1).ok_or("pas de lien")?;
+    let token = link.split('"').next().ok_or("lien mal formé")?;
+    let row: (String, String, String) =
+        sqlx::query_as("SELECT email::text, role::text, created_by::text FROM agent_invitations")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(row, ("nouvelle@example.org".to_owned(), "agent".to_owned(), admin_id));
+    assert_eq!(audited(&pool, "team.invitation.created").await?, 1);
+    let raw = BASE64URL_NOPAD.decode(token.as_bytes())?;
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT token_hash FROM agent_invitations").fetch_one(&pool).await?;
+    assert_ne!(stored, raw, "seule l'empreinte du jeton est gardée");
+    let page = app.clone().oneshot(Request::get(format!("/invitation/{token}")).body(Body::empty())?).await?;
+    assert_eq!(page.status(), StatusCode::OK, "le lien ouvre l'enrôlement");
+    assert_eq!(post(&app, "/admin/team/invite", &admin, body, true).await?, StatusCode::UNAUTHORIZED, "usage unique");
+    Ok(())
+}
+
+/// Une invitation fausse (adresse, rôle inconnu ou retiré) répond 422, un rôle que l'auteur ne peut pas donner 403,
+/// une adresse déjà dans l'équipe 409 : rien n'est créé et le jeton reste ; sans D16, 404.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_invitation_refused(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let anonymous = app.clone().oneshot(Request::get("/admin/team/invite").body(Body::empty())?).await?;
+    assert_eq!(anonymous.status(), StatusCode::SEE_OTHER, "sans session : connexion");
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;
+    let (_, agent) = account(&pool, "c@example.org", "agent", Some(3)).await?;
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    for (body, want) in [
+        (r#"{"email":"pas-une-adresse","role":"agent"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"email":"n@example.org","role":"kb_editor"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"email":"n@example.org","role":"chef"}"#, StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"email":"n@example.org","role":"admin"}"#, StatusCode::FORBIDDEN),
+        (r#"{"email":"n@example.org","role":"owner"}"#, StatusCode::FORBIDDEN),
+        (r#"{"email":"C@example.org","role":"viewer"}"#, StatusCode::CONFLICT),
+    ] {
+        assert_eq!(post(&app, "/admin/team/invite", &admin, body, true).await?, want, "{body}");
+    }
+    let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agent_invitations").fetch_one(&pool);
+    assert_eq!(count().await?, 0);
+    let viewer = r#"{"email":"n@example.org","role":"viewer"}"#;
+    assert_eq!(post(&app, "/admin/team/invite", &admin, viewer, true).await?, StatusCode::OK, "jeton gardé");
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::ManageTeam).await?;
+    let html = get(&app, "/admin/team/invite", &owner).await?.1;
+    assert!(html.contains(r#"value="admin""#) && !html.contains(r#"value="owner""#), "{html}");
+    let to_owner = r#"{"email":"p@example.org","role":"owner"}"#;
+    assert_eq!(post(&app, "/admin/team/invite", &owner, to_owner, true).await?, StatusCode::FORBIDDEN, "G9");
+    let to_admin = r#"{"email":"p@example.org","role":"admin"}"#;
+    assert_eq!(post(&app, "/admin/team/invite", &owner, to_admin, true).await?, StatusCode::OK);
+    assert_eq!(get(&app, "/admin/team/invite", &agent).await?.0, StatusCode::NOT_FOUND);
+    reauthenticated(&pool, "c@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, "/admin/team/invite", &agent, viewer, true).await?, StatusCode::NOT_FOUND);
+    assert_eq!(count().await?, 2);
     Ok(())
 }

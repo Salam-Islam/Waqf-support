@@ -7,6 +7,7 @@ mod add_passkey;
 mod admin_emails;
 mod admin_tags;
 mod admin_team;
+mod admin_team_invite;
 mod admin_team_member;
 mod assets;
 pub mod client_ip;
@@ -215,6 +216,12 @@ fn build(
         )
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
+        .route(
+            "/admin/team/invite",
+            get(admin_team_invite::page)
+                .post(admin_team_invite::invite)
+                .layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
+        )
         .route("/admin/team/{id}", get(admin_team_member::page))
         .route(
             "/admin/team/{id}/role",
