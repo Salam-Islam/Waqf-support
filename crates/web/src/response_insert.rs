@@ -178,7 +178,7 @@ pub(crate) async fn insert(
     let available: Vec<Locale> = response.revisions.iter().map(|r| r.lang).collect();
     let (lang, fallback) = match chosen.as_deref() {
         // Une langue choisie par l'agent n'est pas un repli ; elle doit exister dans la réponse.
-        Some(code) => match Locale::parse(code).ok().filter(|lang| available.contains(lang)) {
+        Some(code) => match Locale::parse(code).ok().filter(|lang| lang.as_str() == code && available.contains(lang)) {
             Some(lang) => (lang, false),
             None => return StatusCode::NOT_FOUND.into_response(),
         },

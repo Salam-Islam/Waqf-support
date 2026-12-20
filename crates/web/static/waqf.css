@@ -581,6 +581,10 @@ kbd { padding: 0.0625rem 0.5rem; border: 1px solid var(--field); border-radius: 
 .palette .lg .ici { border-color: var(--encre); background: var(--encre); color: var(--papier); }
 .palette [aria-selected="true"] .lg .prop { color: inherit; }
 .palette [aria-selected="true"] .lg .ici { border-color: var(--papier); background: var(--papier); color: var(--encre); }
+/* Choisie et à revoir : le pointillé passe en contour, le bord prenant la couleur du fond. */
+.palette .lg .ici.prop { outline: 1px dashed var(--action); outline-offset: 1px; }
+.palette [aria-selected="true"] .lg .ici.prop { outline-color: var(--papier); }
+.palette .lg [data-lang] { cursor: pointer; }
 .palette-bas { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u5); margin: 0; padding: var(--u2) var(--u5); border-block-start: 1px solid var(--trait-doux); color: var(--encre-3); font-size: var(--t-12); }
 
 [hidden] { display: none; }

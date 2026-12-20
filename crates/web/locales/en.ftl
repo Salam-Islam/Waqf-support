@@ -341,6 +341,7 @@ insert-var-number = request number
 insert-truncated = Responses (first 500)
 insert-late = Translation to review, the French text has changed since. Language of the inserted text:
 insert-late-mark = to review
+insert-chosen-mark = chosen
 insert-chosen = Chosen language:
 
 # Actions d'une macro (P1-T12e)

@@ -341,6 +341,7 @@ insert-var-number = numéro de la demande
 insert-truncated = Réponses (500 premières)
 insert-late = Traduction à revoir, le français a changé depuis. Langue du texte inséré :
 insert-late-mark = à revoir
+insert-chosen-mark = choisie
 insert-chosen = Langue choisie :
 
 # Actions d'une macro (P1-T12e)

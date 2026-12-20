@@ -1923,55 +1923,69 @@ test("ac_p1_t21_insert_language_choice_e2e", async ({ browser }, info) => {
   const title = "Changer l''heure de la prière";
   sql(`INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
        SELECT id, 'en', 1, 'Open the settings.', 1, owner_id, now() FROM responses WHERE title = '${title}'`);
-  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
-  await tab.goto(`/c/WS-${number}`);
-  const field = tab.locator("#reply-body");
-  const palette = tab.locator("#palette");
-  const option = palette.getByRole("option", { name: /Changer l'heure de la prière/ });
-  const marks = option.locator(".lg [data-lang]");
-  await field.press("Control+k");
-  await tab.keyboard.type("heure pri");
-  await expect(option).toHaveAttribute("aria-selected", "true");
-  await expect(marks).toHaveText(["FR", "AR", "EN à revoir"]);
-  await expect(option.locator(".lg .ici")).toHaveText("AR");
-  await expect(option.locator(".lg .prop")).toHaveText("EN à revoir");
-  expect(await option.locator(".lg .prop").evaluate((mark) => getComputedStyle(mark).borderBlockStartStyle)).toBe("dashed");
-  await expect(palette.locator(".palette-bas")).toContainText("← → langue");
-  await tab.keyboard.press("ArrowRight");
-  await expect(option.locator(".lg .ici")).toHaveText("EN à revoir");
-  await expect(tab.locator("#palette-status")).toHaveText("Langue choisie : anglais · à revoir");
-  await expect(tab.locator("#palette-input")).toHaveValue("heure pri"); // ← → ne bougent pas le texte tapé
-  await tab.keyboard.press("Enter");
-  await expect(field).toHaveValue("Open the settings.");
-  await expect(tab.locator("#reply-insert-note")).toContainText("Traduction à revoir, le français a changé depuis. Langue du texte inséré : anglais");
-  // Sans choix, la langue du contact revient à la prochaine ouverture de la page.
-  await tab.reload();
-  await field.fill("");
-  await field.press("Control+k");
-  await tab.keyboard.type("heure pri");
-  await expect(option).toHaveAttribute("aria-selected", "true");
-  await tab.keyboard.press("Enter");
-  await expect(field).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
-  await context.close();
-  for (const language of ["fr", "ar"]) {
-    for (const colorScheme of ["light", "dark"] as const) {
-      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-      await tab.goto(`/c/WS-${number}`);
-      await tab.locator("#reply-body").press("Control+k");
-      await tab.keyboard.type("heure pri");
-      const option = tab.locator("#palette").getByRole("option", { name: /Changer l'heure de la prière/ });
-      await expect(option).toHaveAttribute("aria-selected", "true");
-      if (language === "ar") {
-        // En arabe, la langue suivante est à gauche : ← passe de AR à EN.
-        await tab.keyboard.press("ArrowLeft");
-        await expect(option.locator(".lg .ici")).toHaveText(/^EN/);
+  try {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.goto(`/c/WS-${number}`);
+    const field = tab.locator("#reply-body");
+    const palette = tab.locator("#palette");
+    const option = palette.getByRole("option", { name: /Changer l'heure de la prière/ });
+    const marks = option.locator(".lg [data-lang]");
+    await field.press("Control+k");
+    await tab.keyboard.type("heure pri");
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(marks).toHaveText(["FR", "AR choisie", "EN à revoir"]);
+    await expect(option.locator(".lg .ici")).toHaveText("AR choisie");
+    await expect(option.locator(".lg .prop")).toHaveText("EN à revoir");
+    expect(await option.locator(".lg .prop").evaluate((mark) => getComputedStyle(mark).borderBlockStartStyle)).toBe("dashed");
+    await expect(palette.locator(".palette-bas")).toContainText("← → langue");
+    await tab.keyboard.press("Control+ArrowRight"); // avec un modificateur, la langue ne change pas
+    await expect(option.locator(".lg .ici")).toHaveText("AR choisie");
+    await tab.keyboard.press("ArrowRight");
+    await expect(option.locator(".lg .ici")).toHaveText("EN à revoir choisie");
+    // Fermer puis rouvrir : la langue d'office revient.
+    await tab.keyboard.press("Escape");
+    await field.press("Control+k");
+    await tab.keyboard.type("heure pri");
+    await expect(option.locator(".lg .ici")).toHaveText("AR choisie");
+    // Un clic sur une case prend sa langue sans insérer ; la palette reste ouverte.
+    await option.locator('.lg [data-lang="en"]').click();
+    await expect(palette).toBeVisible();
+    await expect(option.locator(".lg .ici")).toHaveText("EN à revoir choisie");
+    await expect(tab.locator("#palette-status")).toHaveText("Langue choisie : anglais · à revoir");
+    await expect(tab.locator("#palette-input")).toHaveValue("heure pri"); // ← → ne bougent pas le texte tapé
+    await tab.keyboard.press("Enter");
+    await expect(field).toHaveValue("Open the settings.");
+    await expect(tab.locator("#reply-insert-note")).toContainText("Traduction à revoir, le français a changé depuis. Langue du texte inséré : anglais");
+    // Sans choix, la langue du contact revient à la prochaine ouverture de la page.
+    await tab.reload();
+    await field.fill("");
+    await field.press("Control+k");
+    await tab.keyboard.type("heure pri");
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await tab.keyboard.press("Enter");
+    await expect(field).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+    await context.close();
+    for (const language of ["fr", "ar"]) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+        await tab.goto(`/c/WS-${number}`);
+        await tab.locator("#reply-body").press("Control+k");
+        await tab.keyboard.type("heure pri");
+        const option = tab.locator("#palette").getByRole("option", { name: /Changer l'heure de la prière/ });
+        await expect(option).toHaveAttribute("aria-selected", "true");
+        if (language === "ar") {
+          // En arabe, la langue suivante est à gauche : ← passe de AR à EN.
+          await tab.keyboard.press("ArrowLeft");
+          await expect(option.locator(".lg .ici")).toHaveText(/^EN/);
+        }
+        const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+        expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+        await context.close();
       }
-      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
-      await context.close();
     }
+  } finally {
+    sql(`DELETE FROM response_revisions WHERE lang = 'en' AND response_id = (SELECT id FROM responses WHERE title = '${title}')`);
   }
-  sql(`DELETE FROM response_revisions WHERE lang = 'en' AND response_id = (SELECT id FROM responses WHERE title = '${title}')`);
 });
 
 test("ac_p1_t21_inserted_response_is_proposed", async ({ browser }, info) => {

@@ -174,7 +174,18 @@
     function choose(option, code) {
       const marks = Array.from(option.querySelectorAll(".lg [data-lang]"));
       if (!marks.some((mark) => mark.dataset.lang === code)) return null;
-      for (const mark of marks) mark.classList.toggle("ici", mark.dataset.lang === code);
+      for (const mark of marks) {
+        const here = mark.dataset.lang === code;
+        mark.classList.toggle("ici", here);
+        // La langue choisie est dite aussi au lecteur d'écran, dans le nom de l'option.
+        mark.querySelector(".lg-choisie")?.remove();
+        if (here) {
+          const said = document.createElement("span");
+          said.className = "visually-hidden lg-choisie";
+          said.textContent = ` ${responses?.dataset.chosenMark ?? ""}`;
+          mark.append(said);
+        }
+      }
       option.dataset.lang = code;
       return marks.find((mark) => mark.dataset.lang === code) ?? null;
     }
@@ -185,12 +196,14 @@
       const rtl = getComputedStyle(dialog).direction === "rtl";
       const step = (key === "ArrowRight") !== rtl ? 1 : -1;
       const at = marks.findIndex((mark) => mark.dataset.lang === option.dataset.lang);
-      const mark = choose(option, marks[(at + step + marks.length) % marks.length].dataset.lang ?? "");
-      if (mark) {
-        const late = mark.classList.contains("prop") ? ` · ${responses?.dataset.lateMark ?? ""}` : "";
-        status.textContent = `${responses?.dataset.chosen ?? ""} ${language(option.dataset.lang ?? "")}${late}`;
-      }
+      say(option, choose(option, marks[(at + step + marks.length) % marks.length].dataset.lang ?? ""));
       return true;
+    }
+    // Annonce la langue prise (flèches ou clic sur sa case) dans la zone d'état de la palette.
+    function say(option, mark) {
+      if (!mark) return;
+      const late = mark.classList.contains("prop") ? ` · ${responses?.dataset.lateMark ?? ""}` : "";
+      status.textContent = `${responses?.dataset.chosen ?? ""} ${language(option.dataset.lang ?? "")}${late}`;
     }
 
     const language = (code) => {
@@ -361,6 +374,8 @@
         before = field.value;
       }
       load();
+      // Une langue prise aux flèches ne vaut que pour cette ouverture : chaque réponse revient à sa langue d'office.
+      for (const option of options) if (option.dataset.pick) choose(option, option.dataset.pick);
       input.value = "";
       filter();
       dialog.showModal();
@@ -519,7 +534,10 @@
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         move(event.key === "ArrowDown" ? 1 : -1);
         event.preventDefault();
-      } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.shiftKey) {
+      } else if (
+        (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
+      ) {
         // Sur une réponse à plusieurs langues, ← → changent la langue ; ailleurs, le curseur du champ bouge.
         const current = options.find((option) => option.getAttribute("aria-selected") === "true");
         if (current?.dataset.run === "insert" && shift(current, event.key)) event.preventDefault();
@@ -531,7 +549,13 @@
     });
     dialog.addEventListener("click", (event) => {
       const option = event.target instanceof Element ? event.target.closest('[role="option"]') : null;
-      if (option && !option.hidden) run(option);
+      const mark = event.target instanceof Element ? event.target.closest(".lg [data-lang]") : null;
+      // Un clic sur une case de langue prend cette langue, sans insérer : Entrée ou un clic sur le titre insère.
+      if (option && !option.hidden && mark instanceof HTMLElement) {
+        activate(option);
+        say(option, choose(option, mark.dataset.lang ?? ""));
+        input.focus();
+      } else if (option && !option.hidden) run(option);
       else if (event.target === dialog) dialog.close(); // clic sur le fond
     });
   });

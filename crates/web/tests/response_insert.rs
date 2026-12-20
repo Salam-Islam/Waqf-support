@@ -453,7 +453,12 @@ async fn ac_p1_t21_insert_in_chosen_language(pool: PgPool) -> R<()> {
     let german = conversation_on(&pool, Some("Nadia"), Some("de"), "widget").await?;
     let got = json(&get(&app, &format!("/c/{german}/responses/{id}?lang=fr"), &editor).await?.1)?;
     assert_eq!((got["lang"].clone(), got["fallback"].clone()), (serde_json::json!("fr"), serde_json::json!(false)));
-    for wrong in ["en", "xx-yy-zz", "", "fr&lang=fr"] {
+    // Une traduction faite sur le dernier français n'est pas à revoir.
+    let sent = revise("en", "", "2", "See the help page.", "");
+    assert_eq!(post(&app, &target, &editor, &sent, true).await?.0, StatusCode::OK);
+    let got = json(&get(&app, &format!("/c/{french}/responses/{id}?lang=en"), &editor).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["late"].clone()), (serde_json::json!("en"), serde_json::json!(false)));
+    for wrong in ["it", "xx-yy-zz", "", "fr&lang=fr", "fr-CA", "FR"] {
         let (code, body) = get(&app, &format!("/c/{french}/responses/{id}?lang={wrong}"), &editor).await?;
         assert_eq!(code, StatusCode::NOT_FOUND, "{wrong} {body}");
     }

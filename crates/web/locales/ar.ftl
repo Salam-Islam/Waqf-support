@@ -341,6 +341,7 @@ insert-var-number = رقم الطلب
 insert-truncated = الردود (أول 500)
 insert-late = ترجمة تحتاج إلى مراجعة، فقد تغيّر النص الفرنسي منذ ذلك الحين. لغة النص المُدرج:
 insert-late-mark = تحتاج إلى مراجعة
+insert-chosen-mark = مختارة
 insert-chosen = اللغة المختارة:
 
 # Actions d'une macro (P1-T12e)
