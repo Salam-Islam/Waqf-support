@@ -658,12 +658,14 @@ erDiagram
   agents ||--o{ response_revisions : "auteur"
   agents ||--o{ drafts : "écrit"
   conversations ||--o{ drafts : "brouillon"
+  team_settings ||..o{ responses : "langue d'origine proposée"
 
   responses {
     uuid id PK
     text scope
     boolean official
     uuid owner_id FK
+    text source_lang
     timestamptz archived_at
     text action_assign
     text action_status
@@ -674,6 +676,12 @@ erDiagram
     int revision PK
     jsonb body_links
     int source_fr_revision FK
+    text origin_lang FK
+    int origin_revision FK
+  }
+  team_settings {
+    boolean singleton PK
+    text responses_source_lang
   }
   drafts {
     uuid conversation_id PK

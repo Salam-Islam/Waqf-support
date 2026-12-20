@@ -108,11 +108,32 @@ async fn id_of(pool: &PgPool, title: &str) -> R<String> {
 
 async fn revisions(pool: &PgPool, id: &str) -> R<Vec<(String, i32, String, Option<i32>)>> {
     Ok(sqlx::query_as(
-        "SELECT lang, revision, body, source_fr_revision FROM response_revisions WHERE response_id = $1::uuid ORDER BY lang, revision",
+        "SELECT lang, revision, body, coalesce(origin_revision, source_fr_revision) FROM response_revisions WHERE response_id = $1::uuid ORDER BY lang, revision",
     )
     .bind(id)
     .fetch_all(pool)
     .await?)
+}
+
+/// Réponse « Adhan » écrite d'abord en arabe (ADR 0022) : arabe 1, français qui traduit l'arabe 1, puis arabe 2.
+async fn arabic_original(pool: &PgPool) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang)
+         SELECT 'Adhan', 'public', id, now(), now(), 'ar' FROM agents ORDER BY created_at LIMIT 1 RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, origin_lang, origin_revision, author_id, created_at)
+         SELECT $1::uuid, v.lang, v.revision, v.body, v.source_lang, v.source_revision, r.owner_id, now()
+         FROM responses r, (VALUES ('ar', 1, 'الأذان.', NULL, NULL::int), ('fr', 1, 'L''adhan.', 'ar', 1),
+                                 ('ar', 2, 'الأذان في وقته.', NULL, NULL)) AS v(lang, revision, body, source_lang, source_revision)
+         WHERE r.id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    Ok(id)
 }
 
 fn revise(lang: &str, expected: &str, source: &str, body: &str) -> String {
@@ -178,15 +199,15 @@ async fn ac_p1_t12_response_revise_and_translate(pool: PgPool) -> R<()> {
     assert!(html.contains("Texte revu"), "le texte en vigueur est montré aussi : {html}");
     let (code, _, html) = post(&app, &target, &agent, &revise("ar", "", "1", "نص قديم"), true).await?;
     assert_eq!(code, StatusCode::CONFLICT, "traduction d'un français périmé");
-    assert!(html.contains("le français a changé entre-temps") && html.contains("نص قديم</textarea>"), "{html}");
+    assert!(html.contains("l&#39;original a changé entre-temps") && html.contains("نص قديم</textarea>"), "{html}");
     assert_eq!(post(&app, &target, &agent, &revise("xx", "", "2", "x"), true).await?.0, StatusCode::BAD_REQUEST);
     assert_eq!(post(&app, &target, &agent, &revise("ar", "", "2", "نص الرد"), true).await?.0, StatusCode::OK);
     let html = get(&app, &format!("/responses/{id}"), &agent).await?.1;
-    assert!(!html.contains("le français a changé"), "traduction à jour, rien à revoir : {html}");
+    assert!(!html.contains("l&#39;original a changé"), "traduction à jour, rien à revoir : {html}");
     assert!(html.contains(r#"lang="ar">العربية</h2>"#) && html.contains("Réservée aux agents"), "{html}");
     assert_eq!(post(&app, &target, &agent, &revise("fr", "2", "", "Encore revu"), true).await?.0, StatusCode::OK);
     let html = get(&app, &format!("/responses/{id}"), &agent).await?.1;
-    assert!(html.contains("le français a changé") && html.contains("(2 → 3)"), "traduction à revoir : {html}");
+    assert!(html.contains("l&#39;original a changé") && html.contains("(2 → 3)"), "traduction à revoir : {html}");
     let (code, _, html) = post(&app, &target, &agent, &revise("en", "", "3", "Call {{contact.prenom}}"), true).await?;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
@@ -239,4 +260,34 @@ async fn ac_p1_t12_response_edit_rights(pool: PgPool) -> R<()> {
     assert!(html.contains("archivée") && html.contains(r#"<span class="badge">Archivée</span>"#), "{html}");
     assert_eq!(revisions(&pool, &id).await?.len(), 1);
     Ok(())
+}
+
+/// ADR 0022 : la page suit la langue d'origine de la réponse. L'original n'envoie aucune source ; une traduction, même
+/// française, cite la dernière révision de l'original et est « à revoir » quand il a changé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_edit_page_follows_origin(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    let id = arabic_original(&pool).await?;
+    let page = format!("/responses/{id}");
+    let html = get(&app, &page, &editor).await?.1;
+    let (ar, fr) = (section_of(&html, "ar")?, section_of(&html, "fr")?);
+    assert!(!ar.contains(r#"name="source""#), "l'original ne cite rien : {ar}");
+    assert!(ar.contains(">Original</"), "l'original est nommé : {ar}");
+    assert!(!fr.contains(">Original</"), "{fr}");
+    assert!(fr.contains(r#"name="source" value="2""#), "le français cite l'arabe 2 : {fr}");
+    assert!(fr.contains("(1 → 2)"), "le français est à revoir : {fr}");
+    assert!(!ar.contains("(1 → 2)") && !ar.contains("badge-warn"), "{ar}");
+    let sent = revise("fr", "1", "2", "L'adhan à l'heure.");
+    assert_eq!(post(&app, &format!("{page}/revise"), &editor, &sent, true).await?.0, StatusCode::OK);
+    let rows = revisions(&pool, &id).await?;
+    assert_eq!(rows.last().map(|r| (r.0.as_str(), r.1, r.3)), Some(("fr", 2, Some(2))));
+    assert!(!section_of(&get(&app, &page, &editor).await?.1, "fr")?.contains("badge-warn"));
+    Ok(())
+}
+
+fn section_of(html: &str, code: &str) -> R<String> {
+    let start = html.find(&format!(r#"aria-labelledby="lang-{code}""#)).ok_or("section")?;
+    let rest = html.get(start..).ok_or("section")?;
+    Ok(rest.get(..rest.find("</section>").ok_or("fin")?).ok_or("section")?.to_owned())
 }

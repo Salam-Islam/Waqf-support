@@ -1,7 +1,8 @@
 //! Page `/responses` (P1-T12c1, SPEC F-MACRO, BOT §4 et §5) : la bibliothèque, lue par qui peut répondre, et sa
 //! création. Une réponse publique se crée avec `CanEditSharedResponses` (D5) ; une réponse réservée aux agents, par tout agent, qui en
 //! devient le responsable (la marque « procédure officielle » se pose ensuite, T12c3). Les règles du texte sont celles
-//! de `domain::response`, appliquées à l'enregistrement ; un refus réaffiche la saisie.
+//! de `domain::response`, appliquées à l'enregistrement ; un refus réaffiche la saisie. L'original est écrit dans la
+//! langue choisie, par défaut la langue d'origine de l'équipe, que règle qui gère les réponses partagées (ADR 0022).
 
 use askama::Template;
 use axum::body::Bytes;
@@ -9,11 +10,13 @@ use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use domain::Locale;
 use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
-use store::responses::{self, Editor, ResponseState, ResponsesError, Summary};
+use store::responses::{self, Editor, NewResponse, ResponseState, ResponsesError, Summary};
 
 use crate::admin_tags::field;
+use crate::conversation_page::{LANGUAGES, known_language};
 use crate::session::signed_in;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
@@ -24,6 +27,8 @@ struct Draft {
     public: bool,
     body: String,
     email: String,
+    /// Langue de l'original choisie (code) ; vide : celle de l'équipe.
+    origin: String,
 }
 
 #[derive(Template)]
@@ -38,6 +43,10 @@ struct ResponsesPage<'a> {
     /// Champ en cause (clé de traduction) et clé du message.
     error: Option<(&'static str, &'static str)>,
     draft: Draft,
+    /// Langues proposées pour l'original et pour le réglage de l'équipe : (code, nom).
+    languages: [(&'static str, &'static str); LANGUAGES.len()],
+    /// Langue d'origine de l'équipe (code).
+    team_origin: String,
 }
 
 pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
@@ -69,15 +78,22 @@ async fn show(
     status: StatusCode,
     kb_editor: bool,
     error: Option<(&'static str, &'static str)>,
-    draft: Draft,
+    mut draft: Draft,
 ) -> Response {
-    let listed = async { responses::list(&mut *state.pool.acquire().await.map_err(ResponsesError::from)?).await };
-    let (rows, truncated) = match listed.await {
-        Ok(listed) => (listed.rows, listed.truncated),
+    let listed = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        Ok::<_, ResponsesError>((responses::list(&mut conn).await?, responses::team_source_lang(&mut conn).await?))
+    };
+    let (rows, truncated, team_origin) = match listed.await {
+        Ok((listed, team)) => (listed.rows, listed.truncated, team.as_str().to_owned()),
         Err(error) => return internal(&error),
     };
+    if draft.origin.is_empty() {
+        draft.origin.clone_from(&team_origin);
+    }
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
-        render(&ResponsesPage { tr, csrf_token, rows, truncated, kb_editor, error, draft })
+        let languages = LANGUAGES;
+        render(&ResponsesPage { tr, csrf_token, rows, truncated, kb_editor, error, draft, languages, team_origin })
     });
     if res.status().is_success() {
         *res.status_mut() = status;
@@ -141,7 +157,14 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
         public: field(&form, "scope") == ResponseScope::Public.as_str(),
         body: field(&form, "body"),
         email: field(&form, "email"),
+        origin: field(&form, "origin"),
     };
+    // Langue de l'original : une langue de la liste de l'outil, code exact ; absente, celle de l'équipe.
+    let chosen = known_language(&draft.origin).and_then(|(code, _)| Locale::parse(code).ok());
+    if chosen.is_none() && !draft.origin.is_empty() {
+        let error = Some(("responses-field-origin", "responses-error-origin"));
+        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb.is_some(), error, draft).await;
+    }
     let (title, translation) = match parse(&state, &draft) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -152,7 +175,12 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let created = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::create(&mut conn, editor, &title, scope, false, &translation, state.clock.now()).await
+        let origin = match chosen {
+            Some(lang) => lang,
+            None => responses::team_source_lang(&mut conn).await?,
+        };
+        let new = NewResponse { title, scope, official: false, origin, original: translation };
+        responses::create(&mut conn, editor, &new, state.clock.now()).await
     };
     match created.await {
         Ok(_) => no_store([("HX-Redirect", "/responses")].into_response()),
@@ -160,6 +188,28 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
             let error = Some(("responses-field-scope", "responses-error-denied"));
             show(&state, &headers, StatusCode::FORBIDDEN, kb.is_some(), error, draft).await
         }
+        Err(error) => internal(&error),
+    }
+}
+
+/// Règle la langue d'origine des nouvelles réponses (ADR 0022) : qui gère les réponses partagées, une langue de la liste
+/// de l'outil (code exact) ; 403 sans ce droit, 400 pour une autre langue.
+pub(crate) async fn settings(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
+    let kb = match rights(&state, &headers).await {
+        Ok((_, Some(kb))) => kb,
+        Ok((_, None)) => return StatusCode::FORBIDDEN.into_response(),
+        Err(res) => return *res,
+    };
+    let code = field(&form, "lang");
+    let Some(lang) = known_language(&code).and_then(|(code, _)| Locale::parse(code).ok()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let done = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::set_team_source_lang(&mut conn, &kb, &lang).await
+    };
+    match done.await {
+        Ok(_) => no_store([("HX-Redirect", "/responses")].into_response()),
         Err(error) => internal(&error),
     }
 }

@@ -1,6 +1,6 @@
 //! Insérer une réponse dans une demande (P1-T12d2, SPEC F-MACRO-2 et F-MACRO-3). `GET /c/{number}/responses` liste
 //! les réponses actives pour la palette ; `GET /c/{number}/responses/{id}` rend une réponse pour cette demande : la
-//! langue du contact, sinon l'anglais, sinon le français (`fallback` pour l'avertissement), le texte d'email s'il
+//! langue du contact, sinon l'anglais, sinon la langue d'origine de la réponse (`fallback` pour l'avertissement), le texte d'email s'il
 //! existe, variables remplacées (`empty` : variables restées vides). Rien n'est écrit : l'agent relit le texte dans
 //! le champ de réponse avant d'envoyer. `actions` : les actions de la macro (P1-T12e4), champs du formulaire de réponse
 //! libellés dans la langue de l'agent, montrés sous le champ et retirables avant l'envoi.
@@ -103,7 +103,7 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
                 .filter(|row| row.state == ResponseState::Active)
                 .map(|row| {
                     // Langue choisie d'office pour ce contact (F-MACRO-3) ; l'agent peut en prendre une autre.
-                    let (pick, fallback) = match choose_language(&row.languages, wanted.as_ref()) {
+                    let (pick, fallback) = match choose_language(&row.languages, &row.source_lang, wanted.as_ref()) {
                         LanguageChoice::Exact(lang) => (Some(lang), false),
                         LanguageChoice::Fallback(lang) => (Some(lang), true),
                         LanguageChoice::Missing => (None, false),
@@ -182,7 +182,7 @@ pub(crate) async fn insert(
             Some(lang) => (lang, false),
             None => return StatusCode::NOT_FOUND.into_response(),
         },
-        None => match choose_language(&available, contact_language(&context).as_ref()) {
+        None => match choose_language(&available, &response.source_lang, contact_language(&context).as_ref()) {
             LanguageChoice::Exact(lang) => (lang, false),
             LanguageChoice::Fallback(lang) => (lang, true),
             LanguageChoice::Missing => {
@@ -193,9 +193,10 @@ pub(crate) async fn insert(
     let Some(revision) = response.revisions.iter().find(|r| r.lang == lang) else {
         return internal(&ResponsesError::Corrupt);
     };
-    // Traduction faite sur un français plus ancien que le dernier : « à revoir », dit à l'agent.
-    let french = response.revisions.iter().find(|r| r.lang.as_str() == "fr").map(|r| r.revision);
-    let late = revision.source_fr_revision.zip(french).is_some_and(|(from, now)| from < now);
+    // Traduction qui ne traduit pas la dernière révision de l'original : « à revoir », dit à l'agent (ADR 0022).
+    let origin = response.source_lang;
+    let original = response.revisions.iter().find(|r| r.lang == origin).map(|r| (origin, r.revision));
+    let late = revision.lang != origin && revision.source != original;
     // Demande email : le texte d'email s'il existe (formule de politesse, variables), sinon le texte commun.
     let common = revision.translation.common();
     let text = if context.email { revision.translation.email().unwrap_or(common) } else { common };

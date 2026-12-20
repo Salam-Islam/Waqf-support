@@ -118,13 +118,29 @@ fn ac_p1_t12_render_rechecks_whole_text() {
 fn ac_p1_t12_language_choice_with_fallback() {
     let l = |s: &str| Locale::parse(s).unwrap();
     let all = [l("fr"), l("ar"), l("en")];
-    assert_eq!(choose_language(&all, Some(&l("ar"))), LanguageChoice::Exact(l("ar")));
-    assert_eq!(choose_language(&all, Some(&l("fr"))), LanguageChoice::Exact(l("fr")));
-    assert_eq!(choose_language(&all, Some(&l("de"))), LanguageChoice::Fallback(l("en")));
-    assert_eq!(choose_language(&all, None), LanguageChoice::Fallback(l("en")));
-    assert_eq!(choose_language(&[l("ar"), l("fr")], Some(&l("de"))), LanguageChoice::Fallback(l("fr")));
-    assert_eq!(choose_language(&[l("ar")], Some(&l("de"))), LanguageChoice::Missing);
-    assert_eq!(choose_language(&[], Some(&l("fr"))), LanguageChoice::Missing);
+    let fr = l("fr");
+    assert_eq!(choose_language(&all, &fr, Some(&l("ar"))), LanguageChoice::Exact(l("ar")));
+    assert_eq!(choose_language(&all, &fr, Some(&l("fr"))), LanguageChoice::Exact(l("fr")));
+    assert_eq!(choose_language(&all, &fr, Some(&l("de"))), LanguageChoice::Fallback(l("en")));
+    assert_eq!(choose_language(&all, &fr, None), LanguageChoice::Fallback(l("en")));
+    assert_eq!(choose_language(&[l("ar"), l("fr")], &fr, Some(&l("de"))), LanguageChoice::Fallback(l("fr")));
+    assert_eq!(choose_language(&[l("ar")], &fr, Some(&l("de"))), LanguageChoice::Missing);
+    assert_eq!(choose_language(&[], &fr, Some(&l("fr"))), LanguageChoice::Missing);
+}
+
+/// ADR 0022 : le dernier repli est la langue d'origine de la réponse, plus forcément le français.
+#[test]
+fn ac_p1_t21_fallback_goes_to_response_origin() {
+    let l = |s: &str| Locale::parse(s).unwrap();
+    let (ar, de, en, fr) = (l("ar"), l("de"), l("en"), l("fr"));
+    // Original en arabe, traduit en français : un contact allemand reçoit l'arabe, pas le français.
+    assert_eq!(choose_language(&[ar, fr], &ar, Some(&de)), LanguageChoice::Fallback(ar));
+    assert_eq!(choose_language(&[ar, fr], &ar, None), LanguageChoice::Fallback(ar));
+    // L'anglais passe toujours avant l'original ; la langue du contact avant tout.
+    assert_eq!(choose_language(&[ar, en], &ar, Some(&de)), LanguageChoice::Fallback(en));
+    assert_eq!(choose_language(&[ar, fr], &ar, Some(&fr)), LanguageChoice::Exact(fr));
+    // Original absent des langues écrites (ligne abîmée) : rien à insérer d'office.
+    assert_eq!(choose_language(&[fr], &ar, Some(&de)), LanguageChoice::Missing);
 }
 
 fn piece() -> impl Strategy<Value = String> {

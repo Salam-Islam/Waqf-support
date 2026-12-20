@@ -537,23 +537,23 @@ pub fn render(text: &ResponseText, values: &Values) -> Result<Rendered, Response
     Err(ResponseError::Malformed)
 }
 
-/// Langue retenue pour insérer une réponse (SPEC F-MACRO-3).
+/// Langue retenue pour insérer une réponse (SPEC F-MACRO-3, ADR 0022).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanguageChoice {
     /// La langue du contact.
     Exact(Locale),
-    /// Repli (anglais, sinon français) : l'écran avertit l'agent.
+    /// Repli (anglais, sinon la langue d'origine de la réponse) : l'écran avertit l'agent.
     Fallback(Locale),
-    /// Ni la langue du contact, ni l'anglais, ni le français.
+    /// Ni la langue du contact, ni l'anglais, ni la langue d'origine.
     Missing,
 }
 
-/// Langue du contact si la réponse l'a, sinon l'anglais, sinon le français.
-pub fn choose_language(available: &[Locale], wanted: Option<&Locale>) -> LanguageChoice {
+/// Langue du contact si la réponse l'a, sinon l'anglais, sinon la langue d'origine de la réponse (`origin`).
+pub fn choose_language(available: &[Locale], origin: &Locale, wanted: Option<&Locale>) -> LanguageChoice {
     if let Some(wanted) = wanted.filter(|w| available.contains(w)) {
         return LanguageChoice::Exact(*wanted);
     }
-    ["en", "fr"]
+    ["en", origin.as_str()]
         .iter()
         .find_map(|code| available.iter().find(|l| l.as_str() == *code))
         .map_or(LanguageChoice::Missing, |l| LanguageChoice::Fallback(*l))

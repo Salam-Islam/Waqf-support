@@ -119,7 +119,8 @@ pub struct Revision {
     pub lang: Locale,
     pub revision: u32,
     pub translation: Translation,
-    pub source_fr_revision: Option<u32>,
+    /// Pour une traduction : la langue et la révision de l'original qu'elle traduit ; `None` pour l'original.
+    pub source: Option<(Locale, u32)>,
     pub author: AgentId,
 }
 
@@ -130,6 +131,8 @@ pub struct Response {
     pub scope: ResponseScope,
     pub official: bool,
     pub owner: AgentId,
+    /// Langue de l'original (ADR 0022) : les autres langues le traduisent.
+    pub source_lang: Locale,
     pub verified_at: Timestamp,
     pub state: ResponseState,
     /// Dernière révision de chaque langue, triées par code de langue.
@@ -168,23 +171,31 @@ fn links_json(links: &[LinkParts]) -> String {
     serde_json::Value::Array(links.iter().map(link).collect()).to_string()
 }
 
-/// Crée une réponse avec sa première révision en français (`response.created`). L'auteur en est le responsable.
+/// Une réponse à créer : son original est écrit dans la langue `origin` (ADR 0022).
+pub struct NewResponse {
+    pub title: ResponseTitle,
+    pub scope: ResponseScope,
+    pub official: bool,
+    pub origin: Locale,
+    pub original: Translation,
+}
+
+/// Crée une réponse avec la première révision de son original (`response.created`). L'auteur en est le responsable.
 pub async fn create(
     conn: &mut PgConnection,
     editor: Editor<'_>,
-    title: &ResponseTitle,
-    scope: ResponseScope,
-    official: bool,
-    fr: &Translation,
+    new: &NewResponse,
     now: Timestamp,
 ) -> Result<ResponseId, ResponsesError> {
+    let NewResponse { title, scope, official, origin, original } = new;
+    let (scope, official) = (*scope, *official);
     if !editor.may_edit(scope, official, editor.agent()) {
         return Err(ResponsesError::Denied);
     }
     let mut tx = conn.begin().await?;
     let id: String = sqlx::query_scalar(
-        "INSERT INTO responses (title, scope, official, owner_id, verified_at, created_at)
-         VALUES ($2, $3, $4, $5::uuid,
+        "INSERT INTO responses (title, scope, official, owner_id, source_lang, verified_at, created_at)
+         VALUES ($2, $3, $4, $5::uuid, $6,
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond',
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')
          RETURNING id::text",
@@ -194,19 +205,20 @@ pub async fn create(
     .bind(scope.as_str())
     .bind(official)
     .bind(editor.agent().as_uuid().to_string())
+    .bind(origin.as_str())
     .fetch_one(&mut *tx)
     .await?;
     let id = ResponseId::parse(&id)?;
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, author_id,
                                          created_at)
-         SELECT id, 'fr', 1, $2, $3::jsonb, $4, $5::jsonb, owner_id, created_at FROM responses WHERE id = $1::uuid",
+         SELECT id, source_lang, 1, $2, $3::jsonb, $4, $5::jsonb, owner_id, created_at FROM responses WHERE id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
-    .bind(fr.common().template())
-    .bind(links_json(fr.common().links()))
-    .bind(fr.email().map(ResponseText::template))
-    .bind(fr.email().map(|email| links_json(email.links())))
+    .bind(original.common().template())
+    .bind(links_json(original.common().links()))
+    .bind(original.email().map(ResponseText::template))
+    .bind(original.email().map(|email| links_json(email.links())))
     .execute(&mut *tx)
     .await?;
     audit::append(&mut tx, &entry(editor, "response.created", id)?).await?;
@@ -214,8 +226,19 @@ pub async fn create(
     Ok(id)
 }
 
-type RevisionRow =
-    (String, i64, String, Vec<String>, Vec<String>, Option<String>, Vec<String>, Vec<String>, Option<i64>, String);
+type RevisionRow = (
+    String,
+    i64,
+    String,
+    Vec<String>,
+    Vec<String>,
+    Option<String>,
+    Vec<String>,
+    Vec<String>,
+    Option<String>,
+    Option<i64>,
+    String,
+);
 
 fn text(
     template: &str,
@@ -228,7 +251,8 @@ fn text(
 }
 
 fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
-    let (lang, number, body, body_hosts, body_paths, email, email_hosts, email_paths, source, author) = row;
+    let (lang, number, body, body_hosts, body_paths, email, email_hosts, email_paths, source_lang, source, author) =
+        row;
     let common = text(&body, body_hosts, body_paths, TextKind::Common)?;
     let email = email.map(|email| text(&email, email_hosts, email_paths, TextKind::Email)).transpose()?;
     let to_u32 = |n: i64| u32::try_from(n).map_err(|_| ResponsesError::Corrupt);
@@ -236,7 +260,11 @@ fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
         lang: Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?,
         revision: to_u32(number)?,
         translation: Translation::new(common, email).map_err(|_| ResponsesError::Corrupt)?,
-        source_fr_revision: source.map(to_u32).transpose()?,
+        source: match (source_lang, source) {
+            (Some(lang), Some(n)) => Some((Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?, to_u32(n)?)),
+            (None, None) => None,
+            _ => return Err(ResponsesError::Corrupt),
+        },
         author: AgentId::parse(&author)?,
     })
 }
@@ -252,22 +280,23 @@ fn stored_title(title: &str) -> Result<ResponseTitle, ResponsesError> {
 pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, ResponsesError> {
     let mut tx = conn.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let meta: Option<(String, String, bool, String, i64, bool)> = sqlx::query_as(
-        "SELECT title, scope, official, owner_id::text, (extract(epoch FROM verified_at) * 1000000)::bigint,
+    let meta: Option<(String, String, bool, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT title, scope, official, owner_id::text, source_lang, (extract(epoch FROM verified_at) * 1000000)::bigint,
                 archived_at IS NOT NULL
          FROM responses WHERE id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
     .fetch_optional(&mut *tx)
     .await?;
-    let (title, scope, official, owner, verified_at, archived) = meta.ok_or(ResponsesError::UnknownResponse)?;
+    let (title, scope, official, owner, source_lang, verified_at, archived) =
+        meta.ok_or(ResponsesError::UnknownResponse)?;
     const SQL: &str = "SELECT DISTINCT ON (lang) lang, revision::bigint, body,
             ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
             ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
             email_body,
             ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
             ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            source_fr_revision::bigint, author_id::text
+            coalesce(origin_lang, source_lang), coalesce(origin_revision, source_fr_revision)::bigint, author_id::text
          FROM response_revisions WHERE response_id = $1::uuid ORDER BY lang, revision DESC LIMIT $2";
     let max = i64::try_from(limits::RESPONSE_LANGUAGES_MAX).unwrap_or(i64::MAX);
     let rows: Vec<RevisionRow> =
@@ -290,6 +319,7 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
         scope: ResponseScope::parse(&scope).map_err(|_| ResponsesError::Corrupt)?,
         official,
         owner: AgentId::parse(&owner)?,
+        source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
         verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
         revisions: rows.into_iter().map(revision).collect::<Result<_, _>>()?,
@@ -351,7 +381,8 @@ pub struct Revise {
     pub lang: Locale,
     pub expected: Option<u32>,
     pub translation: Translation,
-    pub source_fr_revision: Option<u32>,
+    /// Pour une traduction, la dernière révision lue de l'original ; `None` pour l'original.
+    pub source_revision: Option<u32>,
 }
 
 /// Ligne d'une réponse verrouillée pour une écriture, après contrôle du droit ; renvoie son état.
@@ -373,7 +404,8 @@ async fn lock(tx: &mut PgConnection, editor: Editor<'_>, id: ResponseId) -> Resu
 
 /// Ajoute une révision dans une langue (`response.revised`) et renvoie son numéro. Refusée sans le droit de modifier
 /// la réponse, si elle est archivée, ou si la dernière révision de cette langue n'est plus `expected` (même en cas
-/// d'écritures simultanées : la clé primaire départage). Une traduction cite une révision existante du français.
+/// d'écritures simultanées : la clé primaire départage). Une traduction cite la dernière révision de l'original, dans
+/// la langue d'origine de la réponse lue sous son verrou (ADR 0022) ; l'original n'en cite aucune.
 pub async fn revise(
     conn: &mut PgConnection,
     editor: Editor<'_>,
@@ -385,10 +417,14 @@ pub async fn revise(
     if lock(&mut tx, editor, id).await? == ResponseState::Archived {
         return Err(ResponsesError::Archived);
     }
-    // Sous le verrou : dernière révision de cette langue et du français, nombre de langues déjà écrites.
-    let (current, fr, languages): (Option<i64>, Option<i64>, i64) = sqlx::query_as(
-        "SELECT max(revision) FILTER (WHERE lang = $2)::bigint, max(revision) FILTER (WHERE lang = 'fr')::bigint,
-                count(DISTINCT lang) FROM response_revisions WHERE response_id = $1::uuid",
+    // Sous le verrou : langue d'origine, dernière révision de cette langue et de l'original, langues déjà écrites.
+    let (origin, current, original, languages): (String, Option<i64>, Option<i64>, i64) = sqlx::query_as(
+        "SELECT r.source_lang,
+                (SELECT max(v.revision) FROM response_revisions v WHERE v.response_id = r.id AND v.lang = $2)::bigint,
+                (SELECT max(v.revision) FROM response_revisions v
+                 WHERE v.response_id = r.id AND v.lang = r.source_lang)::bigint,
+                (SELECT count(DISTINCT v.lang) FROM response_revisions v WHERE v.response_id = r.id)
+         FROM responses r WHERE r.id = $1::uuid",
     )
     .bind(id.as_uuid().to_string())
     .bind(change.lang.as_str())
@@ -400,19 +436,20 @@ pub async fn revise(
     if current.is_none() && usize::try_from(languages).map_or(true, |n| n >= limits::RESPONSE_LANGUAGES_MAX) {
         return Err(ResponsesError::TooManyLanguages);
     }
-    // Une traduction cite la dernière révision du français ; le français n'en cite aucune.
-    let wanted = if change.lang.as_str() == "fr" { None } else { fr.or(Some(0)) };
-    if change.source_fr_revision.map(i64::from) != wanted {
+    // Une traduction cite la dernière révision de l'original ; l'original n'en cite aucune.
+    let wanted = if change.lang.as_str() == origin { None } else { original.or(Some(0)) };
+    if change.source_revision.map(i64::from) != wanted {
         return Err(ResponsesError::Source);
     }
+    let source_lang = change.source_revision.is_some().then_some(origin.as_str());
     // La colonne est un `integer` : au-delà, la réponse ne prend plus de révision dans cette langue.
     let revision = change.expected.map_or(Some(1), |n| n.checked_add(1)).filter(|n| i32::try_from(*n).is_ok());
     let revision = revision.ok_or(ResponsesError::Conflict)?;
     let (common, email) = (change.translation.common(), change.translation.email());
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links,
-                                         source_fr_revision, author_id, created_at)
-         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $10::uuid,
+                                         origin_lang, origin_revision, author_id, created_at)
+         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $11, $9, $10::uuid,
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')",
     )
     .bind(now.as_unix_micros())
@@ -423,19 +460,20 @@ pub async fn revise(
     .bind(links_json(common.links()))
     .bind(email.map(ResponseText::template))
     .bind(email.map(|email| links_json(email.links())))
-    .bind(change.source_fr_revision.map(i64::from))
+    .bind(change.source_revision.map(i64::from))
     .bind(editor.agent().as_uuid().to_string())
+    .bind(source_lang)
     .execute(&mut *tx)
     .await
     .map_err(|error| match ResponsesError::from(error) {
-        // Même numéro écrit entre-temps par une autre personne ; révision du français inexistante.
+        // Même numéro écrit entre-temps par une autre personne ; révision de l'original inexistante.
         ResponsesError::Database { code: Some(code) } if code == "23505" => ResponsesError::Conflict,
         ResponsesError::Database { code: Some(code) } if code == "23503" => ResponsesError::Source,
         other => other,
     })?;
     let changes = [
         ("revision", AuditValue::Int(i64::from(revision))),
-        ("translation", AuditValue::Bool(change.source_fr_revision.is_some())),
+        ("translation", AuditValue::Bool(change.source_revision.is_some())),
     ];
     audit::append(&mut tx, &entry_with(editor, "response.revised", id, &changes)?).await?;
     tx.commit().await?;
@@ -548,6 +586,43 @@ pub async fn set_scope(
     update(conn, Editor::Kb(kb), id, ("response.scope_changed", &changes), query).await
 }
 
+/// Langue d'origine des nouvelles réponses, réglée pour l'équipe (ADR 0022).
+pub async fn team_source_lang(conn: &mut PgConnection) -> Result<Locale, ResponsesError> {
+    let code: String =
+        sqlx::query_scalar("SELECT responses_source_lang FROM team_settings").fetch_one(&mut *conn).await?;
+    Locale::parse(&code).map_err(|_| ResponsesError::Corrupt)
+}
+
+/// Change la langue d'origine des nouvelles réponses (`responses.source_lang_changed`) : qui gère les réponses
+/// partagées. Les réponses existantes gardent la leur ; la même valeur n'écrit rien.
+pub async fn set_team_source_lang(
+    conn: &mut PgConnection,
+    kb: &CanEditSharedResponses,
+    lang: &Locale,
+) -> Result<Change, ResponsesError> {
+    let mut tx = conn.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE team_settings SET responses_source_lang = $1 WHERE responses_source_lang IS DISTINCT FROM $1",
+    )
+    .bind(lang.as_str())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(Change::Unchanged);
+    }
+    let entry = AuditEntry {
+        actor: AuditActor::Agent(kb.agent()),
+        action: AuditCode::from_static("responses.source_lang_changed")?,
+        target: None,
+        ip_hash: None,
+        details: AuditDetails::new(),
+    };
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(Change::Changed)
+}
+
 /// Ligne de l'écran « Réponses ».
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
@@ -557,9 +632,11 @@ pub struct Summary {
     pub official: bool,
     pub owner: AgentId,
     pub state: ResponseState,
+    /// Langue de l'original (ADR 0022).
+    pub source_lang: Locale,
     /// Langues qui ont au moins une révision, par code.
     pub languages: Vec<Locale>,
-    /// Traductions dont la dernière révision traduit un français plus ancien que le dernier (« à revoir »), par code.
+    /// Traductions dont la dernière révision ne traduit pas la dernière révision de l'original (« à revoir »), par code.
     pub late: Vec<Locale>,
 }
 
@@ -570,19 +647,21 @@ pub struct Listed {
     pub truncated: bool,
 }
 
-/// id, titre, portée, marque, responsable, archivée, langues, traductions à revoir.
-type SummaryRow = (String, String, String, bool, String, bool, Vec<String>, Vec<String>);
+/// id, titre, portée, marque, responsable, archivée, langue d'origine, langues, traductions à revoir.
+type SummaryRow = (String, String, String, bool, String, bool, String, Vec<String>, Vec<String>);
 
 /// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`.
 pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
     let rows: Vec<SummaryRow> = sqlx::query_as(
-        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL,
+        "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL, r.source_lang,
                 ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang),
                 ARRAY(SELECT DISTINCT ON (v.lang) v.lang FROM response_revisions v
-                      WHERE v.response_id = r.id AND v.lang <> 'fr'
-                        AND v.source_fr_revision < (SELECT max(f.revision) FROM response_revisions f
-                                                    WHERE f.response_id = r.id AND f.lang = 'fr')
+                      WHERE v.response_id = r.id AND v.lang <> r.source_lang
+                        AND (coalesce(v.origin_lang, v.source_lang), coalesce(v.origin_revision, v.source_fr_revision))
+                            IS DISTINCT FROM
+                            (r.source_lang, (SELECT max(f.revision) FROM response_revisions f
+                                             WHERE f.response_id = r.id AND f.lang = r.source_lang))
                         AND v.revision = (SELECT max(w.revision) FROM response_revisions w
                                           WHERE w.response_id = r.id AND w.lang = v.lang)
                       ORDER BY v.lang)
@@ -597,7 +676,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
 }
 
 fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
-    let (id, title, scope, official, owner, archived, languages, late) = row;
+    let (id, title, scope, official, owner, archived, source_lang, languages, late) = row;
     let locales = |codes: Vec<String>| {
         codes.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>().map_err(|_| ResponsesError::Corrupt)
     };
@@ -608,6 +687,7 @@ fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
         official,
         owner: AgentId::parse(&owner)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
+        source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
         languages: locales(languages)?,
         late: locales(late)?,
     })

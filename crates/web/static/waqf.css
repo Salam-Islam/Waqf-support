@@ -611,7 +611,7 @@ main > .warnings { margin-block: 0.75rem; }
 .response-lang, .response-manage { margin-block: 1.5rem; padding-block-start: 0.5rem; border-block-start: 1px solid var(--hairline); }
 .response-actions { display: inline-block; margin-inline-end: 0.75rem; }
 .response-manage .response-form { margin-block: 1rem; }
-.response-manage select { margin-inline-start: 0.5rem; }
+.response-manage select, .response-form label > select { margin-inline-start: 0.5rem; }
 .response-text { white-space: pre-wrap; max-inline-size: 75ch; margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--hairline); }
 .form-error { padding: 0.5rem 0.75rem; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .hint { margin-block: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
