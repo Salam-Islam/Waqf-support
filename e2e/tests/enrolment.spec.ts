@@ -1375,6 +1375,10 @@ test("ac_p1_t11_presence_e2e", async ({ browser }, info) => {
   await nour.getByLabel("Répondre au contact").fill("");
   await expect(first.tab.locator("#presence-list")).toHaveText("Nour consulte", { timeout: 15_000 });
   expect(errors).toEqual([]);
+  // Battement refusé (session finie, panne) : le bandeau est vidé, il ne montre pas une présence périmée.
+  await first.tab.route("**/presence", (route) => route.fulfill({ status: 401, body: "" }));
+  await first.tab.getByLabel("Répondre au contact").fill("Encore un mot");
+  await expect(first.tab.locator("#presence-list")).toBeEmpty({ timeout: 15_000 });
   await first.context.close();
   await second.close();
 });

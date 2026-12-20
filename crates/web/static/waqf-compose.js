@@ -269,21 +269,29 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveDraft(true);
   });
-  // Présence (P1-T11c) : le battement dit « composing » tant que le champ de réponse contient du texte. Un changement
-  // part tout de suite (événement `presencechange`), sans attendre le battement suivant. Les insertions par script
-  // (mise en forme, réponse type) lancent elles aussi un événement `input`.
+  // Présence (P1-T11c) : le battement dit « composing » tant que le champ de réponse contient du texte et que l'onglet
+  // est visible (un brouillon oublié dans un onglet caché ne fait pas confirmer les collègues). Un changement part tout
+  // de suite (événement `presencechange`), sans attendre le battement suivant. Les insertions par script (mise en
+  // forme, réponse type) lancent elles aussi un événement `input`.
   const syncPresence = () => {
     const form = document.getElementById("presence");
     const kind = form?.elements.namedItem("kind");
     const area = field();
     if (!(kind instanceof HTMLInputElement) || !area) return;
-    const now = area.value.trim() ? "composing" : "viewing";
+    const now = area.value.trim() && document.visibilityState === "visible" ? "composing" : "viewing";
     if (kind.value === now) return;
     kind.value = now;
     form.dispatchEvent(new Event("presencechange"));
   };
   document.addEventListener("input", (event) => {
     if (event.target === field()) syncPresence();
+  });
+  document.addEventListener("visibilitychange", syncPresence);
+  // Battement refusé (session finie) ou perdu : le bandeau est vidé plutôt que de montrer une présence périmée.
+  document.addEventListener("htmx:finally:request", (event) => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.sourceElement?.id !== "presence") return;
+    if (!ctx.response || ctx.response.status >= 400) document.getElementById("presence-list")?.replaceChildren();
   });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();

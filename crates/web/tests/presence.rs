@@ -125,7 +125,8 @@ async fn ac_p1_t11_presence_shows_colleagues_until_30s(pool: PgPool) -> R<()> {
 }
 
 /// Un `viewer` signale qu'il consulte, jamais qu'il écrit (403). Champ inconnu, doublé ou valeur hors liste : 400.
-/// Demande inconnue : 404. Sans cookie de session : refus (403 de la protection CSRF), et rien n'est écrit.
+/// Demande inconnue : 404. Sans cookie de session : refus (403 de la protection CSRF). Compte désactivé après sa
+/// connexion, cookies valides : 401. Aucun refus n'écrit rien.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
     let (app, _) = app(&pool)?;
@@ -142,6 +143,12 @@ async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
     assert_eq!(beat(&app, n, &csrf_only, "kind=viewing").await?.0, StatusCode::FORBIDDEN);
     let rows: Vec<String> = sqlx::query_scalar("SELECT kind::text FROM presence").fetch_all(&pool).await?;
     assert_eq!(rows, ["viewing"]);
+    sqlx::query("DELETE FROM presence").execute(&pool).await?;
+    let viewer = signed_in(&app, &pool, "v2@example.org", "Lecteur 2", "viewer").await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE email = 'v2@example.org'").execute(&pool).await?;
+    assert_eq!(beat(&app, n, &viewer, "kind=viewing").await?.0, StatusCode::UNAUTHORIZED);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM presence").fetch_one(&pool).await?;
+    assert_eq!(rows, 0, "un compte désactivé n'écrit rien");
     Ok(())
 }
 

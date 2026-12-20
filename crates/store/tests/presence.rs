@@ -107,5 +107,24 @@ async fn ac_p1_t11_presence_ordered_bounded_and_purged(pool: PgPool) -> TestResu
     let other = conversation(&pool).await?;
     beat(&app, other, me, PresenceKind::Viewing, at(30)?).await?;
     assert_eq!(count().await?, 1, "les présences expirées sont effacées");
+
+    // Au-delà de `PRESENCE_PURGE_MAX` lignes expirées, un battement n'en efface que `PRESENCE_PURGE_MAX`.
+    let purge = i64::from(limits::PRESENCE_PURGE_MAX);
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role)
+                    SELECT 'p' || g || '@example.org', 'P' || g, 'agent' FROM generate_series(1, $1::bigint) g
+                    RETURNING id)
+         INSERT INTO presence (conversation_id, agent_id, kind, expires_at)
+         SELECT $2::uuid, a.id, 'viewing', to_timestamp(0) FROM a",
+    )
+    .bind(purge + 5)
+    .bind(conv.as_uuid().to_string())
+    .execute(&pool)
+    .await?;
+    assert_eq!(count().await?, purge + 6);
+    beat(&app, other, me, PresenceKind::Viewing, at(31)?).await?;
+    assert_eq!(count().await?, 6, "au plus PRESENCE_PURGE_MAX effacées par battement");
+    beat(&app, other, me, PresenceKind::Viewing, at(32)?).await?;
+    assert_eq!(count().await?, 1);
     Ok(())
 }
