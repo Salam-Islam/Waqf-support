@@ -24,6 +24,7 @@ pub mod recipient;
 pub mod recovery;
 pub mod reply;
 pub mod responses;
+pub mod search;
 pub mod send;
 pub mod sessions;
 pub mod setup;
