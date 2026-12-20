@@ -14,8 +14,8 @@ pub(crate) struct Asset {
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
 /// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi »).
-/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion.
-pub(crate) const SCRIPTS: [Asset; 8] = [
+/// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
+pub(crate) const SCRIPTS: [Asset; 9] = [
     Asset {
         name: "htmx-4.0.2.min.js",
         integrity: "sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy",
@@ -28,7 +28,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
     },
     Asset {
         name: "waqf-keys.js",
-        integrity: "sha384-d7Hxh6iQ2syJDFdfwU9b0gOseFjsg1YP1sh8ox6bK92VE+0SJtWg0v7bof2f5Mtl",
+        integrity: "sha384-n9qJYw79GKTWwmfZbfoWQ4hB3rA8XBFFVSlIR9CAeZNy1UXGyR45DEYF10JKd4QL",
         body: include_bytes!("../static/waqf-keys.js"),
     },
     Asset {
@@ -56,13 +56,18 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
         integrity: "sha384-EAcx3BBEWi8Fyfz057YIGNaRJMNlPC3nD/B6VKnJmmt0WOA762nKB063acIT7bru",
         body: include_bytes!("../static/waqf-login.js"),
     },
+    Asset {
+        name: "waqf-search.js",
+        integrity: "sha384-l7h35DuS1RdAjUw5ggIwpmjQuCiFhgHx7TnWcYriZBDtno1Il/qyY4LsGNvBtlwo",
+        body: include_bytes!("../static/waqf-search.js"),
+    },
 ];
 
 /// Feuille de style unique de l'interface (P1-T8d) : propriétés logiques seulement (le RTL n'a pas de règle à part),
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-BXlWnHRxrs3GLf2prE7WAshkypohcyqn013YfM+oq8wyGcmZI184/v2eN4OGmXaE",
+    integrity: "sha384-gA8W9mRnBe05tS6x1do5s/3IC1nF5RLAIjK1xKTDzN3FUgFBwEX6cBgkMEVa4+tp",
     body: include_bytes!("../static/waqf.css"),
 };
 

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("search-title") }} · {% endblock %}
+{%- macro row(h) %}
+<li><a class="res" href="/c/{{ h.number }}" data-apercu="apercu-{{ h.number }}"><b><bdi>{{ h.contact }}</bdi></b><span class="o"><bdi>{{ h.subject }}</bdi></span><span class="q">{% if let Some(key) = h.state_key %}{{ tr.msg(key) }}{% else %}<bdi>{{ h.state_name }}</bdi>{% endif %}</span><time class="t"{% if h.when_key.is_none() %} dir="ltr"{% endif %}>{% if let Some(n) = h.when_count %}{{ n }} {% endif %}{% if let Some(key) = h.when_key %}{{ tr.msg(key) }}{% else %}{{ h.when_date }}{% endif %}</time></a></li>
+{%- endmacro %}
+{% block content %}
+<main id="main" class="page recherche" data-back="/inbox?view=mine">
+<header class="entete">
+<h1>{{ tr.msg("search-title") }}</h1>
+<p class="g" id="search-summary">{{ tr.msg("search-found") }} {{ hits.len() }}{% if more %} ({{ tr.msg("search-newest") }}){% endif %} · {% if period == "recent" %}{{ tr.msg("search-period-recent") }}{% else %}{{ tr.msg("search-period-all") }}{% endif %} · {{ tr.msg("search-no-spam") }}</p>
+<a class="retour" id="search-back" href="/inbox?view=mine"><kbd class="touche" dir="ltr">{{ tr.msg("key-escape") }}</kbd> {{ tr.msg("search-back") }}</a>
+</header>
+<form class="champ" role="search" method="get" action="/search" aria-label='{{ tr.msg("search-title") }}'>
+<svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg>
+<label class="visually-hidden" for="search-q">{{ tr.msg("search-label") }}</label>
+<input id="search-q" type="search" name="q" value="{{ text }}" placeholder='{{ tr.msg("search-placeholder") }}' autocomplete="off" spellcheck="false" dir="auto"{% if too_long %} aria-invalid="true" aria-describedby="search-error"{% endif %}>
+<input type="hidden" name="by" value="{{ by }}">
+<input type="hidden" name="period" value="{{ period }}">
+<button type="submit" class="btn-2">{{ tr.msg("search-submit") }}</button>
+</form>
+{%- if too_long %}
+<p id="search-error" class="alerte" role="alert">{{ tr.msg("search-too-long") }}</p>
+{%- endif %}
+<nav class="segments" aria-label='{{ tr.msg("search-by") }}'><span aria-hidden="true">{{ tr.msg("search-by") }} :</span>
+{%- for (way, key) in ways %}
+<a href="/search?{{ text_query }}by={{ way }}&amp;period={{ period }}"{% if **way == *by %} class="ici" aria-current="true"{% endif %}>{{ tr.msg(key) }}</a>
+{%- endfor %}
+<span class="periode">{% if period == "recent" %}<a href="/search?{{ text_query }}by={{ by }}&amp;period=all">{{ tr.msg("search-period-widen") }}</a>{% else %}<a href="/search?{{ text_query }}by={{ by }}&amp;period=recent">{{ tr.msg("search-period-narrow") }}</a>{% endif %}</span>
+</nav>
+<div class="colonnes">
+<div class="col resultats">
+{%- if groups.is_empty() && !too_long %}
+<p class="list-empty">{{ tr.msg("search-empty") }}</p>
+{%- endif %}
+{%- for g in groups %}
+<section class="groupe"{% if by != "none" %} aria-labelledby="groupe-{{ loop.index }}"{% else %} aria-label='{{ tr.msg("search-title") }}'{% endif %}>
+{%- if by != "none" %}
+<h2 class="grp" id="groupe-{{ loop.index }}"><b><bdi{% if let Some(code) = g.title_lang %} lang="{{ code }}"{% endif %}>{{ g.title }}</bdi> · {{ g.shown.len() + g.rest.len() }}</b> <span>{{ g.open }} {{ tr.msg("search-open") }}</span></h2>
+{%- endif %}
+<ul class="res-liste">
+{%- for h in g.shown %}{% call row(h) %}{% endcall %}{% endfor %}
+</ul>
+{%- if !g.rest.is_empty() %}
+<details class="res-autres"><summary>{{ g.rest.len() }} {{ tr.msg("search-others") }}</summary>
+<ul class="res-liste">
+{%- for h in g.rest %}{% call row(h) %}{% endcall %}{% endfor %}
+</ul>
+</details>
+{%- endif %}
+</section>
+{%- endfor %}
+</div>
+{%- if let Some(first) = first %}
+<aside class="col apercu" aria-labelledby="apercu-title">
+<h2 id="apercu-title" class="apercu-titre">{{ tr.msg("search-preview") }} · <bdi id="apercu-name">{{ first.contact }}</bdi></h2>
+<div id="apercu-body">
+{%- if let Some(text) = first.preview %}<p class="apercu-texte" dir="auto"><bdi>{{ text }}</bdi></p>{% else %}<p class="apercu-vide">{{ tr.msg("search-preview-none") }}</p>{% endif %}
+</div>
+<p class="act"><a class="btn-2" id="apercu-open" href="/c/{{ first.number }}">{{ tr.msg("search-open-request") }} <kbd class="touche" dir="ltr">{{ tr.msg("key-enter") }}</kbd></a> <span id="apercu-count">{{ tr.msg("search-messages") }} {{ first.messages }}</span></p>
+</aside>
+{%- endif %}
+</div>
+{%- for h in hits %}
+<template id="apercu-{{ h.number }}" data-name="{{ h.contact }}" data-count="{{ tr.msg("search-messages") }} {{ h.messages }}">
+{%- if let Some(text) = h.preview %}<p class="apercu-texte" dir="auto"><bdi>{{ text }}</bdi></p>{% else %}<p class="apercu-vide">{{ tr.msg("search-preview-none") }}</p>{% endif -%}
+</template>
+{%- endfor %}
+</main>
+{% endblock %}

@@ -631,3 +631,50 @@ main > .warnings { margin-block: 0.75rem; }
 .snooze-choices button { inline-size: 100%; min-block-size: 2rem; padding-inline: 0.5rem; border-radius: 0.375rem; color: var(--text); text-align: start; text-decoration: none; }
 .snooze-choices button:hover { background: var(--surface); }
 .facts .snoozed-until { color: var(--muted); font-size: 0.8125rem; }
+
+/* Page « Demandes » (P1-T21e1, CIBLE écran 09) : champ, regroupement unique, résultats à gauche, aperçu à droite. */
+main.recherche { max-inline-size: 90rem; padding: var(--u9) var(--u12); }
+.recherche .entete { display: flex; flex-wrap: wrap; gap: var(--u4); align-items: baseline; }
+.recherche h1 { margin: 0; font-size: var(--t-20); font-weight: var(--gras-titre); }
+.recherche .entete .g { margin: 0; color: var(--encre-2); font-size: var(--t-13); }
+.recherche .retour { margin-inline-start: auto; display: inline-flex; gap: var(--u2); align-items: center; font-size: var(--t-12); color: var(--encre-3); }
+.recherche .champ { display: flex; gap: 10px; align-items: center; margin-block-start: var(--u4); border: var(--trait-l) solid var(--trait); border-radius: var(--angle); padding-block: 6px; padding-inline: 14px 6px; }
+.recherche .champ:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
+.recherche .champ input[type="search"] { flex: 1; min-inline-size: 0; border: 0; background: none; color: var(--encre); font: inherit; font-size: 16px; outline: none; }
+.recherche .alerte { margin-block: var(--u2) 0; color: var(--alerte); font-size: var(--t-13); }
+.recherche .segments { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-block-start: 14px; font-size: var(--t-13); color: var(--encre-3); }
+.recherche .segments a { color: var(--encre-2); text-decoration: none; padding-block-end: 2px; }
+.recherche .segments a:hover { color: var(--encre); text-decoration: underline; }
+.recherche .segments .ici { color: var(--encre); font-weight: var(--gras-nom); border-block-end: 2px solid var(--action); }
+.recherche .segments .periode { margin-inline-start: auto; }
+.recherche .colonnes { display: flex; gap: var(--u9); align-items: flex-start; margin-block-start: 22px; }
+.recherche .col { flex: 1; min-inline-size: 0; }
+.recherche .resultats { flex: 1.5; }
+.recherche .grp { display: flex; gap: var(--u2); margin: 0; font-size: var(--t-13); font-weight: var(--gras-nom); padding-block: 14px 5px; border-block-end: 1px solid var(--trait); }
+.recherche .grp b { font-weight: inherit; }
+.recherche .grp span { margin-inline-start: auto; font-weight: var(--gras-texte); color: var(--encre-3); }
+.res-liste { list-style: none; margin: 0; padding: 0; }
+.res { display: flex; gap: 14px; padding: 8px 10px; margin-inline: -10px; font-size: var(--t-13); color: var(--encre); text-decoration: none; }
+.res:hover, .res.ici { background: var(--lettre); }
+.res:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.res b { inline-size: 170px; flex: none; font-weight: var(--gras-nom); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res .o { flex: 1; min-inline-size: 0; color: var(--encre-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.res .q { inline-size: 90px; flex: none; color: var(--encre-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res .t { inline-size: 70px; flex: none; text-align: end; color: var(--encre-3); font-variant-numeric: tabular-nums; }
+.res-autres summary { padding-block: 8px; font-size: var(--t-13); color: var(--encre-3); cursor: pointer; }
+.res-autres summary:hover { color: var(--encre); }
+.apercu { position: sticky; inset-block-start: var(--u4); }
+.apercu-titre { margin: 0 0 var(--u2); font-size: var(--t-12); font-weight: var(--gras-texte); color: var(--encre-3); }
+.apercu-texte { margin: 0; padding: 14px 16px; background: var(--lettre); font-family: var(--lecture); font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
+.apercu-vide { margin: 0; color: var(--encre-3); font-size: var(--t-13); }
+.apercu .act { display: flex; flex-wrap: wrap; gap: var(--u4); align-items: center; margin-block-start: var(--u3); font-size: var(--t-12); color: var(--encre-3); }
+.apercu .act a.btn-2 { text-decoration: none; }
+@media (max-width: 47.9375rem) {
+  main.recherche { padding: var(--u4); }
+  .recherche .colonnes { flex-direction: column; }
+  .recherche .apercu { position: static; inline-size: 100%; }
+  .res { flex-wrap: wrap; gap: 2px 10px; }
+  .res b { inline-size: auto; flex: 1; }
+  .res .o { flex-basis: 100%; order: 3; }
+  .res .q { inline-size: auto; }
+}

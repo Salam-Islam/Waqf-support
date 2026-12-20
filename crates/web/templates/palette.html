@@ -17,6 +17,7 @@
 {%- for (name, label, _) in screen.secondary %}
 <div role="option" id="palette-view-{{ name }}" aria-selected="false" data-run="click" data-target="#view-{{ name }}"><span class="palette-label">{{ tr.msg(label) }}</span></div>
 {%- endfor %}
+<div role="option" id="palette-view-search" aria-selected="false" data-run="click" data-target="#go-search"><span class="palette-label">{{ tr.msg("go-search") }}</span><kbd class="touche" dir="ltr">/</kbd></div>
 </div>
 </div>
 <p id="palette-status" class="palette-status" role="status" data-empty='{{ tr.msg("palette-empty") }}'></p>

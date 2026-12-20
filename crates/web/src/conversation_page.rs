@@ -413,6 +413,7 @@ pub(crate) async fn page(
         (triage.is_some(), "p", "shortcut-priority"),
         (can_tag, "t", "shortcut-tag"),
         (true, "[", "shortcut-volet"),
+        (true, "/", "go-search"),
         (true, "Ctrl K", "shortcut-palette"),
         (true, "?", "shortcut-help"),
     ];

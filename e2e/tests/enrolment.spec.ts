@@ -1001,7 +1001,7 @@ test("ac_p1_t8d_palette_keyboard_and_escape", async () => {
   await page.keyboard.press("Meta+k");
   await expect(page.locator("#palette")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /^Rechercher/ }).click();
+  await page.getByRole("button", { name: /^Commandes/ }).click();
   await expect(page.locator("#palette")).toBeVisible();
   await page.keyboard.press("Escape");
 });
@@ -2222,4 +2222,76 @@ test("ac_p1_t20_profile_stays_visible_on_a_laptop", async ({ browser }, info) =>
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(summary).toBeInViewport({ ratio: 1 });
   await context.close();
+});
+
+test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
+  // P1-T21e1 (CIBLE écran 09) : « / » depuis la file ouvre la page « Demandes » ; le champ cherche, ↓ passe aux lignes,
+  // l'aperçu suit la ligne choisie, Entrée ouvre la demande, Échap revient à ma file. Axe vert, FR et AR, clair et sombre.
+  const word = `lampe${Date.now()}`;
+  const first = replyableConversation(`Première ${word}`);
+  const second = replyableConversation(`Seconde ${word}`);
+  sql(`UPDATE messages SET body_text = 'La ${word} du minbar clignote' FROM conversations c
+       WHERE c.id = messages.conversation_id AND c.number = ${second}`);
+  sql(`UPDATE conversations SET updated_at = now() - interval '1 minute' WHERE number = ${first}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto("/inbox?view=mine");
+  await tab.keyboard.press("/");
+  await expect(tab).toHaveURL(/\/search$/);
+  const field = tab.getByRole("searchbox", { name: "Chercher dans les demandes" });
+  await field.fill(word);
+  await field.press("Enter");
+  await expect(tab).toHaveURL(new RegExp(`q=${word}`));
+  await expect(tab.locator("#search-summary")).toContainText("Trouvées : 2");
+  // Sans regroupement d'étiquette, les deux sont « sans étiquette » ; la plus récente d'abord, et dans l'aperçu.
+  const rows = tab.locator("a.res");
+  await expect(rows).toHaveCount(2);
+  await expect(tab.locator("#apercu-open")).toHaveAttribute("href", `/c/WS-${second}`);
+  await expect(tab.locator("#apercu-body")).toContainText(`La ${word} du minbar clignote`);
+  // ↓ depuis le champ, puis ↓ : l'aperçu suit ; ↑ revient.
+  await tab.locator("#search-q").focus();
+  await tab.keyboard.press("ArrowDown");
+  await expect(rows.nth(0)).toBeFocused();
+  await tab.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await expect(tab.locator("#apercu-open")).toHaveAttribute("href", `/c/WS-${first}`);
+  await expect(tab.locator("#apercu-body")).toContainText("l'écran ne montre plus");
+  await expect(rows.nth(1)).toHaveClass(/ici/);
+  await tab.keyboard.press("ArrowUp");
+  await expect(tab.locator("#apercu-open")).toHaveAttribute("href", `/c/WS-${second}`);
+  // Regrouper par personne garde les mots.
+  await tab.getByRole("link", { name: "personne" }).click();
+  await expect(tab).toHaveURL(new RegExp(`q=${word}.*by=person`));
+  await expect(field).toHaveValue(word);
+  // Entrée ouvre la ligne choisie ; Échap sur la page revient à ma file.
+  await rows.nth(0).focus();
+  await tab.keyboard.press("Enter");
+  await expect(tab).toHaveURL(new RegExp(`/c/WS-${second}$`));
+  await tab.goBack();
+  await tab.locator("h1").click();
+  await tab.keyboard.press("Escape");
+  await expect(tab).toHaveURL(/\/inbox\?view=mine$/);
+  // Touches seules coupées (WCAG 2.1.4) : j et / ne font rien, les flèches marchent encore.
+  await tab.goto(`/search?q=${word}`);
+  await tab.evaluate(() => window.localStorage.setItem("waqf.shortcuts", "off"));
+  await tab.locator("h1").click();
+  await tab.keyboard.press("j");
+  await tab.keyboard.press("/");
+  await expect(tab.locator("a.res:focus, #search-q:focus")).toHaveCount(0);
+  await tab.keyboard.press("ArrowDown");
+  await expect(tab.locator("a.res").first()).toBeFocused();
+  // Échap dans le champ rempli le vide, sans quitter la page.
+  await field.focus();
+  await tab.keyboard.press("Escape");
+  await expect(field).toHaveValue("");
+  await expect(tab).toHaveURL(/\/search/);
+  await tab.evaluate(() => window.localStorage.removeItem("waqf.shortcuts"));
+  await context.close();
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+    await tab.goto(`/search?q=${word}`);
+    await expect(tab.locator("a.res")).toHaveCount(2);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await context.close();
+  }
 });
