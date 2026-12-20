@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use crate::Timestamp;
-use crate::limits::{SEARCH_PERIOD_DAYS, SEARCH_TEXT_MAX_CHARS};
+use crate::limits::{BULK_PICKS_MAX, SEARCH_PERIOD_DAYS, SEARCH_TEXT_MAX_CHARS};
+use crate::{ConversationNumber, ConversationPrefix, Timestamp, Version};
 
 /// Les mots cherchés : sans caractère de contrôle ni contrôle bidirectionnel, blancs réduits à une espace, au plus
 /// `limits::SEARCH_TEXT_MAX_CHARS` caractères, jamais vides.
@@ -137,6 +137,55 @@ pub fn group(keys: &[Vec<String>]) -> Vec<Group> {
         a.key.is_empty().cmp(&b.key.is_empty()).then(b.members.len().cmp(&a.members.len())).then(a.key.cmp(&b.key))
     });
     groups
+}
+
+/// Une ligne cochée (P1-T21e2) : le numéro de la demande et la version que la page montrait, écrits `WS-12:3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pick {
+    pub number: ConversationNumber,
+    pub version: Version,
+}
+
+/// Lignes cochées refusées.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PicksError {
+    #[error("aucune demande cochée")]
+    Empty,
+    #[error("trop de demandes cochées")]
+    TooMany,
+    #[error("case mal formée")]
+    Malformed,
+    #[error("deux versions pour une même demande")]
+    Conflict,
+}
+
+/// Les lignes cochées, dans l'ordre de la page, chacune une fois (une ligne de plusieurs groupes arrive plusieurs fois
+/// avec la même valeur), au plus `limits::BULK_PICKS_MAX`. `values` est déjà borné par le formulaire.
+pub fn picks(values: &[String], prefix: &ConversationPrefix) -> Result<Vec<Pick>, PicksError> {
+    let mut found: Vec<Pick> = Vec::new();
+    for value in values {
+        let pick = parse_pick(value, prefix).ok_or(PicksError::Malformed)?;
+        match found.iter().find(|p| p.number == pick.number) {
+            Some(seen) if seen.version == pick.version => {}
+            Some(_) => return Err(PicksError::Conflict),
+            None if found.len() == BULK_PICKS_MAX => return Err(PicksError::TooMany),
+            None => found.push(pick),
+        }
+    }
+    if found.is_empty() { Err(PicksError::Empty) } else { Ok(found) }
+}
+
+/// `WS-12:3` : un numéro de cette instance, `:`, puis une version en chiffres ASCII sans zéro en tête.
+fn parse_pick(value: &str, prefix: &ConversationPrefix) -> Option<Pick> {
+    let (number, version) = value.split_once(':')?;
+    // Vide ou trop long : `parse` le refuse ; un signe `+` qu'il accepterait est refusé ici.
+    if !version.bytes().all(|b| b.is_ascii_digit()) || (version.len() > 1 && version.starts_with('0')) {
+        return None;
+    }
+    Some(Pick {
+        number: ConversationNumber::parse(number, prefix).ok()?,
+        version: Version::new(version.parse().ok()?).ok()?,
+    })
 }
 
 #[cfg(test)]

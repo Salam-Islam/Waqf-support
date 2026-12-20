@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ tr.msg("search-title") }} · {% endblock %}
 {%- macro row(h) %}
-<li><a class="res" href="/c/{{ h.number }}" data-apercu="apercu-{{ h.number }}"><b><bdi>{{ h.contact }}</bdi></b><span class="o"><bdi>{{ h.subject }}</bdi></span><span class="q">{% if let Some(key) = h.state_key %}{{ tr.msg(key) }}{% else %}<bdi>{{ h.state_name }}</bdi>{% endif %}</span><time class="t"{% if h.when_key.is_none() %} dir="ltr"{% endif %}>{% if let Some(n) = h.when_count %}{{ n }} {% endif %}{% if let Some(key) = h.when_key %}{{ tr.msg(key) }}{% else %}{{ h.when_date }}{% endif %}</time></a></li>
+<li class="ligne">{% if can_bulk %}<label class="coche"><input type="checkbox" class="pick"{% if !h.twin %} name="pick"{% endif %} value="{{ h.number }}:{{ h.version }}"><span class="visually-hidden">{{ tr.msg("search-bulk-pick") }} <bdi>{{ h.contact }}</bdi>, <bdi>{{ h.subject }}</bdi></span></label>{% endif %}<a class="res" href="/c/{{ h.number }}" data-apercu="apercu-{{ h.number }}"><b><bdi>{{ h.contact }}</bdi></b><span class="o"><bdi>{{ h.subject }}</bdi></span><span class="q">{% if let Some(key) = h.state_key %}{{ tr.msg(key) }}{% else %}<bdi>{{ h.state_name }}</bdi>{% endif %}</span><time class="t"{% if h.when_key.is_none() %} dir="ltr"{% endif %}>{% if let Some(n) = h.when_count %}{{ n }} {% endif %}{% if let Some(key) = h.when_key %}{{ tr.msg(key) }}{% else %}{{ h.when_date }}{% endif %}</time></a></li>
 {%- endmacro %}
 {% block content %}
 <main id="main" class="page recherche" data-back="/inbox?view=mine">
@@ -27,6 +27,9 @@
 {%- endfor %}
 <span class="periode">{% if period == "recent" %}<a href="/search?{{ text_query }}by={{ by }}&amp;period=all">{{ tr.msg("search-period-widen") }}</a>{% else %}<a href="/search?{{ text_query }}by={{ by }}&amp;period=recent">{{ tr.msg("search-period-narrow") }}</a>{% endif %}</span>
 </nav>
+{%- if let Some((did, changed, same)) = report %}
+<p id="bulk-result" role="status">{{ tr.msg(did) }} {{ changed }} · {{ tr.msg("search-bulk-same") }} {{ same }}</p>
+{%- endif %}
 <div class="colonnes">
 <div class="col resultats">
 {%- if groups.is_empty() && !too_long %}
@@ -57,6 +60,31 @@
 {%- if let Some(text) = first.preview %}<p class="apercu-texte" dir="auto"><bdi>{{ text }}</bdi></p>{% else %}<p class="apercu-vide">{{ tr.msg("search-preview-none") }}</p>{% endif %}
 </div>
 <p class="act"><a class="btn-2" id="apercu-open" href="/c/{{ first.number }}">{{ tr.msg("search-open-request") }} <kbd class="touche" dir="ltr">{{ tr.msg("key-enter") }}</kbd></a> <span id="apercu-count">{{ tr.msg("search-messages") }} {{ first.messages }}</span></p>
+{%- if can_bulk %}
+<section class="lot" aria-labelledby="lot-titre">
+<h2 id="lot-titre" class="apercu-titre">{{ tr.msg("search-bulk-title") }} <span id="lot-compte"></span></h2>
+{%- if !bulk_tags.is_empty() %}
+<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-include="input[name=pick]" hx-target="#lot-erreur">
+<input type="hidden" name="q" value="{{ text }}"><input type="hidden" name="by" value="{{ by }}"><input type="hidden" name="period" value="{{ period }}"><input type="hidden" name="do" value="tag">
+<label class="visually-hidden" for="lot-tag">{{ tr.msg("search-bulk-tag-label") }}</label>
+<select id="lot-tag" name="tag">
+{%- for (id, label) in bulk_tags %}<option value="{{ id }}">{{ label }}</option>{% endfor -%}
+</select>
+<button type="submit" class="btn-2">{{ tr.msg("search-bulk-tag") }}</button>
+</form>
+{%- endif %}
+<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-include="input[name=pick]" hx-target="#lot-erreur">
+<input type="hidden" name="q" value="{{ text }}"><input type="hidden" name="by" value="{{ by }}"><input type="hidden" name="period" value="{{ period }}"><input type="hidden" name="do" value="assign">
+<label class="visually-hidden" for="lot-agent">{{ tr.msg("search-bulk-person-label") }}</label>
+<select id="lot-agent" name="agent">
+{%- for (id, name) in bulk_people %}<option value="{{ id }}">{{ name }}</option>{% endfor -%}
+</select>
+<button type="submit" class="btn-2">{{ tr.msg("search-bulk-assign") }}</button>
+</form>
+<p id="lot-erreur" class="alerte" role="status"></p>
+<p class="lot-touche"><kbd class="touche" dir="ltr">x</kbd> {{ tr.msg("search-bulk-key") }}</p>
+</section>
+{%- endif %}
 </aside>
 {%- endif %}
 </div>

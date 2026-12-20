@@ -69,6 +69,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   script, l'aperçu montre la première ligne ; avec `waqf-search.js`, il suit la ligne qui a le focus ou la souris (copie
   d'un `<template>` déjà échappé, jamais `innerHTML`). Sous 48 rem, l'aperçu passe sous la liste. Le volet offre
   « Chercher des demandes » (touche `/`) juste au-dessus du bouton de la palette, renommé « Commandes ».
+  Gestes en lot (P1-T21e2) : pour qui traite les demandes, une case lapis (`accent-color`) avant chaque ligne, hors du
+  lien ; sous l'aperçu, « Demandes cochées : N », puis deux rangées liste + bouton à trait (« Étiqueter », « Passer à »),
+  cachées par `:has()` tant que rien n'est coché ; aucune fenêtre. Le compte rendu (« Demandes étiquetées : 1 · restées
+  telles quelles : 2 ») est une ligne `role="status"` sous les segments ; un refus s'écrit sous les gestes.
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier

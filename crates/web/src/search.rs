@@ -2,18 +2,21 @@
 //! façon à la fois. Lecture seule, pour tout rôle connecté (droit D1). `?q=` les mots, `?by=` le regroupement,
 //! `?period=` la période ; une valeur inconnue ou répétée est refusée (400). Des mots trop longs ne cherchent rien : la
 //! page le dit et les garde dans le champ. Aucun script n'est nécessaire : l'aperçu montre d'abord la première demande,
-//! `waqf-search.js` le fait suivre la ligne choisie au clavier ou à la souris.
+//! `waqf-search.js` le fait suivre la ligne choisie au clavier ou à la souris. Pour qui peut traiter les demandes, chaque
+//! ligne a une case et la page porte les gestes en lot (P1-T21e2, `search_bulk`) ; `?did=&changed=&same=` est leur
+//! compte rendu.
 
 use askama::Template;
 use axum::extract::State;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use domain::authz::can_assign;
 use domain::inbox::neutralize_bidi;
 use domain::search::{self, GroupBy, Period, SearchText};
 use domain::{ConversationNumber, limits};
 use store::search::SearchRow;
-use store::tags::CatalogueTag;
+use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{known_language, tag_label};
 use crate::inbox::status_key;
@@ -34,6 +37,10 @@ struct Hit {
     when_date: String,
     preview: Option<String>,
     messages: i64,
+    /// Version montrée : la case d'un geste en lot la renvoie (`WS-12:3`).
+    version: i64,
+    /// Copie d'une ligne déjà montrée dans un groupe précédent : sa case n'est pas envoyée, le script la synchronise.
+    twin: bool,
     /// Encore à traiter (ouverte, en attente ou en pause).
     open: bool,
 }
@@ -66,24 +73,69 @@ struct SearchPage<'a> {
     /// Première ligne affichée : l'aperçu la montre d'abord.
     first: Option<Hit>,
     more: bool,
+    /// Cases et gestes en lot : seulement pour qui peut traiter les demandes.
+    can_bulk: bool,
+    /// Étiquettes actives et personnes qui peuvent recevoir des demandes : (identifiant, nom).
+    bulk_tags: Vec<(String, String)>,
+    bulk_people: Vec<(String, String)>,
+    /// Compte rendu d'un geste en lot : (clé de traduction, demandes changées, restées telles quelles).
+    report: Option<Done>,
+}
+
+/// Compte rendu affiché : (clé de traduction, demandes changées, restées telles quelles).
+type Done = (&'static str, usize, usize);
+
+/// Compte rendu d'un geste en lot lu dans l'adresse : les trois champs ensemble, ou aucun.
+#[derive(Default)]
+struct Report {
+    did: Option<&'static str>,
+    changed: Option<usize>,
+    same: Option<usize>,
+}
+
+impl Report {
+    fn count(value: &str) -> Option<usize> {
+        // Vide : `parse` le refuse ; un signe `+` qu'il accepterait est refusé ici.
+        let digits = value.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| value.parse().ok()).flatten().filter(|n| *n <= limits::BULK_PICKS_MAX)
+    }
+
+    fn done(self) -> Option<Option<Done>> {
+        match (self.did, self.changed, self.same) {
+            (None, None, None) => Some(None),
+            (Some(did), Some(changed), Some(same)) => Some(Some((did, changed, same))),
+            _ => None,
+        }
+    }
 }
 
 /// Paramètres de la page ; `None` : une valeur inconnue ou répétée.
-fn parameters(uri: &Uri) -> Option<(String, GroupBy, Period)> {
+fn parameters(uri: &Uri) -> Option<(String, GroupBy, Period, Option<Done>)> {
     let (mut text, mut by, mut period) = (None, None, None);
+    let mut report = Report::default();
     for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()) {
         let slot_was_empty = match key.as_ref() {
             // Borné avant tout nettoyage : au-delà, ce ne sont plus des mots à chercher.
             "q" => text.replace(value.chars().take(limits::SEARCH_TEXT_MAX_CHARS * 4).collect()).is_none(),
             "by" => by.replace(GroupBy::parse(&value)?).is_none(),
             "period" => period.replace(Period::parse(&value)?).is_none(),
+            "did" => {
+                let key = match value.as_ref() {
+                    "tag" => "search-bulk-tagged",
+                    "assign" => "search-bulk-assigned",
+                    _ => return None,
+                };
+                report.did.replace(key).is_none()
+            }
+            "changed" => report.changed.replace(Report::count(&value)?).is_none(),
+            "same" => report.same.replace(Report::count(&value)?).is_none(),
             _ => true,
         };
         if !slot_was_empty {
             return None;
         }
     }
-    Some((text.unwrap_or_default(), by.unwrap_or(GroupBy::Tag), period.unwrap_or(Period::Recent)))
+    Some((text.unwrap_or_default(), by.unwrap_or(GroupBy::Tag), period.unwrap_or(Period::Recent), report.done()?))
 }
 
 fn hit(row: &SearchRow, me: &str, prefix: &domain::ConversationPrefix, now: i64) -> Option<Hit> {
@@ -112,6 +164,8 @@ fn hit(row: &SearchRow, me: &str, prefix: &domain::ConversationPrefix, now: i64)
         when_date: format!("{year:04}-{month:02}-{day:02}"),
         preview: row.preview.as_deref().and_then(crate::inbox::preview_text),
         messages: row.messages,
+        version: row.version,
+        twin: false,
         open,
     })
 }
@@ -161,7 +215,7 @@ fn title(
 }
 
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
-    let Some((raw, by, period)) = parameters(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
+    let Some((raw, by, period, report)) = parameters(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
     let principal = match signed_in(&state, &headers).await {
         Ok(Some((_, principal))) => principal,
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
@@ -173,6 +227,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     let parsed = SearchText::parse(&raw);
     let too_long = parsed.is_err();
     let text = parsed.clone().ok().flatten();
+    let can_bulk = can_assign(&principal).is_ok();
     let now = state.clock.now();
     let found = async {
         let mut conn = state.pool.acquire().await?;
@@ -181,14 +236,15 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         } else {
             store::search::find(&mut conn, text.as_ref(), period.since(now)).await?
         };
-        let catalogue = if by == GroupBy::Tag {
+        let catalogue = if by == GroupBy::Tag || can_bulk {
             store::tags::list(&mut conn).await.map_err(|_| store::conversation::RepoError::Corrupt)?
         } else {
             Vec::new()
         };
-        Ok::<_, store::conversation::RepoError>((page, catalogue))
+        let people = if can_bulk { store::agents::assignable(&mut conn).await? } else { Vec::new() };
+        Ok::<_, store::conversation::RepoError>((page, catalogue, people))
     };
-    let (page, catalogue) = match found.await {
+    let (page, catalogue, people) = match found.await {
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "recherche illisible");
@@ -214,7 +270,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         format!("q={}&", url::form_urlencoded::byte_serialize(t.as_str().as_bytes()).collect::<String>())
     });
     with_csrf(&state, &headers, |tr, csrf_token| {
-        let groups = grouped
+        let mut groups = grouped
             .into_iter()
             .map(|g| {
                 let assignee = g.members.first().and_then(|i| page.rows.get(*i)).and_then(|r| r.assignee.as_deref());
@@ -226,7 +282,20 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
                 Group { title, title_lang, open, shown: members, rest }
             })
             .collect::<Vec<_>>();
+        // Une seule case envoyée par demande, celle de sa première ligne dans l'ordre de la page.
+        let mut seen = std::collections::HashSet::new();
+        for g in &mut groups {
+            for h in g.shown.iter_mut().chain(g.rest.iter_mut()) {
+                h.twin = !seen.insert(h.number.clone());
+            }
+        }
         let first = groups.first().and_then(|g| g.shown.first()).cloned();
+        let bulk_tags = catalogue
+            .iter()
+            .filter(|t| can_bulk && t.state == TagState::Active)
+            .map(|t| (t.id.as_uuid().to_string(), tag_label(t, tr.lang())))
+            .collect();
+        let bulk_people = people.iter().map(|a| (a.id.clone(), neutralize_bidi(&a.display_name))).collect();
         let ways = GroupBy::ALL.iter().map(|w| (w.as_str(), format!("search-by-{}", w.as_str()))).collect();
         render(&SearchPage {
             tr,
@@ -241,6 +310,10 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
             groups,
             first,
             more: page.more,
+            can_bulk,
+            bulk_tags,
+            bulk_people,
+            report,
         })
     })
 }

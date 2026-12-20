@@ -47,6 +47,9 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-2-1 | P1-T21 (lot T21e1) | `ac_p1_t21_search_matches_subject_contact_and_messages`, `ac_p1_t21_search_results_bounded_newest_first`, `ac_p1_t21_search_text_is_cleaned_and_bounded`, `ac_p1_t21_search_parameters_parse_exactly` |
 | AC-SEARCH-2-2 | P1-T21 (lot T21e1) | `ac_p1_t21_search_rejects_bad_parameters`, `ac_p1_t21_search_requires_session` |
 | AC-SEARCH-2-3 | P1-T21 (lot T21e1) | `ac_p1_t21_search_groups_by_size_empty_last`, `ac_p1_t21_search_groups_one_way_at_a_time`, `ac_p1_t21_search_reachable_from_queue_and_palette`, `ac_p1_t21_search_keyboard_and_preview` (navigateur, FR clair et AR sombre, axe) |
+| AC-SEARCH-3-1 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_picks_parse_and_bound`, `ac_p1_t21_bulk_refuses_bad_requests` |
+| AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
+| AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
 | AC-INBOX-3 | P1-T21 (lot T21a) | `ac_p1_t21_tokens_match_design_reference`, `ac_p1_t21_fonts_served_with_fixed_hash`, `ac_p1_t21_fonts_stylesheet_only_local_urls`, `ac_p1_t21_fonts_applied_without_external_request` (navigateur, FR et AR) ; les contrastes des nouveaux jetons restent vérifiés par le test axe de la ligne AC-INBOX-2 |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4 | `ac_p2_t4_autoresolve_after_168h` |
@@ -141,6 +144,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-ADMIN-2 | P0-T6a (chaîne), P0-T6b (API typée), P0-T6c (export signé), P2-T14 (Object Lock) |
 | F-SEARCH-1 | P2-T5 |
 | F-SEARCH-2 | P1-T21 (lot T21e1) |
+| F-SEARCH-3 | P1-T21 (lot T21e2) |
 
 Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche peut en préciser le cas (`_<cas>`) au moment de les écrire, en mettant ce fichier à jour.
 

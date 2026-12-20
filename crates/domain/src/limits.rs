@@ -575,3 +575,10 @@ pub const SEARCH_PERIOD_DAYS: u32 = 30;
 pub const SEARCH_PREVIEW_CHARS: u16 = 280;
 /// Demandes montrées par groupe avant « N autres ».
 pub const SEARCH_GROUP_SHOWN: usize = 3;
+
+// Gestes en lot de la page « Demandes » (P1-T21e2, SPEC F-SEARCH-3) : au plus tant de demandes par geste, chacune
+// écrite seule. Une seule case est envoyée par demande (une ligne de plusieurs groupes n'en envoie qu'une), plus les
+// champs du geste et de la recherche ; les mots cherchés y comptent jusqu'à 12 octets par caractère encodé.
+pub const BULK_PICKS_MAX: usize = 50;
+pub const BULK_FORM_MAX_FIELDS: usize = BULK_PICKS_MAX + 8;
+pub const BULK_FORM_MAX_BYTES: usize = 16 * KIB;
