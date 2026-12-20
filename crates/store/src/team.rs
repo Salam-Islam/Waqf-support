@@ -254,7 +254,9 @@ async fn set_role_in(
         .await?;
     let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
     details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
-    announce(tx, cap, target, "team.role.changed", "team_role_changed", details, now).await?;
+    // Nommer un administrateur a son annonce à part (demande du propriétaire, 19 déc. 2026).
+    let template = if to == Role::Admin { "team_admin_named" } else { "team_role_changed" };
+    announce(tx, cap, target, "team.role.changed", template, details, now).await?;
     Ok(())
 }
 

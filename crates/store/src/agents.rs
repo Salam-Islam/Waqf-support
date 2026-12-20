@@ -36,6 +36,7 @@ pub async fn create_with_passkey(
     display_name: &DisplayName,
     credential_id: &[u8],
     passkey_json: &str,
+    now: Timestamp,
 ) -> Result<NewAgent, InvitationError> {
     let conn: &mut PgConnection = tx;
     let role = invitation.role();
@@ -57,7 +58,22 @@ pub async fn create_with_passkey(
     .await?;
     let target = AuditTarget::new("agent", id.as_uuid())?;
     let entry = role_entry(AuditActor::Agent(id), "agent.invitation.accepted", Some(target), role)?;
-    audit::append(conn, &entry).await?;
+    let seq = audit::append(conn, &entry).await?;
+    // G5 et demande du propriétaire (19 déc. 2026) : chaque administrateur et propriétaire actif apprend qu'une
+    // personne a rejoint l'équipe ; l'annonce ne porte ni son adresse ni son nom.
+    let template = if matches!(role, Role::Admin | Role::Owner) { "team_admin_joined" } else { "team_member_joined" };
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', $1 || ':' || $2 || ':' || id,
+                jsonb_build_object('template', $1::text, 'agent_id', id::text, 'about', $3::text, 'at_us', $4::bigint)
+         FROM agents WHERE disabled_at IS NULL AND role IN ('admin', 'owner') AND id <> $3::uuid",
+    )
+    .bind(template)
+    .bind(seq)
+    .bind(id.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut *conn)
+    .await?;
     Ok(NewAgent { agent: id })
 }
 

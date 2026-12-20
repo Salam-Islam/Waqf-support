@@ -194,7 +194,7 @@ l'interface : `docker compose run --rm app owner-add --email <adresse> /etc/waqf
 droits en plus sont retirés : un propriétaire les a tous) et `app owner-remove --email <adresse> …` (le compte redevient
 administrateur ; refusé pour le dernier propriétaire actif). Chaque geste écrit `agent.owner.named` ou `agent.owner.removed`
 au journal d'audit (sans l'adresse) et une annonce à la personne, à chaque administrateur et à chaque propriétaire actifs
-(rangée dans l'outbox ; l'email ne part qu'à partir du lot e de P5-T14). Garder au moins deux propriétaires. Un compte de
+(rangée dans l'outbox ; l'email part par la première boîte activée quand `send_replies` est actif, à partir du lot e1b de P5-T14, et une annonce pas partie en 24 heures est abandonnée). Garder au moins deux propriétaires. Un compte de
 propriétaire volé : `owner-remove` (accepté aussi sur un compte déjà désactivé, qui ne compte pas parmi les propriétaires
 actifs), puis désactivation par un autre propriétaire, geste qui n'existe pas encore dans l'interface (écran Équipe, lot d). Limite connue : le rôle SQL `app_rw` peut modifier la table `agents` ; G9 tient au code (aucune route n'écrit
 `owner`). Revenir à un binaire antérieur à P5-T14b1 alors qu'un propriétaire existe ferme sa session (rôle inconnu) :
