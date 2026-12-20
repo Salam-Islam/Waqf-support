@@ -246,3 +246,119 @@ async fn ac_p5_t14_team_gestures_disabled_account(pool: PgPool) -> R<()> {
     assert_eq!(get(&app, &format!("/admin/team/{target}"), &admin).await?.0, StatusCode::INTERNAL_SERVER_ERROR);
     Ok(())
 }
+
+/// Droits en plus actifs ou non de `id`, avec leur fin en jours entiers après NOW (`None` = sans fin).
+async fn extras_of(pool: &PgPool, id: &str) -> R<Vec<(String, Option<i64>)>> {
+    Ok(sqlx::query_as(
+        "SELECT grant_name::text,
+                ((extract(epoch FROM ends_at) * 1000000)::bigint - $2) / 86400000000
+         FROM agent_grants WHERE agent_id = $1::uuid ORDER BY grant_name",
+    )
+    .bind(id)
+    .bind(NOW)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// F-RBAC-3 et AC-RBAC-3-1 depuis l'écran Équipe : cocher des droits en plus (date de fin sur D11 seulement), puis
+/// les retirer, en un geste chacun avec sa ré-authentification ; retirer D10 emporte D11.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_extras_from_page(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
+    let (viewer, _) = account(&pool, "v@example.org", "viewer", None).await?;
+    let page = format!("/admin/team/{target}");
+    let html = get(&app, &page, &admin).await?.1;
+    assert!(html.contains(r#"id="team-extras""#) && html.contains(r#"value="bot_publish""#), "{html}");
+    assert!(!html.contains(r#"value="bot_edit" checked"#), "{html}");
+    assert!(!get(&app, &format!("/admin/team/{viewer}"), &admin).await?.1.contains("team-extras"), "agent seulement");
+    let path = format!("{page}/extras");
+    let give = r#"{"give":[{"extra":"bot_edit"},{"extra":"bot_publish","days":30}],"remove":[]}"#;
+    assert_eq!(post(&app, &path, &admin, give, true).await?, StatusCode::UNAUTHORIZED);
+    assert!(extras_of(&pool, &target).await?.is_empty());
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, &path, &admin, give, true).await?, StatusCode::OK);
+    let want = vec![("bot_edit".to_owned(), None), ("bot_publish".to_owned(), Some(30))];
+    assert_eq!(extras_of(&pool, &target).await?, want);
+    assert_eq!(audited(&pool, "team.rights.granted").await?, 1);
+    let html = get(&app, &page, &admin).await?.1;
+    assert!(html.contains(r#"value="bot_edit" checked"#) && html.contains(r#"value="bot_publish" checked"#), "{html}");
+    assert!(html.contains("<time"), "date de fin de D11 : {html}");
+    assert!(html.contains("<li>Modifier le bot</li>"), "droits actifs lisibles avant la ré-authentification : {html}");
+    assert_eq!(post(&app, &path, &admin, give, true).await?, StatusCode::UNAUTHORIZED, "jeton à usage unique");
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, &path, &admin, r#"{"give":[],"remove":["bot_edit"]}"#, true).await?, StatusCode::OK);
+    assert!(extras_of(&pool, &target).await?.is_empty(), "D11 part avec D10");
+    assert_eq!(audited(&pool, "team.rights.revoked").await?, 1);
+    Ok(())
+}
+
+/// AC-RBAC-3-1, G8, G10 : une demande fausse (dépendance, durée, droit inconnu, demande vide) répond 422 sans rien
+/// écrire et garde le jeton ; un compte qui n'est pas agent (403, `may_change`), désactivé (409), à soi ou hors de portée
+/// est refusé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_extras_refused(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (owner, _) = account(&pool, "o@example.org", "owner", None).await?;
+    let (me, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
+    let (viewer, _) = account(&pool, "v@example.org", "viewer", None).await?;
+    let (_, agent) = account(&pool, "c@example.org", "agent", Some(3)).await?;
+    let path = format!("/admin/team/{target}/extras");
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    for wrong in [
+        r#"{"give":[{"extra":"bot_publish"}],"remove":[]}"#,
+        r#"{"give":[{"extra":"bot_edit","days":30}],"remove":[]}"#,
+        r#"{"give":[{"extra":"bot_resume","days":0}],"remove":[]}"#,
+        r#"{"give":[{"extra":"bot_resume","days":91}],"remove":[]}"#,
+        r#"{"give":[{"extra":"chef"}],"remove":[]}"#,
+        r#"{"give":[],"remove":["chef"]}"#,
+        r#"{"give":[],"remove":[]}"#,
+        format!(r#"{{"give":[],"remove":[{}]}}"#, [r#""bulk_reply""#; 9].join(",")).as_str(),
+        r#"{"give":[{"extra":"bot_edit"}],"remove":["bot_edit"]}"#,
+        r#"{"give":[],"remove":["tag_catalog","tag_catalog"]}"#,
+    ] {
+        assert_eq!(post(&app, &path, &admin, wrong, true).await?, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+    // Tout ou rien : un ajout refusé (D14 sans D13) n'a pas retiré ce qui était demandé avec lui.
+    let mixed = r#"{"give":[{"extra":"kb_publish"}],"remove":["tag_catalog"]}"#;
+    sqlx::query(
+        "INSERT INTO agent_grants (agent_id, grant_name, granted_by, granted_at)
+         VALUES ($1::uuid, 'tag_catalog', $2::uuid, to_timestamp($3::bigint / 1000000))",
+    )
+    .bind(&target)
+    .bind(&me)
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    assert_eq!(post(&app, &path, &admin, mixed, true).await?, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(extras_of(&pool, &target).await?, [("tag_catalog".to_owned(), None)]);
+    assert_eq!(audited(&pool, "team.rights.revoked").await?, 0);
+    assert_eq!(post(&app, &format!("/admin/team/{owner}/extras"), &admin, mixed, true).await?, StatusCode::FORBIDDEN);
+    let edit = r#"{"give":[{"extra":"bot_edit"},{"extra":"bot_publish","days":90},{"extra":"bot_resume","days":1}],"remove":[]}"#;
+    assert_eq!(post(&app, &path, &admin, edit, true).await?, StatusCode::OK, "le jeton a survécu aux refus");
+    let bounds = [("bot_edit", None), ("bot_publish", Some(90)), ("bot_resume", Some(1)), ("tag_catalog", None)];
+    let bounds: Vec<(String, Option<i64>)> = bounds.iter().map(|(name, days)| ((*name).to_owned(), *days)).collect();
+    assert_eq!(extras_of(&pool, &target).await?, bounds, "bornes 1 et 90 jours acceptées");
+    let edit = r#"{"give":[{"extra":"bot_edit"}],"remove":[]}"#;
+    for (id, want) in [
+        (&viewer, StatusCode::FORBIDDEN),
+        (&me, StatusCode::FORBIDDEN),
+        (&owner, StatusCode::FORBIDDEN),
+        (&"00000000-0000-0000-0000-000000000000".to_owned(), StatusCode::NOT_FOUND),
+    ] {
+        reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+        assert_eq!(post(&app, &format!("/admin/team/{id}/extras"), &admin, edit, true).await?, want, "{id}");
+    }
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    let access = format!("/admin/team/{target}/access");
+    assert_eq!(post(&app, &access, &admin, r#"{"disabled":true}"#, true).await?, StatusCode::OK);
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, &path, &admin, edit, true).await?, StatusCode::CONFLICT, "compte désactivé");
+    reauthenticated(&pool, "c@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, &path, &agent, edit, true).await?, StatusCode::NOT_FOUND, "sans D16");
+    assert!(extras_of(&pool, &viewer).await?.is_empty() && extras_of(&pool, &owner).await?.is_empty());
+    assert_eq!(audited(&pool, "team.rights.granted").await?, 1);
+    Ok(())
+}

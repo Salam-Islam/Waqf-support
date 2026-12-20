@@ -157,7 +157,25 @@ pub async fn revoke(
     now: Timestamp,
 ) -> Result<(), TeamError> {
     let mut tx = conn.begin().await?;
-    let done = revoke_in(&mut tx, cap, target, extra, now).await;
+    let done = revoke_in(&mut tx, cap, target, &[extra], now).await;
+    finish(tx, done).await
+}
+
+/// Retire `remove` (avec ce qui en dépend) puis coche `give`, tout ou rien : un geste de l'écran Équipe, annoncé
+/// au plus une fois pour les retraits et une fois pour les ajouts (G5).
+pub async fn change_extras(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    give: &[(Extra, GrantLength)],
+    remove: &[Extra],
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = match revoke_in(&mut tx, cap, target, remove, now).await {
+        Ok(()) => grant_in(&mut tx, cap, target, give, now).await,
+        Err(error) => Err(error),
+    };
     finish(tx, done).await
 }
 
@@ -165,12 +183,15 @@ async fn revoke_in(
     tx: &mut Transaction<'_, Postgres>,
     cap: &CanManageTeam,
     target: AgentId,
-    extra: Extra,
+    remove: &[Extra],
     now: Timestamp,
 ) -> Result<(), TeamError> {
     let (role, _) = lock(tx, cap, target).await?;
     rights::may_change(cap.agent(), cap.role(), &TeamChange::SetExtras { target, role })?;
-    let gone: Vec<Extra> = Extra::ALL.into_iter().filter(|e| *e == extra || e.requires() == Some(extra)).collect();
+    let gone: Vec<Extra> = Extra::ALL
+        .into_iter()
+        .filter(|e| remove.contains(e) || e.requires().is_some_and(|needed| remove.contains(&needed)))
+        .collect();
     let gone = drop_grants(tx, target, &gone).await?;
     if gone.is_empty() {
         return Ok(());

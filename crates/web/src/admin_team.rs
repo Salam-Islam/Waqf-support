@@ -45,7 +45,7 @@ struct TeamPage<'a> {
     max: u16,
 }
 
-fn day(at: Timestamp) -> String {
+pub(crate) fn day(at: Timestamp) -> String {
     let (year, month, day) = utc_date(at.as_unix_micros());
     format!("{year:04}-{month:02}-{day:02}")
 }
@@ -60,7 +60,7 @@ pub(crate) fn role_key(role: Role) -> &'static str {
     }
 }
 
-fn extra_key(extra: Extra) -> &'static str {
+pub(crate) fn extra_key(extra: Extra) -> &'static str {
     match extra {
         Extra::EditBot => "team-extra-bot-edit",
         Extra::PublishBot => "team-extra-bot-publish",

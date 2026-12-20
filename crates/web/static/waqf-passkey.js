@@ -102,6 +102,27 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   gesture("team-role", "role", (f) => ({ role: f.elements.role.value }));
   gesture("team-access", "access", (f) => ({ disabled: f.dataset.disabled === "true" }));
+  // Droits en plus : on envoie ce qui change (cochés en plus, décochés) ; les raccourcis cochent deux cases.
+  for (const button of document.querySelectorAll("#team-extras [data-shortcut]")) {
+    button.addEventListener("click", () => {
+      for (const value of button.dataset.shortcut.split(" ")) {
+        const box = button.form.querySelector(`input[name="extra"][value="${value}"]`);
+        if (box) box.checked = true;
+      }
+    });
+  }
+  gesture("team-extras", "extras", (f) => {
+    const boxes = [...f.querySelectorAll('input[name="extra"]')];
+    return {
+      give: boxes
+        .filter((box) => box.checked && !("held" in box.dataset))
+        .map((box) => {
+          const days = f.elements[`days-${box.value}`]?.value;
+          return days ? { extra: box.value, days: Number(days) } : { extra: box.value };
+        }),
+      remove: boxes.filter((box) => !box.checked && "held" in box.dataset).map((box) => box.value),
+    };
+  });
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
