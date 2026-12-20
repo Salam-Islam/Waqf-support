@@ -72,4 +72,8 @@ fn ac_p0_t2_limits_match_docs() {
     ); // PLAN P1-T12
     assert_eq!((limits::RESPONSE_LIST_MAX, limits::RESPONSE_FORM_MAX_BYTES), (500, 96 * 1024)); // PLAN P1-T12c
     assert_eq!((limits::PAROLE_MAX_CHARS, limits::PAROLE_MAX_WORDS, limits::PAROLE_FORM_MAX_BYTES), (200, 24, 3_424)); // P1-T21d2
+    assert_eq!(
+        (limits::BULK_PICKS_MAX, limits::BULK_FORM_MAX_FIELDS, limits::BULK_FORM_MAX_BYTES),
+        (50, 58, 16 * 1024)
+    ); // P1-T21e2
 }

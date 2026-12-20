@@ -30,6 +30,8 @@ pub struct SearchRow {
     pub preview: Option<String>,
     /// Identifiants des étiquettes posées.
     pub tags: Vec<String>,
+    /// Version de la demande (verrou optimiste) : un geste en lot la renvoie telle que la page l'a montrée.
+    pub version: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +72,7 @@ pub async fn find(
                  FROM messages m WHERE m.conversation_id = c.id AND m.kind = 'inbound' AND m.author_contact_id = c.contact_id
                  ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
                 array(SELECT t.tag_id::text FROM conversation_tags t WHERE t.conversation_id = c.id
-                      ORDER BY t.tag_id LIMIT $5) AS tags
+                      ORDER BY t.tag_id LIMIT $5) AS tags, c.version
          FROM hit h
          JOIN conversations c ON c.id = h.id
          JOIN contacts ct ON ct.id = c.contact_id

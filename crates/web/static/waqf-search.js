@@ -1,7 +1,8 @@
 // Page « Demandes » (P1-T21e1, SPEC F-SEARCH-2) : l'aperçu suit la ligne choisie, au clavier ou à la souris ; « / » va
 // au champ, ↑ ↓ (ou j k) passent d'une ligne à l'autre, Entrée ouvre (lien natif), Échap revient à ma file. Sans ce
 // script, la page marche : l'aperçu montre la première demande et chaque ligne est un lien. Le texte de l'aperçu est
-// copié d'un `<template>` déjà échappé par le serveur, jamais par innerHTML.
+// copié d'un `<template>` déjà échappé par le serveur, jamais par innerHTML. Gestes en lot (P1-T21e2) : une demande de
+// plusieurs groupes est cochée partout à la fois, le titre des gestes dit combien sont cochées, `x` coche la ligne choisie.
 "use strict";
 (() => {
   document.addEventListener("DOMContentLoaded", () => {
@@ -22,9 +23,35 @@
       for (const other of page.querySelectorAll(".res.ici")) other.classList.remove("ici");
       row.classList.add("ici");
     };
+    // Toutes les cases, copies comprises (une seule par demande porte `name="pick"` et part avec le geste).
+    const picks = () => Array.from(page.querySelectorAll("input.pick"));
+    const counted = document.getElementById("lot-compte");
+    const recount = () => {
+      if (counted) counted.textContent = String(new Set(picks().filter((p) => p.checked).map((p) => p.value)).size);
+    };
+    page.addEventListener("change", (event) => {
+      const box = event.target;
+      if (!(box instanceof HTMLInputElement) || !box.classList.contains("pick")) return;
+      for (const twin of picks()) if (twin.value === box.value) twin.checked = box.checked;
+      recount();
+    });
+    recount();
+    // Restauration du navigateur (retour arrière) : les cases reviennent après DOMContentLoaded.
+    window.addEventListener("pageshow", recount);
+    const toggle = () => {
+      const row = document.activeElement instanceof Element ? document.activeElement.closest(".ligne") : null;
+      const box = (row || page.querySelector(".res.ici")?.closest(".ligne"))?.querySelector("input.pick");
+      if (!(box instanceof HTMLInputElement)) return false;
+      box.checked = !box.checked;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    };
     const rows = () => Array.from(page.querySelectorAll("a.res")).filter((a) => a.getClientRects().length > 0);
     page.addEventListener("focusin", (event) => {
       if (event.target instanceof HTMLAnchorElement && event.target.classList.contains("res")) show(event.target);
+      // La case d'une ligne montre aussi sa demande.
+      const row = event.target instanceof HTMLInputElement ? event.target.closest(".ligne")?.querySelector("a.res") : null;
+      if (row instanceof HTMLAnchorElement) show(row);
     });
     // La souris ne compte que si elle bouge vraiment : un défilement au clavier passe des lignes sous un pointeur immobile.
     let last = "";
@@ -46,7 +73,9 @@
     const move = (step) => {
       const list = rows();
       if (list.length === 0) return false;
-      const at = list.indexOf(document.activeElement);
+      const active = document.activeElement;
+      const from = active instanceof Element ? active.closest(".ligne")?.querySelector("a.res") || active : active;
+      const at = list.indexOf(from);
       const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : Math.min(Math.max(at + step, 0), list.length - 1);
       list[next].focus();
       list[next].scrollIntoView({ block: "nearest" });
@@ -55,7 +84,8 @@
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       if (document.querySelector("dialog[open]")) return;
-      const typing = event.target instanceof Element && event.target.closest("input, textarea, select");
+      // Une case cochée n'est pas un champ de saisie : les flèches, j, k et x y restent actives.
+      const typing = event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea, select');
       let acted = false;
       if (event.key === "Escape") {
         // Dans le champ rempli, Échap le vide ; ailleurs, retour à ma file.
@@ -68,6 +98,8 @@
         acted = move(-1);
       } else if (!typing && single() && (event.key === "j" || event.key === "k")) {
         acted = move(event.key === "j" ? 1 : -1);
+      } else if (!typing && single() && event.key === "x") {
+        acted = toggle();
       } else if (!typing && single() && event.key === "/") {
         field.focus();
         field.select();

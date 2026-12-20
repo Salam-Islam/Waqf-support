@@ -32,6 +32,7 @@ mod response_insert;
 mod response_manage;
 mod responses_page;
 mod search;
+mod search_bulk;
 pub use os_rng::probe_token;
 mod passkeys;
 pub mod pending;
@@ -184,6 +185,7 @@ fn build(
         .route("/reauth", post(reauth::finish))
         .route("/inbox", get(inbox::page))
         .route("/search", get(search::page))
+        .route("/search/bulk", post(search_bulk::post).layer(DefaultBodyLimit::max(limits::BULK_FORM_MAX_BYTES)))
         .route("/parole", post(parole::understand).layer(DefaultBodyLimit::max(limits::PAROLE_FORM_MAX_BYTES)))
         .route("/c/{number}", get(conversation_page::page))
         .route("/c/{number}/history", get(history::page))

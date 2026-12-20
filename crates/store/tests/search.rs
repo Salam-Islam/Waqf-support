@@ -111,6 +111,8 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
     // Rien à chercher : toute la période, sans les indésirables.
     assert_eq!(found(&pool, "", recent).await?.len(), 7);
     // La ligne porte de quoi l'afficher et la ranger.
+    // … et la version qu'un geste en lot devra retrouver (P1-T21e2).
+    sqlx::query("UPDATE conversations SET version = 7 WHERE number = $1").bind(inbound).execute(&pool).await?;
     let mut conn = pool.acquire().await?;
     let page = search::find(&mut conn, SearchText::parse("boîtier")?.as_ref(), None).await?;
     let row = page.rows.first().ok_or("aucune ligne")?;
@@ -120,6 +122,7 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
         ("open", 2, Some("Le boîtier ne s'allume plus, l'écran reste noir"))
     );
     assert!(row.tags.is_empty() && row.assignee_id.is_none() && !page.more);
+    assert_eq!(row.version, 7);
     Ok(())
 }
 

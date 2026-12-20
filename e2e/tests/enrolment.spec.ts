@@ -2365,3 +2365,67 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+test("ac_p1_t21_bulk_keyboard_and_mouse", async ({ browser }, info) => {
+  // P1-T21e2 (CIBLE écran 09) : cocher une ligne à la souris et une autre avec « x » fait paraître les gestes et leur
+  // nombre ; une demande de deux groupes est cochée dans les deux ; « Étiqueter » revient sur la même recherche avec le
+  // compte rendu, et les demandes sont dans le groupe de l'étiquette. Axe vert, FR clair et AR sombre, gestes visibles.
+  const word = `veilleuse${Date.now()}`;
+  const tags = sql(`INSERT INTO tags (slug, label, color) VALUES
+      ('lot-a-${word}', '{"fr":"lot A ${word}","ar":"دفعة أ","en":"batch A"}', '#2e7d32'),
+      ('lot-b-${word}', '{"fr":"lot B ${word}","ar":"دفعة ب","en":"batch B"}', '#2e7d32') RETURNING id`)
+    .trim()
+    .split("\n");
+  const first = replyableConversation(`Première ${word}`);
+  const second = replyableConversation(`Seconde ${word}`);
+  const third = replyableConversation(`Troisième ${word}`);
+  sql(`UPDATE conversations SET updated_at = now() - (number - ${first}) * interval '-1 minute'
+       WHERE number IN (${first}, ${second}, ${third})`);
+  // La troisième est dans les deux groupes.
+  sql(`INSERT INTO conversation_tags (conversation_id, tag_id)
+       SELECT c.id, t::uuid FROM conversations c, unnest(ARRAY['${tags[0]}', '${tags[1]}']) AS t WHERE c.number = ${third}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/search?q=${word}&period=all`);
+  const bar = tab.locator("section.lot");
+  await expect(bar).toBeHidden();
+  const boxes = tab.locator(`input.pick[value^="WS-${third}:"]`);
+  await expect(boxes).toHaveCount(2);
+  // Souris : cocher la troisième dans son premier groupe la coche aussi dans l'autre.
+  await boxes.first().check();
+  await expect(boxes.nth(1)).toBeChecked();
+  await expect(bar).toBeVisible();
+  await expect(tab.locator("#lot-compte")).toHaveText("1");
+  // Clavier : « x » sur la ligne choisie, puis encore « x » pour décocher, puis « x » de nouveau.
+  const row = tab.locator(`a.res[href="/c/WS-${first}"]`);
+  await row.focus();
+  await tab.keyboard.press("x");
+  await expect(tab.locator(`input[name="pick"][value^="WS-${first}:"]`)).toBeChecked();
+  await expect(tab.locator("#lot-compte")).toHaveText("2");
+  await tab.keyboard.press("x");
+  await expect(tab.locator("#lot-compte")).toHaveText("1");
+  await tab.keyboard.press("x");
+  await expect(tab.locator("#lot-compte")).toHaveText("2");
+  // Les flèches marchent encore depuis une case.
+  await tab.locator(`input[name="pick"][value^="WS-${first}:"]`).focus();
+  await tab.keyboard.press("ArrowDown");
+  await expect(tab.locator("a.res:focus")).toHaveCount(1);
+  await tab.getByLabel("Étiquette à poser").selectOption({ label: `lot A ${word}` });
+  await tab.getByRole("button", { name: "Étiqueter" }).click();
+  await expect(tab.locator("#bulk-result")).toHaveText("Demandes étiquetées : 1 · restées telles quelles : 1");
+  await expect(tab).toHaveURL(new RegExp(`q=${word}&by=tag&period=all&did=tag&changed=1&same=1`));
+  const group = tab.locator("section.groupe", { hasText: `lot A ${word}` });
+  await expect(group.locator(`a.res[href="/c/WS-${first}"]`)).toHaveCount(1);
+  await expect(group.locator(`a.res[href="/c/WS-${second}"]`)).toHaveCount(0);
+  // Aucune case cochée après le retour : les gestes disparaissent.
+  await expect(bar).toBeHidden();
+  await context.close();
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+    await tab.goto(`/search?q=${word}&period=all&did=assign&changed=2&same=0`);
+    await tab.locator('input[name="pick"]').first().check();
+    await expect(tab.locator("section.lot")).toBeVisible();
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await context.close();
+  }
+});
