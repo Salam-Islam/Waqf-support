@@ -352,11 +352,13 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 }
 
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
+/// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, après les réponses (leur alerte est dans `jobs::notices`).
 async fn send_replies(
     pool: sqlx::PgPool,
     credentials_dir: PathBuf,
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
+    origin: String,
     mut pause: StopPause,
 ) -> Exit {
     let open = jobs::outbox::smtp_opener(&credentials_dir);
@@ -368,6 +370,9 @@ async fn send_replies(
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
+        }
+        if let (_, Err(error)) = jobs::notices::run_batch(&pool, &origin, &open, &web::SystemClock).await {
+            tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
         }
     })
     .await;
@@ -834,7 +839,10 @@ async fn main() -> Result<ExitCode> {
             let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             let pool = jobs_pool.clone();
-            let start = move |pause| send_replies(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
+            let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+            let start = move |pause| {
+                send_replies(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), origin.clone(), pause)
+            };
             tasks.push(("envoi", spawn_supervised("envoi", start, pause.clone())));
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
