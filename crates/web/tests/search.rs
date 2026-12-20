@@ -267,6 +267,18 @@ async fn ac_p1_t21_search_groups_one_way_at_a_time(pool: PgPool) -> R<()> {
     assert!(html.contains("Mon écran ne s&#39;allume plus &#60;script&#62;"), "{html}");
     assert!(!html.contains("<script>\n") && !html.contains("plus <script>"), "{html}");
     assert!(html.contains(&format!(r#"id="apercu-open" href="/c/{}""#, ws(a))), "{html}");
+    // Par personne, une demande résolue va dans son propre groupe, même si elle m'est attribuée.
+    let h = conv(&pool, "Hamza", "Écran réparé", Some(&agent.id), Some("fr"), 400).await?;
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system' WHERE number = $1")
+        .bind(h)
+        .execute(&pool)
+        .await?;
+    let titles: Vec<String> =
+        groups(&get(&app, &format!("{q}&by=person"), Some(&agent), "fr").await?.1).into_iter().map(|g| g.0).collect();
+    assert_eq!(
+        titles,
+        ["à moi · 1 1 en cours", "yanis · 1 1 en cours", "résolues ou fermées · 1 0 en cours", "libres · 3 3 en cours"]
+    );
     Ok(())
 }
 
