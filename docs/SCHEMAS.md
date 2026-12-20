@@ -233,7 +233,7 @@ flowchart TB
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
-| `envoi` | si `send_replies = true` | envoie les réponses en file (§6) |
+| `envoi` | si `send_replies = true` | envoie les réponses en file (§6), puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |

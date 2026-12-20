@@ -1,0 +1,235 @@
+//! P5-T14e1 : travailleur des annonces d'équipe par email (SECURITY §4 G5, EMAIL §4.5). Faux expéditeur en mémoire,
+//! base jetable. Données inventées, domaines `example.*`.
+
+use std::sync::Mutex;
+
+use domain::authz::can_manage_team;
+use domain::parsed::ParseOutcome;
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::{AgentId, Role, Timestamp};
+use jobs::notices::run_batch;
+use jobs::outbox::Outcome;
+use sqlx::PgPool;
+
+type Error = Box<dyn std::error::Error>;
+type TestResult = Result<(), Error>;
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+const ADMIN: &str = "0190a8f0-0000-7000-8000-00000000000b";
+const ORIGIN: &str = "https://support.example.org";
+const T0: i64 = 1_796_205_600_000_000;
+
+/// Faux serveur : répond selon la liste `script` (puis succès) et garde chaque message présenté.
+struct Fake {
+    script: Mutex<Vec<Result<(), SendFailure>>>,
+    sent: Mutex<Vec<OutgoingMail>>,
+}
+
+impl Fake {
+    fn new(script: Vec<Result<(), SendFailure>>) -> Self {
+        Self { script: Mutex::new(script), sent: Mutex::new(Vec::new()) }
+    }
+    fn calls(&self) -> Vec<OutgoingMail> {
+        self.sent.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+struct Shared<'a>(&'a Fake);
+
+impl OutboundMail for Shared<'_> {
+    async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
+        if let Ok(mut sent) = self.0.sent.lock() {
+            sent.push(mail.clone());
+        }
+        let mut script = self.0.script.lock().map_err(|_| SendFailure::Network)?;
+        if script.is_empty() { Ok(()) } else { script.remove(0) }
+    }
+}
+
+struct Clock(i64);
+
+impl domain::ports::Clock for Clock {
+    fn now(&self) -> Timestamp {
+        Timestamp::from_unix_micros(self.0).unwrap_or(Timestamp::EPOCH)
+    }
+}
+
+async fn seed(pool: &PgPool, mailbox: bool) -> TestResult {
+    sqlx::raw_sql(
+        "INSERT INTO agents (id, email, display_name, role, locale) VALUES
+           ('0190a8f0-0000-7000-8000-00000000000a', 'zaynab@example.org', 'Zaynab Qorchi', 'agent', 'ar'),
+           ('0190a8f0-0000-7000-8000-00000000000b', 'idriss@example.org', 'Idriss Belhaj', 'admin', 'en'),
+           ('0190a8f0-0000-7000-8000-00000000000c', 'maryam@example.org', 'Maryam Touati', 'owner', 'fr');",
+    )
+    .execute(pool)
+    .await?;
+    if mailbox {
+        add_mailbox(pool).await?;
+    }
+    Ok(())
+}
+
+async fn add_mailbox(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'support@example.org', 'reply.example.org', 'imap.example.org',
+                 993, 'smtp.example.org', 587, 'mailbox-support')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// L'admin passe l'agent en observateur, à T0 : trois annonces (l'agent, l'admin, le propriétaire).
+async fn change(pool: &PgPool) -> TestResult {
+    let admin = can_manage_team(&testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?)?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    store::team::set_role(&mut conn, &admin, AgentId::parse(AGENT)?, Role::Viewer, Timestamp::from_unix_micros(T0)?)
+        .await?;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(())
+}
+
+fn parsed(mail: &OutgoingMail) -> Result<domain::parsed::ParsedEmail, Error> {
+    match mail::parse::parse(&mail.raw, None, &[]) {
+        ParseOutcome::Parsed(email) => Ok(*email),
+        ParseOutcome::Refused(refusal) => Err(format!("{refusal:?}").into()),
+    }
+}
+
+/// Chaque annonce part de la boîte du support vers l'adresse du compte, dans sa langue, marquée automatique, avec
+/// le lien utile : la page de l'équipe pour qui gère, l'outil pour la personne concernée. Elle ne nomme personne et
+/// ne porte aucune autre adresse. La ligne est close.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_notice_emailed(pool: PgPool) -> TestResult {
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, result) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    result?;
+    assert_eq!(handled, 3);
+    let mut seen = Vec::new();
+    for mail in fake.calls() {
+        assert_eq!(mail.from.as_str(), "support@example.org");
+        let email = parsed(&mail)?;
+        let text = email.text.clone().unwrap_or_default();
+        let raw = String::from_utf8_lossy(&mail.raw).into_owned();
+        assert!(raw.contains("Auto-Submitted: auto-generated"), "{raw}");
+        let id = email.message_id.clone().unwrap_or_default();
+        assert!(id.starts_with("notice-") && id.ends_with("@reply.example.org"), "{id}");
+        for secret in ["Zaynab", "Idriss", "Maryam", "Qorchi", "Belhaj", "Touati"] {
+            assert!(!raw.contains(secret) && !text.contains(secret), "{secret}");
+        }
+        let others = ["zaynab@", "idriss@", "maryam@"].into_iter().filter(|a| !mail.to.as_str().starts_with(a));
+        for other in others {
+            assert!(!raw.contains(other), "{other}");
+        }
+        seen.push((mail.to.as_str().to_owned(), email.subject.clone(), text));
+    }
+    seen.sort();
+    let [(admin, admin_subject, admin_text), (owner, owner_subject, owner_text), (agent, agent_subject, agent_text)] =
+        <[_; 3]>::try_from(seen).map_err(|_| "trois emails attendus")?;
+    assert_eq!((admin.as_str(), admin_subject.as_str()), ("idriss@example.org", "Team role change"));
+    assert!(admin_text.contains(
+        "The role of a team member has changed.\r\n\r\nSee the team\r\nhttps://support.example.org/admin/team\r\n"
+    ));
+    assert_eq!((owner.as_str(), owner_subject.as_str()), ("maryam@example.org", "Changement de rôle dans l'équipe"));
+    assert!(owner_text.contains("Le rôle d'un membre de l'équipe a changé."));
+    assert_eq!((agent.as_str(), agent_subject.as_str()), ("zaynab@example.org", "تغيير دور في الفريق"));
+    assert!(agent_text.contains("تغيّر دورك في أداة الدعم."));
+    assert!(agent_text.contains("https://support.example.org/") && !agent_text.contains("/admin/team"));
+    let sent: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL AND lease_until IS NULL")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(sent, 3);
+    Ok(())
+}
+
+/// Sans boîte activée, rien n'est réservé : les annonces attendent. Un refus temporaire est repris plus tard, un
+/// refus définitif clôt la ligne ; aucune autre annonce n'est perdue.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_notice_failures(pool: PgPool) -> TestResult {
+    seed(&pool, false).await?;
+    change(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, result) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (0, 0));
+    let claimed: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE attempts > 0").fetch_one(&pool).await?;
+    assert_eq!(claimed, 0);
+
+    add_mailbox(&pool).await?;
+    let now = T0 + 2_000_000;
+    let fake = Fake::new(vec![
+        Err(SendFailure::Transient { code: Some(451) }),
+        Err(SendFailure::Permanent { code: Some(550) }),
+    ]);
+    let first =
+        jobs::notices::run_once(&pool, ORIGIN, |_| Ok(Shared(&fake)), Timestamp::from_unix_micros(now)?).await?;
+    let second =
+        jobs::notices::run_once(&pool, ORIGIN, |_| Ok(Shared(&fake)), Timestamp::from_unix_micros(now)?).await?;
+    let third =
+        jobs::notices::run_once(&pool, ORIGIN, |_| Ok(Shared(&fake)), Timestamp::from_unix_micros(now)?).await?;
+    let idle = jobs::notices::run_once(&pool, ORIGIN, |_| Ok(Shared(&fake)), Timestamp::from_unix_micros(now)?).await?;
+    assert_eq!([first, second, third, idle], [Outcome::Retry, Outcome::Failed, Outcome::Sent, Outcome::Idle]);
+    let ends: Vec<(Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT send_error, sent_at IS NOT NULL, dead_at IS NOT NULL FROM outbox ORDER BY send_error NULLS FIRST",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        ends,
+        [
+            (None, true, false),
+            (Some("smtp_permanent:550".to_owned()), false, true),
+            (Some("smtp_transient:451".to_owned()), false, false),
+        ]
+    );
+    // Le serveur de la boîte injoignable : l'annonce est rendue sans compter de tentative et le passage s'arrête ;
+    // une panne de la boîte n'épuise pas les tentatives.
+    let later = now + 120_000_000;
+    let refused = jobs::notices::run_once(
+        &pool,
+        ORIGIN,
+        |_| Err::<Shared<'_>, _>(SendFailure::Network),
+        Timestamp::from_unix_micros(later)?,
+    )
+    .await?;
+    assert_eq!(refused, Outcome::Idle);
+    let (attempts, error): (i32, Option<String>) =
+        sqlx::query_as("SELECT attempts, send_error FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((attempts, error.as_deref()), (1, Some("network")));
+    // Un jour plus tard, la reprise n'est jamais partie : le passage l'abandonne au lieu de l'envoyer en retard.
+    let fake = Fake::new(Vec::new());
+    let (handled, result) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0 + 25 * 3_600_000_000)).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (0, 0));
+    let cancelled: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(cancelled, 1);
+    Ok(())
+}
+
+/// Résultat inconnu (coupure après le début du contenu) : l'annonce est close, jamais renvoyée ; les autres partent.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_notice_unknown_not_resent(pool: PgPool) -> TestResult {
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    let fake = Fake::new(vec![Err(SendFailure::Unknown)]);
+    let (handled, result) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (3, 3));
+    let (unknown, sent): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE send_error = 'unknown_result' AND dead_at IS NOT NULL),
+                count(*) FILTER (WHERE sent_at IS NOT NULL) FROM outbox",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((unknown, sent), (1, 2));
+    let (again, _) = run_batch(&pool, ORIGIN, |_| Ok(Shared(&fake)), &Clock(T0 + 3_600_000_000)).await;
+    assert_eq!((again, fake.calls().len()), (0, 3));
+    Ok(())
+}
