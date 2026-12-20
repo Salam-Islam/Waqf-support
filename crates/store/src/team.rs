@@ -81,12 +81,13 @@ async fn invite_in(
     // Même verrou que l'acceptation : aucun compte ne naît de cette adresse entre le contrôle et la validation.
     sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
-    // Déjà un compte, ou déjà un lien vivant pour cette adresse : un seul à la fois.
+    // Déjà un compte, ou déjà un lien en attente pour cette adresse (même suspendu : son créateur n'a plus le droit,
+    // mais pourrait le retrouver) : un seul à la fois.
     let taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents WHERE email = $1::citext)
              OR EXISTS (SELECT 1 FROM agent_invitations i WHERE i.email = $1::citext
-                          AND agent_invitation_acceptable(i, to_timestamp(0) + ($2 / 1000000) * interval '1 second'
-                                                             + ($2 % 1000000) * interval '1 microsecond'))",
+                          AND i.used_at IS NULL AND i.expires_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second'
+                                                                   + ($2 % 1000000) * interval '1 microsecond')",
     )
     .bind(email.as_str())
     .bind(now.as_unix_micros())
@@ -99,6 +100,125 @@ async fn invite_in(
     let entry = role_entry(AuditActor::Agent(cap.agent()), "team.invitation.created", None, role)
         .map_err(|_| TeamError::Corrupt)?;
     audit::append(tx, &entry).await?;
+    Ok(())
+}
+
+/// Invitation encore acceptable, telle que la page d'invitation la montre à qui aurait pu la créer.
+#[derive(Debug)]
+pub struct OpenInvitation {
+    email: String,
+    role: Role,
+    expires_at: Timestamp,
+}
+
+impl OpenInvitation {
+    #[must_use]
+    pub fn email(&self) -> &str {
+        &self.email
+    }
+
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    #[must_use]
+    pub fn expires_at(&self) -> Timestamp {
+        self.expires_at
+    }
+}
+
+/// Rôles avec lesquels l'auteur peut inviter : il ne voit et ne retire que ces invitations-là (G10).
+fn invitable(cap: &CanManageTeam) -> Vec<&'static str> {
+    Role::ALL
+        .into_iter()
+        .filter(|role| rights::may_change(cap.agent(), cap.role(), &TeamChange::Invite { role: *role }).is_ok())
+        .map(|role| role.as_str())
+        .collect()
+}
+
+/// Les liens ni utilisés ni expirés que l'auteur aurait pu créer (même suspendus parce que leur créateur a perdu son
+/// rôle : ils revivraient s'il le retrouvait), le plus proche de sa fin d'abord, au plus `max` ; `true` si la liste
+/// est coupée.
+pub async fn open_invitations(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    max: u16,
+    now: Timestamp,
+) -> Result<(Vec<OpenInvitation>, bool), TeamError> {
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT i.email::text, i.role::text, (extract(epoch FROM i.expires_at) * 1000000)::bigint
+         FROM agent_invitations i
+         WHERE i.role::text = ANY($1)
+           AND i.used_at IS NULL AND i.expires_at > to_timestamp(0) + ($2 / 1000000) * interval '1 second'
+                                                     + ($2 % 1000000) * interval '1 microsecond'
+         ORDER BY i.expires_at, i.email LIMIT $3",
+    )
+    .bind(invitable(cap))
+    .bind(now.as_unix_micros())
+    .bind(i64::from(max) + 1)
+    .fetch_all(conn)
+    .await?;
+    let cut = rows.len() > usize::from(max);
+    let open = rows
+        .into_iter()
+        .take(usize::from(max))
+        .map(|(email, role, end)| {
+            let role = Role::parse(&role).ok_or(TeamError::Corrupt)?;
+            let expires_at = Timestamp::from_unix_micros(end).map_err(|_| TeamError::Corrupt)?;
+            Ok(OpenInvitation { email, role, expires_at })
+        })
+        .collect::<Result<Vec<_>, TeamError>>()?;
+    Ok((open, cut))
+}
+
+/// Retire les liens en attente (même suspendus) envoyés à cette adresse avec un rôle que l'auteur peut donner ;
+/// sinon `NotFound`. Une entrée de journal par lien, avec son rôle et son créateur.
+pub async fn revoke_invitation(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    email: &EmailAddress,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = revoke_invitation_in(&mut tx, cap, email, now).await;
+    finish(tx, done).await
+}
+
+async fn revoke_invitation_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    email: &EmailAddress,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    lock(tx, cap, cap.agent()).await?;
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
+    let gone: Vec<(String, Option<String>)> = sqlx::query_as(
+        "DELETE FROM agent_invitations i
+         WHERE i.email = $1::citext AND i.role::text = ANY($2)
+           AND i.used_at IS NULL AND i.expires_at > to_timestamp(0) + ($3 / 1000000) * interval '1 second'
+                                                     + ($3 % 1000000) * interval '1 microsecond'
+         RETURNING i.role::text, i.created_by::text",
+    )
+    .bind(email.as_str())
+    .bind(invitable(cap))
+    .bind(now.as_unix_micros())
+    .fetch_all(&mut **tx)
+    .await?;
+    if gone.is_empty() {
+        return Err(TeamError::NotFound);
+    }
+    for (role, created_by) in gone {
+        let role = Role::parse(&role).ok_or(TeamError::Corrupt)?;
+        let mut entry = role_entry(AuditActor::Agent(cap.agent()), "team.invitation.revoked", None, role)
+            .map_err(|_| TeamError::Corrupt)?;
+        if let Some(by) = created_by.as_deref().and_then(|id| AgentId::parse(id).ok()) {
+            let key = AuditCode::from_static("created_by").map_err(|_| TeamError::Corrupt)?;
+            entry.details.insert(key, AuditValue::Id(by.as_uuid())).map_err(|_| TeamError::Corrupt)?;
+        }
+        audit::append(tx, &entry).await?;
+    }
     Ok(())
 }
 
@@ -134,7 +254,9 @@ async fn set_role_in(
         .await?;
     let mut details = revoked(&drop_grants(tx, target, &Extra::ALL).await?)?;
     details.extend([("from", code(from.as_str())?), ("to", code(to.as_str())?)]);
-    announce(tx, cap, target, "team.role.changed", "team_role_changed", details, now).await?;
+    // Nommer un administrateur a son annonce à part (demande du propriétaire, 19 déc. 2026).
+    let template = if to == Role::Admin { "team_admin_named" } else { "team_role_changed" };
+    announce(tx, cap, target, "team.role.changed", template, details, now).await?;
     Ok(())
 }
 

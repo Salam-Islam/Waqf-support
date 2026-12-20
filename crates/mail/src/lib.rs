@@ -4,6 +4,7 @@ pub mod compose;
 pub mod html;
 pub mod imap;
 pub mod memory;
+pub mod notice;
 pub mod parse;
 pub mod reply;
 pub mod secret;

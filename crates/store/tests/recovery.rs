@@ -254,7 +254,7 @@ async fn ac_p0_t8b_recovery_codes_issued_at_enrolment(pool: PgPool) -> R<()> {
     let accepted = invitations::accept(&mut tx, &token, at(NOW)?).await?;
     let id = AgentId::parse("0193a0f8-0000-7000-8000-000000000001")?;
     let name = DisplayName::parse("Aïcha")?;
-    let new = store::agents::create_with_passkey(&mut tx, accepted, id, &name, &[1; 16], "{}").await?;
+    let new = store::agents::create_with_passkey(&mut tx, accepted, id, &name, &[1; 16], "{}", at(NOW)?).await?;
     assert_eq!(new.agent(), id);
     recovery::replace(&mut tx, CodesOwner::NewAgent(&new), &codes(1), at(NOW)?).await?;
     tx.commit().await?;

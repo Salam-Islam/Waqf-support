@@ -134,7 +134,8 @@ pub(crate) async fn passkey(
         let mut tx = state.pool.begin().await?;
         let inv = invitations::accept(&mut tx, &hash, now).await?;
         let (id, name) = (enrolment.agent_id, &enrolment.display_name);
-        let new = store::agents::create_with_passkey(&mut tx, inv, id, name, passkey.cred_id(), &passkey_json).await?;
+        let new =
+            store::agents::create_with_passkey(&mut tx, inv, id, name, passkey.cred_id(), &passkey_json, now).await?;
         if !recovery::replace(&mut tx, CodesOwner::NewAgent(&new), codes.hashes(), now).await? {
             return Err(InvitationError::RecoveryCodes(store::sessions::SessionError::Corrupt));
         }

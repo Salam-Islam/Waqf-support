@@ -551,6 +551,13 @@ pub const GRANT_MIN_DAYS: u16 = 1;
 pub const GRANT_MAX_DAYS: u16 = 90;
 /// Écran Équipe (P5-T14d2b) : corps JSON d'un geste sur un compte (rôle, accès, au plus huit droits en plus).
 pub const TEAM_FORM_MAX_BYTES: usize = KIB;
+/// Page d'invitation (P5-T14d2b4) : liens vivants montrés au plus.
+pub const OPEN_INVITATIONS_MAX: u16 = 100;
+/// Annonces d'équipe par email (P5-T14e1) : une annonce pas encore partie après ce délai est abandonnée (elle
+/// tromperait, arrivée trop tard). Compté depuis l'instant du changement (`at_us`), sinon depuis la mise en file.
+pub const NOTICE_MAX_AGE: Duration = Duration::from_hours(24);
+/// Annonces d'équipe (P5-T14e1a) : lignes closes ou abandonnées au plus, de chaque sorte, par balayage.
+pub const NOTICE_SWEEP_MAX: u32 = 100;
 
 // Barre de parole (P1-T21d2) : une phrase d'ordre, pas un texte. Au-delà, rien n'est compris.
 pub const PAROLE_MAX_CHARS: usize = 200;

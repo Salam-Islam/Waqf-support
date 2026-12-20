@@ -52,6 +52,12 @@ impl From<sqlx::Error> for OutboxError {
     }
 }
 
+/// La capacité du travailleur d'envoi, créée seulement dans ce fichier (garde `ac_p1_t9c_…`). Les annonces d'équipe
+/// (`crate::notices`, P5-T14e1) partent dans la même boucle d'envoi et la reçoivent d'ici.
+pub(crate) fn send_capability() -> CanRecordSend {
+    CanRecordSend::for_send_worker()
+}
+
 /// Un passage d'envoi : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
 /// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu).

@@ -1,0 +1,126 @@
+//! Travailleur des annonces d'équipe par email (P5-T14e1, SECURITY §4 G5, EMAIL §4.5) : réserve une annonce
+//! (`store::notices::claim`), compose l'email dans la langue de la personne qui lit (`mail::notice`), l'envoie par la
+//! première boîte activée, puis note l'issue. Chaque passage commence par un balayage (`store::notices::sweep`) dont
+//! le compte est journalisé en alerte. Sans boîte activée, rien n'est réservé : les annonces attendent, et sont
+//! abandonnées au bout de `NOTICE_MAX_AGE`. Ni l'adresse ni le contenu ne sont journalisés.
+
+use domain::limits;
+use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
+use domain::timestamp::Timestamp;
+use domain::{EmailAddress, Locale};
+use mail::compose::DEFAULT_LOCALE;
+use mail::notice::{OutgoingNotice, compose};
+use sqlx::PgPool;
+use store::conversation::RepoError;
+use store::notices::{self, ClaimedNotice};
+use store::send::MailboxSmtp;
+
+use crate::outbox::Outcome;
+
+/// Un passage : une annonce à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus rien à envoyer.
+/// Rend le nombre d'annonces prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu le passage.
+pub async fn run_batch<S, F, C>(pool: &PgPool, origin: &str, open: F, clock: &C) -> (u64, Result<(), RepoError>)
+where
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+    C: Clock,
+{
+    // Ce qui ne partira pas se voit : une annonce G5 abandonnée est une alerte (des nombres, aucune donnée personnelle).
+    let swept = match notices::sweep(pool, &crate::outbox::send_capability(), clock.now()).await {
+        Ok(swept) => swept,
+        Err(error) => return (0, Err(error)),
+    };
+    if swept.alert() {
+        tracing::warn!(
+            lost = swept.lost,
+            exhausted = swept.exhausted,
+            stale = swept.stale,
+            ineligible = swept.ineligible,
+            "annonces d'équipe qui ne partiront pas"
+        );
+    }
+    let mut handled = 0;
+    for _ in 0..limits::OUTBOX_BATCH_MAX {
+        match run_once(pool, origin, &open, clock.now()).await {
+            Ok(Outcome::Idle) => break,
+            Ok(_) => handled += 1,
+            Err(error) => return (handled, Err(error)),
+        }
+    }
+    (handled, Ok(()))
+}
+
+/// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois).
+pub async fn run_once<S, F>(pool: &PgPool, origin: &str, open: F, now: Timestamp) -> Result<Outcome, RepoError>
+where
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+{
+    let cap = crate::outbox::send_capability();
+    let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
+    let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
+    let mail = match prepare(&mailbox, &claimed, origin, now) {
+        Ok(mail) => mail,
+        Err(code) => {
+            tracing::warn!(code, "annonce abandonnée avant l'envoi");
+            notices::finish_failed(pool, &cap, &claimed, code, None, now).await?;
+            return Ok(Outcome::Failed);
+        }
+    };
+    let sender = match open(&mailbox) {
+        Ok(sender) => sender,
+        Err(failure) => {
+            // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
+            // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
+            tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces injoignable");
+            let delay = std::time::Duration::from_secs(limits::OUTBOX_BACKOFF_SECS.first().copied().unwrap_or(60));
+            notices::release(pool, &cap, &claimed, &failure.error_code(), delay, now).await?;
+            return Ok(Outcome::Idle);
+        }
+    };
+    let failure = match sender.send(&mail).await {
+        Ok(()) => {
+            // Une base gênée juste après l'envoi laisse la ligne finir « résultat inconnu » au bail échu : une fausse
+            // alerte au balayage, jamais un renvoi (choix de simplicité, DECISIONS).
+            let recorded = notices::finish_sent(pool, &cap, &claimed, now).await?;
+            if recorded {
+                return Ok(Outcome::Sent);
+            }
+            // Le bail avait expiré et le balayage a clos la ligne : elle reste « résultat inconnu ».
+            tracing::warn!("annonce envoyée après la fin de sa ligne : résultat inconnu");
+            return Ok(Outcome::Failed);
+        }
+        Err(failure) => failure,
+    };
+    let retry = failure.retry_after(claimed.attempts);
+    tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une annonce échoué");
+    notices::finish_failed(pool, &cap, &claimed, &failure.error_code(), retry, now).await?;
+    Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+}
+
+/// Le courriel à envoyer, ou le code d'échec définitif (`outbox.send_error`).
+fn prepare(
+    mailbox: &MailboxSmtp,
+    claimed: &ClaimedNotice,
+    origin: &str,
+    now: Timestamp,
+) -> Result<OutgoingMail, &'static str> {
+    const COMPOSE: &str = "compose_failed";
+    let to = EmailAddress::parse(&claimed.to).map_err(|_| "no_recipient")?;
+    let from = EmailAddress::parse(&mailbox.address).map_err(|_| COMPOSE)?;
+    // `agents.locale` est fermé par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
+    let locale = Locale::parse(&claimed.locale).or_else(|_| Locale::parse(DEFAULT_LOCALE)).map_err(|_| COMPOSE)?;
+    let notice = OutgoingNotice {
+        mailbox: &from,
+        reply_domain: &mailbox.reply_domain,
+        to: &to,
+        outbox_id: &claimed.outbox_id,
+        notice: claimed.notice,
+        reader: claimed.reader,
+        locale: &locale,
+        origin,
+        now,
+    };
+    let composed = compose(&notice).map_err(|_| COMPOSE)?;
+    Ok(OutgoingMail { from, to, raw: composed.raw })
+}
