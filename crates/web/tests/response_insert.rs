@@ -367,3 +367,100 @@ async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
     assert!(!page.contains("prop-gestes"), "{page}");
     Ok(())
 }
+
+/// Écran 08 (P1-T21f1, CIBLE §8) : la liste de la palette donne, pour chaque réponse, ses langues dans l'ordre de l'outil,
+/// celles dont la traduction est à revoir (le français a changé depuis), et la langue choisie d'office pour ce contact.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_insert_list_offers_languages(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    create(&app, &editor, "Adhan", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let target = format!("/responses/{id}/revise");
+    for (lang, expected, source, body) in [
+        ("en", "", "1", "See the help page."),
+        ("ar", "", "1", "انظر المساعدة."),
+        ("fr", "1", "", "Voir l'aide, page des horaires."),
+        ("en", "1", "2", "See the prayer times help page."),
+    ] {
+        let sent = revise(lang, expected, source, body, "");
+        assert_eq!(post(&app, &target, &editor, &sent, true).await?.0, StatusCode::OK, "{lang} {expected}");
+    }
+    let arabic = conversation(&pool, Some("Yusuf"), Some("ar")).await?;
+    let listed = json(&get(&app, &format!("/c/{arabic}/responses"), &editor).await?.1)?;
+    let rows = listed["rows"].as_array().ok_or("liste")?;
+    let horaires = rows.iter().find(|r| r["title"] == "Horaires").ok_or("Horaires")?;
+    assert_eq!(
+        horaires["langs"],
+        serde_json::json!([
+            { "code": "fr", "late": false },
+            { "code": "ar", "late": true },
+            { "code": "en", "late": false },
+        ])
+    );
+    assert_eq!(
+        (horaires["pick"].clone(), horaires["fallback"].clone()),
+        (serde_json::json!("ar"), serde_json::json!(false))
+    );
+    // Le français seul : choisi d'office, en repli, pour un contact arabe.
+    let adhan = rows.iter().find(|r| r["title"] == "Adhan").ok_or("Adhan")?;
+    assert_eq!(adhan["langs"], serde_json::json!([{ "code": "fr", "late": false }]));
+    assert_eq!((adhan["pick"].clone(), adhan["fallback"].clone()), (serde_json::json!("fr"), serde_json::json!(true)));
+    // Langue inconnue : l'anglais, en repli.
+    let unknown = conversation(&pool, Some("Nadia"), None).await?;
+    let listed = json(&get(&app, &format!("/c/{unknown}/responses"), &editor).await?.1)?;
+    let horaires = listed["rows"].as_array().ok_or("liste")?.iter().find(|r| r["title"] == "Horaires").ok_or("H")?;
+    assert_eq!(
+        (horaires["pick"].clone(), horaires["fallback"].clone()),
+        (serde_json::json!("en"), serde_json::json!(true))
+    );
+    Ok(())
+}
+
+/// L'agent prend une autre langue que celle choisie d'office (`?lang=`) : pas de repli annoncé, mais une traduction à
+/// revoir est signalée (`late`). Une langue que la réponse n'a pas, ou mal écrite, est refusée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_insert_in_chosen_language(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let target = format!("/responses/{id}/revise");
+    for (lang, expected, source, body) in [("ar", "", "1", "انظر المساعدة."), ("fr", "1", "", "Voir l'aide.")]
+    {
+        let sent = revise(lang, expected, source, body, "");
+        assert_eq!(post(&app, &target, &editor, &sent, true).await?.0, StatusCode::OK, "{lang}");
+    }
+    let french = conversation_on(&pool, Some("Nadia"), Some("fr"), "widget").await?;
+    let got = json(&get(&app, &format!("/c/{french}/responses/{id}?lang=ar"), &editor).await?.1)?;
+    assert_eq!(
+        (got["lang"].clone(), got["fallback"].clone(), got["late"].clone(), got["text"].clone()),
+        (
+            serde_json::json!("ar"),
+            serde_json::json!(false),
+            serde_json::json!(true),
+            serde_json::json!("انظر المساعدة.")
+        )
+    );
+    // Sans choix : la langue du contact, à jour.
+    let got = json(&get(&app, &format!("/c/{french}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!(
+        (got["lang"].clone(), got["late"].clone(), got["text"].clone()),
+        (serde_json::json!("fr"), serde_json::json!(false), serde_json::json!("Voir l'aide."))
+    );
+    // Choisir la langue du contact n'est pas un repli, même si elle n'est pas la sienne.
+    let german = conversation_on(&pool, Some("Nadia"), Some("de"), "widget").await?;
+    let got = json(&get(&app, &format!("/c/{german}/responses/{id}?lang=fr"), &editor).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["fallback"].clone()), (serde_json::json!("fr"), serde_json::json!(false)));
+    // Une traduction faite sur le dernier français n'est pas à revoir.
+    let sent = revise("en", "", "2", "See the help page.", "");
+    assert_eq!(post(&app, &target, &editor, &sent, true).await?.0, StatusCode::OK);
+    let got = json(&get(&app, &format!("/c/{french}/responses/{id}?lang=en"), &editor).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["late"].clone()), (serde_json::json!("en"), serde_json::json!(false)));
+    for wrong in ["it", "xx-yy-zz", "", "fr&lang=fr", "fr-CA", "FR"] {
+        let (code, body) = get(&app, &format!("/c/{french}/responses/{id}?lang={wrong}"), &editor).await?;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{wrong} {body}");
+    }
+    Ok(())
+}

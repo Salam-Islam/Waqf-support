@@ -559,6 +559,8 @@ pub struct Summary {
     pub state: ResponseState,
     /// Langues qui ont au moins une révision, par code.
     pub languages: Vec<Locale>,
+    /// Traductions dont la dernière révision traduit un français plus ancien que le dernier (« à revoir »), par code.
+    pub late: Vec<Locale>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -568,15 +570,22 @@ pub struct Listed {
     pub truncated: bool,
 }
 
-/// id, titre, portée, marque, responsable, archivée, langues.
-type SummaryRow = (String, String, String, bool, String, bool, Vec<String>);
+/// id, titre, portée, marque, responsable, archivée, langues, traductions à revoir.
+type SummaryRow = (String, String, String, bool, String, bool, Vec<String>, Vec<String>);
 
 /// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`.
 pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL,
-                ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang)
+                ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang),
+                ARRAY(SELECT DISTINCT ON (v.lang) v.lang FROM response_revisions v
+                      WHERE v.response_id = r.id AND v.lang <> 'fr'
+                        AND v.source_fr_revision < (SELECT max(f.revision) FROM response_revisions f
+                                                    WHERE f.response_id = r.id AND f.lang = 'fr')
+                        AND v.revision = (SELECT max(w.revision) FROM response_revisions w
+                                          WHERE w.response_id = r.id AND w.lang = v.lang)
+                      ORDER BY v.lang)
          FROM responses r ORDER BY r.archived_at IS NOT NULL, lower(r.title), r.title, r.id LIMIT $1",
     )
     .bind(max + 1)
@@ -588,7 +597,10 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
 }
 
 fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
-    let (id, title, scope, official, owner, archived, languages) = row;
+    let (id, title, scope, official, owner, archived, languages, late) = row;
+    let locales = |codes: Vec<String>| {
+        codes.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>().map_err(|_| ResponsesError::Corrupt)
+    };
     Ok(Summary {
         id: ResponseId::parse(&id)?,
         title: stored_title(&title)?,
@@ -596,11 +608,8 @@ fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
         official,
         owner: AgentId::parse(&owner)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
-        languages: languages
-            .iter()
-            .map(|l| Locale::parse(l))
-            .collect::<Result<_, _>>()
-            .map_err(|_| ResponsesError::Corrupt)?,
+        languages: locales(languages)?,
+        late: locales(late)?,
     })
 }
 

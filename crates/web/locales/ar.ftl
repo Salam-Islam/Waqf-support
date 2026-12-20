@@ -339,6 +339,10 @@ insert-var-contact = الاسم الأول لجهة الاتصال
 insert-var-agent = اسمك الأول
 insert-var-number = رقم الطلب
 insert-truncated = الردود (أول 500)
+insert-late = ترجمة تحتاج إلى مراجعة، فقد تغيّر النص الفرنسي منذ ذلك الحين. لغة النص المُدرج:
+insert-late-mark = تحتاج إلى مراجعة
+insert-chosen-mark = مختارة
+insert-chosen = اللغة المختارة:
 
 # Actions d'une macro (P1-T12e)
 macro-actions = إجراءات الرد الجاهز
@@ -403,6 +407,7 @@ proposal-discard = تجاهل
 palette-foot-move = للاختيار
 palette-foot-run = للتنفيذ
 palette-foot-close = للإغلاق
+palette-foot-lang = اللغة
 key-enter = Enter
 key-escape = Esc
 proposal-note = ردّ مقترح: تعديل أو تجاهل، أسفل الحقل مباشرة
