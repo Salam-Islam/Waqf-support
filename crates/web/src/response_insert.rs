@@ -7,17 +7,17 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::response::{LanguageChoice, Values, choose_language, render};
 use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::{ConversationNumber, Locale, ResponseId};
 use serde_json::{Value, json};
 use store::agents::Assignable;
-use store::responses::{self, ResponseState, ResponsesError};
+use store::responses::{self, InsertContext, ResponseState, ResponsesError, Summary};
 use store::tags::{CatalogueTag, TagState};
 
-use crate::conversation_page::tag_label;
+use crate::conversation_page::{LANGUAGES, tag_label};
 use crate::i18n::Tr;
 
 use crate::responses_page::{internal, rights};
@@ -67,6 +67,19 @@ fn queued_actions(
     tags.chain(assign).chain(status).collect()
 }
 
+/// Langues d'une réponse dans l'ordre de l'outil (`LANGUAGES`), puis les autres par code ; `late` : traduction à revoir.
+fn languages(row: &Summary) -> Vec<Value> {
+    let rank = |lang: &Locale| LANGUAGES.iter().position(|(code, _)| *code == lang.as_str()).unwrap_or(LANGUAGES.len());
+    let mut langs = row.languages.clone();
+    langs.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.as_str().cmp(b.as_str())));
+    langs.iter().map(|lang| json!({ "code": lang.as_str(), "late": row.late.contains(lang) })).collect()
+}
+
+/// Langue de la demande, si elle est connue et bien écrite.
+fn contact_language(context: &InsertContext) -> Option<Locale> {
+    context.language.as_deref().and_then(|code| Locale::parse(code).ok())
+}
+
 pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
     if let Err(res) = rights(&state, &headers).await {
         return *res;
@@ -77,17 +90,32 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         match responses::insert_context(&mut conn, number).await? {
-            Some(_) => responses::list(&mut conn).await.map(Some),
+            Some(context) => responses::list(&mut conn).await.map(|listed| Some((context, listed))),
             None => Ok(None),
         }
     };
     match read.await {
-        Ok(Some(listed)) => {
+        Ok(Some((context, listed))) => {
+            let wanted = contact_language(&context);
             let rows: Vec<_> = listed
                 .rows
                 .iter()
                 .filter(|row| row.state == ResponseState::Active)
-                .map(|row| json!({ "id": row.id.as_uuid().hyphenated().to_string(), "title": row.title.as_str() }))
+                .map(|row| {
+                    // Langue choisie d'office pour ce contact (F-MACRO-3) ; l'agent peut en prendre une autre.
+                    let (pick, fallback) = match choose_language(&row.languages, wanted.as_ref()) {
+                        LanguageChoice::Exact(lang) => (Some(lang), false),
+                        LanguageChoice::Fallback(lang) => (Some(lang), true),
+                        LanguageChoice::Missing => (None, false),
+                    };
+                    json!({
+                        "id": row.id.as_uuid().hyphenated().to_string(),
+                        "title": row.title.as_str(),
+                        "langs": languages(row),
+                        "pick": pick.map(|lang| lang.as_str().to_owned()),
+                        "fallback": fallback,
+                    })
+                })
                 .collect();
             no_store(Json(json!({ "rows": rows, "truncated": listed.truncated })).into_response())
         }
@@ -96,10 +124,23 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
     }
 }
 
+/// Langue choisie par l'agent dans la palette (`?lang=`, P1-T21f1) : `Ok(None)` sans choix, `Err` si elle est donnée
+/// plusieurs fois.
+fn chosen(uri: &Uri) -> Result<Option<String>, ()> {
+    let mut langs = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key == "lang")
+        .map(|(_, value)| value.into_owned());
+    match (langs.next(), langs.next()) {
+        (first, None) => Ok(first),
+        (_, Some(_)) => Err(()),
+    }
+}
+
 pub(crate) async fn insert(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((number, id)): Path<(String, String)>,
+    uri: Uri,
 ) -> Response {
     let (reply, _) = match rights(&state, &headers).await {
         Ok(rights) => rights,
@@ -131,16 +172,30 @@ pub(crate) async fn insert(
     if response.state == ResponseState::Archived {
         return (StatusCode::CONFLICT, Json(json!({ "error": "archived" }))).into_response();
     }
+    let Ok(chosen) = chosen(&uri) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let available: Vec<Locale> = response.revisions.iter().map(|r| r.lang).collect();
-    let wanted = context.language.as_deref().and_then(|code| Locale::parse(code).ok());
-    let (lang, fallback) = match choose_language(&available, wanted.as_ref()) {
-        LanguageChoice::Exact(lang) => (lang, false),
-        LanguageChoice::Fallback(lang) => (lang, true),
-        LanguageChoice::Missing => return (StatusCode::CONFLICT, Json(json!({ "error": "missing" }))).into_response(),
+    let (lang, fallback) = match chosen.as_deref() {
+        // Une langue choisie par l'agent n'est pas un repli ; elle doit exister dans la réponse.
+        Some(code) => match Locale::parse(code).ok().filter(|lang| available.contains(lang)) {
+            Some(lang) => (lang, false),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
+        None => match choose_language(&available, contact_language(&context).as_ref()) {
+            LanguageChoice::Exact(lang) => (lang, false),
+            LanguageChoice::Fallback(lang) => (lang, true),
+            LanguageChoice::Missing => {
+                return (StatusCode::CONFLICT, Json(json!({ "error": "missing" }))).into_response();
+            }
+        },
     };
     let Some(revision) = response.revisions.iter().find(|r| r.lang == lang) else {
         return internal(&ResponsesError::Corrupt);
     };
+    // Traduction faite sur un français plus ancien que le dernier : « à revoir », dit à l'agent.
+    let french = response.revisions.iter().find(|r| r.lang.as_str() == "fr").map(|r| r.revision);
+    let late = revision.source_fr_revision.zip(french).is_some_and(|(from, now)| from < now);
     // Demande email : le texte d'email s'il existe (formule de politesse, variables), sinon le texte commun.
     let common = revision.translation.common();
     let text = if context.email { revision.translation.email().unwrap_or(common) } else { common };
@@ -151,6 +206,7 @@ pub(crate) async fn insert(
             Json(json!({
                 "lang": lang.as_str(),
                 "fallback": fallback,
+                "late": late,
                 "text": rendered.text,
                 "empty": rendered.empty,
                 "actions": queued_actions(&response.actions, &catalogue, &agents, &state.i18n.negotiate(&headers)),

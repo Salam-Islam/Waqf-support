@@ -339,6 +339,9 @@ insert-var-contact = contact's first name
 insert-var-agent = your first name
 insert-var-number = request number
 insert-truncated = Responses (first 500)
+insert-late = Translation to review, the French text has changed since. Language of the inserted text:
+insert-late-mark = to review
+insert-chosen = Chosen language:
 
 # Actions d'une macro (P1-T12e)
 macro-actions = Macro actions
@@ -403,6 +406,7 @@ proposal-discard = Discard
 palette-foot-move = choose
 palette-foot-run = run
 palette-foot-close = close
+palette-foot-lang = language
 key-enter = Enter
 key-escape = Esc
 proposal-note = Suggested reply: Edit or Discard, just below

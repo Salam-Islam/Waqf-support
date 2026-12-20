@@ -76,7 +76,9 @@
     function run(option) {
       const target = option.dataset.target ? document.querySelector(option.dataset.target) : null;
       dialog.close();
-      if (option.dataset.run === "insert" && responses && option.dataset.response) insert(option.dataset.response);
+      if (option.dataset.run === "insert" && responses && option.dataset.response) {
+        insert(option.dataset.response, option.dataset.lang === option.dataset.pick ? undefined : option.dataset.lang);
+      }
       if (!(target instanceof HTMLElement)) return;
       if (option.dataset.run === "click") target.click();
       else if (option.dataset.run === "focus") {
@@ -116,7 +118,39 @@
             label.dir = "auto";
             label.textContent = String(row.title);
             option.append(label);
+            // Langues de la réponse (P1-T21f1, écran 08) : pleine = choisie, pointillé = traduction à revoir.
+            const langs = Array.isArray(row.langs) ? row.langs.filter((l) => typeof l?.code === "string") : [];
+            if (langs.length > 0) {
+              const marks = document.createElement("span");
+              marks.className = "lg";
+              for (const { code, late } of langs) {
+                const mark = document.createElement("span");
+                mark.dataset.lang = code;
+                mark.textContent = code.toUpperCase();
+                if (late) {
+                  mark.classList.add("prop");
+                  const hint = document.createElement("span");
+                  hint.className = "visually-hidden";
+                  hint.textContent = ` ${responses.dataset.lateMark ?? ""}`;
+                  mark.append(hint);
+                }
+                marks.append(mark);
+              }
+              option.append(marks);
+              if (choose(option, typeof row.pick === "string" ? row.pick : langs[0].code)) option.dataset.pick = option.dataset.lang;
+            }
             group.append(option);
+          }
+          // Pied : rappel de ← → dès qu'une réponse a plusieurs langues.
+          const foot = dialog.querySelector(".palette-bas");
+          if (foot && group.querySelector(".lg [data-lang] + [data-lang]")) {
+            const hint = document.createElement("span");
+            const keys = document.createElement("kbd");
+            keys.className = "touche";
+            keys.dir = "ltr";
+            keys.textContent = "← →";
+            hint.append(keys, ` ${responses.dataset.footLang ?? ""}`);
+            foot.append(" ", hint);
           }
           // Après les actions de la demande, avant les vues.
           const views = document.getElementById("palette-go-title")?.closest('[role="group"]');
@@ -134,6 +168,29 @@
           if (dialog.open) filter(input.value !== "" || !fromField || moved);
         });
       return pending;
+    }
+
+    // Langue d'une réponse choisie dans la liste : marquée « ici », gardée dans `data-lang` pour l'insertion.
+    function choose(option, code) {
+      const marks = Array.from(option.querySelectorAll(".lg [data-lang]"));
+      if (!marks.some((mark) => mark.dataset.lang === code)) return null;
+      for (const mark of marks) mark.classList.toggle("ici", mark.dataset.lang === code);
+      option.dataset.lang = code;
+      return marks.find((mark) => mark.dataset.lang === code) ?? null;
+    }
+    // ← → : la langue suivante ou précédente de la réponse choisie (dans le sens de lecture de la page).
+    function shift(option, key) {
+      const marks = Array.from(option.querySelectorAll(".lg [data-lang]"));
+      if (marks.length < 2) return false;
+      const rtl = getComputedStyle(dialog).direction === "rtl";
+      const step = (key === "ArrowRight") !== rtl ? 1 : -1;
+      const at = marks.findIndex((mark) => mark.dataset.lang === option.dataset.lang);
+      const mark = choose(option, marks[(at + step + marks.length) % marks.length].dataset.lang ?? "");
+      if (mark) {
+        const late = mark.classList.contains("prop") ? ` · ${responses?.dataset.lateMark ?? ""}` : "";
+        status.textContent = `${responses?.dataset.chosen ?? ""} ${language(option.dataset.lang ?? "")}${late}`;
+      }
+      return true;
     }
 
     const language = (code) => {
@@ -249,13 +306,15 @@
 
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
     // `insertText` garde l'annulation (Ctrl Z). L'avertissement dit un repli de langue ou une valeur restée vide.
-    function insert(id) {
+    // `lang` : la langue prise aux flèches ; absente, le serveur choisit lui-même (langue du contact ou repli, annoncé).
+    function insert(id, lang) {
       if (inserting) return;
       inserting = true;
       const origin = fromField ? before : null;
       const at = fromField ? caret : [field.value.length, field.value.length];
       note.textContent = "";
-      read(`${responses.dataset.list}/${encodeURIComponent(id)}`)
+      const chosen = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+      read(`${responses.dataset.list}/${encodeURIComponent(id)}${chosen}`)
         .then((data) => {
           // L'agent a continué d'écrire pendant la lecture : la sélection retenue ne désigne plus le même texte.
           const [start, end] =
@@ -277,6 +336,7 @@
             }
           };
           if (data.fallback) lines.push(`${responses.dataset.fallback} ${language(String(data.lang))}`);
+          if (data.late) lines.push(`${responses.dataset.late} ${language(String(data.lang))}`);
           if (empty.length > 0) lines.push(`${responses.dataset.missing} ${list(empty)}`);
           const count = queue(data.actions);
           propose(snapshot);
@@ -459,6 +519,10 @@
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         move(event.key === "ArrowDown" ? 1 : -1);
         event.preventDefault();
+      } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.shiftKey) {
+        // Sur une réponse à plusieurs langues, ← → changent la langue ; ailleurs, le curseur du champ bouge.
+        const current = options.find((option) => option.getAttribute("aria-selected") === "true");
+        if (current?.dataset.run === "insert" && shift(current, event.key)) event.preventDefault();
       } else if (event.key === "Enter") {
         const current = options.find((option) => option.getAttribute("aria-selected") === "true");
         if (current) run(current);

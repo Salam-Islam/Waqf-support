@@ -206,9 +206,10 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 - **F-MACRO-1** : une macro a un titre, des corps par langue (FR, AR, EN…) et des actions optionnelles (ajouter des tags, changer le statut, assigner).
 - **F-MACRO-2** : variables autorisées (liste fermée) : `{{contact.prenom}}`, `{{agent.prenom}}`, `{{conversation.numero}}`, `{{article:<slug>}}`. Une variable inconnue est une erreur à la **sauvegarde**, pas à l'envoi.
-- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais (puis le français, langue de rédaction) et un avertissement.
+- **F-MACRO-3** : l'insertion choisit automatiquement la langue du contact, avec repli vers l'anglais (puis le français, langue de rédaction) et un avertissement. Dans la palette (P1-T21f1, CIBLE écran 08), chaque réponse est une ligne qui montre ses langues dans l'ordre de l'outil : la langue choisie d'office est pleine, une traduction à revoir (faite sur un français plus ancien que le dernier) est en pointillé ; ← → prennent une autre langue de la réponse (dans le sens de lecture de la page), et l'insertion dit qu'une traduction est à revoir. Une langue choisie par l'agent n'est pas un repli.
 - **F-MACRO-4** : les macros et les réponses du bot viennent d'une **bibliothèque de réponses partagée** (P1-T12) : une réponse a un identifiant stable, une portée (publique ou réservée aux agents), des révisions immuables par langue. Une réponse citée par la version en ligne du bot ne change, pour les macros comme pour le public, qu'à la mise en ligne du bot (BOT §5, ADR 0016). Le contenu réel s'importe hors du dépôt (P5-T9).
 - **AC-MACRO-1** : propriété : le rendu d'une macro valide ne contient jamais `{{`.
+- **AC-MACRO-2** : la liste d'insertion d'une demande donne pour chaque réponse ses langues, celles à revoir, la langue choisie d'office et le repli ; `?lang=` insère une langue de la réponse sans repli et signale une traduction à revoir ; une langue absente, mal écrite ou donnée deux fois est refusée ; dans un navigateur, ← → changent la langue choisie (sens inversé en arabe) et Entrée insère son texte ; axe vert en français et en arabe, clair et sombre.
 
 ## 8. Contacts (F-CONTACT)
 

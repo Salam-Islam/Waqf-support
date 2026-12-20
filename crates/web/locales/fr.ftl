@@ -339,6 +339,9 @@ insert-var-contact = prénom du contact
 insert-var-agent = votre prénom
 insert-var-number = numéro de la demande
 insert-truncated = Réponses (500 premières)
+insert-late = Traduction à revoir, le français a changé depuis. Langue du texte inséré :
+insert-late-mark = à revoir
+insert-chosen = Langue choisie :
 
 # Actions d'une macro (P1-T12e)
 macro-actions = Actions de la macro
@@ -403,6 +406,7 @@ proposal-discard = Écarter
 palette-foot-move = choisir
 palette-foot-run = valider
 palette-foot-close = fermer
+palette-foot-lang = langue
 key-enter = Entrée
 key-escape = Échap
 proposal-note = Réponse proposée : Modifier ou Écarter, juste dessous

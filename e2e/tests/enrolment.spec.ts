@@ -1913,6 +1913,67 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t21_insert_language_choice_e2e", async ({ browser }, info) => {
+  // Écran 08 (P1-T21f1, CIBLE §8) : chaque réponse de la palette montre ses langues ; celle du contact est choisie
+  // d'office (pleine), une traduction à revoir est en pointillé. ← → prend une autre langue (dans le sens de lecture),
+  // Entrée insère le texte de cette langue et dit qu'elle est à revoir. Axe vert, FR et AR, clair et sombre.
+  const number = replyableConversation("Choisir la langue");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  // Traduction anglaise faite sur la première révision du français, qui a changé depuis : à revoir.
+  const title = "Changer l''heure de la prière";
+  sql(`INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
+       SELECT id, 'en', 1, 'Open the settings.', 1, owner_id, now() FROM responses WHERE title = '${title}'`);
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const palette = tab.locator("#palette");
+  const option = palette.getByRole("option", { name: /Changer l'heure de la prière/ });
+  const marks = option.locator(".lg [data-lang]");
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  await expect(marks).toHaveText(["FR", "AR", "EN à revoir"]);
+  await expect(option.locator(".lg .ici")).toHaveText("AR");
+  await expect(option.locator(".lg .prop")).toHaveText("EN à revoir");
+  expect(await option.locator(".lg .prop").evaluate((mark) => getComputedStyle(mark).borderBlockStartStyle)).toBe("dashed");
+  await expect(palette.locator(".palette-bas")).toContainText("← → langue");
+  await tab.keyboard.press("ArrowRight");
+  await expect(option.locator(".lg .ici")).toHaveText("EN à revoir");
+  await expect(tab.locator("#palette-status")).toHaveText("Langue choisie : anglais · à revoir");
+  await expect(tab.locator("#palette-input")).toHaveValue("heure pri"); // ← → ne bougent pas le texte tapé
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("Open the settings.");
+  await expect(tab.locator("#reply-insert-note")).toContainText("Traduction à revoir, le français a changé depuis. Langue du texte inséré : anglais");
+  // Sans choix, la langue du contact revient à la prochaine ouverture de la page.
+  await tab.reload();
+  await field.fill("");
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+  await context.close();
+  for (const language of ["fr", "ar"]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").press("Control+k");
+      await tab.keyboard.type("heure pri");
+      const option = tab.locator("#palette").getByRole("option", { name: /Changer l'heure de la prière/ });
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      if (language === "ar") {
+        // En arabe, la langue suivante est à gauche : ← passe de AR à EN.
+        await tab.keyboard.press("ArrowLeft");
+        await expect(option.locator(".lg .ici")).toHaveText(/^EN/);
+      }
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  }
+  sql(`DELETE FROM response_revisions WHERE lang = 'en' AND response_id = (SELECT id FROM responses WHERE title = '${title}')`);
+});
+
 test("ac_p1_t21_inserted_response_is_proposed", async ({ browser }, info) => {
   // P1-T21d (CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition : le champ passe en
   // pointillé lapis et « Modifier », « Écarter » apparaissent juste dessous. Écarter remet le texte d'avant ; taper ou
