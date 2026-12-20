@@ -72,7 +72,7 @@ async fn ac_p0_t8b_remove_passkey_never_last(pool: PgPool) -> R<()> {
             .fetch_one(&mut *owner(&pool).await?)
             .await?;
     assert_eq!(line, (id.as_uuid().to_string(), "agent.passkey.removed".to_owned()));
-    let alerts = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'agent_passkey_removed'";
+    let alerts = "SELECT count(*) FROM outbox WHERE payload->>'template' = 'agent_passkey_removed' AND payload->>'about' = payload->>'agent_id'";
     assert_eq!(count(&pool, alerts).await?, 1, "une alerte par retrait, aucune pour les refus");
 
     // Compte désactivé : rien n'est retiré.

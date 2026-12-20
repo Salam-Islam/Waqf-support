@@ -1,6 +1,7 @@
 //! Annonces par email aux membres de l'équipe (P5-T14e1, SECURITY §4 G5) : la liste fermée des annonces que le
 //! travailleur sait envoyer. Le nom d'une annonce est celui de la charge utile de l'outbox (`notify_agent`,
-//! champ `template`). Une annonce absente de cette liste reste en file, intacte, jusqu'au lot qui la traite (e2).
+//! champ `template`). Une annonce absente de cette liste n'est jamais réservée. P5-T14e2 ajoute les alertes de sécurité
+//! d'un compte (F-AUTH-6) et les annonces du bot.
 
 /// Une annonce, vue par une personne de l'équipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,10 +21,24 @@ pub enum Notice {
     /// Un propriétaire a été nommé par une commande du serveur.
     OwnerNamed,
     OwnerRemoved,
+    /// Alertes de sécurité d'un compte, envoyées à lui seul (F-AUTH-6).
+    Login,
+    PasskeyAdded,
+    PasskeyRemoved,
+    RecoveryCodeUsed,
+    RecoveryCodesRenewed,
+    SessionsRevoked,
+    /// Annonces du bot, aux administrateurs et propriétaires actifs (BOT §6 et §9).
+    BotPublished,
+    BotRolledBack,
+    BotStopped,
+    BotResumed,
+    BotRestored,
+    BotLoadRefused,
 }
 
 impl Notice {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 21] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -33,6 +48,18 @@ impl Notice {
         Self::AdminJoined,
         Self::OwnerNamed,
         Self::OwnerRemoved,
+        Self::Login,
+        Self::PasskeyAdded,
+        Self::PasskeyRemoved,
+        Self::RecoveryCodeUsed,
+        Self::RecoveryCodesRenewed,
+        Self::SessionsRevoked,
+        Self::BotPublished,
+        Self::BotRolledBack,
+        Self::BotStopped,
+        Self::BotResumed,
+        Self::BotRestored,
+        Self::BotLoadRefused,
     ];
 
     /// Nom dans la charge utile de l'outbox.
@@ -48,6 +75,18 @@ impl Notice {
             Self::AdminJoined => "team_admin_joined",
             Self::OwnerNamed => "owner_named",
             Self::OwnerRemoved => "owner_removed",
+            Self::Login => "agent_login",
+            Self::PasskeyAdded => "agent_passkey_added",
+            Self::PasskeyRemoved => "agent_passkey_removed",
+            Self::RecoveryCodeUsed => "agent_recovery_code",
+            Self::RecoveryCodesRenewed => "agent_recovery_codes_renewed",
+            Self::SessionsRevoked => "agent_sessions_revoked",
+            Self::BotPublished => "bot_published",
+            Self::BotRolledBack => "bot_rolled_back",
+            Self::BotStopped => "bot_stopped",
+            Self::BotResumed => "bot_resumed",
+            Self::BotRestored => "bot_restored",
+            Self::BotLoadRefused => "bot_load_refused",
         }
     }
 
@@ -55,6 +94,72 @@ impl Notice {
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|notice| notice.as_str() == name)
+    }
+}
+
+/// Le lien que porte l'email : où voir ce qui a changé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// L'outil (`/`).
+    Tool,
+    /// La page de l'équipe (`/admin/team`), pour qui la gère.
+    Team,
+    /// Les clés d'accès du compte (`/passkeys`).
+    Keys,
+    /// Aucun lien : le compte vient d'être désactivé, il ne peut plus se connecter.
+    None,
+}
+
+impl Notice {
+    /// Le lien pour ce lecteur. La personne concernée n'a pas forcément accès à la page de l'équipe. Une alerte du
+    /// compte parle toujours du compte qui la lit (une ligne mise en file avant `about` est lue comme « équipe ») :
+    /// toujours le lien de ses passkeys.
+    #[must_use]
+    pub fn link(self, reader: Reader) -> Link {
+        match (self, reader) {
+            (Self::AccountDisabled, Reader::Concerned) => Link::None,
+            (
+                Self::Login
+                | Self::PasskeyAdded
+                | Self::PasskeyRemoved
+                | Self::RecoveryCodeUsed
+                | Self::RecoveryCodesRenewed
+                | Self::SessionsRevoked,
+                _,
+            ) => Link::Keys,
+            (
+                Self::BotPublished
+                | Self::BotRolledBack
+                | Self::BotStopped
+                | Self::BotResumed
+                | Self::BotRestored
+                | Self::BotLoadRefused,
+                _,
+            )
+            | (
+                Self::RoleChanged
+                | Self::AdminNamed
+                | Self::RightsChanged
+                | Self::AccountEnabled
+                | Self::MemberJoined
+                | Self::AdminJoined
+                | Self::OwnerNamed
+                | Self::OwnerRemoved,
+                Reader::Concerned,
+            ) => Link::Tool,
+            (
+                Self::RoleChanged
+                | Self::AdminNamed
+                | Self::RightsChanged
+                | Self::AccountDisabled
+                | Self::AccountEnabled
+                | Self::MemberJoined
+                | Self::AdminJoined
+                | Self::OwnerNamed
+                | Self::OwnerRemoved,
+                Reader::Team,
+            ) => Link::Team,
+        }
     }
 }
 
@@ -83,8 +188,21 @@ mod tests {
         for notice in Notice::ALL {
             assert_eq!(Notice::parse(notice.as_str()), Some(notice));
         }
-        assert_eq!(Notice::parse("agent_login"), None);
+        assert_eq!(Notice::parse("bot_deleted"), None);
         assert_eq!(Notice::parse(""), None);
+    }
+
+    #[test]
+    fn link_follows_reader_and_kind() {
+        assert_eq!(Notice::RoleChanged.link(Reader::Team), Link::Team);
+        assert_eq!(Notice::RoleChanged.link(Reader::Concerned), Link::Tool);
+        assert_eq!(Notice::AccountDisabled.link(Reader::Concerned), Link::None);
+        assert_eq!(Notice::AccountDisabled.link(Reader::Team), Link::Team);
+        assert_eq!(Notice::Login.link(Reader::Concerned), Link::Keys);
+        assert_eq!(Notice::SessionsRevoked.link(Reader::Concerned), Link::Keys);
+        assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);
+        assert_eq!(Notice::BotStopped.link(Reader::Team), Link::Tool);
+        assert_eq!(Notice::BotLoadRefused.link(Reader::Concerned), Link::Tool);
     }
 
     #[test]

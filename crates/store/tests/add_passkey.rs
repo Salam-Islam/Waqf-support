@@ -67,9 +67,8 @@ async fn ac_p0_t8b_add_passkey_bounded_audited_and_notified(pool: PgPool) -> R<(
         .await?;
     assert_eq!(alerts.len(), limits::PASSKEYS_PER_AGENT_MAX, "une alerte par ajout, aucune pour le refus");
     assert!(
-        alerts
-            .iter()
-            .all(|p| *p == format!(r#"{{"agent_id": "{}", "template": "agent_passkey_added"}}"#, id.as_uuid()))
+        alerts.iter().all(|p| *p
+            == format!(r#"{{"about": "{0}", "agent_id": "{0}", "template": "agent_passkey_added"}}"#, id.as_uuid()))
     );
 
     // Compte désactivé : rien n'est ajouté.

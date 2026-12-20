@@ -4,7 +4,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use domain::notice::{Notice, Reader};
+use domain::notice::{Link, Notice, Reader};
 use domain::{EmailAddress, Locale, Timestamp};
 use lettre::Message;
 use lettre::message::{Mailbox, SinglePart};
@@ -30,6 +30,11 @@ pub struct OutgoingNotice<'a> {
 
 /// Sujet, phrase pour la personne concernée, phrase pour l'équipe.
 type Lines = (&'static str, &'static str, &'static str);
+
+/// Une annonce qui n'a qu'un lecteur possible (le compte lui-même, ou l'administration) : la même phrase pour les deux.
+fn same(subject: &'static str, line: &'static str) -> Lines {
+    (subject, line, line)
+}
 
 fn french(notice: Notice) -> Lines {
     match notice {
@@ -76,6 +81,33 @@ fn french(notice: Notice) -> Lines {
             "Vous n'êtes plus propriétaire de l'outil de support.",
             "Un propriétaire de l'outil de support a été retiré.",
         ),
+        Notice::Login => {
+            same("Nouvelle connexion à votre compte", "Une connexion à votre compte de l'outil de support a eu lieu.")
+        }
+        Notice::PasskeyAdded => same("Passkey ajoutée", "Une passkey a été ajoutée à votre compte."),
+        Notice::PasskeyRemoved => same("Passkey retirée", "Une passkey a été retirée de votre compte."),
+        Notice::RecoveryCodeUsed => {
+            same("Code de récupération utilisé", "Un code de récupération a servi à entrer dans votre compte.")
+        }
+        Notice::RecoveryCodesRenewed => same(
+            "Nouveaux codes de récupération",
+            "De nouveaux codes de récupération ont été créés pour votre compte ; les anciens ne marchent plus.",
+        ),
+        Notice::SessionsRevoked => {
+            same("Sessions fermées", "Les autres sessions ouvertes sur votre compte ont été fermées.")
+        }
+        Notice::BotPublished => same("Bot mis en ligne", "Une nouvelle version du bot a été mise en ligne."),
+        Notice::BotRolledBack => same("Retour à une version du bot", "Le bot est revenu à une version précédente."),
+        Notice::BotStopped => same("Bot arrêté", "Le bot a été arrêté : il ne répond plus aux visiteurs."),
+        Notice::BotResumed => same("Bot relancé", "Le bot a été relancé : il répond de nouveau aux visiteurs."),
+        Notice::BotRestored => same(
+            "Bot arrêté après une restauration",
+            "La base a été restaurée depuis une sauvegarde : le bot a été arrêté par précaution. Relancez-le après vérification.",
+        ),
+        Notice::BotLoadRefused => same(
+            "Bot arrêté : version refusée",
+            "La version en ligne du bot n'a pas passé le contrôle au démarrage : le bot a été arrêté.",
+        ),
     }
 }
 
@@ -102,6 +134,25 @@ fn arabic(notice: Notice) -> Lines {
         }
         Notice::OwnerNamed => ("مالك جديد", "أصبحت الآن مالكًا لأداة الدعم.", "عُيّن مالك جديد لأداة الدعم."),
         Notice::OwnerRemoved => ("إزالة مالك", "لم تعد مالكًا لأداة الدعم.", "أُزيل أحد مالكي أداة الدعم."),
+        Notice::Login => same("تسجيل دخول جديد إلى حسابك", "جرى تسجيل دخول إلى حسابك في أداة الدعم."),
+        Notice::PasskeyAdded => same("إضافة مفتاح مرور", "أُضيف مفتاح مرور إلى حسابك."),
+        Notice::PasskeyRemoved => same("إزالة مفتاح مرور", "أُزيل مفتاح مرور من حسابك."),
+        Notice::RecoveryCodeUsed => same("استخدام رمز استرداد", "استُخدم رمز استرداد للدخول إلى حسابك."),
+        Notice::RecoveryCodesRenewed => {
+            same("رموز استرداد جديدة", "أُنشئت رموز استرداد جديدة لحسابك، ولم تعد الرموز السابقة صالحة.")
+        }
+        Notice::SessionsRevoked => same("إغلاق الجلسات", "أُغلقت الجلسات الأخرى المفتوحة على حسابك."),
+        Notice::BotPublished => same("نشر الروبوت", "نُشرت نسخة جديدة من الروبوت."),
+        Notice::BotRolledBack => same("العودة إلى نسخة من الروبوت", "عاد الروبوت إلى نسخة سابقة."),
+        Notice::BotStopped => same("إيقاف الروبوت", "أُوقف الروبوت: لم يعد يجيب عن أسئلة الزوار."),
+        Notice::BotResumed => same("إعادة تشغيل الروبوت", "أُعيد تشغيل الروبوت، وعاد يجيب عن أسئلة الزوار."),
+        Notice::BotRestored => same(
+            "إيقاف الروبوت بعد استعادة",
+            "استُعيدت قاعدة البيانات من نسخة احتياطية، فأُوقف الروبوت احتياطًا. يُرجى إعادة تشغيله بعد التحقق.",
+        ),
+        Notice::BotLoadRefused => {
+            same("إيقاف الروبوت: نسخة مرفوضة", "لم تجتز النسخة المنشورة من الروبوت الفحص عند التشغيل، فأُوقف الروبوت.")
+        }
     }
 }
 
@@ -148,30 +199,47 @@ fn english(notice: Notice) -> Lines {
             "You are no longer an owner of the support tool.",
             "An owner of the support tool has been removed.",
         ),
+        Notice::Login => same("New sign-in to your account", "Someone signed in to your support tool account."),
+        Notice::PasskeyAdded => same("Passkey added", "A passkey was added to your account."),
+        Notice::PasskeyRemoved => same("Passkey removed", "A passkey was removed from your account."),
+        Notice::RecoveryCodeUsed => same("Recovery code used", "A recovery code was used to get into your account."),
+        Notice::RecoveryCodesRenewed => {
+            same("New recovery codes", "New recovery codes were created for your account; the old ones no longer work.")
+        }
+        Notice::SessionsRevoked => same("Sessions closed", "The other sessions open on your account were closed."),
+        Notice::BotPublished => same("Bot published", "A new version of the bot has been published."),
+        Notice::BotRolledBack => same("Bot rolled back", "The bot went back to an earlier version."),
+        Notice::BotStopped => same("Bot stopped", "The bot has been stopped: it no longer answers visitors."),
+        Notice::BotResumed => same("Bot resumed", "The bot has been resumed: it answers visitors again."),
+        Notice::BotRestored => same(
+            "Bot stopped after a restore",
+            "The database was restored from a backup, so the bot was stopped as a precaution. Resume it once checked.",
+        ),
+        Notice::BotLoadRefused => same(
+            "Bot stopped: version refused",
+            "The live version of the bot failed its startup check, so the bot was stopped.",
+        ),
     }
 }
 
-/// Lien vers l'outil, lien vers l'équipe, conseil, mention « automatique ».
-type Footer = (&'static str, &'static str, &'static str, &'static str);
+/// Libellés des liens (outil, équipe, passkeys), conseil, mention « automatique ».
+type Footer = ([&'static str; 3], &'static str, &'static str);
 
 fn footer(lang: &str) -> Footer {
     match lang {
         "ar" => (
-            "فتح الأداة",
-            "عرض الفريق",
-            "إذا لم تكن تتوقع هذا التغيير، يُرجى إبلاغ أحد مالكي الأداة فورًا.",
+            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور"],
+            "إذا لم تكن تتوقع هذه الرسالة، يُرجى إبلاغ أحد مالكي الأداة فورًا.",
             "رسالة آلية، يُرجى عدم الرد عليها.",
         ),
         "en" => (
-            "Open the tool",
-            "See the team",
-            "If you did not expect this change, tell an owner of the tool right away.",
+            ["Open the tool", "See the team", "See your passkeys"],
+            "If you did not expect this message, tell an owner of the tool right away.",
             "This is an automated message. Please do not reply.",
         ),
         _ => (
-            "Ouvrir l'outil",
-            "Voir l'équipe",
-            "Si ce changement vous surprend, prévenez tout de suite un propriétaire de l'outil.",
+            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys"],
+            "Si vous n'attendiez pas ce message, prévenez tout de suite un propriétaire de l'outil.",
             "Message automatique : ne pas répondre.",
         ),
     }
@@ -186,14 +254,17 @@ pub fn text(notice: Notice, reader: Reader, locale: &Locale, origin: &str) -> (&
         "en" => english(notice),
         _ => french(notice),
     };
-    let (open, see_team, advice, automatic) = footer(lang);
-    // La personne concernée n'a pas forcément accès à la page de l'équipe : elle reçoit le lien de l'outil, sauf si son
-    // compte vient d'être désactivé (elle ne peut plus s'y connecter). L'adresse est seule sur sa ligne : collée à un
-    // texte arabe, son « / » final s'afficherait du mauvais côté.
-    let (line, link) = match (reader, notice) {
-        (Reader::Concerned, Notice::AccountDisabled) => (concerned, String::new()),
-        (Reader::Concerned, _) => (concerned, format!("{open}\r\n{origin}/\r\n\r\n")),
-        (Reader::Team, _) => (team, format!("{see_team}\r\n{origin}/admin/team\r\n\r\n")),
+    let ([open, see_team, see_keys], advice, automatic) = footer(lang);
+    let line = match reader {
+        Reader::Concerned => concerned,
+        Reader::Team => team,
+    };
+    // L'adresse est seule sur sa ligne : collée à un texte arabe, son « / » final s'afficherait du mauvais côté.
+    let link = match notice.link(reader) {
+        Link::Tool => format!("{open}\r\n{origin}/\r\n\r\n"),
+        Link::Team => format!("{see_team}\r\n{origin}/admin/team\r\n\r\n"),
+        Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
+        Link::None => String::new(),
     };
     (subject, format!("{line}\r\n\r\n{link}{advice}\r\n\r\n{automatic}\r\n{BRAND}\r\n"))
 }
@@ -238,9 +309,18 @@ mod tests {
                 let (same, team) = text(notice, Reader::Team, &locale, "https://x.example");
                 assert_eq!(subject, same);
                 assert!(!subject.is_empty() && concerned.ends_with("Waqf Support\r\n"));
-                assert!(team.contains("\r\nhttps://x.example/admin/team\r\n") && !concerned.contains("/admin/team"));
-                let disabled = notice == Notice::AccountDisabled;
-                assert_eq!(concerned.contains("https://x.example/"), !disabled);
+                let path = |link| match link {
+                    Link::Tool => Some("\r\nhttps://x.example/\r\n"),
+                    Link::Team => Some("\r\nhttps://x.example/admin/team\r\n"),
+                    Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
+                    Link::None => None,
+                };
+                for (reader, body) in [(Reader::Concerned, &concerned), (Reader::Team, &team)] {
+                    match path(notice.link(reader)) {
+                        Some(path) => assert!(body.contains(path), "{body}"),
+                        None => assert!(!body.contains("https://"), "{body}"),
+                    }
+                }
             }
         }
         Ok(())
@@ -257,6 +337,11 @@ mod tests {
             let (got, body) = text(Notice::RoleChanged, Reader::Team, &Locale::parse(code)?, "https://x.example");
             assert_eq!(got, subject);
             assert!(body.contains(see) && body.contains(automatic), "{body}");
+        }
+        let keys = [("fr", "Voir vos passkeys"), ("ar", "عرض مفاتيح المرور"), ("en", "See your passkeys")];
+        for (code, see) in keys {
+            let (_, body) = text(Notice::Login, Reader::Concerned, &Locale::parse(code)?, "https://x.example");
+            assert!(body.contains(see), "{body}");
         }
         Ok(())
     }

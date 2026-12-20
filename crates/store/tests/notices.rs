@@ -281,3 +281,49 @@ async fn ac_p5_t14_notice_reader_rechecked(pool: PgPool) -> R {
     assert!(swept.alert());
     Ok(())
 }
+
+/// P5-T14e2 : les alertes de sécurité d'un compte (connexion, clés d'accès, codes de secours, sessions) vont au compte
+/// lui-même, même simple agent ; les annonces du bot vont aux administrateurs et propriétaires actifs seulement.
+#[sqlx::test]
+async fn ac_p5_t14_security_and_bot_notices_claimed(pool: PgPool) -> R {
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
+           ('notify_agent', 'agent_login:1', jsonb_build_object('template', 'agent_login', 'agent_id', $1::text, 'about', $1::text)),
+           ('notify_agent', 'bot_stopped:1:a', jsonb_build_object('template', 'bot_stopped', 'agent_id', $1::text)),
+           ('notify_agent', 'bot_stopped:1:b', jsonb_build_object('template', 'bot_stopped', 'agent_id', $2::text))",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .execute(&pool)
+    .await?;
+    let claimed = drain(&pool, NOW).await?;
+    let mut seen: Vec<(&str, Notice, Reader)> = claimed.iter().map(|c| (c.to.as_str(), c.notice, c.reader)).collect();
+    seen.sort_by_key(|s| s.0);
+    assert_eq!(
+        seen,
+        [
+            ("admin@example.org", Notice::BotStopped, Reader::Team),
+            ("agent@example.org", Notice::Login, Reader::Concerned)
+        ]
+    );
+    // L'annonce du bot à un simple agent n'a pas de lecteur : annulée.
+    assert_eq!(notices::sweep(&pool, &cap(), at(NOW)?).await?, Swept { ineligible: 1, ..Swept::default() });
+
+    // Alertes mises en file avant `about` (lot e2) : celle d'un administrateur part, lue comme « équipe » ; celle d'un
+    // simple agent n'a plus de lecteur et est annulée.
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
+           ('notify_agent', 'agent_login:2:a', jsonb_build_object('template', 'agent_login', 'agent_id', $1::text)),
+           ('notify_agent', 'agent_login:2:b', jsonb_build_object('template', 'agent_login', 'agent_id', $2::text))",
+    )
+    .bind(AGENT)
+    .bind(ADMIN)
+    .execute(&pool)
+    .await?;
+    assert_eq!(notices::sweep(&pool, &cap(), at(NOW)?).await?, Swept { ineligible: 1, ..Swept::default() });
+    let old = drain(&pool, NOW).await?;
+    let old: Vec<(&str, Notice, Reader)> = old.iter().map(|c| (c.to.as_str(), c.notice, c.reader)).collect();
+    assert_eq!(old, [("admin@example.org", Notice::Login, Reader::Team)]);
+    Ok(())
+}

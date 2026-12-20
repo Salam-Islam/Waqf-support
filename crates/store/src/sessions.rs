@@ -447,7 +447,7 @@ pub async fn revoke_others(
         let key = alert_key("agent.sessions_revoked", current);
         sqlx::query(
             "INSERT INTO outbox (kind, idempotency_key, payload)
-             VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_sessions_revoked', 'agent_id', $2::text))",
+             VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_sessions_revoked', 'agent_id', $2::text, 'about', $2::text))",
         )
         .bind(format!("{key}:{}", now.as_unix_micros()))
         .bind(principal.agent().as_uuid().to_string())
@@ -505,7 +505,7 @@ pub async fn login(
         .await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
-         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_login', 'agent_id', $2::text))",
+         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_login', 'agent_id', $2::text, 'about', $2::text))",
     )
     .bind(alert_key("agent.login", login.new_session))
     .bind(agent.as_uuid().to_string())

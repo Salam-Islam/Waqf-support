@@ -112,7 +112,7 @@ pub async fn add(
         data_encoding::HEXLOWER.encode(&Sha256::digest([b"agent.passkey_added:".as_slice(), credential_id].concat()));
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
-         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_passkey_added', 'agent_id', $2::text))",
+         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_passkey_added', 'agent_id', $2::text, 'about', $2::text))",
     )
     .bind(format!("agent.passkey_added:{key}"))
     .bind(&id)
@@ -169,7 +169,7 @@ async fn removed(conn: &mut PgConnection, agent: AgentId, key: &[u8], now: Times
     let key = data_encoding::HEXLOWER.encode(&Sha256::digest([b"agent.passkey_removed:".as_slice(), key].concat()));
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
-         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_passkey_removed', 'agent_id', $2::text))",
+         VALUES ('notify_agent', $1, jsonb_build_object('template', 'agent_passkey_removed', 'agent_id', $2::text, 'about', $2::text))",
     )
     .bind(format!("agent.passkey_removed:{key}:{}", now.as_unix_micros()))
     .bind(agent.as_uuid().to_string())
