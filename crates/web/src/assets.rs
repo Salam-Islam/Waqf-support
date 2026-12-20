@@ -13,7 +13,7 @@ pub(crate) struct Asset {
 }
 
 /// htmx 4.0.2 (paquet npm `htmx.org`, `dist/htmx.min.js`) puis l'extension maison qui l'adapte à la CSP. L'ordre compte.
-/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi »).
+/// `waqf-time.js` n'agit que sur la page d'une conversation (heures locales du fil), `waqf-compose.js` que sur son champ de réponse (boutons de mise en forme, brouillon gardé dans l'onglet et enregistré toutes les 5 s, texte rendu après « Annuler l'envoi », présence « écrit »).
 /// `waqf-keys.js` n'agit que sur les pages qui portent l'aide des raccourcis (inbox, conversation), `waqf-palette.js` que sur celles qui portent la palette `#palette` (les mêmes). `waqf-passkey.js` n'agit que sur les pages d'invitation et d'ajout de passkey (formulaire `#enrol`) et `/passkeys`, `waqf-login.js` que sur celle de connexion, `waqf-search.js` que sur la page « Demandes » (`main.recherche`).
 pub(crate) const SCRIPTS: [Asset; 9] = [
     Asset {
@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-dwkCpHlKhG9+enhZv41NxyVk5rhlgZxMUSOAOGhQ3iBd2EbhdMxlQBLPIWd0nefp",
+        integrity: "sha384-/L/Tv2EeJZOxc8f8NZGUTbAFYoQf6f8B/VQhosqe7ZpRNlbPeLcvWZHGxjoK06AN",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -67,7 +67,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-gA8W9mRnBe05tS6x1do5s/3IC1nF5RLAIjK1xKTDzN3FUgFBwEX6cBgkMEVa4+tp",
+    integrity: "sha384-+30XZUlVNNaNKSyfLm2tDuFaUSgn9m8AYNTIYI3gt0Pxviv5gpujJyfUUoXOvy7l",
     body: include_bytes!("../static/waqf.css"),
 };
 

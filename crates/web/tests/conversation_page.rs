@@ -203,8 +203,6 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     inbound(&pool, n, "Salam", false, &[], false).await?;
     let (status, body) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
     assert_eq!(status, StatusCode::OK);
-    // Toute la page est vérifiée, sans segment ignoré : aucune requête d'écriture ni lien de réponse nulle part. La zone
-    // des vues porte seulement les boutons de l'aide et de la palette (qui n'agissent pas sur la conversation).
     // Le menu du profil (langue, déconnexion : P1-T20d) concerne l'agent, pas la conversation : hors du contrôle.
     let body = match body.split_once("<details class=\"profile-menu\">") {
         Some((before, rest)) => {
@@ -217,6 +215,15 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
         }
         None => body,
     };
+    // Seule exception : le battement de présence (P1-T11c), qui dit « consulte » et n'agit pas sur la demande ; il est
+    // retiré ici à l'identique, puis le reste de la page est vérifié, sans autre segment ignoré.
+    let presence = format!(
+        r##"<form id="presence" hx-post="/c/WS-{n}/presence" hx-trigger="load, every 10s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>"##
+    );
+    assert_eq!(body.matches(&presence).count(), 1, "{body}");
+    let body = body.replace(&presence, "");
+    // Le reste de la page : aucune requête d'écriture ni lien de réponse nulle part. La zone
+    // des vues porte seulement les boutons de l'aide et de la palette (qui n'agissent pas sur la conversation).
     assert!(!body.contains("hx-post") && !body.contains("/reply"), "{body}");
     for write in ["hx-put", "hx-patch", "hx-delete", "method=\"post\"", "method=\"POST\""] {
         assert!(!body.contains(write), "{write} : {body}");

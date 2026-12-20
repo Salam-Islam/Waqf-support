@@ -340,6 +340,12 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
         }
         None => html,
     };
+    // Sauf le battement de présence (P1-T11c), qui dit « consulte » sans agir sur la demande.
+    let presence = format!(r#"<form id="presence" hx-post="/c/WS-{free}/presence" "#);
+    let (before, after) = html.split_once(&presence).ok_or("battement de présence")?;
+    let (beat, after) = after.split_once("</form>").ok_or("fin du battement")?;
+    assert!(!beat.contains("<form") && beat.contains(r#"name="kind" value="viewing""#), "{beat}");
+    let html = format!("{before}{after}");
     for forbidden in ["hx-post", "Me l&#39;assigner", "Autres actions", "<select"] {
         assert!(!html.contains(forbidden), "{forbidden} : {html}");
     }
@@ -987,7 +993,7 @@ async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus(pool: PgPool) -
     assert!(before.contains("<section class=\"lettre\""), "le contact vient avant nous");
     let statut = between(nous, "<p class=\"statut\">", "</p>")?;
     assert!(statut.contains("Ouverte") && statut.contains("urgente") && statut.contains("à moi"), "{statut}");
-    let fiche = between(nous, "<details class=\"fiche\" id=\"fiche\">", "</details>\n<p id=\"cancel-expired\"")?;
+    let fiche = between(nous, "<details class=\"fiche\" id=\"fiche\">", "</details>\n<form id=\"presence\"")?;
     assert!(fiche.contains("<summary>") && fiche.contains("Détails"), "{fiche}");
     for id in ["triage-assignee", "triage-priority", "triage-language", "status-spam"] {
         assert!(fiche.contains(&format!("id=\"{id}\"")), "{id} dans les détails : {fiche}");

@@ -1,7 +1,9 @@
 //! Réponse publique saisie sur la page d'une conversation (P1-T9a2) : texte brut, mis en file d'envoi (outbox) ; un
 //! `viewer` reçoit 403. Le formulaire porte la version lue : si la conversation a changé depuis, 409, et le brouillon
 //! reste dans la zone de texte (seul le message d'état est remplacé). Ce message offre de recharger la page en gardant
-//! la réponse saisie (P1-T11d, `waqf-compose.js`). Rien du contenu n'est journalisé.
+//! la réponse saisie (P1-T11d, `waqf-compose.js`). Un collègue qui écrit une réponse à la même demande (présence,
+//! P1-T11c) ou une autre demande en cours de la même personne (P1-T15c) fait confirmer l'envoi. Rien du contenu n'est
+//! journalisé.
 
 use askama::Template;
 use axum::body::Bytes;
@@ -14,11 +16,13 @@ use domain::conversation::DomainError;
 use domain::decide::{Command, State as Conversation, decide};
 use domain::history::{OtherForSend, SendWarning, send_warning};
 use domain::inbox::neutralize_bidi;
+use domain::presence::PresenceKind;
 use domain::reply::{ReplyBody, ReplyBodyError};
 use domain::response_actions::MacroActions;
 use domain::{AgentId, ConversationNumber, Version, limits};
 use store::conversation::{PgRepo, RepoError};
 use store::inbox::{AddressRequests, address_requests};
+use store::presence::others as present;
 use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
 use crate::inbox::conversation_location;
@@ -26,7 +30,7 @@ use crate::session::signed_in;
 use crate::{AppState, i18n, no_store, render};
 
 /// Champs `version` et `body`, chacun présent une seule fois, et `confirm=1` au plus une fois (envoi confirmé malgré
-/// une autre demande en cours, P1-T15c) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
+/// un collègue qui écrit ou une autre demande en cours) ; les champs `macro_*` sont lus par `macro_fields` ; au plus
 /// `REPLY_FORM_MAX_FIELDS` champs en tout.
 pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
     let all: Vec<_> = url::form_urlencoded::parse(form).take(limits::REPLY_FORM_MAX_FIELDS + 1).collect();
@@ -114,6 +118,8 @@ struct Other {
 #[template(path = "reply_confirm.html")]
 struct Confirm<'a> {
     tr: i18n::Tr<'a>,
+    /// Collègues qui écrivent une réponse à cette demande-ci (P1-T11c), noms neutralisés.
+    writers: Vec<String>,
     others: Vec<Other>,
 }
 
@@ -149,7 +155,7 @@ async fn others_to_confirm(state: &AppState, id: &str, me: AgentId) -> Result<Ve
 
 enum Outcome {
     Stale,
-    Confirm(Vec<Other>),
+    Confirm(Vec<String>, Vec<Other>),
     Queued,
     NotFound,
     Refused(StatusCode, &'static str),
@@ -203,9 +209,15 @@ pub(crate) async fn post(
         };
         // Après `decide` : une demande fermée ou une page périmée est refusée avant toute question (P1-T15c).
         if !confirmed {
+            let writers: Vec<String> = present(&state.pool, id, me, now)
+                .await?
+                .into_iter()
+                .filter(|p| p.kind == PresenceKind::Composing)
+                .map(|p| neutralize_bidi(&p.name))
+                .collect();
             let others = others_to_confirm(&state, &id.to_string(), me).await?;
-            if !others.is_empty() {
-                return Ok(Outcome::Confirm(others));
+            if !writers.is_empty() || !others.is_empty() {
+                return Ok(Outcome::Confirm(writers, others));
             }
         }
         queue_public_reply(
@@ -224,8 +236,8 @@ pub(crate) async fn post(
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(code, id)) => refused(code, id),
         Ok(Outcome::Stale) | Err(RepoError::StaleVersion) => stale(&state, &headers),
-        Ok(Outcome::Confirm(others)) => {
-            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), others });
+        Ok(Outcome::Confirm(writers, others)) => {
+            let mut res = render(&Confirm { tr: state.i18n.negotiate(&headers), writers, others });
             if res.status() == StatusCode::OK {
                 *res.status_mut() = StatusCode::CONFLICT;
             }
