@@ -26,10 +26,23 @@
     page.addEventListener("focusin", (event) => {
       if (event.target instanceof HTMLAnchorElement && event.target.classList.contains("res")) show(event.target);
     });
-    page.addEventListener("mouseover", (event) => {
+    // La souris ne compte que si elle bouge vraiment : un défilement au clavier passe des lignes sous un pointeur immobile.
+    let last = "";
+    page.addEventListener("pointermove", (event) => {
+      const at = `${event.screenX},${event.screenY}`;
+      if (at === last) return;
+      last = at;
       const row = event.target instanceof Element ? event.target.closest("a.res") : null;
       if (row instanceof HTMLAnchorElement) show(row);
     });
+    // Touches seules (j, k, /) coupées dans l'aide des raccourcis (WCAG 2.1.4) : même réglage que waqf-keys.js.
+    const single = () => {
+      try {
+        return window.localStorage.getItem("waqf.shortcuts") !== "off";
+      } catch {
+        return true;
+      }
+    };
     const move = (step) => {
       const list = rows();
       if (list.length === 0) return false;
@@ -45,17 +58,17 @@
       const typing = event.target instanceof Element && event.target.closest("input, textarea, select");
       let acted = false;
       if (event.key === "Escape") {
-        // Dans le champ rempli, Échap le vide (geste natif) ; ailleurs, retour à ma file.
-        if (typing && field.value !== "") return;
-        window.location.assign(page.dataset.back || "/inbox");
+        // Dans le champ rempli, Échap le vide ; ailleurs, retour à ma file.
+        if (typing && field.value !== "") field.value = "";
+        else window.location.assign(page.dataset.back || "/inbox");
         acted = true;
       } else if (event.key === "ArrowDown" && (!typing || event.target === field)) {
         acted = move(1);
       } else if (event.key === "ArrowUp" && !typing) {
         acted = move(-1);
-      } else if (!typing && (event.key === "j" || event.key === "k")) {
+      } else if (!typing && single() && (event.key === "j" || event.key === "k")) {
         acted = move(event.key === "j" ? 1 : -1);
-      } else if (!typing && event.key === "/") {
+      } else if (!typing && single() && event.key === "/") {
         field.focus();
         field.select();
         acted = true;

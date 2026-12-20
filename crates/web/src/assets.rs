@@ -58,7 +58,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-search.js",
-        integrity: "sha384-41sXs0r2NEFjfCkjmiw24wO+RHBVpIWDLs40osPAZA14sPnvSWBBM7JCfq5Bg+Cm",
+        integrity: "sha384-l7h35DuS1RdAjUw5ggIwpmjQuCiFhgHx7TnWcYriZBDtno1Il/qyY4LsGNvBtlwo",
         body: include_bytes!("../static/waqf-search.js"),
     },
 ];

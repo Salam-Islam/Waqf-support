@@ -2270,6 +2270,21 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
   await tab.locator("h1").click();
   await tab.keyboard.press("Escape");
   await expect(tab).toHaveURL(/\/inbox\?view=mine$/);
+  // Touches seules coupées (WCAG 2.1.4) : j et / ne font rien, les flèches marchent encore.
+  await tab.goto(`/search?q=${word}`);
+  await tab.evaluate(() => window.localStorage.setItem("waqf.shortcuts", "off"));
+  await tab.locator("h1").click();
+  await tab.keyboard.press("j");
+  await tab.keyboard.press("/");
+  await expect(tab.locator("a.res:focus, #search-q:focus")).toHaveCount(0);
+  await tab.keyboard.press("ArrowDown");
+  await expect(tab.locator("a.res").first()).toBeFocused();
+  // Échap dans le champ rempli le vide, sans quitter la page.
+  await field.focus();
+  await tab.keyboard.press("Escape");
+  await expect(field).toHaveValue("");
+  await expect(tab).toHaveURL(/\/search/);
+  await tab.evaluate(() => window.localStorage.removeItem("waqf.shortcuts"));
   await context.close();
   for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
     const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
