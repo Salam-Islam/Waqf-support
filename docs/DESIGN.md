@@ -60,6 +60,15 @@ rester utilisable et ne jamais déborder sur un téléphone.
   la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
   aller se fait tout de suite (« Fait : … ») ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
   est refusé en mots. La palette offre « Dire un ordre ».
+- Page « Demandes » (P1-T21e1, CIBLE écran 09) : pleine largeur, sans volet. En tête le titre, le compte trouvé, la
+  période, et « Échap retour à ma file » ; le champ à trait avec la loupe ; « Regrouper par » en segments (le choisi
+  souligné de lapis, `aria-current`) et, au bout, l'élargissement à toute la période. À gauche les groupes (titre, nombre,
+  « N en cours » à l'autre bout, trois lignes puis « N autres » replié dans un `<details>`), chaque ligne un lien
+  entier : contact, objet, à qui (ou l'état si la demande est close), âge. À droite l'aperçu collant : le dernier message
+  du contact en Markazi Text 22 px sur le fond « lettre », « Ouvrir Entrée » à trait et le nombre de messages. Sans
+  script, l'aperçu montre la première ligne ; avec `waqf-search.js`, il suit la ligne qui a le focus ou la souris (copie
+  d'un `<template>` déjà échappé, jamais `innerHTML`). Sous 48 rem, l'aperçu passe sous la liste. Le volet offre
+  « Chercher des demandes » (touche `/`) juste au-dessus du bouton de la palette, renommé « Commandes ».
 - Sous 48 rem, le contact puis nous, l'un sous l'autre.
 - Volet (CIBLE §15, décision 1) : ouvert à partir de 80 rem (1280 px), replié en bande de 60 px de 48 à 80 rem ; replié,
   il garde le compte de ma file. Bouton en tête du volet ou touche `[` (qui suit le réglage des touches seules). Le dernier

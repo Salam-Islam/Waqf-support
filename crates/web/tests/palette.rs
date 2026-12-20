@@ -165,6 +165,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "En pause",
             "Résolues",
             "Spam",
+            "Chercher des demandes",
         ],
         "{p}"
     );
@@ -232,7 +233,8 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
             "En attente du contact",
             "En pause",
             "Résolues",
-            "Spam"
+            "Spam",
+            "Chercher des demandes"
         ],
         "{p}"
     );
@@ -253,7 +255,16 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
     let p = palette(&html).ok_or("pas de palette")?;
     let all = options(p);
     let target = |attrs: &str| attr(attrs, "data-target").map(str::to_owned).unwrap_or_default();
-    let (views, filters): (Vec<_>, Vec<_>) = all.iter().partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
+    // P1-T21e1 : « Chercher des demandes » mène à la page « Demandes », touche `/`.
+    let search: Vec<_> = all.iter().filter(|(_, attrs, _)| target(attrs) == "#go-search").collect();
+    assert!(
+        matches!(search.as_slice(), [(_, attrs, Some(key))] if attr(attrs, "data-run") == Some("click") && key == "/"),
+        "{p}"
+    );
+    let (views, filters): (Vec<_>, Vec<_>) = all
+        .iter()
+        .filter(|(_, attrs, _)| target(attrs) != "#go-search")
+        .partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
     assert_eq!((views.len(), filters.len()), (7, 6), "{p}");
     assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     for (_, attrs, key) in filters {

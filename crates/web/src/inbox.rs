@@ -52,8 +52,19 @@ pub(crate) fn iso_minute(text: &str) -> Option<String> {
     (date.len() == 10 && time.len() == 5 && digits(date, '-') && digits(time, ':')).then(|| format!("{date}T{time}Z"))
 }
 
+/// Heure relative affichée : le nombre éventuel, puis la clé de traduction de l'unité (`None` : la date est affichée).
+pub(crate) fn when(updated_us: i64, now: i64) -> (Option<u32>, Option<&'static str>) {
+    match relative_time(updated_us, now) {
+        RelativeTime::Now => (None, Some("time-now")),
+        RelativeTime::Minutes(n) => (Some(n), Some("time-minutes")),
+        RelativeTime::Hours(n) => (Some(n), Some("time-hours")),
+        RelativeTime::Yesterday => (None, Some("time-yesterday")),
+        RelativeTime::Date => (None, None),
+    }
+}
+
 /// Aperçu affiché : sans contrôle bidirectionnel, blancs réduits à une espace ; `None` s'il ne reste rien.
-fn preview_text(text: &str) -> Option<String> {
+pub(crate) fn preview_text(text: &str) -> Option<String> {
     let line = neutralize_bidi(text).split_whitespace().collect::<Vec<_>>().join(" ");
     (!line.is_empty()).then_some(line)
 }
@@ -79,13 +90,7 @@ impl Row {
         } else {
             name
         };
-        let (when_count, when_key) = match relative_time(row.updated_us, now) {
-            RelativeTime::Now => (None, Some("time-now")),
-            RelativeTime::Minutes(n) => (Some(n), Some("time-minutes")),
-            RelativeTime::Hours(n) => (Some(n), Some("time-hours")),
-            RelativeTime::Yesterday => (None, Some("time-yesterday")),
-            RelativeTime::Date => (None, None),
-        };
+        let (when_count, when_key) = when(row.updated_us, now);
         Some(Self {
             number: number.to_text(prefix),
             subject: neutralize_bidi(&row.subject),
@@ -669,6 +674,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         ("j", "shortcut-next"),
         ("k", "shortcut-previous"),
         ("[", "shortcut-volet"),
+        ("/", "go-search"),
         ("Ctrl K", "shortcut-palette"),
         ("?", "shortcut-help"),
     ];

@@ -126,7 +126,8 @@
 {%- for (href, label, icon) in screen.admin_links %}
 <p class="admin-link"><a href="{{ href }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#{{ icon }}"/></svg>{{ tr.msg(label) }}</a></p>
 {%- endfor %}
-<p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd class="touche" dir="ltr">Ctrl K</kbd></button></p>
+<p class="admin-link"><a id="go-search" href="/search"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg>{{ tr.msg("go-search") }} <kbd class="touche" dir="ltr">/</kbd></a></p>
+<p class="palette-open"><button type="button" id="palette-open"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#keyboard"/></svg><span>{{ tr.msg("palette-open") }}</span> <kbd class="touche" dir="ltr">Ctrl K</kbd></button></p>
 </div>
 <div class="agent-bar">
 <details class="profile-menu">

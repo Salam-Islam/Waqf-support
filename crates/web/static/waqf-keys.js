@@ -177,6 +177,10 @@
         case "t":
           acted = focusById("triage-tag");
           break;
+        case "/":
+          acted = document.getElementById("go-search") !== null;
+          document.getElementById("go-search")?.click();
+          break;
         case "?":
           openHelp();
           acted = true;
