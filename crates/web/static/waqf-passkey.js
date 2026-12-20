@@ -10,7 +10,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const owned = document.getElementById("passkeys");
   const member = document.getElementById("team-member");
   const invite = document.getElementById("team-invite");
-  if (!form && !reauth && !renew && !owned && !member && !invite) return;
+  const invited = document.getElementById("team-invitations");
+  if (!form && !reauth && !renew && !owned && !member && !invite && !invited) return;
   const status = document.getElementById("enrol-status");
   let csrf = document.querySelector('meta[name="csrf-token"]').content;
   // Jeton de ré-authentification : remis à cette page seulement, gardé en mémoire, jamais stocké (H1).
@@ -145,6 +146,20 @@ document.addEventListener("DOMContentLoaded", () => {
       send.disabled = false;
     }
   });
+  // Retrait d'un lien vivant (P5-T14d2b4) : un geste par confirmation, puis la page est relue.
+  for (const button of invited?.querySelectorAll("button[data-email]") ?? []) {
+    button.addEventListener("click", async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await post("/admin/team/invite/revoke", { email: button.dataset.email });
+        location.reload();
+      } catch {
+        status.textContent = invited.dataset.error;
+        button.disabled = false;
+      }
+    });
+  }
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {

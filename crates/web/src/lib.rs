@@ -217,6 +217,10 @@ fn build(
         .route("/admin/emails", get(admin_emails::page))
         .route("/admin/team", get(admin_team::page))
         .route(
+            "/admin/team/invite/revoke",
+            post(admin_team_invite::revoke).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
+        )
+        .route(
             "/admin/team/invite",
             get(admin_team_invite::page)
                 .post(admin_team_invite::invite)

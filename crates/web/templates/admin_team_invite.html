@@ -22,6 +22,23 @@
 <input id="invite-link" readonly dir="ltr">
 <p><a href="/admin/team/invite">{{ tr.msg("team-invite-another") }}</a></p>
 </div>
+<h2>{{ tr.msg("team-invite-open") }}</h2>
+{%- if open.is_empty() %}
+<p>{{ tr.msg("team-invite-none") }}</p>
+{%- else %}
+<table class="tags" id="team-invitations" data-error='{{ tr.msg("team-invite-revoke-error") }}'>
+<thead><tr><th scope="col">{{ tr.msg("team-invite-email") }}</th><th scope="col">{{ tr.msg("team-invite-role") }}</th><th scope="col">{{ tr.msg("team-invite-until") }}</th><th scope="col"><span class="visually-hidden">{{ tr.msg("team-invite-revoke") }}</span></th></tr></thead>
+<tbody>
+{%- for i in open %}
+<tr><td dir="ltr">{{ i.email }}</td><td>{{ tr.msg(i.role) }}</td><td><time dir="ltr" datetime="{{ i.until }}">{{ i.until }}</time></td>
+<td><button type="button" class="button-neutral" data-after-reauth hidden data-email="{{ i.email }}">{{ tr.msg("team-invite-revoke") }}</button></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if cut %}
+<p class="hint">{{ tr.msg("team-truncated") }} {{ open.len() }}</p>
+{%- endif %}
+{%- endif %}
 <p id="enrol-status" aria-live="polite"></p>
 </main>
 {% endblock %}
