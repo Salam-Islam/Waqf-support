@@ -1,3 +1,4 @@
+{#- Un seul bouton plein par écran (« Envoyer à … ») : la confirmation est un bouton à trait (CIBLE). #}
 {%- for name in writers %}
 <p><bdi>{{ name }}</bdi> {{ tr.msg("reply-colleague-composing") }}</p>
 {%- endfor %}
@@ -9,4 +10,4 @@
 {%- endfor %}
 </ul>
 {%- endif %}
-<button class="button-accent" name="confirm" value="1">{{ tr.msg("reply-send-anyway") }}</button>
+<button class="btn-2" name="confirm" value="1">{{ tr.msg("reply-send-anyway") }}</button>

@@ -756,7 +756,7 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
     let link = format!(r#"<a href="/c/WS-{other}" target="_blank" rel="noopener"><bdi>WS-{other}</bdi></a>"#);
     assert!(body.contains(&format!("{link} · Assignée à <bdi>Karim</bdi>")), "{body}");
     assert!(
-        body.contains(r#"<button class="button-accent" name="confirm" value="1">Envoyer quand même</button>"#),
+        body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#),
         "{body}"
     );
     assert_eq!(queued(&pool).await?, (0, 0));
@@ -970,7 +970,7 @@ async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing(pool: PgP
     let (status, redirect, body) = post(&app, n, &me, form(&version, "Salam"), true).await?;
     assert_eq!((status, redirect), (StatusCode::CONFLICT, None));
     assert!(body.contains("<bdi>Bilal</bdi> écrit une réponse à cette demande"), "{body}");
-    assert!(body.contains(r#"<button class="button-accent" name="confirm" value="1">Envoyer quand même</button>"#));
+    assert!(body.contains(r#"<button class="btn-2" name="confirm" value="1">Envoyer quand même</button>"#));
     assert_eq!(queued(&pool).await?, (0, 0), "rien n'est écrit avant la confirmation");
     let (status, redirect, _) = post(&app, n, &me, format!("{}&confirm=1", form(&version, "Salam")), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true));
