@@ -564,3 +564,14 @@ pub const PAROLE_MAX_CHARS: usize = 200;
 pub const PAROLE_MAX_WORDS: usize = 24;
 /// Formulaire de la barre : la phrase la plus longue, encodée (4 octets par caractère, `%XX`), et une marge.
 pub const PAROLE_FORM_MAX_BYTES: usize = PAROLE_MAX_CHARS * 4 * 3 + KIB;
+
+// Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2) : la page lit au plus tant de demandes, les plus récentes ; le
+// regroupement et l'aperçu se font sur elles seules.
+pub const SEARCH_TEXT_MAX_CHARS: usize = 100;
+pub const SEARCH_RESULTS_MAX: u16 = 200;
+/// Période par défaut, en jours de 24 h écoulées, sur la dernière activité.
+pub const SEARCH_PERIOD_DAYS: u32 = 30;
+/// Caractères au plus de l'aperçu du dernier message du contact.
+pub const SEARCH_PREVIEW_CHARS: u16 = 280;
+/// Demandes montrées par groupe avant « N autres ».
+pub const SEARCH_GROUP_SHOWN: usize = 3;
