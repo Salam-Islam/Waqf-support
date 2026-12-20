@@ -10,11 +10,12 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::CanManageTeam;
 use domain::rights::{self, Access, Extra, Extras, Grant, GrantError, GrantLength, ManageError, TeamChange};
-use domain::{AgentId, Role, Timestamp};
+use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::agents::stored_grant;
 use crate::audit;
+use crate::invitations::{self, ACCEPT_LOCK, InvitationError, TokenHash, role_entry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TeamError {
@@ -30,6 +31,11 @@ pub enum TeamError {
     /// Le rôle de l'auteur a changé, ou son compte est désactivé, depuis l'ouverture de sa session.
     #[error("vos droits ont changé : rechargez la page")]
     Stale,
+    /// L'adresse invitée est déjà celle d'un compte de l'équipe (actif ou désactivé).
+    #[error("adresse déjà dans l'équipe")]
+    Taken,
+    #[error(transparent)]
+    Invitation(#[from] InvitationError),
     #[error("base de données ({code:?})")]
     Database { code: Option<String> },
     #[error(transparent)]
@@ -45,6 +51,55 @@ impl From<sqlx::Error> for TeamError {
             _ => TeamError::Database { code: None },
         }
     }
+}
+
+/// Invite une personne avec un rôle que l'auteur peut donner (G10 ; ni propriétaire ni `kb_editor`) ; le lien porte
+/// le jeton dont `hash` est l'empreinte. Journal : le rôle, jamais l'adresse.
+pub async fn invite(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    hash: &TokenHash,
+    email: &EmailAddress,
+    role: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = invite_in(&mut tx, cap, hash, email, role, now).await;
+    finish(tx, done).await
+}
+
+async fn invite_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    hash: &TokenHash,
+    email: &EmailAddress,
+    role: Role,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    lock(tx, cap, cap.agent()).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::Invite { role })?;
+    // Même verrou que l'acceptation : aucun compte ne naît de cette adresse entre le contrôle et la validation.
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut **tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(ACCEPT_LOCK).execute(&mut **tx).await?;
+    // Déjà un compte, ou déjà un lien vivant pour cette adresse : un seul à la fois.
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE email = $1::citext)
+             OR EXISTS (SELECT 1 FROM agent_invitations i WHERE i.email = $1::citext
+                          AND agent_invitation_acceptable(i, to_timestamp(0) + ($2 / 1000000) * interval '1 second'
+                                                             + ($2 % 1000000) * interval '1 microsecond'))",
+    )
+    .bind(email.as_str())
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut **tx)
+    .await?;
+    if taken {
+        return Err(TeamError::Taken);
+    }
+    invitations::create(tx, hash, email, role, cap.agent(), now).await?;
+    let entry = role_entry(AuditActor::Agent(cap.agent()), "team.invitation.created", None, role)
+        .map_err(|_| TeamError::Corrupt)?;
+    audit::append(tx, &entry).await?;
+    Ok(())
 }
 
 pub async fn set_role(

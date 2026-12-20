@@ -54,7 +54,8 @@ CREATE TABLE agents (
 
 -- État : Existe (P5-T14b, migrations 0048 et 0049 ; ADR 0020, SPEC §0). agent_role a la valeur 'owner' (propriétaire).
 --   Une invitation 'owner' n'existe que sans créateur (commande du serveur, G9) ; une invitation sans créateur reste
---   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur.
+--   réservée à 'admin' ou 'owner' ; agent_invitation_acceptable compte le propriétaire comme un administrateur, et
+--   n'accepte une invitation au rôle 'admin' que si son créateur est encore propriétaire (migration 0051, G10).
 --   Existe (P5-T14d1b, migration 0050) : les comptes 'kb_editor' actifs sont devenus 'agent' avec bot_edit, bot_publish,
 --   kb_edit, kb_publish, sans date de fin (granted_by NULL) ; désactivés, 'agent' sans droit en plus ; les invitations
 --   ouvertes 'kb_editor' sont devenues 'agent'. Contraintes agents_no_kb_editor et agent_invitations_no_kb_editor
@@ -92,7 +93,7 @@ CREATE TABLE agent_invitations (
   CHECK (created_by IS NOT NULL OR role IN ('admin', 'owner'))      -- 0005, élargie par 0049
 );
 -- Règle d'acceptation écrite une seule fois : fonction agent_invitation_acceptable(invitation, instant), STABLE, search_path figé,
--- EXECUTE pour app_rw seul (migration 0006) : ni utilisée ni expirée, et créateur admin ou propriétaire actif (0049), ou, sans créateur, aucun agent.
+-- EXECUTE pour app_rw seul (migration 0006) : ni utilisée ni expirée, et créateur admin ou propriétaire actif (0049), propriétaire pour une invitation d'admin (0051), ou, sans créateur, aucun agent.
 CREATE UNIQUE INDEX agent_invitations_one_bootstrap_used ON agent_invitations ((created_by IS NULL))
   WHERE created_by IS NULL AND used_at IS NOT NULL;     -- une seule invitation sans créateur utilisée (migration 0005)
 

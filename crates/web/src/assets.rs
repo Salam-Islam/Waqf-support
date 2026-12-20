@@ -48,7 +48,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-5U+FO7tTYc6X8bI3P4b8LZCyDX9ns78j7hcTZNAAPdbE4re/aVEGKN4LmaFqIX0A",
+        integrity: "sha384-JGdOv3/1MlppJdDq78ky63C3/nuroNmcC5Rxq3418i6wDwKoSDuPd7OVZj/yb5KP",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -62,7 +62,7 @@ pub(crate) const SCRIPTS: [Asset; 8] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-7RPVqgK0QncOBw/RDefVlfId7oByHcfSHXXO1l2qZUt3dGX5x20w+vCMfAdFFQ2w",
+    integrity: "sha384-7AvPh/UVjbRZB5nhsUnzjR6t5Yq3eYp/KOc3jK5TnX0REYGov23o8b/u5sOGcmzu",
     body: include_bytes!("../static/waqf.css"),
 };
 

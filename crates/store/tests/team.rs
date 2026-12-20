@@ -4,8 +4,9 @@
 
 use domain::authz::{CanManageTeam, can_manage_team};
 use domain::rights::{Extra, GrantError, GrantLength, ManageError};
-use domain::{AgentId, Role, Timestamp};
+use domain::{AgentId, EmailAddress, Role, Timestamp};
 use sqlx::PgPool;
+use store::invitations::{self, TokenHash};
 use store::team::{self, TeamError};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -335,5 +336,56 @@ async fn ac_p5_t14_team_extras_changed_at_once(pool: PgPool) -> R {
             .fetch_all(&pool)
             .await?;
     assert_eq!(audits, ["team.rights.granted", "team.rights.revoked", "team.rights.granted"]);
+    Ok(())
+}
+
+async fn invitations_of(pool: &PgPool) -> R<Vec<(String, String)>> {
+    Ok(sqlx::query_as("SELECT email::text, role::text FROM agent_invitations ORDER BY email").fetch_all(pool).await?)
+}
+
+/// G10 pour l'invitation : on n'invite qu'avec un rôle qu'on peut donner (jamais propriétaire ni l'ancien rôle
+/// `kb_editor`), avec son rôle de session encore vrai ; une adresse déjà dans l'équipe est refusée ; l'invitation
+/// est écrite au journal avec son rôle, sans l'adresse.
+#[sqlx::test]
+async fn ac_p5_t14_invite_follows_rules(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let owner = manager(OWNER, Role::Owner)?;
+    let mut conn = pool.acquire().await?;
+    let hash = |n: u8| TokenHash::of_token(&[n; 32]);
+    let new = EmailAddress::parse("nouvelle@example.org")?;
+    for role in [Role::Admin, Role::Owner, Role::KbEditor] {
+        let refused = team::invite(&mut conn, &admin, &hash(1), &new, role, now()?).await;
+        assert!(is(refused, &TeamError::Refused(ManageError::NotAllowed)), "{role:?}");
+    }
+    let refused = team::invite(&mut conn, &owner, &hash(1), &new, Role::Owner, now()?).await;
+    assert!(is(refused, &TeamError::Refused(ManageError::NotAllowed)), "G9");
+    let taken = EmailAddress::parse("AGENT@example.org")?;
+    assert!(is(team::invite(&mut conn, &admin, &hash(1), &taken, Role::Agent, now()?).await, &TeamError::Taken));
+    let stale = manager(ADMIN, Role::Owner)?;
+    assert!(is(team::invite(&mut conn, &stale, &hash(1), &new, Role::Agent, now()?).await, &TeamError::Stale));
+    assert!(invitations_of(&pool).await?.is_empty());
+    team::invite(&mut conn, &admin, &hash(1), &new, Role::Agent, now()?).await?;
+    let other = EmailAddress::parse("admin3@example.org")?;
+    team::invite(&mut conn, &owner, &hash(2), &other, Role::Admin, now()?).await?;
+    let want = [
+        ("admin3@example.org".to_owned(), "admin".to_owned()),
+        ("nouvelle@example.org".to_owned(), "agent".to_owned()),
+    ];
+    assert_eq!(invitations_of(&pool).await?, want);
+    let audits: Vec<String> = sqlx::query_scalar(
+        "SELECT details::text FROM audit.audit_log WHERE action = 'team.invitation.created' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(audits.len(), 2);
+    // Une adresse qui a déjà une invitation ouverte n'en reçoit pas une deuxième (409) : un seul lien vivant.
+    assert!(is(team::invite(&mut conn, &owner, &hash(3), &new, Role::Viewer, now()?).await, &TeamError::Taken));
+    // G10 jusqu'à l'acceptation : un propriétaire retiré (devenu administrateur) ne nomme plus d'administrateur.
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_some());
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "invitation d'admin tombée");
+    assert!(invitations::peek(&mut conn, &hash(1), now()?).await?.is_some(), "invitation d'agent par un admin");
+    assert!(audits.iter().all(|d| !d.contains('@')) && audits.iter().any(|d| d.contains("admin")), "{audits:?}");
     Ok(())
 }

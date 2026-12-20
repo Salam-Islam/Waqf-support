@@ -5,6 +5,7 @@
 <p class="back"><a href="/inbox">{{ tr.msg("inbox-title") }}</a></p>
 <h1>{{ tr.msg("team-title") }}</h1>
 <p class="hint">{{ tr.msg("team-intro") }}</p>
+<p><a href="/admin/team/invite">{{ tr.msg("team-invite-title") }}</a></p>
 {%- if let Some(warning) = owner_warning %}
 <div class="warnings"><p>{{ tr.msg(warning) }}</p></div>
 {%- endif %}

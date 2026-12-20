@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ tr.msg("team-invite-title") }} · {% endblock %}
+{% block content %}
+<main id="main">
+<p class="back"><a href="/admin/team">{{ tr.msg("team-title") }}</a></p>
+<h1>{{ tr.msg("team-invite-title") }}</h1>
+<p class="hint">{{ tr.msg("team-invite-help") }}</p>
+{% include "reauth_form.html" %}
+<form id="team-invite" data-after-reauth hidden data-error='{{ tr.msg("team-invite-error") }}'>
+<label for="invite-email">{{ tr.msg("team-invite-email") }}</label>
+<input id="invite-email" name="email" type="email" required autocomplete="off" dir="ltr">
+<label for="invite-role">{{ tr.msg("team-invite-role") }}</label>
+<select id="invite-role" name="role">
+{%- for r in roles %}
+<option value="{{ r.value }}"{% if r.value == "agent" %} selected{% endif %}>{{ tr.msg(r.key) }}</option>
+{%- endfor %}
+</select>
+<p><button type="submit" class="button-neutral">{{ tr.msg("team-invite-send") }}</button></p>
+</form>
+<div id="invite-done" hidden>
+<label for="invite-link">{{ tr.msg("team-invite-link") }}</label>
+<input id="invite-link" readonly dir="ltr">
+<p><a href="/admin/team/invite">{{ tr.msg("team-invite-another") }}</a></p>
+</div>
+<p id="enrol-status" aria-live="polite"></p>
+</main>
+{% endblock %}
