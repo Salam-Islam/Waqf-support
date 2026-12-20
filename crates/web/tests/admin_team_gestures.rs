@@ -450,3 +450,41 @@ async fn ac_p5_t14_team_invitation_refused(pool: PgPool) -> R<()> {
     assert_eq!(count().await?, 2);
     Ok(())
 }
+
+/// P5-T14d2b4 : la page d'invitation liste les liens vivants que l'auteur aurait pu créer (G10), avec leur fin ;
+/// en retirer un exige la ré-authentification, l'écrit au journal et le rend inutilisable.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_team_open_invitations(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (_, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;
+    let (_, agent) = account(&pool, "c@example.org", "agent", Some(3)).await?;
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    let (_, done, _) =
+        post_full(&app, "/admin/team/invite", &admin, r#"{"email":"n@example.org","role":"agent"}"#, true).await?;
+    let link = done.split("/invitation/").nth(1).and_then(|l| l.split('"').next()).ok_or("pas de lien")?.to_owned();
+    reauthenticated(&pool, "o@example.org", ReauthPurpose::ManageTeam).await?;
+    let to_admin = r#"{"email":"chef@example.org","role":"admin"}"#;
+    assert_eq!(post(&app, "/admin/team/invite", &owner, to_admin, true).await?, StatusCode::OK);
+    let html = get(&app, "/admin/team/invite", &admin).await?.1;
+    assert!(html.contains("n@example.org") && html.contains(r#"data-email="n@example.org""#), "{html}");
+    assert!(html.contains("2026-12-02"), "fin du lien (NOW + 48 h) : {html}");
+    assert!(!html.contains("chef@example.org"), "G10 : {html}");
+    assert!(get(&app, "/admin/team/invite", &owner).await?.1.contains("chef@example.org"));
+    let revoke = r#"{"email":"n@example.org"}"#;
+    assert_eq!(post(&app, "/admin/team/invite/revoke", &admin, revoke, true).await?, StatusCode::UNAUTHORIZED);
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    let wrong = r#"{"email":"pas-une-adresse"}"#;
+    assert_eq!(post(&app, "/admin/team/invite/revoke", &admin, wrong, true).await?, StatusCode::UNPROCESSABLE_ENTITY);
+    let boss = r#"{"email":"chef@example.org"}"#;
+    assert_eq!(post(&app, "/admin/team/invite/revoke", &admin, boss, true).await?, StatusCode::NOT_FOUND, "G10");
+    assert_eq!(post(&app, "/admin/team/invite/revoke", &admin, revoke, true).await?, StatusCode::OK);
+    assert_eq!(audited(&pool, "team.invitation.revoked").await?, 1);
+    assert!(!get(&app, "/admin/team/invite", &admin).await?.1.contains("n@example.org"));
+    let page = app.clone().oneshot(Request::get(format!("/invitation/{link}")).body(Body::empty())?).await?;
+    assert_ne!(page.status(), StatusCode::OK, "lien retiré");
+    reauthenticated(&pool, "c@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, "/admin/team/invite/revoke", &agent, boss, true).await?, StatusCode::NOT_FOUND, "sans D16");
+    assert!(get(&app, "/admin/team/invite", &owner).await?.1.contains("chef@example.org"));
+    Ok(())
+}

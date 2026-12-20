@@ -389,3 +389,51 @@ async fn ac_p5_t14_invite_follows_rules(pool: PgPool) -> R {
     assert!(audits.iter().all(|d| !d.contains('@')) && audits.iter().any(|d| d.contains("admin")), "{audits:?}");
     Ok(())
 }
+
+/// Invitations ouvertes (P5-T14d2b4) : chacun ne voit et ne retire que celles qu'il aurait pu créer (G10) ; un
+/// retrait efface le lien vivant, s'écrit au journal avec le rôle seul, et rend l'adresse invitable de nouveau.
+#[sqlx::test]
+async fn ac_p5_t14_open_invitations_revoked(pool: PgPool) -> R {
+    seed(&pool).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let owner = manager(OWNER, Role::Owner)?;
+    let mut conn = pool.acquire().await?;
+    let hash = |n: u8| TokenHash::of_token(&[n; 32]);
+    let (agent, boss) = (EmailAddress::parse("nouvelle@example.org")?, EmailAddress::parse("chef@example.org")?);
+    team::invite(&mut conn, &admin, &hash(1), &agent, Role::Agent, now()?).await?;
+    team::invite(&mut conn, &owner, &hash(2), &boss, Role::Admin, now()?).await?;
+    let (seen, _) = team::open_invitations(&mut conn, &admin, 10, now()?).await?;
+    let seen: Vec<(String, Role)> = seen.iter().map(|i| (i.email().to_owned(), i.role())).collect();
+    assert_eq!(seen, [("nouvelle@example.org".to_owned(), Role::Agent)], "G10 : pas l'invitation d'admin");
+    assert_eq!(team::open_invitations(&mut conn, &owner, 10, now()?).await?.0.len(), 2);
+    let (shown, cut) = team::open_invitations(&mut conn, &owner, 1, now()?).await?;
+    assert!(shown.len() == 1 && cut, "borné, et la coupure se dit");
+    assert!(!team::open_invitations(&mut conn, &owner, 2, now()?).await?.1);
+    assert!(is(team::revoke_invitation(&mut conn, &admin, &boss, now()?).await, &TeamError::NotFound), "G10");
+    team::revoke_invitation(&mut conn, &admin, &agent, now()?).await?;
+    assert!(invitations::peek(&mut conn, &hash(1), now()?).await?.is_none(), "lien mort");
+    assert!(is(team::revoke_invitation(&mut conn, &admin, &agent, now()?).await, &TeamError::NotFound));
+    let revoked: Vec<String> =
+        sqlx::query_scalar("SELECT details::text FROM audit.audit_log WHERE action = 'team.invitation.revoked'")
+            .fetch_all(&pool)
+            .await?;
+    assert!(revoked.len() == 1 && !revoked.iter().any(|d| d.contains('@')), "{revoked:?}");
+    assert!(revoked.iter().all(|d| d.contains(ADMIN)), "le journal nomme le créateur du lien : {revoked:?}");
+    team::invite(&mut conn, &admin, &hash(3), &agent, Role::Viewer, now()?).await?;
+    // Un lien « dormant » (créateur qui n'est plus propriétaire) reste visible, retirable, et bloque une 2e invitation.
+    sqlx::query("UPDATE agents SET role = 'admin' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "dormant");
+    assert!(is(team::invite(&mut conn, &admin, &hash(4), &boss, Role::Agent, now()?).await, &TeamError::Taken));
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'owner2@example.org', 'O2', 'owner')",
+    )
+    .bind(OWNER2)
+    .execute(&pool)
+    .await?;
+    let owner2 = manager(OWNER2, Role::Owner)?;
+    assert_eq!(team::open_invitations(&mut conn, &owner2, 10, now()?).await?.0.len(), 2);
+    team::revoke_invitation(&mut conn, &owner2, &boss, now()?).await?;
+    sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(OWNER).execute(&pool).await?;
+    assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "ne revit pas");
+    Ok(())
+}
