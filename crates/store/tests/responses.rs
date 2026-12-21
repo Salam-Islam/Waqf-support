@@ -712,3 +712,52 @@ async fn ac_p1_t21_team_source_lang(pool: PgPool) -> R {
     assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION));
     Ok(())
 }
+
+/// ADR 0022 (P1-T21f3) : une traduction est à revoir quand elle ne traduit pas le texte en vigueur de l'original ; un
+/// retour à l'ancien texte la remet à jour, partout (liste, réponse lue) ; ses passages disent lesquels revoir.
+#[sqlx::test]
+async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
+    use domain::response_passage::PassageState::{ToReview, UpToDate};
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let text = |body: &str| translation(body, None);
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: text("Bonjour.\n\nOuvrez les réglages.")?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    for (lang, expected, source, body) in [
+        ("ar", None, Some(1), "مرحبا.\n\nافتحوا الإعدادات."),
+        ("fr", Some(1), None, "Bonjour.\n\nOuvrez les réglages de l'écran."),
+    ] {
+        let change = Revise { lang: locale(lang)?, expected, translation: text(body)?, source_revision: source };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    }
+    let late = |listed: responses::Listed| listed.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]));
+    let response = responses::get(&mut conn, id).await?;
+    let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+    assert!(response.late(ar));
+    let (common, email) = response.passages(ar).ok_or("passages")?;
+    assert_eq!(common.iter().map(|r| r.state).collect::<Vec<_>>(), [UpToDate, ToReview]);
+    assert_eq!(common.get(1).and_then(|r| r.source.clone()).as_deref(), Some("Ouvrez les réglages."));
+    assert!(email.is_empty());
+    // L'original n'a pas de passages à revoir ; retour au premier texte : la traduction redevient à jour.
+    let fr = response.revisions.iter().find(|r| r.lang.as_str() == "fr").ok_or("fr")?;
+    assert!(!response.late(fr) && response.passages(fr).is_none());
+    let change = Revise {
+        lang: locale("fr")?,
+        expected: Some(2),
+        translation: text("Bonjour.\n\nOuvrez les réglages.")?,
+        source_revision: None,
+    };
+    responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    let response = responses::get(&mut conn, id).await?;
+    let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+    assert!(!response.late(ar));
+    Ok(())
+}

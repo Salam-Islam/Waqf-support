@@ -30,6 +30,7 @@ pub mod reply;
 pub mod reply_token;
 pub mod response;
 pub mod response_actions;
+pub mod response_passage;
 pub mod richtext;
 pub mod rights;
 pub mod role;

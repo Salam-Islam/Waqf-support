@@ -456,6 +456,9 @@ pub const RESPONSE_ALLOWED_LINKS_MAX: usize = 50;
 pub const RESPONSE_VALUE_MAX_CHARS: usize = 60;
 /// Bibliothèque de réponses : titre d'une réponse, en caractères au plus.
 pub const RESPONSE_TITLE_MAX_CHARS: usize = 80;
+/// Bibliothèque de réponses : paragraphes (passages, séparés par une ligne vide) d'un texte, au plus (ADR 0022). Un texte
+/// enregistré avant cette borne se relit ; au-delà, le reste compte comme un seul dernier passage.
+pub const RESPONSE_PASSAGES_MAX: usize = 20;
 /// Bibliothèque de réponses : langues d'une réponse, au plus.
 pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// Actions d'une macro (P1-T12e) : étiquettes posées à l'envoi, au plus. Recopiée dans le CHECK de la migration 0039 ;

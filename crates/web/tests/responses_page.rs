@@ -282,3 +282,17 @@ async fn ac_p1_t21_create_with_origin(pool: PgPool) -> R<()> {
     assert!(html.contains(r#"value="ar" selected>"#), "{html}");
     Ok(())
 }
+
+/// ADR 0022 : un texte de plus de `RESPONSE_PASSAGES_MAX` paragraphes est refusé, en le disant ; rien n'est créé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_create_refuses_too_many_paragraphs(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let body = (1..=21).map(|i| format!("Paragraphe {i}.")).collect::<Vec<_>>().join("\n\n");
+    let sent = form(&[("title", "Longue"), ("scope", "agents"), ("body", &body)]);
+    let (code, _, html) = post(&app, "/responses", &agent, &sent, true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("plus de 20 paragraphes"), "{html}");
+    assert!(responses(&pool).await?.is_empty());
+    Ok(())
+}

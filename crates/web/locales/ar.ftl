@@ -303,6 +303,7 @@ responses-body-help = 1200 حرف على الأكثر. يُكتب الرابط �
 responses-email-help = 5000 حرف على الأكثر، بالقواعد نفسها. المتغيرات المسموح بها، كل منها بين قوسين معقوفين مزدوجين: contact.prenom، agent.prenom، conversation.numero.
 responses-error-title = من 1 إلى 80 حرفًا، في سطر واحد.
 responses-error-length = النص فارغ أو طويل جدًا.
+responses-error-passages = أكثر من 20 فقرة: اجمع بعضها (تنتهي الفقرة بسطر فارغ).
 responses-error-chars = حرف غير مرئي أو حرف تحكم أو اتجاه، أو علامات تشكيل كثيرة على حرف واحد.
 responses-error-links = رابط مكتوب بشكل خاطئ، أو خارج المواقع المسموح بها، أو أكثر من 3 روابط.
 responses-error-details = عنوان ويب خارج رابط، أو عنوان بريد إلكتروني، أو رقم (أكثر من 6 أرقام متتالية): لا مكان لبيانات الاتصال في رد مشترك.

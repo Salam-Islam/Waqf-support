@@ -112,6 +112,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
 fn text_error(error: ResponseError) -> &'static str {
     match error {
         ResponseError::Empty | ResponseError::TooLong => "responses-error-length",
+        ResponseError::TooManyPassages => "responses-error-passages",
         ResponseError::ForbiddenChar | ResponseError::TooManyMarks => "responses-error-chars",
         ResponseError::WebAddress | ResponseError::EmailAddress | ResponseError::Number => "responses-error-details",
         ResponseError::UnknownVariable | ResponseError::VariableNotAllowed => "responses-error-variable",

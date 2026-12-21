@@ -37,6 +37,9 @@ pub enum ResponseError {
     Malformed,
     #[error("titre invalide")]
     Title,
+    /// Plus de `RESPONSE_PASSAGES_MAX` paragraphes (ADR 0022) ; refusé à l'écriture seulement.
+    #[error("trop de paragraphes")]
+    TooManyPassages,
     #[error("entrée invalide dans la liste des liens autorisés")]
     AllowedLink,
 }
@@ -251,8 +254,18 @@ pub struct ResponseText {
 }
 
 impl ResponseText {
-    /// Texte saisi par une personne (ou importé) : `\r\n` devient `\n`, rien d'autre n'est retiré en silence.
+    /// Texte saisi par une personne (ou importé) : `\r\n` devient `\n`, rien d'autre n'est retiré en silence. Au plus
+    /// `RESPONSE_PASSAGES_MAX` paragraphes (ADR 0022) ; un texte enregistré avant cette règle se relit quand même.
     pub fn parse(input: &str, kind: TextKind, allowed: &AllowedLinks) -> Result<Self, ResponseError> {
+        let text = Self::read(input, kind, allowed)?;
+        if crate::response_passage::count(&text.authored()) > limits::RESPONSE_PASSAGES_MAX {
+            return Err(ResponseError::TooManyPassages);
+        }
+        Ok(text)
+    }
+
+    /// Règles du texte, sans la borne des paragraphes (relecture d'un texte enregistré).
+    fn read(input: &str, kind: TextKind, allowed: &AllowedLinks) -> Result<Self, ResponseError> {
         let text = input.replace("\r\n", "\n");
         if text.trim().is_empty() {
             return Err(ResponseError::Empty);
@@ -327,7 +340,7 @@ impl ResponseText {
         let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
         let allowed = AllowedLinks::parse(&entries).map_err(|_| ResponseError::Malformed)?;
         let authored = substitute(template, &parts).ok_or(ResponseError::Malformed)?;
-        let text = Self::parse(&authored, kind, &allowed)?;
+        let text = Self::read(&authored, kind, &allowed)?;
         if text.links == parts && text.template == template { Ok(text) } else { Err(ResponseError::Malformed) }
     }
 
