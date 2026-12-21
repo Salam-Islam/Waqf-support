@@ -403,7 +403,8 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
     let n = conv(&pool, &c, "Horaires", "open", 60).await?;
     msg(&pool, n, "inbound", "Salam", 60, "none", false).await?;
     let (_, html) = get(&app, &format!("/c/WS-{n}?view=open"), &agent).await?;
-    for fake in ["Note interne", "Ctrl+K", "Ajouter", "Macros"] {
+    // « Note interne » et « Ajouter la note » existent depuis P1-T10.
+    for fake in ["Ctrl+K", "Macros"] {
         assert!(!html.contains(fake), "{fake} n'existe pas encore : {html}");
     }
     // Zone de réponse : étiquette masquée mais présente, destinataire sur sa ligne (P1-T20), bouton « Envoyer ».

@@ -25,6 +25,7 @@ pub mod invitation;
 pub mod login;
 mod login_recovery;
 mod message_action;
+mod note;
 mod os_rng;
 mod parole;
 mod response_edit;
@@ -199,6 +200,7 @@ fn build(
             "/c/{number}/cancel",
             post(message_action::cancel).layer(DefaultBodyLimit::max(limits::RESEND_FORM_MAX_BYTES)),
         )
+        .route("/c/{number}/note", post(note::post).layer(DefaultBodyLimit::max(limits::NOTE_FORM_MAX_BYTES)))
         .route("/c/{number}/assign", post(triage::assign).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route(
             "/c/{number}/status",

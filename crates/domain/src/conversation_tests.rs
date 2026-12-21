@@ -581,3 +581,21 @@ fn ac_p1_t13c_language_set_once_by_reception_then_corrected_by_agent() {
     let decided = from_email(&state, ar).unwrap().unwrap();
     assert_eq!(decided.events(), &[Event::LanguageChanged { to: ar }][..]);
 }
+
+proptest! {
+    /// P1-T10, AC-MAIL-OUT-3 : dans n'importe quelle suite de commandes, une note interne ne produit jamais d'email
+    /// (`PublicReplyQueued`) ni d'envoi (`PublicReplySent`) : seulement `InternalNoteAdded`, au nom de son auteur.
+    #[test]
+    fn prop_internal_note_never_emailed((mut state, run) in any_run(), author in 1_u128..4) {
+        for (spec, now) in run {
+            if let Ok(events) = decide_events(&state, spec.build(), now) {
+                state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            }
+            if let Ok(events) = decide_events(&state, Command::AddNote { cap: noter(author) }, now) {
+                prop_assert_eq!(&events, &vec![Event::InternalNoteAdded { author: agent(author) }]);
+                // La note entre dans la suite : les commandes suivantes partent de l'état qui la contient.
+                state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            }
+        }
+    }
+}

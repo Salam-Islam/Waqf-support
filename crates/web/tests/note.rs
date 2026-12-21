@@ -1,0 +1,202 @@
+//! P1-T10 : note interne écrite depuis la page d'une demande, lue par l'équipe seulement (SPEC F-COLLAB-2,
+//! AC-MAIL-OUT-3). Données inventées, domaines example.*.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use domain::Timestamp;
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+
+fn app(pool: &PgPool) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router(settings, pool.clone(), clock)?)
+}
+
+/// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+/// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
+async fn conversation(pool: &PgPool) -> R<i64> {
+    Ok(sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+                    ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
+              c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now() FROM c, b RETURNING number",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get(uri).header(header::COOKIE, &who.cookies).body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// POST du formulaire tel que l'envoie htmx (`application/x-www-form-urlencoded`), avec ou sans jeton CSRF.
+async fn post(
+    app: &Router,
+    n: i64,
+    route: &str,
+    who: &Agent,
+    form: String,
+    csrf: bool,
+) -> R<(StatusCode, Option<String>, String)> {
+    let mut req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8");
+    if csrf {
+        req = req.header("HX-CSRF", &who.token);
+    }
+    let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
+    let status = res.status();
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+fn note(text: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new()).append_pair("body", text).finish()
+}
+
+/// Message reçu du contact, pour que la file et la recherche aient un texte à montrer.
+async fn inbound(pool: &PgPool, n: i64, text: &str) -> R<()> {
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, $2 FROM conversations WHERE number = $1",
+    )
+    .bind(n)
+    .bind(text)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Un agent écrit une note : elle s'ajoute au fil, marquée « Note interne », avec son auteur et la mise en forme
+/// limitée (gras) ; rien ne part (aucune ligne d'outbox) et la page se recharge sur la demande.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    inbound(&pool, n, "Salam").await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(page.contains(r#"id="note-body""#), "champ de note absent");
+    let version = page.split(r#"name="version" value=""#).nth(1).and_then(|v| v.split('"').next()).ok_or("version")?;
+    let reply = format!("version={version}&body=Wa+alaykum+salam");
+    assert!(page.contains(r#"id="palette-action-note""#), "commande de la palette absente");
+    let (status, redirect, _) =
+        post(&app, n, "note", &agent, note("Vu au téléphone : **ne pas** relancer <b>x</b>"), true).await?;
+    assert_eq!((status, redirect.as_deref()), (StatusCode::OK, Some(format!("/c/WS-{n}").as_str())));
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let article = page.split(r#"<article class="message note"#).nth(1).ok_or("note absente du fil")?;
+    let article = article.split("</article>").next().ok_or("note mal fermée")?;
+    assert!(article.contains("Note interne"), "{article}");
+    assert!(article.contains("<bdi>Aïcha</bdi>"), "{article}");
+    assert!(article.contains("<strong>ne pas</strong> relancer &#60;b&#62;x&#60;/b&#62;"), "{article}");
+    let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(outbox, 0);
+    // Le dernier mot du contact reste mis en avant malgré la note qui le suit : il attend toujours une réponse.
+    assert!(page.contains(r#"<article class="message message-inbound dernier">"#), "{page}");
+    // Une réponse préparée avant la note est refusée comme périmée (F-COLLAB-4) : l'agent relit la note avant d'envoyer.
+    let (status, _, _) = post(&app, n, "reply", &agent, reply, true).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    Ok(())
+}
+
+/// Refus : un lecteur (403, sans champ de note), sans jeton CSRF (403), texte vide ou trop long (422, rien d'écrit),
+/// champ en trop ou absent (400), demande inconnue (404).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t10_note_refusals(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &viewer).await?;
+    assert!(!page.contains(r#"id="note-body""#) && !page.contains("palette-action-note"));
+    assert_eq!(post(&app, n, "note", &viewer, note("Note"), true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, n, "note", &agent, note("Note"), false).await?.0, StatusCode::FORBIDDEN);
+    let (status, _, text) = post(&app, n, "note", &agent, note(" \n "), true).await?;
+    assert_eq!((status, text.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "La note est vide."));
+    let long = "a".repeat(domain::limits::NOTE_MAX_CHARS + 1);
+    let (status, _, text) = post(&app, n, "note", &agent, note(&long), true).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+    for form in [format!("{}&body=b", note("a")), format!("{}&version=1", note("a")), "text=a".into(), String::new()] {
+        assert_eq!(post(&app, n, "note", &agent, form, true).await?.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(post(&app, n + 1, "note", &agent, note("Note"), true).await?.0, StatusCode::NOT_FOUND);
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages").fetch_one(&pool).await?;
+    assert_eq!(messages, 0);
+    Ok(())
+}
+
+/// Une note n'apparaît jamais là où le contact ou un aperçu de la file pourrait la lire : ni l'aperçu de la file, ni la
+/// recherche. (La page de suivi du contact, F-WIDGET-5, viendra avec P3 : son test portera le même nom de tâche.)
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t10_note_absent_from_contact_views(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    inbound(&pool, n, "Bonjour, mon écran reste noir.").await?;
+    assert_eq!(post(&app, n, "note", &agent, note("Mot-de-passe-zebre"), true).await?.0, StatusCode::OK);
+    let (_, inbox) = get(&app, "/inbox?view=unassigned", &agent).await?;
+    assert!(inbox.contains("mon écran reste noir"), "l'aperçu montre le message reçu");
+    assert!(!inbox.contains("zebre"), "la note ne doit pas servir d'aperçu");
+    let (_, found) = get(&app, "/search?q=zebre&period=all", &agent).await?;
+    assert!(!found.contains(&format!("WS-{n}")), "la recherche ne lit pas les notes");
+    let (_, found) = get(&app, "/search?q=noir&period=all", &agent).await?;
+    assert!(found.contains(&format!("WS-{n}")), "la recherche trouve le message reçu");
+    Ok(())
+}

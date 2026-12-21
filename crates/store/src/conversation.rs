@@ -364,7 +364,7 @@ pub(crate) async fn write_change(
     let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "UPDATE conversations SET assignee_id = $2::uuid, priority = $4::conv_priority, language = $5, version = $3,
-                updated_at = now()
+                updated_at = CASE WHEN $6 THEN updated_at ELSE now() END
          WHERE id = $1::uuid",
     )
     .bind(&id)
@@ -372,6 +372,8 @@ pub(crate) async fn write_change(
     .bind(version)
     .bind(next.priority().as_str())
     .bind(next.language().map(Locale::as_str))
+    // Une note interne (P1-T10) n'est pas une activité pour le contact : la demande garde sa place dans la file.
+    .bind(decided.events().iter().all(|e| matches!(e, Event::InternalNoteAdded { .. })))
     .execute(&mut *tx)
     .await?;
     // `status_since` ne bouge que si le statut change (une assignation ne remet pas l'horloge des SLA à zéro).

@@ -270,7 +270,10 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
                    SELECT id, 'email', 'لا يظهر الأذان على الشاشة', 'open', now() FROM c RETURNING id, contact_id),
              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
-                   SELECT id, 'inbound', contact_id, E'السلام عليكم\nla prière du vendredi est décalée.' FROM v RETURNING id)
+                   SELECT id, 'inbound', contact_id, E'السلام عليكم\nla prière du vendredi est décalée.' FROM v RETURNING id),
+             n AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text)
+                   SELECT v.id, 'internal_note', a.id, E'Vu au téléphone : **ne pas** relancer.\nراسلتُ العنوان المسجّل.'
+                   FROM v, (SELECT id FROM agents ORDER BY created_at, id LIMIT 1) a)
         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion,
                                 sender_mismatch, category, from_junk)
         SELECT id, sha256('a11y-key'), sha256('a11y-raw'), 'inconnu@example.net', '{}', '{dmarc_not_pass}', true, 'human', true
@@ -2544,4 +2547,37 @@ test("ac_p1_t21_bulk_keyboard_and_mouse", async ({ browser }, info) => {
     expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p1_t10_note_keyboard_e2e", async ({ browser }, info) => {
+  // P1-T10 (F-COLLAB-2) : au clavier, N place le curseur dans le champ de note ; Tab puis Entrée l'ajoute. La note paraît
+  // dans le fil, marquée « Note interne » ; la réponse en cours de saisie est gardée ; rien ne part. Français et arabe.
+  const number = replyableConversation("Note au clavier");
+  for (const [language, word] of [["fr", "Note interne"], ["ar", "ملاحظة داخلية"]]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.setViewportSize(laptop);
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill(`Réponse en cours ${language}`);
+    await tab.locator("h1").click();
+    await tab.keyboard.press("n");
+    await expect(tab.locator("#note-body")).toBeFocused();
+    await tab.keyboard.type(`Vu avec **Karim** (${language})`);
+    await tab.keyboard.press("Tab");
+    await expect(tab.locator(".note-form button")).toBeFocused();
+    await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+    const note = tab.locator("article.note").filter({ hasText: `(${language})` });
+    await expect(note).toContainText(word);
+    await expect(note.locator("strong")).toHaveText("Karim");
+    await expect(tab.locator("#reply-body")).toHaveValue(`Réponse en cours ${language}`);
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+  const queued = sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id
+                      JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`);
+  expect(queued).toBe("0");
 });

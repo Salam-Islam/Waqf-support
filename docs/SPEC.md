@@ -199,6 +199,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - à l'envoi, un **verrou optimiste** : si la conversation a changé depuis l'ouverture du brouillon (nouveau message, autre réponse), l'envoi est refusé avec « La demande a changé pendant que vous écriviez (…). Relisez-la avant d'envoyer. » et le brouillon est conservé (bouton « Recharger en gardant ma réponse », P1-T11d) ;
   - si un autre agent a le soft-lock `composing`, l'envoi demande une confirmation explicite.
 - **F-COLLAB-5 — Brouillons** : sauvegarde automatique toutes les 5 s, par agent et par conversation.
+- **AC-COLLAB-3** : une note interne s'ajoute au fil de la demande, marquée « Note interne » avec son auteur et la mise en forme d'une réponse (gras, listes, liens écrits en entier) ; elle ne crée aucune ligne d'outbox, la base refuse qu'elle soit mise en file d'envoi, elle n'apparaît ni dans l'aperçu de la file ni dans la recherche ; un lecteur (`viewer`) ne peut pas en écrire (403) ; au clavier, `N` place le curseur dans son champ.
 - **AC-COLLAB-1** : E2E : deux agents répondent simultanément, il y a exactement 1 envoi et l'autre agent voit l'avertissement avec son brouillon intact.
 - **AC-COLLAB-2** : simulation de 10 000 graines (1 000 tant que le dépôt est privé, TESTING §6) mêlant agents concurrents et emails entrants, sans jamais deux réponses publiques envoyées pour la même `version`.
 

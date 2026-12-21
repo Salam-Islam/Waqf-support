@@ -402,7 +402,8 @@ T9b3 : copie dans « Envoyés » (`sent_copy`).
 
 **[ ] P1-T10 — Notes internes et mentions**
 Note (Markdown limité, nettoyé), mentions `@`, notifications aux agents via outbox.
-Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_note_absent_from_tracking_page`.
+Tests d'abord : `prop_internal_note_never_emailed`, preuve **K2**, `ac_p1_t10_note_absent_from_tracking_page` (page de suivi du contact, avec P3 ; d'ici là `ac_p1_t10_note_absent_from_contact_views` couvre l'aperçu de la file et la recherche).
+Lots : **T10a** (livré, sans migration) note interne : `domain::note::NoteBody` (nettoyée comme une réponse, au plus `NOTE_MAX_CHARS` = 5 000 caractères), `store::note::add` (décision prise sous le verrou de la demande, événement et message `internal_note` dans la même transaction, aucune outbox), `POST /c/{n}/note` (champ `body` seul, `can_note`, 403 pour un `viewer`, 422 vide ou trop long, `HX-Redirect`), affichage safran avec « Note interne » et la mise en forme d'une réponse, champ sous la réponse, touche `N` et commande de palette ; la barre du bas reste visible quand notre moitié défile. AC-COLLAB-3. **T10b** mentions `@` d'un collègue (liste des agents actifs, mention gardée par note) ; **T10c** notifications des mentions et des demandes assignées (dans l'outil, puis par email via `notify_agent`, sans contenu).
 
 **[x] P1-T11 — Assignation, tags, priorité, statut, présence et collision** (plan : T11-0 ✔ #32, **T11a** statut/assignation/priorité, T11b tags, T11c ✔ présence, T11d ✔ collision à l'envoi + E2E)
 **T11a** (sans migration) : `domain::conversation::Priority` (quatre valeurs exactes, `parse` strict), `Command::SetPriority` → `Event::PriorityChanged` (même valeur : `NoChange`) ; `Conversation::restore` reçoit la priorité ; `store` lit et écrit `priority` ;

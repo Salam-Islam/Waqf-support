@@ -162,6 +162,9 @@
         case "r":
           acted = focusById("reply-body");
           break;
+        case "n":
+          acted = focusById("note-body");
+          break;
         case "a":
           acted = focusById("triage-assignee");
           break;
