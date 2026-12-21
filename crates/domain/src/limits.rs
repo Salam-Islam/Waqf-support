@@ -328,6 +328,10 @@ pub const REPLY_MAX_CHARS: usize = 20_000;
 /// Formulaire de réponse (P1-T9a) : corps du POST au plus. Un caractère pèse au plus 4 octets en UTF-8, chacun encodé
 /// en `%XX` (3 octets) ; la marge couvre le nom des champs et la version.
 pub const REPLY_FORM_MAX_BYTES: usize = REPLY_MAX_CHARS * 4 * 3 + 4 * KIB;
+/// Note interne (P1-T10, SPEC F-COLLAB-2), en caractères.
+pub const NOTE_MAX_CHARS: usize = 5_000;
+/// Formulaire d'une note : le texte encodé (4 octets par caractère, `%XX`) et une marge.
+pub const NOTE_FORM_MAX_BYTES: usize = NOTE_MAX_CHARS * 4 * 3 + KIB;
 /// Formulaire `application/x-www-form-urlencoded` : champs lus au plus.
 pub const FORM_MAX_FIELDS: usize = 8;
 

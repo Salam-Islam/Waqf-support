@@ -175,6 +175,20 @@ fn kani_version_monotonic_note_assign() {
     check_step(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]), command);
 }
 
+/// K2 : sur toute conversation, par tout agent qui peut écrire une note, une note interne ne produit jamais d'email ni
+/// d'envoi : la décision acceptée ne porte que `InternalNoteAdded`, au nom de l'auteur. Les suites de commandes sont
+/// couvertes par la propriété `prop_internal_note_never_emailed` (VERIFICATION §2).
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_note_never_emailed() {
+    let state = State::Opened(Box::new(any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION])));
+    let cap = any_noter();
+    let author = cap.agent();
+    if let Ok(decided) = decide(&state, Command::AddNote { cap }, any_time()) {
+        assert!(decided.events() == [crate::decide::Event::InternalNoteAdded { author }]);
+    }
+}
+
 /// K4 : deux `SendPublicReply` préparées sur la même version (quelconque), par n'importe quels agents, sur n'importe
 /// quelle conversation : au plus une est acceptée.
 #[kani::proof]

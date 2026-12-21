@@ -7,7 +7,7 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_assign, can_reception, can_reply};
+use domain::authz::{can_assign, can_note, can_reception, can_reply};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -38,6 +38,8 @@ struct Message {
     /// Date ISO 8601 (UTC) de l'attribut `datetime`.
     datetime: Option<String>,
     inbound: bool,
+    /// Note interne (P1-T10) : lue par l'équipe seulement, sur fond safran, avec le mot « Note interne ».
+    note: bool,
     author: String,
     /// Suit un message du même auteur, le même jour : nom masqué par le style, l'heure seule (P1-T19b).
     grouped: bool,
@@ -76,8 +78,10 @@ impl Message {
             (row.from_junk, "warn-from-junk"),
         ];
         let shown = row.new_text.as_deref().unwrap_or(&row.body);
-        // Gras et lien avec libellé : seulement dans une réponse écrite par un agent (P1-T19c), jamais dans un texte reçu.
-        let blocks = if row.kind == "public_reply" { authored_blocks(shown) } else { blocks(shown) };
+        // Gras et lien avec libellé : seulement dans un texte écrit par un agent (réponse P1-T19c, note P1-T10), jamais
+        // dans un texte reçu.
+        let note = row.kind == "internal_note";
+        let blocks = if row.kind == "public_reply" || note { authored_blocks(shown) } else { blocks(shown) };
         let lines: usize =
             blocks.iter().map(|(Block::Paragraph(l) | Block::Bullets(l) | Block::Numbered(l))| l.len()).sum();
         // Le reste : ce qui suit le texte nouveau quand il ouvre le message, sinon tout le texte d'origine.
@@ -107,6 +111,7 @@ impl Message {
             delivery_failed: matches!(row.delivery.as_str(), "failed" | "unknown"),
             refresh: false,
             inbound: row.kind == "inbound",
+            note,
             author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
             has_html: row.has_html,
@@ -141,6 +146,8 @@ struct ConversationPage<'a> {
     language: Option<(String, String)>,
     messages: Vec<Message>,
     older: i64,
+    /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
+    can_note: bool,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
     /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
@@ -396,6 +403,7 @@ pub(crate) async fn page(
     let me = can_reply(&principal).ok().map(|cap| cap.agent().to_string());
     let reply_version = me.as_ref().map(|_| head.version);
     let can = reply_version.is_some();
+    let notes = can_note(&principal).is_ok();
     // Une action de statut est offerte (en-tête ou « Autres actions ») : la commande de la palette en dépend.
     let offers = |value: &str| {
         triage
@@ -407,6 +415,7 @@ pub(crate) async fn page(
     let can_tag = can_triage && catalogue.iter().any(|t| t.state == TagState::Active && !posed.contains(&t.id));
     let shortcuts = [
         (can, "r", "shortcut-reply"),
+        (notes, "n", "shortcut-note"),
         (triage.is_some(), "a", "shortcut-assign"),
         (resolvable, "e", "shortcut-resolve"),
         (snoozable, "z", "shortcut-snooze"),
@@ -421,6 +430,7 @@ pub(crate) async fn page(
     let assignable = triage.as_ref().is_some_and(|t| t.assignee.is_none());
     let actions = [
         (can, "reply", "palette-reply", "focus", "#reply-body", Some("r")),
+        (notes, "note", "palette-note", "focus", "#note-body", Some("n")),
         (triage.is_some(), "assign", "palette-assign", "focus", "#triage-assignee", Some("a")),
         (assignable, "assign-me", "triage-assign-me", "click", "#assign-me", None),
         (offers("snooze"), "snooze", "palette-snooze", "click", "#status-snooze", Some("z")),
@@ -455,7 +465,8 @@ pub(crate) async fn page(
             let mut message = Message::of(row);
             let date = || message.at.get(..10).unwrap_or_default().to_owned();
             message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
-            let author = Some((agent, message.author.clone(), message.from_address.clone()));
+            // Une note ne se regroupe ni avec une réponse du même agent, ni l'inverse : elle garde son en-tête.
+            let author = Some((agent, message.note, message.author.clone(), message.from_address.clone()));
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
             message.resend = can && message.delivery == Some("reply-unknown");
@@ -533,6 +544,7 @@ pub(crate) async fn page(
             messages,
             older,
             reply_version,
+            can_note: notes,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             draft: draft.unwrap_or_default(),

@@ -33,9 +33,9 @@
 {%- if let Some(day) = m.day %}
 <p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
 {%- endif %}
-<article class="message {% if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}">
+<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}">
 <div class="message-main">
-<p class="message-meta"><bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
+<p class="message-meta">{% if m.note %}<span class="note-mot">{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
 {%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
@@ -296,6 +296,15 @@
 <p class="email-preview-note">{{ tr.msg("email-preview-note") }}</p>
 <div id="email-preview-body"></div>
 </dialog>
+{%- endif %}
+{%- if can_note %}
+{#- Note interne (P1-T10, SPEC F-COLLAB-2) : formulaire à part de la réponse, sans destinataire ; touche N. #}
+<form class="note-form" hx-post="/c/{{ number }}/note" hx-target="#note-status" autocomplete="off">
+<label class="note-titre" for="note-body">{{ tr.msg("note-title") }}</label>
+<textarea id="note-body" name="body" dir="auto" rows="1" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
+<p class="note-bas"><small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2">{{ tr.msg("note-add") }}</button></p>
+<p id="note-status" role="status"></p>
+</form>
 {%- endif %}
 <div class="barre" id="barre">
 {#- Barre de parole (P1-T21d2, CIBLE §7 et §9) : un ordre tapé ; waqf-palette.js la montre et désigne l'élément déjà dans la page. Sans script, elle reste cachée. #}

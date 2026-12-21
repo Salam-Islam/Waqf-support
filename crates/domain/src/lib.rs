@@ -20,6 +20,7 @@ pub mod language;
 pub mod limits;
 pub mod locale;
 pub mod mailbox;
+pub mod note;
 pub mod notice;
 pub mod parole;
 pub mod parsed;

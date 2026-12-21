@@ -149,6 +149,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
         labels,
         [
             "Répondre",
+            "Écrire une note interne",
             "Assigner",
             "Me l'assigner",
             "Reporter d'un jour",

@@ -22,7 +22,7 @@
 | ID | Propriété (en français) | Harnais |
 |---|---|---|
 | K1 | Pour tout statut et tout événement, `transition()` ne panique jamais et renvoie soit un statut autorisé par la table, soit `InvalidTransition` | `kani_transition_total_and_sound` : statut et événement `kani::any()` |
-| K2 | Pour toute suite d'au plus 6 commandes sur une conversation, aucune `InternalNote` ne produit d'`OutboundEmail` | `kani_note_never_emailed` (déroulement borné) |
+| K2 | Sur toute conversation ouverte, par tout agent qui peut écrire une note, `AddNote` ne produit que `InternalNoteAdded` (jamais `PublicReplyQueued` ni `PublicReplySent`) ; les suites de commandes sont couvertes par `prop_internal_note_never_emailed`, et l'écriture par la contrainte `internal_note ⇒ delivery = 'none'` de la base (P1-T10) | `kani_note_never_emailed` |
 | K3 | Pour toute suite de commandes, `version` augmente d'exactement 1 par commande acceptée et ne bouge pas sur un refus. Preuve par récurrence sur **une** étape depuis une conversation ouverte quelconque, découpée par famille de commandes (statut ; ouverture, note, assignation ; ajout d'un tag ; retrait d'un tag : les deux seuls harnais avec des tags symboliques). La boucle d'`apply` est bornée par `limits::MAX_EVENTS_PER_COMMAND` (P0-T3) | `kani_version_monotonic_status`, `kani_version_monotonic_note_assign`, `kani_version_monotonic_tag`, `kani_version_monotonic_untag` |
 | K4 | Deux `SendPublicReply` avec la même `expected_version` : au plus un est accepté | `kani_single_reply_per_version` |
 | K5 | *(retirée le 9 déc. 2026 avec les demandes sensibles : une étiquette suffit, SPEC §9)* | — |

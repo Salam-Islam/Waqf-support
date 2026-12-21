@@ -37,7 +37,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MAIL-IN-6 | P1-T1b, P1-T2 | `ac_p1_t1_junk_folder_ingested` (Dovecot) |
 | AC-MAIL-OUT-1 | P1-T9b | `ac_p1_t9b_mail_out_snapshots_fr_ar_en` |
 | AC-MAIL-OUT-2 | P1-T9b | `ac_p1_t9b_smtp_retry_sends_once` |
-| AC-MAIL-OUT-3 | P1-T10 | `prop_internal_note_never_emailed`, preuve K2 |
+| AC-MAIL-OUT-3 | P1-T10 | `prop_internal_note_never_emailed`, preuve K2 (`kani_note_never_emailed`), `ac_p1_t10_note_written_without_outbox` |
 | AC-INBOX-1 | P1-T8c | `ac_p1_t8c_realtime_two_browsers` |
 | AC-INBOX-2 | P1-T8b, P1-T8d | `ac_p1_t8b_axe_main_screens` (WCAG 2.2 AA, thème clair et sombre, FR et AR) |
 | AC-INBOX-4 | P1-T21 (lot T21b) | `ac_p1_t21_volet_count_and_three_tabs`, `ac_p1_t21_row_signs_priority_and_ready`, `ac_p1_t21_volet_folds_and_remembers` (navigateur, FR et AR, 1440, 1100 et 390 px) ; axe (clair, sombre, FR, AR) par le test de la ligne AC-INBOX-2 |
@@ -54,6 +54,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4 | `ac_p2_t4_autoresolve_after_168h` |
 | AC-COLLAB-1 | P1-T11 | `ac_p1_t11_concurrent_replies_e2e`, `ac_p1_t11_concurrent_replies_exactly_one_queued` |
+| AC-COLLAB-3 | P1-T10 | `ac_p1_t10_note_body_parsed`, `ac_p1_t10_note_written_without_outbox`, `ac_p1_t10_note_on_unknown_conversation`, `ac_p1_t10_note_posted_and_shown_apart`, `ac_p1_t10_note_refusals`, `ac_p1_t10_note_absent_from_contact_views`, `ac_p1_t10_note_keyboard_e2e` |
 | AC-COLLAB-2 | P2-T1 | `sim` : invariant INV-4 sur 10 000 graines (1 000 tant que le dépôt est privé) |
 | AC-MACRO-1 | P1-T12 | `prop_macro_render_no_placeholders` |
 | AC-MACRO-2 | P1-T21 (lot T21f1) | `ac_p1_t21_insert_list_offers_languages`, `ac_p1_t21_insert_in_chosen_language`, `ac_p1_t21_insert_language_choice_e2e` (navigateur, FR et AR, clair et sombre, axe) |
