@@ -1988,6 +1988,47 @@ test("ac_p1_t21_insert_language_choice_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p1_t21_palette_finds_title_in_any_language_e2e", async ({ browser }, info) => {
+  // P1-T21f5 (ADR 0022 point 7) : la traduction arabe a son titre. Interface en français : la palette montre le titre
+  // français, mais trouve la réponse quand on tape le titre arabe, et l'insère dans la langue du contact. Interface en
+  // arabe : le titre arabe. Axe vert.
+  const number = replyableConversation("Titre par langue");
+  sql(`UPDATE conversations SET language = 'ar' WHERE number = ${number}`);
+  const title = "Changer l''heure de la prière";
+  sql(`INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at, title)
+       SELECT response_id, lang, revision + 1, body, source_fr_revision, author_id, now(), 'تغيير وقت الصلاة'
+       FROM response_revisions WHERE lang = 'ar' AND response_id = (SELECT id FROM responses WHERE title = '${title}')
+       ORDER BY revision DESC LIMIT 1`);
+  try {
+    const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+    await tab.goto(`/c/WS-${number}`);
+    const field = tab.locator("#reply-body");
+    await field.press("Control+k");
+    await tab.keyboard.type("وقت الصلاة");
+    const option = tab.locator("#palette").getByRole("option", { name: /Changer l'heure de la prière/ });
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(option.locator(".palette-label")).toHaveText("Changer l'heure de la prière");
+    await expect(option.locator(".palette-title-lang")).toHaveCount(0); // titre dans la langue de l'interface
+    await tab.keyboard.press("Enter");
+    await expect(field).toHaveValue("افتح الإعدادات ثم تبويب المواقيت.");
+    await context.close();
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language: "ar", colorScheme });
+      await tab.goto(`/c/WS-${number}`);
+      await tab.locator("#reply-body").press("Control+k");
+      await tab.keyboard.type("heure prière");
+      const option = tab.locator("#palette").getByRole("option", { name: /تغيير وقت الصلاة/ });
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      await expect(option.locator(".palette-label")).toHaveAttribute("lang", "ar");
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `ar ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await context.close();
+    }
+  } finally {
+    sql(`DELETE FROM response_revisions WHERE title IS NOT NULL`);
+  }
+});
+
 test("ac_p1_t21_inserted_response_is_proposed", async ({ browser }, info) => {
   // P1-T21d (CIBLE §7) : une réponse type insérée et pas encore retouchée est une proposition : le champ passe en
   // pointillé lapis et « Modifier », « Écarter » apparaissent juste dessous. Écarter remet le texte d'avant ; taper ou

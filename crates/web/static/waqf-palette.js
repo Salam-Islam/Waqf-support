@@ -49,7 +49,8 @@
     function filter(keep = false) {
       const words = fold(input.value).split(/\s+/).filter(Boolean).slice(0, MAX_WORDS);
       for (const option of options) {
-        const label = fold(option.querySelector(".palette-label")?.textContent ?? "");
+        // Une réponse se trouve aussi par ses titres dans les autres langues (P1-T21f5).
+        const label = fold(`${option.querySelector(".palette-label")?.textContent ?? ""} ${option.dataset.search ?? ""}`);
         option.hidden = !words.every((word) => label.includes(word));
       }
       for (const group of groups) group.hidden = !group.querySelector('[role="option"]:not([hidden])');
@@ -118,6 +119,16 @@
             label.dir = "auto";
             label.textContent = String(row.title);
             option.append(label);
+            // Titre d'une autre langue que l'interface (celui de l'original) : sa langue, et son code (ADR 0022 point 7).
+            const titleLang = typeof row.title_lang === "string" ? row.title_lang : "";
+            if (titleLang) label.lang = titleLang;
+            if (titleLang && titleLang !== document.documentElement.lang) {
+              const code = document.createElement("span");
+              code.className = "palette-title-lang";
+              code.textContent = titleLang.toUpperCase();
+              option.append(code);
+            }
+            if (Array.isArray(row.titles)) option.dataset.search = row.titles.map(String).join(" ");
             // Langues de la réponse (P1-T21f1, écran 08) : pleine = choisie, pointillé = traduction à revoir.
             const langs = Array.isArray(row.langs) ? row.langs.filter((l) => typeof l?.code === "string") : [];
             if (langs.length > 0) {
@@ -428,7 +439,9 @@
           if (inserting) return; // une réponse arrive déjà dans le champ
           const wanted = fold(words).split(/\s+/).filter(Boolean);
           const hits = options.filter(
-            (option) => option.dataset.run === "insert" && wanted.every((word) => fold(label(option)).includes(word)),
+            (option) =>
+              option.dataset.run === "insert" &&
+              wanted.every((word) => fold(`${label(option)} ${option.dataset.search ?? ""}`).includes(word)),
           );
           if (hits.length === 1 && !inserting) {
             settle(`${bar.dataset.prepared} ${label(hits[0])}`);

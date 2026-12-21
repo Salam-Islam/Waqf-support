@@ -612,6 +612,8 @@ main > .warnings { margin-block: 0.75rem; }
 .response-actions { display: inline-block; margin-inline-end: 0.75rem; }
 .response-manage .response-form { margin-block: 1rem; }
 .response-manage select, .response-form label > select { margin-inline-start: 0.5rem; }
+/* Palette : code de la langue d'un titre qui n'est pas celle de l'interface (P1-T21f5). */
+.palette-title-lang { flex: none; font-size: 0.75rem; color: var(--muted); margin-inline-start: 0.375rem; }
 /* Fiche d'une réponse (P1-T21f4, écran 10) : chaque passage traduit face à celui de l'original ; à revoir, à traduire
    ou à retirer en pointillé, comme une proposition. Une colonne sur un écran étroit. */
 .passages { list-style: none; padding: 0; margin-block: 0.75rem; }

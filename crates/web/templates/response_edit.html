@@ -62,6 +62,8 @@
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 <input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
+<label>{{ tr.msg("responses-origin-title") }}
+<input name="title" required maxlength="80" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}" value="{{ b.title }}"></label>
 <button aria-describedby="lang-{{ b.code }}">{{ tr.msg("responses-make-origin") }}</button>
 </form>
 {%- endif %}
@@ -89,6 +91,10 @@
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 {%- if !b.origin %}
 <input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
+{%- endif %}
+{%- if !b.origin %}
+<label>{{ tr.msg("responses-field-title-lang") }}
+<input name="title" maxlength="80" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}" value="{% if let Some(r) = b.refused %}{{ r.title }}{% else %}{{ b.title }}{% endif %}"></label>
 {%- endif %}
 <label>{{ tr.msg("responses-field-body") }}
 <textarea name="body" required maxlength="1200" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.body }}{% else %}{{ b.body }}{% endif %}</textarea></label>
