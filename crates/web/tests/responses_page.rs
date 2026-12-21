@@ -199,3 +199,86 @@ async fn ac_p1_t12_responses_refusal_keeps_input(pool: PgPool) -> R<()> {
     assert!(responses(&pool).await?.is_empty());
     Ok(())
 }
+
+async fn team_origin(pool: &PgPool) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT responses_source_lang FROM team_settings").fetch_one(pool).await?)
+}
+
+/// ADR 0022 : la langue d'origine de l'équipe se règle sur la page (qui gère les réponses partagées), s'applique aux
+/// nouvelles réponses seulement, et se journalise ; une langue hors de la liste de l'outil est refusée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_team_origin_setting(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
+    assert_eq!(team_origin(&pool).await?, "fr", "français au départ");
+    let html = get(&app, "/responses", &agent).await?.1;
+    assert!(!html.contains(r#"action="/responses/settings""#), "un agent ne voit pas le réglage : {html}");
+    assert!(html.contains(r#"value="fr" selected>"#), "l'original part du français : {html}");
+    let english = form(&[("lang", "en")]);
+    assert_eq!(post(&app, "/responses/settings", &agent, &english, true).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, "/responses/settings", &editor, &english, false).await?.0, StatusCode::FORBIDDEN);
+    assert_eq!(team_origin(&pool).await?, "fr");
+    for wrong in ["xx", "", "EN", "en-GB"] {
+        let sent = form(&[("lang", wrong)]);
+        assert_eq!(
+            post(&app, "/responses/settings", &editor, &sent, true).await?.0,
+            StatusCode::BAD_REQUEST,
+            "{wrong}"
+        );
+    }
+    let html = get(&app, "/responses", &editor).await?.1;
+    assert!(html.contains(r#"action="/responses/settings""#), "{html}");
+    let (code, location, _) = post(&app, "/responses/settings", &editor, &english, true).await?;
+    assert_eq!((code, location.as_deref()), (StatusCode::OK, Some("/responses")));
+    assert_eq!(team_origin(&pool).await?, "en");
+    let html = get(&app, "/responses", &agent).await?.1;
+    assert!(html.contains(r#"value="en" selected>"#), "le formulaire part de l'anglais : {html}");
+    let audit: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit.audit_log WHERE action LIKE 'responses.%' ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(audit, ["responses.source_lang_changed"]);
+    // Même valeur : rien n'est écrit ni journalisé.
+    assert_eq!(post(&app, "/responses/settings", &editor, &english, true).await?.0, StatusCode::OK);
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.audit_log WHERE action = 'responses.source_lang_changed'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+/// ADR 0022 : la personne qui crée une réponse choisit la langue de l'original (par défaut celle de l'équipe) ; les
+/// réponses déjà là ne changent pas quand le réglage change.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_create_with_origin(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
+    let before = form(&[("title", "Avant"), ("scope", "agents"), ("body", "Texte")]);
+    assert_eq!(post(&app, "/responses", &agent, &before, true).await?.0, StatusCode::OK);
+    assert_eq!(post(&app, "/responses/settings", &editor, &form(&[("lang", "en")]), true).await?.0, StatusCode::OK);
+    let default = form(&[("title", "Défaut"), ("scope", "agents"), ("body", "Text")]);
+    assert_eq!(post(&app, "/responses", &agent, &default, true).await?.0, StatusCode::OK);
+    let arabic = form(&[("title", "Arabe"), ("scope", "agents"), ("origin", "ar"), ("body", "نص")]);
+    assert_eq!(post(&app, "/responses", &agent, &arabic, true).await?.0, StatusCode::OK);
+    let wrong = form(&[("title", "Faux"), ("scope", "agents"), ("origin", "xx"), ("body", "Texte")]);
+    let (code, _, html) = post(&app, "/responses", &agent, &wrong, true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"role="alert""#) && html.contains(r#"value="Faux""#), "{html}");
+    assert!(html.contains(r#"value="en" selected>"#), "le choix repart de la langue de l'équipe : {html}");
+    let origins: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT r.title, r.source_lang, v.lang FROM responses r JOIN response_revisions v ON v.response_id = r.id
+         ORDER BY r.title",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let row = |t: &str, o: &str| (t.to_owned(), o.to_owned(), o.to_owned());
+    assert_eq!(origins, [row("Arabe", "ar"), row("Avant", "fr"), row("Défaut", "en")]);
+    // Un refus garde la langue choisie.
+    let refused = form(&[("title", ""), ("scope", "agents"), ("origin", "ar"), ("body", "نص")]);
+    let html = post(&app, "/responses", &agent, &refused, true).await?.2;
+    assert!(html.contains(r#"value="ar" selected>"#), "{html}");
+    Ok(())
+}

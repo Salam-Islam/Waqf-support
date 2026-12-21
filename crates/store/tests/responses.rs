@@ -9,7 +9,7 @@ use domain::rights::{Extra, Extras};
 use domain::role::Role;
 use domain::{AgentId, Locale, ResponseId, Timestamp, limits};
 use sqlx::PgPool;
-use store::responses::{self, Change, Editor, ResponseState, ResponsesError, Revise};
+use store::responses::{self, Change, Editor, NewResponse, ResponseState, ResponsesError, Revise};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -65,7 +65,8 @@ fn locale(code: &str) -> R<Locale> {
 async fn create(pool: &PgPool, editor: Editor<'_>, scope: ResponseScope, official: bool) -> R<ResponseId> {
     let mut conn = pool.acquire().await?;
     let fr = translation("Voir [l'aide](https://example.org/aide/heure).", Some("Bonjour {{contact.prenom}},"))?;
-    Ok(responses::create(&mut conn, editor, &title()?, scope, official, &fr, now()?).await?)
+    let new = NewResponse { title: title()?, scope, official, origin: locale("fr")?, original: fr };
+    Ok(responses::create(&mut conn, editor, &new, now()?).await?)
 }
 
 #[sqlx::test]
@@ -81,7 +82,8 @@ async fn ac_p1_t12_create_and_read(pool: PgPool) -> R {
     );
     assert_eq!(response.owner, AgentId::parse(KB)?);
     let [fr] = response.revisions.as_slice() else { return Err("une seule langue attendue".into()) };
-    assert_eq!((fr.lang, fr.revision, fr.source_fr_revision), (locale("fr")?, 1, None));
+    assert_eq!((fr.lang, fr.revision, fr.source), (locale("fr")?, 1, None));
+    assert_eq!(response.source_lang, locale("fr")?, "langue d'origine par défaut");
     assert_eq!(fr.translation.common().authored(), "Voir [l'aide](https://example.org/aide/heure).");
     assert_eq!(fr.translation.email().map(ResponseText::authored).as_deref(), Some("Bonjour {{contact.prenom}},"));
     let (host, path): (String, String) = sqlx::query_as(
@@ -125,19 +127,27 @@ async fn ac_p1_t12_revisions_immutable(pool: PgPool) -> R {
     ] {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(INSUFFICIENT_PRIVILEGE.to_string()), "{sql}");
     }
-    // Filets de la base : forme des liens et lien entre traduction et révision française.
-    let insert = "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision, author_id, created_at)
-                  SELECT id, $1, 9, 'x', $2::jsonb, $3, owner_id, now() FROM responses";
+    // Filets de la base : forme des liens et lien entre traduction et révision de l'original (langue et numéro
+    // ensemble, jamais sa propre langue, révision existante, une seule forme à la fois ; ADR 0022).
+    let insert = "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, source_fr_revision,
+                                                  origin_lang, origin_revision, author_id, created_at)
+                  SELECT id, $1, 9, 'x', $2::jsonb, $3, $4, $5, owner_id, now() FROM responses";
     let cases = [
-        ("fr", "{}", None, CHECK_VIOLATION),
-        ("fr", "[1,2,3,4]", None, CHECK_VIOLATION),
-        ("ar", "[]", None, CHECK_VIOLATION),
-        ("fr", "[]", Some(1), CHECK_VIOLATION),
-        ("ar", "[]", Some(7), "23503"),
+        ("fr", "{}", None, None, None, CHECK_VIOLATION),
+        ("fr", "[1,2,3,4]", None, None, None, CHECK_VIOLATION),
+        ("fr", "[]", Some(1), None, None, CHECK_VIOLATION),
+        ("ar", "[]", None, Some("fr"), None, CHECK_VIOLATION),
+        ("ar", "[]", None, None, Some(1), CHECK_VIOLATION),
+        ("fr", "[]", None, Some("fr"), Some(1), CHECK_VIOLATION),
+        ("ar", "[]", Some(1), Some("fr"), Some(1), CHECK_VIOLATION),
+        ("ar", "[]", Some(7), None, None, "23503"),
+        ("ar", "[]", None, Some("fr"), Some(7), "23503"),
+        ("ar", "[]", None, Some("en"), Some(1), "23503"),
     ];
-    for (lang, links, source, code) in cases {
-        let result = sqlx::query(insert).bind(lang).bind(links).bind(source).execute(&pool).await;
-        assert_eq!(sqlstate(result)?.as_deref(), Some(code), "{lang} {links} {source:?}");
+    for (lang, links, fr, origin_lang, origin, code) in cases {
+        let query = sqlx::query(insert).bind(lang).bind(links).bind(fr).bind(origin_lang).bind(origin);
+        let result = query.execute(&pool).await;
+        assert_eq!(sqlstate(result)?.as_deref(), Some(code), "{lang} {links} {fr:?} {origin_lang:?} {origin:?}");
     }
     Ok(())
 }
@@ -195,12 +205,12 @@ async fn revise(
     id: ResponseId,
     lang: &str,
     expected: Option<u32>,
-    source_fr: Option<u32>,
+    source: Option<u32>,
 ) -> Result<u32, ResponsesError> {
     let mut conn = pool.acquire().await.map_err(|_| ResponsesError::Database { code: None })?;
     let lang = Locale::parse(lang).map_err(|_| ResponsesError::Corrupt)?;
     let text = translation(&format!("Texte {lang} {expected:?}"), None).map_err(|_| ResponsesError::Corrupt)?;
-    let change = Revise { lang, expected, translation: text, source_fr_revision: source_fr };
+    let change = Revise { lang, expected, translation: text, source_revision: source };
     responses::revise(&mut conn, editor, id, &change, now().map_err(|_| ResponsesError::Corrupt)?).await
 }
 
@@ -238,7 +248,7 @@ async fn ac_p1_t12_translation_records_fr_source(pool: PgPool) -> R {
     let mut conn = pool.acquire().await?;
     let response = responses::get(&mut conn, id).await?;
     let ar = response.revisions.iter().find(|r| r.lang == Locale::parse("ar").unwrap_or(r.lang));
-    assert_eq!(ar.map(|r| (r.revision, r.source_fr_revision)), Some((1, Some(1))));
+    assert_eq!(ar.map(|r| (r.revision, r.source)), Some((1, Some((locale("fr")?, 1)))));
     // Une traduction cite la dernière révision du français, jamais une plus ancienne (relecture de T12c2).
     assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
     assert_eq!(revise(&pool, Editor::Kb(&kb), id, "en", None, Some(1)).await, Err(ResponsesError::Source));
@@ -432,18 +442,21 @@ async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
     let mut ids = Vec::new();
     for name in ["beta", "Alpha", "gamma"] {
         let title = ResponseTitle::parse(name)?;
-        ids.push(
-            responses::create(&mut conn, Editor::Kb(&kb), &title, ResponseScope::Public, false, &fr, now()?).await?,
-        );
+        let new = NewResponse {
+            title,
+            scope: ResponseScope::Public,
+            official: false,
+            origin: locale("fr")?,
+            original: fr.clone(),
+        };
+        ids.push(responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?);
     }
     let gamma = *ids.get(2).ok_or("id")?;
     responses::set_state(&mut conn, Editor::Kb(&kb), gamma, ResponseState::Archived, now()?).await?;
-    let change = Revise {
-        lang: locale("ar")?,
-        expected: None,
-        translation: translation("نص", None)?,
-        source_fr_revision: Some(1),
-    };
+    let change =
+        Revise {
+            lang: locale("ar")?, expected: None, translation: translation("نص", None)?, source_revision: Some(1)
+        };
     responses::revise(&mut conn, Editor::Kb(&kb), *ids.first().ok_or("id")?, &change, now()?).await?;
     let listed = responses::list(&mut conn).await?;
     let seen: Vec<_> = listed
@@ -584,5 +597,118 @@ async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
         .execute(&pool)
         .await;
     assert_eq!(sqlstate(forged)?, Some(CHECK_VIOLATION.to_string()));
+    Ok(())
+}
+
+/// ADR 0022 : l'original d'une réponse est dans sa langue d'origine, plus forcément le français. Une traduction cite
+/// la dernière révision de cet original ; l'original n'en cite aucune ; « à revoir » se mesure à lui.
+#[sqlx::test]
+async fn ac_p1_t21_origin_lang_per_response(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let en = translation("See the help.", None)?;
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("en")?,
+        original: en,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    let response = responses::get(&mut conn, id).await?;
+    assert_eq!(response.source_lang, locale("en")?);
+    let langs: Vec<_> = response.revisions.iter().map(|r| (r.lang, r.source)).collect();
+    assert_eq!(langs, [(locale("en")?, None)]);
+    // L'original ne cite rien ; une traduction, même en français, cite l'original en vigueur.
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "en", Some(1), Some(1)).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", None, None).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", None, Some(1)).await?, 1);
+    let response = responses::get(&mut conn, id).await?;
+    let fr = response.revisions.iter().find(|r| r.lang.as_str() == "fr").ok_or("fr")?;
+    assert_eq!(fr.source, Some((locale("en")?, 1)));
+    // L'original change : la traduction française passe « à revoir » ; l'anglais, lui, ne l'est jamais.
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "en", Some(1), None).await?, 2);
+    let listed = responses::list(&mut conn).await?;
+    let row = listed.rows.iter().find(|r| r.id == id).ok_or("ligne")?;
+    assert_eq!((row.source_lang, row.late.clone()), (locale("en")?, vec![locale("fr")?]));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), Some(1)).await, Err(ResponsesError::Source));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), Some(2)).await?, 2);
+    let listed = responses::list(&mut conn).await?;
+    assert_eq!(listed.rows.iter().find(|r| r.id == id).map(|r| r.late.len()), Some(0));
+    // La base garde la langue citée en clair.
+    let cited: Vec<(String, Option<String>, Option<i32>)> =
+        sqlx::query_as("SELECT lang, origin_lang, origin_revision FROM response_revisions ORDER BY lang, revision")
+            .fetch_all(&pool)
+            .await?;
+    let en_code = Some("en".to_owned());
+    assert_eq!(
+        cited,
+        [
+            ("en".to_owned(), None, None),
+            ("en".to_owned(), None, None),
+            ("fr".to_owned(), en_code.clone(), Some(1)),
+            ("fr".to_owned(), en_code, Some(2)),
+        ]
+    );
+    Ok(())
+}
+
+/// Migration « expand » de l'ADR 0022 : une traduction écrite par la version précédente (`source_fr_revision` seul) se
+/// lit comme une traduction de l'original français, et passe « à revoir » quand il change.
+#[sqlx::test]
+async fn ac_p1_t21_previous_translations_still_read(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, source_fr_revision, author_id, created_at)
+         SELECT id, 'ar', 1, 'نص', 1, owner_id, now() FROM responses",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    let response = responses::get(&mut conn, id).await?;
+    let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+    assert_eq!(ar.source, Some((locale("fr")?, 1)));
+    let late = |listed: responses::Listed| listed.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]));
+    assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", Some(1), Some(2)).await?, 2);
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    // Original français : la nouvelle traduction garde la colonne que la version précédente sait lire (retour arrière).
+    let written: (Option<i32>, Option<String>, Option<i32>) = sqlx::query_as(
+        "SELECT source_fr_revision, origin_lang, origin_revision FROM response_revisions WHERE lang = 'ar' AND revision = 2",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(written, (Some(2), None, None));
+    Ok(())
+}
+
+/// ADR 0022 : réglage de l'équipe (langue d'origine des nouvelles réponses), français au départ, journalisé, sans effet
+/// sur les réponses existantes.
+#[sqlx::test]
+async fn ac_p1_t21_team_source_lang(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
+    let mut conn = pool.acquire().await?;
+    assert_eq!(responses::team_source_lang(&mut conn).await?, locale("fr")?);
+    assert_eq!(responses::set_team_source_lang(&mut conn, &kb, &locale("en")?).await?, Change::Changed);
+    assert_eq!(responses::team_source_lang(&mut conn).await?, locale("en")?);
+    assert_eq!(responses::set_team_source_lang(&mut conn, &kb, &locale("en")?).await?, Change::Unchanged);
+    assert_eq!(responses::get(&mut conn, id).await?.source_lang, locale("fr")?, "rien n'est converti");
+    // Journal : l'auteur et le geste (la valeur en vigueur est dans la table ; un code libre n'entre pas au journal).
+    let logged: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT actor_id::text FROM audit.audit_log WHERE action = 'responses.source_lang_changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(logged, [Some(KB.to_owned())]);
+    // app_rw ne change que la langue ; la ligne unique ne s'ajoute ni ne s'efface.
+    for sql in ["INSERT INTO team_settings DEFAULT VALUES", "DELETE FROM team_settings"] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, Some(INSUFFICIENT_PRIVILEGE.to_string()), "{sql}");
+    }
+    let bad = sqlx::query("UPDATE team_settings SET responses_source_lang = 'EN'").execute(&pool).await;
+    assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION));
     Ok(())
 }

@@ -1758,13 +1758,13 @@ test("ac_p1_t12_responses_page_e2e", async ({ browser }, info) => {
   await tab.getByRole("link", { name: "Réponses" }).click();
   await expect(tab.getByRole("heading", { level: 1, name: "Réponses" })).toBeVisible();
   await tab.getByLabel("Titre").fill("Changer l'heure de la prière");
-  await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
-  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.com/aide).");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
   await expect(tab.getByRole("alert")).toContainText("Texte : lien");
   await expect(tab.getByLabel("Titre")).toHaveValue("Changer l'heure de la prière");
   await expect(tab.getByRole("alert")).toBeFocused();
-  await tab.getByLabel("Texte en français").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
-  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await tab.getByLabel("Texte de l'original").fill("Ouvrez les réglages. Voir [l'aide](https://example.org/aide/heure).");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
   await expect(tab.getByRole("cell", { name: "Changer l'heure de la prière" })).toBeVisible();
   await expect(tab.getByLabel("Titre")).toHaveValue("");
   await context.close();
@@ -1848,9 +1848,9 @@ test("ac_p1_t12_insert_response_e2e", async ({ browser }, info) => {
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto("/responses");
   await tab.getByLabel("Titre").fill("Accueil du contact");
-  await tab.getByLabel("Texte en français").fill("Bonjour, merci pour votre message.");
+  await tab.getByLabel("Texte de l'original").fill("Bonjour, merci pour votre message.");
   await tab.getByLabel("Texte de l'email (facultatif)").fill("Bonjour {{contact.prenom}}, merci pour votre message.");
-  await tab.getByRole("button", { name: "Enregistrer" }).press("Enter");
+  await tab.getByRole("button", { name: "Enregistrer", exact: true }).press("Enter");
   await expect(tab.getByRole("cell", { name: "Accueil du contact" })).toBeVisible();
   await tab.goto(`/c/WS-${number}`);
   const field = tab.locator("#reply-body");
@@ -1955,7 +1955,7 @@ test("ac_p1_t21_insert_language_choice_e2e", async ({ browser }, info) => {
     await expect(tab.locator("#palette-input")).toHaveValue("heure pri"); // ← → ne bougent pas le texte tapé
     await tab.keyboard.press("Enter");
     await expect(field).toHaveValue("Open the settings.");
-    await expect(tab.locator("#reply-insert-note")).toContainText("Traduction à revoir, le français a changé depuis. Langue du texte inséré : anglais");
+    await expect(tab.locator("#reply-insert-note")).toContainText("Traduction à revoir, l'original a changé depuis. Langue du texte inséré : anglais");
     // Sans choix, la langue du contact revient à la prochaine ouverture de la page.
     await tab.reload();
     await field.fill("");

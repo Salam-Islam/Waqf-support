@@ -1,8 +1,8 @@
 //! Page `/responses/{id}` (P1-T12c2, BOT §5) : une réponse, la dernière révision de chaque langue, et pour qui peut la
 //! modifier un formulaire par langue (français, arabe, anglais, puis les autres langues déjà écrites). Une modification
 //! part de la révision lue : si quelqu'un a écrit entre-temps, elle est refusée, la saisie reste à l'écran à côté du
-//! texte en vigueur. Une traduction note la révision du français qu'elle traduit ; elle est signalée « à revoir » quand
-//! le français a changé depuis. La page montre aussi le responsable et la date de dernière vérification, et offre les
+//! texte en vigueur. L'original est dans la langue d'origine de la réponse (ADR 0022) ; une traduction note la révision
+//! de l'original qu'elle traduit et est signalée « à revoir » quand il a changé depuis. La page montre aussi le responsable et la date de dernière vérification, et offre les
 //! gestes de gestion (`response_manage`) à qui peut les faire.
 
 use askama::Template;
@@ -28,10 +28,12 @@ struct Block {
     code: String,
     name: String,
     revision: Option<u32>,
+    /// L'original de la réponse (langue d'origine) : il ne cite aucune source.
+    origin: bool,
     /// Texte commun et texte d'email en vigueur, sous la forme où on les écrit.
     body: String,
     email: String,
-    /// Traduction faite sur une révision du français plus ancienne que la dernière : (celle-là, la dernière).
+    /// Traduction qui ne traduit pas la dernière révision de l'original : (celle qu'elle traduit, la dernière).
     stale: Option<(u32, u32)>,
     refused: Option<Refused>,
 }
@@ -53,7 +55,8 @@ struct EditPage<'a> {
     official: bool,
     archived: bool,
     can_edit: bool,
-    fr_revision: Option<u32>,
+    /// Dernière révision de l'original, citée par une traduction.
+    origin_revision: Option<u32>,
     blocks: Vec<Block>,
     owner_id: String,
     owner_name: String,
@@ -165,7 +168,8 @@ pub(crate) async fn show(
         Err(error) => return internal(&error),
     };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
-    let fr_revision = response.revisions.iter().find(|r| r.lang.as_str() == "fr").map(|r| r.revision);
+    let origin = response.source_lang;
+    let origin_revision = response.revisions.iter().find(|r| r.lang == origin).map(|r| r.revision);
     let first: Vec<String> = LANGUAGES.iter().take(3).map(|(code, _)| (*code).to_owned()).collect();
     let others = response.revisions.iter().map(|r| r.lang.as_str().to_owned()).filter(|c| !first.contains(c));
     let codes: Vec<String> = first.clone().into_iter().chain(others).collect();
@@ -175,11 +179,20 @@ pub(crate) async fn show(
         .map(|code| {
             let current = response.revisions.iter().find(|r| r.lang.as_str() == code);
             let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
-            let stale = current.and_then(|r| r.source_fr_revision).zip(fr_revision).filter(|(from, now)| from < now);
+            // Même règle que la liste et l'insertion : une traduction qui ne cite pas la dernière révision de l'original
+            // est à revoir ; une traduction sans source ou d'un autre original l'est depuis le début (`0`). L'original
+            // ne l'est jamais.
+            let cited = |r: &responses::Revision| match r.source {
+                Some((lang, from)) if lang == origin => from,
+                _ => 0,
+            };
+            let translation = current.filter(|r| r.lang != origin);
+            let stale = translation.map(cited).zip(origin_revision).filter(|(from, last)| from != last);
             let name =
                 LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.clone(), |(_, n)| (*n).to_owned());
             let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);
-            Block { code, name, revision: current.map(|r| r.revision), body, email, stale, refused }
+            let origin = code == origin.as_str();
+            Block { code, name, revision: current.map(|r| r.revision), origin, body, email, stale, refused }
         })
         .collect();
     let can_manage = editor.may_edit(response.scope, response.official, response.owner);
@@ -196,7 +209,7 @@ pub(crate) async fn show(
             official: response.official,
             archived: response.state == ResponseState::Archived,
             can_edit,
-            fr_revision,
+            origin_revision,
             blocks,
             owner_listed: agents.iter().any(|a| a.id == response.owner.as_uuid().hyphenated().to_string()),
             owner_id: response.owner.as_uuid().hyphenated().to_string(),
@@ -254,7 +267,7 @@ pub(crate) async fn revise(
         Ok(translation) => translation,
         Err(error) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, error).await,
     };
-    let change = Revise { lang, expected, translation, source_fr_revision: source };
+    let change = Revise { lang, expected, translation, source_revision: source };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;

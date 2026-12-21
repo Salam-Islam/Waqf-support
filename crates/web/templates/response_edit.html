@@ -14,6 +14,9 @@
 {%- for b in blocks %}
 <section class="response-lang" aria-labelledby="lang-{{ b.code }}">
 <h2 id="lang-{{ b.code }}" lang="{{ b.code }}">{{ b.name }}</h2>
+{%- if b.origin %}
+<p><span class="badge">{{ tr.msg("responses-origin") }}</span></p>
+{%- endif %}
 {%- if let Some((from, last)) = b.stale %}
 <p class="badge badge-warn" role="note">{{ tr.msg("responses-stale") }} <bdi dir="ltr">({{ from }} → {{ last }})</bdi></p>
 {%- endif %}
@@ -39,8 +42,8 @@
 <form class="response-form" method="post" action="/responses/{{ id }}/revise" hx-post="/responses/{{ id }}/revise" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
-{%- if b.code != "fr" %}
-<input type="hidden" name="source" value="{% if let Some(n) = fr_revision %}{{ n }}{% endif %}">
+{%- if !b.origin %}
+<input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
 {%- endif %}
 <label>{{ tr.msg("responses-field-body") }}
 <textarea name="body" required maxlength="1200" rows="5" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{% if let Some(r) = b.refused %}{{ r.body }}{% else %}{{ b.body }}{% endif %}</textarea></label>

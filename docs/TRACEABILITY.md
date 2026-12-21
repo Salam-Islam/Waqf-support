@@ -57,6 +57,8 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-COLLAB-2 | P2-T1 | `sim` : invariant INV-4 sur 10 000 graines (1 000 tant que le dépôt est privé) |
 | AC-MACRO-1 | P1-T12 | `prop_macro_render_no_placeholders` |
 | AC-MACRO-2 | P1-T21 (lot T21f1) | `ac_p1_t21_insert_list_offers_languages`, `ac_p1_t21_insert_in_chosen_language`, `ac_p1_t21_insert_language_choice_e2e` (navigateur, FR et AR, clair et sombre, axe) |
+| AC-MACRO-3 | P1-T21 (lot T21f2) | `ac_p1_t21_fallback_goes_to_response_origin`, `ac_p1_t21_origin_lang_per_response`, `ac_p1_t21_insert_falls_back_to_origin`, `ac_p1_t21_edit_page_follows_origin`, `ac_p1_t21_previous_translations_still_read` |
+| AC-MACRO-4 | P1-T21 (lot T21f2) | `ac_p1_t21_team_source_lang`, `ac_p1_t21_team_origin_setting`, `ac_p1_t21_create_with_origin` |
 | AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL) |
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |
 | AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` |

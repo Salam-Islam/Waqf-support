@@ -436,7 +436,7 @@ CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES convers
 
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
--- État : Existe (migration 0037).
+-- État : Existe (migrations 0037, 0039, 0053).
 CREATE TABLE responses (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   title        text NOT NULL,                       -- 1 à 80 caractères, sans contrôle ni espace de bord
@@ -446,12 +446,13 @@ CREATE TABLE responses (
   verified_at  timestamptz NOT NULL,                -- dernière vérification
   archived_at  timestamptz,                         -- archivée, jamais supprimée
   created_at   timestamptz NOT NULL,
+  source_lang  text NOT NULL DEFAULT 'fr',          -- langue de l'original (migration 0053, ADR 0022), 2 ou 3 lettres
   -- Actions de la macro (migration 0039, P1-T12e), exécutées à l'envoi de la réponse insérée, hors révisions :
   action_tags   uuid[] NOT NULL DEFAULT '{}',       -- étiquettes à poser, 5 au plus, sans NULL
   action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
   action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
--- État : Existe (migration 0037). Révisions immuables : app_rw n'a que INSERT et SELECT.
+-- État : Existe (migrations 0037, 0053). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
   response_id        uuid NOT NULL REFERENCES responses(id),
   lang               text NOT NULL,                 -- code de langue (2 ou 3 lettres)
@@ -460,12 +461,18 @@ CREATE TABLE response_revisions (
   body_links         jsonb NOT NULL DEFAULT '[]',   -- [{"host","path"}], 3 au plus
   email_body         text,                          -- texte d'email distinct (5 000 car.), seul à porter des variables
   email_links        jsonb,
-  source_fr_revision integer,                       -- révision du français traduite ; NULL pour le français
+  source_fr_revision integer,                       -- avant 0053 : révision du français traduite (jamais pour le français)
   source_lang        text GENERATED ALWAYS AS (…'fr' si source_fr_revision…) STORED,
+  -- Depuis 0053 (ADR 0022, migration « expand ») : langue et révision de l'original traduit, ensemble, jamais `lang`,
+  -- jamais avec `source_fr_revision` ; NULL pour l'original. Lecture : `coalesce(origin_*, ('fr', source_fr_revision))`.
+  -- Que la langue citée soit l'original en vigueur et la révision sa dernière : `store::responses`, sous le verrou.
+  origin_lang        text,
+  origin_revision    integer,
   author_id          uuid NOT NULL REFERENCES agents(id),
   created_at         timestamptz NOT NULL,
   PRIMARY KEY (response_id, lang, revision),
-  FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision)
+  FOREIGN KEY (response_id, source_lang, source_fr_revision) REFERENCES response_revisions (response_id, lang, revision),
+  FOREIGN KEY (response_id, origin_lang, origin_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
 -- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
@@ -497,6 +504,13 @@ CREATE TABLE reply_actions (
 -- [DB] app_rw : SELECT, INSERT ; UPDATE de applied_at. app_ro : aucun droit.
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
+-- État : Existe (migration 0054, P1-T21f2, ADR 0022). Réglages de l'équipe : une ligne unique. app_rw : SELECT, et UPDATE
+-- de `responses_source_lang` seulement (qui gère les réponses partagées, `store::responses::set_team_source_lang`).
+CREATE TABLE team_settings (
+  singleton             boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  responses_source_lang text NOT NULL DEFAULT 'fr'   -- langue proposée pour l'original des nouvelles réponses
+);
+
 -- État : Existe (migration 0052, P1-T11c). Purement informative (« X consulte », « X écrit… ») : une ligne par agent et
 -- par demande, remplacée à chaque battement (toutes les 10 s), valable 30 s (`limits::PRESENCE_TTL`, heure de l'application).
 -- Pas de tâche de purge : chaque battement efface au plus 100 lignes expirées (`limits::PRESENCE_PURGE_MAX`).

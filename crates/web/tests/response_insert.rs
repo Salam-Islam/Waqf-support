@@ -135,6 +135,27 @@ fn revise(lang: &str, expected: &str, source: &str, body: &str, email: &str) -> 
     form(&[("lang", lang), ("expected", expected), ("source", source), ("body", body), ("email", email)])
 }
 
+/// Réponse « Adhan » écrite d'abord en arabe (ADR 0022) : arabe 1, français qui traduit l'arabe 1, puis arabe 2.
+async fn arabic_original(pool: &PgPool) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO responses (title, scope, owner_id, verified_at, created_at, source_lang)
+         SELECT 'Adhan', 'public', id, now(), now(), 'ar' FROM agents ORDER BY created_at LIMIT 1 RETURNING id::text",
+    )
+    .fetch_one(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, origin_lang, origin_revision, author_id, created_at)
+         SELECT $1::uuid, v.lang, v.revision, v.body, v.source_lang, v.source_revision, r.owner_id, now()
+         FROM responses r, (VALUES ('ar', 1, 'الأذان.', NULL, NULL::int), ('fr', 1, 'L''adhan.', 'ar', 1),
+                                 ('ar', 2, 'الأذان في وقته.', NULL, NULL)) AS v(lang, revision, body, source_lang, source_revision)
+         WHERE r.id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(pool)
+    .await?;
+    Ok(id)
+}
+
 fn json(body: &str) -> R<serde_json::Value> {
     Ok(serde_json::from_str(body)?)
 }
@@ -369,7 +390,7 @@ async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
 }
 
 /// Écran 08 (P1-T21f1, CIBLE §8) : la liste de la palette donne, pour chaque réponse, ses langues dans l'ordre de l'outil,
-/// celles dont la traduction est à revoir (le français a changé depuis), et la langue choisie d'office pour ce contact.
+/// celles dont la traduction est à revoir (l'original a changé depuis), et la langue choisie d'office pour ce contact.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p1_t21_insert_list_offers_languages(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
@@ -462,5 +483,26 @@ async fn ac_p1_t21_insert_in_chosen_language(pool: PgPool) -> R<()> {
         let (code, body) = get(&app, &format!("/c/{french}/responses/{id}?lang={wrong}"), &editor).await?;
         assert_eq!(code, StatusCode::NOT_FOUND, "{wrong} {body}");
     }
+    Ok(())
+}
+
+/// ADR 0022 : le dernier repli est la langue d'origine de la réponse, et « à revoir » se mesure à l'original.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_insert_falls_back_to_origin(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    let id = arabic_original(&pool).await?;
+    let german = conversation_on(&pool, Some("Nadia"), Some("de"), "widget").await?;
+    let listed = json(&get(&app, &format!("/c/{german}/responses"), &editor).await?.1)?;
+    let adhan = listed["rows"].as_array().ok_or("liste")?.iter().find(|r| r["title"] == "Adhan").ok_or("Adhan")?;
+    assert_eq!(adhan["langs"], serde_json::json!([{ "code": "fr", "late": true }, { "code": "ar", "late": false }]));
+    assert_eq!((adhan["pick"].clone(), adhan["fallback"].clone()), (serde_json::json!("ar"), serde_json::json!(true)));
+    let got = json(&get(&app, &format!("/c/{german}/responses/{id}"), &editor).await?.1)?;
+    assert_eq!(
+        (got["lang"].clone(), got["fallback"].clone(), got["late"].clone()),
+        (serde_json::json!("ar"), serde_json::json!(true), serde_json::json!(false))
+    );
+    let got = json(&get(&app, &format!("/c/{german}/responses/{id}?lang=fr"), &editor).await?.1)?;
+    assert_eq!((got["lang"].clone(), got["late"].clone()), (serde_json::json!("fr"), serde_json::json!(true)));
     Ok(())
 }
