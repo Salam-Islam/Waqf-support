@@ -303,6 +303,7 @@ responses-body-help = 1 200 caractères au plus. Un lien s'écrit [libellé](htt
 responses-email-help = 5 000 caractères au plus, mêmes règles. Variables permises, chacune entre doubles accolades : contact.prenom, agent.prenom, conversation.numero.
 responses-error-title = de 1 à 80 caractères, sur une seule ligne.
 responses-error-length = texte vide ou trop long.
+responses-error-passages = plus de 20 paragraphes : regroupez-en quelques-uns (un paragraphe se termine par une ligne vide).
 responses-error-chars = caractère invisible, de contrôle ou de direction, ou trop de signes diacritiques sur une lettre.
 responses-error-links = lien mal écrit, hors des sites autorisés, ou plus de 3 liens.
 responses-error-details = adresse web hors d'un lien, adresse email ou numéro (plus de 6 chiffres à la suite) : ces coordonnées ne vont pas dans une réponse partagée.

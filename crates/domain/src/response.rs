@@ -37,6 +37,9 @@ pub enum ResponseError {
     Malformed,
     #[error("titre invalide")]
     Title,
+    /// Plus de `RESPONSE_PASSAGES_MAX` paragraphes (ADR 0022) ; refusé à l'écriture seulement.
+    #[error("trop de paragraphes")]
+    TooManyPassages,
     #[error("entrée invalide dans la liste des liens autorisés")]
     AllowedLink,
 }
@@ -251,6 +254,17 @@ pub struct ResponseText {
 }
 
 impl ResponseText {
+    /// Texte écrit par une personne dans l'outil : les règles de `parse`, et au plus `RESPONSE_PASSAGES_MAX` paragraphes
+    /// (ADR 0022). La borne ne s'applique qu'à la saisie : un texte déjà enregistré, une version du bot ou un fichier
+    /// d'échange se relisent avec `parse`, sans elle.
+    pub fn parse_input(input: &str, kind: TextKind, allowed: &AllowedLinks) -> Result<Self, ResponseError> {
+        let text = Self::parse(input, kind, allowed)?;
+        if crate::response_passage::count(&text.authored()) > limits::RESPONSE_PASSAGES_MAX {
+            return Err(ResponseError::TooManyPassages);
+        }
+        Ok(text)
+    }
+
     /// Texte saisi par une personne (ou importé) : `\r\n` devient `\n`, rien d'autre n'est retiré en silence.
     pub fn parse(input: &str, kind: TextKind, allowed: &AllowedLinks) -> Result<Self, ResponseError> {
         let text = input.replace("\r\n", "\n");

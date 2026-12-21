@@ -193,10 +193,8 @@ pub(crate) async fn insert(
     let Some(revision) = response.revisions.iter().find(|r| r.lang == lang) else {
         return internal(&ResponsesError::Corrupt);
     };
-    // Traduction qui ne traduit pas la dernière révision de l'original : « à revoir », dit à l'agent (ADR 0022).
-    let origin = response.source_lang;
-    let original = response.revisions.iter().find(|r| r.lang == origin).map(|r| (origin, r.revision));
-    let late = revision.lang != origin && revision.source != original;
+    // Traduction qui ne traduit pas le texte en vigueur de l'original : « à revoir », dit à l'agent (ADR 0022).
+    let late = response.late(revision);
     // Demande email : le texte d'email s'il existe (formule de politesse, variables), sinon le texte commun.
     let common = revision.translation.common();
     let text = if context.email { revision.translation.email().unwrap_or(common) } else { common };

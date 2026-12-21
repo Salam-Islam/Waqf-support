@@ -112,6 +112,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> R
 fn text_error(error: ResponseError) -> &'static str {
     match error {
         ResponseError::Empty | ResponseError::TooLong => "responses-error-length",
+        ResponseError::TooManyPassages => "responses-error-passages",
         ResponseError::ForbiddenChar | ResponseError::TooManyMarks => "responses-error-chars",
         ResponseError::WebAddress | ResponseError::EmailAddress | ResponseError::Number => "responses-error-details",
         ResponseError::UnknownVariable | ResponseError::VariableNotAllowed => "responses-error-variable",
@@ -136,12 +137,12 @@ pub(crate) fn translation(
     email: &str,
 ) -> Result<Translation, (&'static str, &'static str)> {
     let allowed = &state.settings.allowed_links;
-    let body = ResponseText::parse(body, TextKind::Common, allowed)
+    let body = ResponseText::parse_input(body, TextKind::Common, allowed)
         .map_err(|error| ("responses-field-body", text_error(error)))?;
     let email = if email.trim().is_empty() {
         None
     } else {
-        let parsed = ResponseText::parse(email, TextKind::Email, allowed);
+        let parsed = ResponseText::parse_input(email, TextKind::Email, allowed);
         Some(parsed.map_err(|error| ("responses-field-email", text_error(error)))?)
     };
     Translation::new(body, email).map_err(|_| ("responses-field-body", "responses-error-links"))

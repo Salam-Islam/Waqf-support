@@ -303,6 +303,7 @@ responses-body-help = 1,200 characters at most. A link is written [label](https:
 responses-email-help = 5,000 characters at most, same rules. Allowed variables, each between double braces: contact.prenom, agent.prenom, conversation.numero.
 responses-error-title = 1 to 80 characters, on a single line.
 responses-error-length = text empty or too long.
+responses-error-passages = more than 20 paragraphs: merge some of them (a paragraph ends with a blank line).
 responses-error-chars = invisible, control or direction character, or too many diacritics on one letter.
 responses-error-links = badly written link, outside the allowed sites, or more than 3 links.
 responses-error-details = web address outside a link, email address or number (more than 6 digits in a row): contact details do not belong in a shared response.

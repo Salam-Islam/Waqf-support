@@ -76,4 +76,5 @@ fn ac_p0_t2_limits_match_docs() {
         (limits::BULK_PICKS_MAX, limits::BULK_FORM_MAX_FIELDS, limits::BULK_FORM_MAX_BYTES),
         (50, 58, 16 * 1024)
     ); // P1-T21e2
+    assert_eq!(limits::RESPONSE_PASSAGES_MAX, 20); // ADR 0022, P1-T21f3
 }
