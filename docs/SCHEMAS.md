@@ -845,6 +845,7 @@ Présent en partie seulement :
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus, la copie d'un PDF et l'envoi d'une pièce jointe dans une réponse restent à faire (T7c2, T7b3, T7d).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :

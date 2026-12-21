@@ -30,6 +30,9 @@
 {%- if older > 0 %}
 <p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
 {%- endif %}
+{%- if files_truncated %}
+<p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
+{%- endif %}
 {%- for m in messages %}
 {%- if let Some(day) = m.day %}
 <p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
@@ -83,6 +86,13 @@
 </details>
 {%- endif %}
 </div>
+{%- if !m.files.is_empty() %}
+<ul class="pj" aria-label="{{ tr.msg("attachments-label") }}">
+{%- for f in m.files %}
+<li id="pj-{{ f.id }}">{% if f.reason.is_none() %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Some(key) = f.reason %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
 {%- if !m.mentioned.is_empty() %}
 <p class="note-pour">{{ tr.msg("note-for") }} {% for name in m.mentioned %}<bdi>{{ name }}</bdi>{% if !loop.last %}, {% endif %}{% endfor %}</p>
 {%- endif %}

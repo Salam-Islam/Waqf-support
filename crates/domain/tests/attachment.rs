@@ -139,3 +139,47 @@ proptest! {
         }
     }
 }
+
+/// P1-T7c1 : ce que l'écran montre d'une pièce jointe. Seule une copie reconstruite, obtenue et encore gardée, se voit ;
+/// la fin de la garde l'emporte sur tout le reste ; un refus, un fichier infecté ou une image illisible ne se voit jamais,
+/// même avec une copie.
+#[test]
+fn ac_p1_t7_attachment_shown_state() {
+    use domain::attachment::{Rendered, Retention, Scan, Shown, shown};
+    let all = [Scan::Pending, Scan::Clean, Scan::Infected, Scan::Rejected, Scan::Error];
+    for scan in all {
+        for copy in [Rendered::No, Rendered::Yes] {
+            assert_eq!(shown(scan, copy, Retention::Ended), Shown::Expired, "{scan:?} {copy:?}");
+        }
+    }
+    let kept = Retention::Kept;
+    assert_eq!(shown(Scan::Clean, Rendered::Yes, kept), Shown::Visible);
+    assert_eq!(shown(Scan::Clean, Rendered::No, kept), Shown::Waiting);
+    assert_eq!(shown(Scan::Pending, Rendered::No, kept), Shown::Waiting);
+    assert_eq!(shown(Scan::Pending, Rendered::Yes, kept), Shown::Waiting);
+    for scan in [Scan::Infected, Scan::Rejected, Scan::Error] {
+        assert_eq!(shown(scan, Rendered::Yes, kept), Shown::Unreadable, "{scan:?}");
+        assert_eq!(shown(scan, Rendered::No, kept), Shown::Unreadable, "{scan:?}");
+    }
+    let names = ["pending", "clean", "infected", "rejected", "error"];
+    for (name, scan) in names.into_iter().zip(all) {
+        assert_eq!(Scan::parse(name), Some(scan));
+    }
+    assert_eq!(Scan::parse("Clean"), None);
+    assert_eq!(Scan::parse(""), None);
+}
+
+/// P1-T7c1 : taille affichée, arrondie au-dessus (une pièce de 1 octet n'est jamais « 0 Ko »).
+#[test]
+fn ac_p1_t7_attachment_size_label() {
+    use domain::attachment::{SizeUnit, size_label};
+    assert_eq!(size_label(0), (0, SizeUnit::Bytes));
+    assert_eq!(size_label(1023), (1023, SizeUnit::Bytes));
+    assert_eq!(size_label(1024), (1, SizeUnit::Kib));
+    assert_eq!(size_label(1025), (2, SizeUnit::Kib));
+    assert_eq!(size_label(1_048_575), (1024, SizeUnit::Kib));
+    assert_eq!(size_label(1_048_576), (1, SizeUnit::Mib));
+    assert_eq!(size_label(1_048_577), (2, SizeUnit::Mib));
+    assert_eq!(size_label(26_214_400), (25, SizeUnit::Mib));
+    assert_eq!(size_label(u64::MAX).1, SizeUnit::Mib);
+}

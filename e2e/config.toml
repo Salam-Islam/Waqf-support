@@ -8,3 +8,5 @@ database_url = "postgres://app_rw@127.0.0.1:5432/waqf_e2e?sslmode=disable"
 log_level = "info"
 conversation_prefix = "WS"
 allowed_links = ["example.org/aide"]
+# Pièces jointes (P1-T7c1) : stockage jetable, recréé vide par prepare-db.sh ; aucune boîte mail n'est relevée.
+blob_dir = "/tmp/waqf-e2e-blobs"

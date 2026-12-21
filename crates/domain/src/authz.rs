@@ -110,6 +110,13 @@ pub struct CanResumeBot {
     _p: Private,
 }
 
+/// D2 : ouvrir la copie reconstruite d'une pièce jointe (P1-T7c1). L'observateur lit sans les pièces jointes (D1).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanOpenAttachment {
+    agent: AgentId,
+    _p: Private,
+}
+
 /// D6 : créer, archiver, restaurer une étiquette du catalogue.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CanManageTags {
@@ -179,6 +186,12 @@ impl CanReply {
     }
 }
 impl CanNote {
+    #[must_use]
+    pub fn agent(&self) -> AgentId {
+        self.agent
+    }
+}
+impl CanOpenAttachment {
     #[must_use]
     pub fn agent(&self) -> AgentId {
         self.agent
@@ -267,6 +280,10 @@ pub fn can_note(p: &Principal) -> Result<CanNote, Denied> {
 
 pub fn can_assign(p: &Principal) -> Result<CanAssign, Denied> {
     allow(p, Right::HandleConversations).map(|()| CanAssign { agent: p.agent, _p: Private })
+}
+
+pub fn can_open_attachment(p: &Principal) -> Result<CanOpenAttachment, Denied> {
+    allow(p, Right::HandleConversations).map(|()| CanOpenAttachment { agent: p.agent, _p: Private })
 }
 
 pub fn can_manage_tags(p: &Principal) -> Result<CanManageTags, Denied> {

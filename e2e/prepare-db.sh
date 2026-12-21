@@ -8,6 +8,8 @@ compose=(docker compose -f deploy/dev/compose.yaml)
 psql() { "${compose[@]}" exec -T postgres psql -q -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"; }
 
 "${compose[@]}" up -d --wait
+# Stockage des pièces jointes (e2e/config.toml) : vide, lisible par le seul utilisateur, comme l'exige `app`.
+rm -rf /tmp/waqf-e2e-blobs && install -d -m 700 /tmp/waqf-e2e-blobs
 psql "DROP DATABASE IF EXISTS waqf_e2e WITH (FORCE)"
 # Rôles de connexion sans mot de passe (authentification « trust » de la base de dev), créés s'ils manquent.
 for role in migrator app_rw; do

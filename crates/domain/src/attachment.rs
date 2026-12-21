@@ -171,3 +171,87 @@ impl FileName {
         &self.0
     }
 }
+
+/// Résultat de l'analyse d'une pièce jointe (colonne `attachments.scan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scan {
+    Pending,
+    Clean,
+    Infected,
+    Rejected,
+    Error,
+}
+
+impl Scan {
+    /// Valeur de la base ; toute autre chaîne est refusée.
+    pub fn parse(value: &str) -> Option<Scan> {
+        match value {
+            "pending" => Some(Scan::Pending),
+            "clean" => Some(Scan::Clean),
+            "infected" => Some(Scan::Infected),
+            "rejected" => Some(Scan::Rejected),
+            "error" => Some(Scan::Error),
+            _ => None,
+        }
+    }
+}
+
+/// Ce que l'écran d'une demande montre d'une pièce jointe (P1-T7c1). Seule `Visible` a un lien et un aperçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// Copie reconstruite saine, encore gardée.
+    Visible,
+    /// Pas encore de copie : analyse en cours, ou format dont la copie n'existe pas encore (PDF, vidéo).
+    Waiting,
+    /// Refusée, infectée ou illisible : jamais montrée.
+    Unreadable,
+    /// Garde de 90 jours finie : le nom et la taille restent.
+    Expired,
+}
+
+/// Copie reconstruite rangée ou non (`attachments.rendered_sha256`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rendered {
+    Yes,
+    No,
+}
+
+/// Garde du contenu : encore gardé, ou fini (expiré ou déjà purgé).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retention {
+    Kept,
+    Ended,
+}
+
+/// État affiché : la fin de la garde l'emporte, puis le refus ; une copie n'est montrée que si l'analyse l'a dite saine.
+pub fn shown(scan: Scan, copy: Rendered, retention: Retention) -> Shown {
+    if retention == Retention::Ended {
+        return Shown::Expired;
+    }
+    match scan {
+        Scan::Clean if copy == Rendered::Yes => Shown::Visible,
+        Scan::Clean | Scan::Pending => Shown::Waiting,
+        Scan::Infected | Scan::Rejected | Scan::Error => Shown::Unreadable,
+    }
+}
+
+/// Unité d'une taille affichée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeUnit {
+    Bytes,
+    Kib,
+    Mib,
+}
+
+/// Taille affichée, arrondie au-dessus dans l'unité la plus grande qui donne au moins 1.
+pub fn size_label(bytes: u64) -> (u64, SizeUnit) {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    if bytes >= MIB {
+        (bytes.div_ceil(MIB), SizeUnit::Mib)
+    } else if bytes >= KIB {
+        (bytes.div_ceil(KIB), SizeUnit::Kib)
+    } else {
+        (bytes, SizeUnit::Bytes)
+    }
+}

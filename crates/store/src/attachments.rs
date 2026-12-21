@@ -2,7 +2,9 @@
 //! `commit_inbound` ; le contenu est déjà rangé dans le stockage des blobs. La purge (`due`, `needed`, `mark_purged`)
 //! garde la ligne (nom, taille) et ne concerne jamais la copie brute de l'email. Rôle `app_rw`.
 
-use domain::attachment::{FileKind, FileName};
+use domain::ConversationNumber;
+use domain::attachment::{FileKind, FileName, Rendered, Retention, Scan, Shown, shown};
+use domain::authz::CanOpenAttachment;
 use domain::limits;
 use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
@@ -265,4 +267,86 @@ where
     .map_err(RepoError::from)?;
     tx.commit().await.map_err(RepoError::from)?;
     Ok(())
+}
+
+/// Une pièce jointe telle que la page d'une demande la montre (P1-T7c1). Le nom est celui rangé (déjà nettoyé).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownFile {
+    pub id: String,
+    pub message_id: String,
+    pub name: String,
+    pub size: u64,
+    pub shown: Shown,
+}
+
+/// Les pièces jointes lues pour une page, et si d'autres, plus anciennes, ont été laissées de côté.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageFiles {
+    pub files: Vec<ShownFile>,
+    pub truncated: bool,
+}
+
+/// Les pièces jointes des messages `messages` (du plus ancien au plus récent), message par message dans l'ordre
+/// d'arrivée. Au plus `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
+/// Exige la capacité d'ouvrir une pièce jointe (D2) : l'observateur n'en voit pas même le nom (D1).
+pub async fn for_messages(
+    conn: &mut PgConnection,
+    _cap: &CanOpenAttachment,
+    messages: &[String],
+    now: Timestamp,
+) -> Result<PageFiles, RepoError> {
+    if messages.is_empty() {
+        return Ok(PageFiles { files: Vec::new(), truncated: false });
+    }
+    type Row = (String, String, String, i64, String, bool, bool);
+    let max = i64::try_from(limits::ATTACHMENTS_SHOWN_MAX).map_err(|_| RepoError::Corrupt)?;
+    let mut rows: Vec<Row> = sqlx::query_as(
+        "SELECT id::text, message_id::text, filename, size_bytes, scan::text, rendered_sha256 IS NOT NULL,
+                purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         FROM attachments WHERE message_id = ANY($1::uuid[])
+         ORDER BY array_position($1::uuid[], message_id) DESC, id DESC LIMIT $3 + 1",
+    )
+    .bind(messages)
+    .bind(now.as_unix_micros())
+    .bind(max)
+    .fetch_all(conn)
+    .await?;
+    let truncated = rows.len() > limits::ATTACHMENTS_SHOWN_MAX;
+    rows.truncate(limits::ATTACHMENTS_SHOWN_MAX);
+    rows.reverse();
+    let files = rows
+        .into_iter()
+        .map(|(id, message_id, name, size, scan, copy, ended)| {
+            let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
+            let size = u64::try_from(size).map_err(|_| RepoError::Corrupt)?;
+            let copy = if copy { Rendered::Yes } else { Rendered::No };
+            let retention = if ended { Retention::Ended } else { Retention::Kept };
+            Ok(ShownFile { id, message_id, name, size, shown: shown(scan, copy, retention) })
+        })
+        .collect::<Result<_, RepoError>>()?;
+    Ok(PageFiles { files, truncated })
+}
+
+/// Empreinte de la copie reconstruite de la pièce `id` de la demande `number`, si elle peut être montrée : saine, avec
+/// une copie, ni purgée ni expirée à `now`. Exige la capacité d'ouvrir une pièce jointe (D2).
+pub async fn rendered_copy(
+    conn: &mut PgConnection,
+    _cap: &CanOpenAttachment,
+    number: ConversationNumber,
+    id: &str,
+    now: Timestamp,
+) -> Result<Option<RawSha256>, RepoError> {
+    let number = i64::try_from(number.get()).map_err(|_| RepoError::Corrupt)?;
+    let copy: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT a.rendered_sha256 FROM attachments a
+           JOIN messages m ON m.id = a.message_id JOIN conversations c ON c.id = m.conversation_id
+         WHERE a.id = $1::uuid AND c.number = $2 AND a.scan = 'clean' AND a.rendered_sha256 IS NOT NULL
+           AND a.purged_at IS NULL AND a.expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond'",
+    )
+    .bind(id)
+    .bind(number)
+    .bind(now.as_unix_micros())
+    .fetch_optional(conn)
+    .await?;
+    copy.map(sha_of).transpose()
 }

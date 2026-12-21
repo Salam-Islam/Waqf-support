@@ -18,6 +18,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::WIDGET_MAX_MESSAGE_CHARS, 5000);
     assert_eq!(limits::ATTACHMENT_NAME_MAX_BYTES, 200); // P1-T7
     assert_eq!(limits::ATTACHMENT_SNIFF_BYTES, 64);
+    assert_eq!(limits::ATTACHMENTS_SHOWN_MAX, 400); // P1-T7c1 : pièces jointes lues pour une page
     assert_eq!(limits::MESSAGE_BODY_MAX_CHARS, 200_000);
     assert_eq!(limits::EMAIL_MAX_BYTES, 254);
     assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);

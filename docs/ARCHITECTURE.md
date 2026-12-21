@@ -285,7 +285,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/search` (P1-T21e1), `/search/bulk` (P1-T21e2), `/c/{number}`,
-`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.
@@ -329,7 +329,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/w/v1/conversations` | public | Création (preuve de travail + limites) | **Prévu** (P3-T1) |
 | GET/POST | `/w/v1/track/{token}` | public (jeton) | Suivi | **Prévu** (P3-T3) |
 
-Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.
+Existent en plus de ce tableau : `/invitation/…`, `/login/recovery`, `/passkeys…`, `/reauth…`, `/recovery-codes`, `/sessions/others`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}`, `/static/…`, `/healthz`, `/readyz`, `/tasksz`.
 
 ## 10. Configuration
 

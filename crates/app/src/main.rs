@@ -903,7 +903,15 @@ async fn main() -> Result<ExitCode> {
     }
     let health = jobs::health::Health { beats, canary: verdict, audit };
     let closing = changes.clone();
-    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health), changes)?;
+    // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
+    let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {
+        Ok(blobs) => Some(Arc::new(blobs) as Arc<dyn domain::ports::BlobStore + Send + Sync>),
+        Err(error) => {
+            tracing::error!(%error, "pièces jointes : blob_dir illisible, aucune copie servie");
+            None
+        }
+    });
+    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health), changes, blobs)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");

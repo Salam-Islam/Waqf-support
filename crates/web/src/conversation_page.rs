@@ -7,7 +7,8 @@ use axum::http::Uri;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::authz::{can_assign, can_note, can_reception, can_reply};
+use domain::attachment::{Shown, SizeUnit, size_label};
+use domain::authz::{can_assign, can_note, can_open_attachment, can_reception, can_reply};
 use domain::history::possible_duplicate;
 use domain::inbox::{InboxView, neutralize_bidi, utc_day};
 use domain::richtext::{Block, Inline, authored_blocks, blocks};
@@ -67,6 +68,41 @@ struct Message {
     /// Réponse récente encore en file : la pastille se relit seule (P1-T20h), bornée par `DELIVERY_REFRESH_WINDOW_SECS`.
     refresh: bool,
     warnings: Vec<&'static str>,
+    /// Pièces jointes (P1-T7c1), dans l'ordre d'arrivée ; toujours vide pour un observateur (D1).
+    files: Vec<FileChip>,
+}
+
+/// Une pièce jointe sous son message : nom (neutralisé), taille, et soit un lien vers la copie, soit la raison.
+struct FileChip {
+    id: String,
+    name: String,
+    size: u64,
+    unit: &'static str,
+    /// `None` : copie visible (lien et aperçu) ; sinon la clé du texte qui dit pourquoi elle ne s'ouvre pas.
+    reason: Option<&'static str>,
+}
+
+impl FileChip {
+    /// Sans stockage branché (`plugged` faux), aucune copie ne peut être servie : pas de lien mort, « pas encore ».
+    fn of(file: store::attachments::ShownFile, plugged: bool) -> Self {
+        let (size, unit) = size_label(file.size);
+        Self {
+            id: file.id,
+            name: neutralize_bidi(&file.name),
+            size,
+            unit: match unit {
+                SizeUnit::Bytes => "size-bytes",
+                SizeUnit::Kib => "size-kib",
+                SizeUnit::Mib => "size-mib",
+            },
+            reason: match file.shown {
+                Shown::Visible if plugged => None,
+                Shown::Visible | Shown::Waiting => Some("attachment-waiting"),
+                Shown::Unreadable => Some("attachment-unreadable"),
+                Shown::Expired => Some("attachment-expired"),
+            },
+        }
+    }
 }
 
 impl Message {
@@ -128,6 +164,7 @@ impl Message {
                 _ => None,
             },
             warnings,
+            files: Vec::new(),
         }
     }
 }
@@ -152,6 +189,8 @@ struct ConversationPage<'a> {
     language: Option<(String, String)>,
     messages: Vec<Message>,
     older: i64,
+    /// Trop de pièces jointes pour une page : celles des messages les plus anciens ne sont pas listées (P1-T7c1).
+    files_truncated: bool,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
     can_note: bool,
     /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
@@ -368,9 +407,17 @@ pub(crate) async fn page(
             .map(|draft| draft.body),
             _ => None,
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft)))
+        // Pièces jointes des messages affichés (P1-T7c1) : jamais lues pour un observateur (D1).
+        let files = match (page.as_ref(), can_open_attachment(&principal)) {
+            (Some(page), Ok(cap)) => {
+                let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
+                store::attachments::for_messages(&mut conn, &cap, &shown, state.clock.now()).await?
+            }
+            _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
+        };
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files)))
     };
-    let (page, agents, recent, catalogue, posed, draft) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft, files) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -482,6 +529,7 @@ pub(crate) async fn page(
     let today = utc_day(now.as_unix_micros());
     let mut previous_day = None;
     let mut previous_author = None;
+    let plugged = state.blobs.is_some();
     let mut messages: Vec<Message> = page
         .messages
         .into_iter()
@@ -492,6 +540,8 @@ pub(crate) async fn page(
             let own = me.is_some() && row.author_agent_id == me;
             let agent = row.author_agent_id.clone();
             let mut message = Message::of(row);
+            let of_message = files.files.iter().filter(|f| f.message_id == message.id).cloned();
+            message.files = of_message.map(|f| FileChip::of(f, plugged)).collect();
             let date = || message.at.get(..10).unwrap_or_default().to_owned();
             message.day = (previous_day != Some(day)).then(|| if day == today { String::new() } else { date() });
             // Une note ne se regroupe ni avec une réponse du même agent, ni l'inverse : elle garde son en-tête.
@@ -574,6 +624,7 @@ pub(crate) async fn page(
             status,
             messages,
             older,
+            files_truncated: files.truncated,
             reply_version,
             can_note: notes,
             note_members,

@@ -382,6 +382,13 @@ bdi { overflow-wrap: anywhere; }
 .message.note { padding: var(--u3) var(--u4); background: var(--prudence-fond); border-inline-start: 3px solid var(--prudence-trait); }
 .note-mot { color: var(--prudence); font-weight: var(--gras-nom); }
 .note-pour { margin: var(--u1) 0 0; color: var(--prudence); font-size: var(--t-12); }
+/* Pièces jointes sous le message (P1-T7c1) : nom, taille, et l'aperçu de la copie reconstruite ou la raison écrite. */
+.pj { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); margin: var(--u2) 0 0; padding: 0; list-style: none; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }
+.pj li { display: flex; flex-wrap: wrap; align-items: last baseline; gap: var(--u1) var(--u2); min-inline-size: 0; }
+.pj a { display: inline-flex; flex-direction: column; gap: var(--u1); color: var(--action); }
+.pj img { display: block; max-inline-size: 160px; max-block-size: 120px; border: 1px solid var(--trait-doux); border-radius: var(--angle); background: var(--lettre); }
+.pj bdi { overflow-wrap: anywhere; }
+:is(.pj-taille, .pj-etat) { color: var(--encre-3); font-size: var(--t-12); }
 .note-form { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: var(--u5); }
 .note-titre { color: var(--prudence); font-size: var(--t-12); font-weight: var(--gras-nom); }
 .note-form textarea { max-inline-size: none; min-block-size: 2.5rem; max-block-size: 25vh; margin: 0; padding: var(--u2) var(--u3); border: 1px solid var(--prudence-trait); border-inline-start-width: 3px; border-radius: 0; background: var(--prudence-fond); color: var(--encre); resize: none; field-sizing: content; }

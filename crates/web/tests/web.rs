@@ -597,7 +597,7 @@ async fn ac_p1_t18_tasks_probe_names_stalled_tasks() -> R<()> {
         let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
         let clock = std::sync::Arc::new(testkit::FakeClock::new(at(now)?));
         let tasks = std::sync::Arc::new(StalledFrom(at(2_000_000)?, vec!["releve", "envoi"]));
-        Ok(web::router_with_tasks(settings, pool, clock, tasks, store::realtime::Changes::default())?)
+        Ok(web::router_with_tasks(settings, pool, clock, tasks, store::realtime::Changes::default(), None)?)
     };
     assert_eq!(tasksz(with(1_999_999)?).await?, (StatusCode::OK, b"ok".to_vec()));
     assert_eq!(tasksz(with(2_000_000)?).await?, (StatusCode::SERVICE_UNAVAILABLE, b"releve,envoi".to_vec()));

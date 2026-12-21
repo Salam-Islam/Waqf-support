@@ -319,3 +319,16 @@ fn ac_p5_t14_bot_capabilities_follow_rights() -> TestResult {
     assert_eq!(authz::can_publish_bot(&active(4, Role::Admin)?).map(|c| c.agent()), Ok(agent(4)?));
     Ok(())
 }
+
+/// P1-T7c1 (SPEC §0, D1 et D2) : ouvrir une pièce jointe est un geste de traitement ; l'observateur lit les demandes
+/// « sans les pièces jointes ».
+#[test]
+fn ac_p1_t7_open_attachment_needs_handling_right() -> Result<(), Box<dyn std::error::Error>> {
+    for role in Role::ALL {
+        let p = active(6, role)?;
+        assert_eq!(authz::can_open_attachment(&p).is_ok(), role != Role::Viewer, "{role:?}");
+    }
+    assert_eq!(authz::can_open_attachment(&active(6, Role::Viewer)?).err(), Some(Denied::Role));
+    assert_eq!(authz::can_open_attachment(&active(6, Role::Agent)?).map(|c| c.agent()), Ok(agent(6)?));
+    Ok(())
+}

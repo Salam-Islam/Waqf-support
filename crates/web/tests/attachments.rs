@@ -1,0 +1,349 @@
+//! P1-T7c1 : les pièces jointes sous chaque message de la page d'une demande, et la copie reconstruite d'une image,
+//! servie à un agent qui traite les demandes (D2), jamais à un observateur (D1 « sans les pièces jointes »).
+//! Données inventées, domaines `example.*`, contenus synthétiques.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use domain::ports::{BlobError, BlobStore, RawSha256};
+use domain::{AgentId, Timestamp};
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+const DAY_US: i64 = 86_400_000_000;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-copie-synthetique";
+const CSP: &str = "sandbox; default-src 'none'; frame-ancestors 'none'";
+
+/// Stockage en mémoire : l'empreinte est choisie par le test.
+#[derive(Default)]
+struct Blobs(Mutex<HashMap<[u8; 32], Vec<u8>>>);
+
+impl Blobs {
+    fn with(entries: &[(u8, &[u8])]) -> Arc<Self> {
+        let blobs = Self::default();
+        if let Ok(mut map) = blobs.0.lock() {
+            for (key, content) in entries {
+                map.insert([*key; 32], content.to_vec());
+            }
+        }
+        Arc::new(blobs)
+    }
+}
+
+impl BlobStore for Blobs {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Ok(self.0.lock().map_err(|_| BlobError::Unavailable)?.get(key.as_bytes()).cloned())
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
+
+/// Stockage en panne : toute lecture échoue.
+struct Broken;
+
+impl BlobStore for Broken {
+    fn put(&self, _: &[u8]) -> Result<RawSha256, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn get(&self, _: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Err(BlobError::Unavailable)
+    }
+    fn delete(&self, _: RawSha256) -> Result<(), BlobError> {
+        Err(BlobError::Unavailable)
+    }
+}
+
+fn settings() -> R<Settings> {
+    Ok(Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+    })
+}
+
+fn app(pool: &PgPool, blobs: Option<Arc<Blobs>>) -> R<Router> {
+    with_store(pool, blobs.map(|b| -> Arc<dyn BlobStore + Send + Sync> { b }))
+}
+
+fn with_store(pool: &PgPool, blobs: Option<Arc<dyn BlobStore + Send + Sync>>) -> R<Router> {
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok(web::router_with_blobs(settings()?, pool.clone(), clock, blobs)?)
+}
+
+async fn signed_in(pool: &PgPool, email: &str, role: &str) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(format!("__Host-sid={}", token.as_str()))
+}
+
+struct Got {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Got {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+    fn header(&self, name: &str) -> &str {
+        self.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default()
+    }
+}
+
+async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> R<Got> {
+    let mut req = Request::get(uri);
+    if let Some(cookie) = cookie {
+        req = req.header(header::COOKIE, cookie);
+    }
+    let res = app.clone().oneshot(req.body(Body::empty())?).await?;
+    let (status, headers) = (res.status(), res.headers().clone());
+    let body = to_bytes(res.into_body(), 1 << 22).await?.to_vec();
+    Ok(Got { status, headers, body })
+}
+
+/// Une demande et un message reçu ; renvoie (numéro, identifiant du message).
+async fn request(pool: &PgPool) -> R<(i64, String)> {
+    let row: (i64, String) = sqlx::query_as(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                    SELECT c.id, 'email', 'Horaires', 'open', now() FROM c RETURNING id, number, contact_id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                    SELECT v.id, 'inbound', v.contact_id, 'Voici la photo', to_timestamp($1::float8) FROM v RETURNING id)
+         SELECT v.number, m.id::text FROM v, m",
+    )
+    .bind((NOW / 1_000_000 - 60) as f64)
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Une pièce jointe telle que les jobs l'auraient laissée ; renvoie son identifiant.
+async fn file(pool: &PgPool, message: &str, name: &str, scan: &str, copy: Option<u8>, expires_days: i64) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, rendered_sha256, expires_at)
+         VALUES ($1::uuid, $2, $3, 'image/png', 2048, $4::scan_status, $5, 'epoch'::timestamptz + $6 * interval '1 microsecond')
+         RETURNING id::text",
+    )
+    .bind(message)
+    .bind(vec![9_u8; 32])
+    .bind(name)
+    .bind(scan)
+    .bind(copy.map(|b| vec![b; 32]))
+    .bind(NOW + expires_days * DAY_US)
+    .fetch_one(pool)
+    .await?;
+    Ok(id)
+}
+
+/// Le message `id` de la page, de son `<article>` à sa fin.
+fn article<'a>(page: &'a str, id: &str) -> R<&'a str> {
+    let start = page.find(&format!("id=\"msg-{id}\"")).ok_or("message absent")?;
+    let rest = page.get(start..).ok_or("découpe")?;
+    Ok(rest.get(..rest.find("</article>").ok_or("fin absente")?).ok_or("découpe")?)
+}
+
+/// Sous le message : chaque pièce avec son nom et sa taille ; un lien et un aperçu seulement pour une copie visible ;
+/// les autres disent pourquoi elles ne s'ouvrent pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_page_shows_files_under_each_message(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let ok = file(&pool, &m, "facture-\u{202e}gpj.png", "clean", Some(1), 30).await?;
+    let waiting = file(&pool, &m, "attente.png", "pending", None, 30).await?;
+    let refused = file(&pool, &m, "programme.png", "rejected", None, 30).await?;
+    let old = file(&pool, &m, "ancienne.png", "clean", Some(2), 0).await?;
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?;
+    assert_eq!(page.status, StatusCode::OK);
+    let page = page.text();
+    let message = article(&page, &m)?;
+    let link = format!("href=\"/c/WS-{number}/a/{ok}\"");
+    assert!(message.contains(&link), "{message}");
+    assert!(message.contains(&format!("src=\"/c/WS-{number}/a/{ok}\"")), "aperçu");
+    // Nom neutralisé (aucun caractère d'inversion du sens d'écriture) et isolé dans un `<bdi>`.
+    assert!(message.contains("<bdi>facture-gpj.png</bdi>"), "{message}");
+    assert!(!message.contains('\u{202e}'));
+    assert!(message.contains("2 Ko"), "taille");
+    for (id, name, said) in [
+        (&waiting, "attente.png", "Aperçu pas encore disponible"),
+        (&refused, "programme.png", "Ne peut pas être affichée"),
+        (&old, "ancienne.png", "Pièce jointe expirée"),
+    ] {
+        assert!(message.contains(&format!("<bdi>{name}</bdi>")), "{name}");
+        assert!(message.contains(said), "{said}");
+        assert!(!message.contains(&format!("/a/{id}")), "{name} sans lien");
+    }
+    // Ordre d'arrivée.
+    let at = |s: &str| message.find(s).unwrap_or(usize::MAX);
+    assert!(at("facture") < at("attente.png") && at("attente.png") < at("programme.png"));
+    Ok(())
+}
+
+/// Un message sans pièce jointe n'a pas de liste vide ; la page en arabe traduit les mentions.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_files_translated_and_absent_without_files(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let app = app(&pool, Some(Blobs::with(&[])))?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?.text();
+    assert!(!article(&page, &m)?.contains("class=\"pj\""));
+    file(&pool, &m, "ancienne.png", "clean", None, -3).await?;
+    let req = Request::get(format!("/c/WS-{number}"))
+        .header(header::COOKIE, &cookie)
+        .header(header::ACCEPT_LANGUAGE, "ar")
+        .body(Body::empty())?;
+    let res = app.clone().oneshot(req).await?;
+    let page = String::from_utf8_lossy(&to_bytes(res.into_body(), 1 << 22).await?).into_owned();
+    let message = article(&page, &m)?;
+    assert!(message.contains("class=\"pj\""));
+    assert!(!message.contains("Pièce jointe expirée"));
+    assert!(message.contains("انتهت صلاحية المرفق"));
+    assert!(message.contains("<bdi>ancienne.png</bdi>"));
+    Ok(())
+}
+
+/// D1 : l'observateur lit la demande sans ses pièces jointes, ni noms ni liens.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_viewer_page_has_no_files(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?;
+    assert_eq!(page.status, StatusCode::OK);
+    let page = page.text();
+    assert!(page.contains("Voici la photo"));
+    assert!(!page.contains("photo.png") && !page.contains(&ok) && !page.contains("class=\"pj\""));
+    Ok(())
+}
+
+/// AC-RBAC-2-2 : un observateur qui demande une pièce jointe reçoit 403.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p5_t14_viewer_attachment_forbidden(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG)])))?;
+    let got = get(&app, &format!("/c/WS-{number}/a/{ok}"), Some(&cookie)).await?;
+    assert_eq!(got.status, StatusCode::FORBIDDEN);
+    assert!(!got.body.windows(4).any(|w| w == b"\x89PNG"));
+    Ok(())
+}
+
+/// La copie reconstruite, servie comme une image enfermée : type exact, `nosniff`, CSP `sandbox`, jamais en cache.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_copy_served_as_sandboxed_png(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let app = app(&pool, Some(Blobs::with(&[(1, PNG), (9, b"original jamais servi")])))?;
+    let got = get(&app, &format!("/c/WS-{number}/a/{ok}"), Some(&cookie)).await?;
+    assert_eq!(got.status, StatusCode::OK);
+    assert_eq!(got.body, PNG);
+    assert_eq!(got.header("content-type"), "image/png");
+    assert_eq!(got.header("x-content-type-options"), "nosniff");
+    assert_eq!(got.header("content-security-policy"), CSP);
+    assert_eq!(got.header("cache-control"), "no-store");
+    assert_eq!(got.header("content-disposition"), "inline");
+    assert_eq!(got.header("referrer-policy"), "no-referrer");
+    // Les autres en-têtes de sécurité restent posés.
+    assert!(got.header("strict-transport-security").starts_with("max-age="));
+    assert_eq!(got.header("cross-origin-resource-policy"), "same-site");
+    Ok(())
+}
+
+/// Tout autre cas : connexion exigée, sinon 404 sans rien dire (pièce d'une autre demande, pas encore saine, sans copie,
+/// expirée, identifiant illisible, contenu absent ou qui n'est pas un PNG, stockage non branché).
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_copy_refused_otherwise(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let (other, _) = request(&pool).await?;
+    let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
+    let pending = file(&pool, &m, "attente.png", "pending", None, 30).await?;
+    let old = file(&pool, &m, "ancienne.png", "clean", Some(1), 0).await?;
+    let missing = file(&pool, &m, "perdue.png", "clean", Some(3), 30).await?;
+    let fake = file(&pool, &m, "fausse.png", "clean", Some(4), 30).await?;
+    let blobs = Blobs::with(&[(1, PNG), (4, b"<script>alert(1)</script>")]);
+    let served = app(&pool, Some(blobs.clone()))?;
+    let anonymous = get(&served, &format!("/c/WS-{number}/a/{ok}"), None).await?;
+    assert_eq!((anonymous.status, anonymous.header("location")), (StatusCode::SEE_OTHER, "/login"));
+    for uri in [
+        format!("/c/WS-{other}/a/{ok}"),
+        format!("/c/WS-{number}/a/{pending}"),
+        format!("/c/WS-{number}/a/{old}"),
+        format!("/c/WS-{number}/a/{missing}"),
+        format!("/c/WS-{number}/a/{fake}"),
+        format!("/c/WS-{number}/a/pas-un-identifiant"),
+        format!("/c/XX-{number}/a/{ok}"),
+    ] {
+        let got = get(&served, &uri, Some(&cookie)).await?;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(!got.text().contains("script"), "{uri}");
+    }
+    let unplugged = app(&pool, None)?;
+    assert_eq!(get(&unplugged, &format!("/c/WS-{number}/a/{ok}"), Some(&cookie)).await?.status, StatusCode::NOT_FOUND);
+    // Sans stockage branché, la page liste la pièce sans lien mort.
+    let page = get(&unplugged, &format!("/c/WS-{number}"), Some(&cookie)).await?.text();
+    let message = article(&page, &m)?;
+    assert!(message.contains("<bdi>photo.png</bdi>") && message.contains("Aperçu pas encore disponible"));
+    assert!(!message.contains(&format!("/a/{ok}")));
+    // Stockage en panne : erreur du serveur, pas « introuvable ».
+    let broken = with_store(&pool, Some(Arc::new(Broken)))?;
+    let got = get(&broken, &format!("/c/WS-{number}/a/{ok}"), Some(&cookie)).await?;
+    assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+
+/// Trop de pièces pour une page : la page le dit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_page_says_when_files_are_cut(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let app = app(&pool, Some(Blobs::with(&[])))?;
+    let said = "Trop de pièces jointes : celles des messages les plus anciens ne sont pas listées.";
+    assert!(!get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?.text().contains(said));
+    sqlx::query(
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, expires_at)
+         SELECT $1::uuid, decode(repeat('07', 32), 'hex'), 'f' || g || '.png', 'image/png', 1, 'pending', now() + interval '1 day'
+         FROM generate_series(1, $2) g",
+    )
+    .bind(&m)
+    .bind(i32::try_from(domain::limits::ATTACHMENTS_SHOWN_MAX + 1)?)
+    .execute(&pool)
+    .await?;
+    assert!(get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?.text().contains(said));
+    Ok(())
+}
