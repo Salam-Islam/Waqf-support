@@ -311,10 +311,76 @@
     const status = document.getElementById("reply-status");
     if (done === "cancelled" && status?.dataset.cancelled) status.textContent = status.dataset.cancelled;
   });
+  // Fichiers joints à la réponse (P1-T7d1) : « Joindre un fichier » ouvre le choix de fichiers ; un fichier déposé sur
+  // le champ est joint aussi. Chaque fichier part seul, en corps brut (nom en base64 dans `X-Waqf-File-Name`), puis la
+  // liste sous le champ se relit (`filesChanged`). Le serveur vérifie tout ; ici, un fichier trop lourd ne part pas.
+  const toBase64 = (text) => btoa(Array.from(new TextEncoder().encode(text), (b) => String.fromCharCode(b)).join(""));
+  const NAME_MAX_CHARS = 150;
+  let attaching = false;
+  const attach = async (chosen) => {
+    const button = document.getElementById("reply-attach");
+    const say = (text) => {
+      const status = document.getElementById("reply-attach-status");
+      if (status) status.textContent = text ?? "";
+    };
+    if (!button?.dataset.upload || attaching || chosen.length === 0) return;
+    attaching = true;
+    const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
+    const refusal = { 409: "tooMany", 413: "tooBig", 415: "refused" };
+    let said = "";
+    for (const file of Array.from(chosen).slice(0, Number(button.dataset.maxFiles) || 0)) {
+      if (file.size > Number(button.dataset.maxBytes)) {
+        said = button.dataset.tooBig;
+        continue;
+      }
+      say(button.dataset.sending);
+      try {
+        const res = await fetch(button.dataset.upload, {
+          method: "POST",
+          headers: {
+            "HX-CSRF": token,
+            "Content-Type": "application/octet-stream",
+            "X-Waqf-File-Name": toBase64(Array.from(file.name).slice(0, NAME_MAX_CHARS).join("")),
+          },
+          body: file,
+          credentials: "same-origin",
+          redirect: "error",
+        });
+        said = res.status === 204 ? button.dataset.done : button.dataset[refusal[res.status] ?? "failed"];
+        if (res.status === 409 || res.status === 401 || res.status === 403) break;
+      } catch {
+        said = button.dataset.failed;
+      }
+    }
+    attaching = false;
+    const list = document.getElementById("reply-files");
+    if (list) htmx.trigger(list, "filesChanged");
+    say(said);
+  };
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest("#reply-attach")) return;
+    document.getElementById("reply-attach-input")?.click();
+  });
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.id !== "reply-attach-input" || !input.files) return;
+    const chosen = Array.from(input.files);
+    input.value = "";
+    attach(chosen);
+  });
+  const carriesFiles = (event) => event.target === field() && Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  document.addEventListener("dragover", (event) => {
+    if (carriesFiles(event) && document.getElementById("reply-attach")) event.preventDefault();
+  });
+  document.addEventListener("drop", (event) => {
+    if (!carriesFiles(event) || !document.getElementById("reply-attach")) return;
+    event.preventDefault();
+    attach(Array.from(event.dataTransfer.files));
+  });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();
     syncPresence();
-    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview")) tools.hidden = false;
+    for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;
     const dialog = document.getElementById("email-preview");
     dialog?.addEventListener("close", () => document.getElementById("email-preview-body")?.replaceChildren());
   });

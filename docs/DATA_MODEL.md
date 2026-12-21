@@ -497,6 +497,23 @@ CREATE TABLE drafts (
 );
 -- [DB] app_rw : SELECT, INSERT, DELETE ; UPDATE de body, base_version, updated_at. app_ro : aucun droit.
 
+-- État : Existe (migration 0060, P1-T7d1). Fichiers qu'un agent joint à sa réponse, privés à lui jusqu'à l'envoi
+-- (`message_id` NULL) ; contenu dans le stockage des blobs, supprimé seulement si plus rien ne l'utilise (verrou de
+-- l'empreinte, comme `attachments`). Au plus REPLY_FILES_MAX (5) par agent et par demande, 15 Mio en tout, vérifiés sous
+-- verrou. Rattachement au message envoyé et purge des fichiers jamais envoyés : P1-T7d2.
+CREATE TABLE reply_files (
+  id              uuid PRIMARY KEY DEFAULT uuidv7(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  message_id      uuid REFERENCES messages(id) ON DELETE CASCADE,  -- réponse qui l'a envoyé (P1-T7d2)
+  blob_sha256     bytea NOT NULL,                 -- 32 octets
+  filename        text NOT NULL,                  -- nettoyé, 1 à 200 octets
+  sniffed_mime    text NOT NULL,                  -- image/jpeg, image/png, image/gif, image/webp, application/pdf
+  size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
+  created_at      timestamptz NOT NULL
+);
+-- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id. app_ro : aucun droit.
+
 -- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
 -- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).
 CREATE TABLE reply_actions (

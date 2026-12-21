@@ -113,6 +113,33 @@ impl FileKind {
     }
 }
 
+/// Refus d'un fichier qu'un agent joint à une réponse (P1-T7d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutgoingError {
+    Empty,
+    /// Au-delà de `REPLY_FILE_MAX_BYTES`.
+    TooLarge,
+    /// Hors de la liste fermée des envois : JPEG, PNG, GIF, WebP, PDF.
+    Refused,
+}
+
+/// Type d'un fichier joint à une réponse, lu dans son contenu (jamais dans le nom ni le type annoncé par le navigateur).
+/// Seuls les formats que tout destinataire sait ouvrir partent : ni vidéo, ni HEIC, ni rien d'autre.
+pub fn outgoing_kind(content: &[u8]) -> Result<FileKind, OutgoingError> {
+    if content.is_empty() {
+        return Err(OutgoingError::Empty);
+    }
+    if content.len() > limits::REPLY_FILE_MAX_BYTES {
+        return Err(OutgoingError::TooLarge);
+    }
+    match FileKind::sniff(content) {
+        kind @ (FileKind::Jpeg | FileKind::Png | FileKind::Gif | FileKind::Webp | FileKind::Pdf) => Ok(kind),
+        FileKind::Heic | FileKind::Mp4 | FileKind::Mov | FileKind::Webm | FileKind::Other => {
+            Err(OutgoingError::Refused)
+        }
+    }
+}
+
 /// Nom de fichier sûr à afficher et à proposer au téléchargement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileName(String);

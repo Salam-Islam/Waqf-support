@@ -86,3 +86,19 @@ fn ac_p0_t2_limits_match_docs() {
     ); // P1-T8c
     assert_eq!((limits::EVENTS_STREAM_MAX_SECS, limits::EVENTS_KEEPALIVE_SECS), (300, 25)); // P1-T8c
 }
+
+/// P1-T7d1 : fichiers joints à une réponse. Une fois encodés en base64 (4 octets pour 3, lignes de 76 caractères et
+/// leur fin CRLF), avec le texte et le HTML de la réponse, le message cité et les en-têtes, ils tiennent dans un email reçu au plus.
+#[test]
+fn ac_p1_t7_reply_files_fit_in_one_email() {
+    assert_eq!(limits::REPLY_FILES_MAX, 5);
+    assert_eq!(limits::REPLY_FILE_MAX_BYTES, 10 * limits::MIB);
+    assert_eq!(limits::REPLY_FILES_TOTAL_MAX_BYTES, 15 * limits::MIB);
+    assert_eq!(limits::REPLY_FILE_NAME_HEADER_MAX_BYTES, limits::KIB);
+    assert_eq!(limits::REPLY_FILE_UPLOADS_MAX, 3);
+    let encoded = limits::REPLY_FILES_TOTAL_MAX_BYTES.div_ceil(3) * 4 * 78 / 76;
+    // Texte et HTML de la réponse (formulaire au plus, deux fois de marge pour l'échappement), message cité en texte et
+    // en HTML (4 octets par caractère), en-têtes.
+    let text = 4 * limits::REPLY_FORM_MAX_BYTES + 2 * 4 * limits::MESSAGE_BODY_MAX_CHARS + limits::MAX_HEADERS_BYTES;
+    assert!(encoded + text <= limits::MAX_RAW_EMAIL_BYTES, "{encoded} + {text}");
+}

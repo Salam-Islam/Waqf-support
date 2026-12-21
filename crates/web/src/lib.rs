@@ -46,6 +46,7 @@ mod reauth;
 pub mod recovery_code;
 mod renew_codes;
 mod reply;
+mod reply_files;
 pub mod session;
 mod settings;
 mod triage;
@@ -109,6 +110,8 @@ struct AppState {
     streams: Arc<events::Streams>,
     /// Stockage des pièces jointes (P1-T7c1) : sans lui, aucune copie n'est servie.
     blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+    /// Envois de fichiers joints en cours (P1-T7d1), au plus `REPLY_FILE_UPLOADS_MAX`.
+    uploads: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -199,6 +202,7 @@ fn build(
         changes,
         streams: Arc::new(events::Streams::default()),
         blobs,
+        uploads: Arc::new(tokio::sync::Semaphore::new(limits::REPLY_FILE_UPLOADS_MAX)),
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -230,6 +234,10 @@ fn build(
         .route("/c/{number}/history", get(history::page))
         .route("/c/{number}/reply", post(reply::post).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
         .route("/c/{number}/draft", post(draft::save).layer(DefaultBodyLimit::max(limits::REPLY_FORM_MAX_BYTES)))
+        .route("/c/{number}/files", get(reply_files::list))
+        // Le bouton « Retirer » est dans le formulaire de réponse : htmx envoie aussi son texte, jamais lu (corps borné
+        // à `HTTP_BODY_MAX_BYTES` par la couche commune).
+        .route("/c/{number}/files/{id}/remove", post(reply_files::remove))
         .route(
             "/c/{number}/resend",
             post(message_action::resend).layer(DefaultBodyLimit::max(limits::RESEND_FORM_MAX_BYTES)),
@@ -340,10 +348,16 @@ fn build(
         // qui ne doit pas rougir pour une boîte mail lente.
         .route("/tasksz", get(tasksz))
         .fallback(|| async { StatusCode::NOT_FOUND })
+        // Corps borné à `HTTP_BODY_MAX_BYTES` pour tout ce qui est au-dessus ; seul l'envoi d'un fichier joint à une
+        // réponse (P1-T7d1), déclaré juste après, a sa propre borne, `REPLY_FILE_MAX_BYTES`.
+        .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
+        .route(
+            "/c/{number}/files/new",
+            post(reply_files::upload).layer(RequestBodyLimitLayer::new(limits::REPLY_FILE_MAX_BYTES)),
+        )
         // `Router::layer` ne protège que ce qui est déclaré au-dessus : toute route (et tout `merge` ou `nest`) doit être
         // ajoutée avant cette ligne. Vérifié par `ac_p0_t7_csrf_covers_every_route`.
         .layer(from_fn_with_state(state.clone(), csrf::guard))
-        .layer(RequestBodyLimitLayer::new(limits::HTTP_BODY_MAX_BYTES))
         // Une ligne de journal par requête, de champs fixes (P2-T19) : gabarit de route, jamais l'URL réelle.
         .layer(from_fn(access_log::layer))
         .layer(map_response(security_headers))

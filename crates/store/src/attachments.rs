@@ -39,7 +39,7 @@ pub struct PendingImage {
     pub sha: RawSha256,
 }
 
-fn sha_of(bytes: Vec<u8>) -> Result<RawSha256, RepoError> {
+pub(crate) fn sha_of(bytes: Vec<u8>) -> Result<RawSha256, RepoError> {
     Ok(RawSha256::from_bytes(bytes.try_into().map_err(|_| RepoError::Corrupt)?))
 }
 
@@ -191,6 +191,7 @@ where
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND rendered_sha256 IS NOT NULL)
              OR EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND purged_at IS NULL)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
              OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
              OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
     )
@@ -211,7 +212,7 @@ where
     Ok(())
 }
 
-async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
+pub(crate) async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> {
     sqlx::query("SELECT pg_advisory_xact_lock(('x' || encode(substr($1, 1, 8), 'hex'))::bit(64)::bigint)")
         .bind(&sha[..])
         .execute(conn)
@@ -221,7 +222,8 @@ async fn lock(conn: &mut PgConnection, sha: &[u8; 32]) -> Result<(), RepoError> 
 
 /// Purge une pièce dans une transaction qui tient le verrou de son contenu : si `needed` est faux, `remove` supprime le
 /// contenu, puis la ligne est marquée. `remove` échoue ⇒ rien n'est marqué (la transaction est annulée).
-/// Un contenu est nécessaire tant qu'une autre pièce non expirée le référence, ou si c'est la copie brute d'un email.
+/// Un contenu est nécessaire tant qu'une autre pièce non expirée ou un fichier joint à une réponse (P1-T7d) le
+/// référence, ou si c'est la copie brute d'un email.
 pub async fn purge_one<F, E>(pool: &PgPool, file: &Expired, now: Timestamp, remove: F) -> Result<(), E>
 where
     F: AsyncFnOnce() -> Result<(), E>,
@@ -244,6 +246,7 @@ where
         "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_sha256 = $1 AND id <> $2::uuid AND purged_at IS NULL
                         AND expires_at > 'epoch'::timestamptz + $3 * interval '1 microsecond')
              OR EXISTS (SELECT 1 FROM attachments WHERE rendered_sha256 = $1 AND purged_at IS NULL)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
              OR EXISTS (SELECT 1 FROM messages WHERE raw_blob_sha256 = $1)
              OR EXISTS (SELECT 1 FROM inbound_emails WHERE raw_sha256 = $1)",
     )

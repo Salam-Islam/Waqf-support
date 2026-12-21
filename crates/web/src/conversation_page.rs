@@ -203,6 +203,8 @@ struct ConversationPage<'a> {
     reply_owner: String,
     /// Brouillon enregistré de cet agent (P1-T12f2), vide s'il n'en a pas.
     draft: String,
+    /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
+    reply_files: Vec<crate::reply_files::ReplyFileChip>,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
     snoozed_until: Option<(String, String)>,
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
@@ -407,6 +409,14 @@ pub(crate) async fn page(
             .map(|draft| draft.body),
             _ => None,
         };
+        // Fichiers joints à sa réponse (P1-T7d1) : privés à l'agent qui écrit.
+        let attached = match (page.as_ref(), can_reply(&principal)) {
+            (Some(page), Ok(cap)) => match domain::ConversationId::parse(&page.head.id) {
+                Ok(id) => store::reply_files::list(&mut conn, &cap, id).await?,
+                Err(_) => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         // Pièces jointes des messages affichés (P1-T7c1) : jamais lues pour un observateur (D1).
         let files = match (page.as_ref(), can_open_attachment(&principal)) {
             (Some(page), Ok(cap)) => {
@@ -415,9 +425,9 @@ pub(crate) async fn page(
             }
             _ => store::attachments::PageFiles { files: Vec::new(), truncated: false },
         };
-        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files)))
+        Ok::<_, RepoError>(page.map(|page| (page, agents, recent, catalogue, posed, draft, files, attached)))
     };
-    let (page, agents, recent, catalogue, posed, draft, files) = match found.await {
+    let (page, agents, recent, catalogue, posed, draft, files, attached) = match found.await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -631,6 +641,7 @@ pub(crate) async fn page(
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             draft: draft.unwrap_or_default(),
+            reply_files: attached.into_iter().map(crate::reply_files::ReplyFileChip::of).collect(),
             snoozed_until: head
                 .snoozed_until
                 .as_deref()

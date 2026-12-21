@@ -1,0 +1,225 @@
+//! P1-T7d1 : joindre des fichiers à une réponse. Le script de la page envoie le fichier en corps brut
+//! (`POST /c/WS-n/files/new`, nom en base64 dans `X-Waqf-File-Name`) ; la liste sous le champ se relit
+//! (`GET /c/WS-n/files`) et chaque fichier se retire (`POST /c/WS-n/files/{id}/remove`). Données inventées, domaines
+//! `example.*`, contenus synthétiques.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use data_encoding::BASE64;
+use domain::Timestamp;
+use domain::limits;
+use domain::ports::{BlobError, BlobStore, RawSha256};
+use sqlx::PgPool;
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR-synthetique";
+
+/// Stockage en mémoire, rangé par empreinte SHA-256 comme le vrai.
+#[derive(Default)]
+struct Blobs(Mutex<HashMap<[u8; 32], Vec<u8>>>);
+
+impl Blobs {
+    fn count(&self) -> usize {
+        self.0.lock().map(|m| m.len()).unwrap_or(usize::MAX)
+    }
+}
+
+impl BlobStore for Blobs {
+    fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError> {
+        let key = store::blobs::sha256(raw);
+        self.0.lock().map_err(|_| BlobError::Unavailable)?.insert(*key.as_bytes(), raw.to_vec());
+        Ok(key)
+    }
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        Ok(self.0.lock().map_err(|_| BlobError::Unavailable)?.get(key.as_bytes()).cloned())
+    }
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError> {
+        self.0.lock().map_err(|_| BlobError::Unavailable)?.remove(key.as_bytes());
+        Ok(())
+    }
+}
+
+fn app(pool: &PgPool, blobs: Option<Arc<Blobs>>) -> R<Router> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let blobs = blobs.map(|b| -> Arc<dyn BlobStore + Send + Sync> { b });
+    Ok(web::router_with_blobs(settings, pool.clone(), clock, blobs)?)
+}
+
+struct Agent {
+    cookies: String,
+    token: String,
+}
+
+async fn signed_in(app: &Router, pool: &PgPool, email: &str, role: &str) -> R<Agent> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    let session = format!("__Host-sid={}", token.as_str());
+    let res = app.clone().oneshot(Request::get("/inbox").header(header::COOKIE, &session).body(Body::empty())?).await?;
+    let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;
+    let csrf = csrf.split(';').next().ok_or("cookie vide")?.to_owned();
+    let html = String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?;
+    let after = html.split(r#"<meta name="csrf-token" content=""#).nth(1).ok_or("pas de jeton")?;
+    let token = after.split('"').next().ok_or("jeton mal formé")?.to_owned();
+    Ok(Agent { cookies: format!("{csrf}; {session}"), token })
+}
+
+/// Conversation ouverte d'un contact joignable, dans une boîte ; renvoie son numéro.
+async fn conversation(pool: &PgPool) -> R<i64> {
+    Ok(sqlx::query_scalar(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support')
+                    ON CONFLICT (address) DO UPDATE SET address = EXCLUDED.address RETURNING id),
+              c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'nadia@example.net', id FROM c)
+         INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT c.id, b.id, 'email', 'Écran', 'open', now() FROM c, b RETURNING number",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
+    let res = app.clone().oneshot(Request::get(uri).header(header::COOKIE, &who.cookies).body(Body::empty())?).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// Envoi d'un fichier comme le fait le script : corps brut, nom en base64.
+async fn upload(app: &Router, n: i64, who: &Agent, name: Option<&str>, content: Vec<u8>) -> R<StatusCode> {
+    let mut req = Request::post(format!("/c/WS-{n}/files/new"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &who.token)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, content.len());
+    if let Some(name) = name {
+        req = req.header("X-Waqf-File-Name", name);
+    }
+    Ok(app.clone().oneshot(req.body(Body::from(content))?).await?.status())
+}
+
+fn named(name: &str) -> String {
+    BASE64.encode(name.as_bytes())
+}
+
+async fn remove(app: &Router, n: i64, who: &Agent, id: &str) -> R<(StatusCode, String)> {
+    let req = Request::post(format!("/c/WS-{n}/files/{id}/remove"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &who.token)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("version=1&body=texte"))?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// Identifiants des fichiers listés (`id="reply-file-…"`), dans l'ordre.
+fn ids(html: &str) -> Vec<String> {
+    html.split(r#"id="reply-file-"#).skip(1).filter_map(|s| s.split('"').next()).map(str::to_owned).collect()
+}
+
+/// Un fichier envoyé est rangé (une fois, même envoyé deux fois), listé sous le champ de réponse de son auteur seul
+/// (nom nettoyé dans un `<bdi>`, taille, bouton « Retirer »), puis retiré : la liste se relit sans lui.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_file_attached_listed_removed(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let bilal = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let name = named("صورة\u{202e}المسجد.png");
+    assert_eq!(upload(&app, n, &aisha, Some(&name), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    assert_eq!(upload(&app, n, &aisha, None, PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    assert_eq!(blobs.count(), 1, "même contenu rangé une fois");
+    let (status, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(list.contains("<bdi>صورةالمسجد.png</bdi>"), "{list}");
+    assert!(list.contains("<bdi>piece-jointe.png</bdi>"), "nom par défaut : {list}");
+    assert!(list.contains(&format!("{} o<", PNG.len())), "{list}");
+    let files = ids(&list);
+    assert_eq!(files.len(), 2);
+    // La page de la demande montre la même liste sous le champ ; le collègue n'y voit rien.
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &aisha).await?;
+    assert!(page.contains(r#"id="reply-files""#) && page.contains("صورةالمسجد.png"));
+    assert!(page.contains(&format!(r#"hx-post="/c/WS-{n}/files/{}/remove""#, files[0])), "bouton Retirer");
+    let (_, theirs) = get(&app, &format!("/c/WS-{n}/files"), &bilal).await?;
+    assert!(ids(&theirs).is_empty());
+    assert_eq!(remove(&app, n, &bilal, &files[0]).await?.0, StatusCode::NOT_FOUND);
+    let (status, after) = remove(&app, n, &aisha, &files[0]).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ids(&after), [files[1].clone()]);
+    assert_eq!(blobs.count(), 1, "encore joint");
+    assert_eq!(remove(&app, n, &aisha, &files[1]).await?.0, StatusCode::OK);
+    assert_eq!(blobs.count(), 0, "plus aucun usage : contenu supprimé");
+    assert_eq!(remove(&app, n, &aisha, &files[1]).await?.0, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Refus : type hors liste (415), vide ou nom illisible (400), trop gros (413), trop de fichiers (409), observateur
+/// (403), demande inconnue (404), stockage absent (503). Rien n'est rangé dans ces cas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_file_refused(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
+    let n = conversation(&pool).await?;
+    let ok = Some("YS5wbmc=");
+    assert_eq!(upload(&app, n, &aisha, ok, b"MZ\x90\x00programme".to_vec()).await?, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(upload(&app, n, &aisha, ok, Vec::new()).await?, StatusCode::BAD_REQUEST);
+    assert_eq!(upload(&app, n, &aisha, Some("pas du base64 !"), PNG.to_vec()).await?, StatusCode::BAD_REQUEST);
+    let long = named(&"a".repeat(limits::REPLY_FILE_NAME_HEADER_MAX_BYTES));
+    assert_eq!(upload(&app, n, &aisha, Some(&long), PNG.to_vec()).await?, StatusCode::BAD_REQUEST);
+    let mut big = PNG.to_vec();
+    big.resize(limits::REPLY_FILE_MAX_BYTES + 1, 0);
+    assert_eq!(upload(&app, n, &aisha, ok, big).await?, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(upload(&app, n, &viewer, ok, PNG.to_vec()).await?, StatusCode::FORBIDDEN);
+    assert_eq!(upload(&app, n + 1000, &aisha, ok, PNG.to_vec()).await?, StatusCode::NOT_FOUND);
+    assert_eq!(blobs.count(), 0);
+    for i in 0..limits::REPLY_FILES_MAX {
+        let mut distinct = PNG.to_vec();
+        distinct.push(u8::try_from(i)?);
+        assert_eq!(upload(&app, n, &aisha, ok, distinct).await?, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(upload(&app, n, &aisha, ok, PNG.to_vec()).await?, StatusCode::CONFLICT);
+    assert_eq!(blobs.count(), limits::REPLY_FILES_MAX);
+    let (status, list) = get(&app, &format!("/c/WS-{n}/files"), &viewer).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{list}");
+    let plain = self::app(&pool, None)?;
+    assert_eq!(upload(&plain, n, &aisha, ok, PNG.to_vec()).await?, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
