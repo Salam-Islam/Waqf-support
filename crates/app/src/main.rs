@@ -371,7 +371,7 @@ async fn send_replies(
                 timed.failed(handled);
             }
         }
-        if let (_, Err(error)) = jobs::notices::run_batch(&pool, &origin, &open, &web::SystemClock).await {
+        if let (_, Err(error)) = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock).await {
             tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
         }
     })

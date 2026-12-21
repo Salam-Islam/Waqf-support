@@ -7,7 +7,7 @@
 use domain::limits;
 use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::timestamp::Timestamp;
-use domain::{EmailAddress, Locale};
+use domain::{ConversationNumber, ConversationPrefix, EmailAddress, Locale};
 use mail::compose::DEFAULT_LOCALE;
 use mail::notice::{OutgoingNotice, compose};
 use sqlx::PgPool;
@@ -19,7 +19,14 @@ use crate::outbox::Outcome;
 
 /// Un passage : une annonce à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus rien à envoyer.
 /// Rend le nombre d'annonces prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu le passage.
-pub async fn run_batch<S, F, C>(pool: &PgPool, origin: &str, open: F, clock: &C) -> (u64, Result<(), RepoError>)
+/// `prefix` : celui des numéros de demande (`WS`), pour le lien d'une mention ou d'une assignation.
+pub async fn run_batch<S, F, C>(
+    pool: &PgPool,
+    origin: &str,
+    prefix: &ConversationPrefix,
+    open: F,
+    clock: &C,
+) -> (u64, Result<(), RepoError>)
 where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
@@ -41,7 +48,7 @@ where
     }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
-        match run_once(pool, origin, &open, clock.now()).await {
+        match run_once(pool, origin, prefix, &open, clock.now()).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -51,7 +58,13 @@ where
 }
 
 /// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois).
-pub async fn run_once<S, F>(pool: &PgPool, origin: &str, open: F, now: Timestamp) -> Result<Outcome, RepoError>
+pub async fn run_once<S, F>(
+    pool: &PgPool,
+    origin: &str,
+    prefix: &ConversationPrefix,
+    open: F,
+    now: Timestamp,
+) -> Result<Outcome, RepoError>
 where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
@@ -59,7 +72,7 @@ where
     let cap = crate::outbox::send_capability();
     let Some(mailbox) = notices::sender(pool).await? else { return Ok(Outcome::Idle) };
     let Some(claimed) = notices::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
-    let mail = match prepare(&mailbox, &claimed, origin, now) {
+    let mail = match prepare(&mailbox, &claimed, origin, prefix, now) {
         Ok(mail) => mail,
         Err(code) => {
             tracing::warn!(code, "annonce abandonnée avant l'envoi");
@@ -103,6 +116,7 @@ fn prepare(
     mailbox: &MailboxSmtp,
     claimed: &ClaimedNotice,
     origin: &str,
+    prefix: &ConversationPrefix,
     now: Timestamp,
 ) -> Result<OutgoingMail, &'static str> {
     const COMPOSE: &str = "compose_failed";
@@ -110,6 +124,11 @@ fn prepare(
     let from = EmailAddress::parse(&mailbox.address).map_err(|_| COMPOSE)?;
     // `agents.locale` est fermé par la base (fr, ar, en) ; le français reste le repli d'une valeur inattendue.
     let locale = Locale::parse(&claimed.locale).or_else(|_| Locale::parse(DEFAULT_LOCALE)).map_err(|_| COMPOSE)?;
+    // Numéro illisible : pas de lien, l'annonce n'est pas composée (`compose_failed`).
+    let conversation = claimed
+        .conversation
+        .and_then(|n| ConversationNumber::new(u64::try_from(n).ok()?).ok())
+        .map(|n| n.to_text(prefix));
     let notice = OutgoingNotice {
         mailbox: &from,
         reply_domain: &mailbox.reply_domain,
@@ -118,6 +137,7 @@ fn prepare(
         notice: claimed.notice,
         reader: claimed.reader,
         locale: &locale,
+        conversation: conversation.as_deref(),
         origin,
         now,
     };

@@ -28,9 +28,11 @@ pub struct ClaimedNotice {
     pub locale: String,
     /// Numéro de cette tentative (1 à `OUTBOX_MAX_ATTEMPTS`).
     pub attempts: u32,
+    /// Numéro de la demande d'une mention ou d'une assignation (P1-T10c) ; `None` ailleurs, ou charge utile abîmée.
+    pub conversation: Option<i64>,
 }
 
-type ClaimRow = (String, String, String, Option<String>, String, String, i32);
+type ClaimRow = (String, String, String, Option<String>, String, String, i32, Option<i64>);
 
 /// Ce qu'un balayage a clos ou abandonné (`sweep`). Ni adresse ni contenu : des nombres, que le travailleur journalise.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -59,9 +61,12 @@ impl Swept {
 /// L'âge se compte depuis l'instant du changement (`at_us`), sinon depuis la mise en file. Le compte qui lit doit
 /// encore la lire : c'est lui qu'elle concerne (`about`), ou il est administrateur ou propriétaire actif (annonces de
 /// l'équipe et du bot, sans `about` pour le bot) ; un administrateur désactivé ou rétrogradé après la mise en file ne
-/// la reçoit plus. Mêmes règles dans `claim`.
+/// la reçoit plus ; une mention ou une assignation (`Notice::ABOUT_CONVERSATION`) ne part qu'à l'agent lui-même, encore
+/// actif et pas lecteur, et une assignation seulement s'il a toujours la demande (sinon elle tromperait).
+/// Mêmes règles dans `claim`.
 pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Swept, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
+    let personal: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
     let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let bound = i64::from(limits::NOTICE_SWEEP_MAX);
@@ -111,12 +116,16 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
          WHERE id IN (SELECT o.id FROM outbox o LEFT JOIN agents a ON a.id::text = o.payload->>'agent_id'
              WHERE o.kind = 'notify_agent' AND o.payload->>'template' = ANY($2) AND o.sent_at IS NULL
              AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
-             AND (a.id IS NULL OR NOT (a.id::text IS NOT DISTINCT FROM o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner'))))
+             AND (a.id IS NULL OR NOT ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($4)
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' <> 'conversation_assigned'
+                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation')))))
+                 OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($4))))
              LIMIT $3 FOR UPDATE OF o SKIP LOCKED)",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
     .bind(bound)
+    .bind(&personal)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -129,6 +138,7 @@ pub async fn sweep(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
 /// une reprise, ou une ligne rendue par `release`, attend `next_attempt_at`.
 pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<ClaimedNotice>, RepoError> {
     let known: Vec<&str> = Notice::ALL.iter().map(|notice| notice.as_str()).collect();
+    let personal: Vec<&str> = Notice::ABOUT_CONVERSATION.iter().map(|notice| notice.as_str()).collect();
     let max_age = i64::try_from(limits::NOTICE_MAX_AGE.as_secs()).map_err(|_| RepoError::Corrupt)?;
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
@@ -139,20 +149,25 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
              AND ((o.attempts = 0 AND o.send_error IS NULL) OR o.next_attempt_at <= 'epoch'::timestamptz + $1::bigint * interval '1 microsecond')
              AND coalesce(CASE WHEN o.payload->>'at_us' ~ '^[0-9]{1,18}$'
                           THEN 'epoch'::timestamptz + (o.payload->>'at_us')::bigint * interval '1 microsecond' END, o.created_at) > 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' - $5::bigint * interval '1 second'
-             AND (a.id::text IS NOT DISTINCT FROM o.payload->>'about' OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner')))
+             AND ((a.id::text IS NOT DISTINCT FROM o.payload->>'about' AND (NOT o.payload->>'template' = ANY($6)
+                  OR (a.disabled_at IS NULL AND a.role <> 'viewer' AND (o.payload->>'template' <> 'conversation_assigned'
+                      OR EXISTS (SELECT 1 FROM conversations c WHERE c.assignee_id = a.id AND c.number::text = o.payload->>'conversation')))))
+                  OR (a.disabled_at IS NULL AND a.role IN ('admin', 'owner') AND NOT o.payload->>'template' = ANY($6)))
              ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + $4::bigint * interval '1 second'
          FROM next, agents a WHERE o.id = next.id AND a.id::text = o.payload->>'agent_id'
-         RETURNING o.id::text, o.payload->>'template', a.id::text, o.payload->>'about', a.email::text, a.locale, o.attempts",
+         RETURNING o.id::text, o.payload->>'template', a.id::text, o.payload->>'about', a.email::text, a.locale, o.attempts,
+                   CASE WHEN o.payload->>'conversation' ~ '^[0-9]{1,18}$' THEN (o.payload->>'conversation')::bigint END",
     )
     .bind(now.as_unix_micros())
     .bind(&known)
     .bind(max)
     .bind(lease)
     .bind(max_age)
+    .bind(&personal)
     .fetch_optional(pool)
     .await?;
-    row.map(|(outbox_id, template, reader, about, to, locale, attempts)| {
+    row.map(|(outbox_id, template, reader, about, to, locale, attempts, conversation)| {
         Ok(ClaimedNotice {
             outbox_id,
             notice: Notice::parse(&template).ok_or(RepoError::Corrupt)?,
@@ -160,6 +175,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
             to,
             locale,
             attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)?,
+            conversation,
         })
     })
     .transpose()
