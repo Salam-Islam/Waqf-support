@@ -291,8 +291,16 @@ async fn ac_p1_t21_edit_page_follows_origin(pool: PgPool) -> R<()> {
     )
     .execute(&pool)
     .await?;
+    // Une traduction d'un autre original que l'actuel (ici, du français 1) est à revoir depuis le début.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, origin_lang, origin_revision, author_id, created_at)
+         SELECT id, 'de', 1, 'Der Adhan.', 'fr', 1, owner_id, now() FROM responses",
+    )
+    .execute(&pool)
+    .await?;
     let html = get(&app, &page, &editor).await?.1;
     assert!(section_of(&html, "en")?.contains("(0 → 2)"), "{html}");
+    assert!(section_of(&html, "de")?.contains("(0 → 2)"), "{html}");
     assert!(!section_of(&html, "ar")?.contains("badge-warn"), "{html}");
     Ok(())
 }
