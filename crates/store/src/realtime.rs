@@ -8,7 +8,7 @@
 use domain::{ConversationId, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Canal de PostgreSQL écouté (voir `conversation.rs` et `ingest.rs`).
 const CHANNEL: &str = "conv_changed";
@@ -20,25 +20,39 @@ pub enum Change {
     Resync,
 }
 
-/// Diffusion des changements à tous les flux ouverts.
+/// Diffusion des changements à tous les flux ouverts, et fin de tous les flux à l'arrêt du serveur.
 #[derive(Clone)]
-pub struct Changes(broadcast::Sender<Change>);
+pub struct Changes {
+    sender: broadcast::Sender<Change>,
+    closing: watch::Sender<bool>,
+}
 
 impl Default for Changes {
     fn default() -> Self {
-        Self(broadcast::channel(limits::CHANGES_BUFFER).0)
+        Self { sender: broadcast::channel(limits::CHANGES_BUFFER).0, closing: watch::Sender::new(false) }
     }
 }
 
 impl Changes {
     #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<Change> {
-        self.0.subscribe()
+        self.sender.subscribe()
     }
 
     /// Rend le nombre d'abonnés atteints. Sans abonné, le changement est perdu : personne n'a de page à relire.
     pub fn publish(&self, change: Change) -> usize {
-        self.0.send(change).unwrap_or(0)
+        self.sender.send(change).unwrap_or(0)
+    }
+
+    /// Arrêt du serveur : chaque flux ouvert se ferme (sinon l'arrêt attendrait l'échéance de chacun).
+    pub fn close(&self) {
+        self.closing.send_replace(true);
+    }
+
+    /// Vrai une fois `close` appelé.
+    #[must_use]
+    pub fn closing(&self) -> watch::Receiver<bool> {
+        self.closing.subscribe()
     }
 }
 

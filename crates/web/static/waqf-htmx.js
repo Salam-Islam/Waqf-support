@@ -167,8 +167,13 @@
   // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de `/inbox` avec la
   // même vue et les mêmes filtres (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
   // remarquée. La relecture porte `X-Waqf-Background` : elle ne repousse pas la fin de session. Une réponse sans la file
-  // (session finie, erreur) ne remplace rien. Le flux rouvert (échéance du serveur, coupure) relit aussi la file.
+  // (session finie, erreur) ne remplace rien ; le titre de l'onglet ne change pas. Elle part de `#volet`, dans sa propre
+  // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
+  // les relectures des onglets ouverts. Le flux rouvert (échéance du serveur, coupure) relit aussi la file ; un flux
+  // refusé (serveur redémarré, 429) est rouvert après 2, 4, 8… s, `LIVE_RETRIES` fois au plus.
   const LIVE_DELAY_MS = 500;
+  const LIVE_SPREAD_MS = 500;
+  const LIVE_RETRIES = 6;
   let liveTimer = 0;
   let liveLate = false;
   const liveRead = () => {
@@ -179,10 +184,12 @@
     }
     const onRequest = location.pathname.startsWith("/c/");
     const path = onRequest ? `/inbox${location.search}` : `${location.pathname}${location.search}`;
-    htmx.ajax("GET", path, { target: "#volet", select: "#volet", swap: "outerMorph", headers: { "X-Waqf-Background": "1" } }).catch(() => {});
+    const swap = "outerMorph ignoreTitle:true";
+    const headers = { "X-Waqf-Background": "1" };
+    htmx.ajax("GET", path, { source: "#volet", target: "#volet", select: "#volet", swap, headers }).catch(() => {});
   };
   const liveSoon = () => {
-    if (!liveTimer) liveTimer = window.setTimeout(liveRead, LIVE_DELAY_MS);
+    if (!liveTimer) liveTimer = window.setTimeout(liveRead, LIVE_DELAY_MS + Math.random() * LIVE_SPREAD_MS);
   };
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
@@ -201,14 +208,25 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     if (!document.getElementById("volet") || typeof EventSource !== "function") return;
-    const source = new EventSource("/events");
     let opened = false;
-    source.addEventListener("open", () => {
-      if (opened) liveSoon();
-      opened = true;
-    });
-    source.addEventListener("conv", liveSoon);
-    source.addEventListener("resync", liveSoon);
+    let retries = 0;
+    const listen = () => {
+      const source = new EventSource("/events");
+      source.addEventListener("open", () => {
+        if (opened) liveSoon();
+        opened = true;
+        retries = 0;
+      });
+      source.addEventListener("conv", liveSoon);
+      source.addEventListener("resync", liveSoon);
+      source.addEventListener("error", () => {
+        // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
+        if (source.readyState !== EventSource.CLOSED || retries >= LIVE_RETRIES) return;
+        retries += 1;
+        window.setTimeout(listen, 1000 * 2 ** retries);
+      });
+    };
+    listen();
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible" || !liveLate) return;
       liveLate = false;

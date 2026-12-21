@@ -24,7 +24,7 @@ use tokio::time::Instant;
 use crate::session::signed_in_for;
 use crate::{AppState, no_store};
 
-/// Flux ouverts, par agent. La carte ne garde que les agents qui ont au moins un flux ouvert.
+/// Flux ouverts, par agent. La carte a au plus une entrée par compte (nombre de comptes borné par l'équipe).
 #[derive(Default)]
 pub(crate) struct Streams(Mutex<HashMap<AgentId, usize>>);
 
@@ -50,13 +50,8 @@ impl Streams {
 impl Drop for Place {
     fn drop(&mut self) {
         let Ok(mut open) = self.streams.0.lock() else { return };
-        match open.get(&self.agent).copied() {
-            Some(n) if n > 1 => {
-                open.insert(self.agent, n - 1);
-            }
-            _ => {
-                open.remove(&self.agent);
-            }
+        if let Some(n) = open.get_mut(&self.agent) {
+            *n = n.saturating_sub(1);
         }
     }
 }
@@ -86,18 +81,22 @@ pub(crate) async fn stream(State(state): State<AppState>, headers: HeaderMap) ->
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     // Abonné avant de répondre : aucun changement fait après cette réponse n'est perdu.
-    let changes = state.changes.subscribe();
+    let open = (state.changes.subscribe(), state.changes.closing(), place);
     let end = deadline(Instant::now());
-    let events = futures_util::stream::unfold((changes, place), move |(mut changes, place)| async move {
-        let next = tokio::time::timeout_at(end, changes.recv()).await;
+    let events = futures_util::stream::unfold(open, move |(mut changes, mut closing, place)| async move {
+        let next = tokio::select! {
+            next = tokio::time::timeout_at(end, changes.recv()) => next,
+            // Arrêt du serveur : le flux se ferme tout de suite, l'arrêt n'attend pas son échéance.
+            _ = closing.wait_for(|closed| *closed) => return None,
+        };
         let change = match next {
             Ok(Ok(change)) => change,
             // En retard : des changements sont perdus, la page relit tout.
             Ok(Err(RecvError::Lagged(_))) => Change::Resync,
-            // Diffusion arrêtée (le serveur s'arrête) ou échéance : le flux se ferme, la place est rendue.
+            // Diffusion arrêtée ou échéance : le flux se ferme, la place est rendue.
             Ok(Err(RecvError::Closed)) | Err(_) => return None,
         };
-        Some((Ok::<_, Infallible>(event(change)), (changes, place)))
+        Some((Ok::<_, Infallible>(event(change)), (changes, closing, place)))
     });
     let keep = KeepAlive::new().interval(Duration::from_secs(limits::EVENTS_KEEPALIVE_SECS));
     no_store(Sse::new(events).keep_alive(keep).into_response())

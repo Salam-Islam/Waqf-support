@@ -17,10 +17,11 @@ use domain::{ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
 use store::conversation::RepoError;
 use store::inbox::{self, InboxRow, ListFilter};
+use store::sessions::Activity;
 use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{LANGUAGES, known_language, priority_key, tag_label};
-use crate::session::signed_in;
+use crate::session::signed_in_for;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 pub(crate) struct Row {
@@ -661,7 +662,10 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
         }
     }
     let read = FiltersRead::of(uri.query().unwrap_or_default());
-    let principal = match signed_in(&state, &headers).await {
+    // File relue par le temps réel (P1-T8c, `waqf-htmx.js`), sans geste de l'agent : pas une activité, la fin de session
+    // pour inactivité n'est pas repoussée. L'en-tête ne vaut que pour cette lecture et ne peut que retirer l'activité.
+    let activity = if headers.contains_key("x-waqf-background") { Activity::Background } else { Activity::Agent };
+    let principal = match signed_in_for(&state, &headers, activity).await {
         Ok(Some((_, principal))) => principal,
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
         Err(error) => {

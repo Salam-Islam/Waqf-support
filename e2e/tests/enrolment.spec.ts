@@ -2694,11 +2694,13 @@ test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
     await tab.locator("#reply-body").fill(`Brouillon ${language}`);
     const fold = tab.locator("#volet-fold");
     const expanded = await fold.getAttribute("aria-expanded");
+    const title = await tab.title();
     const second = arrive(`Arrivée à côté ${language} ${Date.now()}`);
     await expect(tab.locator(`#volet a[href^="/c/WS-${second}?"]`)).toHaveCount(1, { timeout: 2000 });
     await expect(tab.locator(`#volet .conversation[aria-current="true"] a[href^="/c/WS-${open}?"]`)).toHaveCount(1);
     await expect(tab.locator("#volet .conversation[aria-current]")).toHaveCount(1);
     await expect(fold).toHaveAttribute("aria-expanded", expanded ?? "");
+    expect(await tab.title()).toBe(title);
     await expect(tab.locator("#reply-body")).toHaveValue(`Brouillon ${language}`);
     expect(await kept()).toBe("même page");
     expect(errors).toEqual([]);

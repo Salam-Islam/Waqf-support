@@ -35,7 +35,7 @@ uuid = { version = "1.29.3", default-features = false }
 webauthn-rs = { version = "0.6.2", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 # Fin d'un flux `/events` à son échéance, attente du changement suivant (P1-T8c).
-tokio = { version = "1.54.1", default-features = false, features = ["sync", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "sync", "time"] }
 
 [dev-dependencies]
 # Tests des routes d'invitation sur une base jetable (`#[sqlx::test]`, migrations de `store`).

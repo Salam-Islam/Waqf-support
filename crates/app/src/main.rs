@@ -885,7 +885,7 @@ async fn main() -> Result<ExitCode> {
     }
     let changes = store::realtime::Changes::default();
     {
-        let (pool, changes) = (pool.clone(), changes.clone());
+        let (pool, changes) = (jobs_pool.clone(), changes.clone());
         let start = move |pause| relay_changes(pool.clone(), changes.clone(), pause);
         tasks.push(("temps_reel", spawn_supervised("temps_reel", start, pause.clone())));
     }
@@ -902,6 +902,7 @@ async fn main() -> Result<ExitCode> {
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
     let health = jobs::health::Health { beats, canary: verdict, audit };
+    let closing = changes.clone();
     let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health), changes)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
@@ -911,6 +912,7 @@ async fn main() -> Result<ExitCode> {
     let shutdown = async move {
         shutdown_signal().await;
         let _ = stop.send(true);
+        closing.close();
     };
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
     // Chaque tâche a `INGEST_SHUTDOWN_GRACE` pour finir son cycle ; au-delà on ne l'attend plus : elle est coupée à la fin du

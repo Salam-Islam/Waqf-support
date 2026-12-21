@@ -96,9 +96,15 @@ async fn ac_p1_t8c_events_announce_changed_conversations(pool: PgPool) -> R<()> 
     assert_eq!(res.headers().get(header::CONTENT_TYPE).map(|v| v.as_bytes()), Some(&b"text/event-stream"[..]));
     assert_eq!(res.headers().get(header::CACHE_CONTROL).map(|v| v.as_bytes()), Some(&b"no-store"[..]));
     assert_eq!(changes.publish(Change::Conversation(ConversationId::parse(ID)?)), 1);
+    let mut stream = res.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next()).await?.ok_or("flux fermé")??;
+    assert_eq!(std::str::from_utf8(&first)?, format!("event: conv\ndata: {ID}\n\n"));
+    // Le flux reste ouvert entre deux changements (jusqu'à son échéance, `EVENTS_STREAM_MAX_SECS`).
+    let waiting = tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(2), stream.next()).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(changes.publish(Change::Resync), 1);
-    let seen = read_until(res, "event: resync").await?;
-    assert!(seen.contains(&format!("event: conv\ndata: {ID}\n\n")), "{seen}");
+    let next = waiting.await??.ok_or("flux fermé")??;
+    assert!(std::str::from_utf8(&next)?.starts_with("event: resync\n"));
     Ok(())
 }
 
@@ -132,8 +138,11 @@ async fn ac_p1_t8c_events_limited_per_agent(pool: PgPool) -> R<()> {
     }
     assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(open(&app, Some(&other)).await?.status(), StatusCode::OK, "la borne est par agent");
+    // Un flux fermé rend une place, une seule.
     drop(kept.pop());
-    assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::OK);
+    kept.push(open(&app, Some(&agent)).await?);
+    assert_eq!(kept.last().map(Response::status), Some(StatusCode::OK));
+    assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::TOO_MANY_REQUESTS);
     Ok(())
 }
 
@@ -154,8 +163,54 @@ async fn ac_p1_t8c_background_reads_do_not_keep_session_alive(pool: PgPool) -> R
     let req = Request::get("/inbox").header(header::COOKIE, &agent).header("X-Waqf-Background", "1");
     assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
     assert_eq!(seen().await?, before, "lecture de fond : pas une activité");
+    // L'en-tête ne vaut que pour la file : ailleurs, la requête reste une activité.
+    let req = Request::get("/search").header(header::COOKIE, &agent).header("X-Waqf-Background", "1");
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    let touched = seen().await?;
+    assert!(touched > before, "en-tête ignoré hors de la file");
+    clock.advance(Duration::from_secs(3600))?;
     let req = Request::get("/inbox").header(header::COOKIE, &agent);
     assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
-    assert!(seen().await? > before, "ouvrir la page compte");
+    assert!(seen().await? > touched, "ouvrir la page compte");
+    Ok(())
+}
+
+/// À l'arrêt du serveur, chaque flux ouvert se ferme tout de suite (l'arrêt n'attend pas son échéance) et rend sa place.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_events_close_when_server_stops(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let agent = session(&pool, "a@example.org", "agent").await?;
+    let res = open(&app, Some(&agent)).await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = res.into_body().into_data_stream();
+    changes.close();
+    let end = tokio::time::timeout(Duration::from_secs(2), stream.next()).await?;
+    assert!(end.is_none(), "flux fermé à l'arrêt : {end:?}");
+    assert_eq!(changes.publish(Change::Resync), 0, "plus aucun abonné");
+    Ok(())
+}
+
+/// Au plus `EVENTS_STREAMS_MAX` flux pour tout le serveur, quel que soit le nombre d'agents.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_events_limited_for_the_whole_server(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let mut kept = Vec::new();
+    let agents = limits::EVENTS_STREAMS_MAX.div_ceil(limits::EVENTS_STREAMS_PER_AGENT_MAX);
+    for n in 0..agents {
+        let cookie = session(&pool, &format!("a{n}@example.org"), "agent").await?;
+        for _ in 0..limits::EVENTS_STREAMS_PER_AGENT_MAX {
+            if kept.len() < limits::EVENTS_STREAMS_MAX {
+                let res = open(&app, Some(&cookie)).await?;
+                assert_eq!(res.status(), StatusCode::OK);
+                kept.push(res);
+            }
+        }
+    }
+    let late = session(&pool, "late@example.org", "agent").await?;
+    assert_eq!(open(&app, Some(&late)).await?.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop(kept.pop());
+    assert_eq!(open(&app, Some(&late)).await?.status(), StatusCode::OK);
     Ok(())
 }
