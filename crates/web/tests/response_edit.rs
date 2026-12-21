@@ -415,5 +415,63 @@ async fn ac_p1_t21_passage_gestures_on_response_page(pool: PgPool) -> R<()> {
     assert!(ar.contains("passage-review") && !ar.contains("passage-form"), "{ar}");
     let sent = gesture("ar", "3", "4", "common", "1", "validate", "");
     assert_eq!(post(&app, &target, &other, &sent, true).await?.0, StatusCode::FORBIDDEN);
+    // L'original perd son dernier paragraphe : la traduction du passage est à retirer, et le geste la retire.
+    let fr3 = "Bonjour !\n\nOuvrez l'écran.";
+    assert_eq!(post(&app, &revise_to, &agent, &revise("fr", "4", "", fr3), true).await?.0, StatusCode::OK);
+    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
+    assert!(ar.contains(r#"class="passage passage-orphan""#) && ar.contains(r#"name="action" value="remove""#), "{ar}");
+    let remove = gesture("ar", "3", "5", "common", "2", "remove", "");
+    assert_eq!(post(&app, &target, &agent, &remove, true).await?.0, StatusCode::OK);
+    let body: String = sqlx::query_scalar("SELECT body FROM response_revisions WHERE lang = 'ar' AND revision = 4")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(body, "مرحبا.\n\nافتحوا الإعدادات.");
+    Ok(())
+}
+
+/// P1-T21f4a, suite : un passage du texte d'email se traduit comme les autres ; « l'original disait » ne paraît ni pour
+/// un passage seulement déplacé ni pour une source inconnue.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_passage_email_and_known_sources(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    create(&app, &agent, "Changer l'heure", "agents").await?;
+    let id = id_of(&pool, "Changer l'heure").await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/passage"));
+    let revise_to = format!("/responses/{id}/revise");
+    let with_email = |lang: &str, expected: &str, source: &str, body: &str, email: &str| {
+        form(&[("lang", lang), ("expected", expected), ("source", source), ("body", body), ("email", email)])
+    };
+    for sent in [
+        with_email("fr", "1", "", "Un.", "Bonjour {{contact.prenom}},"),
+        with_email("ar", "", "2", "واحد.\n\nاثنان.", ""),
+        with_email("en", "", "2", "One.", ""),
+        with_email("fr", "2", "", "Un !\n\nDeux.", "Bonjour {{contact.prenom}},"),
+    ] {
+        assert_eq!(post(&app, &revise_to, &agent, &sent, true).await?.0, StatusCode::OK, "{sent}");
+    }
+    // Texte d'email à traduire : le geste l'écrit.
+    let email = gesture("en", "1", "3", "email", "0", "write", "Hello {{contact.prenom}},");
+    assert_eq!(post(&app, &target, &agent, &email, true).await?.0, StatusCode::OK);
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT email_body FROM response_revisions WHERE lang = 'en' AND revision = 2")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(saved.as_deref(), Some("Hello {{contact.prenom}},"));
+    // Arabe : « اثنان. » n'avait pas de source connue ; après validation du premier, elle reste inconnue (vide).
+    let validate = gesture("ar", "1", "3", "common", "0", "validate", "");
+    assert_eq!(post(&app, &target, &agent, &validate, true).await?.0, StatusCode::OK);
+    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
+    assert!(ar.contains("passage-review") && !ar.contains("L&#39;original disait"), "{ar}");
+    // Le second traduit, puis paragraphes de l'original échangés : un passage déplacé est à revoir, sans « l'original
+    // disait » (il traduit le même texte).
+    let write = gesture("ar", "2", "3", "common", "1", "write", "اثنان.");
+    assert_eq!(post(&app, &target, &agent, &write, true).await?.0, StatusCode::OK);
+    assert!(!section_of(&get(&app, &page, &agent).await?.1, "ar")?.contains("passage-review"));
+    let swapped = with_email("fr", "3", "", "Deux.\n\nUn !", "Bonjour {{contact.prenom}},");
+    assert_eq!(post(&app, &revise_to, &agent, &swapped, true).await?.0, StatusCode::OK);
+    let html = get(&app, &page, &agent).await?.1;
+    let ar = section_of(&html, "ar")?;
+    assert!(ar.contains("passage-review") && !ar.contains("L&#39;original disait"), "{ar}");
     Ok(())
 }
