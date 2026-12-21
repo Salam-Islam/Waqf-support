@@ -592,7 +592,9 @@ proptest! {
                 state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
             }
             if let Ok(events) = decide_events(&state, Command::AddNote { cap: noter(author) }, now) {
-                prop_assert_eq!(events, vec![Event::InternalNoteAdded { author: agent(author) }]);
+                prop_assert_eq!(&events, &vec![Event::InternalNoteAdded { author: agent(author) }]);
+                // La note entre dans la suite : les commandes suivantes partent de l'état qui la contient.
+                state = apply(&state, &events).map_err(|e| TestCaseError::fail(e.to_string()))?;
             }
         }
     }

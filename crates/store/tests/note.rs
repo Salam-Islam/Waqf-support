@@ -1,14 +1,14 @@
 //! P1-T10 : note interne écrite en une transaction (état, événement, message), au nom de l'agent de la capacité, en
 //! `app_rw`. Jamais d'outbox, jamais d'envoi. Données inventées, domaines `example.*`.
 
-use domain::authz::can_note;
-use domain::decide::Event;
+use domain::authz::{can_assign, can_note};
+use domain::decide::{Command, Event, State, decide};
 use domain::note::NoteBody;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::conversation::RepoError;
+use store::conversation::{Change, PgRepo, RepoError};
 use store::{note, send};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -76,7 +76,11 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
 async fn ac_p1_t10_note_written_without_outbox(pool: PgPool) -> TestResult {
     let id = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
+    // Une note n'est pas une activité pour le contact : la demande garde sa place dans la file (`updated_at`).
+    sqlx::query("UPDATE conversations SET updated_at = '2026-01-01T00:00:00Z'").execute(&pool).await?;
+    let updated = "SELECT (extract(epoch FROM updated_at))::bigint FROM conversations";
     assert_eq!(add(&app, id, "Vu au téléphone,\n**ne pas** relancer.", NOW).await?, 1);
+    assert_eq!(count(&pool, updated).await?, 1_767_225_600);
     sqlx::query("UPDATE conversations SET version = 5").execute(&pool).await?;
     assert_eq!(add(&app, id, "Deuxième note", NOW + 1).await?, 6);
     let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
@@ -87,10 +91,20 @@ async fn ac_p1_t10_note_written_without_outbox(pool: PgPool) -> TestResult {
     .await?;
     let note = |text: &str, at| ("internal_note".to_owned(), "none".to_owned(), AGENT.to_owned(), text.to_owned(), at);
     assert_eq!(rows, vec![note("Vu au téléphone,\n**ne pas** relancer.", NOW), note("Deuxième note", NOW + 1)]);
+    assert_eq!(count(&pool, updated).await?, 1_767_225_600);
+    // Une assignation, elle, compte comme activité.
+    let agent = AgentId::parse(AGENT)?;
+    let cap = can_assign(&testkit::active_principal(agent, Role::Agent)?)?;
+    let repo = PgRepo::new(app.clone());
+    let state = State::Opened(Box::new(repo.load(id).await?.ok_or("absente")?));
+    let at = Timestamp::from_unix_micros(NOW + 2)?;
+    let assign = decide(&state, Command::Assign { cap, agent }, at)?;
+    repo.commit(Change { decided: &assign, now: at, outbox: &[], audit: None }).await?;
+    assert!(count(&pool, updated).await? > 1_767_225_600);
     assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
     let events: Vec<String> =
         sqlx::query_scalar("SELECT type FROM conversation_events ORDER BY id").fetch_all(&pool).await?;
-    assert_eq!(events, ["InternalNoteAdded", "InternalNoteAdded"]);
+    assert_eq!(events, ["InternalNoteAdded", "InternalNoteAdded", "Assigned"]);
     let claimed =
         send::claim(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 60_000_000)?).await?;
     assert!(claimed.is_none(), "{claimed:?}");

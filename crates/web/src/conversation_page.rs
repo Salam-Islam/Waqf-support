@@ -480,7 +480,8 @@ pub(crate) async fn page(
             message
         })
         .collect();
-    if let Some(last) = messages.last_mut() {
+    // Une note de l'équipe après le dernier mot du contact ne lui retire pas sa mise en avant : il attend toujours.
+    if let Some(last) = messages.iter_mut().rev().find(|m| !m.note) {
         last.last = last.inbound && !last.long;
     }
     let filters = Filters::readable(uri.query().unwrap_or_default());

@@ -131,8 +131,11 @@ async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
+    inbound(&pool, n, "Salam").await?;
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(page.contains(r#"id="note-body""#), "champ de note absent");
+    let version = page.split(r#"name="version" value=""#).nth(1).and_then(|v| v.split('"').next()).ok_or("version")?;
+    let reply = format!("version={version}&body=Wa+alaykum+salam");
     assert!(page.contains(r#"id="palette-action-note""#), "commande de la palette absente");
     let (status, redirect, _) =
         post(&app, n, "note", &agent, note("Vu au téléphone : **ne pas** relancer <b>x</b>"), true).await?;
@@ -145,6 +148,11 @@ async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
     assert!(article.contains("<strong>ne pas</strong> relancer &#60;b&#62;x&#60;/b&#62;"), "{article}");
     let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
     assert_eq!(outbox, 0);
+    // Le dernier mot du contact reste mis en avant malgré la note qui le suit : il attend toujours une réponse.
+    assert!(page.contains(r#"<article class="message message-inbound dernier">"#), "{page}");
+    // Une réponse préparée avant la note est refusée comme périmée (F-COLLAB-4) : l'agent relit la note avant d'envoyer.
+    let (status, _, _) = post(&app, n, "reply", &agent, reply, true).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
     Ok(())
 }
 

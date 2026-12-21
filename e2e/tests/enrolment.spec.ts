@@ -273,7 +273,7 @@ test("ac_p1_t8b_axe_main_screens", async ({ browser }, info) => {
                    SELECT id, 'inbound', contact_id, E'السلام عليكم\nla prière du vendredi est décalée.' FROM v RETURNING id),
              n AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text)
                    SELECT v.id, 'internal_note', a.id, E'Vu au téléphone : **ne pas** relancer.\nراسلتُ العنوان المسجّل.'
-                   FROM v, (SELECT id FROM agents LIMIT 1) a)
+                   FROM v, (SELECT id FROM agents ORDER BY created_at, id LIMIT 1) a)
         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, suspicion,
                                 sender_mismatch, category, from_junk)
         SELECT id, sha256('a11y-key'), sha256('a11y-raw'), 'inconnu@example.net', '{}', '{dmarc_not_pass}', true, 'human', true
