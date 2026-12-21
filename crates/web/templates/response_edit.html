@@ -18,7 +18,44 @@
 <p><span class="badge">{{ tr.msg("responses-origin") }}</span></p>
 {%- endif %}
 {%- if let Some((from, last)) = b.stale %}
-<p class="badge badge-warn" role="note">{{ tr.msg("responses-stale") }} <bdi dir="ltr">({{ from }} → {{ last }})</bdi></p>
+<p class="badge badge-warn" role="note">{% if from != last %}{{ tr.msg("responses-stale") }} <bdi dir="ltr">({{ from }} → {{ last }})</bdi>{% else %}{{ tr.msg("responses-stale-passages") }}{% endif %}</p>
+{%- endif %}
+{%- if !b.passages.is_empty() %}
+<ol class="passages" aria-label="{{ tr.msg("responses-passages") }}">
+{%- for p in b.passages %}
+<li class="passage passage-{{ p.kind }}">
+<p class="passage-state">{{ tr.msg(p.state) }}{% if p.part == "email" %} · {{ tr.msg("responses-passage-email") }}{% endif %}</p>
+<div class="passage-original" id="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}" lang="{{ origin_code }}" dir="auto">{{ p.original }}</div>
+<div class="passage-translation" lang="{{ b.code }}" dir="auto">{{ p.translation }}</div>
+{%- if let Some(was) = p.was %}
+<p class="hint">{{ tr.msg("responses-passage-was") }} <span lang="{{ origin_code }}" dir="auto">{{ was }}</span></p>
+{%- endif %}
+{%- if can_edit %}
+{%- for action in p.gestures %}
+{%- if action == "write" && p.kind == "review" %}
+<details class="passage-fix"><summary>{{ tr.msg("responses-passage-fix") }}</summary>
+{%- endif %}
+<form class="passage-form" method="post" action="/responses/{{ id }}/passage" hx-post="/responses/{{ id }}/passage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="lang" value="{{ b.code }}">
+<input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
+<input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
+<input type="hidden" name="part" value="{{ p.part }}">
+<input type="hidden" name="at" value="{{ p.at }}">
+<input type="hidden" name="action" value="{{ action }}">
+{%- if action == "write" %}
+<label>{{ tr.msg("responses-passage-text") }}
+<textarea name="text" required rows="3" lang="{{ b.code }}" dir="{% if b.code == "ar" %}rtl{% else %}auto{% endif %}">{{ p.translation }}</textarea></label>
+{%- endif %}
+<button aria-describedby="passage-{{ b.code }}-{{ p.part }}-{{ p.at }}"{% if action == "validate" %} class="button-dark"{% endif %}>{% if action == "validate" %}{{ tr.msg("responses-passage-validate") }}{% else if action == "write" %}{{ tr.msg("responses-passage-write") }}{% else %}{{ tr.msg("responses-passage-remove") }}{% endif %}</button>
+</form>
+{%- if action == "write" && p.kind == "review" %}
+</details>
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+</li>
+{%- endfor %}
+</ol>
 {%- endif %}
 {%- if let Some(r) = b.refused %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>

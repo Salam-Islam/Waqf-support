@@ -13,9 +13,10 @@ use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
 use domain::response::{ResponseScope, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
+use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
-use store::responses::{self, Editor, ResponseState, ResponsesError, Revise};
+use store::responses::{self, Editor, Response as Stored, ResponseState, ResponsesError, Revise};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
@@ -36,6 +37,48 @@ struct Block {
     /// Traduction qui ne traduit pas la dernière révision de l'original : (celle qu'elle traduit, la dernière).
     stale: Option<(u32, u32)>,
     refused: Option<Refused>,
+    /// Passages d'une traduction face à ceux de l'original (P1-T21f4), texte commun puis texte d'email.
+    passages: Vec<Passage>,
+}
+
+/// Une ligne de la comparaison d'une traduction à l'original, avec le geste qu'elle permet.
+struct Passage {
+    /// `common` ou `email`, et la place de la ligne dans la comparaison de ce texte.
+    part: String,
+    at: usize,
+    /// `ok`, `review`, `translate` ou `orphan` (classe) ; clé de traduction de l'état.
+    kind: String,
+    state: &'static str,
+    /// Gestes permis sur la ligne : `validate`, `write`, `remove`.
+    gestures: Vec<String>,
+    original: String,
+    translation: String,
+    /// À revoir : le texte de l'original que ce passage traduisait, s'il est connu.
+    was: Option<String>,
+}
+
+fn passages(part: &'static str, rows: Vec<PassageRow>) -> impl Iterator<Item = Passage> {
+    rows.into_iter().enumerate().map(move |(at, row)| {
+        let (kind, state, gestures): (_, _, &[&str]) = match row.state {
+            PassageState::UpToDate => ("ok", "responses-passage-ok", &[]),
+            PassageState::ToReview => ("review", "responses-passage-review", &["validate", "write"]),
+            PassageState::ToTranslate => ("translate", "responses-passage-translate", &["write"]),
+            PassageState::Orphan => ("orphan", "responses-passage-orphan", &["remove"]),
+        };
+        let gestures = gestures.iter().map(|g| (*g).to_owned()).collect();
+        // Un passage déplacé traduit le même texte : rien à montrer de plus.
+        let was = row
+            .source
+            .filter(|s| row.state == PassageState::ToReview && !s.is_empty() && Some(s) != row.original.as_ref());
+        let (original, translation) = (row.original.unwrap_or_default(), row.translation.unwrap_or_default());
+        Passage { part: part.to_owned(), at, kind: kind.to_owned(), state, gestures, original, translation, was }
+    })
+}
+
+/// Passages d'une langue de la page : rien pour l'original ou une langue sans texte.
+fn rows_of(response: &Stored, revision: Option<&responses::Revision>) -> Vec<Passage> {
+    let Some((common, email)) = revision.and_then(|r| response.passages(r)) else { return Vec::new() };
+    passages("common", common).chain(passages("email", email)).collect()
 }
 
 pub(crate) struct Refused {
@@ -60,6 +103,8 @@ struct EditPage<'a> {
     blocks: Vec<Block>,
     owner_id: String,
     owner_name: String,
+    /// Langue de l'original, pour lire ses passages.
+    origin_code: String,
     /// Dernière vérification, `AAAA-MM-JJ` (UTC).
     verified: String,
     /// Archiver, restaurer, marquer vérifiée : qui peut modifier la réponse, archivée ou non.
@@ -191,7 +236,8 @@ pub(crate) async fn show(
                 LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.clone(), |(_, n)| (*n).to_owned());
             let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);
             let origin = code == origin.as_str();
-            Block { code, name, revision: current.map(|r| r.revision), origin, body, email, stale, refused }
+            let passages = rows_of(&response, current);
+            Block { code, name, revision: current.map(|r| r.revision), origin, body, email, stale, refused, passages }
         })
         .collect();
     let can_manage = editor.may_edit(response.scope, response.official, response.owner);
@@ -213,6 +259,7 @@ pub(crate) async fn show(
             owner_listed: agents.iter().any(|a| a.id == response.owner.as_uuid().hyphenated().to_string()),
             owner_id: response.owner.as_uuid().hyphenated().to_string(),
             owner_name,
+            origin_code: origin.as_str().to_owned(),
             verified: format!("{year:04}-{month:02}-{day:02}"),
             can_manage,
             kb_manage: kb.is_some() && response.state == ResponseState::Active,
@@ -266,7 +313,7 @@ pub(crate) async fn revise(
         Ok(translation) => translation,
         Err(error) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, error).await,
     };
-    let change = Revise { lang, expected, translation, source_revision: source };
+    let change = Revise { lang, expected, translation, source_revision: source, passage_sources: None };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
@@ -279,6 +326,106 @@ pub(crate) async fn revise(
         Err(ResponsesError::Conflict | ResponsesError::Busy) => conflict("responses-error-conflict").await,
         Err(ResponsesError::Source) => conflict("responses-error-source").await,
         Err(ResponsesError::Archived) => refuse(StatusCode::CONFLICT, ("", "responses-error-archived")).await,
+        Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => internal(&error),
+    }
+}
+
+/// Geste sur un passage d'une traduction (P1-T21f4, ADR 0022 point 6) : valider, écrire (corriger ou traduire) ou
+/// retirer la ligne `at` du texte `part`. Une nouvelle révision de la langue garde la source de chaque passage ; seule
+/// celle de ce passage change. Refusé si la langue ou l'original ont changé depuis la lecture (`expected`, `source`).
+pub(crate) async fn passage(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    form: Bytes,
+) -> Response {
+    let (reply, kb) = match rights(&state, &headers).await {
+        Ok(rights) => rights,
+        Err(res) => return *res,
+    };
+    let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let code = field(&form, "lang");
+    let known = LANGUAGES.iter().any(|(c, _)| *c == code);
+    let part = field(&form, "part");
+    let edit = match field(&form, "action").as_str() {
+        "validate" => PassageEdit::Validate,
+        "write" => PassageEdit::Write(field(&form, "text")),
+        "remove" => PassageEdit::Remove,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let (true, true, Ok(lang), Ok(Some(expected)), Ok(Some(source)), Ok(at)) = (
+        known,
+        part == "common" || part == "email",
+        Locale::parse(&code),
+        number(&form, "expected"),
+        number(&form, "source"),
+        field(&form, "at").parse::<usize>(),
+    ) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    if let PassageEdit::Write(text) = &edit
+        && response_passage::count(text) != 1
+    {
+        return alert(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-passage-one").await;
+    }
+    let read = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::get(&mut conn, id).await
+    };
+    let response = match read.await {
+        Ok(response) => response,
+        Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return internal(&error),
+    };
+    let current = response.revisions.iter().find(|r| r.lang == lang);
+    let Some(current) = current.filter(|r| r.revision == expected) else {
+        return alert(StatusCode::CONFLICT, "responses-error-conflict").await;
+    };
+    if response.original().map(|r| r.revision) != Some(source) {
+        return alert(StatusCode::CONFLICT, "responses-error-source").await;
+    }
+    let Some((common, email)) = response.passages(current) else { return StatusCode::BAD_REQUEST.into_response() };
+    let rows = if part == "common" { common } else { email };
+    let Some(done) = response_passage::apply(&rows, at, &edit) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut sources = response.passage_sources(current);
+    let (mut body, mut text_email) = written(&current.translation);
+    let joined = done.passages.join("\n\n");
+    if part == "common" {
+        (body, sources.common) = (joined, done.sources);
+    } else {
+        (text_email, sources.email) = (joined, done.sources);
+    }
+    let translation = match translation(&state, &body, &text_email) {
+        Ok(translation) => translation,
+        Err((_, key)) => return alert(StatusCode::UNPROCESSABLE_ENTITY, key).await,
+    };
+    let change = Revise {
+        lang,
+        expected: Some(expected),
+        translation,
+        source_revision: Some(source),
+        passage_sources: Some(sources),
+    };
+    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+    let done = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::revise(&mut conn, editor, id, &change, state.clock.now()).await
+    };
+    match done.await {
+        Ok(_) => {
+            // Sans ancre : une adresse qui ne diffère que par l'ancre ne recharge pas la page.
+            no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response())
+        }
+        Err(ResponsesError::Denied) => alert(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
+        Err(ResponsesError::Conflict | ResponsesError::Busy) => {
+            alert(StatusCode::CONFLICT, "responses-error-conflict").await
+        }
+        Err(ResponsesError::Source) => alert(StatusCode::CONFLICT, "responses-error-source").await,
+        Err(ResponsesError::Archived) => alert(StatusCode::CONFLICT, "responses-error-archived").await,
         Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => internal(&error),
     }

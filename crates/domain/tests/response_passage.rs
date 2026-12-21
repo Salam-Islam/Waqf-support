@@ -2,7 +2,9 @@
 
 use domain::limits;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
-use domain::response_passage::{PassageRow, PassageState, compare, count, split, validated};
+use domain::response_passage::{
+    PassageEdit, PassageRow, PassageState, Rewritten, apply, compare, count, split, validated,
+};
 use proptest::prelude::*;
 
 fn v(items: &[&str]) -> Vec<String> {
@@ -98,6 +100,59 @@ fn ac_p1_t21_passage_states_follow_adr_scenarios() {
     assert_eq!(states(&compare(&original, &translation, &original[..2])), [UpToDate, UpToDate, ToReview]);
 }
 
+/// P1-T21f4 : un geste sur une ligne écrit la traduction dans l'ordre de l'original ; seule la ligne visée change de
+/// source, les autres gardent la leur (ADR 0022 point 6).
+#[test]
+fn ac_p1_t21_passage_gesture_changes_one_row() {
+    use PassageState::{Orphan, ToReview, ToTranslate, UpToDate};
+    let old = v(&["Bonjour.", "Ouvrez les réglages.", "Merci."]);
+    let translation = v(&["Hello.", "Open the settings.", "Thanks."]);
+    let now = v(&["Bonjour !", "Ouvrez les réglages.", "Redémarrez.", "Merci."]);
+    let rows = compare(&now, &translation, &old);
+    assert_eq!(states(&rows), [ToReview, UpToDate, ToTranslate, UpToDate]);
+    // Valider le premier : même texte, il traduit « Bonjour ! » ; les autres gardent leur source.
+    let validated_first = apply(&rows, 0, &PassageEdit::Validate);
+    let expected =
+        Rewritten { passages: translation.clone(), sources: v(&["Bonjour !", "Ouvrez les réglages.", "Merci."]) };
+    assert_eq!(validated_first, Some(expected.clone()));
+    let rows = compare(&now, &expected.passages, &expected.sources);
+    assert_eq!(states(&rows), [UpToDate, UpToDate, ToTranslate, UpToDate]);
+    // Traduire le nouveau : il prend sa place dans l'ordre de l'original ; la langue est validée.
+    let written = apply(&rows, 2, &PassageEdit::Write("\nRestart.\n".to_owned())).ok_or("write");
+    let written = written.unwrap_or(Rewritten { passages: vec![], sources: vec![] });
+    assert_eq!(written.passages, v(&["Hello.", "Open the settings.", "Restart.", "Thanks."]));
+    assert!(validated(&compare(&now, &written.passages, &written.sources)));
+    // Corriger un passage à revoir : nouveau texte, nouvelle source.
+    let rows = compare(&now, &translation, &old);
+    let fixed = apply(&rows, 0, &PassageEdit::Write("Hello!".to_owned()));
+    assert_eq!(
+        fixed.map(|r| (r.passages, r.sources)),
+        Some((v(&["Hello!", "Open the settings.", "Thanks."]), v(&["Bonjour !", "Ouvrez les réglages.", "Merci."]),))
+    );
+    // Retirer un passage dont l'original a disparu.
+    let short = v(&["Bonjour.", "Merci."]);
+    let rows = compare(&short, &translation, &old);
+    assert_eq!(states(&rows), [UpToDate, UpToDate, Orphan]);
+    let removed = apply(&rows, 2, &PassageEdit::Remove);
+    assert_eq!(removed, Some(Rewritten { passages: v(&["Hello.", "Thanks."]), sources: v(&["Bonjour.", "Merci."]) }));
+    // Gestes refusés : rien à valider ou à retirer, pas d'original à traduire, texte vide ou de deux passages, ligne absente.
+    let rows = compare(&now, &translation, &old);
+    assert_eq!(apply(&rows, 2, &PassageEdit::Validate), None);
+    assert_eq!(apply(&rows, 2, &PassageEdit::Remove), None);
+    assert_eq!(apply(&rows, 0, &PassageEdit::Remove), None);
+    assert_eq!(apply(&rows, 1, &PassageEdit::Remove), None);
+    assert_eq!(apply(&rows, 0, &PassageEdit::Write(" \n ".to_owned())), None);
+    assert_eq!(apply(&rows, 0, &PassageEdit::Write("Un.\n\nDeux.".to_owned())), None);
+    assert_eq!(apply(&rows, 9, &PassageEdit::Validate), None);
+    let rows = compare(&short, &translation, &old);
+    assert_eq!(apply(&rows, 2, &PassageEdit::Write("Again.".to_owned())), None);
+    assert_eq!(apply(&rows, 2, &PassageEdit::Validate), None);
+    // Source inconnue d'un passage gardé : vide, jamais à jour.
+    let rows = compare(&old, &translation, &old[..2]);
+    let kept = apply(&rows, 0, &PassageEdit::Validate);
+    assert_eq!(kept.map(|r| r.sources), Some(v(&["Bonjour.", "Ouvrez les réglages.", ""])));
+}
+
 fn passages() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec(prop_oneof![Just("a"), Just("b"), Just("c"), Just("d")].prop_map(str::to_owned), 0..8)
 }
@@ -152,6 +207,35 @@ proptest! {
         prop_assert_eq!(up, longest_common(&original, &sources));
         let has = |state| rows.iter().any(|r| r.state == state);
         prop_assert!(!(has(PassageState::ToTranslate) && has(PassageState::Orphan)));
+    }
+
+    /// Un geste ne défait rien : valider ou écrire une ligne la rend à jour, ce qui était à jour le reste, et aucun
+    /// passage traduit d'une autre ligne ne change de texte ni ne se perd.
+    #[test]
+    fn prop_p1_t21_passage_gesture_keeps_the_rest(
+        original in passages(), sources in passages(), extra in 0usize..3, at in 0usize..12, write in any::<bool>()
+    ) {
+        let translation: Vec<String> = (0..sources.len() + extra).map(|i| format!("t{i}")).collect();
+        let rows = compare(&original, &translation, &sources);
+        let edit = if write { PassageEdit::Write("neuf".to_owned()) } else { PassageEdit::Validate };
+        let Some(done) = apply(&rows, at, &edit) else { return Ok(()) };
+        prop_assert_eq!(done.passages.len(), done.sources.len());
+        let after = compare(&original, &done.passages, &done.sources);
+        let target = rows.get(at).and_then(|r| r.original.clone());
+        let line = after.iter().find(|r| r.original == target && r.state == PassageState::UpToDate);
+        prop_assert!(line.is_some());
+        let up = |rows: &[PassageRow]| rows.iter().filter(|r| r.state == PassageState::UpToDate).count();
+        prop_assert!(up(&after) > up(&rows) || rows.get(at).is_some_and(|r| r.state == PassageState::UpToDate));
+        let mut before: Vec<String> = rows.iter().enumerate().filter(|(i, _)| *i != at)
+            .filter_map(|(_, r)| r.translation.clone()).collect();
+        let changed = if write { Some("neuf".to_owned()) } else { rows.get(at).and_then(|r| r.translation.clone()) };
+        let mut kept: Vec<String> = done.passages.clone();
+        if let Some(position) = changed.and_then(|text| kept.iter().position(|k| *k == text)) {
+            kept.remove(position);
+        }
+        before.sort();
+        kept.sort();
+        prop_assert_eq!(kept, before);
     }
 
     /// Le découpage garde chaque passage, au plus `RESPONSE_PASSAGES_MAX`, et `count` dit combien il y en a.

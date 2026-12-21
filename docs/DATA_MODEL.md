@@ -452,7 +452,7 @@ CREATE TABLE responses (
   action_assign text,                               -- NULL, 'me' (l'agent qui envoie) ou l'uuid d'un agent
   action_status text                                -- NULL, 'resolve' ou 'snooze:<secondes>'
 );
--- État : Existe (migrations 0037, 0053). Révisions immuables : app_rw n'a que INSERT et SELECT.
+-- État : Existe (migrations 0037, 0053, 0055). Révisions immuables : app_rw n'a que INSERT et SELECT.
 CREATE TABLE response_revisions (
   response_id        uuid NOT NULL REFERENCES responses(id),
   lang               text NOT NULL,                 -- code de langue (2 ou 3 lettres)
@@ -468,6 +468,11 @@ CREATE TABLE response_revisions (
   -- Que la langue citée soit l'original en vigueur et la révision sa dernière : `store::responses`, sous le verrou.
   origin_lang        text,
   origin_revision    integer,
+  -- Depuis 0055 (P1-T21f4, ADR 0022 point 4) : pour une traduction écrite par un geste sur un passage, le texte du
+  -- passage de l'original que traduit chacun de ses passages (texte commun, texte d'email ; ensemble, 20 au plus chacun, vide =
+  -- inconnue). NULL : chaque passage traduit celui de même place dans la révision citée. Nombre = passages, par `store`.
+  body_sources       text[],
+  email_sources      text[],
   author_id          uuid NOT NULL REFERENCES agents(id),
   created_at         timestamptz NOT NULL,
   PRIMARY KEY (response_id, lang, revision),

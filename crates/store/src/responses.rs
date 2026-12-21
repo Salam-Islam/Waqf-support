@@ -124,7 +124,39 @@ pub struct Revision {
     pub source: Option<(Locale, u32)>,
     /// Pour une traduction : le texte de la révision de l'original qu'elle traduit (ADR 0022) ; `None` s'il n'y en a pas.
     pub source_text: Option<Translation>,
+    /// Source de chaque passage, écrite par un geste sur un passage (P1-T21f4) ; `None` : chaque passage traduit celui
+    /// de même place dans `source_text`.
+    pub passage_sources: Option<PassageSources>,
     pub author: AgentId,
+}
+
+/// Texte du passage de l'original que traduit chaque passage d'une traduction, texte commun puis texte d'email, dans
+/// la forme où on les écrit ; une chaîne vide : source inconnue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassageSources {
+    pub common: Vec<String>,
+    pub email: Vec<String>,
+}
+
+/// Passages d'un texte commun et d'un texte d'email.
+fn split_both(translation: &Translation) -> (Vec<String>, Vec<String>) {
+    let email = translation.email().map(ResponseText::authored).unwrap_or_default();
+    (response_passage::split(&translation.common().authored()), response_passage::split(&email))
+}
+
+/// Sources des passages d'une révision : celles écrites par un geste, sinon les passages du texte cité.
+fn sources_of(revision: &Revision) -> Option<(Vec<String>, Vec<String>)> {
+    match &revision.passage_sources {
+        Some(sources) => Some((sources.common.clone(), sources.email.clone())),
+        None => revision.source_text.as_ref().map(split_both),
+    }
+}
+
+/// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur. Sans
+/// original lisible ni source, rien n'est à jour. L'original ne l'est jamais.
+fn late_against(origin: Locale, original: Option<&Revision>, revision: &Revision) -> bool {
+    let wanted = original.map(|original| split_both(&original.translation));
+    revision.lang != origin && sources_of(revision).zip(wanted).is_none_or(|(sources, wanted)| sources != wanted)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +185,18 @@ impl Response {
     /// Traduction à revoir (ADR 0022) : elle ne traduit pas le texte en vigueur de l'original. Un retour de l'original à
     /// un texte déjà traduit la remet à jour. L'original ne l'est jamais. Même règle que `Summary::late`.
     pub fn late(&self, revision: &Revision) -> bool {
-        // Sans original lisible ni texte cité, rien n'est à jour (comme dans la liste).
-        let original = self.original().map(|original| &original.translation);
-        revision.lang != self.source_lang && revision.source_text.as_ref().zip(original).is_none_or(|(s, o)| s != o)
+        late_against(self.source_lang, self.original(), revision)
+    }
+
+    /// Source de chaque passage d'une traduction, une par passage de chacun de ses textes (vide : inconnue), à garder
+    /// telle quelle par un geste sur un autre passage.
+    pub fn passage_sources(&self, revision: &Revision) -> PassageSources {
+        let (common, email) = split_both(&revision.translation);
+        let (sources, sources_email) = sources_of(revision).unwrap_or_default();
+        let align = |passages: &[String], sources: &[String]| {
+            (0..passages.len()).map(|i| sources.get(i).cloned().unwrap_or_default()).collect()
+        };
+        PassageSources { common: align(&common, &sources), email: align(&email, &sources_email) }
     }
 
     /// Passages d'une traduction face à l'original en vigueur, texte commun puis texte d'email ; `None` pour
@@ -164,15 +205,13 @@ impl Response {
         if revision.lang == self.source_lang {
             return None;
         }
-        let original = self.original().map(|r| &r.translation);
-        let source = revision.source_text.as_ref();
-        let common = |t: &Translation| t.common().authored();
-        let email = |t: &Translation| t.email().map(ResponseText::authored).unwrap_or_default();
-        let rows = |text: &dyn Fn(&Translation) -> String| {
-            let split = |t: Option<&Translation>| t.map(|t| response_passage::split(&text(t))).unwrap_or_default();
-            response_passage::compare(&split(original), &split(Some(&revision.translation)), &split(source))
-        };
-        Some((rows(&common), rows(&email)))
+        let (original, original_email) = self.original().map(|r| split_both(&r.translation)).unwrap_or_default();
+        let (common, email) = split_both(&revision.translation);
+        let (sources, sources_email) = sources_of(revision).unwrap_or_default();
+        Some((
+            response_passage::compare(&original, &common, &sources),
+            response_passage::compare(&original_email, &email, &sources_email),
+        ))
     }
 }
 
@@ -261,7 +300,10 @@ pub async fn create(
     Ok(id)
 }
 
+/// Réponse, langue, révision, texte commun et ses liens, texte d'email et ses liens, source (langue, révision), auteur,
+/// sources des passages.
 type RevisionRow = (
+    String,
     String,
     i64,
     String,
@@ -273,6 +315,8 @@ type RevisionRow = (
     Option<String>,
     Option<i64>,
     String,
+    Option<Vec<String>>,
+    Option<Vec<String>>,
 );
 
 fn text(
@@ -285,13 +329,18 @@ fn text(
     ResponseText::from_stored(template, &links, kind).map_err(|_| ResponsesError::Corrupt)
 }
 
-fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
-    let (lang, number, body, body_hosts, body_paths, email, email_hosts, email_paths, source_lang, source, author) =
-        row;
+fn revision(row: RevisionRow) -> Result<(String, Revision), ResponsesError> {
+    let (id, lang, number, body, body_hosts, body_paths, email, email_hosts, email_paths, source_lang, source, author) =
+        (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, row.10, row.11);
+    let passage_sources = match (row.12, row.13) {
+        (Some(common), Some(email)) => Some(PassageSources { common, email }),
+        (None, None) => None,
+        _ => return Err(ResponsesError::Corrupt),
+    };
     let common = text(&body, body_hosts, body_paths, TextKind::Common)?;
     let email = email.map(|email| text(&email, email_hosts, email_paths, TextKind::Email)).transpose()?;
     let to_u32 = |n: i64| u32::try_from(n).map_err(|_| ResponsesError::Corrupt);
-    Ok(Revision {
+    let revision = Revision {
         lang: Locale::parse(&lang).map_err(|_| ResponsesError::Corrupt)?,
         revision: to_u32(number)?,
         translation: Translation::new(common, email).map_err(|_| ResponsesError::Corrupt)?,
@@ -301,17 +350,63 @@ fn revision(row: RevisionRow) -> Result<Revision, ResponsesError> {
             (None, None) => None,
             _ => return Err(ResponsesError::Corrupt),
         },
+        passage_sources,
         author: AgentId::parse(&author)?,
-    })
+    };
+    Ok((id, revision))
 }
 
-/// Révisions lues, chacune avec le texte de l'original qu'elle cite (lu parmi `sources`).
-fn with_sources(rows: Vec<RevisionRow>, sources: Vec<RevisionRow>) -> Result<Vec<Revision>, ResponsesError> {
-    let sources: Vec<Revision> = sources.into_iter().map(revision).collect::<Result<_, _>>()?;
-    let mut revisions: Vec<Revision> = rows.into_iter().map(revision).collect::<Result<_, _>>()?;
-    for current in &mut revisions {
-        let cited = current.source.and_then(|(lang, n)| sources.iter().find(|s| s.lang == lang && s.revision == n));
-        current.source_text = cited.map(|s| s.translation.clone());
+/// Dernière révision de chaque langue de réponses (colonnes de `RevisionRow`, les mêmes que `CITED`).
+const LATEST: &str = "SELECT DISTINCT ON (response_id, lang) response_id::text, lang, revision::bigint, body,
+            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            email_body,
+            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            coalesce(origin_lang, source_lang), coalesce(origin_revision, source_fr_revision)::bigint, author_id::text,
+            body_sources, email_sources
+         FROM response_revisions WHERE response_id = ANY($1::uuid[]) ORDER BY response_id, lang, revision DESC LIMIT $2";
+
+/// Révisions citées, par (réponse, langue, révision) (colonnes de `RevisionRow`, les mêmes que `LATEST`).
+const CITED: &str = "SELECT response_id::text, lang, revision::bigint, body,
+            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            email_body,
+            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
+            coalesce(origin_lang, source_lang), coalesce(origin_revision, source_fr_revision)::bigint, author_id::text,
+            body_sources, email_sources
+         FROM response_revisions
+         WHERE (response_id, lang, revision) IN (SELECT * FROM unnest($1::uuid[], $2::text[], $3::int[]))";
+
+/// Dernière révision de chaque langue des réponses `ids` (au plus `RESPONSE_LANGUAGES_MAX` chacune, `Corrupt`
+/// au-delà), triées par réponse puis par code de langue, chacune avec le texte de l'original qu'elle cite.
+async fn latest(tx: &mut PgConnection, ids: &[String]) -> Result<Vec<(String, Revision)>, ResponsesError> {
+    let per = i64::try_from(limits::RESPONSE_LANGUAGES_MAX).unwrap_or(i64::MAX).saturating_add(1);
+    let max = i64::try_from(ids.len()).unwrap_or(i64::MAX).saturating_mul(per);
+    let rows: Vec<RevisionRow> = sqlx::query_as(LATEST).bind(ids).bind(max).fetch_all(&mut *tx).await?;
+    let mut revisions: Vec<(String, Revision)> = rows.into_iter().map(revision).collect::<Result<_, _>>()?;
+    for id in ids {
+        if revisions.iter().filter(|(of, _)| of == id).count() > limits::RESPONSE_LANGUAGES_MAX {
+            return Err(ResponsesError::Corrupt);
+        }
+    }
+    // Textes de l'original cités par les traductions (une révision au plus par langue lue).
+    let cited = revisions.iter().filter_map(|(id, r)| r.source.map(|(lang, n)| (id, lang, n)));
+    let (mut cited_ids, mut cited_langs, mut cited_numbers) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, lang, n) in cited {
+        cited_ids.push(id.clone());
+        cited_langs.push(lang.as_str().to_owned());
+        cited_numbers.push(i64::from(n));
+    }
+    let sources: Vec<RevisionRow> =
+        sqlx::query_as(CITED).bind(&cited_ids).bind(&cited_langs).bind(&cited_numbers).fetch_all(&mut *tx).await?;
+    let sources: Vec<(String, Revision)> = sources.into_iter().map(revision).collect::<Result<_, _>>()?;
+    for (id, current) in &mut revisions {
+        let cited = current
+            .source
+            .and_then(|(lang, n)| sources.iter().find(|(of, s)| of == id && s.lang == lang && s.revision == n));
+        current.source_text = cited.map(|(_, s)| s.translation.clone());
     }
     Ok(revisions)
 }
@@ -337,35 +432,7 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     .await?;
     let (title, scope, official, owner, source_lang, verified_at, archived) =
         meta.ok_or(ResponsesError::UnknownResponse)?;
-    const SQL: &str = "SELECT DISTINCT ON (lang) lang, revision::bigint, body,
-            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            email_body,
-            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            coalesce(origin_lang, source_lang), coalesce(origin_revision, source_fr_revision)::bigint, author_id::text
-         FROM response_revisions WHERE response_id = $1::uuid ORDER BY lang, revision DESC LIMIT $2";
-    let max = i64::try_from(limits::RESPONSE_LANGUAGES_MAX).unwrap_or(i64::MAX);
-    let rows: Vec<RevisionRow> =
-        sqlx::query_as(SQL).bind(id.as_uuid().to_string()).bind(max + 1).fetch_all(&mut *tx).await?;
-    // Textes de l'original cités par les traductions (une révision au plus par langue lue).
-    let cited: Vec<(String, i64)> = rows.iter().filter_map(|row| row.8.clone().zip(row.9)).collect();
-    let (cited_langs, cited_numbers): (Vec<String>, Vec<i64>) = cited.into_iter().unzip();
-    const CITED: &str = "SELECT lang, revision::bigint, body,
-            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(body_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            email_body,
-            ARRAY(SELECT l->>'host' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            ARRAY(SELECT l->>'path' FROM jsonb_array_elements(coalesce(email_links, '[]')) WITH ORDINALITY AS t(l, i) ORDER BY i),
-            coalesce(origin_lang, source_lang), coalesce(origin_revision, source_fr_revision)::bigint, author_id::text
-         FROM response_revisions
-         WHERE response_id = $1::uuid AND (lang, revision) IN (SELECT * FROM unnest($2::text[], $3::int[]))";
-    let sources: Vec<RevisionRow> = sqlx::query_as(CITED)
-        .bind(id.as_uuid().to_string())
-        .bind(&cited_langs)
-        .bind(&cited_numbers)
-        .fetch_all(&mut *tx)
-        .await?;
+    let revisions = latest(&mut tx, &[id.as_uuid().to_string()]).await?;
     let (tags, assign, status): (Vec<String>, Option<String>, Option<String>) =
         sqlx::query_as("SELECT action_tags::text[], action_assign, action_status FROM responses WHERE id = $1::uuid")
             .bind(id.as_uuid().to_string())
@@ -375,9 +442,6 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     let actions =
         MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).map_err(|_| ResponsesError::Corrupt)?;
-    if rows.len() > limits::RESPONSE_LANGUAGES_MAX {
-        return Err(ResponsesError::Corrupt);
-    }
     Ok(Response {
         id,
         title: stored_title(&title)?,
@@ -387,7 +451,7 @@ pub async fn get(conn: &mut PgConnection, id: ResponseId) -> Result<Response, Re
         source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
         verified_at: Timestamp::from_unix_micros(verified_at).map_err(|_| ResponsesError::Corrupt)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
-        revisions: with_sources(rows, sources)?,
+        revisions: revisions.into_iter().map(|(_, r)| r).collect(),
         actions,
     })
 }
@@ -448,6 +512,9 @@ pub struct Revise {
     pub translation: Translation,
     /// Pour une traduction, la dernière révision lue de l'original ; `None` pour l'original.
     pub source_revision: Option<u32>,
+    /// Geste sur un passage (P1-T21f4) : la source de chaque passage, une par passage de chaque texte ; `None` : chaque
+    /// passage traduit celui de même place dans l'original cité.
+    pub passage_sources: Option<PassageSources>,
 }
 
 /// Ligne d'une réponse verrouillée pour une écriture, après contrôle du droit ; renvoie son état.
@@ -506,6 +573,14 @@ pub async fn revise(
     if change.source_revision.map(i64::from) != wanted {
         return Err(ResponsesError::Source);
     }
+    // Une source par passage, pour une traduction seulement.
+    let (passages, passages_email) = split_both(&change.translation);
+    let aligned = |sources: &PassageSources| {
+        sources.common.len() == passages.len() && sources.email.len() == passages_email.len()
+    };
+    if change.passage_sources.as_ref().is_some_and(|sources| wanted.is_none() || !aligned(sources)) {
+        return Err(ResponsesError::Source);
+    }
     // Original français : la colonne de la version précédente (`source_fr_revision`), qu'elle sait encore lire après un
     // retour arrière ; autre original : `origin_lang` et `origin_revision` (migration 0053, « expand »).
     let source = change.source_revision.map(i64::from);
@@ -517,8 +592,9 @@ pub async fn revise(
     let (common, email) = (change.translation.common(), change.translation.email());
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links,
-                                         source_fr_revision, origin_lang, origin_revision, author_id, created_at)
-         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $11, $12, $10::uuid,
+                                         source_fr_revision, origin_lang, origin_revision, author_id, body_sources,
+                                         email_sources, created_at)
+         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $11, $12, $10::uuid, $13, $14,
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')",
     )
     .bind(now.as_unix_micros())
@@ -533,6 +609,8 @@ pub async fn revise(
     .bind(editor.agent().as_uuid().to_string())
     .bind(origin_lang)
     .bind(origin_source)
+    .bind(change.passage_sources.as_ref().map(|sources| &sources.common))
+    .bind(change.passage_sources.as_ref().map(|sources| &sources.email))
     .execute(&mut *tx)
     .await
     .map_err(|error| match ResponsesError::from(error) {
@@ -544,6 +622,7 @@ pub async fn revise(
     let changes = [
         ("revision", AuditValue::Int(i64::from(revision))),
         ("translation", AuditValue::Bool(change.source_revision.is_some())),
+        ("passage", AuditValue::Bool(change.passage_sources.is_some())),
     ];
     audit::append(&mut tx, &entry_with(editor, "response.revised", id, &changes)?).await?;
     tx.commit().await?;
@@ -718,41 +797,38 @@ pub struct Listed {
     pub truncated: bool,
 }
 
-/// id, titre, portée, marque, responsable, archivée, langue d'origine, langues, traductions à revoir.
-type SummaryRow = (String, String, String, bool, String, bool, String, Vec<String>, Vec<String>);
+/// id, titre, portée, marque, responsable, archivée, langue d'origine, langues.
+type SummaryRow = (String, String, String, bool, String, bool, String, Vec<String>);
 
-/// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`.
+/// Toutes les réponses, actives d'abord, par titre (casse ignorée), au plus `RESPONSE_LIST_MAX`, lues dans un même
+/// état de la base ; les traductions à revoir suivent la règle de `Response::late`.
 pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let max = i64::try_from(limits::RESPONSE_LIST_MAX).unwrap_or(i64::MAX);
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL, r.source_lang,
-                ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang),
-                ARRAY(SELECT v.lang
-                      FROM (SELECT DISTINCT ON (lang) * FROM response_revisions
-                            WHERE response_id = r.id ORDER BY lang, revision DESC) v
-                      LEFT JOIN response_revisions s ON s.response_id = v.response_id
-                        AND s.lang = coalesce(v.origin_lang, v.source_lang)
-                        AND s.revision = coalesce(v.origin_revision, v.source_fr_revision)
-                      LEFT JOIN LATERAL (SELECT o.body, o.body_links, o.email_body, o.email_links FROM response_revisions o
-                                         WHERE o.response_id = r.id AND o.lang = r.source_lang
-                                         ORDER BY o.revision DESC LIMIT 1) o ON true
-                      WHERE v.lang <> r.source_lang
-                        AND (o.body IS NULL OR s.body IS NULL
-                             OR (o.body, o.body_links, o.email_body, o.email_links)
-                                IS DISTINCT FROM (s.body, s.body_links, s.email_body, s.email_links))
-                      ORDER BY v.lang)
+                ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang)
          FROM responses r ORDER BY r.archived_at IS NOT NULL, lower(r.title), r.title, r.id LIMIT $1",
     )
     .bind(max + 1)
-    .fetch_all(&mut *conn)
+    .fetch_all(&mut *tx)
     .await?;
     let truncated = rows.len() > limits::RESPONSE_LIST_MAX;
-    let rows = rows.into_iter().take(limits::RESPONSE_LIST_MAX).map(summary).collect::<Result<_, _>>()?;
+    let rows: Vec<SummaryRow> = rows.into_iter().take(limits::RESPONSE_LIST_MAX).collect();
+    let ids: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
+    let revisions = latest(&mut tx, &ids).await?;
+    tx.commit().await?;
+    let rows = rows.into_iter().map(|row| summary(row, &revisions)).collect::<Result<_, _>>()?;
     Ok(Listed { rows, truncated })
 }
 
-fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
-    let (id, title, scope, official, owner, archived, source_lang, languages, late) = row;
+fn summary(row: SummaryRow, revisions: &[(String, Revision)]) -> Result<Summary, ResponsesError> {
+    let (id, title, scope, official, owner, archived, source_lang, languages) = row;
+    let origin = Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?;
+    let own: Vec<&Revision> = revisions.iter().filter(|(of, _)| *of == id).map(|(_, r)| r).collect();
+    let original = own.iter().find(|r| r.lang == origin).copied();
+    let late = own.iter().filter(|r| late_against(origin, original, r)).map(|r| r.lang).collect();
     let locales = |codes: Vec<String>| {
         codes.iter().map(|l| Locale::parse(l)).collect::<Result<Vec<_>, _>>().map_err(|_| ResponsesError::Corrupt)
     };
@@ -763,9 +839,9 @@ fn summary(row: SummaryRow) -> Result<Summary, ResponsesError> {
         official,
         owner: AgentId::parse(&owner)?,
         state: if archived { ResponseState::Archived } else { ResponseState::Active },
-        source_lang: Locale::parse(&source_lang).map_err(|_| ResponsesError::Corrupt)?,
+        source_lang: origin,
         languages: locales(languages)?,
-        late: locales(late)?,
+        late,
     })
 }
 
