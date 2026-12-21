@@ -306,6 +306,7 @@
 <label class="note-titre" for="note-body">{{ tr.msg("note-title") }}</label>
 <textarea id="note-body" name="body" dir="auto" rows="1" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" aria-controls="note-mention-list" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
 <ul id="note-mention-list" class="note-mentions" role="listbox" aria-label="{{ tr.msg("note-mention-list") }}" hidden></ul>
+<span id="note-mention-status" class="visually-hidden" role="status" data-label="{{ tr.msg("note-mention-list") }}"></span>
 {#- Collègues qu'une note peut nommer (P1-T10b) : waqf-compose.js les propose après « @ ». #}
 <datalist id="note-members">{% for name in note_members %}<option value="{{ name }}"></option>{% endfor %}</datalist>
 <p class="note-bas"><small id="note-help">{{ tr.msg("note-help") }}</small> <button class="btn-2">{{ tr.msg("note-add") }}</button></p>

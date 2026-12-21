@@ -2617,6 +2617,34 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
   const note = tab.locator("article.note").filter({ hasText: "pour l'appel." });
   await expect(note.locator(".note-pour")).toHaveText("Pour : Youssef Amrani");
+  // Le curseur bouge (flèche gauche) : la liste se ferme, Entrée n'écrit aucun nom. Maj Tab garde son rôle (focus).
+  const again = tab.locator("#note-body");
+  await again.focus();
+  await tab.keyboard.type("@You");
+  await expect(list.getByRole("option")).toHaveCount(2);
+  await tab.keyboard.press("ArrowLeft");
+  await expect(list).toBeHidden();
+  await tab.keyboard.press("End");
+  await tab.keyboard.type("sse");
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await tab.keyboard.press("Shift+Tab");
+  await expect(again).not.toBeFocused();
+  await expect(again).toHaveValue("@Yousse");
   expect(errors).toEqual([]);
   await context.close();
+  // En arabe (RTL) : un nom arabe proposé et écrit, sans violation axe pendant que la liste est ouverte.
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('khadija@example.org', 'خديجة', 'agent')`);
+  const ar = await signedInTab(browser, info, { language: "ar" });
+  await ar.tab.setViewportSize(laptop);
+  await ar.tab.goto(`/c/WS-${number}`);
+  await expect(ar.tab.locator("html")).toHaveAttribute("dir", "rtl");
+  await ar.tab.locator("#note-body").focus();
+  await ar.tab.keyboard.type("شكرًا @خد");
+  await expect(ar.tab.locator("#note-mention-list").getByRole("option")).toHaveText(["@خديجة"]);
+  const results = await new AxeBuilder({ page: ar.tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations.map((v) => `ar : ${v.id} (${v.nodes.length})`)).toEqual([]);
+  await ar.tab.screenshot({ path: info.outputPath("mention-ar.png") });
+  await ar.tab.keyboard.press("Tab");
+  await expect(ar.tab.locator("#note-body")).toHaveValue("شكرًا @خديجة ");
+  await ar.context.close();
 });

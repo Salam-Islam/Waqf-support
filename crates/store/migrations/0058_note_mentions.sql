@@ -12,7 +12,6 @@ CREATE INDEX note_mentions_unseen_idx ON public.note_mentions (agent_id, created
 
 ALTER TABLE public.note_mentions OWNER TO migrator;
 
--- app_rw : écrite avec la note, lue ; seule la lecture d'une mention se marque. app_ro : lecture seule.
+-- app_rw : écrite avec la note, lue (marquer une mention lue viendra avec les notifications, P1-T10c). app_ro : lecture.
 GRANT SELECT, INSERT ON public.note_mentions TO app_rw;
-GRANT UPDATE (seen_at) ON public.note_mentions TO app_rw;
 GRANT SELECT ON public.note_mentions TO app_ro;

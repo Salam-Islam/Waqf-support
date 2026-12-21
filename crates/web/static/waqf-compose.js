@@ -311,6 +311,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const area = document.getElementById("note-body");
     const list = document.getElementById("note-mention-list");
+    const status = document.getElementById("note-mention-status");
     const names = Array.from(document.querySelectorAll("#note-members option"), (o) => o.value).filter(Boolean);
     if (!(area instanceof HTMLTextAreaElement) || !list || names.length === 0) return;
     let shown = [];
@@ -322,22 +323,25 @@
       list.replaceChildren();
       list.hidden = true;
       area.removeAttribute("aria-activedescendant");
+      if (status) status.textContent = "";
     };
     const mark = () => {
       list.querySelectorAll("[role=option]").forEach((option, at) => option.setAttribute("aria-selected", String(at === chosen)));
       if (chosen >= 0) area.setAttribute("aria-activedescendant", `note-mention-${chosen}`);
     };
-    // Le mot en cours avant le curseur : « @ » en début de texte ou après autre chose qu'une lettre ou un chiffre.
+    // Le mot en cours avant le curseur : « @ » en début de texte ou après autre chose qu'une lettre, un chiffre, une
+    // barre oblique ou un souligné (même règle que `domain::mention`). Casse : la règle de base, comme le serveur.
     const query = () => {
       const before = area.value.slice(0, area.selectionStart);
-      const found = /(^|[^\p{L}\p{N}])@([^@\n]*)$/u.exec(before);
+      const found = /(^|[^\p{L}\p{N}\p{M}\/_])@([^@\n]*)$/u.exec(before);
       if (!found || found[2].length > MAX_QUERY || area.selectionStart !== area.selectionEnd) return null;
       start = before.length - found[2].length - 1;
-      return found[2].toLocaleLowerCase();
+      return found[2].toLowerCase();
     };
     const choose = (at) => {
       const name = shown[at];
-      if (name === undefined || start < 0) return;
+      // Le curseur a pu bouger depuis la dernière frappe : le mot en cours est relu, sinon rien n'est écrit.
+      if (name === undefined || query() === null) return close();
       const end = area.selectionStart;
       area.setRangeText(`@${name} `, start, end, "end");
       close();
@@ -345,7 +349,7 @@
     };
     area.addEventListener("input", () => {
       const typed = query();
-      shown = typed === null ? [] : names.filter((n) => n.toLocaleLowerCase().startsWith(typed)).slice(0, MAX_SHOWN);
+      shown = typed === null ? [] : names.filter((n) => n.toLowerCase().startsWith(typed)).slice(0, MAX_SHOWN);
       if (shown.length === 0) return close();
       chosen = 0;
       list.replaceChildren(
@@ -353,6 +357,7 @@
           const option = document.createElement("li");
           option.id = `note-mention-${at}`;
           option.setAttribute("role", "option");
+          option.dir = "auto";
           option.textContent = `@${name}`;
           option.addEventListener("mousedown", (event) => {
             event.preventDefault();
@@ -362,6 +367,8 @@
         }),
       );
       list.hidden = false;
+      // Annoncé aux lecteurs d'écran : un `textarea` ne peut pas porter le rôle de liste déroulante (combobox).
+      if (status) status.textContent = `${status.dataset.label ?? ""} : ${shown.length}`;
       mark();
     });
     area.addEventListener("keydown", (event) => {
@@ -369,16 +376,20 @@
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         chosen = (chosen + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
         mark();
-      } else if (event.key === "Enter" || event.key === "Tab") {
+      } else if ((event.key === "Enter" || event.key === "Tab") && !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) {
         choose(chosen);
       } else if (event.key === "Escape") {
         close();
         event.stopPropagation();
       } else {
+        // Une autre touche qui déplace le curseur (ou Maj Tab) ferme la liste : elle ne vaut que pour le mot tapé.
+        if (!event.key.startsWith("Arrow") && !["Home", "End", "PageUp", "PageDown", "Tab"].includes(event.key)) return;
+        close();
         return;
       }
       event.preventDefault();
     });
     area.addEventListener("blur", close);
+    area.addEventListener("click", close);
   });
 })();

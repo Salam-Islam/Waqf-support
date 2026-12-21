@@ -227,10 +227,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 31] = [
+    let columns: [(&str, &str, &str, String); 30] = [
         // Un battement ne change que le type et l'échéance de la présence.
         ("app_rw", "presence", "UPDATE", "kind expires_at".to_string()),
-        ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         ("app_rw", "bot_live", "UPDATE", "version state changed_by changed_at stop_reason instance".to_string()),
         (
             "app_rw",

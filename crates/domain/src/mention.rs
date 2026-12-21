@@ -2,7 +2,11 @@
 //! l'équipe, sans tenir compte de la casse. Seuls les noms de la liste donnée comptent : un texte ne crée jamais de
 //! personne. Le `@` ne suit pas une lettre ou un chiffre (une adresse email n'est pas une mention) et le nom n'est pas
 //! suivi d'une lettre ou d'un chiffre (`@Nourine` ne nomme pas Nour). Quand deux noms conviennent, le plus long gagne
-//! (`@Nour Amine` plutôt que `@Nour`).
+//! (`@Nour Amine` plutôt que `@Nour`). Deux membres de même nom : personne n'est nommé (on ne devine pas lequel). Un
+//! `@` après une barre oblique ou un souligné (adresse web) ne compte pas ; les signes diacritiques qui suivent un nom
+//! (voyelles arabes, accents combinants) en font partie.
+
+use std::cmp::Ordering;
 
 use crate::ids::AgentId;
 use crate::limits;
@@ -13,17 +17,27 @@ pub fn mentions(text: &str, members: &[(AgentId, &str)]) -> Vec<AgentId> {
     let mut found: Vec<AgentId> = Vec::new();
     let mut before: Option<char> = None;
     for (at, c) in text.char_indices() {
-        let starts = c == '@' && !before.is_some_and(char::is_alphanumeric);
+        let starts = c == '@' && !before.is_some_and(|b| b.is_alphanumeric() || b == '/' || b == '_' || is_mark(b));
         before = Some(c);
         if !starts || found.len() >= limits::NOTE_MENTIONS_MAX {
             continue;
         }
         let rest = text.get(at + c.len_utf8()..).unwrap_or_default();
-        let named = members
-            .iter()
-            .filter_map(|(id, name)| named_at(rest, name).map(|chars| (chars, *id)))
-            .max_by_key(|(chars, _)| *chars);
-        if let Some((_, id)) = named
+        let mut best: Option<(usize, AgentId)> = None;
+        let mut tied = false;
+        for (id, name) in members {
+            let Some(chars) = named_at(rest, name) else { continue };
+            match best.map(|(longest, other)| (chars.cmp(&longest), other)) {
+                Some((Ordering::Less, _)) => {}
+                Some((Ordering::Equal, other)) => tied |= other != *id,
+                _ => {
+                    best = Some((chars, *id));
+                    tied = false;
+                }
+            }
+        }
+        if let Some((_, id)) = best
+            && !tied
             && !found.contains(&id)
         {
             found.push(id);
@@ -46,8 +60,13 @@ fn named_at(rest: &str, name: &str) -> Option<usize> {
             return None;
         }
     }
-    if chars.next().is_some_and(char::is_alphanumeric) {
+    if chars.find(|c| !is_mark(*c)).is_some_and(char::is_alphanumeric) {
         return None;
     }
     Some(wanted)
+}
+
+/// Signe diacritique qui se pose sur la lettre d'avant : accents combinants, voyelles et signes coraniques arabes.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}' | '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}')
 }

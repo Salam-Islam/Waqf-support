@@ -27,6 +27,16 @@ fn ac_p1_t10_mentions_found() {
     assert_eq!(found("@ @@ seul @"), []);
     assert_eq!(found("Fin de texte : @Nour"), [id(2)]);
     assert_eq!(mentions("@Youssef", &[]), []);
+    // Voyelles arabes et accents combinants après un nom : toujours ce nom ; une adresse web n'est pas une mention.
+    assert_eq!(found("شكرًا @عائشةُ"), [id(5)]);
+    assert_eq!(found("@Nour\u{301} vu"), [id(2)]);
+    assert_eq!(found("https://social.example/@Nour et x_@Nour"), []);
+    // Deux membres du même nom : personne (on ne devine pas) ; le plus long nom l'emporte encore sur eux.
+    let twins = [(id(7), "Sara"), (id(8), "sara"), (id(9), "Sara B")];
+    assert_eq!(mentions("@Sara, @SARA", &twins), []);
+    assert_eq!(mentions("@Sara B", &twins), [id(9)]);
+    assert_eq!(mentions("@Sara B", &[(id(9), "Sara B"), (id(7), "Sara")]), [id(9)]);
+    assert_eq!(mentions("@Sara", &[(id(7), "Sara"), (id(7), "Sara")]), [id(7)]);
     // Au plus `NOTE_MENTIONS_MAX` personnes, les premières nommées.
     let many: Vec<(AgentId, String)> = (1..=12).map(|n| (id(n), format!("Agent{n:02}"))).collect();
     let many: Vec<(AgentId, &str)> = many.iter().map(|(a, n)| (*a, n.as_str())).collect();

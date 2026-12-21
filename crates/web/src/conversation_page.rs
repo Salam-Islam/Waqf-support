@@ -375,7 +375,9 @@ pub(crate) async fn page(
     let email_verified = head.contact_email_verified;
     // Collègues qu'une note peut nommer (P1-T10b) : la liste des assignables, déjà lue pour qui traite les demandes.
     let note_members: Vec<String> = if can_note(&principal).is_ok() {
-        agents.iter().map(|a| neutralize_bidi(&a.display_name)).collect()
+        // Jamais soi-même : une note ne nomme pas son auteur.
+        let author = principal.agent().to_string();
+        agents.iter().filter(|a| a.id != author).map(|a| neutralize_bidi(&a.display_name)).collect()
     } else {
         Vec::new()
     };

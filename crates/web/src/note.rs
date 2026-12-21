@@ -9,6 +9,7 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_note;
+use domain::inbox::neutralize_bidi;
 use domain::mention::mentions;
 use domain::note::{NoteBody, NoteBodyError};
 use domain::{AgentId, ConversationNumber};
@@ -61,13 +62,21 @@ pub(crate) async fn post(
     let now = state.clock.now();
     let added = async {
         let Some(id) = find(&state.pool, number).await? else { return Ok(false) };
-        // Les collègues nommés (`@nom`, P1-T10b) sont cherchés parmi ceux qui traitent les demandes ; la base revérifie.
-        let mut conn = state.pool.acquire().await?;
-        let members = store::agents::assignable(&mut conn).await?;
-        drop(conn);
-        let members: Vec<(AgentId, &str)> =
-            members.iter().filter_map(|m| Some((AgentId::parse(&m.id).ok()?, m.display_name.as_str()))).collect();
-        let named = mentions(text.as_str(), &members);
+        // Les collègues nommés (`@nom`, P1-T10b) sont cherchés parmi ceux qui traitent les demandes, sauf l'auteur, sous
+        // le nom que montre la page (neutralisé) ; la base revérifie. Sans `@`, rien à lire.
+        let mut named = Vec::new();
+        if text.as_str().contains('@') {
+            let mut conn = state.pool.acquire().await?;
+            let members = store::agents::assignable(&mut conn).await?;
+            drop(conn);
+            let members: Vec<(AgentId, String)> = members
+                .iter()
+                .filter_map(|m| Some((AgentId::parse(&m.id).ok()?, neutralize_bidi(&m.display_name))))
+                .filter(|(agent, _)| *agent != cap.agent())
+                .collect();
+            let members: Vec<(AgentId, &str)> = members.iter().map(|(agent, name)| (*agent, name.as_str())).collect();
+            named = mentions(text.as_str(), &members);
+        }
         store::note::add(&state.pool, cap, id, &text, &named, now).await?;
         Ok::<_, RepoError>(true)
     };

@@ -224,5 +224,22 @@ async fn ac_p1_t10_note_mentions_shown(pool: PgPool) -> R<()> {
     assert_eq!(named, ["Youssef"]);
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert!(page.contains(r#"<p class="note-pour">Pour : <bdi>Youssef</bdi></p>"#), "{page}");
+    // La liste de choix propose les collègues, jamais soi-même ni un lecteur.
+    assert!(page.contains(r#"<option value="Youssef">"#), "{page}");
+    assert!(!page.contains(r#"<option value="Aïcha">"#) && !page.contains(r#"<option value="Victor">"#), "{page}");
+    // Un nom porteur d'un caractère de contrôle est reconnu sous la forme que la page montre (et insère).
+    sqlx::query(r"INSERT INTO agents (email, display_name, role) VALUES ('s@example.org', E'Sami\u202eK', 'agent')")
+        .execute(&pool)
+        .await?;
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    let shown = page.split(r#"<option value=""#).find(|o| o.starts_with("Sami")).and_then(|o| o.split('"').next());
+    let shown = shown.ok_or("Sami absent de la liste")?.to_string();
+    assert_eq!(post(&app, n, "note", &agent, note(&format!("Vu avec @{shown}")), true).await?.0, StatusCode::OK);
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM note_mentions m JOIN agents a ON a.id = m.agent_id WHERE a.email = 's@example.org'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(count, 1);
     Ok(())
 }
