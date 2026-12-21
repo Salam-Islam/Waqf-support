@@ -60,6 +60,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MACRO-3 | P1-T21 (lot T21f2) | `ac_p1_t21_fallback_goes_to_response_origin`, `ac_p1_t21_origin_lang_per_response`, `ac_p1_t21_insert_falls_back_to_origin`, `ac_p1_t21_edit_page_follows_origin`, `ac_p1_t21_previous_translations_still_read` |
 | AC-MACRO-5 | P1-T21 (lot T21f3) | `prop_p1_t21_passage_state_is_honest`, `ac_p1_t21_passage_states_follow_adr_scenarios`, `ac_p1_t21_passages_split_on_blank_lines`, `ac_p1_t21_text_with_too_many_passages_refused`, `ac_p1_t21_late_follows_original_text`, `ac_p1_t21_create_refuses_too_many_paragraphs` |
 | AC-MACRO-6 | P1-T21 (lot T21f4a) | `ac_p1_t21_passage_gesture_changes_one_row`, `prop_p1_t21_passage_gesture_keeps_the_rest`, `ac_p1_t21_passage_sources_saved`, `ac_p1_t21_passage_gestures_on_response_page`, `ac_p1_t21_passage_email_and_known_sources` |
+| AC-MACRO-7 | P1-T21 (lot T21f4b) | `ac_p1_t21_change_origin`, `ac_p1_t21_change_origin_needs_every_passage`, `ac_p1_t21_change_origin_and_add_language` |
 | AC-MACRO-4 | P1-T21 (lot T21f2) | `ac_p1_t21_team_source_lang`, `ac_p1_t21_team_origin_setting`, `ac_p1_t21_create_with_origin` |
 | AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL) |
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |

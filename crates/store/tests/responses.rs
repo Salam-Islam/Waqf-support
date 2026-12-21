@@ -926,3 +926,130 @@ async fn ac_p1_t21_passage_sources_saved(pool: PgPool) -> R {
     }
     Ok(())
 }
+
+/// P1-T21f4b (ADR 0022 point 2) : une traduction entièrement à jour devient l'original ; l'ancien original et les
+/// traductions à jour le restent, les autres passent à revoir ; refus d'une traduction à revoir, d'une lecture périmée,
+/// de l'original lui-même, sans le droit ; journalisé ; app_rw ne change que la langue d'origine.
+#[sqlx::test]
+async fn ac_p1_t21_change_origin(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let other = agent(&pool, AGENT).await?;
+    let mut conn = pool.acquire().await?;
+    let text = |body: &str| translation(body, None);
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: text("Bonjour.\n\nMerci.")?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    for (lang, expected, source, body) in [
+        ("en", None, Some(1), "Hello.\n\nThanks."),
+        ("de", None, Some(1), "Hallo.\n\nDanke."),
+        ("fr", Some(1), None, "Bonjour !\n\nMerci."),
+        ("ar", None, Some(2), "مرحبا.\n\nشكرا."),
+        ("en", Some(1), Some(2), "Hello!\n\nThanks."),
+    ] {
+        let change = Revise {
+            lang: locale(lang)?,
+            expected,
+            translation: text(body)?,
+            source_revision: source,
+            passage_sources: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    }
+    // Refus : traduction à revoir (de), lecture périmée, original lui-même, sans le droit ; rien ne change.
+    for (editor, lang, origin, expected, error) in [
+        (Editor::Kb(&kb), "de", 2, 1, ResponsesError::NotUpToDate),
+        (Editor::Kb(&kb), "en", 1, 2, ResponsesError::Conflict),
+        (Editor::Kb(&kb), "en", 2, 1, ResponsesError::Conflict),
+        (Editor::Kb(&kb), "fr", 2, 2, ResponsesError::Source),
+        (Editor::Agent(&other), "en", 2, 2, ResponsesError::Denied),
+    ] {
+        let refused = responses::set_origin(&mut conn, editor, id, locale(lang)?, origin, expected, now()?).await;
+        assert_eq!(refused, Err(error), "{lang}");
+    }
+    assert_eq!(responses::get(&mut conn, id).await?.source_lang, locale("fr")?);
+    responses::set_origin(&mut conn, Editor::Kb(&kb), id, locale("en")?, 2, 2, now()?).await?;
+    let response = responses::get(&mut conn, id).await?;
+    assert_eq!(response.source_lang, locale("en")?);
+    type State = (u32, Option<(Locale, u32)>, bool);
+    let state = |lang: &str| -> R<State> {
+        let r = response.revisions.iter().find(|r| r.lang.as_str() == lang).ok_or("langue")?;
+        Ok((r.revision, r.source, response.late(r)))
+    };
+    // L'anglais est l'original (même texte, sans source) ; français et arabe le traduisent, à jour ; l'allemand à revoir.
+    assert_eq!(state("en")?, (3, None, false));
+    assert_eq!(state("fr")?, (3, Some((locale("en")?, 3)), false));
+    assert_eq!(state("ar")?, (2, Some((locale("en")?, 3)), false));
+    assert_eq!(state("de")?, (1, Some((locale("fr")?, 1)), true));
+    let texts: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM response_revisions WHERE response_id = $1::uuid AND lang = 'fr' ORDER BY revision DESC LIMIT 2",
+    )
+    .bind(id.as_uuid().to_string())
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(texts.first(), texts.get(1), "même texte");
+    let listed = responses::list(&mut conn).await?;
+    assert_eq!(listed.rows.iter().find(|r| r.id == id).map(|r| r.late.clone()), Some(vec![locale("de")?]));
+    // Retour au français : le français et l'arabe, à jour, suivent ; l'allemand cite toujours le français 1.
+    responses::set_origin(&mut conn, Editor::Kb(&kb), id, locale("fr")?, 3, 3, now()?).await?;
+    let response = responses::get(&mut conn, id).await?;
+    let en = response.revisions.iter().find(|r| r.lang.as_str() == "en").ok_or("en")?;
+    assert_eq!((response.source_lang, en.source, response.late(en)), (locale("fr")?, Some((locale("fr")?, 4)), false));
+    let logged: Vec<String> = sqlx::query_scalar(
+        "SELECT details::text FROM audit.audit_log WHERE action = 'response.origin_changed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(logged.len(), 2);
+    assert!(logged.first().is_some_and(|d| d.contains("\"kept\": 2")), "{logged:?}");
+    for sql in ["UPDATE responses SET source_lang = 'ar'", "UPDATE responses SET created_at = now()"] {
+        let expected = if sql.contains("source_lang") { None } else { Some(INSUFFICIENT_PRIVILEGE.to_string()) };
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, expected, "{sql}");
+    }
+    Ok(())
+}
+
+/// P1-T21f4b, relecture : changer l'original demande une traduction validée passage par passage, texte d'email compris ;
+/// une traduction d'un autre découpage n'est pas gardée à jour (elle passe à revoir).
+#[sqlx::test]
+async fn ac_p1_t21_change_origin_needs_every_passage(pool: PgPool) -> R {
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: translation("Bonjour.\n\nMerci.", Some("Bonjour {{contact.prenom}},"))?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    for (lang, body, email) in [
+        ("en", "Hello.\n\nThanks.", None),
+        ("de", "Hallo und danke.", Some("Hallo {{contact.prenom}},")),
+        ("ar", "مرحبا.\n\nشكرا.", Some("مرحبا {{contact.prenom}}،")),
+    ] {
+        let change = Revise {
+            lang: locale(lang)?,
+            expected: None,
+            translation: translation(body, email)?,
+            source_revision: Some(1),
+            passage_sources: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    }
+    for lang in ["en", "de"] {
+        let refused = responses::set_origin(&mut conn, Editor::Kb(&kb), id, locale(lang)?, 1, 1, now()?).await;
+        assert_eq!(refused, Err(ResponsesError::NotUpToDate), "{lang}");
+    }
+    responses::set_origin(&mut conn, Editor::Kb(&kb), id, locale("ar")?, 1, 1, now()?).await?;
+    let response = responses::get(&mut conn, id).await?;
+    let late: Vec<&str> = response.revisions.iter().filter(|r| response.late(r)).map(|r| r.lang.as_str()).collect();
+    assert_eq!(late, ["de", "en"]);
+    let fr = response.revisions.iter().find(|r| r.lang.as_str() == "fr").ok_or("fr")?;
+    assert_eq!((fr.revision, fr.source), (2, Some((locale("ar")?, 2))));
+    Ok(())
+}

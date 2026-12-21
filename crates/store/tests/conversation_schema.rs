@@ -241,7 +241,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
             "app_rw",
             "responses",
             "UPDATE",
-            "title scope official owner_id verified_at archived_at action_tags action_assign action_status".to_string(),
+            "title scope official owner_id verified_at archived_at action_tags action_assign action_status source_lang"
+                .to_string(),
         ),
         ("app_rw", "team_settings", "UPDATE", "responses_source_lang".to_string()),
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.

@@ -63,6 +63,9 @@ pub enum ResponsesError {
     /// Révision du français absente pour une traduction, inconnue, ou donnée pour le français lui-même.
     #[error("révision du français traduite invalide")]
     Source,
+    /// Changer l'original : la langue choisie n'est pas une traduction entièrement à jour.
+    #[error("traduction pas à jour")]
+    NotUpToDate,
     #[error("entrée d'audit invalide")]
     AuditEntry(#[from] AuditError),
     #[error("journal d'audit indisponible")]
@@ -150,6 +153,16 @@ fn sources_of(revision: &Revision) -> Option<(Vec<String>, Vec<String>)> {
         Some(sources) => Some((sources.common.clone(), sources.email.clone())),
         None => revision.source_text.as_ref().map(split_both),
     }
+}
+
+/// Traduction validée passage par passage (ADR 0022 point 5) : chacun de ses passages, texte d'email compris, traduit
+/// celui de même place de l'original en vigueur, et il n'en manque ni n'en reste aucun.
+fn validated_against(original: &Revision, revision: &Revision) -> bool {
+    let (original, original_email) = split_both(&original.translation);
+    let (common, email) = split_both(&revision.translation);
+    let (sources, sources_email) = sources_of(revision).unwrap_or_default();
+    response_passage::validated(&response_passage::compare(&original, &common, &sources))
+        && response_passage::validated(&response_passage::compare(&original_email, &email, &sources_email))
 }
 
 /// Traduction à revoir (ADR 0022) : ses passages ne traduisent pas, un à un, ceux de l'original en vigueur. Sans
@@ -627,6 +640,85 @@ pub async fn revise(
     audit::append(&mut tx, &entry_with(editor, "response.revised", id, &changes)?).await?;
     tx.commit().await?;
     Ok(revision)
+}
+
+/// Fait de la traduction `lang` l'original de la réponse (`response.origin_changed`, ADR 0022 point 2), sur les
+/// dernières révisions lues de l'original (`expected_origin`) et de cette langue (`expected`) : `Conflict` sinon,
+/// `NotUpToDate` si elle n'est pas entièrement à jour, `Source` si c'est déjà l'original. Elle prend une révision de même
+/// texte sans source ; chaque traduction entièrement à jour, et l'ancien original, une révision de même texte qui
+/// traduit celle-là : ils restent à jour. Les autres gardent leur source et passent entièrement « à revoir ». Rien n'est effacé.
+pub async fn set_origin(
+    conn: &mut PgConnection,
+    editor: Editor<'_>,
+    id: ResponseId,
+    lang: Locale,
+    expected_origin: u32,
+    expected: u32,
+    now: Timestamp,
+) -> Result<(), ResponsesError> {
+    let mut tx = conn.begin().await?;
+    if lock(&mut tx, editor, id).await? == ResponseState::Archived {
+        return Err(ResponsesError::Archived);
+    }
+    let origin: String = sqlx::query_scalar("SELECT source_lang FROM responses WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    let origin = Locale::parse(&origin).map_err(|_| ResponsesError::Corrupt)?;
+    if origin == lang {
+        return Err(ResponsesError::Source);
+    }
+    let revisions: Vec<Revision> =
+        latest(&mut tx, &[id.as_uuid().to_string()]).await?.into_iter().map(|(_, r)| r).collect();
+    let original = revisions.iter().find(|r| r.lang == origin);
+    let chosen = revisions.iter().find(|r| r.lang == lang);
+    if original.map(|r| r.revision) != Some(expected_origin) || chosen.map(|r| r.revision) != Some(expected) {
+        return Err(ResponsesError::Conflict);
+    }
+    // Validée passage par passage, texte d'email compris : sinon l'original perdrait un passage ou un texte d'email.
+    let Some(original) = original else { return Err(ResponsesError::Conflict) };
+    if chosen.is_none_or(|r| !validated_against(original, r)) {
+        return Err(ResponsesError::NotUpToDate);
+    }
+    // Nouvelles révisions : la langue choisie, sans source, puis l'ancien original et chaque traduction validée passage
+    // par passage, qui la traduisent ; une traduction seulement « à jour » mais d'un autre découpage passe à revoir.
+    let kept: Vec<&Revision> =
+        revisions.iter().filter(|r| r.lang != lang && (r.lang == origin || validated_against(original, r))).collect();
+    let next = |n: u32| n.checked_add(1).filter(|n| i32::try_from(*n).is_ok()).ok_or(ResponsesError::Conflict);
+    let source = i64::from(next(expected)?);
+    let cites = |r: &Revision| r.lang != lang;
+    let (fr_source, origin_source) = if lang.as_str() == "fr" { (Some(source), None) } else { (None, Some(source)) };
+    for revision in chosen.into_iter().chain(kept.iter().copied()) {
+        let (fr_source, origin_source) = if cites(revision) { (fr_source, origin_source) } else { (None, None) };
+        sqlx::query(
+            "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links,
+                                             source_fr_revision, origin_lang, origin_revision, author_id, created_at)
+             SELECT response_id, lang, $4, body, body_links, email_body, email_links, $5, $6, $7, $8::uuid,
+                    to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond'
+             FROM response_revisions WHERE response_id = $2::uuid AND lang = $3 AND revision = $9",
+        )
+        .bind(now.as_unix_micros())
+        .bind(id.as_uuid().to_string())
+        .bind(revision.lang.as_str())
+        .bind(i64::from(next(revision.revision)?))
+        .bind(fr_source)
+        .bind(origin_source.map(|_| lang.as_str()))
+        .bind(origin_source)
+        .bind(editor.agent().as_uuid().to_string())
+        .bind(i64::from(revision.revision))
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE responses SET source_lang = $2 WHERE id = $1::uuid")
+        .bind(id.as_uuid().to_string())
+        .bind(lang.as_str())
+        .execute(&mut *tx)
+        .await?;
+    let count = i64::try_from(kept.len()).unwrap_or(i64::MAX);
+    audit::append(&mut tx, &entry_with(editor, "response.origin_changed", id, &[("kept", AuditValue::Int(count))])?)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Archive (`response.archived`) ou restaure (`response.restored`) une réponse, sans rien supprimer.

@@ -173,7 +173,8 @@ async fn ac_p1_t12_response_page_shows_languages(pool: PgPool) -> R<()> {
     .await?;
     let html = get(&app, &page, &agent).await?.1;
     let count = |needle: &str| html.matches(needle).count();
-    assert_eq!((count(r#"name="lang" value="fr""#), count(r#"name="lang" value="de""#)), (1, 1), "{html}");
+    // Un formulaire de texte par langue ; l'allemand, traduction à jour, porte aussi « Faire de cette langue l'original ».
+    assert_eq!((count(r#"name="lang" value="fr""#), count(r#"name="lang" value="de""#)), (1, 2), "{html}");
     assert!(html.contains(">Deutsch</textarea>") && html.find("value=\"en\"") < html.find("value=\"de\""), "{html}");
     for missing in ["/responses/00000000-0000-7000-8000-000000000000", "/responses/pas-un-id"] {
         assert_eq!(get(&app, missing, &agent).await?.0, StatusCode::NOT_FOUND, "{missing}");
@@ -473,5 +474,75 @@ async fn ac_p1_t21_passage_email_and_known_sources(pool: PgPool) -> R<()> {
     let html = get(&app, &page, &agent).await?.1;
     let ar = section_of(&html, "ar")?;
     assert!(ar.contains("passage-review") && !ar.contains("L&#39;original disait"), "{ar}");
+    Ok(())
+}
+
+/// P1-T21f4b (ADR 0022 point 2) : « Faire de cette langue l'original » n'est offert qu'à une traduction à jour et à qui
+/// peut modifier la réponse ; le geste change l'original ; refus d'une traduction à revoir ou d'une lecture périmée ;
+/// « Ajouter une langue » ouvre la section d'une langue de la liste de l'outil seulement.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_change_origin_and_add_language(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    create(&app, &agent, "Changer l'heure", "agents").await?;
+    let id = id_of(&pool, "Changer l'heure").await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/origin"));
+    let revise_to = format!("/responses/{id}/revise");
+    for sent in [revise("en", "", "1", "See [help](https://example.org/aide/heure)."), revise("ar", "", "1", "انظر.")]
+    {
+        assert_eq!(post(&app, &revise_to, &agent, &sent, true).await?.0, StatusCode::OK);
+    }
+    let fr2 = revise("fr", "1", "", "Voir [l'aide](https://example.org/aide/heure).\n\nMerci.");
+    assert_eq!(post(&app, &revise_to, &agent, &fr2, true).await?.0, StatusCode::OK);
+    let sent = revise("en", "1", "2", "See [help](https://example.org/aide/heure).\n\nThanks.");
+    assert_eq!(post(&app, &revise_to, &agent, &sent, true).await?.0, StatusCode::OK);
+    // L'anglais, à jour, porte le geste ; l'arabe, à revoir, et le français, original, non.
+    let html = get(&app, &page, &agent).await?.1;
+    assert!(
+        section_of(&html, "en")?.contains(r#"action="/responses/"#) && section_of(&html, "en")?.contains("/origin")
+    );
+    assert!(!section_of(&html, "ar")?.contains("/origin") && !section_of(&html, "fr")?.contains("/origin"), "{html}");
+    let to =
+        |lang: &str, expected: &str, source: &str| form(&[("lang", lang), ("expected", expected), ("source", source)]);
+    let (code, _, html) = post(&app, &target, &agent, &to("ar", "1", "2"), true).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(html.contains("entièrement à jour"), "{html}");
+    assert_eq!(post(&app, &target, &agent, &to("en", "1", "2"), true).await?.0, StatusCode::CONFLICT);
+    for bad in [to("xx", "2", "2"), to("en", "", "2"), to("en", "2", "")] {
+        assert_eq!(post(&app, &target, &agent, &bad, true).await?.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(post(&app, &target, &agent, &to("en", "2", "2"), false).await?.0, StatusCode::FORBIDDEN);
+    let other = signed_in(&app, &pool, "c@example.org", "agent").await?;
+    assert_eq!(post(&app, &target, &other, &to("en", "2", "2"), true).await?.0, StatusCode::FORBIDDEN);
+    let (code, location, _) = post(&app, &target, &agent, &to("en", "2", "2"), true).await?;
+    assert_eq!((code, location), (StatusCode::OK, Some(page.clone())));
+    let origin: String = sqlx::query_scalar("SELECT source_lang FROM responses").fetch_one(&pool).await?;
+    assert_eq!(origin, "en");
+    let html = get(&app, &page, &agent).await?.1;
+    assert!(section_of(&html, "en")?.contains("responses-origin") || section_of(&html, "en")?.contains("Original"));
+    assert!(section_of(&html, "fr")?.contains("/origin"), "l'ancien original est une traduction à jour : {html}");
+    // Une traduction à jour dans une langue hors de la liste de la page ne porte pas le geste.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, \
+         source_fr_revision, origin_lang, origin_revision, body_sources, email_sources, author_id, created_at) \
+         SELECT response_id, 'sw', 1, body, body_links, email_body, email_links, source_fr_revision, origin_lang, \
+         origin_revision, body_sources, email_sources, author_id, created_at FROM response_revisions \
+         WHERE lang = 'fr' ORDER BY revision DESC LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    let html = get(&app, &page, &agent).await?.1;
+    assert!(section_of(&html, "fr")?.contains("/origin") && !section_of(&html, "sw")?.contains("/origin"), "{html}");
+    // Ajouter une langue : choix parmi celles qui n'ont pas de section ; section vide de l'allemand ; code hors liste ignoré.
+    assert!(
+        html.contains(r#"<select name="add">"#) && html.contains(r#"<option value="de" lang="de">Deutsch</option>"#)
+    );
+    assert!(!html.contains(r#"<option value="fr""#), "{html}");
+    let added = get(&app, &format!("{page}?add=de"), &agent).await?.1;
+    assert!(section_of(&added, "de")?.contains(r#"name="lang" value="de""#), "{added}");
+    assert!(!added.contains(r#"<option value="de""#), "{added}");
+    let ignored = get(&app, &format!("{page}?add=xx"), &agent).await?.1;
+    assert!(section_of(&ignored, "xx").is_err());
+    assert!(!get(&app, &page, &other).await?.1.contains(r#"<select name="add">"#), "sans droit, pas de choix");
     Ok(())
 }
