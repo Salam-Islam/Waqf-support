@@ -311,6 +311,7 @@ responses-error-denied = لا ينشئ ردًا عامًا أو إجراءً ر�
 responses-field-origin = لغة الأصل
 responses-error-origin = اختر لغة من القائمة.
 responses-team-origin = لغة الأصل للفريق
+responses-team-origin-field = اللغة المقترحة للردود الجديدة
 responses-team-origin-help = اللغة المقترحة لأصل كل ردّ جديد. تحتفظ الردود الموجودة بلغتها.
 responses-team-origin-save = حفظ اللغة
 responses-origin = الأصل

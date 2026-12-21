@@ -441,15 +441,19 @@ pub async fn revise(
     if change.source_revision.map(i64::from) != wanted {
         return Err(ResponsesError::Source);
     }
-    let source_lang = change.source_revision.is_some().then_some(origin.as_str());
+    // Original français : la colonne de la version précédente (`source_fr_revision`), qu'elle sait encore lire après un
+    // retour arrière ; autre original : `origin_lang` et `origin_revision` (migration 0053, « expand »).
+    let source = change.source_revision.map(i64::from);
+    let (fr_source, origin_source) = if origin == "fr" { (source, None) } else { (None, source) };
+    let origin_lang = origin_source.map(|_| origin.as_str());
     // La colonne est un `integer` : au-delà, la réponse ne prend plus de révision dans cette langue.
     let revision = change.expected.map_or(Some(1), |n| n.checked_add(1)).filter(|n| i32::try_from(*n).is_ok());
     let revision = revision.ok_or(ResponsesError::Conflict)?;
     let (common, email) = (change.translation.common(), change.translation.email());
     sqlx::query(
         "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links,
-                                         origin_lang, origin_revision, author_id, created_at)
-         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $11, $9, $10::uuid,
+                                         source_fr_revision, origin_lang, origin_revision, author_id, created_at)
+         VALUES ($2::uuid, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $11, $12, $10::uuid,
                  to_timestamp(0) + ($1 / 1000000) * interval '1 second' + ($1 % 1000000) * interval '1 microsecond')",
     )
     .bind(now.as_unix_micros())
@@ -460,9 +464,10 @@ pub async fn revise(
     .bind(links_json(common.links()))
     .bind(email.map(ResponseText::template))
     .bind(email.map(|email| links_json(email.links())))
-    .bind(change.source_revision.map(i64::from))
+    .bind(fr_source)
     .bind(editor.agent().as_uuid().to_string())
-    .bind(source_lang)
+    .bind(origin_lang)
+    .bind(origin_source)
     .execute(&mut *tx)
     .await
     .map_err(|error| match ResponsesError::from(error) {

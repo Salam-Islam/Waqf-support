@@ -675,6 +675,13 @@ async fn ac_p1_t21_previous_translations_still_read(pool: PgPool) -> R {
     assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]));
     assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", Some(1), Some(2)).await?, 2);
     assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    // Original français : la nouvelle traduction garde la colonne que la version précédente sait lire (retour arrière).
+    let written: (Option<i32>, Option<String>, Option<i32>) = sqlx::query_as(
+        "SELECT source_fr_revision, origin_lang, origin_revision FROM response_revisions WHERE lang = 'ar' AND revision = 2",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(written, (Some(2), None, None));
     Ok(())
 }
 

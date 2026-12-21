@@ -162,6 +162,9 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
     // Langue de l'original : une langue de la liste de l'outil, code exact ; absente, celle de l'équipe.
     let chosen = known_language(&draft.origin).and_then(|(code, _)| Locale::parse(code).ok());
     if chosen.is_none() && !draft.origin.is_empty() {
+        // Le formulaire repart de la langue de l'équipe, pas d'une valeur hors liste.
+        let mut draft = draft;
+        draft.origin.clear();
         let error = Some(("responses-field-origin", "responses-error-origin"));
         return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb.is_some(), error, draft).await;
     }

@@ -50,17 +50,17 @@
 {%- endfor %}
 </select></label>
 <label>{{ tr.msg("responses-body-origin") }}
-<textarea name="body" required maxlength="1200" rows="6" dir="auto" aria-describedby="body-help">{{ draft.body }}</textarea></label>
+<textarea name="body" required maxlength="1200" rows="6" lang="{{ draft.origin }}" dir="auto" aria-describedby="body-help">{{ draft.body }}</textarea></label>
 <p class="hint" id="body-help">{{ tr.msg("responses-body-help") }}</p>
 <label>{{ tr.msg("responses-field-email") }}
-<textarea name="email" maxlength="5000" rows="8" dir="auto" aria-describedby="email-help">{{ draft.email }}</textarea></label>
+<textarea name="email" maxlength="5000" rows="8" lang="{{ draft.origin }}" dir="auto" aria-describedby="email-help">{{ draft.email }}</textarea></label>
 <p class="hint" id="email-help">{{ tr.msg("responses-email-help") }}</p>
 <p><button class="button-dark">{{ tr.msg("responses-create") }}</button></p>
 </form>
 {%- if kb_editor %}
 <h2 id="team-origin">{{ tr.msg("responses-team-origin") }}</h2>
 <form class="response-form" method="post" action="/responses/settings" hx-post="/responses/settings" hx-target="#main" hx-select="#main" hx-swap="outerHTML" aria-labelledby="team-origin">
-<label>{{ tr.msg("responses-field-origin") }}
+<label>{{ tr.msg("responses-team-origin-field") }}
 <select name="lang" aria-describedby="team-origin-help">
 {%- for (code, name) in languages %}
 <option lang="{{ code }}" value="{{ code }}"{% if *code == team_origin %} selected{% endif %}>{{ name }}</option>

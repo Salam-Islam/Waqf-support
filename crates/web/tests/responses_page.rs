@@ -267,6 +267,7 @@ async fn ac_p1_t21_create_with_origin(pool: PgPool) -> R<()> {
     let (code, _, html) = post(&app, "/responses", &agent, &wrong, true).await?;
     assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains(r#"role="alert""#) && html.contains(r#"value="Faux""#), "{html}");
+    assert!(html.contains(r#"value="en" selected>"#), "le choix repart de la langue de l'équipe : {html}");
     let origins: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT r.title, r.source_lang, v.lang FROM responses r JOIN response_revisions v ON v.response_id = r.id
          ORDER BY r.title",

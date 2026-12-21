@@ -179,9 +179,15 @@ pub(crate) async fn show(
         .map(|code| {
             let current = response.revisions.iter().find(|r| r.lang.as_str() == code);
             let (body, email) = current.map(|r| written(&r.translation)).unwrap_or_default();
-            // Une traduction d'un autre original que l'actuel compte comme à revoir depuis le début (`0`).
-            let cited = current.and_then(|r| r.source).map(|(lang, from)| if lang == origin { from } else { 0 });
-            let stale = cited.zip(origin_revision).filter(|(from, now)| from < now);
+            // Même règle que la liste et l'insertion : une traduction qui ne cite pas la dernière révision de l'original
+            // est à revoir ; une traduction sans source ou d'un autre original l'est depuis le début (`0`). L'original
+            // ne l'est jamais.
+            let cited = |r: &responses::Revision| match r.source {
+                Some((lang, from)) if lang == origin => from,
+                _ => 0,
+            };
+            let translation = current.filter(|r| r.lang != origin);
+            let stale = translation.map(cited).zip(origin_revision).filter(|(from, last)| from != last);
             let name =
                 LANGUAGES.iter().find(|(c, _)| *c == code).map_or_else(|| code.clone(), |(_, n)| (*n).to_owned());
             let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);

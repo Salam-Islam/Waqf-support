@@ -311,6 +311,7 @@ responses-error-denied = only editors create a public response or an official pr
 responses-field-origin = Language of the original
 responses-error-origin = choose a language from the list.
 responses-team-origin = Team's original language
+responses-team-origin-field = Language suggested for new responses
 responses-team-origin-help = Language suggested for the original of each new response. Existing responses keep theirs.
 responses-team-origin-save = Save the language
 responses-origin = Original

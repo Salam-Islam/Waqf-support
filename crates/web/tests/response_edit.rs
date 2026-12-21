@@ -283,6 +283,17 @@ async fn ac_p1_t21_edit_page_follows_origin(pool: PgPool) -> R<()> {
     let rows = revisions(&pool, &id).await?;
     assert_eq!(rows.last().map(|r| (r.0.as_str(), r.1, r.3)), Some(("fr", 2, Some(2))));
     assert!(!section_of(&get(&app, &page, &editor).await?.1, "fr")?.contains("badge-warn"));
+    // Une traduction sans source (écrite par la version précédente pendant un retour arrière) est à revoir, comme dans
+    // la liste ; l'original ne l'est jamais.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, author_id, created_at)
+         SELECT id, 'en', 1, 'The adhan.', owner_id, now() FROM responses",
+    )
+    .execute(&pool)
+    .await?;
+    let html = get(&app, &page, &editor).await?.1;
+    assert!(section_of(&html, "en")?.contains("(0 → 2)"), "{html}");
+    assert!(!section_of(&html, "ar")?.contains("badge-warn"), "{html}");
     Ok(())
 }
 
