@@ -759,5 +759,30 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
     let response = responses::get(&mut conn, id).await?;
     let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
     assert!(!response.late(ar));
+    // Seul le texte d'email, puis seul un lien, changent : la traduction est à revoir chaque fois.
+    for (expected, common, email) in [
+        (3, "Bonjour.\n\nOuvrez les réglages.", Some("Bonjour {{contact.prenom}},")),
+        (4, "Bonjour.\n\nOuvrez [l'aide](https://example.org/aide/heure).", Some("Bonjour {{contact.prenom}},")),
+    ] {
+        let change = Revise {
+            lang: locale("fr")?,
+            expected: Some(expected),
+            translation: translation(common, email)?,
+            source_revision: None,
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]), "{expected}");
+        let response = responses::get(&mut conn, id).await?;
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        assert!(response.late(ar), "{expected}");
+        let change = Revise {
+            lang: locale("ar")?,
+            expected: Some(expected - 2),
+            translation: translation("مرحبا.\n\nافتحوا الإعدادات.", None)?,
+            source_revision: Some(expected + 1),
+        };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+        assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]), "{expected}");
+    }
     Ok(())
 }

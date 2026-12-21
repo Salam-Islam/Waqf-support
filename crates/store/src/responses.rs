@@ -153,8 +153,9 @@ impl Response {
     /// Traduction à revoir (ADR 0022) : elle ne traduit pas le texte en vigueur de l'original. Un retour de l'original à
     /// un texte déjà traduit la remet à jour. L'original ne l'est jamais. Même règle que `Summary::late`.
     pub fn late(&self, revision: &Revision) -> bool {
-        revision.lang != self.source_lang
-            && revision.source_text.as_ref() != self.original().map(|original| &original.translation)
+        // Sans original lisible ni texte cité, rien n'est à jour (comme dans la liste).
+        let original = self.original().map(|original| &original.translation);
+        revision.lang != self.source_lang && revision.source_text.as_ref().zip(original).is_none_or(|(s, o)| s != o)
     }
 
     /// Passages d'une traduction face à l'original en vigueur, texte commun puis texte d'email ; `None` pour
@@ -726,19 +727,19 @@ pub async fn list(conn: &mut PgConnection) -> Result<Listed, ResponsesError> {
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "SELECT r.id::text, r.title, r.scope, r.official, r.owner_id::text, r.archived_at IS NOT NULL, r.source_lang,
                 ARRAY(SELECT DISTINCT v.lang FROM response_revisions v WHERE v.response_id = r.id ORDER BY v.lang),
-                ARRAY(SELECT DISTINCT ON (v.lang) v.lang FROM response_revisions v
+                ARRAY(SELECT v.lang
+                      FROM (SELECT DISTINCT ON (lang) * FROM response_revisions
+                            WHERE response_id = r.id ORDER BY lang, revision DESC) v
                       LEFT JOIN response_revisions s ON s.response_id = v.response_id
                         AND s.lang = coalesce(v.origin_lang, v.source_lang)
                         AND s.revision = coalesce(v.origin_revision, v.source_fr_revision)
-                      WHERE v.response_id = r.id AND v.lang <> r.source_lang
-                        AND NOT EXISTS (SELECT 1 FROM response_revisions o
-                                        WHERE o.response_id = r.id AND o.lang = r.source_lang
-                                          AND o.revision = (SELECT max(f.revision) FROM response_revisions f
-                                                            WHERE f.response_id = r.id AND f.lang = r.source_lang)
-                                          AND (o.body, o.body_links, o.email_body, o.email_links)
-                                              IS NOT DISTINCT FROM (s.body, s.body_links, s.email_body, s.email_links))
-                        AND v.revision = (SELECT max(w.revision) FROM response_revisions w
-                                          WHERE w.response_id = r.id AND w.lang = v.lang)
+                      LEFT JOIN LATERAL (SELECT o.body, o.body_links, o.email_body, o.email_links FROM response_revisions o
+                                         WHERE o.response_id = r.id AND o.lang = r.source_lang
+                                         ORDER BY o.revision DESC LIMIT 1) o ON true
+                      WHERE v.lang <> r.source_lang
+                        AND (o.body IS NULL OR s.body IS NULL
+                             OR (o.body, o.body_links, o.email_body, o.email_links)
+                                IS DISTINCT FROM (s.body, s.body_links, s.email_body, s.email_links))
                       ORDER BY v.lang)
          FROM responses r ORDER BY r.archived_at IS NOT NULL, lower(r.title), r.title, r.id LIMIT $1",
     )

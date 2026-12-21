@@ -68,55 +68,94 @@ pub struct PassageRow {
 }
 
 /// Compare les passages de l'original en vigueur à ceux d'une traduction, dont le i-ième traduit `sources[i]` (pas de
-/// source connue au-delà de `sources`). Les lignes suivent l'ordre de l'original ; un passage traduit est à jour quand
-/// sa source se retrouve dans l'original, dans l'ordre (le premier possible). Entre deux passages à jour, l'original et
-/// la traduction restants se répondent dans l'ordre (à revoir) ; un passage de l'original en trop est à traduire, une
-/// traduction en trop est à retirer.
+/// source connue au-delà de `sources`). Les lignes suivent l'ordre de l'original, puis viennent les passages à retirer.
+/// 1. À jour : la plus longue suite de passages dont la source est le passage de l'original, dans l'ordre (à égalité,
+///    la plus tardive dans l'original).
+/// 2. Déplacé : un passage de l'original resté seul prend la première traduction restante de même source ; il est à
+///    revoir (sa place a changé).
+/// 3. Les passages restants se répondent dans l'ordre (à revoir) ; un passage de l'original en trop est à traduire, une
+///    traduction en trop est à retirer.
 pub fn compare(original: &[String], translation: &[String], sources: &[String]) -> Vec<PassageRow> {
     let sources = sources.iter().map(Some).chain(std::iter::repeat(None));
     let pairs: Vec<(&String, Option<&String>)> = translation.iter().zip(sources).collect();
-    let mut rows = Vec::new();
-    let mut rest = pairs.as_slice();
-    let mut pending: Vec<&String> = Vec::new();
-    for passage in original {
-        let Some(at) = rest.iter().position(|(_, source)| *source == Some(passage)) else {
-            pending.push(passage);
-            continue;
-        };
-        let (gap, after) = rest.split_at(at);
-        flush(&mut rows, &pending, gap);
-        pending.clear();
-        if let Some(((text, source), tail)) = after.split_first() {
-            rows.push(PassageRow {
-                state: PassageState::UpToDate,
-                original: Some(passage.clone()),
-                translation: Some((*text).clone()),
-                source: source.cloned(),
-            });
-            rest = tail;
+    let mut assigned: Vec<Option<(usize, PassageState)>> = vec![None; original.len()];
+    let mut used = vec![false; pairs.len()];
+    let mut assign = |assigned: &mut Vec<Option<(usize, PassageState)>>, i: usize, j: usize, state| {
+        if let (Some(slot), Some(taken)) = (assigned.get_mut(i), used.get_mut(j)) {
+            *slot = Some((j, state));
+            *taken = true;
+        }
+    };
+    for (i, j) in in_order(original, &pairs) {
+        assign(&mut assigned, i, j, PassageState::UpToDate);
+    }
+    let free = |assigned: &[Option<(usize, PassageState)>]| -> Vec<usize> {
+        let taken: Vec<usize> = assigned.iter().flatten().map(|(j, _)| *j).collect();
+        (0..pairs.len()).filter(|j| !taken.contains(j)).collect()
+    };
+    for (i, passage) in original.iter().enumerate() {
+        if assigned.get(i).is_some_and(Option::is_none) {
+            let moved = free(&assigned).into_iter().find(|j| pairs.get(*j).is_some_and(|(_, s)| *s == Some(passage)));
+            if let Some(j) = moved {
+                assign(&mut assigned, i, j, PassageState::ToReview);
+            }
         }
     }
-    flush(&mut rows, &pending, rest);
+    let alone: Vec<usize> = (0..original.len()).filter(|i| assigned.get(*i).is_some_and(Option::is_none)).collect();
+    for (i, j) in alone.into_iter().zip(free(&assigned)) {
+        assign(&mut assigned, i, j, PassageState::ToReview);
+    }
+    let row = |state, original: Option<&String>, pair: Option<&(&String, Option<&String>)>| PassageRow {
+        state,
+        original: original.cloned(),
+        translation: pair.map(|(text, _)| (*text).clone()),
+        source: pair.and_then(|(_, source)| source.cloned()),
+    };
+    let mut rows: Vec<PassageRow> = original
+        .iter()
+        .zip(&assigned)
+        .map(|(passage, slot)| match slot {
+            Some((j, state)) => row(*state, Some(passage), pairs.get(*j)),
+            None => row(PassageState::ToTranslate, Some(passage), None),
+        })
+        .collect();
+    rows.extend(free(&assigned).into_iter().map(|j| row(PassageState::Orphan, None, pairs.get(j))));
     rows
 }
 
-/// Passages de l'original et de la traduction restés sans correspondance entre deux passages à jour.
-fn flush(rows: &mut Vec<PassageRow>, original: &[&String], translation: &[(&String, Option<&String>)]) {
-    let width = original.len().max(translation.len());
-    for i in 0..width {
-        let (passage, translated) = (original.get(i), translation.get(i));
-        let state = match (passage, translated) {
-            (Some(_), Some(_)) => PassageState::ToReview,
-            (Some(_), None) => PassageState::ToTranslate,
-            _ => PassageState::Orphan,
-        };
-        rows.push(PassageRow {
-            state,
-            original: passage.map(|p| (*p).clone()),
-            translation: translated.map(|(text, _)| (*text).clone()),
-            source: translated.and_then(|(_, source)| source.cloned()),
-        });
+/// Plus longue suite de passages (indice dans l'original, indice dans la traduction) dont la source est le passage de
+/// l'original, dans l'ordre des deux. Tableau borné par le nombre de passages (au plus `RESPONSE_PASSAGES_MAX` chacun
+/// après `split`).
+fn in_order(original: &[String], pairs: &[(&String, Option<&String>)]) -> Vec<(usize, usize)> {
+    let (n, m) = (original.len(), pairs.len());
+    let same = |i: usize, j: usize| original.get(i).is_some_and(|o| pairs.get(j).is_some_and(|(_, s)| *s == Some(o)));
+    let at = |table: &[Vec<usize>], i: usize, j: usize| table.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0);
+    // table[i][j] : longueur de la plus longue suite commune de original[i..] et pairs[j..].
+    let mut table = vec![vec![0; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let value =
+                if same(i, j) { at(&table, i + 1, j + 1) + 1 } else { at(&table, i + 1, j).max(at(&table, i, j + 1)) };
+            if let Some(cell) = table.get_mut(i).and_then(|row| row.get_mut(j)) {
+                *cell = value;
+            }
+        }
     }
+    let (mut i, mut j, mut found) = (0, 0, Vec::new());
+    for _ in 0..n + m {
+        if i >= n || j >= m {
+            break;
+        }
+        if same(i, j) {
+            found.push((i, j));
+            (i, j) = (i + 1, j + 1);
+        } else if at(&table, i + 1, j) >= at(&table, i, j + 1) {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    found
 }
 
 /// Une langue est validée quand chacun de ses passages est à jour (ADR 0022 point 5).

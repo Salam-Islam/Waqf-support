@@ -2,7 +2,7 @@
 
 use domain::limits;
 use domain::response::{AllowedLinks, ResponseError, ResponseText, TextKind};
-use domain::response_passage::{PassageRow, PassageState, compare, split, validated};
+use domain::response_passage::{PassageRow, PassageState, compare, count, split, validated};
 use proptest::prelude::*;
 
 fn v(items: &[&str]) -> Vec<String> {
@@ -32,14 +32,15 @@ fn ac_p1_t21_passages_split_on_blank_lines() {
 fn ac_p1_t21_text_with_too_many_passages_refused() {
     let allowed = AllowedLinks::parse(&[]).unwrap_or_default();
     let text = |n: usize| (1..=n).map(|i| format!("P{i}")).collect::<Vec<_>>().join("\n\n");
-    assert!(ResponseText::parse(&text(limits::RESPONSE_PASSAGES_MAX), TextKind::Common, &allowed).is_ok());
+    assert!(ResponseText::parse_input(&text(limits::RESPONSE_PASSAGES_MAX), TextKind::Common, &allowed).is_ok());
     assert_eq!(
-        ResponseText::parse(&text(limits::RESPONSE_PASSAGES_MAX + 1), TextKind::Common, &allowed).err(),
+        ResponseText::parse_input(&text(limits::RESPONSE_PASSAGES_MAX + 1), TextKind::Common, &allowed).err(),
         Some(ResponseError::TooManyPassages)
     );
-    // Un texte déjà enregistré se relit quand même (aucune réponse ne devient illisible).
-    let stored = ResponseText::from_stored(&text(limits::RESPONSE_PASSAGES_MAX + 1), &[], TextKind::Common);
-    assert!(stored.is_ok());
+    // Seule la saisie est bornée : un texte déjà enregistré, une version du bot ou un fichier d'échange se relisent.
+    let long = text(limits::RESPONSE_PASSAGES_MAX + 1);
+    assert!(ResponseText::parse(&long, TextKind::Common, &allowed).is_ok());
+    assert!(ResponseText::from_stored(&long, &[], TextKind::Common).is_ok());
 }
 
 /// Scénarios de l'ADR 0022 : chaque passage de la traduction (`translation[i]`) traduit `sources[i]`, le texte du
@@ -70,11 +71,18 @@ fn ac_p1_t21_passage_states_follow_adr_scenarios() {
     // On ajoute un paragraphe : il est à traduire, le reste garde son état.
     let added = v(&["Bonjour.", "Ouvrez les réglages.", "Redémarrez l'écran.", "Merci."]);
     assert_eq!(states(&compare(&added, &translation, &original)), [UpToDate, UpToDate, ToTranslate, UpToDate]);
-    // On retire un paragraphe : sa traduction reste, à retirer.
+    // On retire un paragraphe : sa traduction reste, à retirer (après les passages de l'original).
     let removed = v(&["Bonjour.", "Merci."]);
-    assert_eq!(states(&compare(&removed, &translation, &original)), [UpToDate, Orphan, UpToDate]);
+    let rows = compare(&removed, &translation, &original);
+    assert_eq!(states(&rows), [UpToDate, UpToDate, Orphan]);
+    assert_eq!(rows.last().and_then(|r| r.translation.clone()).as_deref(), Some("Open the settings."));
     // On revient à l'ancien texte : la traduction redevient à jour d'elle-même.
     assert!(validated(&compare(&original, &translation, &original)));
+    // Paragraphes échangés : un seul déplacé est à revoir à sa nouvelle place ; aucune bonne traduction « à retirer ».
+    let swapped = v(&["Ouvrez les réglages.", "Bonjour.", "Merci."]);
+    assert_eq!(states(&compare(&swapped, &translation, &original)), [ToReview, UpToDate, UpToDate]);
+    let moved = v(&["Merci.", "Bonjour.", "Ouvrez les réglages."]);
+    assert_eq!(states(&compare(&moved, &translation, &original)), [ToReview, UpToDate, UpToDate]);
     // Une traduction sans source connue pour un passage : jamais à jour.
     assert_eq!(states(&compare(&original, &translation, &original[..2])), [UpToDate, UpToDate, ToReview]);
 }
@@ -83,22 +91,57 @@ fn passages() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec(prop_oneof![Just("a"), Just("b"), Just("c"), Just("d")].prop_map(str::to_owned), 0..8)
 }
 
+fn count_of(items: &[String], wanted: &str) -> usize {
+    items.iter().filter(|item| *item == wanted).count()
+}
+
 proptest! {
     /// L'état ne ment pas : la langue est validée si et seulement si chaque passage traduit exactement le passage de
-    /// l'original à la même place ; chaque passage de l'original et de la traduction paraît une fois, dans l'ordre.
+    /// l'original à la même place ; chaque passage de l'original paraît une fois, dans l'ordre, et chaque passage de la
+    /// traduction une fois ; « à jour » veut dire que la source est le passage de l'original de la ligne (même texte sans
+    /// être à jour : passage déplacé, à revoir) ; « à retirer »,
+    /// que l'original n'a plus assez de passages de ce texte ; il n'y a jamais à la fois un passage à traduire et un
+    /// passage à retirer (ils se répondraient).
     #[test]
     fn prop_p1_t21_passage_state_is_honest(original in passages(), sources in passages(), extra in 0usize..3) {
         let translation: Vec<String> = (0..sources.len() + extra).map(|i| format!("t{i}")).collect();
         let rows = compare(&original, &translation, &sources);
-        let equal = sources == original && extra == 0;
-        prop_assert_eq!(validated(&rows), equal);
+        prop_assert_eq!(validated(&rows), sources == original && extra == 0);
         let seen_original: Vec<String> = rows.iter().filter_map(|r| r.original.clone()).collect();
         prop_assert_eq!(seen_original, original.clone());
-        let seen_translation: Vec<String> = rows.iter().filter_map(|r| r.translation.clone()).collect();
-        prop_assert_eq!(seen_translation, translation);
+        let mut seen_translation: Vec<String> = rows.iter().filter_map(|r| r.translation.clone()).collect();
+        seen_translation.sort();
+        let mut all = translation.clone();
+        all.sort();
+        prop_assert_eq!(seen_translation, all);
         for row in &rows {
-            let up = row.state == PassageState::UpToDate;
-            prop_assert_eq!(up, row.original.is_some() && row.original == row.source);
+            // À jour : la source est le passage de la ligne ; même texte mais pas à jour : déplacé, donc à revoir.
+            let same = row.original.is_some() && row.original == row.source;
+            if row.state == PassageState::UpToDate {
+                prop_assert!(same);
+            } else if same {
+                prop_assert_eq!(row.state, PassageState::ToReview);
+            }
+            if row.state == PassageState::Orphan {
+                let source = row.source.clone().unwrap_or_default();
+                prop_assert!(row.source.is_none() || count_of(&original, &source) < count_of(&sources, &source));
+            }
         }
+        let has = |state| rows.iter().any(|r| r.state == state);
+        prop_assert!(!(has(PassageState::ToTranslate) && has(PassageState::Orphan)));
+    }
+
+    /// Le découpage garde chaque passage, au plus `RESPONSE_PASSAGES_MAX`, et `count` dit combien il y en a.
+    #[test]
+    fn prop_p1_t21_split_matches_count(lines in prop::collection::vec(prop_oneof![
+        Just(""), Just(" "), Just("\t"), Just("a"), Just("b c"), Just("  d")
+    ], 0..60)) {
+        let text = lines.join("\n");
+        let parts = split(&text);
+        prop_assert_eq!(parts.len(), count(&text).min(limits::RESPONSE_PASSAGES_MAX));
+        prop_assert!(parts.iter().all(|p| !p.trim().is_empty()));
+        let kept: String = text.split('\n').filter(|l| !l.trim().is_empty()).collect();
+        let rebuilt: String = parts.iter().flat_map(|p| p.split('\n')).filter(|l| !l.trim().is_empty()).collect();
+        prop_assert_eq!(rebuilt, kept);
     }
 }
