@@ -506,3 +506,55 @@ async fn ac_p1_t21_insert_falls_back_to_origin(pool: PgPool) -> R<()> {
     assert_eq!((got["lang"].clone(), got["late"].clone()), (serde_json::json!("fr"), serde_json::json!(true)));
     Ok(())
 }
+
+/// P1-T21f5 (ADR 0022 point 7) : le titre d'une traduction s'écrit sur la page de la réponse ; la liste d'insertion
+/// donne le titre de la langue de l'interface s'il existe (sinon celui de l'original, avec sa langue) et tous les
+/// titres, pour chercher dans chacun ; un titre mal formé est refusé et la saisie reste à l'écran.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_titles_per_language_in_list(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
+    create(&app, &editor, "Horaires", "public").await?;
+    let id = id_of(&pool, "Horaires").await?;
+    let target = format!("/responses/{id}/revise");
+    let titled = |lang: &str, title: &str, body: &str| {
+        form(&[("lang", lang), ("expected", ""), ("source", "1"), ("title", title), ("body", body), ("email", "")])
+    };
+    let (code, _, html) = post(&app, &target, &editor, &titled("en", "two\tparts", "See."), true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains(r#"value="two	parts""#) && html.contains(r#"role="alert""#), "{html}");
+    assert!(html.contains("de 1 à 80 caractères, sur une seule ligne."), "{html}");
+    for sent in [titled("en", " Prayer times ", "See."), titled("ar", "", "انظر.")] {
+        assert_eq!(post(&app, &target, &editor, &sent, true).await?.0, StatusCode::OK, "{sent}");
+    }
+    let titles: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT lang, title FROM response_revisions WHERE lang <> 'fr' ORDER BY lang")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(titles, [("ar".to_owned(), None), ("en".to_owned(), Some("Prayer times".to_owned()))]);
+    let page = get(&app, &format!("/responses/{id}"), &editor).await?.1;
+    assert!(page.contains(r#"value="Prayer times""#), "{page}");
+    let number = conversation(&pool, Some("Yusuf"), Some("ar")).await?;
+    let list = format!("/c/{number}/responses");
+    // Interface en français : le titre de l'original ; tous les titres pour la recherche.
+    let listed = json(&get(&app, &list, &editor).await?.1)?;
+    let row = listed["rows"].as_array().and_then(|rows| rows.first()).ok_or("ligne")?;
+    assert_eq!(
+        (row["title"].clone(), row["title_lang"].clone()),
+        (serde_json::json!("Horaires"), serde_json::json!("fr"))
+    );
+    assert_eq!(row["titles"], serde_json::json!(["Horaires", "Prayer times"]));
+    // Interface en anglais : le titre anglais.
+    let request = Request::get(&list)
+        .header(header::COOKIE, &editor.cookies)
+        .header(header::ACCEPT_LANGUAGE, "en")
+        .body(Body::empty())?;
+    let res = app.clone().oneshot(request).await?;
+    let listed = json(&String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?)?;
+    let row = listed["rows"].as_array().and_then(|rows| rows.first()).ok_or("ligne")?;
+    assert_eq!(
+        (row["title"].clone(), row["title_lang"].clone()),
+        (serde_json::json!("Prayer times"), serde_json::json!("en"))
+    );
+    Ok(())
+}

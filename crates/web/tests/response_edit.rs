@@ -502,8 +502,9 @@ async fn ac_p1_t21_change_origin_and_add_language(pool: PgPool) -> R<()> {
         section_of(&html, "en")?.contains(r#"action="/responses/"#) && section_of(&html, "en")?.contains("/origin")
     );
     assert!(!section_of(&html, "ar")?.contains("/origin") && !section_of(&html, "fr")?.contains("/origin"), "{html}");
-    let to =
-        |lang: &str, expected: &str, source: &str| form(&[("lang", lang), ("expected", expected), ("source", source)]);
+    let to = |lang: &str, expected: &str, source: &str| {
+        form(&[("lang", lang), ("expected", expected), ("source", source), ("title", "Change the time")])
+    };
     let (code, _, html) = post(&app, &target, &agent, &to("ar", "1", "2"), true).await?;
     assert_eq!(code, StatusCode::CONFLICT);
     assert!(html.contains("entièrement à jour"), "{html}");
@@ -514,10 +515,17 @@ async fn ac_p1_t21_change_origin_and_add_language(pool: PgPool) -> R<()> {
     assert_eq!(post(&app, &target, &agent, &to("en", "2", "2"), false).await?.0, StatusCode::FORBIDDEN);
     let other = signed_in(&app, &pool, "c@example.org", "agent").await?;
     assert_eq!(post(&app, &target, &other, &to("en", "2", "2"), true).await?.0, StatusCode::FORBIDDEN);
+    // Sans titre dans la nouvelle langue : refus, avec le message.
+    let untitled = form(&[("lang", "en"), ("expected", "2"), ("source", "2"), ("title", " ")]);
+    let (code, _, html) = post(&app, &target, &agent, &untitled, true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("titre de la réponse dans cette langue"), "{html}");
     let (code, location, _) = post(&app, &target, &agent, &to("en", "2", "2"), true).await?;
     assert_eq!((code, location), (StatusCode::OK, Some(page.clone())));
     let origin: String = sqlx::query_scalar("SELECT source_lang FROM responses").fetch_one(&pool).await?;
     assert_eq!(origin, "en");
+    let title: String = sqlx::query_scalar("SELECT title FROM responses").fetch_one(&pool).await?;
+    assert_eq!(title, "Change the time");
     let html = get(&app, &page, &agent).await?.1;
     assert!(section_of(&html, "en")?.contains("responses-origin") || section_of(&html, "en")?.contains("Original"));
     assert!(section_of(&html, "fr")?.contains("/origin"), "l'ancien original est une traduction à jour : {html}");

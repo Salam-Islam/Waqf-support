@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use domain::response::{LanguageChoice, Values, choose_language, render};
+use domain::response::{LanguageChoice, ResponseTitle, Values, choose_language, render};
 use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
 use domain::{ConversationNumber, Locale, ResponseId};
 use serde_json::{Value, json};
@@ -75,6 +75,15 @@ fn languages(row: &Summary) -> Vec<Value> {
     langs.iter().map(|lang| json!({ "code": lang.as_str(), "late": row.late.contains(lang) })).collect()
 }
 
+/// Titre montré à l'agent (ADR 0022 point 7) : celui de la langue de son interface s'il existe, sinon celui de
+/// l'original ; avec le code de sa langue.
+fn shown_title<'a>(row: &'a Summary, ui: &str) -> (&'a str, &'a str) {
+    match row.titles.iter().find(|(lang, _)| lang.as_str() == ui) {
+        Some((lang, title)) => (title.as_str(), lang.as_str()),
+        None => (row.title.as_str(), row.source_lang.as_str()),
+    }
+}
+
 /// Langue de la demande, si elle est connue et bien écrite.
 fn contact_language(context: &InsertContext) -> Option<Locale> {
     context.language.as_deref().and_then(|code| Locale::parse(code).ok())
@@ -84,6 +93,7 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
     if let Err(res) = rights(&state, &headers).await {
         return *res;
     }
+    let ui = state.i18n.negotiate(&headers).lang().to_owned();
     let Ok(number) = ConversationNumber::parse(&number, &state.settings.conversation_prefix) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -108,9 +118,16 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
                         LanguageChoice::Fallback(lang) => (Some(lang), true),
                         LanguageChoice::Missing => (None, false),
                     };
+                    let (title, title_lang) = shown_title(row, &ui);
                     json!({
                         "id": row.id.as_uuid().hyphenated().to_string(),
-                        "title": row.title.as_str(),
+                        "title": title,
+                        "title_lang": title_lang,
+                        // Tous les titres, celui de l'original compris : la recherche les lit tous.
+                        "titles": std::iter::once(&row.title)
+                            .chain(row.titles.iter().map(|(_, t)| t))
+                            .map(ResponseTitle::as_str)
+                            .collect::<Vec<_>>(),
                         "langs": languages(row),
                         "pick": pick.map(|lang| lang.as_str().to_owned()),
                         "fallback": fallback,

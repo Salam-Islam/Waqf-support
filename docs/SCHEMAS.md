@@ -688,6 +688,7 @@ erDiagram
     int origin_revision FK
     text_array body_sources
     text_array email_sources
+    text title
   }
   team_settings {
     boolean singleton PK

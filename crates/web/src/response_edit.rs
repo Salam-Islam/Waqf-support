@@ -11,12 +11,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
-use domain::response::{ResponseScope, Translation};
+use domain::response::{ResponseScope, ResponseTitle, Translation};
 use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
-use store::responses::{self, Editor, Response as Stored, ResponseState, ResponsesError, Revise};
+use store::responses::{self, Editor, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
@@ -31,9 +31,10 @@ struct Block {
     revision: Option<u32>,
     /// L'original de la réponse (langue d'origine) : il ne cite aucune source.
     origin: bool,
-    /// Texte commun et texte d'email en vigueur, sous la forme où on les écrit.
+    /// Texte commun et texte d'email en vigueur, sous la forme où on les écrit ; titre propre à la langue (vide : aucun).
     body: String,
     email: String,
+    title: String,
     /// Traduction qui ne traduit pas la dernière révision de l'original : (celle qu'elle traduit, la dernière).
     stale: Option<(u32, u32)>,
     refused: Option<Refused>,
@@ -87,6 +88,7 @@ pub(crate) struct Refused {
     error: (&'static str, &'static str),
     body: String,
     email: String,
+    title: String,
 }
 
 #[derive(Template)]
@@ -263,7 +265,8 @@ pub(crate) async fn show(
             let listed = LANGUAGES.iter().any(|(c, _)| *c == code);
             let may_lead = listed && !origin && current.is_some() && passages.iter().all(|p| p.kind == "ok");
             let revision = current.map(|r| r.revision);
-            Block { code, name, revision, origin, body, email, stale, refused, passages, may_lead }
+            let title = current.and_then(|r| r.title.as_ref()).map(|t| t.as_str().to_owned()).unwrap_or_default();
+            Block { code, name, revision, origin, body, email, title, stale, refused, passages, may_lead }
         })
         .collect();
     let can_manage = editor.may_edit(response.scope, response.official, response.owner);
@@ -341,16 +344,30 @@ pub(crate) async fn revise(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let (body, email) = (field(&form, "body"), field(&form, "email"));
+    let (body, email, title) = (field(&form, "body"), field(&form, "email"), field(&form, "title"));
     let refuse = |status, error| {
-        let refused = Refused { error, body: body.clone(), email: email.clone() };
+        let refused = Refused { error, body: body.clone(), email: email.clone(), title: title.clone() };
         show(&state, &headers, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
     };
     let translation = match translation(&state, &body, &email) {
         Ok(translation) => translation,
         Err(error) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, error).await,
     };
-    let change = Revise { lang, expected, translation, source_revision: source, passage_sources: None };
+    // Titre dans cette langue, facultatif (P1-T21f5) : vide = celui de l'original.
+    let title = match title.trim() {
+        "" => None,
+        written => match ResponseTitle::parse(written) {
+            Ok(title) => Some(title),
+            Err(_) => {
+                return refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    ("responses-field-title-lang", "responses-error-title"),
+                )
+                .await;
+            }
+        },
+    };
+    let change = Revise { lang, expected, translation, source_revision: source, passage_sources: None, title };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
@@ -446,6 +463,7 @@ pub(crate) async fn passage(
         translation,
         source_revision: Some(source),
         passage_sources: Some(sources),
+        title: current.title.clone(),
     };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
@@ -488,12 +506,23 @@ pub(crate) async fn origin(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    // Titre de la réponse dans sa nouvelle langue d'origine (P1-T21f5) : jamais un titre écrit dans une autre langue.
+    let Ok(title) = ResponseTitle::parse(&field(&form, "title")) else {
+        return alert(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-origin-title").await;
+    };
     let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::set_origin(&mut conn, editor, id, lang, source, expected, state.clock.now()).await
+        responses::set_origin(
+            &mut conn,
+            editor,
+            id,
+            &NewOrigin { lang, expected_origin: source, expected, title },
+            state.clock.now(),
+        )
+        .await
     };
-    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
     match done.await {
         Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
         Err(ResponsesError::Denied) => alert(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
