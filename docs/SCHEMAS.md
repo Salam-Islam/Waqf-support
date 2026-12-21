@@ -8,7 +8,7 @@ les crates (§3), les tâches de fond (§4) et les tables (§9). Un changement d
 `crates/app/src/main.rs` ou d'une migration qui n'est pas reporté ici fait échouer le test. Les autres schémas se relisent à la main,
 avec la liste de la section 12.
 
-**En bref** (état de `main` au 14 déc. 2026) :
+**En bref** (état de `main` au 21 déc. 2026) :
 
 | Brique | Ce que c'est | Où le voir |
 |---|---|---|
@@ -18,6 +18,7 @@ avec la liste de la section 12.
 | Copie des images | `render`, même image, conteneur sans réseau ni secret | §2, §5 |
 | Fichiers | brut des emails et pièces jointes, sur le disque du serveur | §2 |
 | Extérieur | la boîte mail du support (IMAP et SMTP), rien d'autre | §1 |
+| Personnes | quatre rôles emboîtés, huit droits en plus cochables sur un agent, des capacités typées | §13 |
 
 Il n'y a **ni Redis, ni file de messages, ni moteur de recherche, ni microservice** : la file d'envoi est une table (`outbox`), le
 registre des emails reçus en est une autre, et les fichiers sont sur disque.
@@ -72,7 +73,9 @@ flowchart LR
 
 Le serveur n'accepte aucune connexion entrante autre que HTTPS (et SSH pour le propriétaire). Il ne sort vers Internet que pour le
 courrier et le DNS (§2). Deux emails de contrôle partent aussi par la boîte du support quand ils sont activés (§4) : l'email
-canari, que l'outil s'envoie à lui-même, et l'empreinte quotidienne du journal d'audit, vers une adresse hors du serveur.
+canari, que l'outil s'envoie à lui-même, et l'empreinte quotidienne du journal d'audit, vers une adresse hors du serveur. Enfin,
+les annonces d'équipe (rôle changé, compte désactivé, alerte de sécurité d'un compte, alerte du bot) partent vers l'adresse de
+chaque membre concerné, par la même file d'envoi.
 
 ## 2. Déploiement : la pile de staging
 
@@ -173,7 +176,7 @@ flowchart TD
 | `store` | PostgreSQL (`PgRepo`, sessions, registre des emails, outbox, audit) et blobs sur disque | base, disque |
 | `mail` | IMAP, SMTP, analyse MIME, nettoyage HTML, composition, lecture des secrets des boîtes | réseau |
 | `authn` | Seule à créer un `Principal`, depuis une session utilisable, avec les droits en plus actifs ; exception : l'auteur d'une réponse en file, pour ses actions de macro (P1-T12e3) | via `store` |
-| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys | HTTP |
+| `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
 | `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `bot-first-version`, `audit-check` | tout |
@@ -365,6 +368,11 @@ L'outbox porte des identifiants et l'adresse du destinataire, figée au moment o
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
 qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 
+Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
+qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
+droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
+l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+
 ## 7. Machine à états d'une conversation
 
 Source : `domain::conversation::transition` (`crates/domain/src/conversation.rs`), seule définition des transitions. Prouvée par Kani.
@@ -426,7 +434,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 33 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 40 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -823,6 +831,8 @@ Présent en partie seulement :
 - **Notes internes** : `domain` sait décider `AddNote` (événement `InternalNoteAdded`) et la base a le type `internal_note`, mais aucune route ni aucun écran n'en écrit.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots tels quels (`strpos` sur `lower`), sans index ni plein texte, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Le plein texte et la normalisation de l'arabe restent à P2-T5. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
+- **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
+- **Mise à jour en direct** : la présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`) ; il n'y a pas de flux SSE.
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
@@ -838,7 +848,45 @@ Quand mettre ce fichier à jour, dans la même PR que le changement :
 | `domain::conversation::transition`, `jobs::timers` | §7 et la table d'`ARCHITECTURE.md` §5 | relecture |
 | `PgRepo::commit` | §8 | relecture |
 | `.github/workflows/ci.yml`, `deploy.sh`, `backup.sh` | §11 | relecture |
+| `domain::role`, `domain::rights`, `domain::authz`, `authn` (rôle, droit, droit en plus, capacité) | §13 | relecture |
 | une brique de la liste « pas encore dans le code » est livrée | « En bref », §1, §12 | relecture |
 
 Règles de dessin : Mermaid seulement (rendu par GitHub, relu comme du texte dans une PR) ; un schéma par question ; les noms sont ceux
 du code ; aucune couleur imposée (lisible en clair et en sombre) ; aucun nom de serveur, d'adresse ni de secret réel.
+
+## 13. Droits des personnes : rôles, droits en plus, capacités
+
+Sources : `crates/domain/src/role.rs`, `crates/domain/src/rights.rs`, `crates/domain/src/authz.rs`, `crates/authn/`, ADR 0020, `SPEC.md` §0.
+
+Un droit n'est **jamais stocké** : il se recalcule à chaque requête, depuis le rôle du compte et ses droits en plus encore valides.
+Une action sensible exige ensuite une capacité (`CanReply`, `CanManageTeam`…) que seul `domain::authz` sait fabriquer.
+
+```mermaid
+flowchart TB
+  session["Session vérifiée<br/>(authn)"] --> read["Lire en base : rôle, compte actif ou non,<br/>droits en plus non échus"]
+  read --> principal["Principal::new<br/>seul constructeur, réservé à authn"]
+  principal --> rights{"Droit D1 à D24 ?<br/>rôle suffisant, ou droit en plus coché"}
+  rights -->|non| refused["Refus, rien n'est écrit"]
+  rights -->|oui| key{"Droit marqué « clé » ?"}
+  key -->|oui| reauth["Passkey redemandée<br/>(/reauth)"]
+  key -->|non| cap["Capacité typée<br/>CanReply, CanAssign, CanManageTeam…"]
+  reauth --> cap
+  cap --> decide["Commande : domain::decide<br/>ou écriture du store"]
+```
+
+Les rôles sont **emboîtés** : chacun peut tout ce que peut le précédent.
+
+| Rôle | Ce qu'il ajoute (droits d'office) | Qui le donne |
+|---|---|---|
+| Lecteur (`viewer`) | voir les demandes (D1), voir le bot (D7), voir les chiffres (D15) | un administrateur |
+| Agent (`agent`) | traiter les demandes (D2), ses réponses types personnelles (D4), suivre et arrêter le bot (D8, D9) | un administrateur |
+| Administrateur (`admin`) | données d'une personne (D3), réponses types partagées et étiquettes (D5, D6), bot et centre d'aide (D10 à D14), équipe (D16), réglages (D17), journal d'audit (D18), administration du bot (D22), réception (D23), réponse en lot (D24) | un propriétaire |
+| Propriétaire (`owner`) | gérer les administrateurs (D19), réglages sensibles (D20), export des données (D21) | une commande sur le serveur (`owner-add`), jamais l'interface |
+
+Huit **droits en plus** se cochent sur un agent seulement, pour 1 à 90 jours ou sans fin : modifier, mettre en ligne et relancer le
+bot, modifier et publier le centre d'aide, réponses types partagées, étiquettes, réponse en lot. Mettre en ligne exige de pouvoir
+modifier (D11 sans D10 refusé), de même pour publier (D14 sans D13). L'ancien rôle `kb_editor` est converti (migration `0050`).
+
+Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. Aujourd'hui,
+seuls les gestes de l'écran Équipe (D16) existent dans l'interface, et ils la redemandent (`ReauthPurpose::ManageTeam`), comme
+l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).

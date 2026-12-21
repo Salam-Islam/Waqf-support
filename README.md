@@ -5,7 +5,7 @@
 **L'outil de support par email d'une association.** Une boîte partagée où une équipe de bénévoles répond aux mosquées et
 aux fidèles, en français, en arabe et en anglais. L'association l'héberge elle-même : ses données ne quittent pas son serveur.
 
-![Une demande ouverte dans Waqf Support : la liste des demandes à gauche, l'échange au centre, les détails à droite](docs/images/apercu-demande-fr.png)
+![Une demande ouverte dans Waqf Support : la file des demandes à gauche, le message du contact au centre, la réponse en cours à droite](docs/images/apercu-demande-fr.png)
 
 > **En construction.** L'outil tourne sur un serveur de recette avec des données inventées. Il n'est pas encore en
 > production : ce qui manque est listé plus bas, sans détour.
@@ -26,9 +26,17 @@ Il est écrit pour être repris par d'autres associations.
 
 - **Recevoir** : relève d'une boîte mail ordinaire (IMAP) ; chaque email est d'abord rangé tel quel, puis rattaché à la bonne demande.
 - **Lire sans risque** : contenu HTML nettoyé et isolé, images reconstruites par un service sans réseau, expéditeurs douteux signalés.
-- **Organiser** : boîtes « à moi », « non assignées », « en attente » ; assignation, priorité, étiquettes, report à plus tard.
-- **Répondre** : mise en forme simple, aperçu de l'email, annulation possible pendant 10 secondes, envoi vérifié et relancé si besoin.
-- **Se connecter** : par passkey (empreinte, visage ou clé de sécurité), sans mot de passe ; invitations et codes de secours.
+- **Organiser** : boîtes « à moi », « non assignées », « en attente » ; assignation, priorité, étiquettes, report à plus tard ;
+  recherche par mots avec filtres (étiquette, agent, langue, ancienneté…) et gestes en lot sur les résultats.
+- **Répondre** : réponses types rédigées en plusieurs langues et insérées au clavier, avec leurs actions (étiquette, assignation,
+  statut) ; mise en forme simple, aperçu de l'email, brouillon gardé, annulation possible pendant un délai réglable, envoi vérifié
+  et relancé si besoin. On voit quand un collègue lit ou écrit sur la même demande.
+- **Travailler au clavier** : palette de commandes, raccourcis, et une barre où l'on tape un ordre (« je prends », « réponse type Colis perdu ») ;
+  l'outil prépare le geste, une personne le valide. Cette barre ne passe par aucune IA.
+- **Gérer l'équipe** : quatre rôles (lecteur, agent, administrateur, propriétaire) et des droits en plus, cochés pour une durée
+  choisie ; invitations, désactivation d'un compte, page « Qui peut quoi ». Chaque changement est annoncé par email à la personne.
+- **Se connecter** : par passkey (empreinte, visage ou clé de sécurité), sans mot de passe ; codes de secours ; la passkey est
+  redemandée pour les gestes sensibles.
 - **Garder une trace** : journal d'audit chaîné, que l'application elle-même ne peut ni modifier ni effacer.
 
 L'interface existe en français, en anglais et en arabe (de droite à gauche), en clair et en sombre :
@@ -41,15 +49,16 @@ L'interface existe en français, en anglais et en arabe (de droite à gauche), e
 
 - [ ] Copie chiffrée des sauvegardes hors du serveur (aujourd'hui, elles sont sur le même serveur que la base)
 - [ ] Alerte automatique quand une tâche de fond s'arrête ou qu'un email se perd (la sonde existe, personne n'est encore prévenu)
-- [ ] Notes internes entre bénévoles, réponses enregistrées (macros), recherche
+- [ ] Notes internes entre bénévoles, recherche plein texte (avec l'arabe normalisé)
 - [ ] Pièces jointes consultables à l'écran, avec analyse antivirus
-- [ ] Mise à jour de l'écran en temps réel quand un collègue agit
+- [ ] Mise à jour de l'écran en temps réel quand un collègue agit (aujourd'hui, seule la présence est relue toutes les 10 secondes)
 - [ ] Clôture automatique des demandes restées sans réponse
 - [ ] Effacement d'un contact sur demande (RGPD)
 - [ ] Deux semaines d'essai en parallèle de l'outil actuel, avec deux bénévoles, dont un arabophone
 
 **Ensuite** : formulaire de contact sur le site et dans l'application mobile, centre d'aide, bot qui oriente vers la bonne
-réponse, suggestions de réponse par IA toujours relues par un humain.
+réponse (ses règles, sa mise en ligne et son retour arrière existent déjà côté serveur ; il lui manque son éditeur et le
+formulaire qui le montre), suggestions de réponse par IA toujours relues par un humain, commandes dictées à la voix.
 
 Le détail, tâche par tâche : [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -94,12 +103,14 @@ Les choix qui comptent :
 | Base, images et secrets cloisonnés | la base n'a aucun accès réseau ; le service qui ouvre les images reçues n'a ni réseau ni secret |
 
 Chaque choix est argumenté dans un [registre de décisions](docs/adr/) (ADR) et un [journal](docs/DECISIONS.md).
-Les schémas détaillés (réception d'un email, réponse, états d'une demande, modèle de données, droits SQL, livraison) sont
+Les schémas détaillés (réception d'un email, réponse, états d'une demande, modèle de données, droits SQL, livraison, rôles et
+droits des personnes) sont
 dans [`docs/SCHEMAS.md`](docs/SCHEMAS.md) ; des tests vérifient qu'ils restent fidèles au code.
 
 ## Sécurité
 
 - Connexion par passkey uniquement ; sessions bornées, protection contre la falsification de requêtes, limites de débit.
+- Droits recalculés à chaque requête depuis le rôle ; seul le propriétaire, nommé par une commande sur le serveur, peut gérer les administrateurs.
 - L'application ne peut ni modifier le schéma de la base, ni réécrire son journal d'audit.
 - Le serveur n'accepte que HTTPS et ne sort vers Internet que pour le courrier.
 - Chaque version est une image signée et analysée ; la livraison refuse une image non signée et revient seule en arrière si elle échoue.
