@@ -16,7 +16,7 @@ use domain::{AgentId, ConversationNumber};
 use store::conversation::RepoError;
 use store::reply::find;
 
-use crate::inbox::conversation_location;
+use crate::inbox::conversation_refresh;
 use crate::session::signed_in;
 use crate::{AppState, no_store};
 
@@ -81,8 +81,9 @@ pub(crate) async fn post(
         Ok::<_, RepoError>(true)
     };
     match added.await {
-        Ok(true) => match conversation_location(&headers, &number.to_text(prefix)) {
-            Some(to) => no_store([("HX-Redirect", to)].into_response()),
+        // La page est relue sans rechargement (P1-T20c) : le brouillon de réponse reste dans son champ.
+        Ok(true) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => no_store([("HX-Location", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Ok(false) | Err(RepoError::NotFound) => StatusCode::NOT_FOUND.into_response(),

@@ -341,7 +341,7 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
         None => html,
     };
     // Sauf le battement de présence (P1-T11c), qui dit « consulte » sans agir sur la demande.
-    let presence = format!(r#"<form id="presence" hx-post="/c/WS-{free}/presence" "#);
+    let presence = format!(r#"<form id="presence" hx-morph-skip hx-post="/c/WS-{free}/presence" "#);
     let (before, after) = html.split_once(&presence).ok_or("battement de présence")?;
     let (beat, after) = after.split_once("</form>").ok_or("fin du battement")?;
     assert!(!beat.contains("<form") && beat.contains(r#"name="kind" value="viewing""#), "{beat}");
@@ -576,7 +576,10 @@ async fn ac_p1_t19c_reply_field_has_format_buttons(pool: PgPool) -> R<()> {
     let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     let tools =
         page.split("<div class=\"reply-tools\"").nth(1).and_then(|s| s.split("</div>").next()).ok_or("boutons")?;
-    assert!(tools.starts_with(" role=\"group\" aria-label=\"Mise en forme\" hidden>"), "{tools}");
+    assert!(
+        tools.starts_with(" data-morph-keep=\"hidden\" role=\"group\" aria-label=\"Mise en forme\" hidden>"),
+        "{tools}"
+    );
     for (format, name) in [("bold", "Gras"), ("list", "Liste"), ("link", "Lien")] {
         let button =
             format!("<button type=\"button\" class=\"icon-button\" data-format=\"{format}\" aria-label=\"{name}\"");
@@ -1003,7 +1006,7 @@ async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus(pool: PgPool) -
     // Un refus (version périmée…) des boutons d'état ou de la fiche s'écrit hors du panneau replié, où il reste visible.
     assert!(!fiche.contains(r#"id="triage-status""#), "{fiche}");
     let ligne = between(nous, "<div class=\"statut-ligne\">", "<details class=\"fiche\"")?;
-    assert!(ligne.contains("<p id=\"triage-status\" role=\"status\"></p>"), "{ligne}");
+    assert!(ligne.contains("<p id=\"triage-status\" role=\"status\" data-saved=\"Enregistré.\"></p>"), "{ligne}");
     assert_eq!(html.matches("class=\"btn pan\"").count(), 1, "un seul bouton plein : {html}");
     let send = between(nous, "<button class=\"btn pan\">", "</button>")?;
     assert_eq!(send, "Envoyer à <bdi>Nadia</bdi>", "{send}");

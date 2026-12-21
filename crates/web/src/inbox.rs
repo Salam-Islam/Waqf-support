@@ -637,6 +637,18 @@ pub(crate) fn conversation_location(headers: &HeaderMap, number: &str) -> Option
     HeaderValue::from_str(&location).ok()
 }
 
+/// Même demande relue sans recharger la page (P1-T20c) : valeur de `HX-Location` vers l'adresse de
+/// `conversation_location`. htmx relit la page et fusionne `#main` (morph) : les nœuds gardés gardent leur état (champ de
+/// réponse, défilement, panneau ouvert, écouteurs des scripts) ; l'adresse est remplacée, l'historique n'empile rien.
+pub(crate) fn conversation_refresh(headers: &HeaderMap, number: &str) -> Option<HeaderValue> {
+    let location = conversation_location(headers, number)?;
+    let path = location.to_str().ok()?;
+    let value = serde_json::json!({
+        "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
+    });
+    HeaderValue::from_str(&value.to_string()).ok()
+}
+
 pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let (mut view, mut after) = (Some(InboxView::Unassigned), Some(None));
