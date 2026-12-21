@@ -16,6 +16,14 @@
       const token = document.querySelector('meta[name="csrf-token"]')?.content;
       if (token) detail.ctx.request.headers["HX-CSRF"] = token;
     },
+    // Page relue sans rechargement (P1-T20c) : l'état ouvert d'un `<details>` (choix de l'agent) et les attributs nommés
+    // dans `data-morph-keep` (par exemple `hidden` d'un outil montré par script) ne sont jamais changés par le morph.
+    htmx_before_morph_attr: (element, detail) => {
+      const name = detail?.attrName;
+      if (!(element instanceof HTMLElement) || !name) return undefined;
+      const kept = (element.dataset.morphKeep ?? "").split(/\s+/);
+      return (name === "open" && element instanceof HTMLDetailsElement) || kept.includes(name) ? false : undefined;
+    },
   });
   // Pastille d'envoi relue seule (P1-T20h) : on ne remplace la pastille que par elle-même, lue dans une réponse 2xx de la
   // page de la demande, sans redirection (session expirée : page de connexion). Sinon, la pastille garde son dernier
@@ -54,21 +62,65 @@
   });
   // Listes « Assignée à » et « Priorité » : rien ne part au changement (WCAG 3.2.2, les flèches du clavier changent la
   // valeur). Le bouton « Enregistrer » n'apparaît que si la valeur diffère de celle d'origine, et se remasque si on y
-  // revient. L'origine est l'option marquée par le serveur (`defaultSelected`), pas la valeur courante : un navigateur
-  // peut remettre une valeur non enregistrée avant ce script (rechargement, retour arrière).
-  document.addEventListener("DOMContentLoaded", () => {
-    for (const form of document.querySelectorAll("form[data-save-when-changed]")) {
-      const select = form.querySelector("select");
-      const save = form.querySelector("button[data-save]");
-      if (!select || !save) continue;
-      const original = Array.from(select.options).find((option) => option.defaultSelected)?.value ?? "";
-      const sync = () => {
-        save.hidden = select.value === original;
-      };
-      select.addEventListener("change", sync);
-      select.addEventListener("input", sync);
-      sync();
+  // revient. L'origine est l'option marquée par le serveur (`defaultSelected`), relue à chaque fois : un navigateur
+  // peut remettre une valeur non enregistrée avant ce script (rechargement, retour arrière), et la page relue sans
+  // rechargement (P1-T20c) déplace la marque.
+  const syncSave = (form) => {
+    const select = form.querySelector("select");
+    const save = form.querySelector("button[data-save]");
+    if (!select || !save) return;
+    const original = Array.from(select.options).find((option) => option.defaultSelected)?.value ?? "";
+    save.hidden = select.value === original;
+  };
+  const syncAll = () => document.querySelectorAll("form[data-save-when-changed]").forEach(syncSave);
+  for (const name of ["change", "input"]) {
+    document.addEventListener(name, (event) => {
+      const form = event.target instanceof Element ? event.target.closest("form[data-save-when-changed]") : null;
+      if (form) syncSave(form);
+    });
+  }
+  document.addEventListener("DOMContentLoaded", syncAll);
+  // Enregistrement sans rechargement (P1-T20c) : un changement accepté renvoie `HX-Location` ; htmx relit la page et la
+  // fusionne dans `#main` (morph). L'extension ci-dessus (`htmx_before_morph_attr`) garde ce que l'agent ou les scripts
+  // ont réglé ; les zones `hx-morph-skip` (remplies par script) ne sont pas touchées.
+
+  // Après la fusion : boutons « Enregistrer » remis à jour, « Enregistré » (ou « Note ajoutée ») annoncé dans la zone
+  // d'état du formulaire ; le champ de note est vidé et le fil ramené en bas. Le focus, s'il était sur un élément
+  // masqué ou retiré (« Enregistrer », « Retirer » une étiquette, « Résoudre »), va à la liste du formulaire, sinon,
+  // dans le panneau Détails, à la liste des étiquettes ou à son titre, et hors du panneau au premier geste de la demande.
+  let accepted = null;
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const source = ctx?.sourceElement;
+    if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 300) return;
+    const form = source.closest("form");
+    if (form && ctx.response.headers?.get("HX-Location")) accepted = { form, inFiche: form.closest("#fiche") !== null };
+  });
+  document.addEventListener("htmx:after:swap", (event) => {
+    // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.
+    const target = event.detail?.ctx?.target;
+    if (!(target instanceof Element) || target.id !== "main" || !accepted) return;
+    const { form, inFiche } = accepted;
+    accepted = null;
+    syncAll();
+    const zone = form.getAttribute("hx-target");
+    const status = zone ? document.querySelector(zone) : null;
+    if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
+    if (form.isConnected && form.matches(".note-form")) {
+      const area = form.querySelector("textarea");
+      if (area) area.value = "";
+      const thread = document.querySelector(".lettre");
+      if (thread) thread.scrollTop = thread.scrollHeight;
     }
+    // Les champs du formulaire restent désactivés par htmx jusqu'à la fin de la relecture : focus au tour suivant.
+    window.setTimeout(() => {
+      const focused = document.activeElement;
+      const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
+      if (!lost) return;
+      const elsewhere = inFiche ? "#fiche[open] #triage-tag, #fiche > summary" : ".conv-actions button, .conv-actions summary, #fiche > summary";
+      const next = (form.isConnected && form.querySelector("select")) || document.querySelector(elsewhere);
+      if (next instanceof HTMLElement) next.focus();
+    });
   });
   // Éléments à retirer à l'échéance (bouton « Annuler l'envoi » : fenêtre de 10 s, EMAIL §4). Le serveur refuse de toute
   // façon une annulation tardive ; ceci évite d'offrir un bouton qui ne marche plus. Délai borné à une minute.

@@ -17,6 +17,16 @@ use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
+/// Destination d'une réponse acceptée : `HX-Redirect` (autre page), ou la page relue sans rechargement (`HX-Location`,
+/// P1-T20c).
+fn destination(headers: &header::HeaderMap) -> Option<String> {
+    if let Some(to) = headers.get("hx-redirect") {
+        return to.to_str().ok().map(str::to_owned);
+    }
+    let location: serde_json::Value = serde_json::from_slice(headers.get("hx-location")?.as_bytes()).ok()?;
+    location.get("path")?.as_str().map(str::to_owned)
+}
+
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
@@ -114,7 +124,7 @@ async fn post(
     }
     let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = destination(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 

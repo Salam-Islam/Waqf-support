@@ -17,6 +17,16 @@ use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
+/// Destination d'une réponse acceptée : `HX-Redirect` (autre page), ou la page relue sans rechargement (`HX-Location`,
+/// P1-T20c).
+fn destination(headers: &header::HeaderMap) -> Option<String> {
+    if let Some(to) = headers.get("hx-redirect") {
+        return to.to_str().ok().map(str::to_owned);
+    }
+    let location: serde_json::Value = serde_json::from_slice(headers.get("hx-location")?.as_bytes()).ok()?;
+    location.get("path")?.as_str().map(str::to_owned)
+}
+
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
@@ -109,7 +119,7 @@ async fn post(
     }
     let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = destination(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -323,7 +333,7 @@ async fn post_from(
         .body(Body::from(form))?;
     let res = app.clone().oneshot(req).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = destination(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -544,5 +554,80 @@ async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
     let (code, redirect, _) =
         post_from(&app, m, "status", &agent, body, &format!("{ORIGIN}/c/WS-{m}?view=open")).await?;
     assert_eq!((code, redirect), (StatusCode::OK, Some(format!("/c/WS-{n}?view=open"))));
+    Ok(())
+}
+
+/// POST depuis la page `current` ; renvoie le statut et les en-têtes `HX-Redirect` et `HX-Location` bruts.
+async fn post_raw(
+    app: &Router,
+    n: i64,
+    route: &str,
+    who: &Agent,
+    form: String,
+    current: &str,
+) -> R<(StatusCode, Option<String>, Option<serde_json::Value>)> {
+    let req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Current-URL", current)
+        .body(Body::from(form))?;
+    let res = app.clone().oneshot(req).await?;
+    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let location = match res.headers().get("hx-location") {
+        Some(value) => Some(serde_json::from_slice(value.as_bytes())?),
+        None => None,
+    };
+    Ok((res.status(), redirect, location))
+}
+
+/// P1-T20c : un changement du panneau (priorité, assignation, langue, étiquette) ou un statut qui garde la demande
+/// ouverte à l'écran relit la page sans la recharger : `HX-Location` vers la même adresse (vue gardée), fusionnée dans
+/// `#main` (morph : champ de réponse, défilement et panneau ouvert intacts), adresse remplacée et non empilée. Jamais
+/// de `HX-Redirect`, qui recharge tout.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_panel_change_saved_without_reload(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let path = format!("/c/WS-{n}?view=pending");
+    let expected = serde_json::json!({
+        "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
+    });
+    for (route, value) in [
+        ("priority", "high".to_owned()),
+        ("assign", other),
+        ("language", "ar".to_owned()),
+        ("status", "resolve".to_owned()),
+    ] {
+        let version = form_version(&app, n, &agent).await?;
+        let (code, redirect, location) = post_raw(&app, n, route, &agent, form(&version, &value), &from).await?;
+        assert_eq!((code, redirect, location), (StatusCode::OK, None, Some(expected.clone())), "{route}");
+    }
+    assert_eq!(row(&pool, n).await?.0, "resolved");
+    Ok(())
+}
+
+/// P1-T20c : une action qui ouvre la demande suivante (`next`) change de page : elle garde `HX-Redirect`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_next_request_still_changes_page(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let m: i64 = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, subject, status, status_since)
+         SELECT contact_id, mailbox_id, channel, 'Deuxième', 'open', now() FROM conversations WHERE number = $1
+         RETURNING number",
+    )
+    .bind(n)
+    .fetch_one(&pool)
+    .await?;
+    let version = form_version(&app, n, &agent).await?;
+    let body = format!("{}&next=WS-{m}", form(&version, "resolve"));
+    let (code, redirect, location) = post_raw(&app, n, "status", &agent, body, &format!("{ORIGIN}/c/WS-{n}")).await?;
+    assert_eq!((code, redirect, location), (StatusCode::OK, Some(format!("/c/WS-{m}")), None));
     Ok(())
 }

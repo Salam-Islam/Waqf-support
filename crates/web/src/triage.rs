@@ -19,7 +19,7 @@ use store::conversation::{Change, PgRepo, RepoError};
 use store::reply::find;
 
 use crate::conversation_page::known_language;
-use crate::inbox::conversation_location;
+use crate::inbox::{conversation_location, conversation_refresh};
 use crate::session::signed_in;
 use crate::{AppState, no_store};
 
@@ -213,9 +213,16 @@ async fn run(
         Ok::<_, RepoError>(Outcome::Done)
     };
     match done.await {
-        Ok(Outcome::Done) => match conversation_location(&headers, &next.unwrap_or(number).to_text(prefix)) {
-            Some(to) => no_store([("HX-Redirect", to)].into_response()),
-            None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        // Demande suivante : autre page, rechargée. Sinon la même page est relue sans rechargement (P1-T20c).
+        Ok(Outcome::Done) => match next {
+            Some(next) => match conversation_location(&headers, &next.to_text(prefix)) {
+                Some(to) => no_store([("HX-Redirect", to)].into_response()),
+                None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            },
+            None => match conversation_refresh(&headers, &number.to_text(prefix)) {
+                Some(to) => no_store([("HX-Location", to)].into_response()),
+                None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            },
         },
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Ok(Outcome::Refused(id)) => status(&state, &headers, StatusCode::CONFLICT, id),

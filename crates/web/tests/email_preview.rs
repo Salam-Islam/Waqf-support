@@ -317,12 +317,12 @@ async fn ac_p1_t19c_reply_field_offers_the_email_preview(pool: PgPool) -> R<()> 
             .body;
     // `hx-sync` : un double clic ne demande qu'un aperçu ; `data-failed` : le texte montré si la demande échoue.
     let button = format!(
-        "<button type=\"button\" class=\"button-link reply-preview\" hx-post=\"/c/WS-{n}/preview\" \
+        "<button type=\"button\" class=\"button-link reply-preview\" data-morph-keep=\"hidden\" hx-post=\"/c/WS-{n}/preview\" \
          hx-target=\"#email-preview-body\" hx-sync=\"this:drop\" data-failed=\"L&#39;aperçu n&#39;a pas pu être préparé."
     );
     assert!(page.contains(">Aperçu de l&#39;email</button>"), "{page}");
     assert!(page.contains(&button), "{page}");
-    assert!(page.contains("<dialog id=\"email-preview\" aria-labelledby=\"email-preview-title\">"), "{page}");
+    assert!(page.contains("<dialog id=\"email-preview\" hx-morph-skip aria-labelledby=\"email-preview-title\">"), "{page}");
     assert!(page.contains("<h2 id=\"email-preview-title\">Aperçu de l&#39;email</h2>"), "{page}");
     assert!(page.contains("<div id=\"email-preview-body\"></div>"), "{page}");
     let viewer = signed_in(&app, &pool, "v@example.org", "Vera", "viewer").await?;

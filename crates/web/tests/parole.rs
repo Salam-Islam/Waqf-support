@@ -161,7 +161,7 @@ async fn ac_p1_t21_parole_bar_points_at_palette_commands(pool: PgPool) -> R<()> 
     assert_eq!(status, StatusCode::OK);
     let nous = html.split("<section class=\"nous\">").nth(1).ok_or("pas de moitié nous")?;
     let barre = nous.split("<div class=\"barre\" id=\"barre\">").nth(1).ok_or("pas de barre")?;
-    assert!(barre.contains("<form class=\"parole\" id=\"parole\" hidden"), "{barre}");
+    assert!(barre.contains("<form class=\"parole\" id=\"parole\" hx-morph-skip hidden"), "{barre}");
     for needed in [
         "<label class=\"visually-hidden\" for=\"parole-texte\">Dire un ordre</label>",
         "id=\"parole-etat\" class=\"parole-etat\" role=\"status\"",

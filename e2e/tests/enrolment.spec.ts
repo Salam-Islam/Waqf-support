@@ -1590,10 +1590,9 @@ test("ac_p1_t20_draft_survives_a_panel_change", async ({ browser }, info) => {
   await tab.locator("#fiche > summary").click(); // détails repliés derrière « + » (P1-T21c)
   await tab.locator("#triage-priority").selectOption("high");
   const save = tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).getByRole("button", { name: "Enregistrer" });
-  const reloaded = tab.waitForEvent("load");
   await save.click();
-  await reloaded;
-  // Page rechargée : « Enregistrer » est caché car la valeur du serveur est maintenant « haute ».
+  // Page relue sans rechargement (P1-T20c) : « Enregistrer » est caché car la valeur du serveur est maintenant « haute ».
+  await expect(tab.locator("#triage-status")).toHaveText("Enregistré.");
   await expect(save).toBeHidden();
   expect(sql(`SELECT priority FROM conversations WHERE number = ${number}`)).toBe("high");
   await expect(field).toHaveValue("Wa alaykum salam,\nmerci, nous regardons.");
@@ -2187,8 +2186,9 @@ test("ac_p1_t21_parole_bar_e2e", async ({ browser }, info) => {
   await expect(heard).toHaveText("Compris : Me l'assigner");
   await tab.keyboard.press("Enter");
   await expect.poll(() => sql(`SELECT assignee_id IS NOT NULL FROM conversations WHERE number = ${number}`)).toBe("t");
-  // Aller : la vue s'ouvre tout de suite (après le rechargement qui suit l'assignation, la barre est vide).
-  await expect(heard).toHaveText("");
+  // La page n'est plus rechargée après l'assignation (P1-T20c) : « Fait » reste lu dans la barre.
+  await expect(heard).toHaveText("Fait : Me l'assigner");
+  // Aller : la vue s'ouvre tout de suite.
   await say("libres");
   await expect(tab).toHaveURL(/view=unassigned/);
   await context.close();
@@ -2569,7 +2569,7 @@ test("ac_p1_t10_note_keyboard_e2e", async ({ browser }, info) => {
     await tab.keyboard.type(`Vu avec **Karim** (${language})`);
     await tab.keyboard.press("Tab");
     await expect(tab.locator(".note-form button")).toBeFocused();
-    await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+    await tab.keyboard.press("Enter");
     const note = tab.locator("article.note").filter({ hasText: `(${language})` });
     await expect(note).toContainText(word);
     await expect(note.locator("strong")).toHaveText("Karim");
@@ -2614,7 +2614,7 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await expect(field).toHaveValue("Merci @Youssef Amrani ");
   await tab.keyboard.type("pour l'appel.");
   await tab.keyboard.press("Tab");
-  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+  await tab.keyboard.press("Enter");
   const note = tab.locator("article.note").filter({ hasText: "pour l'appel." });
   await expect(note.locator(".note-pour")).toHaveText("Pour : Youssef Amrani");
   // Le curseur bouge (flèche gauche) : la liste se ferme, Entrée n'écrit aucun nom. Maj Tab garde son rôle (focus).
@@ -2647,4 +2647,70 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await ar.tab.keyboard.press("Tab");
   await expect(ar.tab.locator("#note-body")).toHaveValue("شكرًا @خديجة ");
   await ar.context.close();
+});
+
+test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
+  // P1-T20c : priorité, langue, étiquette (ajout et retrait) et note s'enregistrent sans recharger la page. La page
+  // n'est pas rechargée (marque posée dans `window` gardée), chaque geste suivant part avec la nouvelle version (aucun
+  // 409), le panneau Détails reste ouvert, le brouillon de réponse reste, « Enregistré » est
+  // annoncé et le focus reste dans le panneau. Français et arabe, au clavier, console sans erreur.
+  const word = `panneau${Date.now()}`;
+  sql(`INSERT INTO tags (slug, label, color) VALUES ('${word}', '{"fr":"Écran ${word}","ar":"شاشة ${word}","en":"Screen"}', '#2e7d32')`);
+  for (const [language, saved, added] of [["fr", "Enregistré.", "Note ajoutée."], ["ar", "تم الحفظ.", "أُضيفت الملاحظة."]]) {
+    const number = replyableConversation(`Sans rechargement ${language}`);
+    const version = () => sql(`SELECT version FROM conversations WHERE number = ${number}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.setViewportSize(laptop);
+    await tab.goto(`/c/WS-${number}`);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
+    await tab.locator("#reply-body").fill(`Brouillon ${language}`);
+    await tab.locator("#fiche > summary").click();
+    const status = tab.locator("#triage-status");
+    // Priorité au clavier : flèche, Tab, Entrée.
+    const before = version();
+    await tab.locator("#triage-priority").focus();
+    await tab.keyboard.press("ArrowDown");
+    await tab.keyboard.press("Tab");
+    await tab.keyboard.press("Enter");
+    await expect(status).toHaveText(saved);
+    await expect.poll(version).not.toBe(before);
+    await expect(tab.locator("#triage-priority")).toBeFocused();
+    await expect(tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button[data-save]")).toBeHidden();
+    // Langue ensuite : la version de la page a suivi, le serveur accepte.
+    await status.evaluate((element) => (element.textContent = ""));
+    await tab.locator("#triage-language").selectOption("ar");
+    await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-language") }).locator("button[data-save]").click();
+    await expect(status).toHaveText(saved);
+    expect(sql(`SELECT language FROM conversations WHERE number = ${number}`)).toBe("ar");
+    // Étiquette ajoutée, puis retirée (son bouton disparaît : le focus revient dans le panneau).
+    await status.evaluate((element) => (element.textContent = ""));
+    await tab.locator("#triage-tag").selectOption({ label: language === "fr" ? `Écran ${word}` : `شاشة ${word}` });
+    await tab.locator("form.tag-add button").click();
+    await expect(status).toHaveText(saved);
+    const tagged = tab.locator(".tag-list li").filter({ hasText: word });
+    await expect(tagged).toHaveCount(1);
+    await expect(tab.locator(".conv-sub .etq")).toContainText(word);
+    await status.evaluate((element) => (element.textContent = ""));
+    await tagged.getByRole("button").press("Enter");
+    await expect(status).toHaveText(saved);
+    await expect(tagged).toHaveCount(0);
+    await expect.poll(() => tab.evaluate(() => document.activeElement?.closest("#fiche") !== null)).toBe(true);
+    // Note : elle paraît dans le fil, son champ est vidé, la réponse en cours reste.
+    await tab.locator("#note-body").fill(`Note sans rechargement ${language}`);
+    await tab.locator(".note-form button").click();
+    await expect(tab.locator("article.note").filter({ hasText: `Note sans rechargement ${language}` })).toHaveCount(1);
+    await expect(tab.locator("#note-status")).toHaveText(added);
+    await expect(tab.locator("#note-body")).toHaveValue("");
+    await expect(tab.locator("#fiche")).toHaveAttribute("open", "");
+    await expect(tab.locator("#reply-body")).toHaveValue(`Brouillon ${language}`);
+    expect(await kept()).toBe("même page");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
 });

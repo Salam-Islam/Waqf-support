@@ -380,7 +380,7 @@ async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
     let (gestures, _) = after.split_once("</p>").ok_or("fin des gestes")?;
     assert_eq!(
         gestures,
-        "<p class=\"prop-gestes\" id=\"prop-gestes\" hidden data-note=\"Réponse proposée : Modifier ou Écarter, juste dessous\"><button type=\"button\" class=\"btn-2\" id=\"prop-edit\">Modifier</button> <button type=\"button\" class=\"btn-2\" id=\"prop-discard\">Écarter</button>",
+        "<p class=\"prop-gestes\" id=\"prop-gestes\" data-morph-keep=\"hidden\" hidden data-note=\"Réponse proposée : Modifier ou Écarter, juste dessous\"><button type=\"button\" class=\"btn-2\" id=\"prop-edit\">Modifier</button> <button type=\"button\" class=\"btn-2\" id=\"prop-discard\">Écarter</button>",
         "{after}"
     );
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;

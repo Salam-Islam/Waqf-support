@@ -18,6 +18,16 @@ use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
+/// Destination d'une réponse acceptée : `HX-Redirect` (autre page), ou la page relue sans rechargement (`HX-Location`,
+/// P1-T20c).
+fn destination(headers: &header::HeaderMap) -> Option<String> {
+    if let Some(to) = headers.get("hx-redirect") {
+        return to.to_str().ok().map(str::to_owned);
+    }
+    let location: serde_json::Value = serde_json::from_slice(headers.get("hx-location")?.as_bytes()).ok()?;
+    location.get("path")?.as_str().map(str::to_owned)
+}
+
 const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
@@ -103,7 +113,7 @@ async fn post(
     }
     let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = destination(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -271,5 +281,32 @@ async fn ac_p1_t10_mention_notified_in_tool(pool: PgPool) -> R<()> {
     let (_, list) = get(&app, "/inbox?view=mentions", &named).await?;
     assert!(list.contains(r#"aria-current="page">Mentions</a>"#), "mention lue : plus de compteur : {list}");
     assert!(list.contains(&format!("/c/WS-{n}?view=mentions")) && !list.contains("mark-mention"), "{list}");
+    Ok(())
+}
+
+/// P1-T20c : une note ajoutée relit la page sans la recharger (`HX-Location` fusionné dans `#main`, vue gardée) : le
+/// brouillon de réponse en cours reste dans son champ. Jamais de `HX-Redirect`.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_note_added_without_reload(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let req = Request::post(format!("/c/WS-{n}/note"))
+        .header(header::COOKIE, &agent.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &agent.token)
+        .header("HX-Current-URL", format!("{ORIGIN}/c/WS-{n}?view=mine"))
+        .body(Body::from(note("Rappelé ce matin")))?;
+    let res = app.clone().oneshot(req).await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get("hx-redirect").is_none(), "rechargement complet");
+    let location: serde_json::Value =
+        serde_json::from_slice(res.headers().get("hx-location").ok_or("HX-Location")?.as_bytes())?;
+    let path = format!("/c/WS-{n}?view=mine");
+    let expected = serde_json::json!({
+        "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path,
+    });
+    assert_eq!(location, expected);
     Ok(())
 }
