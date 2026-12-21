@@ -521,6 +521,18 @@ async fn ac_p1_t21_change_origin_and_add_language(pool: PgPool) -> R<()> {
     let html = get(&app, &page, &agent).await?.1;
     assert!(section_of(&html, "en")?.contains("responses-origin") || section_of(&html, "en")?.contains("Original"));
     assert!(section_of(&html, "fr")?.contains("/origin"), "l'ancien original est une traduction à jour : {html}");
+    // Une traduction à jour dans une langue hors de la liste de la page ne porte pas le geste.
+    sqlx::query(
+        "INSERT INTO response_revisions (response_id, lang, revision, body, body_links, email_body, email_links, \
+         source_fr_revision, origin_lang, origin_revision, body_sources, email_sources, author_id, created_at) \
+         SELECT response_id, 'sw', 1, body, body_links, email_body, email_links, source_fr_revision, origin_lang, \
+         origin_revision, body_sources, email_sources, author_id, created_at FROM response_revisions \
+         WHERE lang = 'fr' ORDER BY revision DESC LIMIT 1",
+    )
+    .execute(&pool)
+    .await?;
+    let html = get(&app, &page, &agent).await?.1;
+    assert!(section_of(&html, "fr")?.contains("/origin") && !section_of(&html, "sw")?.contains("/origin"), "{html}");
     // Ajouter une langue : choix parmi celles qui n'ont pas de section ; section vide de l'allemand ; code hors liste ignoré.
     assert!(
         html.contains(r#"<select name="add">"#) && html.contains(r#"<option value="de" lang="de">Deutsch</option>"#)
