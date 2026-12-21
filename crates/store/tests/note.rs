@@ -57,7 +57,7 @@ async fn add(app: &PgPool, id: ConversationId, text: &str, at: i64) -> Result<u6
     let cap = can_note(&principal).map_err(|_| RepoError::Corrupt)?;
     let body = NoteBody::parse(text).map_err(|_| RepoError::Unsupported)?;
     let now = Timestamp::from_unix_micros(at).map_err(|_| RepoError::Corrupt)?;
-    let done = note::add(app, cap, id, &body, now).await?;
+    let done = note::add(app, cap, id, &body, &[], now).await?.committed;
     assert_eq!(
         done.events,
         vec![Event::InternalNoteAdded { author: AgentId::parse(AGENT).map_err(|_| RepoError::Corrupt)? }]
@@ -122,5 +122,61 @@ async fn ac_p1_t10_note_on_unknown_conversation(pool: PgPool) -> TestResult {
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert!(matches!(add(&app, unknown, "Note", NOW).await, Err(RepoError::NotFound)));
     assert_eq!(count(&pool, "SELECT count(*) FROM messages").await?, 0);
+    Ok(())
+}
+
+/// P1-T10b : les collègues nommés sont gardés avec la note, dans l'ordre du texte : seulement les comptes actifs qui
+/// traitent les demandes, jamais l'auteur, au plus `NOTE_MENTIONS_MAX`.
+#[sqlx::test]
+async fn ac_p1_t10_mentions_kept_with_note(pool: PgPool) -> TestResult {
+    let id = fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut agents = Vec::new();
+    for (n, role, disabled) in [(1, "agent", false), (2, "admin", false), (3, "viewer", false), (4, "agent", true)] {
+        let other: String = sqlx::query_scalar(
+            "INSERT INTO agents (email, display_name, role, disabled_at)
+             VALUES ($1, $2, $3::agent_role, CASE WHEN $4 THEN now() END) RETURNING id::text",
+        )
+        .bind(format!("m{n}@example.org"))
+        .bind(format!("Membre {n}"))
+        .bind(role)
+        .bind(disabled)
+        .fetch_one(&pool)
+        .await?;
+        agents.push(AgentId::parse(&other)?);
+    }
+    let me = AgentId::parse(AGENT)?;
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    let body = NoteBody::parse("@Membre 2 et @Membre 1")?;
+    let named = [agents[1], me, agents[2], agents[3], agents[0], agents[1]];
+    let added = note::add(&app, cap, id, &body, &named, Timestamp::from_unix_micros(NOW)?).await?;
+    assert_eq!(added.mentioned, [agents[1], agents[0]]);
+    let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT agent_id::text, conversation_id::text, (extract(epoch FROM seen_at))::bigint FROM note_mentions
+         ORDER BY agent_id",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let mut want = vec![(agents[0].to_string(), id.to_string(), None), (agents[1].to_string(), id.to_string(), None)];
+    want.sort();
+    assert_eq!(rows, want);
+    // Au plus `NOTE_MENTIONS_MAX` personnes par note, les premières nommées ; un doublon ne compte qu'une fois.
+    let mut many = vec![agents[0]; 3];
+    for n in 0..domain::limits::NOTE_MENTIONS_MAX {
+        let other: String = sqlx::query_scalar(
+            "INSERT INTO agents (email, display_name, role) VALUES ($1, $2, 'agent') RETURNING id::text",
+        )
+        .bind(format!("x{n}@example.org"))
+        .bind(format!("Autre {n}"))
+        .fetch_one(&pool)
+        .await?;
+        many.push(AgentId::parse(&other)?);
+    }
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    let added = note::add(&app, cap, id, &body, &many, Timestamp::from_unix_micros(NOW + 1)?).await?;
+    let mut want = many.clone();
+    want.dedup();
+    want.truncate(domain::limits::NOTE_MENTIONS_MAX);
+    assert_eq!(added.mentioned, want);
     Ok(())
 }

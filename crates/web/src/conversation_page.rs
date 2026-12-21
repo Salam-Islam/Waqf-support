@@ -40,6 +40,8 @@ struct Message {
     inbound: bool,
     /// Note interne (P1-T10) : lue par l'équipe seulement, sur fond safran, avec le mot « Note interne ».
     note: bool,
+    /// Collègues nommés par la note (P1-T10b), noms neutralisés.
+    mentioned: Vec<String>,
     author: String,
     /// Suit un message du même auteur, le même jour : nom masqué par le style, l'heure seule (P1-T19b).
     grouped: bool,
@@ -112,6 +114,7 @@ impl Message {
             refresh: false,
             inbound: row.kind == "inbound",
             note,
+            mentioned: row.mentioned.iter().map(|name| neutralize_bidi(name)).collect(),
             author,
             from_address: neutralize_bidi(row.from_address.as_deref().unwrap_or_default()),
             has_html: row.has_html,
@@ -148,6 +151,8 @@ struct ConversationPage<'a> {
     older: i64,
     /// Champ de note interne : seulement pour qui peut en écrire (P1-T10).
     can_note: bool,
+    /// Collègues qu'une note peut nommer (P1-T10b) : ceux qui traitent les demandes, noms neutralisés.
+    note_members: Vec<String>,
     /// Formulaire de réponse : seulement pour qui peut répondre (P1-T9a), avec la version lue.
     reply_version: Option<i64>,
     /// Intervalle de relecture de la pastille d'une réponse en file (P1-T20h), en secondes.
@@ -368,6 +373,12 @@ pub(crate) async fn page(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let email_verified = head.contact_email_verified;
+    // Collègues qu'une note peut nommer (P1-T10b) : la liste des assignables, déjà lue pour qui traite les demandes.
+    let note_members: Vec<String> = if can_note(&principal).is_ok() {
+        agents.iter().map(|a| neutralize_bidi(&a.display_name)).collect()
+    } else {
+        Vec::new()
+    };
     let triage = can_assign(&principal).ok().and_then(|_| {
         priority_key(&head.priority)?;
         let priorities = ["low", "normal", "high", "urgent"].map(|p| (p, priority_key(p).unwrap_or("priority-normal")));
@@ -546,6 +557,7 @@ pub(crate) async fn page(
             older,
             reply_version,
             can_note: notes,
+            note_members,
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             draft: draft.unwrap_or_default(),

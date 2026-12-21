@@ -200,3 +200,29 @@ async fn ac_p1_t10_note_absent_from_contact_views(pool: PgPool) -> R<()> {
     assert!(found.contains(&format!("WS-{n}")), "la recherche trouve le message reçu");
     Ok(())
 }
+
+/// P1-T10b : un collègue nommé `@nom` (casse libre) est gardé avec la note et affiché sous elle (« Pour : ») ; l'auteur
+/// qui se nomme lui-même, un nom inconnu ou un lecteur ne le sont pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t10_note_mentions_shown(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    sqlx::query(
+        "INSERT INTO agents (email, display_name, role) VALUES ('y@example.org', 'Youssef', 'agent'),
+                                                                ('v@example.org', 'Victor', 'viewer')",
+    )
+    .execute(&pool)
+    .await?;
+    let n = conversation(&pool).await?;
+    let text = "Merci @youssef ; @Aïcha, @Victor et @Personne ne sont pas notifiés.";
+    assert_eq!(post(&app, n, "note", &agent, note(text), true).await?.0, StatusCode::OK);
+    let named: Vec<String> = sqlx::query_scalar(
+        "SELECT a.display_name FROM note_mentions m JOIN agents a ON a.id = m.agent_id ORDER BY a.display_name",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(named, ["Youssef"]);
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
+    assert!(page.contains(r#"<p class="note-pour">Pour : <bdi>Youssef</bdi></p>"#), "{page}");
+    Ok(())
+}

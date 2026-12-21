@@ -140,7 +140,7 @@ remplace ces noms dans les écrans qu'il refait. Le tableau ci-dessous reste la 
 | Actions de statut | Depuis P1-T21c, « Résoudre » et « Rouvrir » sont des boutons **à trait** (`.btn-2`) sur la ligne d'état ; « Reporter » (ou « Réveiller ») est un bouton-icône nommé, à côté. Les autres actions (« Enregistrer », « Autres actions ») sont des boutons **neutres à bordure**. |
 | Message du contact | Sans bulle, sur le fond `--lettre` de sa moitié, en Markazi Text (P1-T21c). |
 | Réponse publique | Sans bulle, en retrait derrière un trait, dans la voix de l'outil (P1-T21c). |
-| Note interne (P1-T10) | Fond **safran clair** et barre à gauche (`.message.note`, CIBLE §7), avec le mot « Note interne » écrit avant le nom de l'auteur : jamais confondue avec une réponse. Son champ est sous celui de la réponse, aux mêmes couleurs, avec son propre bouton à trait (« Ajouter la note ») ; touche `N` et commande de la palette « Écrire une note interne ». |
+| Note interne (P1-T10) | Fond **safran clair** et barre à gauche (`.message.note`, CIBLE §7), avec le mot « Note interne » écrit avant le nom de l'auteur : jamais confondue avec une réponse. Son champ est sous celui de la réponse, aux mêmes couleurs, avec son propre bouton à trait (« Ajouter la note ») ; touche `N` et commande de la palette « Écrire une note interne ». Mention (T10b) : `@` ouvre sous le champ une liste des collègues (flèches, Entrée ou Tab, Échap, souris) ; la note mentionne ensuite « Pour : » et les noms, sous son texte, en petit. |
 | Avertissement | Or, avec une icône et un texte. Réservé à ce qui demande de la prudence. |
 | Erreur, danger | Rouge, avec une icône et un texte. |
 

@@ -378,11 +378,16 @@ bdi { overflow-wrap: anywhere; }
    colorée de la moitié du contact. Son champ, sous la réponse, porte les mêmes couleurs : jamais confondu avec elle. */
 .message.note { padding: var(--u3) var(--u4); background: var(--prudence-fond); border-inline-start: 3px solid var(--prudence-trait); }
 .note-mot { color: var(--prudence); font-weight: var(--gras-nom); }
+.note-pour { margin: var(--u1) 0 0; color: var(--prudence); font-size: var(--t-12); }
 .note-form { display: flex; flex-direction: column; gap: var(--u1); margin-block-start: var(--u5); }
 .note-titre { color: var(--prudence); font-size: var(--t-12); font-weight: var(--gras-nom); }
 .note-form textarea { max-inline-size: none; min-block-size: 2.5rem; max-block-size: 25vh; margin: 0; padding: var(--u2) var(--u3); border: 1px solid var(--prudence-trait); border-inline-start-width: 3px; border-radius: 0; background: var(--prudence-fond); color: var(--encre); resize: none; field-sizing: content; }
 .note-bas { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--u2) var(--u4); margin: 0; }
 .note-bas small { color: var(--encre-3); font-size: var(--t-11); }
+/* Collègues proposés après « @ » (P1-T10b). */
+.note-mentions { margin: 0; padding: var(--u1) 0; list-style: none; border: 1px solid var(--prudence-trait); background: var(--papier); }
+.note-mentions [role="option"] { padding: var(--u1) var(--u3); cursor: pointer; }
+.note-mentions [aria-selected="true"] { background: var(--prudence-fond); color: var(--encre); font-weight: var(--gras-nom); }
 #note-status { margin: 0; color: var(--alerte); font-size: var(--t-13); }
 #note-status:empty { display: none; }
 .bubble pre { margin: 0; color: var(--encre-2); font-family: var(--outil); font-size: var(--t-13); }

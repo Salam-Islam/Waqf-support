@@ -510,6 +510,19 @@ CREATE TABLE reply_actions (
 );
 -- [DB] app_rw : SELECT, INSERT ; UPDATE de applied_at. app_ro : aucun droit.
 
+-- État : Existe (migration 0058, P1-T10b). Mentions `@` d'une note interne : une ligne par note et par personne nommée,
+-- écrite dans la transaction de la note ; seulement un agent actif qui peut être assigné, jamais l'auteur, 10 au plus
+-- (`limits::NOTE_MENTIONS_MAX`). `seen_at` marque la mention lue (notifications, P1-T10c). Identifiants seulement.
+CREATE TABLE note_mentions (
+  message_id      uuid NOT NULL REFERENCES messages(id),
+  agent_id        uuid NOT NULL REFERENCES agents(id),
+  conversation_id uuid NOT NULL REFERENCES conversations(id),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  seen_at         timestamptz,                         -- index partiel des mentions non lues, par agent
+  PRIMARY KEY (message_id, agent_id)
+);
+-- [DB] app_rw : SELECT, INSERT ; UPDATE de seen_at. app_ro : SELECT.
+
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Existe (migration 0054, P1-T21f2, ADR 0022). Réglages de l'équipe : une ligne unique. app_rw : SELECT, et UPDATE
 -- de `responses_source_lang` seulement (qui gère les réponses partagées, `store::responses::set_team_source_lang`).

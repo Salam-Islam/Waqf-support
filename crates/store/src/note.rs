@@ -1,24 +1,34 @@
 //! Note interne (P1-T10, SPEC F-COLLAB-2). En une transaction, sous le verrou de la conversation : la décision
 //! (`AddNote`, prise sur l'état lu sous ce verrou, donc jamais périmée), son événement et le message `internal_note`.
-//! Aucune ligne d'outbox : la base refuse d'ailleurs qu'une note soit autre chose que `delivery = 'none'`.
+//! Aucune ligne d'outbox : la base refuse d'ailleurs qu'une note soit autre chose que `delivery = 'none'`. Les collègues
+//! nommés (`@nom`, P1-T10b) sont gardés avec elle, dans la même transaction : seulement ceux qui sont encore actifs et
+//! peuvent traiter les demandes au moment d'écrire, jamais l'auteur lui-même.
 
 use domain::audit::AuditActor;
 use domain::authz::CanNote;
 use domain::decide::{Command, State, decide};
 use domain::note::NoteBody;
-use domain::{ConversationId, Timestamp};
+use domain::{AgentId, ConversationId, Timestamp, limits};
 use sqlx::PgPool;
 
 use crate::conversation::{Change, Committed, RepoError, read, write_change};
 
-/// `NotFound` : conversation inconnue, rien n'est écrit.
+/// Une note écrite : la décision enregistrée et les collègues qu'elle nomme, dans l'ordre du texte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub committed: Committed,
+    pub mentioned: Vec<AgentId>,
+}
+
+/// `NotFound` : conversation inconnue, rien n'est écrit. `mentions` : au plus `NOTE_MENTIONS_MAX` sont gardées.
 pub async fn add(
     pool: &PgPool,
     cap: CanNote,
     conversation: ConversationId,
     body: &NoteBody,
+    mentions: &[AgentId],
     now: Timestamp,
-) -> Result<Committed, RepoError> {
+) -> Result<Added, RepoError> {
     let author = cap.agent();
     let id = conversation.to_string();
     let mut tx = pool.begin().await?;
@@ -28,16 +38,39 @@ pub async fn add(
     let decided = decide(&State::Opened(Box::new(current)), Command::AddNote { cap }, now)?;
     let change = Change { decided: &decided, now, outbox: &[], audit: None };
     let committed = write_change(&mut tx, change, AuditActor::Agent(author), expected).await?;
-    sqlx::query(
+    let message: String = sqlx::query_scalar(
         "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
-         VALUES ($1::uuid, 'internal_note', $2::uuid, $3, 'none', 'epoch'::timestamptz + $4 * interval '1 microsecond')",
+         VALUES ($1::uuid, 'internal_note', $2::uuid, $3, 'none', 'epoch'::timestamptz + $4 * interval '1 microsecond')
+         RETURNING id::text",
     )
     .bind(&id)
     .bind(author.to_string())
     .bind(body.as_str())
     .bind(now.as_unix_micros())
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut named: Vec<String> = Vec::new();
+    for agent in mentions.iter().filter(|a| **a != author).map(AgentId::to_string) {
+        if named.len() < limits::NOTE_MENTIONS_MAX && !named.contains(&agent) {
+            named.push(agent);
+        }
+    }
+    let kept: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO note_mentions (message_id, agent_id, conversation_id, created_at)
+         SELECT $1::uuid, a.id, $2::uuid, 'epoch'::timestamptz + $4 * interval '1 microsecond'
+         FROM unnest($3::uuid[]) WITH ORDINALITY AS n(id, at) JOIN agents a ON a.id = n.id
+         WHERE a.disabled_at IS NULL AND a.role IN ('owner', 'admin', 'agent', 'kb_editor')
+         ORDER BY n.at
+         ON CONFLICT DO NOTHING RETURNING agent_id::text",
+    )
+    .bind(&message)
+    .bind(&id)
+    .bind(&named)
+    .bind(now.as_unix_micros())
+    .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(committed)
+    // L'ordre du texte, pas celui que rend la base.
+    let mentioned = named.iter().filter(|a| kept.contains(a)).filter_map(|a| AgentId::parse(a).ok()).collect();
+    Ok(Added { committed, mentioned })
 }

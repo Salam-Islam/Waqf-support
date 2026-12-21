@@ -1,15 +1,17 @@
 //! Note interne écrite depuis la page d'une demande (P1-T10, SPEC F-COLLAB-2) : un seul champ, `body`. Il faut pouvoir
 //! écrire une note (`can_note`), sinon 403. Une note ne se heurte à rien : pas de version, elle s'ajoute au fil sous le
-//! verrou de la demande. Jamais d'envoi. Rien du contenu n'est journalisé.
+//! verrou de la demande. Jamais d'envoi. Rien du contenu n'est journalisé. Un collègue nommé `@nom` (P1-T10b) est gardé
+//! avec la note.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::ConversationNumber;
 use domain::authz::can_note;
+use domain::mention::mentions;
 use domain::note::{NoteBody, NoteBodyError};
+use domain::{AgentId, ConversationNumber};
 use store::conversation::RepoError;
 use store::reply::find;
 
@@ -59,7 +61,14 @@ pub(crate) async fn post(
     let now = state.clock.now();
     let added = async {
         let Some(id) = find(&state.pool, number).await? else { return Ok(false) };
-        store::note::add(&state.pool, cap, id, &text, now).await?;
+        // Les collègues nommés (`@nom`, P1-T10b) sont cherchés parmi ceux qui traitent les demandes ; la base revérifie.
+        let mut conn = state.pool.acquire().await?;
+        let members = store::agents::assignable(&mut conn).await?;
+        drop(conn);
+        let members: Vec<(AgentId, &str)> =
+            members.iter().filter_map(|m| Some((AgentId::parse(&m.id).ok()?, m.display_name.as_str()))).collect();
+        let named = mentions(text.as_str(), &members);
+        store::note::add(&state.pool, cap, id, &text, &named, now).await?;
         Ok::<_, RepoError>(true)
     };
     match added.await {

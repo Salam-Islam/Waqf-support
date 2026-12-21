@@ -2581,3 +2581,42 @@ test("ac_p1_t10_note_keyboard_e2e", async ({ browser }, info) => {
                       JOIN conversations c ON c.id = m.conversation_id WHERE c.number = ${number}`);
   expect(queued).toBe("0");
 });
+
+test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
+  // P1-T10b : après « @ », les collègues dont le nom commence ainsi sont proposés sous le champ de note ; Échap ferme la
+  // liste sans toucher au texte ; ↓ puis Entrée écrivent le nom choisi ; la note enregistrée dit « Pour : » ce collègue.
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('youssef.amrani@example.org', 'Youssef Amrani', 'agent'),
+                                                          ('youssra@example.org', 'Youssra Kaci', 'agent')`);
+  const number = replyableConversation("Mention au clavier");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const errors: string[] = [];
+  tab.on("console", (msg) => {
+    if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+  });
+  tab.on("pageerror", (err) => errors.push(err.message));
+  await tab.setViewportSize(laptop);
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#note-body");
+  const list = tab.locator("#note-mention-list");
+  await field.focus();
+  await tab.keyboard.type("Merci @You");
+  await expect(list.getByRole("option")).toHaveText(["@Youssef Amrani", "@Youssra Kaci"]);
+  await tab.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(field).toHaveValue("Merci @You");
+  await tab.keyboard.type("s");
+  await expect(list.getByRole("option", { name: "@Youssef Amrani" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("ArrowDown");
+  await expect(list.getByRole("option", { name: "@Youssra Kaci" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("ArrowUp");
+  await tab.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(field).toHaveValue("Merci @Youssef Amrani ");
+  await tab.keyboard.type("pour l'appel.");
+  await tab.keyboard.press("Tab");
+  await Promise.all([tab.waitForEvent("load"), tab.keyboard.press("Enter")]);
+  const note = tab.locator("article.note").filter({ hasText: "pour l'appel." });
+  await expect(note.locator(".note-pour")).toHaveText("Pour : Youssef Amrani");
+  expect(errors).toEqual([]);
+  await context.close();
+});
