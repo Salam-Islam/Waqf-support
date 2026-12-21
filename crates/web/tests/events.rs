@@ -1,0 +1,161 @@
+//! P1-T8c (F-INBOX-3, AC-INBOX-1) : flux `/events` du temps réel. Il dit seulement « telle demande a changé » ou « tout
+//! relire » ; il exige une session, il est borné par agent, et il ne prolonge jamais une session inactive.
+
+use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, Response, StatusCode, header};
+use domain::{ConversationId, Timestamp, limits};
+use futures_util::StreamExt;
+use sqlx::PgPool;
+use store::realtime::{Change, Changes};
+use store::sessions;
+use testkit::FakeClock;
+use tower::ServiceExt;
+use web::client_ip::ClientIpSource;
+use web::session::new_session_token;
+use web::{CsrfKey, IpHashKey, PublicOrigin, Settings};
+
+type R<T> = Result<T, Box<dyn Error>>;
+
+const ORIGIN: &str = "https://support.example.org";
+const NOW: i64 = 1_796_000_000_000_000;
+const ID: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+
+fn app(pool: &PgPool, changes: &Changes) -> R<(Router, Arc<FakeClock>)> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    Ok((web::router_with_changes(settings, pool.clone(), clock.clone(), changes.clone())?, clock))
+}
+
+/// Cookie de session d'un agent de rôle `role`.
+async fn session(pool: &PgPool, email: &str, role: &str) -> R<String> {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ($1, 'Aïcha', $2::agent_role) RETURNING id::text",
+    )
+    .bind(email)
+    .bind(role)
+    .fetch_one(pool)
+    .await?;
+    let (token, hash) = new_session_token()?;
+    let mut tx = pool.begin().await?;
+    sessions::create(&mut tx, &hash, domain::AgentId::parse(&id)?, Timestamp::from_unix_micros(NOW)?).await?;
+    tx.commit().await?;
+    Ok(format!("__Host-sid={}", token.as_str()))
+}
+
+async fn open(app: &Router, cookie: Option<&str>) -> R<Response<Body>> {
+    let mut req = Request::get("/events");
+    if let Some(cookie) = cookie {
+        req = req.header(header::COOKIE, cookie);
+    }
+    Ok(app.clone().oneshot(req.body(Body::empty())?).await?)
+}
+
+/// Lit le flux jusqu'à trouver `wanted` (2 s au plus) ; rend tout ce qui a été lu.
+async fn read_until(res: Response<Body>, wanted: &str) -> R<String> {
+    let mut stream = res.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains(wanted) {
+        let chunk = tokio::time::timeout(Duration::from_secs(2), stream.next()).await?.ok_or("flux fermé")??;
+        seen.push_str(std::str::from_utf8(&chunk)?);
+    }
+    Ok(seen)
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_events_need_a_session(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    assert_eq!(open(&app, None).await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(open(&app, Some("__Host-sid=inconnu")).await?.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(changes.publish(Change::Resync), 0, "aucun flux ouvert sans session");
+    Ok(())
+}
+
+/// Tout rôle reçoit le flux (toute l'équipe voit toutes les demandes) : seul l'identifiant de la demande y passe.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_events_announce_changed_conversations(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let viewer = session(&pool, "v@example.org", "viewer").await?;
+    let res = open(&app, Some(&viewer)).await?;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get(header::CONTENT_TYPE).map(|v| v.as_bytes()), Some(&b"text/event-stream"[..]));
+    assert_eq!(res.headers().get(header::CACHE_CONTROL).map(|v| v.as_bytes()), Some(&b"no-store"[..]));
+    assert_eq!(changes.publish(Change::Conversation(ConversationId::parse(ID)?)), 1);
+    assert_eq!(changes.publish(Change::Resync), 1);
+    let seen = read_until(res, "event: resync").await?;
+    assert!(seen.contains(&format!("event: conv\ndata: {ID}\n\n")), "{seen}");
+    Ok(())
+}
+
+/// Un flux qui ne suit pas perd les plus anciens changements et reçoit « tout relire » : rien ne grossit sans borne.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_late_stream_asks_to_reload_everything(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let agent = session(&pool, "a@example.org", "agent").await?;
+    let res = open(&app, Some(&agent)).await?;
+    for _ in 0..=limits::CHANGES_BUFFER {
+        changes.publish(Change::Conversation(ConversationId::parse(ID)?));
+    }
+    let seen = read_until(res, "\n\n").await?;
+    assert!(seen.starts_with("event: resync\n"), "{seen}");
+    Ok(())
+}
+
+/// Au plus `EVENTS_STREAMS_PER_AGENT_MAX` flux par agent (onglets) ; un flux fermé rend sa place.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_events_limited_per_agent(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, _) = app(&pool, &changes)?;
+    let agent = session(&pool, "a@example.org", "agent").await?;
+    let other = session(&pool, "b@example.org", "agent").await?;
+    let mut kept = Vec::new();
+    for _ in 0..limits::EVENTS_STREAMS_PER_AGENT_MAX {
+        let res = open(&app, Some(&agent)).await?;
+        assert_eq!(res.status(), StatusCode::OK);
+        kept.push(res);
+    }
+    assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(open(&app, Some(&other)).await?.status(), StatusCode::OK, "la borne est par agent");
+    drop(kept.pop());
+    assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::OK);
+    Ok(())
+}
+
+/// Ni le flux ni une page relue par le temps réel (`X-Waqf-Background`) ne repoussent la fin de session pour
+/// inactivité (SECURITY) ; une page ouverte par l'agent la repousse.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_background_reads_do_not_keep_session_alive(pool: PgPool) -> R<()> {
+    let changes = Changes::default();
+    let (app, clock) = app(&pool, &changes)?;
+    let agent = session(&pool, "a@example.org", "agent").await?;
+    let seen = || {
+        sqlx::query_scalar::<_, i64>("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&pool)
+    };
+    let before = seen().await?;
+    clock.advance(Duration::from_secs(3600))?;
+    assert_eq!(open(&app, Some(&agent)).await?.status(), StatusCode::OK);
+    let req = Request::get("/inbox").header(header::COOKIE, &agent).header("X-Waqf-Background", "1");
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    assert_eq!(seen().await?, before, "lecture de fond : pas une activité");
+    let req = Request::get("/inbox").header(header::COOKIE, &agent);
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    assert!(seen().await? > before, "ouvrir la page compte");
+    Ok(())
+}

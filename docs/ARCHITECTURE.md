@@ -56,13 +56,13 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Existe** — Caddy (déploiement), `web` (inbox, conversation, connexion, tags, réponses ; voir §9), `domain`, `mail` (IMAP, SMTP, MIME, threading, nettoyage HTML),
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
-- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`). Mais **rien n'écoute** (aucun `LISTEN`, aucun SSE). En attendant, seule la pastille d'une réponse en file se relit par la page de la demande, 2 minutes au plus (P1-T20h).
+- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement. La demande ouverte ne se relit pas encore (P1-T8c, lot suivant) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
 - **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
 - **Prévu** — `clamd` (analyse antivirus ; P1-T7, partie restante) : aucun code ne l'appelle.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
-- **Prévu** — le temps réel par `LISTEN` puis SSE (P1-T8c).
+- **Prévu** — la relecture de la demande ouverte par le même flux (P1-T8c).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
 - Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées, email canari, empreinte d'audit), chacune sous la surveillance de `jobs::supervise` :
   morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
@@ -233,7 +233,7 @@ effaçables (SPEC F-CONTACT-4). C'est ce qui rend l'effacement RGPD compatible a
 ## 7. Transactions, outbox, idempotence, concurrence
 
 **Existe** — écriture standard (`store::conversation::PgRepo::commit`), worker d'envoi (`jobs::outbox`), ingestion idempotente, audit dans la transaction.
-Le `NOTIFY conv_changed` est bien émis, mais personne ne l'écoute (**Prévu**, P1-T8c).
+Le `NOTIFY conv_changed` est écouté par la tâche `temps_reel` et relayé aux flux `/events` (**Existe**, P1-T8c).
 **Existe** — table `presence` et son battement (P1-T11c, `store::presence`).
 
 **Écriture standard (dans `app`) :**
@@ -280,7 +280,7 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 
 ## 9. Interface web
 
-**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. Langue choisie par l'agent dans le menu du profil (cookie, P1-T20d), sinon `Accept-Language`. **Prévu** — l'extension SSE (P1-T8c).
+**Existe** — rendu askama, htmx servi par l'application, Fluent FR/AR/EN, CSS unique, CSRF, en-têtes stricts. Langue choisie par l'agent dans le menu du profil (cookie, P1-T20d), sinon `Accept-Language`. **Existe** — le flux SSE de la file, lu par `waqf-htmx.js` avec `EventSource` (sans extension htmx, P1-T8c).
 **Existe, avec une limite** — le limiteur de tentatives (`web::rate_limit`) et les défis WebAuthn et les aperçus d'email en attente (`web::pending`) vivent **en mémoire du processus** :
 une seule instance est supportée, et tout est remis à zéro au redémarrage. **Prévu** — les mettre en base si une seconde instance devient nécessaire (aucune tâche).
 
@@ -316,7 +316,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/c/{number}/note` | agent (`can_note`) | Note interne, puis `HX-Location` : la page est relue sans rechargement (P1-T20c) | **Existe** (P1-T10a) |
 | POST | `/c/{number}/assign` · `/tags` · `/status` · `/priority` | agent | Succès : `HX-Location` (même page relue sans rechargement, fusion de `#main`, P1-T20c), ou `HX-Redirect` vers la demande suivante (`next`) | **Existe** : `assign`, `status`, `priority`, `language`, et `tag` / `untag` (pas `/tags`) |
 | POST | `/c/{number}/presence` | viewer | Battement (`kind=viewing`, ou `composing` réservé à qui peut répondre) ; renvoie les collègues présents | **Existe** (P1-T11c) |
-| GET | `/events` | viewer | SSE filtré selon les droits | **Prévu** (P1-T8c) |
+| GET | `/events` | viewer | SSE : `conv` (identifiant d'une demande changée) ou `resync` ; tout rôle (toute l'équipe voit toutes les demandes) ; 8 flux par agent, 200 en tout, 5 min puis réouverture | **Existe** (P1-T8c) |
 | GET/POST | `/responses` | agent (réservée aux agents) ; publique avec D5 ou D10 (`CanEditSharedResponses`, P5-T14c2a) | Bibliothèque de réponses : liste, création, lecture, modification, traduction, archivage, vérification, responsable, portée | **Existe** (P1-T12c1, T12c2, T12c3) |
 | GET | `/c/{number}/responses` (+ `/{id}`) | agent, kb_editor, admin | Insertion d'une réponse dans une demande : liste des réponses actives, texte rendu dans la langue du contact et actions de la macro (JSON, rien n'est écrit) | **Existe** (P1-T12d2, palette T12d3, actions T12e4) |
 | GET/POST | `/kb/…` (sauf `/kb/bot/…`) | kb_editor | Articles, bulletins | **Prévu** (P4-T1) |

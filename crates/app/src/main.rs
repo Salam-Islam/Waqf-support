@@ -429,6 +429,27 @@ async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
     Exit::Stopped
 }
 
+/// Temps réel (P1-T8c) : relais du `NOTIFY conv_changed` vers les flux `/events`, jusqu'à l'arrêt. Le relais ne rend la
+/// main que sur une erreur de la base (relancé par le superviseur) ; il bat tant qu'il écoute.
+async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, mut pause: StopPause) -> Exit {
+    use jobs::reception::Pause;
+    let relay = store::realtime::relay(&pool, &changes);
+    tokio::pin!(relay);
+    loop {
+        tokio::select! {
+            error = &mut relay => {
+                tracing::warn!(%error, "temps réel : écoute de la base interrompue");
+                return Exit::Failed;
+            }
+            alive = pause.pause(Duration::from_secs(domain::limits::EVENTS_KEEPALIVE_SECS)) => {
+                if !alive {
+                    return Exit::Stopped;
+                }
+            }
+        }
+    }
+}
+
 /// Email canari (P2-T17b) : sonde horaire de chaque boîte activée et verdict publié pour `/tasksz`, jusqu'à l'arrêt.
 async fn canary(
     pool: sqlx::PgPool,
@@ -862,6 +883,12 @@ async fn main() -> Result<ExitCode> {
         let start = move |pause| wake_snoozed(pool.clone(), pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
+    let changes = store::realtime::Changes::default();
+    {
+        let (pool, changes) = (pool.clone(), changes.clone());
+        let start = move |pause| relay_changes(pool.clone(), changes.clone(), pause);
+        tasks.push(("temps_reel", spawn_supervised("temps_reel", start, pause.clone())));
+    }
     {
         let (blobs, render, prefix) =
             (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
@@ -875,7 +902,7 @@ async fn main() -> Result<ExitCode> {
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
     let health = jobs::health::Health { beats, canary: verdict, audit };
-    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health))?;
+    let app = web::router_with_tasks(settings, pool, Arc::new(web::SystemClock), Arc::new(health), changes)?;
     let listen = config.listen;
     let listener = tokio::net::TcpListener::bind(listen).await.context("écoute impossible")?;
     tracing::info!(%listen, "serveur démarré");

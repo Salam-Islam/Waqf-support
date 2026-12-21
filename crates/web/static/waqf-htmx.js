@@ -162,4 +162,57 @@
   document.addEventListener("htmx:after:swap", (event) => {
     if (event.detail?.ctx?.target?.id === "main") timeOut();
   });
+  // Temps réel (P1-T8c) : sur un écran qui porte la file (`#volet`), le flux `/events` dit qu'une demande a changé ; la
+  // file est relue sans recharger la page (fusion de `#volet`, au plus une fois par `LIVE_DELAY_MS`), seulement quand
+  // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de `/inbox` avec la
+  // même vue et les mêmes filtres (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
+  // remarquée. La relecture porte `X-Waqf-Background` : elle ne repousse pas la fin de session. Une réponse sans la file
+  // (session finie, erreur) ne remplace rien. Le flux rouvert (échéance du serveur, coupure) relit aussi la file.
+  const LIVE_DELAY_MS = 500;
+  let liveTimer = 0;
+  let liveLate = false;
+  const liveRead = () => {
+    liveTimer = 0;
+    if (document.visibilityState !== "visible") {
+      liveLate = true;
+      return;
+    }
+    const onRequest = location.pathname.startsWith("/c/");
+    const path = onRequest ? `/inbox${location.search}` : `${location.pathname}${location.search}`;
+    htmx.ajax("GET", path, { target: "#volet", select: "#volet", swap: "outerMorph", headers: { "X-Waqf-Background": "1" } }).catch(() => {});
+  };
+  const liveSoon = () => {
+    if (!liveTimer) liveTimer = window.setTimeout(liveRead, LIVE_DELAY_MS);
+  };
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.target?.id !== "volet") return;
+    const status = ctx.response?.status ?? 0;
+    const fine = status >= 200 && status < 300 && !ctx.response?.raw?.redirected;
+    if (!fine || !String(ctx.text ?? "").includes('id="volet"')) event.preventDefault();
+  });
+  document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail?.ctx?.target?.id !== "volet" || !location.pathname.startsWith("/c/")) return;
+    for (const link of document.querySelectorAll("#volet .conversation a.conv-name")) {
+      const here = new URL(link.href, location.href).pathname === location.pathname;
+      link.closest(".conversation")?.toggleAttribute("aria-current", false);
+      if (here) link.closest(".conversation")?.setAttribute("aria-current", "true");
+    }
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!document.getElementById("volet") || typeof EventSource !== "function") return;
+    const source = new EventSource("/events");
+    let opened = false;
+    source.addEventListener("open", () => {
+      if (opened) liveSoon();
+      opened = true;
+    });
+    source.addEventListener("conv", liveSoon);
+    source.addEventListener("resync", liveSoon);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !liveLate) return;
+      liveLate = false;
+      liveSoon();
+    });
+  });
 })();

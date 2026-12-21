@@ -260,6 +260,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   étiquettes), un statut qui garde la demande à l'écran et une note interne s'enregistrent sans recharger la page :
   le panneau reste ouvert, le brouillon et le défilement restent, « Enregistré » est annoncé et le focus reste dans le
   panneau. La liste de gauche se met à jour à la prochaine page (temps réel : P1-T8c).
+- File en direct (P1-T8c) : une demande qui arrive ou change paraît dans la file en moins de 2 s, sans recharger la page
+  et sans toucher à la demande ouverte (brouillon, défilement) ; onglet caché, la file est relue quand il revient.
 - Envoi sans rechargement (P1-T20j) : « Envoyer » vide le champ, la réponse paraît en bas du fil avec « Annuler
   l'envoi » et son décompte, « Réponse mise en file d'envoi » est annoncé et le focus reste dans le champ. « Annuler
   l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.

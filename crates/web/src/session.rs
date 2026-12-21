@@ -87,8 +87,14 @@ pub(crate) async fn signed_in(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
-    signed_in_for(state, headers, Activity::Agent).await
+    // Page relue par le temps réel (P1-T8c), sans geste de l'agent : pas une activité. L'en-tête ne peut que retirer
+    // l'activité, jamais en ajouter ni ouvrir quoi que ce soit.
+    let activity = if headers.contains_key(BACKGROUND) { Activity::Background } else { Activity::Agent };
+    signed_in_for(state, headers, activity).await
 }
+
+/// En-tête posé par `waqf-live.js` sur une relecture lancée par le temps réel.
+const BACKGROUND: &str = "x-waqf-background";
 
 /// Comme `signed_in` ; `Activity::Background` pour une requête que la page envoie seule (n'entretient pas la session).
 pub(crate) async fn signed_in_for(

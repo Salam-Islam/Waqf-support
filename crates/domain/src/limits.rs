@@ -347,6 +347,18 @@ pub const REPLY_RESEND_MAX: u32 = 3;
 /// Essais d'écriture de « envoyé » après l'accord du serveur de courrier, quand la base est gênée (verrou, délai,
 /// redémarrage) : l'écriture est idempotente et le bail de la ligne laisse le temps. Au-delà, résultat inconnu.
 pub const SEND_RECORD_ATTEMPTS: u32 = 3;
+/// Temps réel (P1-T8c, F-INBOX-3) : changements de demandes en attente par abonné du flux `/events`. Un abonné en retard
+/// de plus que cela perd les plus anciens et reçoit « tout relire » (`resync`) : la file ne grandit jamais sans borne.
+pub const CHANGES_BUFFER: usize = 256;
+/// Flux `/events` ouverts en même temps, pour tout le serveur puis pour un même agent (onglets) ; au-delà, refus (429).
+pub const EVENTS_STREAMS_MAX: usize = 200;
+pub const EVENTS_STREAMS_PER_AGENT_MAX: usize = 8;
+/// Durée d'un flux `/events` : il se ferme ensuite et le navigateur le rouvre seul, avec la session vérifiée de nouveau
+/// (une session révoquée ne reçoit donc plus rien après au plus ce délai). Commentaire de maintien toutes les 25 s, sous
+/// les délais d'inactivité habituels des relais.
+pub const EVENTS_STREAM_MAX_SECS: u64 = 300;
+pub const EVENTS_KEEPALIVE_SECS: u64 = 25;
+
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).
 pub const REPLY_CANCEL_WINDOW_SECS: u64 = 10;
