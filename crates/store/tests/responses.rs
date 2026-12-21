@@ -210,7 +210,7 @@ async fn revise(
     let mut conn = pool.acquire().await.map_err(|_| ResponsesError::Database { code: None })?;
     let lang = Locale::parse(lang).map_err(|_| ResponsesError::Corrupt)?;
     let text = translation(&format!("Texte {lang} {expected:?}"), None).map_err(|_| ResponsesError::Corrupt)?;
-    let change = Revise { lang, expected, translation: text, source_revision: source };
+    let change = Revise { lang, expected, translation: text, source_revision: source, passage_sources: None };
     responses::revise(&mut conn, editor, id, &change, now().map_err(|_| ResponsesError::Corrupt)?).await
 }
 
@@ -453,10 +453,13 @@ async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
     }
     let gamma = *ids.get(2).ok_or("id")?;
     responses::set_state(&mut conn, Editor::Kb(&kb), gamma, ResponseState::Archived, now()?).await?;
-    let change =
-        Revise {
-            lang: locale("ar")?, expected: None, translation: translation("نص", None)?, source_revision: Some(1)
-        };
+    let change = Revise {
+        lang: locale("ar")?,
+        expected: None,
+        translation: translation("نص", None)?,
+        source_revision: Some(1),
+        passage_sources: None,
+    };
     responses::revise(&mut conn, Editor::Kb(&kb), *ids.first().ok_or("id")?, &change, now()?).await?;
     let listed = responses::list(&mut conn).await?;
     let seen: Vec<_> = listed
@@ -733,7 +736,13 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
         ("ar", None, Some(1), "مرحبا.\n\nافتحوا الإعدادات."),
         ("fr", Some(1), None, "Bonjour.\n\nOuvrez les réglages de l'écran."),
     ] {
-        let change = Revise { lang: locale(lang)?, expected, translation: text(body)?, source_revision: source };
+        let change = Revise {
+            lang: locale(lang)?,
+            expected,
+            translation: text(body)?,
+            source_revision: source,
+            passage_sources: None,
+        };
         responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
     }
     let late = |listed: responses::Listed| listed.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
@@ -753,6 +762,7 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
         expected: Some(2),
         translation: text("Bonjour.\n\nOuvrez les réglages.")?,
         source_revision: None,
+        passage_sources: None,
     };
     responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
     assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
@@ -769,6 +779,7 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
             expected: Some(expected),
             translation: translation(common, email)?,
             source_revision: None,
+            passage_sources: None,
         };
         responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
         assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]), "{expected}");
@@ -780,6 +791,7 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
             expected: Some(expected - 2),
             translation: translation("مرحبا.\n\nافتحوا الإعدادات.", None)?,
             source_revision: Some(expected + 1),
+            passage_sources: None,
         };
         responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
         assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]), "{expected}");
@@ -790,13 +802,20 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
         expected: None,
         translation: text("Hello.\n\nOpen the settings.")?,
         source_revision: Some(5),
+        passage_sources: None,
     };
     responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
     for (lang, expected, source, body) in [
         ("fr", Some(5), None, "Bonjour.\n\nOuvrez les réglages."),
         ("ar", Some(3), Some(6), "مرحبا.\n\nافتحوا الإعدادات."),
     ] {
-        let change = Revise { lang: locale(lang)?, expected, translation: text(body)?, source_revision: source };
+        let change = Revise {
+            lang: locale(lang)?,
+            expected,
+            translation: text(body)?,
+            source_revision: source,
+            passage_sources: None,
+        };
         responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
     }
     let response = responses::get(&mut conn, id).await?;
@@ -807,5 +826,103 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
         common.get(1).and_then(|r| r.source.clone()).as_deref(),
         Some("Ouvrez [l'aide](https://example.org/aide/heure).")
     );
+    Ok(())
+}
+
+/// P1-T21f4 (ADR 0022 points 4 et 6) : un geste sur un passage écrit une révision qui garde la source de chaque passage ;
+/// l'état reste déduit (retour arrière compris), dans la liste comme dans la réponse lue ; sources mal alignées ou sur
+/// l'original refusées, sans rien écrire.
+#[sqlx::test]
+async fn ac_p1_t21_passage_sources_saved(pool: PgPool) -> R {
+    use domain::response_passage::PassageState::{ToReview, UpToDate};
+    use store::responses::PassageSources;
+    let kb = kb(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let text = |body: &str| translation(body, None);
+    let v = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    let new = NewResponse {
+        title: title()?,
+        scope: ResponseScope::Public,
+        official: false,
+        origin: locale("fr")?,
+        original: text("Bonjour.\n\nOuvrez les réglages.\n\nMerci.")?,
+    };
+    let id = responses::create(&mut conn, Editor::Kb(&kb), &new, now()?).await?;
+    let write = |lang: &str, expected, source, body: &str, sources: Option<PassageSources>| -> R<Revise> {
+        Ok(Revise {
+            lang: locale(lang)?,
+            expected,
+            translation: text(body)?,
+            source_revision: source,
+            passage_sources: sources,
+        })
+    };
+    let ar = "مرحبا.\n\nافتحوا الإعدادات.\n\nشكرا.";
+    for change in [
+        write("ar", None, Some(1), ar, None)?,
+        write("fr", Some(1), None, "Bonjour !\n\nOuvrez les réglages.\n\nMerci.", None)?,
+    ] {
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    }
+    let late = |listed: responses::Listed| listed.rows.into_iter().find(|r| r.id == id).map(|r| r.late);
+    let states = |response: &responses::Response| -> R<Vec<_>> {
+        let ar = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+        let (common, _) = response.passages(ar).ok_or("passages")?;
+        Ok(common.iter().map(|r| (r.state, r.source.clone().unwrap_or_default())).collect())
+    };
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]));
+    // Sans geste, chaque passage traduit celui de même place dans la révision citée ; une de plus : source inconnue.
+    let response = responses::get(&mut conn, id).await?;
+    let first = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+    let expected = PassageSources { common: v(&["Bonjour.", "Ouvrez les réglages.", "Merci."]), email: vec![] };
+    assert_eq!((response.passage_sources(first), first.passage_sources.clone()), (expected, None));
+    let mut longer = first.clone();
+    longer.translation = text(&format!("{ar}\n\nمع السلامة."))?;
+    let sources = response.passage_sources(&longer);
+    assert_eq!(sources.common.last().map(String::as_str), Some(""));
+    assert_eq!(sources.common.len(), 4);
+    // Refus : une source de trop, ou des sources pour l'original ; rien n'est écrit.
+    let sources = |common: &[&str]| Some(PassageSources { common: v(common), email: vec![] });
+    let two = sources(&["Bonjour !", "Ouvrez les réglages."]);
+    let too_many = write("ar", Some(1), Some(2), ar, two)?;
+    let refused = responses::revise(&mut conn, Editor::Kb(&kb), id, &too_many, now()?).await;
+    assert_eq!(refused, Err(ResponsesError::Source));
+    let on_original = write("fr", Some(2), None, "Bonjour !", sources(&["Bonjour !"]))?;
+    let refused = responses::revise(&mut conn, Editor::Kb(&kb), id, &on_original, now()?).await;
+    assert_eq!(refused, Err(ResponsesError::Source));
+    // Valider le premier passage : la traduction est à jour, dans la liste et la réponse lue.
+    let all = sources(&["Bonjour !", "Ouvrez les réglages.", "Merci."]);
+    responses::revise(&mut conn, Editor::Kb(&kb), id, &write("ar", Some(1), Some(2), ar, all)?, now()?).await?;
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    let response = responses::get(&mut conn, id).await?;
+    let saved = response.revisions.iter().find(|r| r.lang.as_str() == "ar").ok_or("ar")?;
+    assert_eq!(saved.passage_sources.as_ref().map(|s| s.common.len()), Some(3));
+    assert!(!response.late(saved));
+    // Retour de l'original à « Bonjour. » : seul ce passage est à revoir, avec le texte qu'il traduisait.
+    let back = write("fr", Some(2), None, "Bonjour.\n\nOuvrez l'écran.\n\nMerci.", None)?;
+    responses::revise(&mut conn, Editor::Kb(&kb), id, &back, now()?).await?;
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![locale("ar")?]));
+    let response = responses::get(&mut conn, id).await?;
+    assert_eq!(
+        states(&response)?,
+        [
+            (ToReview, "Bonjour !".to_owned()),
+            (ToReview, "Ouvrez les réglages.".to_owned()),
+            (UpToDate, "Merci.".to_owned())
+        ]
+    );
+    // Une source mixte qui redevient le texte en vigueur : à jour d'elle-même.
+    let mixed = sources(&["Bonjour.", "Ouvrez l'écran.", "Merci."]);
+    responses::revise(&mut conn, Editor::Kb(&kb), id, &write("ar", Some(2), Some(3), ar, mixed)?, now()?).await?;
+    assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]));
+    // La base refuse des sources sans leur pendant d'email, ou sur l'original.
+    for sql in [
+        "UPDATE response_revisions SET email_sources = NULL WHERE lang = 'ar' AND body_sources IS NOT NULL",
+        "UPDATE response_revisions SET body_sources = '{}', email_sources = '{}' WHERE lang = 'fr'",
+        "UPDATE response_revisions SET body_sources = ARRAY[NULL]::text[] WHERE lang = 'ar' AND body_sources IS NOT NULL",
+    ] {
+        let bad = sqlx::query(sql).execute(&pool).await;
+        assert_eq!(sqlstate(bad)?.as_deref(), Some(CHECK_VIOLATION), "{sql}");
+    }
     Ok(())
 }

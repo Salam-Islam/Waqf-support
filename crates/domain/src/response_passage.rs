@@ -162,3 +162,46 @@ fn in_order(original: &[String], pairs: &[(&String, Option<&String>)]) -> Vec<(u
 pub fn validated(rows: &[PassageRow]) -> bool {
     rows.iter().all(|row| row.state == PassageState::UpToDate)
 }
+
+/// Geste d'une personne sur une ligne de la comparaison (ADR 0022 point 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PassageEdit {
+    /// Le passage traduit dit bien le passage de l'original en vigueur : il le traduit désormais.
+    Validate,
+    /// Nouveau texte du passage (corrigé ou traduit), qui traduit le passage de l'original en vigueur.
+    Write(String),
+    /// Le passage traduit est retiré (passage retiré de l'original).
+    Remove,
+}
+
+/// Passages d'une traduction et, pour chacun, le texte du passage de l'original qu'il traduit (vide : inconnu).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewritten {
+    pub passages: Vec<String>,
+    pub sources: Vec<String>,
+}
+
+/// Traduction après un geste sur la ligne `at` de `compare` : les passages traduits sont repris dans l'ordre des lignes
+/// (ordre de l'original, puis passages à retirer) avec leur source, seule la ligne `at` change. `None` si le geste ne
+/// s'applique pas à cette ligne (pas de passage de l'original à traduire, rien à valider ou à retirer, texte vide ou de
+/// plusieurs passages).
+pub fn apply(rows: &[PassageRow], at: usize, edit: &PassageEdit) -> Option<Rewritten> {
+    let target = rows.get(at)?;
+    let edited = match (edit, &target.original, &target.translation) {
+        (PassageEdit::Validate, Some(original), Some(text)) => Some((text.clone(), original.clone())),
+        (PassageEdit::Write(text), Some(original), _) if count(text) == 1 => {
+            Some((split(text).concat(), original.clone()))
+        }
+        // Seul un passage dont l'original a disparu se retire.
+        (PassageEdit::Remove, None, Some(_)) => None,
+        _ => return None,
+    };
+    let kept = rows.iter().enumerate().filter(|(i, _)| *i != at).filter_map(|(i, row)| {
+        let text = row.translation.clone()?;
+        Some((i, (text, row.source.clone().unwrap_or_default())))
+    });
+    let mut all: Vec<(usize, (String, String))> = kept.chain(edited.map(|pair| (at, pair))).collect();
+    all.sort_by_key(|(i, _)| *i);
+    let (passages, sources) = all.into_iter().map(|(_, pair)| pair).unzip();
+    Some(Rewritten { passages, sources })
+}

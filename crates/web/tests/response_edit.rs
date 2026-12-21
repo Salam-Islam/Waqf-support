@@ -310,3 +310,110 @@ fn section_of(html: &str, code: &str) -> R<String> {
     let rest = html.get(start..).ok_or("section")?;
     Ok(rest.get(..rest.find("</section>").ok_or("fin")?).ok_or("section")?.to_owned())
 }
+
+fn gesture(lang: &str, expected: &str, source: &str, part: &str, at: &str, action: &str, text: &str) -> String {
+    form(&[
+        ("lang", lang),
+        ("expected", expected),
+        ("source", source),
+        ("part", part),
+        ("at", at),
+        ("action", action),
+        ("text", text),
+    ])
+}
+
+/// P1-T21f4 (écran 10, ADR 0022 point 6) : la fiche montre chaque passage d'une traduction face à l'original avec son
+/// état ; valider ou écrire un passage ne change que lui ; refus d'une lecture périmée, d'un passage de deux paragraphes,
+/// d'un geste mal formé ; seul qui peut modifier la réponse voit et fait les gestes.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t21_passage_gestures_on_response_page(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
+    create(&app, &agent, "Changer l'heure", "agents").await?;
+    let id = id_of(&pool, "Changer l'heure").await?;
+    let (page, target) = (format!("/responses/{id}"), format!("/responses/{id}/passage"));
+    let revise_to = format!("/responses/{id}/revise");
+    for sent in [
+        revise("fr", "1", "", "Bonjour.\n\nOuvrez les réglages."),
+        revise("ar", "", "2", "مرحبا.\n\nافتحوا الإعدادات."),
+        revise("fr", "2", "", "Bonjour !\n\nOuvrez les réglages.\n\nMerci."),
+    ] {
+        assert_eq!(post(&app, &revise_to, &agent, &sent, true).await?.0, StatusCode::OK);
+    }
+    let html = get(&app, &page, &agent).await?.1;
+    let ar = section_of(&html, "ar")?;
+    for expected in [
+        r#"class="passage passage-review""#,
+        r#"class="passage passage-ok""#,
+        r#"class="passage passage-translate""#,
+        "L&#39;original disait :",
+        r#"<span lang="fr" dir="auto">Bonjour.</span>"#,
+        r#"name="action" value="validate""#,
+    ] {
+        assert!(ar.contains(expected), "{expected} absent : {ar}");
+    }
+    assert!(!section_of(&html, "fr")?.contains("passage-"), "l'original n'a pas de passages à revoir : {html}");
+    // Valider le premier passage : même texte, nouvelle révision, seul ce passage change de source.
+    let validate = gesture("ar", "1", "3", "common", "0", "validate", "");
+    let (code, location, _) = post(&app, &target, &agent, &validate, true).await?;
+    assert_eq!((code, location), (StatusCode::OK, Some(format!("/responses/{id}"))));
+    let sources: (String, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT body, body_sources, email_sources FROM response_revisions WHERE lang = 'ar' AND revision = 2",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let expected =
+        ("مرحبا.\n\nافتحوا الإعدادات.".to_owned(), vec!["Bonjour !".to_owned(), "Ouvrez les réglages.".to_owned()]);
+    assert_eq!((sources.0, sources.1, sources.2.len()), (expected.0, expected.1, 0));
+    // Encore un passage à traduire : à revoir, sans numéros de révision égaux qui ne diraient rien.
+    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
+    assert!(ar.contains("badge-warn") && !ar.contains("(3 → 3)") && !ar.contains("passage-review"), "{ar}");
+    assert!(ar.contains("des passages restent") && ar.contains(r#"aria-describedby="passage-ar-common-2""#), "{ar}");
+    // Même geste sur la révision lue avant : refus ; original changé depuis la lecture : refus.
+    for (sent, key) in [
+        (validate.clone(), "quelqu&#39;un a enregistré"),
+        (gesture("ar", "2", "2", "common", "0", "validate", ""), "l&#39;original a changé"),
+    ] {
+        let (code, _, html) = post(&app, &target, &agent, &sent, true).await?;
+        assert_eq!(code, StatusCode::CONFLICT);
+        assert!(html.contains(r#"role="alert""#) && html.contains(key), "{key} : {html}");
+    }
+    // Deux paragraphes pour un passage : refus avec le message ; rien n'est écrit.
+    let two = gesture("ar", "2", "3", "common", "2", "write", "شكرا.\n\nمع السلامة.");
+    let (code, _, html) = post(&app, &target, &agent, &two, true).await?;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("un seul paragraphe"), "{html}");
+    // Gestes mal formés : refus sans écrire.
+    for sent in [
+        gesture("ar", "2", "3", "common", "0", "effacer", ""),
+        gesture("ar", "2", "3", "sujet", "0", "validate", ""),
+        gesture("ar", "2", "3", "common", "9", "validate", ""),
+        gesture("ar", "2", "3", "common", "2", "validate", ""),
+        gesture("ar", "2", "3", "common", "x", "validate", ""),
+        gesture("ar", "", "3", "common", "0", "validate", ""),
+        gesture("xx", "2", "3", "common", "0", "validate", ""),
+        gesture("fr", "3", "3", "common", "0", "validate", ""),
+    ] {
+        assert_eq!(post(&app, &target, &agent, &sent, true).await?.0, StatusCode::BAD_REQUEST, "{sent}");
+    }
+    assert_eq!(post(&app, &target, &agent, &validate, false).await?.0, StatusCode::FORBIDDEN);
+    // Traduire le passage nouveau : la langue est validée, plus rien à revoir sur la page.
+    let write = gesture("ar", "2", "3", "common", "2", "write", "شكرا.");
+    assert_eq!(post(&app, &target, &agent, &write, true).await?.0, StatusCode::OK);
+    let body: String = sqlx::query_scalar("SELECT body FROM response_revisions WHERE lang = 'ar' AND revision = 3")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(body, "مرحبا.\n\nافتحوا الإعدادات.\n\nشكرا.");
+    let ar = section_of(&get(&app, &page, &agent).await?.1, "ar")?;
+    assert!(!ar.contains("passage-review") && !ar.contains("passage-translate") && !ar.contains("badge-warn"), "{ar}");
+    // Un autre agent voit les passages, sans geste ; il ne peut pas les faire.
+    let other = signed_in(&app, &pool, "c@example.org", "agent").await?;
+    let fr2 = "Bonjour !\n\nOuvrez l'écran.\n\nMerci.";
+    assert_eq!(post(&app, &revise_to, &agent, &revise("fr", "3", "", fr2), true).await?.0, StatusCode::OK);
+    let ar = section_of(&get(&app, &page, &other).await?.1, "ar")?;
+    assert!(ar.contains("passage-review") && !ar.contains("passage-form"), "{ar}");
+    let sent = gesture("ar", "3", "4", "common", "1", "validate", "");
+    assert_eq!(post(&app, &target, &other, &sent, true).await?.0, StatusCode::FORBIDDEN);
+    Ok(())
+}

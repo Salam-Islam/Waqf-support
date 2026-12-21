@@ -265,6 +265,10 @@ fn build(
             post(response_edit::revise).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
         .route(
+            "/responses/{id}/passage",
+            post(response_edit::passage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
+        )
+        .route(
             "/responses/{id}/manage",
             post(response_manage::manage).layer(DefaultBodyLimit::max(limits::RESPONSE_FORM_MAX_BYTES)),
         )
