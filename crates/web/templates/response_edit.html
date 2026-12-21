@@ -57,6 +57,14 @@
 {%- endfor %}
 </ol>
 {%- endif %}
+{%- if can_edit && b.may_lead %}
+<form class="response-actions" method="post" action="/responses/{{ id }}/origin" hx-post="/responses/{{ id }}/origin" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<input type="hidden" name="lang" value="{{ b.code }}">
+<input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
+<input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
+<button aria-describedby="lang-{{ b.code }}">{{ tr.msg("responses-make-origin") }}</button>
+</form>
+{%- endif %}
 {%- if let Some(r) = b.refused %}
 <p role="alert" class="form-error" tabindex="-1" autofocus>{% if !r.error.0.is_empty() %}{{ tr.msg(r.error.0) }} : {% endif %}{{ tr.msg(r.error.1) }}</p>
 {%- if !can_edit %}
@@ -91,6 +99,17 @@
 {%- endif %}
 </section>
 {%- endfor %}
+{%- if can_edit && !addable.is_empty() %}
+<form class="response-form" method="get" action="/responses/{{ id }}">
+<label>{{ tr.msg("responses-add-lang") }}
+<select name="add">
+{%- for (code, name) in addable %}
+<option value="{{ code }}" lang="{{ code }}">{{ name }}</option>
+{%- endfor %}
+</select></label>
+<button>{{ tr.msg("responses-add-lang-go") }}</button>
+</form>
+{%- endif %}
 {%- if can_manage %}
 <section class="response-manage" aria-labelledby="manage">
 <h2 id="manage">{{ tr.msg("responses-manage") }}</h2>

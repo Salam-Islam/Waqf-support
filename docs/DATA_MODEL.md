@@ -436,7 +436,7 @@ CREATE TABLE conversation_tags (conversation_id uuid NOT NULL REFERENCES convers
 
 -- Bibliothèque de réponses (P1-T12b, BOT §5) : remplace la table `macros` prévue jusqu'ici. Les macros et les réponses du
 -- bot y puisent. Textes vérifiés par `domain::response` avant d'entrer, relus par `ResponseText::from_stored`.
--- État : Existe (migrations 0037, 0039, 0053).
+-- État : Existe (migrations 0037, 0039, 0053, 0056 : app_rw peut changer `source_lang`, « changer l'original », P1-T21f4b).
 CREATE TABLE responses (
   id           uuid PRIMARY KEY DEFAULT uuidv7(),
   title        text NOT NULL,                       -- 1 à 80 caractères, sans contrôle ni espace de bord
@@ -480,7 +480,7 @@ CREATE TABLE response_revisions (
   FOREIGN KEY (response_id, origin_lang, origin_revision) REFERENCES response_revisions (response_id, lang, revision)
 );
 -- [DB] app_rw : SELECT, INSERT sur les deux tables ; UPDATE de title, scope, official, owner_id, verified_at, archived_at,
--- action_tags, action_assign, action_status sur responses. app_ro : aucun droit.
+-- action_tags, action_assign, action_status, source_lang (0056) sur responses. app_ro : aucun droit.
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien

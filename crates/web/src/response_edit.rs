@@ -8,7 +8,7 @@
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::inbox::utc_date;
 use domain::response::{ResponseScope, Translation};
@@ -39,6 +39,8 @@ struct Block {
     refused: Option<Refused>,
     /// Passages d'une traduction face à ceux de l'original (P1-T21f4), texte commun puis texte d'email.
     passages: Vec<Passage>,
+    /// Traduction validée passage par passage, d'une langue de la liste de l'outil : elle peut devenir l'original.
+    may_lead: bool,
 }
 
 /// Une ligne de la comparaison d'une traduction à l'original, avec le geste qu'elle permet.
@@ -105,6 +107,8 @@ struct EditPage<'a> {
     owner_name: String,
     /// Langue de l'original, pour lire ses passages.
     origin_code: String,
+    /// Langues de la liste de l'outil qui n'ont pas encore de section : (code, nom).
+    addable: Vec<(String, String)>,
     /// Dernière vérification, `AAAA-MM-JJ` (UTC).
     verified: String,
     /// Archiver, restaurer, marquer vérifiée : qui peut modifier la réponse, archivée ou non.
@@ -171,6 +175,8 @@ fn written(translation: &Translation) -> (String, String) {
 /// Ce qu'une page montre en plus de la réponse : la saisie refusée d'une langue, ou le refus d'un geste de gestion.
 pub(crate) enum Shown {
     Plain,
+    /// Une langue de la liste de l'outil à ajouter : sa section vide s'affiche (P1-T21f4b).
+    Adding(String),
     Refused(String, Refused),
     Alert(&'static str),
 }
@@ -183,8 +189,13 @@ pub(crate) async fn show(
     status: StatusCode,
     shown: Shown,
 ) -> Response {
+    let mut adding = None;
     let (refused, alert) = match shown {
         Shown::Plain => (None, None),
+        Shown::Adding(code) => {
+            adding = Some(code);
+            (None, None)
+        }
         Shown::Refused(lang, refused) => (Some((lang, refused)), None),
         Shown::Alert(key) => (None, Some(key)),
     };
@@ -217,7 +228,19 @@ pub(crate) async fn show(
     let origin_revision = response.revisions.iter().find(|r| r.lang == origin).map(|r| r.revision);
     let first: Vec<String> = LANGUAGES.iter().take(3).map(|(code, _)| (*code).to_owned()).collect();
     let others = response.revisions.iter().map(|r| r.lang.as_str().to_owned()).filter(|c| !first.contains(c));
-    let codes: Vec<String> = first.clone().into_iter().chain(others).collect();
+    let mut codes: Vec<String> = first.clone().into_iter().chain(others).collect();
+    // Langue ajoutée, ou saisie refusée dans une langue pas encore écrite : sa section, une fois, à la fin.
+    let wanted = adding.into_iter().chain(refused.as_ref().map(|(lang, _)| lang.clone()));
+    for code in wanted {
+        if LANGUAGES.iter().any(|(c, _)| *c == code) && !codes.contains(&code) {
+            codes.push(code);
+        }
+    }
+    let addable: Vec<(String, String)> = LANGUAGES
+        .iter()
+        .filter(|(code, _)| !codes.iter().any(|c| c == code))
+        .map(|(code, name)| ((*code).to_owned(), (*name).to_owned()))
+        .collect();
     let mut refused = refused;
     let blocks = codes
         .into_iter()
@@ -237,7 +260,10 @@ pub(crate) async fn show(
             let refused = refused.take_if(|(lang, _)| *lang == code).map(|(_, r)| r);
             let origin = code == origin.as_str();
             let passages = rows_of(&response, current);
-            Block { code, name, revision: current.map(|r| r.revision), origin, body, email, stale, refused, passages }
+            let listed = LANGUAGES.iter().any(|(c, _)| *c == code);
+            let may_lead = listed && !origin && current.is_some() && passages.iter().all(|p| p.kind == "ok");
+            let revision = current.map(|r| r.revision);
+            Block { code, name, revision, origin, body, email, stale, refused, passages, may_lead }
         })
         .collect();
     let can_manage = editor.may_edit(response.scope, response.official, response.owner);
@@ -260,6 +286,7 @@ pub(crate) async fn show(
             owner_id: response.owner.as_uuid().hyphenated().to_string(),
             owner_name,
             origin_code: origin.as_str().to_owned(),
+            addable,
             verified: format!("{year:04}-{month:02}-{day:02}"),
             can_manage,
             kb_manage: kb.is_some() && response.state == ResponseState::Active,
@@ -274,9 +301,19 @@ pub(crate) async fn show(
     res
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+/// `?add=<code>` : la section vide d'une langue de la liste de l'outil, pour l'écrire (P1-T21f4b) ; un code hors liste
+/// est ignoré.
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Response {
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
-    show(&state, &headers, id, StatusCode::OK, Shown::Plain).await
+    let query = uri.query().unwrap_or_default().as_bytes();
+    let adding = Some(field(query, "add")).filter(|code| !code.is_empty());
+    let shown = adding.map_or(Shown::Plain, Shown::Adding);
+    show(&state, &headers, id, StatusCode::OK, shown).await
 }
 
 /// Numéro de révision d'un champ caché : vide = aucun.
@@ -425,6 +462,45 @@ pub(crate) async fn passage(
             alert(StatusCode::CONFLICT, "responses-error-conflict").await
         }
         Err(ResponsesError::Source) => alert(StatusCode::CONFLICT, "responses-error-source").await,
+        Err(ResponsesError::Archived) => alert(StatusCode::CONFLICT, "responses-error-archived").await,
+        Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => internal(&error),
+    }
+}
+
+/// Fait d'une traduction entièrement à jour l'original de la réponse (P1-T21f4b, ADR 0022 point 2), sur les révisions
+/// lues de cette langue (`expected`) et de l'original (`source`).
+pub(crate) async fn origin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    form: Bytes,
+) -> Response {
+    let (reply, kb) = match rights(&state, &headers).await {
+        Ok(rights) => rights,
+        Err(res) => return *res,
+    };
+    let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let code = field(&form, "lang");
+    let known = LANGUAGES.iter().any(|(c, _)| *c == code);
+    let (true, Ok(lang), Ok(Some(expected)), Ok(Some(source))) =
+        (known, Locale::parse(&code), number(&form, "expected"), number(&form, "source"))
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
+    let done = async {
+        let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
+        responses::set_origin(&mut conn, editor, id, lang, source, expected, state.clock.now()).await
+    };
+    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    match done.await {
+        Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
+        Err(ResponsesError::Denied) => alert(StatusCode::FORBIDDEN, "responses-error-edit-denied").await,
+        Err(ResponsesError::NotUpToDate) => alert(StatusCode::CONFLICT, "responses-error-origin-late").await,
+        Err(ResponsesError::Conflict | ResponsesError::Busy | ResponsesError::Source) => {
+            alert(StatusCode::CONFLICT, "responses-error-conflict").await
+        }
         Err(ResponsesError::Archived) => alert(StatusCode::CONFLICT, "responses-error-archived").await,
         Err(ResponsesError::UnknownResponse) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => internal(&error),
