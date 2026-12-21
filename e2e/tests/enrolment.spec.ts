@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import fs from "node:fs";
 import path from "node:path";
 import { type Browser, type CDPSession, type Page, type TestInfo, expect, request, test } from "@playwright/test";
 
@@ -2931,6 +2932,56 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
     await expect(tab.locator("#fiche")).toHaveAttribute("open", "");
     await expect(tab.locator("#reply-body")).toHaveValue(`Brouillon ${language}`);
     expect(await kept()).toBe("même page");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
+  // P1-T7c1 : sous le message, la copie reconstruite d'une image s'affiche sous la CSP de la page et s'ouvre dans un
+  // onglet ; les autres pièces disent pourquoi elles ne s'ouvrent pas ; axe sans violation, FR clair et AR sombre.
+  // Copie PNG synthétique, rangée comme le ferait le job `render` (stockage par empreinte de e2e/config.toml).
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAPAAAACgCAIAAAC9uXYyAAABk0lEQVR42u3ZoQ0AIRREQYrAXRv0Xw/BXIAGsCdOIuBnkqlg89ym8VYII5kAQYOgQdAgaAQNggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNgkbQIGgQNAgaBI2gf+WnwF6CRtCCRtCCRtAgaAQtaAQtaAQtaAQNgkbQgkbQgkbQgkbQIGgELWgELWgEDYIGQSNoQSNoQSNoEDQIGkELGkELGkGDoCFA0LM3ohI0ghY0ghY0ghY0gha0oAWNoAWNoAWNoD2FeApB0Aha0Aha0Aha0AgaBI2gBY2gBY2gBY2gQdAIWtAIWtAIGgQNgkbQgkbQgkbQIGgQNIIWNIIWNIIGQYOgEbSgEbSgETQIGgSNoAWNoAWNoEHQCFrQCFrQCFrQCBoEjaAFjaAFjaAFjaBB0Aha0Aha0Aha0AgaBI2gBY2gBY2gQdAgaAQtaAQtaAQNtwcNRxE0ggZBg6BB0AgaBA2CBkGDoBE0CBoEDYIGQSNoEDQIGgQNgkbQIGgQNAgaBI2gQdAgaBA0fCwzEsTq3mYl3gAAAABJRU5ErkJggg==", "base64");
+  const hex = createHash("sha256").update(png).digest("hex");
+  const folder = path.join("/tmp/waqf-e2e-blobs/sha256", hex.slice(0, 2), hex.slice(2, 4));
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(folder, hex), png, { mode: 0o600 });
+  sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('Karim') RETURNING id),
+             v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                   SELECT id, 'email', 'Photo de l''écran de la salle', 'open', now() FROM c RETURNING id, contact_id),
+             m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+                   SELECT id, 'inbound', contact_id, 'Voici la photo de l''écran, l''heure du Asr ne change pas.' FROM v RETURNING id)
+        INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, rendered_sha256, expires_at, purged_at)
+        SELECT m.id, sha256('original'), f.name, f.mime, f.size, f.scan::scan_status,
+               CASE WHEN f.copy THEN decode('${hex}', 'hex') END, now() + f.keep, CASE WHEN f.keep < interval '0' THEN now() END
+        FROM m, (VALUES ('ecran-salle.jpg', 'image/jpeg', 1843200, 'clean', true, interval '90 days'),
+                        ('horaires-ramadan.pdf', 'application/pdf', 245760, 'pending', false, interval '90 days'),
+                        ('installer.bin', 'application/octet-stream', 52000, 'rejected', false, interval '90 days'),
+                        ('ancienne-photo.png', 'image/png', 3500, 'clean', false, interval '-1 day')) f(name, mime, size, scan, copy, keep)`);
+  const number = sql("SELECT number FROM conversations WHERE subject = 'Photo de l''écran de la salle' ORDER BY number DESC LIMIT 1");
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    const list = tab.locator("ul.pj");
+    await expect(list.locator("li")).toHaveCount(4);
+    const image = list.locator("img");
+    await expect(image).toHaveCount(1);
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(240);
+    await expect(list.locator("a")).toHaveCount(1);
+    await expect(list).toContainText(language === "fr" ? "Pièce jointe expirée" : "انتهت صلاحية المرفق");
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await list.scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`pieces-jointes-${language}-${colorScheme}.png`) });
+    // Au clavier : le lien de l'aperçu se prend au Tab et s'ouvre dans un onglet, en image seule.
+    const opened = context.waitForEvent("page");
+    await list.locator("a").focus();
+    await tab.keyboard.press("Enter");
+    const copy = await opened;
+    await copy.waitForLoadState();
+    expect(await copy.evaluate(() => document.contentType)).toBe("image/png");
     expect(errors).toEqual([]);
     await context.close();
   }

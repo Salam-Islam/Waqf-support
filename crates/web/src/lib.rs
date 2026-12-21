@@ -10,6 +10,7 @@ mod admin_team;
 mod admin_team_invite;
 mod admin_team_member;
 mod assets;
+mod attachment;
 pub mod client_ip;
 mod clock;
 mod conversation_page;
@@ -60,7 +61,7 @@ use axum::middleware::{from_fn, from_fn_with_state, map_response};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use domain::limits;
-use domain::ports::{Clock, TaskHealth};
+use domain::ports::{BlobStore, Clock, TaskHealth};
 use sqlx::PgPool;
 use tower_http::limit::RequestBodyLimitLayer;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
@@ -106,6 +107,8 @@ struct AppState {
     /// Changements de demandes diffusés aux flux `/events` (P1-T8c), et ces flux comptés par agent.
     changes: store::realtime::Changes,
     streams: Arc<events::Streams>,
+    /// Stockage des pièces jointes (P1-T7c1) : sans lui, aucune copie n'est servie.
+    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -130,7 +133,17 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
 /// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, store::realtime::Changes::default())
+    build(settings, pool, clock, None, store::realtime::Changes::default(), None)
+}
+
+/// L'application web seule, avec le stockage des pièces jointes (tests de P1-T7c1).
+pub fn router_with_blobs(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, store::realtime::Changes::default(), blobs)
 }
 
 /// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
@@ -140,19 +153,21 @@ pub fn router_with_changes(
     clock: Arc<dyn Clock + Send + Sync>,
     changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None, changes)
+    build(settings, pool, clock, None, changes, None)
 }
 
 /// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
-/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
+/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c) ; `blobs` sert les copies
+/// reconstruites des pièces jointes (P1-T7c1).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
     changes: store::realtime::Changes,
+    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks), changes)
+    build(settings, pool, clock, Some(tasks), changes, blobs)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -162,6 +177,7 @@ fn build(
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
     changes: store::realtime::Changes,
+    blobs: Option<Arc<dyn BlobStore + Send + Sync>>,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -182,6 +198,7 @@ fn build(
         previews: Arc::new(pending::Pending::new(limits::PREVIEW_VALIDITY, limits::PREVIEW_PENDING_MAX)),
         changes,
         streams: Arc::new(events::Streams::default()),
+        blobs,
     };
     Ok(Router::new()
         .route("/", get(index))
@@ -239,6 +256,7 @@ fn build(
         .route("/c/{number}/untag", post(triage::untag).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/presence", post(presence::beat).layer(DefaultBodyLimit::max(limits::TRIAGE_FORM_MAX_BYTES)))
         .route("/c/{number}/m/{message}/html", get(frame::html))
+        .route("/c/{number}/a/{id}", get(attachment::copy))
         .route(
             "/c/{number}/preview",
             get(email_preview::frame)
