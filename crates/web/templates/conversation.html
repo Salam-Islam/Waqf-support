@@ -3,12 +3,13 @@
 {% block screen_class %} demande{% endblock %}
 {% block title %}{{ number }} · {{ subject }} · {% endblock %}
 {% block main %}
-<section class="lettre">
+<section class="lettre" data-conversation="{{ conversation_id }}">
 <header class="conv-header">
 <div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte pan" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
 <p class="conv-sub"><bdi>{{ subject }}</bdi>{% for tg in tags %} <span class="etq"><bdi>{{ tg.label }}</bdi></span>{% endfor %}</p>
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
+<p id="live-news" class="visually-hidden" role="status" hx-morph-skip data-new="{{ tr.msg("live-new-message") }}"></p>
 <div class="thread" data-today="{{ tr.msg("day-today") }}">
 {%- if !others_open.is_empty() %}
 <details class="warnings history">
@@ -33,7 +34,7 @@
 {%- if let Some(day) = m.day %}
 <p class="day">{% if day.is_empty() %}{{ tr.msg("day-today") }}{% else %}<time dir="ltr" datetime="{{ day }}">{{ day }}</time>{% endif %}</p>
 {%- endif %}
-<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}">
+<article class="message {% if m.note %}note{% else if m.inbound %}message-inbound{% else %}message-outbound{% endif %}{% if m.grouped %} message-grouped{% endif %}{% if m.last %} dernier{% endif %}" id="msg-{{ m.id }}">
 <div class="message-main">
 <p class="message-meta">{% if m.note %}<span class="note-mot">{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}

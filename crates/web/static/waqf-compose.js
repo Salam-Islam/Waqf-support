@@ -303,7 +303,7 @@
   // fusionnée (texte envoyé rattaché au nouveau bouton « Annuler l'envoi », texte annulé remis dans le champ).
   // Une autre relecture (panneau, note) ne touche pas au champ. Une annulation est annoncée dans `#reply-status`.
   document.addEventListener("htmx:after:swap", (event) => {
-    if (event.detail?.ctx?.target?.id !== "main" || !refreshing) return;
+    if (event.detail?.ctx?.target?.id !== "main" || !refreshing || event.detail.ctx.live) return;
     const done = refreshing;
     refreshing = "";
     restoreDraft();

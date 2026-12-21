@@ -159,7 +159,7 @@ async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
     let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
     assert_eq!(outbox, 0);
     // Le dernier mot du contact reste mis en avant malgré la note qui le suit : il attend toujours une réponse.
-    assert!(page.contains(r#"<article class="message message-inbound dernier">"#), "{page}");
+    assert!(page.contains(r#"<article class="message message-inbound dernier" id="msg-"#), "{page}");
     // Une réponse préparée avant la note est refusée comme périmée (F-COLLAB-4) : l'agent relit la note avant d'envoyer.
     let (status, _, _) = post(&app, n, "reply", &agent, reply, true).await?;
     assert_eq!(status, StatusCode::CONFLICT);

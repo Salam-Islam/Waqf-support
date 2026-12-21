@@ -99,7 +99,7 @@
   document.addEventListener("htmx:after:swap", (event) => {
     // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.
     const target = event.detail?.ctx?.target;
-    if (!(target instanceof Element) || target.id !== "main" || !accepted) return;
+    if (!(target instanceof Element) || target.id !== "main" || !accepted || event.detail.ctx.live) return;
     const { form, inFiche } = accepted;
     accepted = null;
     syncAll();
@@ -171,11 +171,39 @@
   // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
   // les relectures des onglets ouverts. Le flux rouvert (échéance du serveur, coupure) relit aussi la file ; un flux
   // refusé (serveur redémarré, 429) est rouvert après 2, 4, 8… s, `LIVE_RETRIES` fois au plus.
+  // La demande ouverte (P1-T8c2, `data-conversation` de `.lettre`) est relue de même quand le flux la nomme (ou dit de
+  // tout relire) : fusion de `#main` comme après un enregistrement. Un brouillon commencé garde la version sur laquelle
+  // il a été écrit : l'envoi après un changement reste refusé comme périmé (AC-COLLAB-1). Une relecture partie avant
+  // une autre fusion de `#main`, ou depuis une autre adresse, ne remplace rien (elle est refaite). Un nouveau message est
+  // annoncé dans `#live-news`, et le fil suit s'il était en bas. De même, un choix du panneau pas encore enregistré garde
+  // sa version (« Enregistrer » est refusé s'il écraserait un collègue), la version d'un brouillon est remise après toute
+  // autre fusion tant qu'il n'est ni envoyé ni vidé, et les messages d'état affichés restent.
   const LIVE_DELAY_MS = 500;
   const LIVE_SPREAD_MS = 500;
   const LIVE_RETRIES = 6;
+  const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
   let liveLate = false;
+  let liveRequest = false;
+  let mainSwaps = 0;
+  let draftBase = null;
+  const LIVE_KEPT_ZONES = ["reply-status", "triage-status", "note-status", "delivery-news", "cancel-expired"];
+  const replyField = () => document.querySelector("form.reply textarea");
+  const replyVersion = (root) => root?.querySelector('form.reply input[name="version"]');
+  // Un choix du panneau différent de celui que la page a rendu : pas encore enregistré.
+  const unsaved = (form) => {
+    const select = form.querySelector("select");
+    const original = select ? Array.from(select.options).find((option) => option.defaultSelected)?.value ?? "" : "";
+    return !!select && select.value !== original;
+  };
+  const openRequest = () => document.querySelector("section.lettre[data-conversation]");
+  const readRequest = () => {
+    liveRequest = false;
+    const live = { swaps: mainSwaps, path: `${location.pathname}${location.search}` };
+    const options = { source: "section.lettre", target: "#main", select: "#main", live };
+    const headers = { "X-Waqf-Background": "1" };
+    htmx.ajax("GET", live.path, { ...options, swap: "outerMorph ignoreTitle:true", headers }).catch(() => {});
+  };
   const liveRead = () => {
     liveTimer = 0;
     if (document.visibilityState !== "visible") {
@@ -187,10 +215,73 @@
     const swap = "outerMorph ignoreTitle:true";
     const headers = { "X-Waqf-Background": "1" };
     htmx.ajax("GET", path, { source: "#volet", target: "#volet", select: "#volet", swap, headers }).catch(() => {});
+    if (liveRequest && openRequest()) readRequest();
   };
   const liveSoon = () => {
     if (!liveTimer) liveTimer = window.setTimeout(liveRead, LIVE_DELAY_MS + Math.random() * LIVE_SPREAD_MS);
   };
+  // Réponse envoyée, annulée ou renvoyée (acceptée), ou champ vidé : le brouillon n'a plus de version à garder.
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest("form") : null;
+    const reply = form?.matches('form.reply, form[id^="cancel-"]') || ctx?.request?.action?.endsWith("/resend");
+    if (reply && (ctx.response?.status ?? 500) < 300) draftBase = null;
+  });
+  document.addEventListener("input", (event) => {
+    if (event.target === replyField() && !replyField()?.value.trim()) draftBase = null;
+  });
+  // Un changement : la file est relue, et la demande ouverte si c'est elle (ou si tout est à relire : `event` absent).
+  const liveChanged = (event) => {
+    const here = openRequest();
+    if (here && (event?.type !== "conv" || event.data === here.dataset.conversation)) liveRequest = true;
+    liveSoon();
+  };
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (!ctx?.live || ctx.target?.id !== "main") return;
+    const status = ctx.response?.status ?? 0;
+    const fine = status >= 200 && status < 300 && !ctx.response?.raw?.redirected;
+    const same = ctx.live.swaps === mainSwaps && ctx.live.path === `${location.pathname}${location.search}`;
+    if (!fine || !same || !String(ctx.text ?? "").includes('id="main"')) {
+      event.preventDefault();
+      if (fine && !same && openRequest()) liveChanged(null);
+      return;
+    }
+    const fresh = event.detail.tasks?.find((task) => task.type === "main")?.fragment;
+    const kept = replyVersion(document);
+    const next = replyVersion(fresh);
+    if (replyField()?.value.trim() && kept && next) {
+      next.setAttribute("value", kept.value);
+      draftBase = kept.value;
+    }
+    for (const form of document.querySelectorAll("#main form[data-save-when-changed][hx-post]")) {
+      const now = form.querySelector('input[name="version"]');
+      const later = fresh?.querySelector(`form[hx-post="${CSS.escape(form.getAttribute("hx-post") ?? "")}"] input[name="version"]`);
+      if (unsaved(form) && now && later) later.setAttribute("value", now.value);
+    }
+    ctx.live.zones = LIVE_KEPT_ZONES.map((id) => [id, [...(document.getElementById(id)?.childNodes ?? [])].map((n) => n.cloneNode(true))]);
+    const thread = document.querySelector(".lettre");
+    ctx.live.count = document.querySelectorAll("#main article.message-inbound").length;
+    ctx.live.bottom = !!thread && thread.scrollHeight - thread.scrollTop - thread.clientHeight < LIVE_BOTTOM_PX;
+  });
+  document.addEventListener("htmx:after:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (ctx?.target?.id !== "main") return;
+    if (!ctx.live) {
+      mainSwaps += 1;
+      // Brouillon écrit sur une version plus ancienne : la fusion d'un autre geste ne la remplace pas.
+      const version = replyVersion(document);
+      if (draftBase !== null && version && replyField()?.value.trim()) version.setAttribute("value", draftBase);
+      return;
+    }
+    for (const [id, nodes] of ctx.live.zones ?? []) document.getElementById(id)?.replaceChildren(...nodes);
+    syncAll();
+    if (document.querySelectorAll("#main article.message-inbound").length <= ctx.live.count) return;
+    const news = document.getElementById("live-news");
+    if (news?.dataset.new) news.textContent = news.dataset.new;
+    const thread = document.querySelector(".lettre");
+    if (thread && ctx.live.bottom) thread.scrollTop = thread.scrollHeight;
+  });
   document.addEventListener("htmx:before:swap", (event) => {
     const ctx = event.detail?.ctx;
     if (ctx?.target?.id !== "volet") return;
@@ -213,12 +304,12 @@
     const listen = () => {
       const source = new EventSource("/events");
       source.addEventListener("open", () => {
-        if (opened) liveSoon();
+        if (opened) liveChanged(null);
         opened = true;
         retries = 0;
       });
-      source.addEventListener("conv", liveSoon);
-      source.addEventListener("resync", liveSoon);
+      source.addEventListener("conv", liveChanged);
+      source.addEventListener("resync", () => liveChanged(null));
       source.addEventListener("error", () => {
         // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
         if (source.readyState !== EventSource.CLOSED || retries >= LIVE_RETRIES) return;
