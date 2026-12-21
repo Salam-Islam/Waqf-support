@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-DkaL7qEbjub6Zw5/UNG51KEkz1GVrM02HtOXF4Xza5p1B75uWOTP0FI5FiUe9ZQs",
+        integrity: "sha384-h1UxLDJcm2Bz+OxfXZgpuIVRwid8L2IWi3CwkBZusi84+gM0ABpSYpmPKrBGh8gJ",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {

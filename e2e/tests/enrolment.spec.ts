@@ -2715,13 +2715,14 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
   // AC-INBOX-1 (P1-T8c2) : la demande ouverte se relit seule, sans recharger la page (marque posée dans `window`
   // gardée), en moins de 2 s : un message reçu paraît et s'annonce ; une priorité changée ailleurs paraît dans le
   // panneau ; le champ vide suit la nouvelle version (l'envoi passe, sans faux refus). Un brouillon commencé reste
-  // intact quand un collègue ajoute une note, et garde sa version : son envoi est refusé comme périmé (AC-COLLAB-1).
+  // intact quand un collègue ajoute une note, et garde sa version : son envoi est refusé comme périmé (AC-COLLAB-1) ;
+  // de même pour un choix du panneau pas encore enregistré. Les refus affichés survivent aux relectures suivantes.
   // Français et arabe, console sans erreur.
   const texts = [
-    ["fr", "Nouveau message dans cette demande.", "Réponse mise en file d'envoi.", "La demande a changé"],
-    ["ar", "رسالة جديدة في هذا الطلب.", "وُضع الرد في قائمة الإرسال.", "تغيّر الطلب"],
+    ["fr", "Nouveau message dans cette demande.", "Réponse mise en file d'envoi.", "La demande a changé", "La conversation a changé"],
+    ["ar", "رسالة جديدة في هذا الطلب.", "وُضع الرد في قائمة الإرسال.", "تغيّر الطلب", "تغيّرت المحادثة"],
   ];
-  for (const [language, arrived, queued, stale] of texts) {
+  for (const [language, arrived, queued, stale, triageStale] of texts) {
     const number = replyableConversation(`Demande en direct ${language}`);
     const { context, tab } = await signedInTab(browser, info, { language });
     const errors: string[] = [];
@@ -2757,25 +2758,43 @@ test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
     await tab.locator("form.reply .gestes button").click();
     await expect(tab.locator("#reply-status")).toHaveText(queued);
     await expect(field).toHaveValue("");
-    // Brouillon commencé, puis une note du collègue : elle paraît, le brouillon reste, son envoi est refusé.
+    // Brouillon commencé et priorité choisie sans l'enregistrer, puis une note du collègue : elle paraît, le brouillon
+    // et le choix restent, sans annonce « nouveau message » (une note n'en est pas un).
+    await tab.locator("#live-news").evaluate((zone) => zone.replaceChildren());
+    await tab.locator("#fiche > summary").click();
+    await tab.locator("#triage-priority").selectOption("high");
     await field.fill(`Brouillon ${language}`);
     await field.focus();
-    await other.tab.reload();
-    await other.tab.locator("#note-body").fill(`Note du collègue ${language}`);
-    await other.tab.locator(".note-form .note-bas button").click();
-    await expect(other.tab.locator("#note-status")).toHaveText("Note ajoutée.");
-    await expect(tab.locator("article.message.note", { hasText: `Note du collègue ${language}` })).toHaveCount(1, { timeout: 2000 });
+    const note = async (text: string) => {
+      await other.tab.reload();
+      await other.tab.locator("#note-body").fill(text);
+      await other.tab.locator(".note-form .note-bas button").click();
+      await expect(other.tab.locator("#note-status")).toHaveText("Note ajoutée.");
+      await expect(tab.locator("article.message.note", { hasText: text })).toHaveCount(1, { timeout: 2000 });
+    };
+    await note(`Note du collègue ${language}`);
     await expect(field).toHaveValue(`Brouillon ${language}`);
     await expect(field).toBeFocused();
-    await other.context.close();
+    await expect(tab.locator("#triage-priority")).toHaveValue("high");
+    await expect(tab.locator("#live-news")).toHaveText("");
     expect(errors).toEqual([]);
-    // Le refus attendu (409) s'inscrit dans la console du navigateur : seule erreur admise après ce point.
+    // Les refus attendus (409) s'inscrivent dans la console du navigateur : seules erreurs admises après ce point.
+    // « Enregistrer » la priorité choisie avant la note est refusé ; la page relue après ce refus ne rend pas sa
+    // version neuve au brouillon, dont l'envoi est refusé à son tour, texte intact.
+    await tab.locator("form", { has: tab.locator("#triage-priority") }).locator("button[data-save]").click();
+    await expect(tab.locator("#triage-status")).toContainText(triageStale);
     await tab.locator("form.reply .gestes button").click();
     await expect(tab.locator("#reply-status")).toContainText(stale);
     await expect(field).toHaveValue(`Brouillon ${language}`);
+    // Une relecture de plus ne fait pas disparaître le refus affiché.
+    await note(`Seconde note ${language}`);
+    await expect(tab.locator("#reply-status")).toContainText(stale);
+    await expect(tab.locator("#triage-status")).toContainText(triageStale);
+    await other.context.close();
     expect(await tab.title()).toBe(title);
     expect(await kept()).toBe("même page");
-    expect(errors).toEqual(["Failed to load resource: the server responded with a status of 409 (Conflict)"]);
+    const conflict = "Failed to load resource: the server responded with a status of 409 (Conflict)";
+    expect(errors).toEqual([conflict, conflict]);
     await context.close();
   }
 });
