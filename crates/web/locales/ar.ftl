@@ -189,6 +189,7 @@ note-mention-list = زملاء للإشارة إليهم
 note-add = أضف الملاحظة
 note-added = أُضيفت الملاحظة.
 reply-accepted = وُضع الرد في قائمة الإرسال.
+reply-cancel-done = أُلغي الإرسال: عاد النص إلى الحقل.
 note-empty = الملاحظة فارغة.
 note-too-long = الملاحظة طويلة جداً (5000 حرف على الأكثر).
 shortcut-note = كتابة ملاحظة داخلية

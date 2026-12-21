@@ -533,7 +533,7 @@
         if (event.key === "Escape" && (awaiting || busy)) cancel();
       });
     }
-    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
+    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.
     field?.addEventListener("input", (event) => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
       if (!proposal || applying) return;

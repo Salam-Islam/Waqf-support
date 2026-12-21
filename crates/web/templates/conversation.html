@@ -272,7 +272,7 @@
 <div id="presence-list" class="presence-list" hx-morph-skip></div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" class="visually-hidden" role="status"></p>
-<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
@@ -288,7 +288,7 @@
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
 <button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
-</div><button type="button" class="button-link reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status" data-saved="{{ tr.msg("reply-accepted") }}"></div><p class="gestes"><button class="btn pan">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}</p></div>
+</div><button type="button" class="button-link reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status" data-saved="{{ tr.msg("reply-accepted") }}" data-cancelled="{{ tr.msg("reply-cancel-done") }}"></div><p class="gestes"><button class="btn pan">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}</p></div>
 </form>
 <dialog id="email-preview" hx-morph-skip aria-labelledby="email-preview-title">
 <div class="email-preview-head">
@@ -322,7 +322,7 @@
 </form>
 {%- for m in messages %}
 {%- if let Some(ms) = m.cancel %}
-<form class="inline-form" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{{ tr.msg("cancel-expired") }}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
 <button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
 <span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>

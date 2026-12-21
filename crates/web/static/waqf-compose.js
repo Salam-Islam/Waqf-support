@@ -142,6 +142,8 @@
   // Réponse du serveur : `HX-Location` (page relue sans rechargement, P1-T20) veut dire « accepté » (réponse mise en
   // file, ou envoi annulé). Le texte gardé pour l'annulation est celui de la requête, pas celui du champ.
   const accepted = (ctx) => Boolean(ctx?.response && ctx.response.status < 300 && ctx.response.headers?.get("HX-Location"));
+  // Relecture attendue après un envoi ou une annulation acceptés : seule celle-là refait le travail du chargement.
+  let refreshing = "";
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
@@ -154,6 +156,7 @@
       store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
       store.set(keyOf("draft"), "");
       area.value = "";
+      refreshing = "sent";
       // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
       const actions = document.getElementById("reply-actions");
       actions?.querySelector("ul")?.replaceChildren();
@@ -165,13 +168,14 @@
       store.set(keyOf("draft"), draft && sent ? `${sent}\n\n${draft}` : sent || draft);
       store.set(keyOf("sent", `:${id}`), "");
       if (sent) store.set(keyOf("focus"), "1");
-      // Le champ est rempli à la relecture par `restoreDraft`, avec le texte annulé suivi du brouillon en cours.
-      if (sent && area) area.value = "";
+      // Le texte annulé, suivi du brouillon en cours, revient tout de suite (une frappe pendant la relecture le suit).
+      if (sent && area) area.value = store.get(keyOf("draft")) ?? "";
+      refreshing = "cancelled";
     }
   });
   // Au chargement : le dernier texte envoyé est rattaché au dernier bouton « Annuler l'envoi » ; un texte rattaché à un
-  // bouton disparu est oublié. Le brouillon revient dans le champ s'il est vide. Le focus ne va dans le champ qu'après
-  // une collision (avec le message « Relisez… ») ou une annulation : sinon l'agent garde sa place dans la page.
+  // bouton disparu est oublié. Le brouillon revient dans le champ s'il est vide. Ici, le focus ne va dans le champ qu'après
+  // une collision (avec le message « Relisez… ») ou une annulation (après un envoi : waqf-htmx.js).
   const restoreDraft = () => {
     const area = field();
     if (!area) return;
@@ -297,10 +301,15 @@
   });
   // Page relue sans rechargement (P1-T20c, réponse envoyée ou annulée) : même travail qu'au chargement, sur la page
   // fusionnée (texte envoyé rattaché au nouveau bouton « Annuler l'envoi », texte annulé remis dans le champ).
+  // Une autre relecture (panneau, note) ne touche pas au champ. Une annulation est annoncée dans `#reply-status`.
   document.addEventListener("htmx:after:swap", (event) => {
-    if (event.detail?.ctx?.target?.id !== "main") return;
+    if (event.detail?.ctx?.target?.id !== "main" || !refreshing) return;
+    const done = refreshing;
+    refreshing = "";
     restoreDraft();
     syncPresence();
+    const status = document.getElementById("reply-status");
+    if (done === "cancelled" && status?.dataset.cancelled) status.textContent = status.dataset.cancelled;
   });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();

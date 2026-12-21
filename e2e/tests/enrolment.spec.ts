@@ -2655,7 +2655,11 @@ test("ac_p1_t20_reply_sent_and_cancelled_without_reload", async ({ browser }, in
   // garde le focus, la mise en file est annoncée. Un brouillon tapé ensuite, puis l'annulation : le texte annulé revient
   // dans le champ avant ce brouillon, focus au bout. Un nouvel envoi part avec la nouvelle version (aucun 409) et sa
   // pastille se relit seule. Français et arabe, au clavier, console sans erreur.
-  for (const [language, queued, sent] of [["fr", "Réponse mise en file d'envoi.", "envoyée"], ["ar", "وُضع الرد في قائمة الإرسال.", "تم الإرسال"]]) {
+  const texts = [
+    ["fr", "Réponse mise en file d'envoi.", "Envoi annulé : le texte est revenu dans le champ.", "envoyée"],
+    ["ar", "وُضع الرد في قائمة الإرسال.", "أُلغي الإرسال: عاد النص إلى الحقل.", "تم الإرسال"],
+  ];
+  for (const [language, queued, cancelled, sent] of texts) {
     const number = replyableConversation(`Envoi sans rechargement ${language}`);
     const { context, tab } = await signedInTab(browser, info, { language });
     const errors: string[] = [];
@@ -2686,13 +2690,23 @@ test("ac_p1_t20_reply_sent_and_cancelled_without_reload", async ({ browser }, in
     await expect(cancel).toHaveCount(0);
     await expect(field).toHaveValue(`Première réponse ${language}\n\nSuite ${language}`);
     await expect(field).toBeFocused();
+    await expect(tab.locator("#reply-status")).toHaveText(cancelled);
     expect(sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
                 WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
-    // Nouvel envoi sur la page relue : accepté, puis la pastille suit l'envoi réel sans rechargement.
+    // Nouvel envoi sur la page relue, par un double clic : une seule réponse part, sans faux refus « la demande a
+    // changé » ; puis la pastille suit l'envoi réel sans rechargement.
+    const posts: number[] = [];
+    tab.on("response", (r) => {
+      if (r.url().endsWith("/reply")) posts.push(r.status());
+    });
     await field.fill(`Seconde réponse ${language}`);
-    await tab.locator("form.reply .gestes button").click();
+    await tab.locator("form.reply .gestes button").dblclick();
     await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
     await expect(field).toHaveValue("");
+    await expect(tab.locator("#reply-status")).toHaveText(queued);
+    expect(posts).toEqual([200]);
+    expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.number = ${number} AND m.body_text = 'Seconde réponse ${language}'`)).toBe("1");
     sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
          WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.delivery = 'queued'`);
     await expect(tab.locator(".message-outbound .badge-delivery").last()).toHaveText(sent, { timeout: 15000 });

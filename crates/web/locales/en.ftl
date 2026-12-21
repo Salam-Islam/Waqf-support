@@ -189,6 +189,7 @@ note-mention-list = Colleagues to mention
 note-add = Add note
 note-added = Note added.
 reply-accepted = Reply queued for sending.
+reply-cancel-done = Sending cancelled: the text is back in the field.
 note-empty = The note is empty.
 note-too-long = The note is too long (5,000 characters at most).
 shortcut-note = Write an internal note

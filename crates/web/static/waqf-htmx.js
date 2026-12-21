@@ -115,14 +115,14 @@
     }
     // Les champs du formulaire restent désactivés par htmx jusqu'à la fin de la relecture : focus au tour suivant.
     window.setTimeout(() => {
-      // Réponse envoyée : le focus revient dans son champ, prêt pour la suite (comme après une annulation).
+      const focused = document.activeElement;
+      const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
+      // Réponse envoyée : le focus revient dans son champ, prêt pour la suite, sauf si l'agent est allé ailleurs.
       const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;
-      if (reply) {
+      if (reply && (lost || form.contains(focused))) {
         reply.focus();
         return;
       }
-      const focused = document.activeElement;
-      const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
       if (!lost) return;
       const elsewhere = inFiche ? "#fiche[open] #triage-tag, #fiche > summary" : ".conv-actions button, .conv-actions summary, #fiche > summary";
       const next = (form.isConnected && form.querySelector("select")) || document.querySelector(elsewhere);
