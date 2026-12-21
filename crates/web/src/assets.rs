@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-8cL63FZ+B8U07CbZz5/eGEuB16+KczzLUDuSsMtJ27X2YyoOiNDXcBq1MkMHtZb2",
+        integrity: "sha384-9ayf7xPhDlj34pzjsPGatM80G9VNmc3/3gyO0Gu4QpYdDDQkFxHWGDFowNuBXRLm",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -33,12 +33,12 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-palette.js",
-        integrity: "sha384-KBu1x77U5KUChi9ck9zetBdRm5pE1Qbik/Aq+xXZ6TExFYuXqrT5K0j7BnGIg20U",
+        integrity: "sha384-mBQkp7xvNGrMfyTKy8D/9f0IfGKlh+9zqahfq5MjYMV8ObQG8b/uvJyFnhaA7sCq",
         body: include_bytes!("../static/waqf-palette.js"),
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-ue313CaJ/n+Bhqq1Ponz7r9/rOLjYmJg6b+7vlT3ItEh5Ggvq9aRfCTqv9wwS2A2",
+        integrity: "sha384-we8x9gkGbYGqseUOPLspP/R2Bp0/0AYZ2juRiROrcS6SitTMcV5soIaM0vgt6T7V",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {

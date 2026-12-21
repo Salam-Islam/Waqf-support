@@ -89,6 +89,13 @@ async fn get(app: &Router, uri: &str, who: &Agent) -> R<(StatusCode, String)> {
     Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
+/// Page relue après un geste accepté : depuis P1-T20, la réponse, l'annulation et le renvoi relisent la même page sans
+/// la recharger (`HX-Location` fusionné dans `#main`) ; renvoie son adresse. Un `HX-Redirect` n'est jamais lu ici.
+fn next_page(headers: &axum::http::HeaderMap) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(headers.get("hx-location")?.as_bytes()).ok()?;
+    value.get("path")?.as_str().map(str::to_owned)
+}
+
 /// Version lue dans le formulaire de la page.
 async fn form_version(app: &Router, n: i64, who: &Agent) -> R<String> {
     let (_, html) = get(app, &format!("/c/WS-{n}"), who).await?;
@@ -107,7 +114,7 @@ async fn post(app: &Router, n: i64, who: &Agent, form: String, csrf: bool) -> R<
     }
     let res = app.clone().oneshot(req.body(Body::from(form))?).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = next_page(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -369,7 +376,7 @@ async fn resend(
     }
     let res = app.clone().oneshot(req.body(Body::from(format!("message={message}")))?).await?;
     let status = res.status();
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = next_page(res.headers());
     Ok((status, redirect, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
 }
 
@@ -659,8 +666,8 @@ async fn ac_p1_t8d_reply_keeps_view(pool: PgPool) -> R<()> {
             .header("HX-Current-URL", &from)
             .body(Body::from(form(&version, "Salam")))?;
         let res = app.clone().oneshot(req).await?;
-        let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok());
-        assert_eq!((res.status(), redirect), (StatusCode::OK, Some(expected.as_str())), "{from}");
+        let next = next_page(res.headers());
+        assert_eq!((res.status(), next.as_deref()), (StatusCode::OK, Some(expected.as_str())), "{from}");
     }
     Ok(())
 }
@@ -680,7 +687,7 @@ async fn act_from(
         .header("HX-Current-URL", from)
         .body(Body::from(format!("message={message}")))?;
     let res = app.clone().oneshot(req).await?;
-    let redirect = res.headers().get("hx-redirect").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let redirect = next_page(res.headers());
     Ok((res.status(), redirect))
 }
 
@@ -981,5 +988,80 @@ async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing(pool: PgP
     let version = form_version(&app, n, &me).await?;
     let (status, redirect, _) = post(&app, n, &me, form(&version, "Et la suite"), true).await?;
     assert_eq!((status, redirect.is_some()), (StatusCode::OK, true), "un collègue qui consulte ne gêne pas l'envoi");
+    Ok(())
+}
+
+/// Valeur attendue de `HX-Location` : la page `path` relue et fusionnée dans `#main`, adresse remplacée.
+fn refresh_of(path: &str) -> serde_json::Value {
+    serde_json::json!({ "path": path, "target": "#main", "select": "#main", "swap": "outerMorph", "replace": path })
+}
+
+/// POST de `route` tel que l'envoie htmx depuis `from`, corps `body` ; renvoie le code et les en-têtes.
+async fn raw_post(
+    app: &Router,
+    who: &Agent,
+    (n, route): (i64, &str),
+    from: &str,
+    body: String,
+) -> R<(StatusCode, axum::http::HeaderMap)> {
+    let req = Request::post(format!("/c/WS-{n}/{route}"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .header("HX-CSRF", &who.token)
+        .header("HX-Current-URL", from)
+        .body(Body::from(body))?;
+    let res = app.clone().oneshot(req).await?;
+    Ok((res.status(), res.headers().clone()))
+}
+
+fn location_of(headers: &axum::http::HeaderMap) -> R<serde_json::Value> {
+    Ok(serde_json::from_slice(headers.get("hx-location").ok_or("HX-Location absent")?.as_bytes())?)
+}
+
+/// P1-T20 (envoi sans rechargement) : une réponse acceptée relit la page sans la recharger (`HX-Location` fusionné
+/// dans `#main`, vue gardée) ; jamais de `HX-Redirect`, qui rechargerait la page et ferait perdre au champ sa place.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_reply_sent_without_reload(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let version = form_version(&app, n, &agent).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=mine");
+    let (status, headers) = raw_post(&app, &agent, (n, "reply"), &from, form(&version, "Salam")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("hx-redirect").is_none(), "rechargement complet");
+    assert_eq!(location_of(&headers)?, refresh_of(&format!("/c/WS-{n}?view=mine")));
+    assert_eq!(queued(&pool).await?, (1, 1));
+    Ok(())
+}
+
+/// P1-T20 : « Annuler l'envoi » relit la page sans la recharger, vue gardée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_cancel_without_reload(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let message = queued_reply(&app, &agent, n, &pool).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let (status, headers) = raw_post(&app, &agent, (n, "cancel"), &from, format!("message={message}")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("hx-redirect").is_none(), "rechargement complet");
+    assert_eq!(location_of(&headers)?, refresh_of(&format!("/c/WS-{n}?view=pending")));
+    Ok(())
+}
+
+/// P1-T20 : le renvoi (résultat inconnu) relit lui aussi la page sans la recharger, vue gardée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t20_resend_without_reload(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let message = unknown_reply(&pool, &app, &agent, n).await?;
+    let from = format!("{ORIGIN}/c/WS-{n}?view=pending");
+    let (status, headers) = raw_post(&app, &agent, (n, "resend"), &from, format!("message={message}")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("hx-redirect").is_none(), "rechargement complet");
+    assert_eq!(location_of(&headers)?, refresh_of(&format!("/c/WS-{n}?view=pending")));
     Ok(())
 }

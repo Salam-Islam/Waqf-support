@@ -325,7 +325,7 @@
     form?.addEventListener("htmx:after:request", (event) => {
       const ctx = event.detail?.ctx;
       if (ctx?.sourceElement !== form || !ctx.response || ctx.response.status >= 400) return;
-      if (ctx.response.headers?.get("HX-Redirect")) adopt();
+      if (ctx.response.headers?.get("HX-Location")) adopt();
     });
 
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.

@@ -188,6 +188,7 @@ note-help = Lue par l'équipe seulement. @nom prévient un collègue ; **gras**,
 note-mention-list = Collègues à nommer
 note-add = Ajouter la note
 note-added = Note ajoutée.
+reply-accepted = Réponse mise en file d'envoi.
 note-empty = La note est vide.
 note-too-long = La note est trop longue (5 000 caractères au plus).
 shortcut-note = Écrire une note interne

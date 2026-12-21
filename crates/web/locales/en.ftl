@@ -188,6 +188,7 @@ note-help = Read by the team only. @name notifies a colleague; **bold**, lists a
 note-mention-list = Colleagues to mention
 note-add = Add note
 note-added = Note added.
+reply-accepted = Reply queued for sending.
 note-empty = The note is empty.
 note-too-long = The note is too long (5,000 characters at most).
 shortcut-note = Write an internal note

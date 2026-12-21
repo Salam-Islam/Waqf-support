@@ -139,13 +139,13 @@
     if (!button || !area) return;
     if (store.set(keyOf("draft"), area.value) && store.set(keyOf("stale"), "1")) location.reload();
   });
-  // Réponse du serveur : `HX-Redirect` veut dire « accepté » (réponse mise en file, ou envoi annulé). Le texte gardé
-  // pour l'annulation est celui de la requête, pas celui du champ.
+  // Réponse du serveur : `HX-Location` (page relue sans rechargement, P1-T20) veut dire « accepté » (réponse mise en
+  // file, ou envoi annulé). Le texte gardé pour l'annulation est celui de la requête, pas celui du champ.
+  const accepted = (ctx) => Boolean(ctx?.response && ctx.response.status < 300 && ctx.response.headers?.get("HX-Location"));
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
-    if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 400) return;
-    if (!ctx.response.headers?.get("HX-Redirect")) return;
+    if (!(source instanceof Element) || !accepted(ctx)) return;
     const area = field();
     const cancel = source.closest("form[data-hide-after-ms]");
     if (source.closest("form.reply") && area) {
@@ -165,6 +165,8 @@
       store.set(keyOf("draft"), draft && sent ? `${sent}\n\n${draft}` : sent || draft);
       store.set(keyOf("sent", `:${id}`), "");
       if (sent) store.set(keyOf("focus"), "1");
+      // Le champ est rempli à la relecture par `restoreDraft`, avec le texte annulé suivi du brouillon en cours.
+      if (sent && area) area.value = "";
     }
   });
   // Au chargement : le dernier texte envoyé est rattaché au dernier bouton « Annuler l'envoi » ; un texte rattaché à un
@@ -263,7 +265,7 @@
     if (!source?.closest?.("form.reply")) return;
     sending = false;
     // Réponse acceptée : le champ est vide et le serveur a effacé le brouillon.
-    if (event.detail.ctx.response?.headers?.get("HX-Redirect")) lastSaved = field()?.value ?? "";
+    if (accepted(event.detail.ctx)) lastSaved = field()?.value ?? "";
   });
   window.setInterval(() => saveDraft(), SAVE_EVERY_MS);
   document.addEventListener("visibilitychange", () => {
@@ -292,6 +294,13 @@
     const ctx = event.detail?.ctx;
     if (ctx?.sourceElement?.id !== "presence") return;
     if (!ctx.response || ctx.response.status >= 400) document.getElementById("presence-list")?.replaceChildren();
+  });
+  // Page relue sans rechargement (P1-T20c, réponse envoyée ou annulée) : même travail qu'au chargement, sur la page
+  // fusionnée (texte envoyé rattaché au nouveau bouton « Annuler l'envoi », texte annulé remis dans le champ).
+  document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail?.ctx?.target?.id !== "main") return;
+    restoreDraft();
+    syncPresence();
   });
   document.addEventListener("DOMContentLoaded", () => {
     restoreDraft();

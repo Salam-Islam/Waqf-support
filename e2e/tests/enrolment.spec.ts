@@ -1201,7 +1201,7 @@ test("ac_p1_t9a_reply_queued_e2e", async () => {
   const posted = page.waitForResponse((r) => r.url().endsWith("/reply"));
   await page.getByRole("button", { name: /^Envoyer à / }).click();
   expect((await posted).status()).toBe(200);
-  await expect(page.getByText("en file d'envoi")).toBeVisible();
+  await expect(page.getByText("en file d'envoi", { exact: true })).toBeVisible();
   await expect(page.locator(".rich p", { hasText: "<b>c'est corrigé</b>." })).toBeVisible();
   expect(sql("SELECT count(*) FROM outbox WHERE kind = 'send_email' AND sent_at IS NULL")).toBe("1");
   expect(problems).toEqual([]);
@@ -1273,7 +1273,7 @@ test("ac_p1_t11_concurrent_replies_e2e", async ({ browser }, info) => {
   await other.getByRole("button", { name: /^Envoyer à / }).click();
   expect((await again).status()).toBe(200);
   await expect(other.locator(".rich p", { hasText: "sur deux lignes." })).toBeVisible();
-  await expect(other.locator("#reply-status")).toHaveText("");
+  await expect(other.locator("#reply-status")).toHaveText("Réponse mise en file d'envoi.");
   expect(await drafts()).toBe(0);
   expect(sent()).toBe("2");
   expect(errors).toEqual([]);
@@ -1433,7 +1433,7 @@ test("ac_p1_t19c_format_buttons_e2e", async ({ browser }, info) => {
   await tab.keyboard.type("Merci");
   await expect(field).toHaveValue(/\(https:\/\/example\.org\/aide\)\*\*Merci\*\*$/);
   await tab.getByRole("button", { name: /^Envoyer à / }).click();
-  await expect(tab.getByText("en file d'envoi")).toBeVisible();
+  await expect(tab.getByText("en file d'envoi", { exact: true })).toBeVisible();
   const reply = tab.locator(".thread .message").last();
   await expect(reply.locator(".rich strong").first()).toHaveText("Enregistrer");
   await expect(reply.locator(".rich ul li")).toHaveText(["ouvrir", "régler"]);
@@ -2303,7 +2303,7 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   const posted = tab.waitForResponse((r) => r.url().endsWith("/reply"));
   await tab.getByRole("button", { name: /^Envoyer à / }).click();
   expect((await posted).status()).toBe(200);
-  await expect(tab.getByText("en file d'envoi")).toBeVisible();
+  await expect(tab.getByText("en file d'envoi", { exact: true })).toBeVisible();
   await expect(queued(tab)).toBeHidden();
   const row = sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
                    JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
@@ -2647,6 +2647,59 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await ar.tab.keyboard.press("Tab");
   await expect(ar.tab.locator("#note-body")).toHaveValue("شكرًا @خديجة ");
   await ar.context.close();
+});
+
+test("ac_p1_t20_reply_sent_and_cancelled_without_reload", async ({ browser }, info) => {
+  // P1-T20 : la réponse envoyée et « Annuler l'envoi » relisent la page sans la recharger (marque posée dans `window`
+  // gardée). Après l'envoi : la réponse paraît dans le fil avec « Annuler l'envoi » et son décompte, le champ est vide et
+  // garde le focus, la mise en file est annoncée. Un brouillon tapé ensuite, puis l'annulation : le texte annulé revient
+  // dans le champ avant ce brouillon, focus au bout. Un nouvel envoi part avec la nouvelle version (aucun 409) et sa
+  // pastille se relit seule. Français et arabe, au clavier, console sans erreur.
+  for (const [language, queued, sent] of [["fr", "Réponse mise en file d'envoi.", "envoyée"], ["ar", "وُضع الرد في قائمة الإرسال.", "تم الإرسال"]]) {
+    const number = replyableConversation(`Envoi sans rechargement ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.setViewportSize(laptop);
+    await tab.goto(`/c/WS-${number}`);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
+    const field = tab.locator("#reply-body");
+    await field.fill(`Première réponse ${language}`);
+    await tab.locator("form.reply .gestes button").focus();
+    await tab.keyboard.press("Enter");
+    const cancel = tab.locator("form[data-hide-after-ms]");
+    await expect(cancel).toHaveCount(1);
+    await expect(cancel.getByRole("button")).toBeInViewport();
+    await expect(tab.locator(".message-outbound").filter({ hasText: `Première réponse ${language}` })).toHaveCount(1);
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await expect(tab.locator("#reply-status")).toHaveText(queued);
+    await expect(cancel.locator("[data-countdown]")).not.toHaveText("10", { timeout: 3000 });
+    // Brouillon tapé pendant le délai, puis annulation au clavier.
+    await field.fill(`Suite ${language}`);
+    await cancel.getByRole("button").focus();
+    await tab.keyboard.press("Enter");
+    await expect(cancel).toHaveCount(0);
+    await expect(field).toHaveValue(`Première réponse ${language}\n\nSuite ${language}`);
+    await expect(field).toBeFocused();
+    expect(sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.number = ${number} AND o.cancelled_at IS NOT NULL`)).toBe("1");
+    // Nouvel envoi sur la page relue : accepté, puis la pastille suit l'envoi réel sans rechargement.
+    await field.fill(`Seconde réponse ${language}`);
+    await tab.locator("form.reply .gestes button").click();
+    await expect(tab.locator("form[data-hide-after-ms]")).toHaveCount(1);
+    await expect(field).toHaveValue("");
+    sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
+         WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.delivery = 'queued'`);
+    await expect(tab.locator(".message-outbound .badge-delivery").last()).toHaveText(sent, { timeout: 15000 });
+    expect(await kept()).toBe("même page");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
 });
 
 test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {

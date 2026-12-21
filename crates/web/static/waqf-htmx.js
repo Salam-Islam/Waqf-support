@@ -106,14 +106,21 @@
     const zone = form.getAttribute("hx-target");
     const status = zone ? document.querySelector(zone) : null;
     if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
-    if (form.isConnected && form.matches(".note-form")) {
+    // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
+    if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
-      if (area) area.value = "";
+      if (area && form.matches(".note-form")) area.value = "";
       const thread = document.querySelector(".lettre");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
     // Les champs du formulaire restent désactivés par htmx jusqu'à la fin de la relecture : focus au tour suivant.
     window.setTimeout(() => {
+      // Réponse envoyée : le focus revient dans son champ, prêt pour la suite (comme après une annulation).
+      const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;
+      if (reply) {
+        reply.focus();
+        return;
+      }
       const focused = document.activeElement;
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
       if (!lost) return;
