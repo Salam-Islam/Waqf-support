@@ -230,7 +230,6 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
             "Raccourcis clavier",
             "Dire un ordre",
             "À moi",
-            "Mentions",
             "Libres",
             "Toutes",
             "En attente du contact",

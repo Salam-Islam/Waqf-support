@@ -205,16 +205,25 @@ async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
     let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
     let body = NoteBody::parse("@Membre 1 @Membre 2")?;
     note::add(&app, cap, id, &body, &named, Timestamp::from_unix_micros(NOW)?).await?;
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    note::add(&app, cap, id, &body, &named, Timestamp::from_unix_micros(NOW + 1)?).await?;
+    let notes: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM messages WHERE kind = 'internal_note' ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
     let mut conn = app.acquire().await?;
     let unseen = |rows: &store::inbox::InboxPage| rows.rows.iter().map(|r| r.mention_unseen).collect::<Vec<_>>();
-    assert_eq!(counts(&mut conn, b).await?.mentions, 1);
+    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "deux notes dans une demande : une demande");
     let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
     assert_eq!(unseen(&page), [true]);
     assert_eq!(counts(&mut conn, me).await?.mentions, 0, "l'auteur n'est pas nommé");
     assert!(list(&mut conn, InboxView::Mentions, me, None, ListFilter::default()).await?.rows.is_empty());
-    let at = Timestamp::from_unix_micros(NOW + 1)?;
-    assert_eq!(note::mark_seen(&mut conn, b, id, at).await?, 1);
-    assert_eq!(note::mark_seen(&mut conn, b, id, at).await?, 0, "déjà lue");
+    let at = Timestamp::from_unix_micros(NOW + 2)?;
+    // Seules les notes affichées deviennent lues : la seconde, hors de la page montrée, reste non lue.
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes[..1], at).await?, 1);
+    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "une note pas encore montrée");
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 1);
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 0, "déjà lue");
     assert_eq!(counts(&mut conn, b).await?.mentions, 0);
     let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
     assert_eq!(unseen(&page), [false], "la demande reste dans la vue");

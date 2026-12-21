@@ -418,7 +418,13 @@ pub(crate) async fn load_screen(
         InboxView::Resolved | InboxView::Spam => None,
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
-    let primary = group(&[InboxView::Mine, InboxView::Mentions, InboxView::Unassigned, InboxView::Open]);
+    // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
+    let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
+    let first: Vec<InboxView> = [Some(InboxView::Mine), mentions, Some(InboxView::Unassigned), Some(InboxView::Open)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let primary = group(&first);
     let secondary_views = [InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
     let secondary = group(&secondary_views);
     let some = |n: i64| (n > 0).then(|| domain::inbox::count_label(n));
