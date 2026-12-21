@@ -350,6 +350,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 - **F-NOTIF-2** : une notification Web Push ne contient aucun contenu de demande (ni texte, ni nom, ni adresse) : seulement le type d'événement et un lien interne. L'abonnement est retiré à la déconnexion, à la désactivation du compte et au retrait d'une passkey. Chaque agent choisit ses notifications et ses heures calmes.
   - **AC-NOTIF-1** : la charge utile de chaque notification Web Push ne contient que le type d'événement et un lien interne.
   - **AC-NOTIF-2** : après la déconnexion d'un agent, aucune notification n'est plus envoyée à son appareil.
+  - **AC-NOTIF-3** : dans l'outil, une demande dont une note nomme l'agent entre dans sa vue « Mentions » (tout statut) ; le nombre de demandes à mention non lue s'affiche sur la vue et la ligne porte la marque « Mention non lue » ; ouvrir la demande marque lues ses mentions pour lui seul, la demande reste dans la vue.
 Les chiffres servent à piloter le support : voir où l'équipe est débordée, si les réponses règlent vraiment les problèmes, et ce qu'il faut
 mettre dans le bot. Ils se calculent à partir de ce que l'outil enregistre déjà (conversations, `conversation_events`, compteurs du bot) : aucune
 collecte nouvelle sur les personnes qui écrivent. Une **semaine** va du lundi 00:00 au dimanche 24:00 UTC ; l'écran montre 4 ou 13 semaines

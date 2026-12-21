@@ -136,6 +136,7 @@ const VIEWS: &[(InboxView, &[&str])] = &[
     (InboxView::Snoozed, &["en pause", "snoozed"]),
     (InboxView::Resolved, &["resolues", "resolved"]),
     (InboxView::Spam, &["les spams"]),
+    (InboxView::Mentions, &["mentions", "mes mentions", "الاشارات"]),
 ];
 
 const GESTURES: &[(Gesture, &[&str])] = &[

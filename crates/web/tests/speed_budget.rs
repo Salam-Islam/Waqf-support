@@ -104,16 +104,17 @@ const YEAR: u32 = 36_000;
 
 /// Requêtes SQL de la liste (session, compteurs, liste, agents, nom de l'agent, étiquettes), une de plus avec un
 /// filtre par étiquette, et de la page d'une demande (la liste à côté, plus la demande, ses détails et le brouillon de
-/// l'agent, P1-T12f2).
+/// l'agent, P1-T12f2, et les mentions marquées lues, P1-T10c).
 const LIST_SQL: u32 = 6;
 const TAGGED_LIST_SQL: u32 = 7;
-const REQUEST_SQL: u32 = 13;
+const REQUEST_SQL: u32 = 14;
 
 /// Les écrans mesurés et leur budget de requêtes SQL. `{page2}` : la demande qui finit la première page de la vue
 /// *Résolues* triée par dernière activité, d'où part la page suivante. `{last}` et `{last_recent}` : la demande d'où
 /// part la dernière page de cette vue, dans chacun des deux tris (la page la plus loin du début).
-const SCREENS: [(&str, u32); 18] = [
+const SCREENS: [(&str, u32); 19] = [
     ("/inbox", LIST_SQL),
+    ("/inbox?view=mentions", LIST_SQL),
     ("/inbox?view=open", LIST_SQL),
     ("/inbox?view=mine", LIST_SQL),
     ("/inbox?view=pending", LIST_SQL),

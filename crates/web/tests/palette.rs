@@ -160,6 +160,7 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
             "Raccourcis clavier",
             "Dire un ordre",
             "À moi",
+            "Mentions",
             "Libres",
             "Toutes",
             "En attente du contact",
@@ -229,6 +230,7 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
             "Raccourcis clavier",
             "Dire un ordre",
             "À moi",
+            "Mentions",
             "Libres",
             "Toutes",
             "En attente du contact",
@@ -266,7 +268,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
         .iter()
         .filter(|(_, attrs, _)| target(attrs) != "#go-search")
         .partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
-    assert_eq!((views.len(), filters.len()), (7, 6), "{p}");
+    assert_eq!((views.len(), filters.len()), (8, 6), "{p}");
     assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     for (_, attrs, key) in filters {
         let target = target(attrs);
