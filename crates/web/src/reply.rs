@@ -25,7 +25,7 @@ use store::inbox::{AddressRequests, address_requests};
 use store::presence::others as present;
 use store::reply::{QueuedReply, find, new_message_id, queue_public_reply};
 
-use crate::inbox::conversation_location;
+use crate::inbox::conversation_refresh;
 use crate::session::signed_in;
 use crate::{AppState, i18n, no_store, render};
 
@@ -229,8 +229,9 @@ pub(crate) async fn post(
     };
     let refused = |code, id| status(&state, &headers, code, id);
     match queued.await {
-        Ok(Outcome::Queued) => match conversation_location(&headers, &number.to_text(prefix)) {
-            Some(to) => no_store([("HX-Redirect", to)].into_response()),
+        // La page est relue sans rechargement (P1-T20) : le champ, le défilement et la vue restent ; « Annuler l'envoi » paraît.
+        Ok(Outcome::Queued) => match conversation_refresh(&headers, &number.to_text(prefix)) {
+            Some(to) => no_store([("HX-Location", to)].into_response()),
             None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         },
         Ok(Outcome::NotFound) => StatusCode::NOT_FOUND.into_response(),

@@ -343,10 +343,11 @@ sequenceDiagram
   end
   D-->>W: PublicReplyQueued
   W->>P: une transaction : verrou, version, événement, message en file,<br/>outbox send_email (pas avant la fin du délai réglé, 10 s par défaut), destinataire figé
-  W-->>A: page mise à jour, annulation possible
+  W-->>A: page relue sans rechargement (HX-Location, fusion de #main), annulation possible
   opt pendant le délai d'annulation, par son auteur
     A->>W: POST …/cancel
     W->>P: outbox annulée, message cancelled
+    W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
     O->>P: réserver une ligne (FOR UPDATE SKIP LOCKED, bail de 5 min)

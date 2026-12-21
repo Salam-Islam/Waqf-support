@@ -260,6 +260,9 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   étiquettes), un statut qui garde la demande à l'écran et une note interne s'enregistrent sans recharger la page :
   le panneau reste ouvert, le brouillon et le défilement restent, « Enregistré » est annoncé et le focus reste dans le
   panneau. La liste de gauche se met à jour à la prochaine page (temps réel : P1-T8c).
+- Envoi sans rechargement (P1-T20j) : « Envoyer » vide le champ, la réponse paraît en bas du fil avec « Annuler
+  l'envoi » et son décompte, « Réponse mise en file d'envoi » est annoncé et le focus reste dans le champ. « Annuler
+  l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.
 - Volet sur un écran bas (P1-T20i, repris par P1-T21b) : seule la file défile ; le pied (liens d'administration,
   recherche, agent, aide des raccourcis) reste en bas du volet.
 - Demande suivante (P1-T20) : « Résoudre » (e), « Reporter » (z) et « Classer en spam » ouvrent la demande qui suit

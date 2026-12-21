@@ -106,9 +106,10 @@
     const zone = form.getAttribute("hx-target");
     const status = zone ? document.querySelector(zone) : null;
     if (status instanceof HTMLElement && status.dataset.saved) status.textContent = status.dataset.saved;
-    if (form.isConnected && form.matches(".note-form")) {
+    // Note ajoutée ou réponse envoyée (P1-T20) : le fil est ramené en bas, où elle paraît (avec « Annuler l'envoi »).
+    if (form.isConnected && form.matches(".note-form, form.reply")) {
       const area = form.querySelector("textarea");
-      if (area) area.value = "";
+      if (area && form.matches(".note-form")) area.value = "";
       const thread = document.querySelector(".lettre");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
@@ -116,6 +117,12 @@
     window.setTimeout(() => {
       const focused = document.activeElement;
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
+      // Réponse envoyée : le focus revient dans son champ, prêt pour la suite, sauf si l'agent est allé ailleurs.
+      const reply = form.isConnected && form.matches("form.reply") ? form.querySelector("textarea") : null;
+      if (reply && (lost || form.contains(focused))) {
+        reply.focus();
+        return;
+      }
       if (!lost) return;
       const elsewhere = inFiche ? "#fiche[open] #triage-tag, #fiche > summary" : ".conv-actions button, .conv-actions summary, #fiche > summary";
       const next = (form.isConnected && form.querySelector("select")) || document.querySelector(elsewhere);

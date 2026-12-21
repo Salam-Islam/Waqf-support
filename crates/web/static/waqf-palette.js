@@ -325,7 +325,7 @@
     form?.addEventListener("htmx:after:request", (event) => {
       const ctx = event.detail?.ctx;
       if (ctx?.sourceElement !== form || !ctx.response || ctx.response.status >= 400) return;
-      if (ctx.response.headers?.get("HX-Redirect")) adopt();
+      if (ctx.response.headers?.get("HX-Location")) adopt();
     });
 
     // Le texte remplace la sélection du champ si la palette a été ouverte depuis lui, sinon il va à la fin.
@@ -533,7 +533,7 @@
         if (event.key === "Escape" && (awaiting || busy)) cancel();
       });
     }
-    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page se recharge.
+    // L'avertissement d'une insertion s'efface quand l'agent vide le champ ; après l'envoi, la page relue le retire.
     field?.addEventListener("input", (event) => {
       if (note && field instanceof HTMLTextAreaElement && !field.value) note.textContent = "";
       if (!proposal || applying) return;
