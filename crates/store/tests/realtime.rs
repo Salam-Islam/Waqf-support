@@ -48,3 +48,15 @@ fn ac_p1_t8c_late_subscriber_never_grows_the_queue() -> R<()> {
     assert_eq!(changes.publish(Change::Resync), 0);
     Ok(())
 }
+
+#[test]
+fn ac_p1_t8c_close_tells_every_stream() -> R<()> {
+    // Arrêt du serveur : chaque flux, déjà ouvert ou ouvert ensuite, apprend qu'il doit se fermer.
+    let changes = Changes::default();
+    let before = changes.closing();
+    assert!(!*before.borrow());
+    changes.close();
+    assert!(*before.borrow(), "flux déjà ouvert");
+    assert!(*changes.closing().borrow(), "flux ouvert après l'arrêt");
+    Ok(())
+}
