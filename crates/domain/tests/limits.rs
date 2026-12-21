@@ -79,4 +79,9 @@ fn ac_p0_t2_limits_match_docs() {
         (50, 58, 16 * 1024)
     ); // P1-T21e2
     assert_eq!(limits::RESPONSE_PASSAGES_MAX, 20); // ADR 0022, P1-T21f3
+    assert_eq!(
+        (limits::CHANGES_BUFFER, limits::EVENTS_STREAMS_MAX, limits::EVENTS_STREAMS_PER_AGENT_MAX),
+        (256, 200, 8)
+    ); // P1-T8c
+    assert_eq!((limits::EVENTS_STREAM_MAX_SECS, limits::EVENTS_KEEPALIVE_SECS), (300, 25)); // P1-T8c
 }

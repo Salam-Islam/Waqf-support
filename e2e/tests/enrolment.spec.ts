@@ -2649,6 +2649,65 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await ar.context.close();
 });
 
+test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
+  // AC-INBOX-1 (P1-T8c) : un changement fait dans un autre navigateur (priorité passée à « urgente », écrite par
+  // l'application) et une demande arrivée (`NOTIFY conv_changed`, comme au COMMIT de la réception) apparaissent dans la
+  // file d'un agent connecté en moins de 2 s, sans recharger la page (marque posée dans `window` gardée) : sur l'inbox,
+  // puis dans la file à côté d'une demande ouverte, où la ligne de la demande reste marquée, le brouillon reste et le
+  // volet garde son état. Français et arabe, console sans erreur.
+  const arrive = (subject: string) => {
+    const number = replyableConversation(subject);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    return number;
+  };
+  for (const language of ["fr", "ar"]) {
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto("/inbox?view=unassigned");
+    expect((await stream).status()).toBe(200);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
+    const first = arrive(`Arrivée en direct ${language} ${Date.now()}`);
+    await expect(tab.locator(`#volet a[href^="/c/WS-${first}?"]`)).toHaveCount(1, { timeout: 2000 });
+    // Dans un autre navigateur : la priorité passe à « urgente » par la page de la demande.
+    const elsewhere = await signedInTab(browser, info, { language: "fr" });
+    await elsewhere.tab.goto(`/c/WS-${first}`);
+    await elsewhere.tab.locator("#fiche > summary").click();
+    await elsewhere.tab.locator("#triage-priority").selectOption("urgent");
+    await elsewhere.tab.locator("form", { has: elsewhere.tab.locator("#triage-priority") }).locator("button[data-save]").click();
+    await expect(elsewhere.tab.locator("#triage-status")).toHaveText("Enregistré.");
+    await elsewhere.context.close();
+    const row = tab.locator(".conversation", { has: tab.locator(`a[href^="/c/WS-${first}?"]`) });
+    await expect(row.locator(".s-pri")).toHaveCount(1, { timeout: 2000 });
+    expect(await kept()).toBe("même page");
+    // À côté d'une demande ouverte : la file suit, la page de la demande ne bouge pas.
+    const open = replyableConversation(`Demande ouverte ${language}`);
+    const again = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${open}?view=unassigned`);
+    expect((await again).status()).toBe(200);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    await tab.locator("#reply-body").fill(`Brouillon ${language}`);
+    const fold = tab.locator("#volet-fold");
+    const expanded = await fold.getAttribute("aria-expanded");
+    const title = await tab.title();
+    const second = arrive(`Arrivée à côté ${language} ${Date.now()}`);
+    await expect(tab.locator(`#volet a[href^="/c/WS-${second}?"]`)).toHaveCount(1, { timeout: 2000 });
+    await expect(tab.locator(`#volet .conversation[aria-current="true"] a[href^="/c/WS-${open}?"]`)).toHaveCount(1);
+    await expect(tab.locator("#volet .conversation[aria-current]")).toHaveCount(1);
+    await expect(fold).toHaveAttribute("aria-expanded", expanded ?? "");
+    expect(await tab.title()).toBe(title);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Brouillon ${language}`);
+    expect(await kept()).toBe("même page");
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t20_reply_sent_and_cancelled_without_reload", async ({ browser }, info) => {
   // P1-T20 : la réponse envoyée et « Annuler l'envoi » relisent la page sans la recharger (marque posée dans `window`
   // gardée). Après l'envoi : la réponse paraît dans le fil avec « Annuler l'envoi » et son décompte, le champ est vide et

@@ -38,7 +38,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MAIL-OUT-1 | P1-T9b | `ac_p1_t9b_mail_out_snapshots_fr_ar_en` |
 | AC-MAIL-OUT-2 | P1-T9b | `ac_p1_t9b_smtp_retry_sends_once` |
 | AC-MAIL-OUT-3 | P1-T10 | `prop_internal_note_never_emailed`, preuve K2 (`kani_note_never_emailed`), `ac_p1_t10_note_written_without_outbox` |
-| AC-INBOX-1 | P1-T8c | `ac_p1_t8c_realtime_two_browsers` |
+| AC-INBOX-1 | P1-T8c | `ac_p1_t8c_realtime_two_browsers` (navigateur) ; flux et relais : `ac_p1_t8c_relay_forwards_changed_conversations`, `ac_p1_t8c_late_subscriber_never_grows_the_queue`, `ac_p1_t8c_close_tells_every_stream`, `ac_p1_t8c_events_need_a_session`, `ac_p1_t8c_events_announce_changed_conversations`, `ac_p1_t8c_late_stream_asks_to_reload_everything`, `ac_p1_t8c_events_limited_per_agent`, `ac_p1_t8c_events_limited_for_the_whole_server`, `ac_p1_t8c_events_close_when_server_stops`, `ac_p1_t8c_background_reads_do_not_keep_session_alive` |
 | AC-INBOX-2 | P1-T8b, P1-T8d | `ac_p1_t8b_axe_main_screens` (WCAG 2.2 AA, thème clair et sombre, FR et AR) |
 | AC-INBOX-4 | P1-T21 (lot T21b) | `ac_p1_t21_volet_count_and_three_tabs`, `ac_p1_t21_row_signs_priority_and_ready`, `ac_p1_t21_volet_folds_and_remembers` (navigateur, FR et AR, 1440, 1100 et 390 px) ; axe (clair, sombre, FR, AR) par le test de la ligne AC-INBOX-2 |
 | AC-INBOX-5 | P1-T21 (lot T21c) | `ac_p1_t21_contact_half_names_exception_in_words`, `ac_p1_t21_us_half_one_filled_button_details_behind_plus`, `ac_p1_t21_cancel_lives_in_bar`, `ac_p1_t21_halves_voice_and_one_filled_button` (navigateur, FR et AR, 1440 et 390 px) ; axe (clair, sombre, FR, AR) par le test de la ligne AC-INBOX-2 |

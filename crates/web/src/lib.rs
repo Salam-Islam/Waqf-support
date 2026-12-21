@@ -17,6 +17,7 @@ mod csrf;
 mod draft;
 mod email_preview;
 mod enrolment;
+mod events;
 mod frame;
 mod history;
 mod i18n;
@@ -102,6 +103,9 @@ struct AppState {
     reauth: Arc<pending::Pending<[u8; 32], reauth::ReauthState>>,
     /// Aperçus d'email demandés, en attente de leur iframe (P1-T19c2).
     previews: Arc<pending::Pending<email_preview::Key, String>>,
+    /// Changements de demandes diffusés aux flux `/events` (P1-T8c), et ces flux comptés par agent.
+    changes: store::realtime::Changes,
+    streams: Arc<events::Streams>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -124,18 +128,31 @@ fn webauthn(origin: &PublicOrigin) -> Result<(Webauthn, String), RouterError> {
 }
 
 /// L'application web seule, sans tâche de fond à surveiller (tests, outils) : la sonde `/tasksz` n'a rien à signaler.
+/// Les flux `/events` restent muets : rien ne leur diffuse de changement.
 pub fn router(settings: Settings, pool: PgPool, clock: Arc<dyn Clock + Send + Sync>) -> Result<Router, RouterError> {
-    build(settings, pool, clock, None)
+    build(settings, pool, clock, None, store::realtime::Changes::default())
 }
 
-/// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b).
+/// L'application web seule, dont les flux `/events` reçoivent ce qui est publié dans `changes` (tests du temps réel).
+pub fn router_with_changes(
+    settings: Settings,
+    pool: PgPool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    changes: store::realtime::Changes,
+) -> Result<Router, RouterError> {
+    build(settings, pool, clock, None, changes)
+}
+
+/// L'application web et la santé des tâches de fond du processus, lue par la sonde interne `/tasksz` (P1-T18b) ;
+/// `changes` est alimenté par le relais de la base (`store::realtime::relay`, P1-T8c).
 pub fn router_with_tasks(
     settings: Settings,
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Arc<dyn TaskHealth + Send + Sync>,
+    changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
-    build(settings, pool, clock, Some(tasks))
+    build(settings, pool, clock, Some(tasks), changes)
 }
 
 /// Construit l'application web complète. Échoue si une traduction est illisible ou si l'origine ne convient pas à WebAuthn.
@@ -144,6 +161,7 @@ fn build(
     pool: PgPool,
     clock: Arc<dyn Clock + Send + Sync>,
     tasks: Option<Arc<dyn TaskHealth + Send + Sync>>,
+    changes: store::realtime::Changes,
 ) -> Result<Router, RouterError> {
     if settings.csrf_key_previous.as_ref().is_some_and(|previous| previous.as_bytes() == settings.csrf_key.as_bytes()) {
         return Err(RouterError::CsrfKeyReused);
@@ -162,9 +180,12 @@ fn build(
         adding: Arc::new(pending::Pending::new(limits::ENROLMENT_VALIDITY, limits::ENROLMENT_PENDING_MAX)),
         reauth: Arc::new(pending::Pending::new(limits::LOGIN_CHALLENGE_VALIDITY, limits::LOGIN_PENDING_MAX)),
         previews: Arc::new(pending::Pending::new(limits::PREVIEW_VALIDITY, limits::PREVIEW_PENDING_MAX)),
+        changes,
+        streams: Arc::new(events::Streams::default()),
     };
     Ok(Router::new()
         .route("/", get(index))
+        .route("/events", get(events::stream))
         .route("/ping", post(ping))
         .route("/invitation/{token}", get(enrolment::page))
         .route("/invitation/{token}/options", post(enrolment::options))

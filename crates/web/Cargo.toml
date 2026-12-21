@@ -17,6 +17,8 @@ domain = { path = "../domain", version = "0.0.0" }
 # Nettoyage du HTML d'un email à l'affichage (P1-T6c, plan P1-T6 D1).
 mail = { path = "../mail", version = "0.0.0" }
 fluent-bundle = "0.16.0"
+# Flux `/events` du temps réel (P1-T8c) : un `Stream` pour `axum::response::sse` (ADR 0015, même version que `mail`).
+futures-util = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 getrandom = "0.4.3"
 hmac = "0.13.0"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -32,6 +34,8 @@ uuid = { version = "1.29.3", default-features = false }
 # Passkeys (ADR 0008). Sans la fonction par défaut `attestation` : une passkey n'a pas d'attestation à vérifier.
 webauthn-rs = { version = "0.6.2", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+# Fin d'un flux `/events` à son échéance, attente du changement suivant (P1-T8c).
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "sync", "time"] }
 
 [dev-dependencies]
 # Tests des routes d'invitation sur une base jetable (`#[sqlx::test]`, migrations de `store`).

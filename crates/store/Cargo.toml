@@ -22,6 +22,8 @@ sha2 = "0.11.1"
 # `macros` et `migrate` : migrations embarquées dans le binaire (`app migrate`).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 thiserror = "2.0.21"
+# Diffusion des changements de demandes aux flux du temps réel (P1-T8c), canal borné.
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 # Capacités pour les tests (`Principal` réservé à l'authentification et à `testkit`).
