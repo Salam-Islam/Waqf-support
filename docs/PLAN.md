@@ -333,7 +333,7 @@ Tests d'abord : snapshots par client mail, `ac_p1_t6_script_never_executes` (Pla
 **Décision** : Les filtres de F-INBOX-2 sont reportés : filtre par tag et par agent avec P1-T11b2 (interface des tags), filtres par langue, produit, thème et canal quand ces champs seront remplis (classement, widget). Aujourd'hui ces colonnes sont vides : un filtre ne servirait à rien. Le raccourci `n` (note) vient avec P1-T10.
 
 **[ ] P1-T7 — Pièces jointes** (découpage : T7a partie 1 faite, #64 ; **T7a partie 2 faite** : migration 0022, rangement à la réception, purge à 90 jours, tests `ac_p1_t7a_*` ; **T7b1 faite** (crate `render` : images, fonction pure) ; **T7b2a faite** (service `render` isolé, dossier d'échange) ; **T7b2b faite** (job `jobs::render`, migration 0023, purge de la copie) ; **T7c1 faite** (pièces jointes sous chaque message, copie d'une image saine servie à qui traite les demandes, mention « pièce jointe expirée », rien pour un observateur) ; reste : T7c2 original téléchargeable (exige l'antivirus, F-MAIL-IN-8 ; service ClamAV d'environ 1 Go à faire accepter par le propriétaire), T7b3 PDF (bibliothèque à faire accepter), T7d joindre à une réponse)
-Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine, URL signée de 5 min sur le domaine `files.`.
+Détection de type par signature, nom nettoyé, `ClamdScanner` (INSTREAM), quarantaine ; fichiers servis par l'outil lui-même, sans domaine à part (SECURITY §6, décision du propriétaire du 21 déc. 2026).
 Tests d'abord : EICAR ⇒ `infected` et non téléchargeable, `ac_p1_t7_clamd_down_fails_closed`, `ac_p1_t7_signed_url_expires`.
 
 **[x] P1-T8a — Liste de l'inbox** · **[x] P1-T8b — Page conversation** · **[x] P1-T8c — Temps réel (LISTEN/NOTIFY → SSE)**

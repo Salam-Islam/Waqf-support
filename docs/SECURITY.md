@@ -129,7 +129,9 @@ numéro. Les règles ci-dessous s'ajoutent au §3 et au §4.
 - Askama échappe automatiquement ; `|safe` est interdit sauf sur du HTML sorti d'`ammonia` (règle vérifiée par un test qui scanne les templates).
 
 ## 6. Fichiers et emails (ASVS V5, V12)
-- Voir EMAIL §6 pour le rendu. Pièces jointes servies depuis un **domaine distinct** (`files.…`), avec `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sandbox`, URL signée valable 5 minutes.
+- Voir EMAIL §6 pour le rendu. Pièces jointes servies **par l'outil lui-même**, sans domaine ni DNS de plus, pour qu'une autre association déploie l'outil sans rien configurer (décision du propriétaire du 21 déc. 2026, qui remplace le domaine distinct `files.…` et l'URL signée de 5 min). L'isolement vient de la réponse : `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` (le navigateur traite le fichier comme une origine opaque, sans accès aux cookies ni à la page de l'outil, même ouvert seul), `nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, session obligatoire et droit D2 (l'observateur reçoit 403).
+  - **Copie reconstruite** (image réencodée par le service isolé `render`, P1-T7c1) : `Content-Type: image/png`, `Content-Disposition: inline`, contenu revérifié comme PNG avant l'envoi.
+  - **Original** (P1-T7c2) : seulement si l'antivirus l'a dit sain, toujours `Content-Type: application/octet-stream` et `Content-Disposition: attachment` (jamais affiché dans le navigateur), geste journalisé.
 - Images téléversées dans la KB : réencodées (suppression EXIF et polyglottes), taille bornée.
 - ClamAV : signatures mises à jour toutes les heures ; si `clamd` est indisponible, `scan=pending` et le fichier n'est **pas** téléchargeable (on échoue en mode fermé).
 
