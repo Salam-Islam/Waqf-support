@@ -218,7 +218,7 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     // Seule exception : le battement de présence (P1-T11c), qui dit « consulte » et n'agit pas sur la demande ; il est
     // retiré ici à l'identique, puis le reste de la page est vérifié, sans autre segment ignoré.
     let presence = format!(
-        r##"<form id="presence" hx-post="/c/WS-{n}/presence" hx-trigger="load, every 10s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>"##
+        r##"<form id="presence" hx-morph-skip hx-post="/c/WS-{n}/presence" hx-trigger="load, every 10s, presencechange" hx-target="#presence-list" hx-sync="this:replace" hx-status:4xx="swap:none" hx-status:5xx="swap:none"><input type="hidden" name="kind" value="viewing" autocomplete="off"></form>"##
     );
     assert_eq!(body.matches(&presence).count(), 1, "{body}");
     let body = body.replace(&presence, "");

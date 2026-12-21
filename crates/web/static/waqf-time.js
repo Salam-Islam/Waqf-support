@@ -1,8 +1,9 @@
 // Heures d'une conversation dans le fuseau du navigateur (P1-T19b) : le serveur ne connaît pas ce fuseau et écrit
 // l'heure UTC, qui reste affichée sans script. Ici, chaque heure et chaque séparateur de jour sont recalculés à partir
-// de l'attribut `datetime` des messages.
+// de l'attribut `datetime` des messages. Relancé quand la page est relue sans rechargement (P1-T20c) : la fusion de
+// `#main` remet le texte du serveur (heures UTC et séparateurs).
 "use strict";
-document.addEventListener("DOMContentLoaded", () => {
+const localize = () => {
   const thread = document.querySelector(".thread");
   if (!thread) return;
   const locale = `${document.documentElement.lang || "fr"}-u-nu-latn`;
@@ -41,4 +42,8 @@ document.addEventListener("DOMContentLoaded", () => {
     until.textContent = brief.format(end);
     until.title = full.format(end);
   }
+};
+document.addEventListener("DOMContentLoaded", localize);
+document.addEventListener("htmx:after:swap", (event) => {
+  if (event.detail?.ctx?.target?.id === "main") localize();
 });

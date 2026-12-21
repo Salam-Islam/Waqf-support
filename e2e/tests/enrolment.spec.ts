@@ -2682,6 +2682,10 @@ test("ac_p1_t20_panel_saved_without_reload", async ({ browser }, info) => {
     await expect.poll(version).not.toBe(before);
     await expect(tab.locator("#triage-priority")).toBeFocused();
     await expect(tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button[data-save]")).toBeHidden();
+    // Ce que les scripts ont réglé reste : présence « écrit » (brouillon en cours), heures du fil dans le fuseau du
+    // navigateur (sans « UTC »).
+    await expect(tab.locator('#presence input[name="kind"]')).toHaveValue("composing");
+    await expect(tab.locator(".message-meta time").first()).not.toContainText("UTC");
     // Langue ensuite : la version de la page a suivi, le serveur accepte.
     await status.evaluate((element) => (element.textContent = ""));
     await tab.locator("#triage-language").selectOption("ar");

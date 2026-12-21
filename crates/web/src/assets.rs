@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-PGAuxZLr0aAvPIQlKnctako6O0myCkKUtoAJQhkOp4EDbH05oEnApaFJph4Y6RFq",
+        integrity: "sha384-8cL63FZ+B8U07CbZz5/eGEuB16+KczzLUDuSsMtJ27X2YyoOiNDXcBq1MkMHtZb2",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -43,7 +43,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-time.js",
-        integrity: "sha384-m3QIuTqF0ME9MhpZCXRoWuko6zffgaGvSHjtoD/WMwj22BsQ3oHJdZ4s+ImAeyOs",
+        integrity: "sha384-4xvpmZzGbDkEIPKCm4pcNsvcBRNQuBwQs0FYvgxRTXUQM5Hn9ESw4dedNGvybJ49",
         body: include_bytes!("../static/waqf-time.js"),
     },
     Asset {

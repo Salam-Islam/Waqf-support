@@ -322,7 +322,10 @@ async fn ac_p1_t19c_reply_field_offers_the_email_preview(pool: PgPool) -> R<()> 
     );
     assert!(page.contains(">Aperçu de l&#39;email</button>"), "{page}");
     assert!(page.contains(&button), "{page}");
-    assert!(page.contains("<dialog id=\"email-preview\" hx-morph-skip aria-labelledby=\"email-preview-title\">"), "{page}");
+    assert!(
+        page.contains("<dialog id=\"email-preview\" hx-morph-skip aria-labelledby=\"email-preview-title\">"),
+        "{page}"
+    );
     assert!(page.contains("<h2 id=\"email-preview-title\">Aperçu de l&#39;email</h2>"), "{page}");
     assert!(page.contains("<div id=\"email-preview-body\"></div>"), "{page}");
     let viewer = signed_in(&app, &pool, "v@example.org", "Vera", "viewer").await?;

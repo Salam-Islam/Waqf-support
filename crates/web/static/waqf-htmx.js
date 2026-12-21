@@ -127,8 +127,13 @@
   // Les secondes restantes s'écrivent dans `[data-countdown]` (masqué aux lecteurs d'écran, qui reçoivent une description
   // fixe) ; à l'échéance, `data-expired-text` est annoncé dans la zone `#cancel-expired` (role="status") déjà présente.
   // Un seul minuteur par élément, toujours borné par l'échéance.
-  document.addEventListener("DOMContentLoaded", () => {
+  // Relancé après une relecture sans rechargement (P1-T20c) pour un élément que la fusion aurait remis : un seul
+  // minuteur par élément (gardé hors du DOM, que la fusion réécrit).
+  const timed = new WeakSet();
+  const timeOut = () => {
     for (const element of document.querySelectorAll("[data-hide-after-ms]")) {
+      if (timed.has(element)) continue;
+      timed.add(element);
       const delay = Math.min(Math.max(Number(element.dataset.hideAfterMs) || 0, 0), 60000);
       const deadline = Date.now() + delay;
       const counter = element.querySelector("[data-countdown]");
@@ -145,5 +150,9 @@
       };
       tick();
     }
+  };
+  document.addEventListener("DOMContentLoaded", timeOut);
+  document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail?.ctx?.target?.id === "main") timeOut();
   });
 })();
