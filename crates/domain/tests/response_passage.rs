@@ -83,12 +83,32 @@ fn ac_p1_t21_passage_states_follow_adr_scenarios() {
     assert_eq!(states(&compare(&swapped, &translation, &original)), [ToReview, UpToDate, UpToDate]);
     let moved = v(&["Merci.", "Bonjour.", "Ouvrez les réglages."]);
     assert_eq!(states(&compare(&moved, &translation, &original)), [ToReview, UpToDate, UpToDate]);
+    // La plus longue suite commune l'emporte sur la première rencontre : seul « Merci. », monté en tête, est à revoir.
+    let raised = v(&["Merci.", "Bonjour.", "Ouvrez les réglages."]);
+    let rows = compare(&original, &v(&["Thanks.", "Hello.", "Open the settings."]), &raised);
+    assert_eq!(states(&rows), [UpToDate, UpToDate, ToReview]);
+    // Un même passage cité deux fois, d'un côté ou de l'autre : une traduction ne sert qu'à un passage.
+    let twice = v(&["Bonjour.", "Bonjour."]);
+    let rows = compare(&v(&["Bonjour.", "Merci."]), &v(&["Hello.", "Hi."]), &twice);
+    assert_eq!(states(&rows), [UpToDate, ToReview]);
+    let rows = compare(&twice, &v(&["Hello.", "Thanks."]), &v(&["Bonjour.", "Merci."]));
+    assert_eq!(states(&rows), [UpToDate, ToReview]);
+    assert!(validated(&compare(&twice, &v(&["Hello.", "Hi."]), &twice)));
     // Une traduction sans source connue pour un passage : jamais à jour.
     assert_eq!(states(&compare(&original, &translation, &original[..2])), [UpToDate, UpToDate, ToReview]);
 }
 
 fn passages() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec(prop_oneof![Just("a"), Just("b"), Just("c"), Just("d")].prop_map(str::to_owned), 0..8)
+}
+
+/// Longueur de la plus longue suite commune, calculée sans table (référence pour de petites listes).
+fn longest_common(a: &[String], b: &[String]) -> usize {
+    match (a.split_first(), b.split_first()) {
+        (Some((x, a_rest)), Some((y, b_rest))) if x == y => 1 + longest_common(a_rest, b_rest),
+        (Some((_, a_rest)), Some((_, b_rest))) => longest_common(a_rest, b).max(longest_common(a, b_rest)),
+        _ => 0,
+    }
 }
 
 fn count_of(items: &[String], wanted: &str) -> usize {
@@ -99,7 +119,7 @@ proptest! {
     /// L'état ne ment pas : la langue est validée si et seulement si chaque passage traduit exactement le passage de
     /// l'original à la même place ; chaque passage de l'original paraît une fois, dans l'ordre, et chaque passage de la
     /// traduction une fois ; « à jour » veut dire que la source est le passage de l'original de la ligne (même texte sans
-    /// être à jour : passage déplacé, à revoir) ; « à retirer »,
+    /// être à jour : passage déplacé, à revoir), et il y en a autant que possible ; « à retirer »,
     /// que l'original n'a plus assez de passages de ce texte ; il n'y a jamais à la fois un passage à traduire et un
     /// passage à retirer (ils se répondraient).
     #[test]
@@ -127,6 +147,9 @@ proptest! {
                 prop_assert!(row.source.is_none() || count_of(&original, &source) < count_of(&sources, &source));
             }
         }
+        // Le plus de passages à jour possible : autant que la plus longue suite commune, dans l'ordre.
+        let up = rows.iter().filter(|r| r.state == PassageState::UpToDate).count();
+        prop_assert_eq!(up, longest_common(&original, &sources));
         let has = |state| rows.iter().any(|r| r.state == state);
         prop_assert!(!(has(PassageState::ToTranslate) && has(PassageState::Orphan)));
     }

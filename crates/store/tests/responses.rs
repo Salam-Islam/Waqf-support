@@ -784,5 +784,28 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
         responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
         assert_eq!(late(responses::list(&mut conn).await?), Some(vec![]), "{expected}");
     }
+    // Deux traductions citent deux révisions de l'original : chacune est comparée au texte qu'elle cite.
+    let change = Revise {
+        lang: locale("en")?,
+        expected: None,
+        translation: text("Hello.\n\nOpen the settings.")?,
+        source_revision: Some(5),
+    };
+    responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    for (lang, expected, source, body) in [
+        ("fr", Some(5), None, "Bonjour.\n\nOuvrez les réglages."),
+        ("ar", Some(3), Some(6), "مرحبا.\n\nافتحوا الإعدادات."),
+    ] {
+        let change = Revise { lang: locale(lang)?, expected, translation: text(body)?, source_revision: source };
+        responses::revise(&mut conn, Editor::Kb(&kb), id, &change, now()?).await?;
+    }
+    let response = responses::get(&mut conn, id).await?;
+    let pick = |lang: &str| response.revisions.iter().find(|r| r.lang.as_str() == lang).ok_or("revision");
+    assert!(!response.late(pick("ar")?) && response.late(pick("en")?));
+    let (common, _) = response.passages(pick("en")?).ok_or("passages")?;
+    assert_eq!(
+        common.get(1).and_then(|r| r.source.clone()).as_deref(),
+        Some("Ouvrez [l'aide](https://example.org/aide/heure).")
+    );
     Ok(())
 }

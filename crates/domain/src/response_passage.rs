@@ -23,8 +23,9 @@ pub fn split(text: &str) -> Vec<String> {
             current.push(line);
         }
     }
-    if blocks.len() > limits::RESPONSE_PASSAGES_MAX {
-        let tail = blocks.split_off(limits::RESPONSE_PASSAGES_MAX.saturating_sub(1));
+    // Les passages au-delà du 19e forment le dernier (vide tant que la borne n'est pas atteinte).
+    let tail = blocks.split_off(blocks.len().min(limits::RESPONSE_PASSAGES_MAX.saturating_sub(1)));
+    if !tail.is_empty() {
         blocks.push(tail.join("\n\n"));
     }
     blocks
@@ -142,14 +143,13 @@ fn in_order(original: &[String], pairs: &[(&String, Option<&String>)]) -> Vec<(u
         }
     }
     let (mut i, mut j, mut found) = (0, 0, Vec::new());
-    for _ in 0..n + m {
-        if i >= n || j >= m {
-            break;
-        }
+    // Chaque pas avance dans l'original ou la traduction : un pas par passage des deux suffit.
+    for _ in original.iter().chain(pairs.iter().map(|(text, _)| *text)) {
         if same(i, j) {
             found.push((i, j));
             (i, j) = (i + 1, j + 1);
-        } else if at(&table, i + 1, j) >= at(&table, i, j + 1) {
+        } else if at(&table, i + 1, j) == at(&table, i, j) {
+            // Passer ce passage de l'original ne fait rien perdre.
             i += 1;
         } else {
             j += 1;
