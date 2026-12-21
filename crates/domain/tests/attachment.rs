@@ -183,3 +183,30 @@ fn ac_p1_t7_attachment_size_label() {
     assert_eq!(size_label(26_214_400), (25, SizeUnit::Mib));
     assert_eq!(size_label(u64::MAX).1, SizeUnit::Mib);
 }
+
+/// P1-T7d1 : un fichier joint à une réponse est lu par sa signature ; seuls JPEG, PNG, GIF, WebP et PDF partent, sous
+/// `REPLY_FILE_MAX_BYTES`. Un fichier vide, trop gros ou d'un autre type (vidéo, HEIC, programme) est refusé.
+#[test]
+fn ac_p1_t7_outgoing_file_kinds() {
+    use domain::attachment::{OutgoingError, outgoing_kind};
+    let riff_webp = [&b"RIFF"[..], &[1, 2, 3, 4], b"WEBPVP8 "].concat();
+    for (content, kind) in [
+        (b"%PDF-1.7\n".to_vec(), FileKind::Pdf),
+        (vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16], FileKind::Jpeg),
+        (vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0], FileKind::Png),
+        (b"GIF89a....".to_vec(), FileKind::Gif),
+        (riff_webp, FileKind::Webp),
+    ] {
+        assert_eq!(outgoing_kind(&content), Ok(kind), "{kind:?}");
+    }
+    assert_eq!(outgoing_kind(b""), Err(OutgoingError::Empty));
+    for refused in [isobmff(*b"heic"), isobmff(*b"isom"), isobmff(*b"qt  "), b"MZ\x90\x00".to_vec(), b"<svg>".to_vec()]
+    {
+        assert_eq!(outgoing_kind(&refused), Err(OutgoingError::Refused));
+    }
+    let mut largest = b"%PDF-".to_vec();
+    largest.resize(limits::REPLY_FILE_MAX_BYTES, b' ');
+    assert_eq!(outgoing_kind(&largest), Ok(FileKind::Pdf));
+    largest.push(b' ');
+    assert_eq!(outgoing_kind(&largest), Err(OutgoingError::TooLarge));
+}

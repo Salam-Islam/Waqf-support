@@ -26,6 +26,7 @@ pub mod realtime;
 pub mod recipient;
 pub mod recovery;
 pub mod reply;
+pub mod reply_files;
 pub mod responses;
 pub mod search;
 pub mod send;

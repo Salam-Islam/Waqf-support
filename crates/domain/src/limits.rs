@@ -330,6 +330,16 @@ pub const REPLY_MAX_CHARS: usize = 20_000;
 /// Formulaire de réponse (P1-T9a) : corps du POST au plus. Un caractère pèse au plus 4 octets en UTF-8, chacun encodé
 /// en `%XX` (3 octets) ; la marge couvre le nom des champs et la version.
 pub const REPLY_FORM_MAX_BYTES: usize = REPLY_MAX_CHARS * 4 * 3 + 4 * KIB;
+/// Fichiers joints à une réponse (P1-T7d) : nombre et taille au plus, par fichier et en tout. Encodés en base64 avec la
+/// réponse, ils tiennent sous `MAX_RAW_EMAIL_BYTES` (vérifié par `ac_p1_t7_reply_files_fit_in_one_email`).
+pub const REPLY_FILES_MAX: usize = 5;
+pub const REPLY_FILE_MAX_BYTES: usize = 10 * MIB;
+pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
+/// Envois de fichiers traités en même temps par le serveur (chacun tient jusqu'à `REPLY_FILE_MAX_BYTES` en mémoire et
+/// une connexion à la base) ; au-delà, 429 : la file des autres agents n'attend jamais derrière.
+pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
+/// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
+pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
 /// Note interne (P1-T10, SPEC F-COLLAB-2), en caractères.
 pub const NOTE_MAX_CHARS: usize = 5_000;
 /// Mentions `@nom` d'une note (P1-T10b) : personnes nommées au plus, les premières du texte.

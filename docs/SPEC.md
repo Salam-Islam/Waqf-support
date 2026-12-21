@@ -152,6 +152,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant un délai réglable dans la configuration du serveur (**10 secondes** par défaut, de 0, pas d'annulation, à 30) (« Annuler l'envoi »).
 - **F-MAIL-OUT-5** : une note interne ne peut **jamais** produire d'email (garanti par le type, et prouvé).
 - **F-MAIL-OUT-6** : chaque envoi réussi a une copie dans le dossier « Envoyés » de la boîte. Selon la boîte (réglage `mailboxes.sent_copy`) : soit le serveur l'enregistre lui-même (`server`), soit l'application la dépose par `IMAP APPEND` après l'envoi (`append`, cas de beaucoup de serveurs SMTP). Le contrôle du « résultat inconnu » (EMAIL §4.4) n'est possible qu'en mode `server`.
+- **F-MAIL-OUT-7** : l'agent peut joindre des fichiers à sa réponse (P1-T7d) : images JPEG, PNG, GIF, WebP et PDF, reconnus par leur contenu ; au plus 5 fichiers, 10 Mio chacun et 15 Mio en tout (`limits::REPLY_FILES_MAX`, `REPLY_FILE_MAX_BYTES`, `REPLY_FILES_TOTAL_MAX_BYTES`), pour que l'email tienne sous 25 Mio une fois encodé. Les fichiers joints restent privés à l'agent jusqu'à l'envoi et se retirent un par un.
 - **AC-MAIL-OUT-1** : snapshot des emails sortants (en-têtes et corps) pour FR, AR, EN.
 - **AC-MAIL-OUT-2** : en simulation, un SMTP qui échoue 3 fois puis réussit envoie exactement 1 email.
 - **AC-MAIL-OUT-3** : propriété/preuve : aucune séquence de commandes ne produit un `OutboundEmail` à partir d'une `InternalNote`.

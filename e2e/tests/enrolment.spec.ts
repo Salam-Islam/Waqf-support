@@ -2986,3 +2986,48 @@ test("ac_p1_t7_attachments_shown_e2e", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
+  // P1-T7d1 : « Joindre un fichier » au clavier ouvre le choix de fichiers ; le fichier part, la liste sous le champ se
+  // relit (nom, taille, « Retirer ») et le texte en cours reste ; un format refusé est annoncé ; « Retirer » vide la
+  // liste. Axe sans violation, FR clair et AR sombre. Contenus synthétiques.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const number = replyableConversation(`Fichiers joints ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: laptop.width });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill(`Texte en cours ${language}`);
+    const attach = tab.locator("#reply-attach");
+    await expect(attach).toBeVisible();
+    // Au clavier : le bouton se prend au focus et ouvre le choix de fichiers.
+    const chooser = tab.waitForEvent("filechooser");
+    await attach.focus();
+    await tab.keyboard.press("Enter");
+    await (await chooser).setFiles({ name: language === "fr" ? "écran de la salle.png" : "شاشة المسجد.png", mimeType: "image/png", buffer: png });
+    const listed = tab.locator("#reply-files li");
+    await expect(listed).toHaveCount(1);
+    await expect(listed).toContainText(language === "fr" ? "écran de la salle.png" : "شاشة المسجد.png");
+    await expect(listed).toContainText(`${png.length}`);
+    await expect(tab.locator("#reply-attach-status")).toHaveText(language === "fr" ? "Fichier joint à la réponse." : "أُرفق الملف بالرد.");
+    await expect(tab.locator("#reply-body")).toHaveValue(`Texte en cours ${language}`);
+    // Format refusé : rien n'est ajouté, la raison est annoncée.
+    await tab.locator("#reply-attach-input").setInputFiles({ name: "programme.png", mimeType: "image/png", buffer: Buffer.from("MZ programme") });
+    await expect(tab.locator("#reply-attach-status")).toContainText(language === "fr" ? "Format refusé" : "صيغة مرفوضة");
+    await expect(listed).toHaveCount(1);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.locator("#reply-files").scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`fichiers-joints-${language}-${colorScheme}.png`) });
+    // « Retirer » au clavier : la liste se vide, le fichier n'est plus en base.
+    await listed.getByRole("button").focus();
+    await tab.keyboard.press("Enter");
+    await expect(listed).toHaveCount(0);
+    expect(sql(`SELECT count(*) FROM reply_files f JOIN conversations c ON c.id = f.conversation_id WHERE c.number = ${number}`)).toBe("0");
+    await expect(tab.locator("#reply-body")).toHaveValue(`Texte en cours ${language}`);
+    // Seul le refus voulu (415) est noté par le navigateur.
+    expect(errors.filter((text) => !text.includes("415 (Unsupported Media Type)"))).toEqual([]);
+    await context.close();
+  }
+});
