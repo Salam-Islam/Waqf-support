@@ -210,7 +210,11 @@ async fn ac_p1_t7_reply_file_refused(pool: PgPool) -> R<()> {
     assert_eq!(upload(&app, n, &viewer, ok, PNG.to_vec()).await?, StatusCode::FORBIDDEN);
     assert_eq!(upload(&app, n + 1000, &aisha, ok, PNG.to_vec()).await?, StatusCode::NOT_FOUND);
     assert_eq!(blobs.count(), 0);
-    for i in 0..limits::REPLY_FILES_MAX {
+    // Nom annoncé de la taille exacte de la borne : accepté.
+    let edge = named(&"a".repeat(limits::REPLY_FILE_NAME_HEADER_MAX_BYTES / 4 * 3));
+    assert_eq!(edge.len(), limits::REPLY_FILE_NAME_HEADER_MAX_BYTES);
+    assert_eq!(upload(&app, n, &aisha, Some(&edge), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    for i in 1..limits::REPLY_FILES_MAX {
         let mut distinct = PNG.to_vec();
         distinct.push(u8::try_from(i)?);
         assert_eq!(upload(&app, n, &aisha, ok, distinct).await?, StatusCode::NO_CONTENT);

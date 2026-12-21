@@ -135,7 +135,11 @@ async fn ac_p1_t7_reply_files_added_listed_removed(admin: PgPool) -> R {
     assert!(listed(&pool, &aisha, other).await?.is_empty());
     assert_eq!(remove(&pool, &bilal, c, &first, &deleted).await?, Removed::Missing);
     assert_eq!(remove(&pool, &aisha, other, &first, &deleted).await?, Removed::Missing);
-    assert_eq!(remove(&pool, &aisha, c, "pas-un-uuid", &deleted).await?, Removed::Missing);
+    for wrong in
+        ["pas-un-uuid", &"x".repeat(36), "0190a8f0x0000-7000-8000-00000000000a", "0190a8f0-0000-7000-8000-00000000000g"]
+    {
+        assert_eq!(remove(&pool, &aisha, c, wrong, &deleted).await?, Removed::Missing, "{wrong}");
+    }
     assert!(deleted.borrow().is_empty());
     assert_eq!(remove(&pool, &aisha, c, &first, &deleted).await?, Removed::Removed);
     assert_eq!(*deleted.borrow(), [1]);
@@ -209,8 +213,60 @@ async fn ac_p1_t7_reply_file_content_kept_while_used(admin: PgPool) -> R {
     })
     .await?;
     assert_eq!(*purged.borrow(), 0, "contenu joint à une réponse");
+    // Une pièce reçue dont la copie reconstruite a ce même contenu : la copie est oubliée, le contenu reste.
+    let copied: String = sqlx::query_scalar(
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, scan, rendered_sha256,
+                                  expires_at)
+         VALUES ($1::uuid, $2, 'b.png', 'image/png', 5, 'clean', $3, 'epoch'::timestamptz) RETURNING id::text",
+    )
+    .bind(&message)
+    .bind(vec![8_u8; 32])
+    .bind(vec![7_u8; 32])
+    .fetch_one(&admin)
+    .await?;
+    let expired = Expired { id: copied.clone(), sha: sha(8), rendered: Some(sha(7)) };
+    attachments::purge_rendered_one(&pool, &expired, async || {
+        *purged.borrow_mut() += 1;
+        Ok::<(), RepoError>(())
+    })
+    .await?;
+    assert_eq!(*purged.borrow(), 0, "copie identique à un contenu joint à une réponse");
+    let left: Option<Vec<u8>> = sqlx::query_scalar("SELECT rendered_sha256 FROM attachments WHERE id = $1::uuid")
+        .bind(&copied)
+        .fetch_one(&admin)
+        .await?;
+    assert_eq!(left, None, "copie oubliée");
     // Dernier usage retiré : le contenu part.
     assert_eq!(remove(&pool, &bilal, c, &theirs, &deleted).await?, Removed::Removed);
     assert_eq!(*deleted.borrow(), [7]);
+    Ok(())
+}
+
+/// Des ajouts simultanés du même agent sur la même demande (deux onglets, double dépôt) ne dépassent jamais la borne :
+/// ils passent un par un sous le verrou du lot.
+#[sqlx::test]
+async fn ac_p1_t7_reply_files_bounded_under_concurrency(admin: PgPool) -> R {
+    let aisha = agent(&admin, AISHA).await?;
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    let mut tasks = tokio::task::JoinSet::new();
+    for byte in 0..u8::try_from(limits::REPLY_FILES_MAX * 3)? {
+        let (pool, aisha) =
+            (pool.clone(), can_reply(&testkit::active_principal(AgentId::parse(AISHA)?, Role::Agent)?)?);
+        tasks.spawn(async move {
+            let name = FileName::clean(Some("x.png"), FileKind::Png);
+            let file = NewFile { sha: sha(byte), name: &name, kind: FileKind::Png, size: 1 };
+            let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
+            reply_files::add(&pool, &aisha, c, file, now, async || Ok::<(), RepoError>(())).await
+        });
+    }
+    let mut added = 0;
+    while let Some(done) = tasks.join_next().await {
+        if matches!(done??, Added::Added { .. }) {
+            added += 1;
+        }
+    }
+    assert_eq!(added, limits::REPLY_FILES_MAX);
+    assert_eq!(listed(&pool, &aisha, c).await?.len(), limits::REPLY_FILES_MAX);
     Ok(())
 }
