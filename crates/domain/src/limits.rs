@@ -330,6 +330,8 @@ pub const REPLY_MAX_CHARS: usize = 20_000;
 pub const REPLY_FORM_MAX_BYTES: usize = REPLY_MAX_CHARS * 4 * 3 + 4 * KIB;
 /// Note interne (P1-T10, SPEC F-COLLAB-2), en caractères.
 pub const NOTE_MAX_CHARS: usize = 5_000;
+/// Mentions `@nom` d'une note (P1-T10b) : personnes nommées au plus, les premières du texte.
+pub const NOTE_MENTIONS_MAX: usize = 10;
 /// Formulaire d'une note : le texte encodé (4 octets par caractère, `%XX`) et une marge.
 pub const NOTE_FORM_MAX_BYTES: usize = NOTE_MAX_CHARS * 4 * 3 + KIB;
 /// Formulaire `application/x-www-form-urlencoded` : champs lus au plus.

@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-1q5tFDof5VAUgYZwzknXnKUhM3KNwSzm7pusueEPhSgDRSPgDq3Iof9cCQETE+Mk",
+        integrity: "sha384-ue313CaJ/n+Bhqq1Ponz7r9/rOLjYmJg6b+7vlT3ItEh5Ggvq9aRfCTqv9wwS2A2",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -67,7 +67,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-OWRl07bGecF11SP7mKujZpfCP/UK8ZQjWqLPNag6fxcCdBW/1gKIe7lqagyhGP6W",
+    integrity: "sha384-UtWn0DhNgup/Ec3fKU5Mcf/6oQ4V2eUxpUrLSsDSdlDNZklOwP5Mbc1c9byjeysI",
     body: include_bytes!("../static/waqf.css"),
 };
 

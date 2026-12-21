@@ -257,6 +257,8 @@ pub struct MessageRow {
     pub delivery: String,
     /// Fin du délai d'annulation (µs depuis l'epoch) tant que la ligne d'envoi n'est pas réservée ; `None` sinon.
     pub cancel_until_us: Option<i64>,
+    /// Note interne : les collègues qu'elle nomme (P1-T10b), par nom.
+    pub mentioned: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,7 +305,9 @@ pub async fn conversation(
                 (SELECT (extract(epoch FROM o.not_before) * 1000000)::bigint FROM outbox o
                  WHERE o.kind = 'send_email' AND o.message_id = m.id AND m.delivery = 'queued'
                    AND o.attempts = 0 AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
-                 ORDER BY o.created_at DESC LIMIT 1) AS cancel_until_us
+                 ORDER BY o.created_at DESC LIMIT 1) AS cancel_until_us,
+                ARRAY(SELECT a2.display_name FROM note_mentions nm JOIN agents a2 ON a2.id = nm.agent_id
+                      WHERE nm.message_id = m.id ORDER BY a2.display_name, a2.id) AS mentioned
          FROM messages m
          LEFT JOIN agents a ON a.id = m.author_agent_id
          LEFT JOIN contacts ct ON ct.id = m.author_contact_id

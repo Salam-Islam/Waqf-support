@@ -434,11 +434,11 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 40 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 41 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
-**Demandes** : qui écrit, à quel sujet, avec quelles étiquettes, et quel agent la consulte ou y répond en ce moment.
+**Demandes** : qui écrit, à quel sujet, avec quelles étiquettes, quel agent la consulte ou y répond en ce moment, et qui une note mentionne.
 
 ```mermaid
 erDiagram
@@ -452,6 +452,8 @@ erDiagram
   agents ||--o{ messages : "auteur"
   agents ||--o{ presence : "consulte ou écrit"
   conversations ||--o{ presence : "présence"
+  messages ||--o{ note_mentions : "mentionne"
+  agents ||--o{ note_mentions : "mentionné"
 
   contacts {
     uuid id PK
@@ -492,6 +494,12 @@ erDiagram
   conversation_tags {
     uuid conversation_id PK
     uuid tag_id PK
+  }
+  note_mentions {
+    uuid message_id PK
+    uuid agent_id PK
+    uuid conversation_id FK
+    timestamptz seen_at
   }
   presence {
     uuid conversation_id PK

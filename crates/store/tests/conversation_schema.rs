@@ -158,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 37] = [
+    let more_objects: [(&str, &str, &str); 39] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -185,6 +185,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Présence (P1-T11c, 0052) : battement (ajout ou remplacement de `kind` et `expires_at`), effacement des expirées.
         ("app_rw", "presence", "DELETE INSERT SELECT"),
         ("app_ro", "presence", "SELECT"),
+        // Mentions d'une note (P1-T10b, 0058) : écrites avec la note, lues ; seule `seen_at` se modifie.
+        ("app_rw", "note_mentions", "INSERT SELECT"),
+        ("app_ro", "note_mentions", "SELECT"),
         // Pièces jointes (P1-T7a, 0022) : rangées et lues ; seule la purge modifie une ligne (colonne `purged_at`).
         ("app_rw", "attachments", "SELECT"),
         // Registre de réception (P1-T2, 0013) : inscrire et lire, jamais modifier ni supprimer.

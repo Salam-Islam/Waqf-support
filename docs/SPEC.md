@@ -200,6 +200,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
   - si un autre agent a le soft-lock `composing`, l'envoi demande une confirmation explicite.
 - **F-COLLAB-5 — Brouillons** : sauvegarde automatique toutes les 5 s, par agent et par conversation.
 - **AC-COLLAB-3** : une note interne s'ajoute au fil de la demande, marquée « Note interne » avec son auteur et la mise en forme d'une réponse (gras, listes, liens écrits en entier) ; elle ne crée aucune ligne d'outbox, la base refuse qu'elle soit mise en file d'envoi, elle n'apparaît ni dans l'aperçu de la file ni dans la recherche ; un lecteur (`viewer`) ne peut pas en écrire (403) ; au clavier, `N` place le curseur dans son champ.
+- **AC-COLLAB-4** : dans une note, `@` suivi du nom d'un collègue le mentionne : le champ propose les agents actifs qui peuvent être assignés (flèches, Entrée ou Tab, Échap), la mention est gardée avec la note (au plus `limits::NOTE_MENTIONS_MAX` = 10 personnes, l'auteur jamais), et la note affiche « Pour : » suivi des noms ; un nom inconnu, un agent désactivé, un nom porté par deux collègues ou un `@` collé à un mot ne mentionne personne.
 - **AC-COLLAB-1** : E2E : deux agents répondent simultanément, il y a exactement 1 envoi et l'autre agent voit l'avertissement avec son brouillon intact.
 - **AC-COLLAB-2** : simulation de 10 000 graines (1 000 tant que le dépôt est privé, TESTING §6) mêlant agents concurrents et emails entrants, sans jamais deux réponses publiques envoyées pour la même `version`.
 

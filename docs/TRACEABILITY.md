@@ -55,6 +55,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-CONV-2 | P2-T4 | `ac_p2_t4_autoresolve_after_168h` |
 | AC-COLLAB-1 | P1-T11 | `ac_p1_t11_concurrent_replies_e2e`, `ac_p1_t11_concurrent_replies_exactly_one_queued` |
 | AC-COLLAB-3 | P1-T10 | `ac_p1_t10_note_body_parsed`, `ac_p1_t10_note_written_without_outbox`, `ac_p1_t10_note_on_unknown_conversation`, `ac_p1_t10_note_posted_and_shown_apart`, `ac_p1_t10_note_refusals`, `ac_p1_t10_note_absent_from_contact_views`, `ac_p1_t10_note_keyboard_e2e` |
+| AC-COLLAB-4 | P1-T10 | `ac_p1_t10_mentions_found`, `ac_p1_t10_mentions_kept_with_note`, `ac_p1_t10_note_mentions_shown`, `ac_p1_t10_mention_keyboard_e2e` |
 | AC-COLLAB-2 | P2-T1 | `sim` : invariant INV-4 sur 10 000 graines (1 000 tant que le dépôt est privé) |
 | AC-MACRO-1 | P1-T12 | `prop_macro_render_no_placeholders` |
 | AC-MACRO-2 | P1-T21 (lot T21f1) | `ac_p1_t21_insert_list_offers_languages`, `ac_p1_t21_insert_in_chosen_language`, `ac_p1_t21_insert_language_choice_e2e` (navigateur, FR et AR, clair et sombre, axe) |
