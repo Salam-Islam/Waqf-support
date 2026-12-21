@@ -322,6 +322,17 @@ pub(crate) async fn page(
     let found = async {
         let mut conn = state.pool.acquire().await?;
         let page = inbox::conversation(&mut conn, number).await?;
+        // Ouvrir la demande marque lues les mentions qui me nomment dans les notes affichées (P1-T10c), avant de compter
+        // celles qui restent. Un échec n'empêche pas de lire la demande : la mention reste non lue.
+        if let Some((id, page)) =
+            page.as_ref().and_then(|page| Some((domain::ConversationId::parse(&page.head.id).ok()?, page)))
+        {
+            let shown: Vec<String> = page.messages.iter().map(|m| m.id.clone()).collect();
+            let now = state.clock.now();
+            if let Err(error) = store::note::mark_seen(&mut conn, principal.agent(), id, &shown, now).await {
+                tracing::error!(%error, "conversation : mentions non marquées lues");
+            }
+        }
         let agents =
             if can_assign(&principal).is_ok() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let recent = match page.as_ref() {

@@ -36,6 +36,8 @@ pub struct InboxRow {
     pub awaiting_reply: bool,
     /// L'agent qui lit la liste a un brouillon non vide sur cette demande : une réponse est prête, pas encore envoyée.
     pub reply_ready: bool,
+    /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
+    pub mention_unseen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +85,8 @@ pub async fn list(
                    WHEN 'resolved' THEN c.status = 'resolved'
                    WHEN 'spam' THEN c.status = 'spam'
                    WHEN 'snoozed' THEN c.status = 'snoozed'
+                   WHEN 'mentions' THEN EXISTS (SELECT 1 FROM note_mentions nm
+                                                WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid)
                    ELSE false
                  END
              AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
@@ -117,7 +121,9 @@ pub async fn list(
                 left(CASE WHEN p.new_text ~ '[^[:space:]]' THEN p.new_text ELSE p.body END, $5) AS preview,
                 coalesce(c.status = 'open' AND p.kind = 'inbound', false) AS awaiting_reply,
                 EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
-                        AND d.body IS NOT NULL) AS reply_ready
+                        AND d.body IS NOT NULL) AS reply_ready,
+                EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid
+                        AND nm.seen_at IS NULL) AS mention_unseen
          FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
@@ -184,10 +190,12 @@ pub struct ViewCounts {
     /// Dans ma file (`mine`) : demandes de priorité haute ou urgente, et demandes où j'ai une réponse prête.
     pub mine_priority: i64,
     pub mine_ready: i64,
+    /// Demandes, de tout statut, où une mention de moi n'est pas encore lue (P1-T10c).
+    pub mentions: i64,
 }
 
-/// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement. Mêmes
-/// conditions que `list` (un test les compare).
+/// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
+/// `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test les compare).
 pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, RepoError> {
     let counts = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
@@ -197,7 +205,9 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, 
                 count(*) FILTER (WHERE c.status = 'snoozed') AS snoozed,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid AND c.priority IN ('high', 'urgent')) AS mine_priority,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid AND EXISTS (SELECT 1 FROM drafts d
-                    WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready
+                    WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready,
+                (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
+                 WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions
          FROM conversations c
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )

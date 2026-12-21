@@ -347,6 +347,7 @@ Le bot est un parcours à boutons écrit par l'équipe, sans IA jusqu'à P7. L'a
 
 - **F-SLA-1** : objectifs de première réponse et de résolution par priorité, en durées écoulées configurables (par défaut 24 h et 72 h, en continu, UTC). Calcul par un job, vue « bientôt en retard ».
 - **F-NOTIF-1** : notifications aux agents : mention, assignation, SLA proche. Par email (résumé) et par notification navigateur (Web Push, optionnel).
+  - **AC-NOTIF-3** : dans l'outil, une demande dont une note nomme l'agent entre dans sa vue « Mentions » (tout statut) ; le nombre de demandes à mention non lue s'affiche sur la vue et la ligne porte la marque « Mention non lue » ; ouvrir la demande marque lues ses mentions pour lui seul, la demande reste dans la vue.
 - **F-NOTIF-2** : une notification Web Push ne contient aucun contenu de demande (ni texte, ni nom, ni adresse) : seulement le type d'événement et un lien interne. L'abonnement est retiré à la déconnexion, à la désactivation du compte et au retrait d'une passkey. Chaque agent choisit ses notifications et ses heures calmes.
   - **AC-NOTIF-1** : la charge utile de chaque notification Web Push ne contient que le type d'événement et un lien interne.
   - **AC-NOTIF-2** : après la déconnexion d'un agent, aucune notification n'est plus envoyée à son appareil.

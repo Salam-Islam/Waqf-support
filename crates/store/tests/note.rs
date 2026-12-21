@@ -180,3 +180,60 @@ async fn ac_p1_t10_mentions_kept_with_note(pool: PgPool) -> TestResult {
     assert_eq!(added.mentioned, want);
     Ok(())
 }
+
+/// P1-T10c : une mention non lue compte dans la vue « Mentions » de la personne nommée, et seulement d'elle ; ouvrir la
+/// demande (`mark_seen`, en `app_rw`) la marque lue pour elle seule, et la demande reste dans la vue, sans la marque.
+/// Une demande résolue garde ses mentions.
+#[sqlx::test]
+async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
+    use domain::inbox::InboxView;
+    use store::inbox::{ListFilter, counts, list};
+    let id = fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut named = Vec::new();
+    for n in 1..=2 {
+        let other: String = sqlx::query_scalar(
+            "INSERT INTO agents (email, display_name, role) VALUES ($1, $2, 'agent') RETURNING id::text",
+        )
+        .bind(format!("m{n}@example.org"))
+        .bind(format!("Membre {n}"))
+        .fetch_one(&pool)
+        .await?;
+        named.push(AgentId::parse(&other)?);
+    }
+    let (b, c, me) = (named[0], named[1], AgentId::parse(AGENT)?);
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    let body = NoteBody::parse("@Membre 1 @Membre 2")?;
+    note::add(&app, cap, id, &body, &named, Timestamp::from_unix_micros(NOW)?).await?;
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    note::add(&app, cap, id, &body, &named, Timestamp::from_unix_micros(NOW + 1)?).await?;
+    let notes: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM messages WHERE kind = 'internal_note' ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
+    let mut conn = app.acquire().await?;
+    let unseen = |rows: &store::inbox::InboxPage| rows.rows.iter().map(|r| r.mention_unseen).collect::<Vec<_>>();
+    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "deux notes dans une demande : une demande");
+    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
+    assert_eq!(unseen(&page), [true]);
+    assert_eq!(counts(&mut conn, me).await?.mentions, 0, "l'auteur n'est pas nommé");
+    assert!(list(&mut conn, InboxView::Mentions, me, None, ListFilter::default()).await?.rows.is_empty());
+    let at = Timestamp::from_unix_micros(NOW + 2)?;
+    // Seules les notes affichées deviennent lues : la seconde, hors de la page montrée, reste non lue.
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes[..1], at).await?, 1);
+    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "une note pas encore montrée");
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 1);
+    assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 0, "déjà lue");
+    assert_eq!(counts(&mut conn, b).await?.mentions, 0);
+    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
+    assert_eq!(unseen(&page), [false], "la demande reste dans la vue");
+    assert_eq!(counts(&mut conn, c).await?.mentions, 1, "lue pour b seulement");
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_since = now(), status_by_kind = 'system' WHERE id = $1::uuid")
+        .bind(id.to_string())
+        .execute(&pool)
+        .await?;
+    assert_eq!(counts(&mut conn, c).await?.mentions, 1, "une demande résolue garde ses mentions");
+    let page = list(&mut conn, InboxView::Mentions, c, None, ListFilter::default()).await?;
+    assert_eq!(unseen(&page), [true]);
+    Ok(())
+}

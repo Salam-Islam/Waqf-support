@@ -9,7 +9,7 @@ use domain::authz::CanNote;
 use domain::decide::{Command, State, decide};
 use domain::note::NoteBody;
 use domain::{AgentId, ConversationId, Timestamp, limits};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::{Change, Committed, RepoError, read, write_change};
 
@@ -73,4 +73,28 @@ pub async fn add(
     // L'ordre du texte, pas celui que rend la base.
     let mentioned = named.iter().filter(|a| kept.contains(a)).filter_map(|a| AgentId::parse(a).ok()).collect();
     Ok(Added { committed, mentioned })
+}
+
+/// L'agent `me` a ouvert la demande : ses mentions non lues y deviennent lues (P1-T10c), seulement celles des notes
+/// `shown` (identifiants des messages que la page affiche) ; une note plus ancienne que la page, ou arrivée après sa
+/// lecture, reste non lue. Celles des autres agents restent. Renvoie le nombre de mentions marquées.
+pub async fn mark_seen(
+    conn: &mut PgConnection,
+    me: AgentId,
+    conversation: ConversationId,
+    shown: &[String],
+    now: Timestamp,
+) -> Result<u64, RepoError> {
+    let done = sqlx::query(
+        "UPDATE note_mentions SET seen_at = 'epoch'::timestamptz + $3 * interval '1 microsecond'
+         WHERE agent_id = $1::uuid AND conversation_id = $2::uuid AND seen_at IS NULL
+           AND message_id = ANY($4::uuid[])",
+    )
+    .bind(me.to_string())
+    .bind(conversation.to_string())
+    .bind(now.as_unix_micros())
+    .bind(shown)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
 }

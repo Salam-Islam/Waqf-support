@@ -15,11 +15,21 @@ pub enum InboxView {
     Spam,
     /// Demandes en pause (« Reporter »), jusqu'à leur réveil (P1-T20b).
     Snoozed,
+    /// Demandes où une note interne me nomme (P1-T10c), quel que soit leur statut.
+    Mentions,
 }
 
 impl InboxView {
-    pub const ALL: [Self; 7] =
-        [Self::Unassigned, Self::Mine, Self::Pending, Self::Open, Self::Resolved, Self::Spam, Self::Snoozed];
+    pub const ALL: [Self; 8] = [
+        Self::Unassigned,
+        Self::Mine,
+        Self::Pending,
+        Self::Open,
+        Self::Resolved,
+        Self::Spam,
+        Self::Snoozed,
+        Self::Mentions,
+    ];
 
     /// Nom dans l'URL (`?view=`) et dans la requête SQL.
     #[must_use]
@@ -32,6 +42,7 @@ impl InboxView {
             Self::Resolved => "resolved",
             Self::Spam => "spam",
             Self::Snoozed => "snoozed",
+            Self::Mentions => "mentions",
         }
     }
 

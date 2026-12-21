@@ -83,6 +83,7 @@ impl Row {
             (row.status != "open").then_some(("status", status)),
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
+            row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
         ];
         let name = neutralize_bidi(row.contact_name.as_deref().unwrap_or_default());
         let contact = if name.trim().is_empty() {
@@ -412,10 +413,18 @@ pub(crate) async fn load_screen(
         InboxView::Pending => Some(counts.pending),
         InboxView::Open => Some(counts.open),
         InboxView::Snoozed => Some(counts.snoozed),
+        // Mentions non lues seulement : sans elles, pas de compteur.
+        InboxView::Mentions => (counts.mentions > 0).then_some(counts.mentions),
         InboxView::Resolved | InboxView::Spam => None,
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
-    let primary = group(&[InboxView::Mine, InboxView::Unassigned, InboxView::Open]);
+    // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
+    let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
+    let first: Vec<InboxView> = [Some(InboxView::Mine), mentions, Some(InboxView::Unassigned), Some(InboxView::Open)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let primary = group(&first);
     let secondary_views = [InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
     let secondary = group(&secondary_views);
     let some = |n: i64| (n > 0).then(|| domain::inbox::count_label(n));

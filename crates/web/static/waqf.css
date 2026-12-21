@@ -251,6 +251,8 @@ bdi { overflow-wrap: anywhere; }
 [dir="rtl"] .plie #volet-fold .icon { transform: none; }
 .vues { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--u2) var(--u4); padding-block: 28px var(--u3); padding-inline: var(--u9) var(--u5); }
 .vues .view-list { display: flex; flex-wrap: wrap; gap: var(--u2) var(--u4); }
+/* Les vues et « + » se suivent sur les mêmes lignes : « + » ne prend pas une ligne à lui seul. */
+.vues > .view-list { display: contents; }
 .vues a, .more-views > summary { display: inline-flex; align-items: center; gap: var(--u1); min-block-size: 24px; padding-block-start: 3px; color: var(--sur-nuit-3); white-space: nowrap; }
 .vues a:hover, .more-views > summary:hover { color: var(--sur-nuit); }
 .vues a[aria-current="page"], .more-views > summary.ici { border-block-end: 2px solid var(--sur-nuit); color: var(--sur-nuit); font-weight: var(--gras-nom); }
@@ -282,6 +284,7 @@ bdi { overflow-wrap: anywhere; }
 .preview, .conv-marks { color: var(--sur-nuit-3); font-size: var(--t-12); }
 .conv-marks { display: flex; flex-direction: column; gap: 2px; margin-block-start: 2px; }
 .mark { display: flex; align-items: center; gap: 6px; }
+.mark-mention { font-weight: var(--gras-nom); }
 .conversation[aria-current="true"] :is(time, .conv-subject) { color: var(--encre-2); }
 .conversation[aria-current="true"] :is(.preview, .conv-marks) { color: var(--encre-3); }
 .volet .mark-warn { color: var(--sur-nuit); }

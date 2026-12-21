@@ -27,6 +27,8 @@ fn ac_p1_t21_parole_goes_to_views_in_three_languages() {
     assert_eq!(interpret("pending"), Ok(go(InboxView::Pending)));
     assert_eq!(interpret("الكل"), Ok(go(InboxView::Open)));
     assert_eq!(interpret("متاحة"), Ok(go(InboxView::Unassigned)));
+    assert_eq!(interpret("mes mentions"), Ok(go(InboxView::Mentions)));
+    assert_eq!(interpret("الإشارات"), Ok(go(InboxView::Mentions)));
 }
 
 #[test]

@@ -13,7 +13,7 @@
 <button type="button" id="volet-fold" aria-expanded="true" aria-controls="volet" title='{{ tr.msg("volet-fold") }}'><svg class="icon sens" aria-hidden="true"><use href="/static/waqf-icons.svg#volet"/></svg><span class="visually-hidden">{{ tr.msg("volet-fold") }}</span> <kbd dir="ltr">[</kbd></button>
 </div>
 <nav class="vues" aria-label='{{ tr.msg("inbox-views") }}'>
-<ul class="view-list">
+<ul class="view-list" role="list">
 {%- for (name, label, count) in screen.primary %}
 <li><a id="view-{{ name }}" href="/inbox?view={{ name }}"{% if **name == *screen.view %} aria-current="page"{% endif %}>{{ tr.msg(label) }}{% if let Some(count) = count %} <span class="count">{{ count }}</span>{% endif %}</a></li>
 {%- endfor %}

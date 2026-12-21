@@ -521,7 +521,8 @@ CREATE TABLE note_mentions (
   seen_at         timestamptz,                         -- index partiel des mentions non lues, par agent
   PRIMARY KEY (message_id, agent_id)
 );
--- [DB] app_rw : SELECT, INSERT (UPDATE de seen_at avec P1-T10c). app_ro : SELECT.
+-- Vue « Mentions » (migration 0059, P1-T10c) : index (agent_id, conversation_id) ; ouvrir la demande pose seen_at.
+-- [DB] app_rw : SELECT, INSERT, UPDATE de seen_at (0059). app_ro : SELECT.
 
 CREATE TYPE presence_kind AS ENUM ('viewing','composing');
 -- État : Existe (migration 0054, P1-T21f2, ADR 0022). Réglages de l'équipe : une ligne unique. app_rw : SELECT, et UPDATE

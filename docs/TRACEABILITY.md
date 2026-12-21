@@ -105,6 +105,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` |
 | AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` |
 | AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` |
+| AC-NOTIF-3 | P1-T10 | `ac_p1_t10_mentions_listed_then_seen`, `ac_p1_t10_mention_notified_in_tool` |
 
 ## 2. Exigences sans critère chiffré (tâche de réalisation)
 

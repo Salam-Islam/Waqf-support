@@ -216,6 +216,7 @@ async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
     // Onglets À moi, Libres, Toutes ; derrière « + » (P1-T21b) : le reste.
     let order = [
         "view=mine\"",
+        "view=mentions\"",
         "view=unassigned\"",
         "view=open\"",
         "class=\"more-views\"",
@@ -236,6 +237,7 @@ async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
     assert!(html.contains("id=\"shortcuts-open\""), "bouton des raccourcis");
     let (_, html) = get(&app, "/inbox?view=open", &viewer).await?;
     assert!(!html.contains("view=sensitive") && html.contains("view=spam"), "la vue Sensibles n'existe plus");
+    assert!(!html.contains("view=mentions"), "un lecteur n'est jamais nommé : pas de vue Mentions");
     Ok(())
 }
 
