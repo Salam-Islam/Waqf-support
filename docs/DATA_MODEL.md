@@ -571,7 +571,7 @@ CREATE TABLE outbox (
 );
 CREATE INDEX ON outbox (next_attempt_at) WHERE sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL;
 -- notify_agent (annonces, EMAIL §4.5) : payload = {template, agent_id (qui lit), about (compte concerné, absent pour le bot), at_us (instant du
--- changement, absent hors équipe)}, jamais d'adresse ni de nom ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
+-- changement, absent hors équipe), conversation (numéro de la demande, mention et assignation, P1-T10c)}, jamais d'adresse, de nom ni de texte ; l'adresse et la langue sont relues dans agents à l'envoi (store::notices).
 CREATE INDEX ON outbox (message_id);                -- 0025
 
 -- 0026 (G4) : ce qui a été présenté au serveur de courrier, une ligne par tentative, écrite AVANT l'envoi (jamais d'envoi sans trace) ; l'issue se lit dans outbox.

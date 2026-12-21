@@ -237,3 +237,84 @@ async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
     assert_eq!(unseen(&page), [true]);
     Ok(())
 }
+
+/// P1-T10c2 : une note met en file une annonce `notify_agent` pour chaque collègue nommé, et une assignation par un
+/// autre en met une pour l'agent assigné ; jamais pour soi-même. La charge utile ne porte que le nom de l'annonce, le
+/// lecteur, l'instant et le numéro de la demande : aucun texte. Elle se réserve pour son lecteur avec ce numéro ; un
+/// compte désactivé ne la reçoit plus.
+#[sqlx::test]
+async fn ac_p1_t10_mention_and_assignment_notices_queued(pool: PgPool) -> TestResult {
+    use domain::notice::{Notice, Reader};
+    let id = fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO agents (email, display_name, role) VALUES ('m1@example.org', 'Membre 1', 'agent') RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let (b, me) = (AgentId::parse(&other)?, AgentId::parse(AGENT)?);
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let cap = can_note(&testkit::active_principal(me, Role::Agent)?)?;
+    let body = NoteBody::parse("@Membre 1 secret du contact")?;
+    note::add(&app, cap, id, &body, &[b, me], Timestamp::from_unix_micros(NOW)?).await?;
+    // Assignation à soi-même : rien ; à un collègue : une annonce pour lui.
+    let repo = PgRepo::new(app.clone());
+    for (n, agent) in [(1, me), (2, b)] {
+        let state = State::Opened(Box::new(repo.load(id).await?.ok_or("absente")?));
+        let at = Timestamp::from_unix_micros(NOW + n)?;
+        let cap = can_assign(&testkit::active_principal(me, Role::Agent)?)?;
+        let assign = decide(&state, Command::Assign { cap, agent }, at)?;
+        repo.commit(Change { decided: &assign, now: at, outbox: &[], audit: None }).await?;
+    }
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT payload::text, kind::text FROM outbox ORDER BY payload->>'at_us'")
+            .fetch_all(&pool)
+            .await?;
+    let want = |template: &str, at: i64| {
+        serde_json::json!({ "template": template, "agent_id": b.to_string(), "about": b.to_string(),
+                            "at_us": at, "conversation": number })
+    };
+    let got: Vec<(serde_json::Value, String)> = rows
+        .iter()
+        .map(|(p, k)| Ok((serde_json::from_str(p)?, k.clone())))
+        .collect::<Result<_, serde_json::Error>>()?;
+    assert_eq!(
+        got,
+        [
+            (want("conversation_mentioned", NOW), "notify_agent".to_owned()),
+            (want("conversation_assigned", NOW + 2), "notify_agent".to_owned())
+        ]
+    );
+    let claimed =
+        store::notices::claim(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 3)?)
+            .await?
+            .ok_or("rien à réserver")?;
+    assert_eq!(
+        (claimed.notice, claimed.reader, claimed.conversation),
+        (Notice::Mentioned, Reader::Concerned, Some(number))
+    );
+    // Rétrogradé en lecteur : plus d'annonce de demande ; de nouveau agent, mais la demande repassée à un autre :
+    // l'annonce « assignée à vous » ne part pas (elle tromperait) et le balayage l'annule.
+    sqlx::query("UPDATE agents SET role = 'viewer' WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
+    let viewer =
+        store::notices::claim(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 3)?).await?;
+    assert!(viewer.is_none(), "lecteur : {viewer:?}");
+    sqlx::query("UPDATE agents SET role = 'agent' WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid").bind(me.to_string()).execute(&pool).await?;
+    let moved =
+        store::notices::claim(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 3)?).await?;
+    assert!(moved.is_none(), "demande repassée à un autre : {moved:?}");
+    let swept =
+        store::notices::sweep(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 3)?).await?;
+    assert_eq!(swept.ineligible, 1, "l'annonce de l'assignation périmée est annulée");
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
+    sqlx::query("UPDATE outbox SET cancelled_at = NULL").execute(&pool).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(b.to_string()).execute(&pool).await?;
+    let left =
+        store::notices::claim(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 4)?).await?;
+    assert!(left.is_none(), "compte désactivé : {left:?}");
+    let swept =
+        store::notices::sweep(&app, &testkit::send_worker_capability(), Timestamp::from_unix_micros(NOW + 5)?).await?;
+    assert_eq!(swept.ineligible, 1, "l'annonce de l'assignation est annulée");
+    Ok(())
+}

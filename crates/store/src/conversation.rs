@@ -354,14 +354,30 @@ pub(crate) async fn write_change(
     let State::Opened(next) = apply(&state, decided.events())? else {
         return Err(RepoError::Corrupt);
     };
+    let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     for event in decided.events() {
-        if let Event::Assigned { agent } = event
-            && !crate::agents::lock_assignable(tx, &agent.to_string()).await?
-        {
-            return Err(RepoError::AssigneeUnavailable);
+        if let Event::Assigned { agent } = event {
+            if !crate::agents::lock_assignable(tx, &agent.to_string()).await? {
+                return Err(RepoError::AssigneeUnavailable);
+            }
+            // Assignée par quelqu'un d'autre : une annonce pour l'agent (P1-T10c), sans texte, jamais à soi-même.
+            if actor != AuditActor::Agent(*agent) {
+                sqlx::query(
+                    "INSERT INTO outbox (kind, idempotency_key, payload)
+                     SELECT 'notify_agent', 'conversation_assigned:' || id || ':' || $3::bigint,
+                            jsonb_build_object('template', 'conversation_assigned', 'agent_id', $2::text,
+                                               'about', $2::text, 'at_us', $4::bigint, 'conversation', number)
+                     FROM conversations WHERE id = $1::uuid",
+                )
+                .bind(&id)
+                .bind(agent.to_string())
+                .bind(version)
+                .bind(change.now.as_unix_micros())
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
-    let version = i64::try_from(next.version().get()).map_err(|_| RepoError::Corrupt)?;
     sqlx::query(
         "UPDATE conversations SET assignee_id = $2::uuid, priority = $4::conv_priority, language = $5, version = $3,
                 updated_at = CASE WHEN $6 THEN updated_at ELSE now() END

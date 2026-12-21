@@ -35,10 +35,14 @@ pub enum Notice {
     BotResumed,
     BotRestored,
     BotLoadRefused,
+    /// Une note interne nomme l'agent (P1-T10c), à lui seul.
+    Mentioned,
+    /// Une demande lui est assignée par quelqu'un d'autre (P1-T10c), à lui seul.
+    Assigned,
 }
 
 impl Notice {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -60,7 +64,13 @@ impl Notice {
         Self::BotResumed,
         Self::BotRestored,
         Self::BotLoadRefused,
+        Self::Mentioned,
+        Self::Assigned,
     ];
+
+    /// Annonces d'une demande (P1-T10c) : seul l'agent nommé ou assigné les lit, et seulement tant que son compte est
+    /// actif. La charge utile porte le numéro de la demande.
+    pub const ABOUT_CONVERSATION: [Self; 2] = [Self::Mentioned, Self::Assigned];
 
     /// Nom dans la charge utile de l'outbox.
     #[must_use]
@@ -87,6 +97,8 @@ impl Notice {
             Self::BotResumed => "bot_resumed",
             Self::BotRestored => "bot_restored",
             Self::BotLoadRefused => "bot_load_refused",
+            Self::Mentioned => "conversation_mentioned",
+            Self::Assigned => "conversation_assigned",
         }
     }
 
@@ -108,6 +120,8 @@ pub enum Link {
     Keys,
     /// Aucun lien : le compte vient d'être désactivé, il ne peut plus se connecter.
     None,
+    /// La page de la demande (`/c/<numéro>`), numéro tiré de la charge utile.
+    Conversation,
 }
 
 impl Notice {
@@ -117,6 +131,7 @@ impl Notice {
     #[must_use]
     pub fn link(self, reader: Reader) -> Link {
         match (self, reader) {
+            (Self::Mentioned | Self::Assigned, _) => Link::Conversation,
             (Self::AccountDisabled, Reader::Concerned) => Link::None,
             (
                 Self::Login
@@ -198,6 +213,10 @@ mod tests {
         assert_eq!(Notice::RoleChanged.link(Reader::Concerned), Link::Tool);
         assert_eq!(Notice::AccountDisabled.link(Reader::Concerned), Link::None);
         assert_eq!(Notice::AccountDisabled.link(Reader::Team), Link::Team);
+        for notice in Notice::ABOUT_CONVERSATION {
+            assert_eq!(notice.link(Reader::Concerned), Link::Conversation);
+            assert_eq!(notice.link(Reader::Team), Link::Conversation);
+        }
         assert_eq!(Notice::Login.link(Reader::Concerned), Link::Keys);
         assert_eq!(Notice::SessionsRevoked.link(Reader::Concerned), Link::Keys);
         assert_eq!(Notice::Login.link(Reader::Team), Link::Keys);

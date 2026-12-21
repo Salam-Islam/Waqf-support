@@ -1,8 +1,9 @@
 //! Note interne (P1-T10, SPEC F-COLLAB-2). En une transaction, sous le verrou de la conversation : la décision
 //! (`AddNote`, prise sur l'état lu sous ce verrou, donc jamais périmée), son événement et le message `internal_note`.
-//! Aucune ligne d'outbox : la base refuse d'ailleurs qu'une note soit autre chose que `delivery = 'none'`. Les collègues
+//! Aucune ligne d'outbox vers le contact (seulement les annonces `notify_agent` aux collègues nommés) : la base refuse d'ailleurs qu'une note soit autre chose que `delivery = 'none'`. Les collègues
 //! nommés (`@nom`, P1-T10b) sont gardés avec elle, dans la même transaction : seulement ceux qui sont encore actifs et
-//! peuvent traiter les demandes au moment d'écrire, jamais l'auteur lui-même.
+//! peuvent traiter les demandes au moment d'écrire, jamais l'auteur lui-même ; chacun reçoit une annonce par email
+//! (`notify_agent`, P1-T10c), qui ne porte que le numéro de la demande. Aucun email au contact.
 
 use domain::audit::AuditActor;
 use domain::authz::CanNote;
@@ -68,6 +69,20 @@ pub async fn add(
     .bind(&named)
     .bind(now.as_unix_micros())
     .fetch_all(&mut *tx)
+    .await?;
+    // Une annonce par collègue nommé (P1-T10c), sans texte : le numéro de la demande seul.
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload)
+         SELECT 'notify_agent', 'conversation_mentioned:' || $1 || ':' || a.id,
+                jsonb_build_object('template', 'conversation_mentioned', 'agent_id', a.id::text, 'about', a.id::text,
+                                   'at_us', $3::bigint, 'conversation', c.number)
+         FROM unnest($2::uuid[]) AS a(id), conversations c WHERE c.id = $4::uuid",
+    )
+    .bind(&message)
+    .bind(&kept)
+    .bind(now.as_unix_micros())
+    .bind(&id)
+    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     // L'ordre du texte, pas celui que rend la base.

@@ -1,6 +1,7 @@
 //! Email d'une annonce d'équipe (P5-T14e1, SECURITY §4 G5, EMAIL §4.5) : texte brut seul, dans la langue de la
 //! personne qui lit, marqué `Auto-Submitted`. Il ne porte ni nom, ni adresse, ni détail du changement : seulement ce
-//! qui a changé, pour qui (« vous » ou « un membre »), et le lien où le voir. Le reste se lit dans l'outil.
+//! qui a changé, pour qui (« vous » ou « un membre »), et le lien où le voir. Le reste se lit dans l'outil. Une
+//! mention ou une assignation (P1-T10c) porte en plus le numéro de la demande (`WS-12`), jamais son contenu.
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -23,12 +24,14 @@ pub struct OutgoingNotice<'a> {
     pub notice: Notice,
     pub reader: Reader,
     pub locale: &'a Locale,
+    /// Numéro de la demande, déjà mis en forme (`WS-12`) : exigé par une annonce dont le lien est `Link::Conversation`.
+    pub conversation: Option<&'a str>,
     /// Origine publique de l'outil (`https://…`, sans `/` final), réglée et vérifiée au démarrage.
     pub origin: &'a str,
     pub now: Timestamp,
 }
 
-/// Sujet, phrase pour la personne concernée, phrase pour l'équipe.
+/// Sujet, phrase pour la personne concernée, phrase pour l'équipe. `{n}` : le numéro de la demande.
 type Lines = (&'static str, &'static str, &'static str);
 
 /// Une annonce qui n'a qu'un lecteur possible (le compte lui-même, ou l'administration) : la même phrase pour les deux.
@@ -108,6 +111,10 @@ fn french(notice: Notice) -> Lines {
             "Bot arrêté : version refusée",
             "La version en ligne du bot n'a pas passé le contrôle au démarrage : le bot a été arrêté.",
         ),
+        Notice::Mentioned => {
+            same("Mention dans la demande {n}", "Un collègue vous a nommé dans une note interne de la demande {n}.")
+        }
+        Notice::Assigned => same("Demande assignée : {n}", "La demande {n} vous a été assignée."),
     }
 }
 
@@ -153,6 +160,8 @@ fn arabic(notice: Notice) -> Lines {
         Notice::BotLoadRefused => {
             same("إيقاف الروبوت: نسخة مرفوضة", "لم تجتز النسخة المنشورة من الروبوت الفحص عند التشغيل، فأُوقف الروبوت.")
         }
+        Notice::Mentioned => same("إشارة إليك في الطلب {n}", "أشار إليك أحد الزملاء في ملاحظة داخلية على الطلب {n}."),
+        Notice::Assigned => same("طلب مُسند إليك: {n}", "أُسند إليك الطلب {n}."),
     }
 }
 
@@ -219,42 +228,53 @@ fn english(notice: Notice) -> Lines {
             "Bot stopped: version refused",
             "The live version of the bot failed its startup check, so the bot was stopped.",
         ),
+        Notice::Mentioned => {
+            same("Mentioned in request {n}", "A teammate mentioned you in an internal note on request {n}.")
+        }
+        Notice::Assigned => same("Request assigned to you: {n}", "Request {n} has been assigned to you."),
     }
 }
 
-/// Libellés des liens (outil, équipe, passkeys), conseil, mention « automatique ».
-type Footer = ([&'static str; 3], &'static str, &'static str);
+/// Libellés des liens (outil, équipe, passkeys, demande), conseil, mention « automatique ».
+type Footer = ([&'static str; 4], &'static str, &'static str);
 
 fn footer(lang: &str) -> Footer {
     match lang {
         "ar" => (
-            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور"],
+            ["فتح الأداة", "عرض الفريق", "عرض مفاتيح المرور", "فتح الطلب"],
             "إذا لم تكن تتوقع هذه الرسالة، يُرجى إبلاغ أحد مالكي الأداة فورًا.",
             "رسالة آلية، يُرجى عدم الرد عليها.",
         ),
         "en" => (
-            ["Open the tool", "See the team", "See your passkeys"],
+            ["Open the tool", "See the team", "See your passkeys", "Open the request"],
             "If you did not expect this message, tell an owner of the tool right away.",
             "This is an automated message. Please do not reply.",
         ),
         _ => (
-            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys"],
+            ["Ouvrir l'outil", "Voir l'équipe", "Voir vos passkeys", "Ouvrir la demande"],
             "Si vous n'attendiez pas ce message, prévenez tout de suite un propriétaire de l'outil.",
             "Message automatique : ne pas répondre.",
         ),
     }
 }
 
-/// Sujet et corps (texte brut, fins de ligne CRLF). Langue inconnue : le français.
+/// Sujet et corps (texte brut, fins de ligne CRLF). Langue inconnue : le français. `None` : l'annonce mène à une
+/// demande (`Link::Conversation`) et `conversation` manque.
 #[must_use]
-pub fn text(notice: Notice, reader: Reader, locale: &Locale, origin: &str) -> (&'static str, String) {
+pub fn text(
+    notice: Notice,
+    reader: Reader,
+    locale: &Locale,
+    origin: &str,
+    conversation: Option<&str>,
+) -> Option<(String, String)> {
     let lang = locale.as_str();
     let (subject, concerned, team) = match lang {
         "ar" => arabic(notice),
         "en" => english(notice),
         _ => french(notice),
     };
-    let ([open, see_team, see_keys], advice, automatic) = footer(lang);
+    let ([open, see_team, see_keys, open_request], advice, automatic) = footer(lang);
     let line = match reader {
         Reader::Concerned => concerned,
         Reader::Team => team,
@@ -265,8 +285,13 @@ pub fn text(notice: Notice, reader: Reader, locale: &Locale, origin: &str) -> (&
         Link::Team => format!("{see_team}\r\n{origin}/admin/team\r\n\r\n"),
         Link::Keys => format!("{see_keys}\r\n{origin}/passkeys\r\n\r\n"),
         Link::None => String::new(),
+        Link::Conversation => format!("{open_request}\r\n{origin}/c/{}\r\n\r\n", conversation?),
     };
-    (subject, format!("{line}\r\n\r\n{link}{advice}\r\n\r\n{automatic}\r\n{BRAND}\r\n"))
+    let number = conversation.unwrap_or_default();
+    let (subject, line) = (subject.replace("{n}", number), line.replace("{n}", number));
+    // Le conseil de sécurité vaut pour un changement de compte ou d'équipe, pas pour le travail d'une demande.
+    let advice = if notice.link(reader) == Link::Conversation { String::new() } else { format!("{advice}\r\n\r\n") };
+    Some((subject, format!("{line}\r\n\r\n{link}{advice}{automatic}\r\n{BRAND}\r\n")))
 }
 
 /// L'email prêt à remettre. Le `Message-ID` (`<notice-<ligne>@<domaine>>`) est le même à chaque tentative.
@@ -280,7 +305,8 @@ pub fn compose(notice: &OutgoingNotice<'_>) -> Result<ComposedEmail, ComposeErro
         |a: &EmailAddress| a.as_str().parse().map(|a| Mailbox::new(None, a)).map_err(|_| ComposeError::Address);
     let micros = u64::try_from(notice.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
-    let (subject, body) = text(notice.notice, notice.reader, notice.locale, notice.origin);
+    let (subject, body) = text(notice.notice, notice.reader, notice.locale, notice.origin, notice.conversation)
+        .ok_or(ComposeError::Build)?;
     let from = notice.mailbox.as_str().parse().map(|a| Mailbox::new(Some(BRAND.to_owned()), a));
     let message = Message::builder()
         .date(date)
@@ -305,8 +331,10 @@ mod tests {
         for notice in Notice::ALL {
             for code in ["fr", "ar", "en"] {
                 let locale = Locale::parse(code)?;
-                let (subject, concerned) = text(notice, Reader::Concerned, &locale, "https://x.example");
-                let (same, team) = text(notice, Reader::Team, &locale, "https://x.example");
+                let (subject, concerned) =
+                    text(notice, Reader::Concerned, &locale, "https://x.example", Some("WS-12")).ok_or("sans texte")?;
+                let (same, team) =
+                    text(notice, Reader::Team, &locale, "https://x.example", Some("WS-12")).ok_or("sans texte")?;
                 assert_eq!(subject, same);
                 assert!(!subject.is_empty() && concerned.ends_with("Waqf Support\r\n"));
                 let path = |link| match link {
@@ -314,6 +342,7 @@ mod tests {
                     Link::Team => Some("\r\nhttps://x.example/admin/team\r\n"),
                     Link::Keys => Some("\r\nhttps://x.example/passkeys\r\n"),
                     Link::None => None,
+                    Link::Conversation => Some("\r\nhttps://x.example/c/WS-12\r\n"),
                 };
                 for (reader, body) in [(Reader::Concerned, &concerned), (Reader::Team, &team)] {
                     match path(notice.link(reader)) {
@@ -334,15 +363,28 @@ mod tests {
             ("en", "Team role change", "See the team", "This is an automated message. Please do not reply."),
         ];
         for (code, subject, see, automatic) in words {
-            let (got, body) = text(Notice::RoleChanged, Reader::Team, &Locale::parse(code)?, "https://x.example");
+            let (got, body) = text(Notice::RoleChanged, Reader::Team, &Locale::parse(code)?, "https://x.example", None)
+                .ok_or("vide")?;
             assert_eq!(got, subject);
             assert!(body.contains(see) && body.contains(automatic), "{body}");
         }
         let keys = [("fr", "Voir vos passkeys"), ("ar", "عرض مفاتيح المرور"), ("en", "See your passkeys")];
         for (code, see) in keys {
-            let (_, body) = text(Notice::Login, Reader::Concerned, &Locale::parse(code)?, "https://x.example");
+            let (_, body) = text(Notice::Login, Reader::Concerned, &Locale::parse(code)?, "https://x.example", None)
+                .ok_or("vide")?;
             assert!(body.contains(see), "{body}");
         }
+        // Mention : le numéro dans le sujet et la phrase, le lien de la demande ; sans numéro, pas de texte.
+        let fr = Locale::parse("fr")?;
+        let (subject, body) =
+            text(Notice::Mentioned, Reader::Concerned, &fr, "https://x.example", Some("WS-12")).ok_or("vide")?;
+        assert_eq!(subject, "Mention dans la demande WS-12");
+        assert!(body.starts_with("Un collègue vous a nommé dans une note interne de la demande WS-12.\r\n"), "{body}");
+        assert!(body.contains("Ouvrir la demande\r\nhttps://x.example/c/WS-12\r\n"), "{body}");
+        assert!(!body.contains("propriétaire"), "pas de conseil de sécurité : {body}");
+        let (_, body) = text(Notice::Login, Reader::Concerned, &fr, "https://x.example", None).ok_or("vide")?;
+        assert!(body.contains("propriétaire"), "{body}");
+        assert_eq!(text(Notice::Assigned, Reader::Concerned, &fr, "https://x.example", None), None);
         Ok(())
     }
 
@@ -358,6 +400,7 @@ mod tests {
             notice: Notice::RoleChanged,
             reader: Reader::Team,
             locale: &fr,
+            conversation: None,
             origin: "https://x.example",
             now: Timestamp::EPOCH,
         };
