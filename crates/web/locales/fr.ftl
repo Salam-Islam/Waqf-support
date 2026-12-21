@@ -190,6 +190,7 @@ note-add = Ajouter la note
 note-added = Note ajoutée.
 reply-accepted = Réponse mise en file d'envoi.
 reply-cancel-done = Envoi annulé : le texte est revenu dans le champ.
+live-new-message = Nouveau message dans cette demande.
 note-empty = La note est vide.
 note-too-long = La note est trop longue (5 000 caractères au plus).
 shortcut-note = Écrire une note interne

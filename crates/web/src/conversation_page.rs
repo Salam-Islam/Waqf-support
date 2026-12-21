@@ -17,8 +17,9 @@ use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
-use crate::session::signed_in;
+use crate::session::signed_in_for;
 use crate::{AppState, assets, i18n, render, with_csrf};
+use store::sessions::Activity;
 
 struct Message {
     id: String,
@@ -135,6 +136,8 @@ impl Message {
 #[template(path = "conversation.html")]
 struct ConversationPage<'a> {
     tr: i18n::Tr<'a>,
+    /// Identifiant de la demande, que nomme le flux `/events` (P1-T8c) : la page se relit quand il paraît.
+    conversation_id: String,
     csrf_token: String,
     screen: Screen,
     number: String,
@@ -311,7 +314,9 @@ pub(crate) async fn page(
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    let principal = match signed_in(&state, &headers).await {
+    // Relecture de fond par le temps réel (P1-T8c) : elle ne repousse pas la fin de session.
+    let activity = if headers.contains_key("x-waqf-background") { Activity::Background } else { Activity::Agent };
+    let principal = match signed_in_for(&state, &headers, activity).await {
         Ok(Some((_, principal))) => principal,
         Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
         Err(error) => {
@@ -545,6 +550,7 @@ pub(crate) async fn page(
             .collect();
         let view = ConversationPage {
             tr,
+            conversation_id: head.id.clone(),
             tags,
             addable: if can_triage { addable } else { Vec::new() },
             csrf_token,

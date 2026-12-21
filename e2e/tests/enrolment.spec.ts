@@ -1534,6 +1534,9 @@ test("ac_p1_t8d_cancel_countdown_announced", async ({ browser }, info) => {
         SELECT c.id, b.id, 'email', 'Compte à rebours', 'open', now() FROM c, b`);
   const number = sql("SELECT number FROM conversations WHERE subject = 'Compte à rebours'");
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  // Sans temps réel (P1-T8c) : une relecture de la page arrivée après l'échéance simulée remettrait le bouton, que le
+  // serveur, à l'heure réelle, offre encore.
+  await tab.route("**/events", (route) => route.abort());
   await tab.clock.install();
   await tab.goto(`/c/WS-${number}`);
   await tab.getByLabel("Répondre au contact").fill("Wa alaykum salam.");
@@ -2704,6 +2707,75 @@ test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
     await expect(tab.locator("#reply-body")).toHaveValue(`Brouillon ${language}`);
     expect(await kept()).toBe("même page");
     expect(errors).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t8c_open_request_live", async ({ browser }, info) => {
+  // AC-INBOX-1 (P1-T8c2) : la demande ouverte se relit seule, sans recharger la page (marque posée dans `window`
+  // gardée), en moins de 2 s : un message reçu paraît et s'annonce ; une priorité changée ailleurs paraît dans le
+  // panneau ; le champ vide suit la nouvelle version (l'envoi passe, sans faux refus). Un brouillon commencé reste
+  // intact quand un collègue ajoute une note, et garde sa version : son envoi est refusé comme périmé (AC-COLLAB-1).
+  // Français et arabe, console sans erreur.
+  const texts = [
+    ["fr", "Nouveau message dans cette demande.", "Réponse mise en file d'envoi.", "La demande a changé"],
+    ["ar", "رسالة جديدة في هذا الطلب.", "وُضع الرد في قائمة الإرسال.", "تغيّر الطلب"],
+  ];
+  for (const [language, arrived, queued, stale] of texts) {
+    const number = replyableConversation(`Demande en direct ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    tab.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    await tab.setViewportSize(laptop);
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}`);
+    expect((await stream).status()).toBe(200);
+    await tab.evaluate(() => Object.assign(window, { waqfMarque: "même page" }));
+    const kept = () => tab.evaluate(() => (window as unknown as { waqfMarque?: string }).waqfMarque);
+    const title = await tab.title();
+    // Un message reçu (écrit comme à la réception, puis `NOTIFY conv_changed`).
+    sql(`WITH c AS (SELECT id, contact_id FROM conversations WHERE number = ${number})
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, 'Message en direct ${language}' FROM c`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
+    await expect(tab.locator("article.message", { hasText: `Message en direct ${language}` })).toHaveCount(1, { timeout: 2000 });
+    await expect(tab.locator("#live-news")).toHaveText(arrived);
+    // Dans un autre navigateur : priorité « urgente ».
+    const other = await signedInTab(browser, info, { language: "fr" });
+    await other.tab.goto(`/c/WS-${number}`);
+    await other.tab.locator("#fiche > summary").click();
+    await other.tab.locator("#triage-priority").selectOption("urgent");
+    await other.tab.locator("form", { has: other.tab.locator("#triage-priority") }).locator("button[data-save]").click();
+    await expect(other.tab.locator("#triage-status")).toHaveText("Enregistré.");
+    await expect(tab.locator("#triage-priority")).toHaveValue("urgent", { timeout: 2000 });
+    // Champ vide au moment du changement : la réponse écrite ensuite part sans refus.
+    const field = tab.locator("#reply-body");
+    await field.fill(`Réponse après relecture ${language}`);
+    await tab.locator("form.reply .gestes button").click();
+    await expect(tab.locator("#reply-status")).toHaveText(queued);
+    await expect(field).toHaveValue("");
+    // Brouillon commencé, puis une note du collègue : elle paraît, le brouillon reste, son envoi est refusé.
+    await field.fill(`Brouillon ${language}`);
+    await field.focus();
+    await other.tab.reload();
+    await other.tab.locator("#note-body").fill(`Note du collègue ${language}`);
+    await other.tab.locator(".note-form .note-bas button").click();
+    await expect(other.tab.locator("#note-status")).toHaveText("Note ajoutée.");
+    await expect(tab.locator("article.message.note", { hasText: `Note du collègue ${language}` })).toHaveCount(1, { timeout: 2000 });
+    await expect(field).toHaveValue(`Brouillon ${language}`);
+    await expect(field).toBeFocused();
+    await other.context.close();
+    expect(errors).toEqual([]);
+    // Le refus attendu (409) s'inscrit dans la console du navigateur : seule erreur admise après ce point.
+    await tab.locator("form.reply .gestes button").click();
+    await expect(tab.locator("#reply-status")).toContainText(stale);
+    await expect(field).toHaveValue(`Brouillon ${language}`);
+    expect(await tab.title()).toBe(title);
+    expect(await kept()).toBe("même page");
+    expect(errors).toEqual(["Failed to load resource: the server responded with a status of 409 (Conflict)"]);
     await context.close();
   }
 });

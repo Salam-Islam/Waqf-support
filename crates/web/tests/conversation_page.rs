@@ -240,3 +240,55 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
     );
     Ok(())
 }
+
+/// P1-T8c : la page d'une demande dit laquelle elle montre (le flux `/events` ne donne que cet identifiant), chaque
+/// message porte un `id` stable pour la fusion, et une zone annonce ce qui arrive pendant la lecture.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_open_request_names_itself_for_live_reads(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Écran", "open", None).await?;
+    inbound(&pool, n, "Salam", false, &[], false).await?;
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM conversations WHERE number = $1").bind(n).fetch_one(&pool).await?;
+    let message: String = sqlx::query_scalar("SELECT id::text FROM messages").fetch_one(&pool).await?;
+    let (status, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(&format!(r#"<section class="lettre" data-conversation="{id}">"#)), "{body}");
+    assert!(body.contains(&format!(r#"" id="msg-{message}">"#)), "{body}");
+    assert!(body.contains(r#"<p id="live-news" class="visually-hidden" role="status" hx-morph-skip"#), "{body}");
+    Ok(())
+}
+
+/// P1-T8c : la relecture de fond de la demande ouverte (`X-Waqf-Background`) ne repousse pas la fin de session ;
+/// l'ouvrir soi-même, si.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive(pool: PgPool) -> R<()> {
+    let settings = Settings {
+        public_origin: PublicOrigin::parse(ORIGIN)?,
+        client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
+        ip_hash_key: IpHashKey::from_hex(&"21".repeat(32))?,
+        csrf_key: CsrfKey::from_hex(&"11".repeat(32))?,
+        csrf_key_previous: None,
+        conversation_prefix: domain::ConversationPrefix::parse("WS")?,
+        allowed_links: domain::response::AllowedLinks::default(),
+        reply_cancel: domain::reply::CancelWindow::default(),
+    };
+    let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
+    let app = web::router(settings, pool.clone(), clock.clone())?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Écran", "open", None).await?;
+    let seen = || {
+        sqlx::query_scalar::<_, i64>("SELECT (extract(epoch FROM last_seen_at) * 1000000)::bigint FROM sessions")
+            .fetch_one(&pool)
+    };
+    let before = seen().await?;
+    clock.advance(std::time::Duration::from_secs(3600))?;
+    let req = Request::get(format!("/c/WS-{n}")).header(header::COOKIE, &cookie).header("X-Waqf-Background", "1");
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    assert_eq!(seen().await?, before, "relecture de fond : pas une activité");
+    let (status, _) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(seen().await? > before, "ouvrir la demande compte");
+    Ok(())
+}

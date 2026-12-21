@@ -262,6 +262,10 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   panneau. La liste de gauche se met à jour à la prochaine page (temps réel : P1-T8c).
 - File en direct (P1-T8c) : une demande qui arrive ou change paraît dans la file en moins de 2 s, sans recharger la page
   et sans toucher à la demande ouverte (brouillon, défilement) ; onglet caché, la file est relue quand il revient.
+- Demande ouverte en direct (P1-T8c2) : un message reçu, une note, une assignation ou un statut changés ailleurs paraissent
+  en moins de 2 s, sans recharger ; « Nouveau message dans cette demande » est annoncé (lecteur d'écran) et le fil suit
+  s'il était en bas. Le brouillon, le focus et les volets ouverts restent ; un brouillon commencé avant le changement
+  garde sa version : l'envoi est refusé comme périmé, le texte intact (AC-COLLAB-1).
 - Envoi sans rechargement (P1-T20j) : « Envoyer » vide le champ, la réponse paraît en bas du fil avec « Annuler
   l'envoi » et son décompte, « Réponse mise en file d'envoi » est annoncé et le focus reste dans le champ. « Annuler
   l'envoi » remet le texte annulé dans le champ, avant ce que l'agent avait commencé à écrire ensuite, focus au bout.

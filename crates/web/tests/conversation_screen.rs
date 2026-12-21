@@ -421,9 +421,14 @@ async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
 }
 
 /// Les `<article …>` de la zone principale, dans l'ordre.
-fn articles(page: &str) -> Vec<&str> {
+/// L'identifiant de chaque message (`id="msg-…"`, P1-T8c) est retiré : les assertions portent sur le reste.
+fn articles(page: &str) -> Vec<String> {
     let main = page.split_once("<main id=\"main\">").map_or(page, |(_, main)| main);
-    main.split("<article ").skip(1).filter_map(|a| a.split("</article>").next()).collect()
+    let unnamed = |a: &str| match a.split_once(" id=\"msg-") {
+        Some((before, after)) => after.split_once('"').map_or(a.to_owned(), |(_, rest)| format!("{before}{rest}")),
+        None => a.to_owned(),
+    };
+    main.split("<article ").skip(1).filter_map(|a| a.split("</article>").next()).map(unnamed).collect()
 }
 
 /// P1-T19b : le texte d'un message devient paragraphes, listes et liens fabriqués par nous ; rien de ce qui est reçu
