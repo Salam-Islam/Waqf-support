@@ -101,7 +101,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 ```
 
 - `domain` ne dépend **d'aucune** crate d'I/O (pas de tokio, sqlx, reqwest). Une règle `cargo-deny`/`xtask` le vérifie en CI.
-- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`. **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1), `sim` (P2-T1, vide).
+- **Existe** — Crates : `domain`, `mail`, `store`, `authn`, `jobs`, `web`, `app`, `testkit`, `render`, `sim` (simulation déterministe, P2-T1). **Prévu** — base de connaissances de `kb` (P4-T1 ; le fichier d'échange du bot y est), `ai` (P6-T1).
 - **Existe** — `store` appelle `domain::decide` lui-même (`store/src/ingest.rs`, `store/src/send.rs`) ; `web` passe par `store::conversation::PgRepo`.
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi

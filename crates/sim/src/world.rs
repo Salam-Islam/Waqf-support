@@ -1,5 +1,5 @@
 //! Simulateur déterministe, version légère (P2-T1b, VERIFICATION §4). Un seul fil, aucune bibliothèque de simulation :
-//! `FakeClock`, `SeededRng` et `MemoryRepo`. À chaque pas, la graine choisit : un email arrive (parfois en double), la
+//! une heure simulée, un aléa à graine et `MemoryRepo`. À chaque pas, la graine choisit : un email arrive (parfois en double), la
 //! réception avance d'une phase, un agent fait un geste, les échéances passent, l'envoi avance d'une phase, le temps
 //! avance, ou le serveur s'arrête brutalement (tout ce qui est en cours en mémoire est perdu ; la base et la boîte
 //! mail restent). Après chaque pas, les invariants de DATA_MODEL qui se voient ici sont vérifiés ; à la fin, une
@@ -8,6 +8,9 @@
 //! Hors du champ (dit dans la PR) : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
 //! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; le vrai code de
 //! `store::ingest` et de `jobs` (modélisés ici, pas appelés).
+//!
+//! `testkit` reste une dépendance de test seulement (`ac_p0_t5c_testkit_only_dev_dependency`) : le jeton des agents
+//! simulés vient de l'appelant (`Grant`, `testkit::active_principal` dans les tests et `just sim`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -15,14 +18,13 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use domain::authz::{can_assign, can_note, can_reception};
+use domain::authz::{Denied, Principal, can_assign, can_note, can_reception};
 use domain::conversation::{ConversationStatus, Outcome, Priority, Trigger, transition};
 use domain::decide::{Command, Conversation, Event, State, apply, decide};
-use domain::ports::{Clock, Rng};
+use domain::ports::Rng;
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Locale, TagId, Timestamp, limits};
 use store::conversation::{Aging, Change, Committed, OutboxKind, RepoError, event_record};
-use testkit::{FakeClock, SeededRng, active_principal};
 
 use crate::memory::{AgentState, Attempt, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, TagState};
 use crate::repo::Repo;
@@ -97,9 +99,12 @@ pub fn regressions(text: &str) -> Result<Vec<u64>, String> {
         .collect()
 }
 
+/// Ce qui donne son jeton à un agent simulé : seul le code de test sait en fabriquer un.
+pub type Grant = fn(AgentId, Role) -> Result<Principal, Denied>;
+
 /// Joue la graine `seed`.
-pub fn run(seed: u64, config: Config) -> Result<Report, Violation> {
-    let mut world = World::new(seed, config).map_err(|detail| violation(seed, 0, "mise en place", detail))?;
+pub fn run(seed: u64, config: Config, grant: Grant) -> Result<Report, Violation> {
+    let mut world = World::new(seed, config, grant).map_err(|detail| violation(seed, 0, "mise en place", detail))?;
     let steps = config.steps.min(SIM_MAX_STEPS);
     for step in 1..=steps {
         world.step = step;
@@ -148,8 +153,9 @@ struct World {
     step: u32,
     config: Config,
     repo: MemoryRepo,
-    clock: FakeClock,
-    rng: SeededRng,
+    grant: Grant,
+    now: Timestamp,
+    rng: Mix,
     actors: Vec<(AgentId, Role)>,
     assignees: Vec<AgentId>,
     tags: Vec<TagId>,
@@ -169,12 +175,25 @@ struct World {
     trace: u64,
 }
 
+/// Aléa à graine (splitmix64, celui de `testkit::SeededRng`), pour une suite de tirages reproductible.
+struct Mix(u64);
+
+impl Rng for Mix {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
 fn agent(n: u64) -> Result<AgentId, String> {
     AgentId::parse(&format!("0190a8f0-0000-7000-8000-a{n:011x}")).map_err(|e| e.to_string())
 }
 
 impl World {
-    fn new(seed: u64, config: Config) -> Result<Self, String> {
+    fn new(seed: u64, config: Config, grant: Grant) -> Result<Self, String> {
         let start = Timestamp::from_unix_micros(1_796_205_600_000_000).map_err(|e| e.to_string())?;
         let repo = MemoryRepo::new();
         // Trois agents agissent ; une assignation peut aussi viser un compte désactivé, un observateur ou un inconnu
@@ -207,8 +226,9 @@ impl World {
             step: 0,
             config,
             repo,
-            clock: FakeClock::new(start),
-            rng: SeededRng::new(seed),
+            grant,
+            now: start,
+            rng: Mix(seed),
             actors,
             assignees,
             tags,
@@ -250,7 +270,8 @@ impl World {
     }
 
     fn advance(&mut self, seconds: u64) -> Result<(), Violation> {
-        self.clock.advance(Duration::from_secs(seconds)).map(|_| ()).map_err(|e| self.fail("horloge", e))
+        self.now = self.now.checked_add(Duration::from_secs(seconds)).map_err(|e| self.fail("horloge", e))?;
+        Ok(())
     }
 
     fn act(&mut self) -> Result<(), Violation> {
@@ -312,7 +333,7 @@ impl World {
                 self.next = self.next.saturating_add(1);
                 let new_id = ConversationId::parse(&format!("0190a8f0-0000-7000-8000-c{:011x}", self.next))
                     .map_err(|e| self.fail("réception", e))?;
-                let ingested = self.repo.ingest(mail.key, mail.to, new_id, self.clock.now());
+                let ingested = self.repo.ingest(mail.key, mail.to, new_id, self.now);
                 match ingested.map_err(|e| self.fail("réception", e))? {
                     Ingested::Opened(id) => {
                         let State::Opened(born) = self.load(id)? else { return Err(self.fail("réception", id)) };
@@ -336,9 +357,9 @@ impl World {
     }
 
     fn command(&mut self, actor: AgentId, role: Role) -> Result<Option<Command>, Violation> {
-        let principal = active_principal(actor, role).map_err(|e| self.fail("capacité", e))?;
+        let principal = (self.grant)(actor, role).map_err(|e| self.fail("capacité", e))?;
         let Ok(cap) = can_assign(&principal) else { return Ok(None) };
-        let now = self.clock.now();
+        let now = self.now;
         let command = match self.pick(14) {
             0 | 12 | 13 => {
                 let assignees = self.assignees.clone();
@@ -379,11 +400,10 @@ impl World {
         if self.pick(4) == 0 {
             self.stale = Some((id, state.clone()));
         }
-        let Ok(decided) = decide(&state, command, self.clock.now()) else { return Ok(()) };
+        let Ok(decided) = decide(&state, command, self.now) else { return Ok(()) };
         let outbox_before = self.repo.outbox().len();
-        let result =
-            ready(self.repo.commit(Change { decided: &decided, now: self.clock.now(), outbox: &[], audit: None }))
-                .map_err(|e| self.fail("dépôt", e))?;
+        let result = ready(self.repo.commit(Change { decided: &decided, now: self.now, outbox: &[], audit: None }))
+            .map_err(|e| self.fail("dépôt", e))?;
         match result {
             Ok(committed) => {
                 self.accepted(id, &committed)?;
@@ -418,7 +438,7 @@ impl World {
 
     /// Les échéances : réveil des reportées, clôture des résolues (le domaine juge l'échéance).
     fn timers(&mut self) -> Result<(), Violation> {
-        let now = self.clock.now();
+        let now = self.now;
         for due in self.db(self.repo.due_snoozed(now, None, limits::WAKE_BATCH_MAX))? {
             self.system(due.id, Command::WakeSnoozed, false)?;
         }
@@ -429,7 +449,7 @@ impl World {
     }
 
     fn system(&mut self, id: ConversationId, command: Command, aged: bool) -> Result<(), Violation> {
-        let now = self.clock.now();
+        let now = self.now;
         let Ok(decided) = decide(&self.load(id)?, command, now) else { return Ok(()) };
         let change = Change { decided: &decided, now, outbox: &[], audit: None };
         let written = if aged {
@@ -445,7 +465,7 @@ impl World {
     }
 
     fn send_step(&mut self) -> Result<(), Violation> {
-        let now = self.clock.now();
+        let now = self.now;
         match self.send.clone() {
             Send::Idle => {
                 // Chaque passage commence par le balayage, comme `jobs::notices`.
@@ -509,7 +529,7 @@ impl World {
                 return Err(self.fail("INV-11", format!("{} porte une valeur libre", event_record(&event).0)));
             }
             if let (Event::StatusChanged { to }, State::Opened(current)) = (&event, &state)
-                && !legal(current.status(), *to, self.clock.now())
+                && !legal(current.status(), *to, self.now)
             {
                 return Err(self.fail("INV-1", format!("{:?} vers {to:?}", current.status())));
             }

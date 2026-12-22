@@ -7,7 +7,7 @@ fn main() -> ExitCode {
         eprintln!("usage : sim <graine>");
         return ExitCode::FAILURE;
     };
-    match sim::world::run(seed, sim::world::Config::default()) {
+    match sim::world::run(seed, sim::world::Config::default(), testkit::active_principal) {
         Ok(report) => {
             println!("graine {seed} : invariants respectés ({report:?})");
             ExitCode::SUCCESS
