@@ -13,13 +13,13 @@
 <form class="champ" role="search" method="get" action="/search" aria-label='{{ tr.msg("search-title") }}'>
 <svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#search"/></svg>
 <label class="visually-hidden" for="search-q">{{ tr.msg("search-label") }}</label>
-<input id="search-q" type="search" name="q" value="{{ text }}" placeholder='{{ tr.msg("search-placeholder") }}' autocomplete="off" spellcheck="false" dir="auto"{% if too_long %} aria-invalid="true" aria-describedby="search-error"{% endif %}>
+<input id="search-q" type="search" name="q" value="{{ text }}" placeholder='{{ tr.msg("search-placeholder") }}' autocomplete="off" spellcheck="false" dir="auto"{% if error.is_some() %} aria-invalid="true" aria-describedby="search-error"{% endif %}>
 <input type="hidden" name="by" value="{{ by }}">
 <input type="hidden" name="period" value="{{ period }}">
 <button type="submit" class="btn-2">{{ tr.msg("search-submit") }}</button>
 </form>
-{%- if too_long %}
-<p id="search-error" class="alerte" role="alert">{{ tr.msg("search-too-long") }}</p>
+{%- if let Some(error) = error %}
+<p id="search-error" class="alerte" role="alert">{{ tr.msg(error) }}</p>
 {%- endif %}
 <nav class="segments" aria-label='{{ tr.msg("search-by") }}'><span aria-hidden="true">{{ tr.msg("search-by") }} :</span>
 {%- for (way, key) in ways %}
@@ -32,7 +32,7 @@
 {%- endif %}
 <div class="colonnes">
 <div class="col resultats">
-{%- if groups.is_empty() && !too_long %}
+{%- if groups.is_empty() && error.is_none() %}
 <p class="list-empty">{{ tr.msg("search-empty") }}</p>
 {%- endif %}
 {%- for g in groups %}
