@@ -119,7 +119,7 @@ pub async fn compare_folder(
         })
         .collect::<Result<Vec<_>, RepoError>>()?;
     let mut compared = compare(listing.uid_validity, cursor, &seen);
-    compared.mark = carry(listing.uid_validity, compared.mark, held);
+    compared.mark = carry(listing, cursor, compared.mark, held);
     Ok(compared)
 }
 

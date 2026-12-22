@@ -57,21 +57,36 @@ impl PendingMark {
 
 /// Repère d'un dossier pour ce rapport : celui de sa liste (`fresh`), joint à celui du rapport précédent que la relève
 /// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche).
-/// Un dossier listé sous une autre UIDVALIDITY (renuméroté) garde
-/// l'arrivée de `held`, rattachée à la nouvelle numérotation : ses anciens UID ne disent plus rien, il tombera quand la
-/// relève aura adopté la nouvelle et dépassé les emails listés (au moins l'UID 1).
-pub fn carry(listed: UidValidity, fresh: Option<PendingMark>, held: Option<PendingMark>) -> Option<PendingMark> {
-    let held = match (listed, held) {
-        (validity, Some(held)) if validity != held.uid_validity => {
-            ImapUid::new(1).map(|first| PendingMark { uid_validity: validity, last_uid: first, since: held.since })
+/// Un dossier listé sous une autre UIDVALIDITY (renuméroté) garde l'arrivée de `held`, rattachée à la nouvelle
+/// numérotation : ses anciens UID ne disent plus rien, il prend le plus grand UID du dossier (UIDNEXT − 1, à défaut le
+/// plus grand listé, à défaut 1). Enfin, le repère tombe si le curseur de la relève, lu dans le même instantané, l'a
+/// déjà dépassé (même UIDVALIDITY, dernier UID au moins le sien).
+pub fn carry(
+    listing: &Listing,
+    cursor: Option<MailCursor>,
+    fresh: Option<PendingMark>,
+    held: Option<PendingMark>,
+) -> Option<PendingMark> {
+    let validity = listing.uid_validity;
+    let held = match held {
+        Some(held) if held.uid_validity != validity => {
+            let listed = listing.emails.iter().map(|(uid, _, _)| *uid).max();
+            listing.last_uid.max(listed).or(ImapUid::new(1)).map(|last_uid| PendingMark {
+                uid_validity: validity,
+                last_uid,
+                since: held.since,
+            })
         }
-        (_, held) => held,
+        held => held,
     };
     // `fresh` vient du dossier listé : même UIDVALIDITY que `held`, rattaché au besoin.
-    match (fresh, held) {
+    let mark = match (fresh, held) {
         (Some(fresh), Some(held)) => Some(fresh.join(held)),
         (fresh, held) => fresh.or(held),
-    }
+    };
+    mark.filter(|mark| {
+        !cursor.is_some_and(|c| c.uid_validity == mark.uid_validity && c.last_uid >= mark.last_uid.get())
+    })
 }
 
 /// Un email de la boîte est un écart quand la relève l'a déjà dépassé (même UIDVALIDITY que le curseur, UID au plus le
