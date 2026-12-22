@@ -61,7 +61,8 @@ pub(crate) fn send_capability() -> CanRecordSend {
 
 /// Un passage d'envoi : les baux échus d'abord, une fois, puis une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
-/// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu).
+/// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu). `stop`, lu avant chaque ligne :
+/// l'arrêt demandé laisse finir l'envoi en cours et n'en commence pas d'autre.
 pub async fn run_batch<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
@@ -69,6 +70,7 @@ pub async fn run_batch<B, S, F, C>(
     blobs: Option<&B>,
     open: F,
     clock: &C,
+    stop: impl Fn() -> bool,
 ) -> (u64, Result<(), OutboxError>)
 where
     B: BlobStore + Clone + Send + 'static,
@@ -81,6 +83,9 @@ where
     }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
+        if stop() {
+            break;
+        }
         match run_once(pool, signer, prefix, blobs, &open, clock.now()).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,

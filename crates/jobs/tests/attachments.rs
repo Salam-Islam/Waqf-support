@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, UidValidity};
-use domain::ports::{BlobStore, RawSha256};
+use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
 use domain::{ConversationPrefix, limits};
 use jobs::attachments::{purge_batch, purge_reply_files};
@@ -78,7 +78,8 @@ impl Fixture {
         self.source.deliver(MailFolder::Inbox, raw.into_bytes())?;
         ingest_once(&mut self.source, &self.blobs, &self.pool, self.id, MailFolder::Inbox).await?;
         let prefix = ConversationPrefix::parse("WS")?;
-        process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, None, now()?).await?;
+        process_batch(&self.pool, &self.blobs, std::slice::from_ref(&self.config), &prefix, None, now()?, || false)
+            .await?;
         Ok(())
     }
 
@@ -337,7 +338,7 @@ async fn ac_p1_t7_render_job_stores_copy_and_marks_clean() -> TestResult {
     f.receive(with_files("r1@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("ok")?;
     let service = responder(&dir, answer_copy, 1);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 1);
     service.join().map_err(|_| "responder")?;
     let (scan, copy) = scan_and_copy(&f.pool, "ecran.png").await?;
     assert_eq!(scan, "clean");
@@ -345,7 +346,11 @@ async fn ac_p1_t7_render_job_stores_copy_and_marks_clean() -> TestResult {
     assert!(f.present(PNG)?, "l'original reste rangé");
     let left: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.file_name()).collect();
     assert!(left.is_empty(), "réponse et requête supprimées : {left:?}");
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1)).await?, 0, "rien à refaire");
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(1), &mut None, || false).await?,
+        0,
+        "rien à refaire"
+    );
     Ok(())
 }
 
@@ -400,14 +405,14 @@ async fn ac_p1_t7_render_job_unreadable_image_marked_error() -> TestResult {
     f.receive(with_files("r2@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("corrupt")?;
     let service = responder(&dir, answer_corrupt, 1);
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 1);
     service.join().map_err(|_| "responder")?;
     assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, ("error".into(), None));
     Ok(())
 }
 
-/// Service muet : la requête est retirée (il ne la traitera pas plus tard) et l'image est retentée ; après trois essais,
-/// `error` définitif (une image qui échoue toujours ne bloque pas la file).
+/// Le service a pris la requête sans jamais y répondre : l'image est en cause. Elle est retentée ; après trois essais,
+/// `error` (une image qui échoue toujours ne bloque pas la file).
 #[tokio::test]
 async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -415,12 +420,280 @@ async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed() -> TestR
     f.receive(with_files("r3@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("silent")?;
     for attempt in 1..=3 {
-        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 1);
-        assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée");
+        let service = responder(&dir, |_, _| {}, 1);
+        assert_eq!(
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(500), &mut None, || false).await?,
+            1
+        );
+        service.join().map_err(|_| "responder")?;
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
         let expected = if attempt < 3 { "pending" } else { "error" };
         assert_eq!(scan_and_copy(&f.pool, "ecran.png").await?, (expected.into(), None), "essai {attempt}");
     }
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 0);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await?,
+        0
+    );
+    Ok(())
+}
+
+/// (statut, essais comptés) de chaque pièce, par nom de fichier.
+async fn attempts(pool: &PgPool) -> Result<Vec<(String, i16)>, Error> {
+    Ok(sqlx::query_as("SELECT scan::text, render_attempts FROM attachments ORDER BY filename").fetch_all(pool).await?)
+}
+
+fn pending(count: i16) -> (String, i16) {
+    ("pending".to_owned(), count)
+}
+
+/// Audit du 22 déc. 2026 (R1) : `render` arrêté ne prend aucune requête. Ce n'est la faute d'aucune image : rien n'est
+/// compté, le passage s'arrête à la première en erreur, et toutes sont copiées au retour du service.
+#[tokio::test]
+async fn ac_p1_t7_render_service_down_condemns_no_image() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-down").await?;
+    f.receive(with_files("d1@example.net", &[("a.png", "image/png", PNG_B64), ("b.png", "image/png", PNG_B64)]))
+        .await?;
+    let dir = exchange_dir("down")?;
+    for pass in 1..=4 {
+        let outcome =
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await;
+        assert_eq!(attempts(&f.pool).await?, [pending(0), pending(0)], "passage {pass}");
+        assert!(matches!(outcome, Err(jobs::render::RenderJobError::ServiceDown)), "{outcome:?}");
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "requête retirée : le service ne la traitera pas plus tard");
+    }
+    let service = responder(&dir, answer_copy, 2);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 2);
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(attempts(&f.pool).await?, [("clean".to_owned(), 0), ("clean".to_owned(), 0)]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (R1) : un passage où le service ne peut rien recevoir s'écrit en avertissement, jamais « ok ».
+#[tokio::test]
+async fn ac_p1_t7_render_service_down_is_logged_as_failed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-journal").await?;
+    f.receive(with_files("d2@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
+    let missing = exchange_dir("journal")?.join("absent");
+    let clock = testkit::FakeClock::new(now()?);
+    let (capture, _guard) = support::Capture::install();
+    let mut pause = StopAtFirst(Vec::new());
+    jobs::render::run(&f.pool, &f.blobs, &missing, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "copie_images")]);
+    assert_eq!(pause.0, [domain::limits::RENDER_JOB_INTERVAL]);
+    assert_eq!(attempts(&f.pool).await?, [pending(0)]);
+    Ok(())
+}
+
+/// Stockage en panne à la lecture (`get`) ou à l'écriture (`put`) d'un contenu, avec l'erreur donnée.
+#[derive(Clone)]
+struct Faulty {
+    inner: FsBlobStore,
+    get: Option<(RawSha256, BlobError)>,
+    put: Option<BlobError>,
+}
+
+impl BlobStore for Faulty {
+    fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError> {
+        self.put.map_or_else(|| self.inner.put(raw), Err)
+    }
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        match self.get {
+            Some((bad, error)) if bad == key => Err(error),
+            _ => self.inner.get(key),
+        }
+    }
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError> {
+        self.inner.delete(key)
+    }
+}
+
+const OTHER_PNG: &[u8] = b"\x89PNG\r\n\x1a\nother";
+const OTHER_PNG_B64: &str = "iVBORw0KGgpvdGhlcg==";
+
+/// Audit du 22 déc. 2026 (R1) : le stockage en panne (disque plein ou illisible) ne condamne aucune image, et n'empêche
+/// pas les suivantes ; le passage est en erreur. Un contenu abîmé, lui, est compté : c'est l'image qui est en cause.
+#[tokio::test]
+async fn ac_p1_t7_render_storage_outage_condemns_no_image() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-stockage").await?;
+    f.receive(with_files("d3@example.net", &[("a.png", "image/png", PNG_B64), ("b.png", "image/png", OTHER_PNG_B64)]))
+        .await?;
+    assert!(f.present(OTHER_PNG)?);
+    let dir = exchange_dir("stockage")?;
+    let sha = store::blobs::sha256(PNG);
+    let full = Faulty { inner: f.blobs.clone(), get: None, put: Some(BlobError::Unavailable) };
+    for pass in 1..=4 {
+        let service = responder(&dir, answer_copy, 2);
+        let outcome = render_batch(&f.pool, &full, &dir, now()?, Duration::from_secs(5), &mut None, || false).await;
+        assert_eq!(attempts(&f.pool).await?, [pending(0), pending(0)], "disque plein, passage {pass}");
+        assert!(outcome.is_err(), "le passage est en erreur");
+        service.join().map_err(|_| "responder")?;
+    }
+    let unreadable = Faulty { inner: f.blobs.clone(), get: Some((sha, BlobError::Unavailable)), put: None };
+    let service = responder(&dir, answer_copy, 1);
+    assert!(
+        render_batch(&f.pool, &unreadable, &dir, now()?, Duration::from_secs(5), &mut None, || false).await.is_err()
+    );
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(attempts(&f.pool).await?, [pending(0), ("clean".to_owned(), 0)], "la suivante est copiée");
+    let corrupted = Faulty { inner: f.blobs.clone(), get: Some((sha, BlobError::Corrupted)), put: None };
+    assert_eq!(render_batch(&f.pool, &corrupted, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?, 0);
+    assert_eq!(attempts(&f.pool).await?.first(), Some(&pending(1)));
+    Ok(())
+}
+
+/// Stockage illisible pour un contenu, jusqu'à la fin du deuxième passage ; la boucle s'arrête après le troisième.
+struct HealAfterTwo {
+    down: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    passes: usize,
+}
+
+impl jobs::reception::Pause for HealAfterTwo {
+    fn pause(&mut self, _: Duration) -> impl std::future::Future<Output = bool> + Send {
+        self.passes += 1;
+        if self.passes == 2 {
+            self.down.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        std::future::ready(self.passes < 3)
+    }
+}
+
+/// `Faulty` dont la panne de lecture peut cesser.
+#[derive(Clone)]
+struct Healing(Faulty, std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl BlobStore for Healing {
+    fn put(&self, raw: &[u8]) -> Result<RawSha256, BlobError> {
+        self.0.put(raw)
+    }
+    fn get(&self, key: RawSha256) -> Result<Option<Vec<u8>>, BlobError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) { self.0.get(key) } else { self.0.inner.get(key) }
+    }
+    fn delete(&self, key: RawSha256) -> Result<(), BlobError> {
+        self.0.delete(key)
+    }
+}
+
+/// Relecture de la PR 300 : un lot entier d'images anciennes au contenu illisible ne bloque pas la file. Le passage
+/// suivant reprend après elles (la plus récente est copiée), puis revient au début : elles passent dès que le disque répond.
+#[tokio::test]
+async fn ac_p1_t7_render_unreadable_images_do_not_block_the_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-file").await?;
+    let old: Vec<String> = (0..domain::limits::RENDER_BATCH_MAX).map(|n| format!("a{n:02}.png")).collect();
+    let files: Vec<_> = old.iter().map(|name| (name.as_str(), "image/png", PNG_B64)).collect();
+    f.receive(with_files("d6@example.net", &files)).await?;
+    f.receive(with_files("d7@example.net", &[("z.png", "image/png", OTHER_PNG_B64)])).await?;
+    let dir = exchange_dir("file")?;
+    let down = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let faulty =
+        Faulty { inner: f.blobs.clone(), get: Some((store::blobs::sha256(PNG), BlobError::Unavailable)), put: None };
+    let blobs = Healing(faulty, down.clone());
+    let _service = responder(&dir, answer_copy, 21);
+    let clock = testkit::FakeClock::new(now()?);
+    let (capture, _guard) = support::Capture::install();
+    jobs::render::run(&f.pool, &blobs, &dir, &clock, &mut HealAfterTwo { down, passes: 0 }).await;
+    let failed = support::pass_line("WARN", "failed", 0, "copie_images");
+    let ok = |items| support::pass_line("INFO", "ok", items, "copie_images");
+    assert_eq!(capture.passes(), [failed, ok(1), ok(20)]);
+    assert_eq!(attempts(&f.pool).await?, vec![("clean".to_owned(), 0); 21]);
+    Ok(())
+}
+
+/// Pause simulée : l'arrêt est demandé pendant la première image.
+struct StopDuringFirst(std::sync::atomic::AtomicUsize);
+
+impl jobs::reception::Pause for StopDuringFirst {
+    fn pause(&mut self, _: Duration) -> impl std::future::Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    fn stopping(&self) -> bool {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
+    }
+}
+
+/// Audit du 22 déc. 2026 (T3) : l'arrêt demandé pendant une copie la laisse finir, sans demander la suivante.
+#[tokio::test]
+async fn ac_p1_t7_render_stop_ends_the_batch_between_two_images() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-arret").await?;
+    f.receive(with_files("d8@example.net", &[("a.png", "image/png", PNG_B64), ("b.png", "image/png", PNG_B64)]))
+        .await?;
+    let dir = exchange_dir("arret")?;
+    let _service = responder(&dir, answer_copy, 2);
+    let clock = testkit::FakeClock::new(now()?);
+    jobs::render::run(&f.pool, &f.blobs, &dir, &clock, &mut StopDuringFirst(Default::default())).await;
+    assert_eq!(attempts(&f.pool).await?, [("clean".to_owned(), 0), pending(0)]);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B3) : les contenus sont rangés après le COMMIT du message ; un passage qui tombe entre les deux
+/// attend le contenu au lieu de condamner l'image. Un contenu qui n'arrive jamais finit en `error` après trois essais.
+#[tokio::test]
+async fn ac_p1_t7_render_waits_for_content_not_stored_yet() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-attente").await?;
+    f.receive(with_files("d4@example.net", &[("a.png", "image/png", PNG_B64), ("b.png", "image/png", OTHER_PNG_B64)]))
+        .await?;
+    for content in [PNG, OTHER_PNG] {
+        f.blobs.delete(store::blobs::sha256(content))?;
+    }
+    let dir = exchange_dir("attente")?;
+    let deadline = Duration::from_secs(5);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 0);
+    assert_eq!(attempts(&f.pool).await?, [pending(1), pending(1)]);
+    f.blobs.put(PNG)?;
+    let service = responder(&dir, answer_copy, 1);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 1);
+    service.join().map_err(|_| "responder")?;
+    assert_eq!(attempts(&f.pool).await?, [("clean".to_owned(), 1), pending(2)]);
+    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, deadline, &mut None, || false).await?, 0);
+    assert_eq!(attempts(&f.pool).await?.last(), Some(&("error".to_owned(), 3)));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (R1) : `app images-retry` remet en attente les images condamnées faute de réponse, et elles
+/// seules : ni une image illisible, ni une pièce expirée ou purgée, ni un format refusé. La base réserve ce retour à
+/// `migrator`, et aux images dont tous les essais sont comptés ; le rôle de l'application reste limité à `pending` → `clean` ou `error`.
+#[tokio::test]
+async fn ac_p1_t7_retry_reopens_only_unanswered_images() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "render-reprise").await?;
+    let names = ["a-muette.png", "b-illisible.png", "c-expiree.png", "d-purgee.png"];
+    let mut files: Vec<_> = names.iter().map(|name| (*name, "image/png", PNG_B64)).collect();
+    files.push(("e-refusee.pdf", "application/pdf", EXE_B64));
+    f.receive(with_files("d5@example.net", &files)).await?;
+    let max = domain::limits::RENDER_MAX_ATTEMPTS;
+    for change in [
+        &format!("scan = 'error', render_attempts = {max} WHERE filename LIKE '%.png'"),
+        &format!("render_attempts = {max} - 1 WHERE filename LIKE 'b-%'"),
+        "expires_at = now() - interval '1 day' WHERE filename LIKE 'c-%'",
+        "purged_at = now() WHERE filename LIKE 'd-%'",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE attachments SET {change}"))).execute(&f.pool).await?;
+    }
+    let mut conn = f.pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let refused = store::attachments::retry_unanswered(&mut conn, now()?).await;
+    assert!(refused.is_err(), "app_rw ne rouvre rien : {refused:?}");
+    sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;
+    assert_eq!(store::attachments::retry_unanswered(&mut conn, now()?).await?, 1);
+    assert_eq!(store::attachments::retry_unanswered(&mut conn, now()?).await?, 0, "rejouée : rien de plus");
+    for forbidden in [
+        "'pending' WHERE filename LIKE 'b-%'",
+        "'pending', render_attempts = 3 WHERE filename LIKE 'b-%'",
+        "'clean' WHERE filename LIKE 'b-%'",
+        "'pending' WHERE filename LIKE 'e-%'",
+    ] {
+        let update = format!("UPDATE attachments SET scan = {forbidden}");
+        assert!(sqlx::query(sqlx::AssertSqlSafe(update)).execute(&mut *conn).await.is_err(), "{forbidden}");
+    }
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    let error = |count| ("error".to_owned(), count);
+    let wanted = [pending(0), error(max - 1), error(max), error(max), ("rejected".to_owned(), 0)];
+    assert_eq!(attempts(&f.pool).await?, wanted);
     Ok(())
 }
 
@@ -443,7 +716,10 @@ async fn ac_p1_t7_render_job_hostile_answers_refused() -> TestResult {
         let dir = exchange_dir(&format!("hostile-{name}"))?;
         let service = responder(&dir, answer, 1);
         let started = std::time::Instant::now();
-        assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?, 1);
+        assert_eq!(
+            render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?,
+            1
+        );
         service.join().map_err(|_| "responder")?;
         assert!(started.elapsed() < Duration::from_secs(4), "{name} : la boucle n'a pas attendu le délai");
         assert_eq!(scan_and_copy(&f.pool, &format!("{name}.png")).await?, ("error".into(), None), "{name}");
@@ -462,7 +738,10 @@ async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
     ))
     .await?;
     let dir = exchange_dir("kinds")?;
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200)).await?, 0);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(200), &mut None, || false).await?,
+        0
+    );
     assert_eq!(std::fs::read_dir(&dir)?.count(), 0, "aucune requête pour un PDF ou un format refusé");
     assert_eq!(scan_and_copy(&f.pool, "recu.pdf").await?.0, "pending");
     assert_eq!(scan_and_copy(&f.pool, "x.pdf").await?.0, "rejected");
@@ -478,7 +757,7 @@ async fn ac_p1_t7_purge_removes_rendered_copy_with_original() -> TestResult {
     f.receive(with_files("q2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("purge")?;
     let service = responder(&dir, answer_copy, 2);
-    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5)).await?;
+    render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_secs(5), &mut None, || false).await?;
     service.join().map_err(|_| "responder")?;
     assert_eq!(scan_and_copy(&f.pool, "a.png").await?.0, "clean");
     assert_eq!(scan_and_copy(&f.pool, "b.png").await?.0, "clean");
@@ -506,7 +785,10 @@ async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed() -> 
         .execute(&f.pool)
         .await?;
     let dir = exchange_dir("expired")?;
-    assert_eq!(render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100)).await?, 0);
+    assert_eq!(
+        render_batch(&f.pool, &f.blobs, &dir, now()?, Duration::from_millis(100), &mut None, || false).await?,
+        0
+    );
     assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
     for update in [
         "UPDATE attachments SET scan = 'clean' WHERE filename = 'x.pdf'",
