@@ -1,7 +1,7 @@
 // AC-AUTH-1 : de l'invitation du premier admin à sa passkey enregistrée (P0-T8a), puis à la connexion (P0-T8b), avec
 // l'authentificateur virtuel de Chromium (protocole CDP WebAuthn ; n'existe ni sous Firefox ni sous WebKit).
 // Les tests partagent la page et l'authentificateur : ils s'exécutent dans l'ordre.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
@@ -223,6 +223,68 @@ test("ac_p0_t8b_reauth_counter_regression_audited_e2e", async () => {
   expect(audited).toBe("agent.login.counter_regression|t");
   expect(sql("SELECT count(*) FROM sessions WHERE reauth_at IS NOT NULL")).toBe("0");
   problems.length = 0; // Le refus 401 est attendu (la console le signale).
+});
+
+/** Remise à zéro d'un accès par la commande du serveur : sa sortie standard (le lien, seul) et son journal. */
+function resetAccess(address: string) {
+  const app = ["run", "--locked", "-q", "-p", "app", "--", "agent-reset", "--email", address, "e2e/config.toml"];
+  const done = spawnSync("cargo", app, { cwd: root, encoding: "utf8" });
+  expect(done.status, done.stderr).toBe(0);
+  return { link: done.stdout.trim(), log: done.stderr };
+}
+
+test("ac_p5_t14_access_reset_link_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E1) : un compte sans passkey ni code retrouve un accès, de la commande à la nouvelle passkey.
+  const address = "sans-acces@example.org";
+  const agent = `(SELECT id FROM agents WHERE email = '${address}')`;
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('${address}', 'Sans accès', 'agent')`);
+  const { link, log } = resetAccess(address);
+  const code = /^http:\/\/localhost:8080\/login#recovery=((?:[A-Z2-7]{4}-){6}[A-Z2-7]{2})$/.exec(link)?.[1] ?? "";
+  expect(code, link).not.toBe("");
+  // Ni l'adresse ni le code dans les journaux de la commande.
+  expect(log).toContain("accès d'un compte remis à zéro");
+  expect(log).not.toContain(address);
+  expect(log).not.toContain(code);
+
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: "fr-FR" });
+  const tab = await context.newPage();
+  const errors: string[] = [];
+  tab.on("console", (msg) => ["error", "warning"].includes(msg.type()) && errors.push(msg.text()));
+  tab.on("pageerror", (err) => errors.push(err.message));
+  const urls: string[] = [];
+  tab.on("request", (r) => urls.push(`${r.url()} ${r.headers()["referer"] ?? ""}`));
+  const client = await context.newCDPSession(tab);
+  await client.send("WebAuthn.enable");
+  await client.send("WebAuthn.addVirtualAuthenticator", { options: authenticator });
+
+  await tab.goto(link);
+  await expect(tab.getByLabel("Code de récupération")).toHaveValue(code);
+  await expect(tab.getByLabel("Adresse email du compte")).toBeFocused();
+  expect(new URL(tab.url()).hash).toBe(""); // le code quitte la barre d'adresse
+  await tab.getByLabel("Adresse email du compte").fill(address);
+  await tab.getByRole("button", { name: "Utiliser un code de récupération" }).click();
+  await tab.waitForURL("**/passkeys/new");
+  const added = tab.waitForResponse((r) => r.url().includes("/passkeys/new/passkey"));
+  await tab.getByRole("button", { name: "Créer une passkey sur cet appareil" }).click();
+  expect((await added).status()).toBe(200);
+  await expect(tab.locator("#enrol-status")).toHaveText("Votre nouvelle passkey est enregistrée.");
+  expect(sql(`SELECT count(*) FROM agent_passkeys WHERE agent_id = ${agent}`)).toBe("1");
+  expect(urls.filter((url) => url.includes(code))).toEqual([]);
+  expect(errors).toEqual([]);
+
+  // Le lien, collé dans un onglet déjà sur la page de connexion, remplit aussi le champ ; il ne sert qu'une fois.
+  await context.clearCookies();
+  await tab.goto("/login");
+  await tab.evaluate((hash) => (location.hash = hash), new URL(link).hash);
+  await expect(tab.getByLabel("Code de récupération")).toHaveValue(code);
+  await tab.getByLabel("Adresse email du compte").fill(address);
+  const refused = tab.waitForResponse((r) => r.url().endsWith("/login/recovery"));
+  await tab.getByRole("button", { name: "Utiliser un code de récupération" }).click();
+  expect((await refused).status()).toBe(401);
+  await context.close();
+  // Compte et annonces d'essai retirés : les tests suivants comptent les agents et la file.
+  sql(`DELETE FROM outbox WHERE payload->>'about' = ${agent}::text`);
+  sql(`DELETE FROM agents WHERE email = '${address}'`);
 });
 
 let inboxSeeded = false;
@@ -3133,6 +3195,7 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
   // P2-T21 (audit W1 à W3) : un geste refusé ou perdu se dit à l'agent, la page reste en place et son texte aussi. Une
   // session finie ramène à la connexion puis à la même page, mais jamais en effaçant un texte que l'onglet ne garde pas.
   const number = replyableConversation("Refus dits");
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')"); // avancé par le test du compteur
   const said = {
     fr: { stale: "Cette page date d'avant", session: "Votre session est terminée", failed: "Le serveur a eu un problème", network: "Pas de réponse du serveur" },
     ar: { stale: "هذه الصفحة أقدم", session: "انتهت جلستك", failed: "حدثت مشكلة في الخادم", network: "لا رد من الخادم" },
@@ -3223,4 +3286,56 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
     expect(errors).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p2_t21b_team_gestures_explained", async ({}, info) => {
+  // P2-T21b (audit S3 et S11) : un administrateur ferme les sessions d'un agent. Une confirmation expirée se dit et son
+  // bouton revient, sans recharger ; une session finie a son propre message. Français et arabe.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')"); // avancé par le test du compteur
+  const agent = sql(`INSERT INTO agents (email, display_name, role) VALUES ('sessions@example.org', 'Salma', 'agent') RETURNING id`);
+  const open = () => sql(`SELECT count(*) FROM sessions WHERE agent_id = '${agent}' AND revoked_at IS NULL`);
+  const words = {
+    fr: { expired: "La confirmation a expiré", session: "Votre session est terminée" },
+    ar: { expired: "انتهت صلاحية التأكيد", session: "انتهت جلستك" },
+  };
+  for (const language of ["fr", "ar"] as const) {
+    // Langue du profil : la locale de la page partagée l'emporte sur un en-tête ajouté.
+    await page.context().addCookies([{ name: "__Host-waqf-lang", value: language, domain: "localhost", path: "/", secure: true }]);
+    sql(`INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (sha256('salma-${language}'), '${agent}', now() + interval '1 day')`);
+    await page.goto(`/admin/team/${agent}`);
+    await expect(page.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    problems.length = 0;
+    const confirm = page.locator("#reauth button");
+    const close = page.locator("#team-sessions button");
+    const status = page.locator("#enrol-status");
+    await expect(close).toBeHidden();
+    await confirm.click();
+    await expect(close).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`equipe-${language}.png`) });
+    // Plus de 5 minutes ont passé.
+    sql("UPDATE sessions SET reauth_at = NULL, reauth_token_hash = NULL");
+    await close.click();
+    await expect(status).toContainText(words[language].expired);
+    await expect(close).toBeHidden();
+    await expect(confirm).toBeVisible();
+    expect(open()).toBe("1");
+    // Session finie : ce n'est pas la confirmation qui est en cause.
+    const mine = sql("SELECT encode(id_hash, 'hex') FROM sessions WHERE revoked_at IS NULL AND kind = 'full' ORDER BY created_at DESC LIMIT 1");
+    const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${mine}', 'hex')`);
+    revoke("now()");
+    await confirm.click();
+    await expect(status).toContainText(words[language].session);
+    revoke("NULL");
+    await confirm.click();
+    await expect(status).toHaveText("");
+    const closed = page.waitForResponse((r) => r.url().endsWith("/sessions"));
+    await close.click();
+    expect((await closed).status()).toBe(200);
+    await expect(confirm).toBeVisible(); // page relue
+    expect(open()).toBe("0");
+    expect(problems.filter((text) => !text.includes("401 (Unauthorized)"))).toEqual([]);
+  }
+  await page.context().clearCookies({ name: "__Host-waqf-lang" });
+  problems.length = 0;
 });

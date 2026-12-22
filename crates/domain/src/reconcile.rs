@@ -2,16 +2,19 @@
 //! présents dans la boîte sont des écarts, et la date de la recherche IMAP. La lecture de la boîte et de la base est
 //! ailleurs (`mail`, `store::reconcile`) ; rien ici ne voit une adresse, un sujet ou un contenu.
 
-use crate::limits::RECONCILE_MAX_UIDS;
+use crate::limits::{
+    RECONCILE_FETCH_BATCH, RECONCILE_MAX_SPAN, RECONCILE_MAX_UIDS, RECONCILE_OVERLAP, RECONCILE_PERIOD,
+};
 use crate::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
 use crate::timestamp::Timestamp;
 
-/// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID et son `Message-ID`
-/// normalisé comme à la réception (sans `<>`, partie droite en minuscules), s'il en a un.
+/// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID, son `Message-ID`
+/// normalisé comme à la réception (sans `<>`, partie droite en minuscules) s'il en a un, et sa date d'arrivée dans la
+/// boîte (`INTERNALDATE`) si le serveur la donne.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub uid_validity: UidValidity,
-    pub emails: Vec<(ImapUid, Option<String>)>,
+    pub emails: Vec<(ImapUid, Option<String>, Option<Timestamp>)>,
 }
 
 /// Ce que la base sait d'un email listé : une ligne du registre sous cet UID, ou un email reçu avec ce `Message-ID`.
@@ -20,6 +23,8 @@ pub struct Seen {
     pub uid: ImapUid,
     pub registered: bool,
     pub known_message_id: bool,
+    /// Arrivée dans la boîte ; `Timestamp::EPOCH` quand le serveur ne l'a pas donnée (le plus prudent).
+    pub arrived: Timestamp,
 }
 
 /// Résultat de la comparaison d'un dossier.
@@ -29,6 +34,39 @@ pub struct Compared {
     pub missing: Vec<ImapUid>,
     /// Emails pas encore relevés (UID après le curseur, ou dossier renuméroté) : normal, pas un écart.
     pub pending: u32,
+    /// Repère des emails pas encore relevés : la période du rapport suivant ne commence pas après leur arrivée.
+    pub mark: Option<PendingMark>,
+}
+
+/// Repère des emails d'un dossier pas encore relevés : leur UIDVALIDITY, le plus grand de leurs UID (tant que la relève
+/// ne l'a pas dépassé, il en reste) et l'arrivée du plus ancien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingMark {
+    pub uid_validity: UidValidity,
+    pub last_uid: ImapUid,
+    pub since: Timestamp,
+}
+
+impl PendingMark {
+    fn join(self, other: PendingMark) -> PendingMark {
+        PendingMark { last_uid: self.last_uid.max(other.last_uid), since: self.since.min(other.since), ..self }
+    }
+}
+
+/// Repère d'un dossier pour ce rapport : celui de sa liste (`fresh`), joint à celui du rapport précédent que la relève
+/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche),
+/// sauf si le dossier listé a été renuméroté depuis ; un dossier sauté (`listed` vide) le garde.
+pub fn carry(
+    listed: Option<UidValidity>,
+    fresh: Option<PendingMark>,
+    held: Option<PendingMark>,
+) -> Option<PendingMark> {
+    let held = held.filter(|held| listed.is_none_or(|validity| validity == held.uid_validity));
+    // `fresh` vient du dossier listé : même UIDVALIDITY que le `held` gardé.
+    match (fresh, held) {
+        (Some(fresh), Some(held)) => Some(fresh.join(held)),
+        (fresh, held) => fresh.or(held),
+    }
 }
 
 /// Un email de la boîte est un écart quand la relève l'a déjà dépassé (même UIDVALIDITY que le curseur, UID au plus le
@@ -41,11 +79,48 @@ pub fn compare(validity: UidValidity, cursor: Option<MailCursor>, seen: &[Seen])
     for email in seen {
         if !passed(email.uid) {
             compared.pending = compared.pending.saturating_add(1);
+            let mark = PendingMark { uid_validity: validity, last_uid: email.uid, since: email.arrived };
+            compared.mark = Some(compared.mark.map_or(mark, |held| held.join(mark)));
         } else if !email.registered && !email.known_message_id {
             compared.missing.push(email.uid);
         }
     }
     compared
+}
+
+/// Période couverte par un rapport : depuis `since` ; `partial` quand elle a dû être raccourcie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub since: Timestamp,
+    pub partial: bool,
+}
+
+/// La période du rapport fait à `now` : depuis `start` (dernier rapport abouti, ou premier rapport de la boîte) moins
+/// `RECONCILE_OVERLAP`, ou la dernière `RECONCILE_PERIOD` pour un premier rapport ; jamais avant `RECONCILE_MAX_SPAN`.
+/// Ne peut pas échouer : un début inconnu (`EPOCH`, arrivée sans date) donne le plafond, partiel.
+pub fn window(now: Timestamp, start: Option<Timestamp>) -> Window {
+    let since = match start {
+        Some(start) => start.checked_sub(RECONCILE_OVERLAP),
+        None => now.checked_sub(RECONCILE_PERIOD),
+    };
+    let floor = now.checked_sub(RECONCILE_MAX_SPAN).unwrap_or(Timestamp::EPOCH);
+    match since {
+        Ok(since) if since >= floor => Window { since, partial: false },
+        _ => Window { since: floor, partial: true },
+    }
+}
+
+/// Date de la recherche `SINCE` pour une période qui commence à `since` : un jour plus tôt, car le serveur compte les
+/// jours dans son propre fuseau.
+pub fn search_date(since: Timestamp) -> Option<String> {
+    imap_date(since.checked_sub(std::time::Duration::from_hours(24)).ok()?)
+}
+
+/// Les ensembles d'UID des commandes `FETCH` : seulement les UID donnés, au plus `RECONCILE_FETCH_BATCH` par commande.
+pub fn fetch_sets(uids: &[u32]) -> Vec<String> {
+    uids.chunks(RECONCILE_FETCH_BATCH)
+        .map(|chunk| chunk.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+        .collect()
 }
 
 /// Borne de la lecture d'un dossier : plus de `RECONCILE_MAX_UIDS` emails sur la période, et rien n'est lu (un rapport

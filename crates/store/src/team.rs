@@ -377,7 +377,7 @@ async fn revoke_in(
     Ok(())
 }
 
-/// Désactive (sessions fermées, droits en plus retirés) ou réactive un compte.
+/// Désactive (sessions fermées, droits en plus retirés, lien de remise à zéro effacé) ou réactive un compte.
 pub async fn set_disabled(
     conn: &mut PgConnection,
     cap: &CanManageTeam,
@@ -415,6 +415,7 @@ async fn set_disabled_in(
     // À la réactivation aussi : une session ouverte pendant la désactivation redeviendrait utilisable.
     revoke_sessions(tx, target, now).await?;
     let (action, template, details) = if disabled {
+        crate::recovery::drop_reset(tx, target).await?;
         let gone = drop_grants(tx, target, &Extra::ALL).await?;
         ("team.account.disabled", "team_account_disabled", revoked(&gone)?)
     } else {

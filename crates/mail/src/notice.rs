@@ -89,6 +89,11 @@ fn french(notice: Notice) -> Lines {
             "Vous n'êtes plus propriétaire de l'outil de support.",
             "Un propriétaire de l'outil de support a été retiré.",
         ),
+        Notice::AccessReset => (
+            "Accès à un compte remis à zéro",
+            "L'accès à votre compte a été remis à zéro : vos anciennes passkeys, vos anciens codes de récupération et vos sessions ne valent plus.",
+            "L'accès au compte d'un membre de l'équipe a été remis à zéro depuis le serveur.",
+        ),
         Notice::Login => {
             same("Nouvelle connexion à votre compte", "Une connexion à votre compte de l'outil de support a eu lieu.")
         }
@@ -151,6 +156,11 @@ fn arabic(notice: Notice) -> Lines {
         }
         Notice::OwnerNamed => ("مالك جديد", "أصبحت الآن مالكًا لأداة الدعم.", "عُيّن مالك جديد لأداة الدعم."),
         Notice::OwnerRemoved => ("إزالة مالك", "لم تعد مالكًا لأداة الدعم.", "أُزيل أحد مالكي أداة الدعم."),
+        Notice::AccessReset => (
+            "إعادة ضبط الدخول إلى حساب",
+            "أُعيد ضبط الدخول إلى حسابك: لم تعد مفاتيح المرور ورموز الاسترداد والجلسات السابقة صالحة.",
+            "أُعيد ضبط الدخول إلى حساب أحد أعضاء الفريق من الخادم.",
+        ),
         Notice::Login => same("تسجيل دخول جديد إلى حسابك", "جرى تسجيل دخول إلى حسابك في أداة الدعم."),
         Notice::PasskeyAdded => same("إضافة مفتاح مرور", "أُضيف مفتاح مرور إلى حسابك."),
         Notice::PasskeyRemoved => same("إزالة مفتاح مرور", "أُزيل مفتاح مرور من حسابك."),
@@ -222,6 +232,11 @@ fn english(notice: Notice) -> Lines {
             "Owner removed",
             "You are no longer an owner of the support tool.",
             "An owner of the support tool has been removed.",
+        ),
+        Notice::AccessReset => (
+            "Account access reset",
+            "Access to your account has been reset: your previous passkeys, recovery codes and sessions no longer work.",
+            "Access to a team member's account has been reset from the server.",
         ),
         Notice::Login => same("New sign-in to your account", "Someone signed in to your support tool account."),
         Notice::PasskeyAdded => same("Passkey added", "A passkey was added to your account."),

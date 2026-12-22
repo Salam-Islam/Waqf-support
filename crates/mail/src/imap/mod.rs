@@ -216,14 +216,15 @@ impl ImapIdleSource {
         Ok(!found.is_empty())
     }
 
-    /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis le jour de `since`, puis leur
-    /// seul en-tête `Message-ID` (`BODY.PEEK` : rien n'est marqué lu). Au-delà de `RECONCILE_MAX_UIDS` : `TooMany`.
+    /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis la veille du jour de `since`,
+    /// puis la date d'arrivée (`INTERNALDATE`) et le seul en-tête `Message-ID` de ces UID-là, par paquets bornés (`BODY.PEEK` : rien n'est marqué lu). Au-delà
+    /// de `RECONCILE_MAX_UIDS` : `TooMany`, sans rien lire de plus.
     async fn list_since_now(
         &mut self,
         folder: MailFolder,
         since: Timestamp,
     ) -> Result<domain::reconcile::Listing, SourceError> {
-        let date = domain::reconcile::imap_date(since).ok_or(SourceError::Protocol)?;
+        let date = domain::reconcile::search_date(since).ok_or(SourceError::Protocol)?;
         let name = self.folder_name(folder)?.to_owned();
         let mut session = self.session().await?;
         session.get_mut().reset();
@@ -237,22 +238,23 @@ impl ImapIdleSource {
         }
         uids.sort_unstable();
         let mut emails = Vec::new();
-        if let (Some(first), Some(last)) = (uids.first(), uids.last()) {
+        for set in domain::reconcile::fetch_sets(&uids) {
             session.get_mut().reset();
             let fetches =
-                bounded(session.uid_fetch(format!("{first}:{last}"), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"))
-                    .await?;
+                bounded(session.uid_fetch(set, "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")).await?;
             let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
             for fetch in &fetches {
                 let Some(uid) = fetch.uid.filter(|uid| uids.binary_search(uid).is_ok()).and_then(ImapUid::new) else {
                     continue;
                 };
-                emails.push((uid, fetch.header().and_then(crate::parse::message_id_of_headers)));
+                let arrived =
+                    fetch.internal_date().and_then(|at| Timestamp::from_unix_micros(at.timestamp_micros()).ok());
+                emails.push((uid, fetch.header().and_then(crate::parse::message_id_of_headers), arrived));
             }
         }
         self.session = Some(session);
-        emails.sort_by_key(|(uid, _)| *uid);
-        emails.dedup_by_key(|(uid, _)| *uid);
+        emails.sort_by_key(|(uid, _, _)| *uid);
+        emails.dedup_by_key(|(uid, _, _)| *uid);
         Ok(domain::reconcile::Listing { uid_validity, emails })
     }
 

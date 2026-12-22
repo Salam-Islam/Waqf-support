@@ -23,6 +23,8 @@ pub enum Notice {
     /// Un propriétaire a été nommé par une commande du serveur.
     OwnerNamed,
     OwnerRemoved,
+    /// L'accès d'un compte a été remis à zéro par une commande du serveur (`app agent-reset`).
+    AccessReset,
     /// Alertes de sécurité d'un compte, envoyées à lui seul (F-AUTH-6).
     Login,
     PasskeyAdded,
@@ -44,7 +46,7 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
@@ -55,6 +57,7 @@ impl Notice {
         Self::AdminJoined,
         Self::OwnerNamed,
         Self::OwnerRemoved,
+        Self::AccessReset,
         Self::Login,
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
@@ -89,6 +92,7 @@ impl Notice {
             Self::AdminJoined => "team_admin_joined",
             Self::OwnerNamed => "owner_named",
             Self::OwnerRemoved => "owner_removed",
+            Self::AccessReset => "agent_access_reset",
             Self::Login => "agent_login",
             Self::PasskeyAdded => "agent_passkey_added",
             Self::PasskeyRemoved => "agent_passkey_removed",
@@ -164,7 +168,8 @@ impl Notice {
                 | Self::MemberJoined
                 | Self::AdminJoined
                 | Self::OwnerNamed
-                | Self::OwnerRemoved,
+                | Self::OwnerRemoved
+                | Self::AccessReset,
                 Reader::Concerned,
             ) => Link::Tool,
             (
@@ -177,7 +182,8 @@ impl Notice {
                 | Self::MemberJoined
                 | Self::AdminJoined
                 | Self::OwnerNamed
-                | Self::OwnerRemoved,
+                | Self::OwnerRemoved
+                | Self::AccessReset,
                 Reader::Team,
             ) => Link::Team,
         }
