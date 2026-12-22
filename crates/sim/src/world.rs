@@ -844,7 +844,9 @@ mod tests {
         let ghost = ConversationId::parse("0190a8f0-0000-7000-8000-ffffffffffff")?;
         let copy = Conversation::restore(ghost, born.status(), None, born.priority(), &[], None, born.version())?;
         world.born.insert(ghost, (copy, 0));
-        assert_eq!(world.check().map_err(|v| v.rule), Err("INV-6"));
+        // Le message aussi : le compte des messages, vérifié ensuite, verrait la même falsification.
+        let seen = world.check().map_err(|v| (v.rule, v.detail));
+        assert_eq!(seen, Err(("INV-6", "une demande sans email, ou un email qui en a ouvert deux".to_owned())));
         Ok(())
     }
 
