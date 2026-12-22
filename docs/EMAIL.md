@@ -140,6 +140,21 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - Erreur SMTP permanente (5xx), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
   (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
 - Erreur temporaire (4xx, réseau) → relance avec backoff.
+- **Avis de non-remise (DSN) reçu après l'envoi** (P2-T4c2, `domain::bounce`, `store::bounce`). Un avis standard (RFC 3464) est relié à notre réponse si **tout** correspond : le Message-ID
+  d'origine cité est exactement `<id de la réponse>@<reply_domain>` ; l'avis est arrivé dans la boîte qui a envoyé la réponse ; `Final-Recipient` est la dernière adresse à laquelle elle a été
+  remise (`outbound_emails`, donc jamais une réponse qui n'a pas été présentée au serveur). Il entre alors dans la demande de cette réponse, sans en ouvrir une autre, marqué
+  `sender_mismatch` (et `attached_unverified` sans DMARC aligné).
+  - `Action: failed` : la réponse passe en échec, avec l'événement `PublicReplyFailed`, et la demande revient à « ouverte » comme après un refus à l'envoi (même effet, une seule fois par réponse). La ligne d'outbox prend
+    le code `smtp_permanent` ; `sent_at` y reste si l'envoi était inscrit, ce qui distingue un rebond d'un refus immédiat. Un résultat inconnu devient ainsi un échec connu : ni renvoi, ni contrôle d'« Envoyés ».
+  - `Action: delayed` : le message entre dans la demande, le statut et la réponse ne changent pas. Comme tout message entré sans rouvrir, il empêche l'auto-résolution de cette période d'attente.
+  - Demande fermée : une demande liée, sans toucher à la réponse. Demande en spam : l'avis y entre, l'échec est noté, le statut reste.
+  - Rafale (plus de 20 avis par heure du même `mailer-daemon`, classés « boucle ») : reliés quand même. Avis rangé aux indésirables : reste du spam, dans une autre demande.
+  - Tout autre avis (non standard, Message-ID inconnu, autre boîte, autre destinataire, autre action) garde le chemin ordinaire : §3, donc en général une autre demande.
+  - **Ce qu'un faux avis peut encore faire.** Un DSN n'est pas authentifié. Celui qui connaît à la fois le Message-ID de la réponse et l'adresse de son destinataire (le destinataire lui-même, ou quelqu'un à
+    qui il a transmis l'email avec ses en-têtes) peut : faire passer **cette** réponse pour non remise et rouvrir la demande si elle n'est ni fermée ni en spam ; retirer le renvoi d'une réponse au résultat inconnu ; retenir l'auto-résolution
+    par un faux retard ; ajouter du texte dans la demande, visible de l'équipe, signalé « autre expéditeur ». Il ne peut ni lire quoi que ce soit, ni faire partir un email, ni changer le contact ou
+    l'adresse des réponses, ni résoudre, fermer ou mettre en spam, ni toucher à une autre demande. L'identifiant porte une part aléatoire (`uuidv7`) : il ne se devine pas en pratique. Le texte d'un avis ne devra jamais être montré au client (widget).
+  - Limites connues : une adresse qui transfère vers une autre donne un `Final-Recipient` différent, donc aucun lien (`Original-Recipient` n'est pas lu) ; l'adresse du contact n'est pas marquée « en échec ».
 - **Copie dans « Envoyés »** : si `sent_copy = append`, l'application dépose la copie par `IMAP APPEND` après un envoi réussi (pour que l'historique reste complet dans le webmail).
 - **Résultat inconnu** (coupure ou délai APRÈS le début du contenu, `DATA`) : le message n'est **jamais relancé automatiquement**, parce qu'il a peut-être déjà
   été remis. Il passe en échec avec le code `unknown_result` et la page demande de vérifier le dossier « Envoyés » avant de renvoyer. Tout ce qui arrive avant le

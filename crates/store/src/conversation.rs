@@ -374,8 +374,8 @@ impl PgRepo {
     }
 
     /// Écrit une échéance automatique (P2-T4b, `AutoResolve`, `AutoClose`) comme `commit`, sauf si un message du
-    /// contact est entré dans la demande depuis le début de son statut sans la rouvrir (rangé en indésirable ; un rebond
-    /// ouvre une autre demande, écart connu P2-T4c) : `None`, rien n'est écrit, un agent doit le voir. Une auto-réponse reconnue à ses en-têtes,
+    /// contact est entré dans la demande depuis le début de son statut sans la rouvrir (rangé en indésirable, avis de
+    /// retard de remise) : `None`, rien n'est écrit, un agent doit le voir. Une auto-réponse reconnue à ses en-têtes,
     /// un accusé de lecture ou une boucle ne comptent pas (ils ne changent pas le statut, AC-MAIL-IN-3). Contrôlé sous
     /// le verrou de la ligne, dans la transaction d'écriture.
     pub async fn commit_aged(&self, change: Change<'_>) -> Result<Option<Committed>, RepoError> {

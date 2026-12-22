@@ -225,6 +225,16 @@ async fn ac_p2_t4_bounce_delay_changes_nothing() -> TestResult {
     Ok(())
 }
 
+/// Un retard est un message entré sans rouvrir : comme les autres, il retient l'auto-résolution, un agent doit le voir.
+#[tokio::test]
+async fn ac_p2_t4_bounce_delay_holds_auto_resolution() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "delay-hold").await?;
+    f.receive(MailFolder::Inbox, dsn(1, REPLY_ID, CLIENT, "delayed")).await?;
+    assert_eq!(f.status_a_week_later().await?, "pending");
+    Ok(())
+}
+
 /// Écart de P2-T4b fermé : une semaine plus tard, la demande dont la réponse a rebondi est toujours ouverte.
 #[tokio::test]
 async fn ac_p2_t4_bounce_prevents_auto_resolution() -> TestResult {
