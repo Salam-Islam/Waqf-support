@@ -386,9 +386,11 @@ CREATE TABLE conversations (
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
   bot_path         text[] NOT NULL DEFAULT '{}',
-  first_response_due_at timestamptz,
-  resolution_due_at     timestamptz,
-  first_responded_at    timestamptz,
+  first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
+                                                --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
+                                                --   figé, EXECUTE pour app_rw seul (migration 0090), lue par la liste et les compteurs
+  resolution_due_at     timestamptz,            -- non remplie (idem)
+  first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   previous_conversation_id uuid REFERENCES conversations(id),
   merged_into      uuid REFERENCES conversations(id),
   bulletin_id      uuid,                          -- FK ajoutée après création de bulletins
@@ -404,6 +406,9 @@ CREATE INDEX ON conversations (status, priority DESC, updated_at);
 CREATE INDEX ON conversations (status, updated_at DESC, id DESC);  -- 0032 : tri « récentes » de la liste (P2-T20)
 CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','snoozed');
 CREATE INDEX ON conversations (contact_id);
+CREATE INDEX ON conversations (created_at);       -- 0071 : chiffres de l'équipe (P2-T6a), sans relire toute l'histoire
+CREATE INDEX ON conversations (status_since);     -- 0071
+CREATE INDEX ON conversations (previous_conversation_id) WHERE previous_conversation_id IS NOT NULL;  -- 0071
 
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
 CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais ; [DB] déclencheur messages_held_is_final : un message held le reste

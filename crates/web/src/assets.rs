@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-HbfJpVqcFAhoB3ISvnQ9i3DT8d9ZNQwxzs2x7O58d0cs+O6FQHm7NK7V1YYqI8km",
+        integrity: "sha384-6mjxE8Fz3R3jjlKZi4OqPG2Cgvy8tbbLW85j4rVvgAK2NWqEb3EsZCdcN1zfM6pP",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-4nEs8vzkxrZRobInCWnNq2fDaPb236Cbe0eO+Ym4WvcUwce/4EDRGddBPq6XQkDo",
+        integrity: "sha384-4xnYBGXNnVOLwIWfVAqQQVmXsXa26zI3E+DVs9iDT4imRsYOv3ZpL+HUOvLgKZk/",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
@@ -48,7 +48,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-passkey.js",
-        integrity: "sha384-vBRArHQtAm5Ck7hBWk8cMLyokPfg12iife01qzF9FLhFMtVO/QQTPJyZ6rtnfCVi",
+        integrity: "sha384-liVGh/sMChTrVPBorAcIapMV30EPmHXaFrhXYI5e9esq/KziXCfb6zRkzvI946QD",
         body: include_bytes!("../static/waqf-passkey.js"),
     },
     Asset {
@@ -67,7 +67,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
 /// aucune ressource externe (les polices sont dans `FONT_STYLESHEET`). Son empreinte est figée ici et vérifiée par `ac_p1_t8d_stylesheet_served_with_sri`.
 pub(crate) const STYLESHEET: Asset = Asset {
     name: "waqf.css",
-    integrity: "sha384-t4DGnuwDTli0DTfjsRlh95LY/1nzlTgYmjf11NWGwgaqCmkuFHylcD8n8hFCdiJ1",
+    integrity: "sha384-YgMvxQ4eNEy9UzcumUj2DJZuBMcZ/ZKytqzNePSE58M67MezXHQkFtFiV6Pchz/3",
     body: include_bytes!("../static/waqf.css"),
 };
 

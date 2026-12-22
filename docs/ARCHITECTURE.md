@@ -171,7 +171,7 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
   entré sans rouvrir depuis le début du statut (indésirable, rebond de notre réponse ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
-  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais sont des constantes (`domain::limits`), pas encore un réglage (P2-T4c).
+  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais se règlent (`auto_resolve_hours`, `auto_close_hours` : `domain::sla::AutoDelays`, bornés, portés par les commandes ; P2-T4c1).
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
 ```rust
@@ -320,7 +320,7 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/search` (P1-T21e1), `/search/bulk` (P1-T21e2), `/c/{number}`,
-`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+`/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/{id}/sessions`, P2-T21b ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
 
 **Existe** — session (P2-T21) : chaque route prend un extracteur de `web::session` (`Signed`, `Reread`, `Background`) ; les seules routes sans lui sont la liste publique de `crates/web/tests/session_required.rs`, comparée au routeur. Un refus CSRF porte `X-Waqf-Refused: csrf`, que la page traduit par « rechargez ».
 

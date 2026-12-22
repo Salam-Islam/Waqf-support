@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use crate::{AgentId, Locale, Timestamp};
 
-/// *En retard (SLA)* arrivera avec les SLA (P1-T12, décision D1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxView {
     Unassigned,
@@ -17,10 +16,14 @@ pub enum InboxView {
     Snoozed,
     /// Demandes où une note interne me nomme (P1-T10c), quel que soit leur statut.
     Mentions,
+    /// Demandes ouvertes dont une échéance SLA est passée (F-SLA-1, P2-T4c).
+    Late,
+    /// Demandes ouvertes dont la prochaine échéance SLA tombe dans `limits::SLA_SOON_WITHIN`.
+    Soon,
 }
 
 impl InboxView {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Unassigned,
         Self::Mine,
         Self::Pending,
@@ -29,6 +32,8 @@ impl InboxView {
         Self::Spam,
         Self::Snoozed,
         Self::Mentions,
+        Self::Late,
+        Self::Soon,
     ];
 
     /// Nom dans l'URL (`?view=`) et dans la requête SQL.
@@ -43,6 +48,8 @@ impl InboxView {
             Self::Spam => "spam",
             Self::Snoozed => "snoozed",
             Self::Mentions => "mentions",
+            Self::Late => "late",
+            Self::Soon => "soon",
         }
     }
 

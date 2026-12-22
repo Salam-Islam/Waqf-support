@@ -292,6 +292,7 @@ fn build(
             "/admin/team/{id}/access",
             post(admin_team_member::set_access).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
         )
+        .route("/admin/team/{id}/sessions", post(admin_team_member::close_sessions))
         .route(
             "/admin/team/{id}/extras",
             post(admin_team_member::set_extras).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),

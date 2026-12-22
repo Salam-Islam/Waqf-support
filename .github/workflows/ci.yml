@@ -187,6 +187,7 @@ jobs:
             [proofs::kani_bot_outline_human_exit]=56 [proofs::kani_single_reply_per_version]=36
             [proofs::kani_thread_priority]=34 [proofs::kani_reply_token]=7 [proofs::kani_reply_token_rejects_others]=5
             [proofs::kani_note_never_emailed]=4 [proofs::kani_transition_total_and_sound]=1 [proofs::kani_sla_no_overflow]=1
+            [proofs::kani_auto_due_never_early]=15
           )
           loads=(); for ((i = 0; i < ${{ strategy.job-total }}; i++)); do loads+=(0); done
           args=(); mine=0

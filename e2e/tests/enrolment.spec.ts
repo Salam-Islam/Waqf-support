@@ -2871,7 +2871,13 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   await section.getByRole("checkbox", { name: "Horaires" }).check();
   await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
   await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
+  // L'enregistrement puis la page rechargée sont attendus : sans cela, les contrôles suivants sont déjà vrais avant lui,
+  // et fermer la page l'annulerait (le test suivant ne trouverait aucune action).
+  const saved = tab.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/manage"));
+  const reloaded = tab.waitForEvent("load");
   await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
+  expect((await saved).status()).toBe(200);
+  await reloaded;
   await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
   await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
   await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
@@ -3878,6 +3884,63 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t21b_team_gestures_explained", async ({}, info) => {
+  // P2-T21b (audit S3 et S11) : un administrateur ferme les sessions d'un agent. Une confirmation expirée se dit et son
+  // bouton revient, sans recharger ; une session finie a son propre message. Français et arabe.
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')"); // avancé par le test du compteur
+  const agent = sql(`INSERT INTO agents (email, display_name, role) VALUES ('sessions@example.org', 'Salma', 'agent') RETURNING id`);
+  const open = () => sql(`SELECT count(*) FROM sessions WHERE agent_id = '${agent}' AND revoked_at IS NULL`);
+  const words = {
+    fr: { expired: "La confirmation a expiré", session: "Votre session est terminée", network: "Pas de réponse du serveur" },
+    ar: { expired: "انتهت صلاحية التأكيد", session: "انتهت جلستك", network: "لا رد من الخادم" },
+  };
+  for (const language of ["fr", "ar"] as const) {
+    // Langue du profil : la locale de la page partagée l'emporte sur un en-tête ajouté.
+    await page.context().addCookies([{ name: "__Host-waqf-lang", value: language, domain: "localhost", path: "/", secure: true }]);
+    sql(`INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (sha256('salma-${language}'), '${agent}', now() + interval '1 day')`);
+    await page.goto(`/admin/team/${agent}`);
+    await expect(page.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    problems.length = 0;
+    const confirm = page.locator("#reauth button");
+    const close = page.locator("#team-sessions button");
+    const status = page.locator("#enrol-status");
+    await expect(close).toBeHidden();
+    await confirm.click();
+    await expect(close).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await page.screenshot({ path: info.outputPath(`equipe-${language}.png`) });
+    // Plus de 5 minutes ont passé.
+    sql("UPDATE sessions SET reauth_at = NULL, reauth_token_hash = NULL");
+    await close.click();
+    await expect(status).toContainText(words[language].expired);
+    await expect(close).toBeHidden();
+    await expect(confirm).toBeVisible();
+    expect(open()).toBe("1");
+    // Session finie : ce n'est pas la confirmation qui est en cause.
+    const mine = sql("SELECT encode(id_hash, 'hex') FROM sessions WHERE revoked_at IS NULL AND kind = 'full' ORDER BY created_at DESC LIMIT 1");
+    const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${mine}', 'hex')`);
+    revoke("now()");
+    await confirm.click();
+    await expect(status).toContainText(words[language].session);
+    revoke("NULL");
+    // Réseau coupé : ni la confirmation ni le geste ne sont en cause.
+    await page.route("**/reauth/options", (route) => route.abort("failed"));
+    await confirm.click();
+    await expect(status).toContainText(words[language].network);
+    await page.unroute("**/reauth/options");
+    await confirm.click();
+    await expect(status).toHaveText("");
+    const closed = page.waitForResponse((r) => r.url().endsWith("/sessions"));
+    await close.click();
+    expect((await closed).status()).toBe(200);
+    await expect(confirm).toBeVisible(); // page relue
+    expect(open()).toBe("0");
+    expect(problems.filter((text) => !/401 \(Unauthorized\)|net::ERR_FAILED/.test(text))).toEqual([]);
+  }
+  await page.context().clearCookies({ name: "__Host-waqf-lang" });
+  problems.length = 0;
+});
+
 test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => {
   // P1-T7d3 : joindre, envoyer, voir les pastilles (nom, taille, sans lien ni aperçu) sous la réponse envoyée, même
   // après rechargement ; « Annuler l'envoi » au clavier : les pastilles quittent la réponse et les fichiers reviennent
@@ -3932,4 +3995,98 @@ test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => 
     expect(errors).toEqual([]);
     await context.close();
   }
+});
+
+test("ac_p2_t4_sla_views_e2e", async ({ browser }, info) => {
+  // P2-T4c (F-INBOX-1, F-SLA-1) : une demande sans réponse ouverte depuis 30 h est en retard, une autre depuis 22 h
+  // bientôt en retard (objectif par défaut : 24 h). Les vues les listent, la ligne le dit en mots, sans violation axe,
+  // en français et en arabe (RTL), clair et sombre. Données inventées.
+  for (const [name, address, subject, hours] of [
+    ["Bilal", "bilal@example.org", "Écran de la salle éteint", 30],
+    ["سارة", "sara@example.net", "الإقامة لا تظهر", 22],
+  ] as const) {
+    sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('${name}') RETURNING id),
+               e AS (INSERT INTO contact_emails (email, contact_id) SELECT '${address}', id FROM c),
+               v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
+                     SELECT id, 'email', '${subject}', 'open', now(), now() - interval '${hours} hours' FROM c RETURNING id, contact_id)
+          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+          SELECT id, 'inbound', contact_id, 'Salam', now() - interval '${hours} hours' FROM v`);
+  }
+  const words = { fr: ["En retard", "Bientôt en retard"], ar: ["متأخرة", "تتأخر قريبًا"] } as const;
+  for (const language of ["fr", "ar"] as const) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+      const late = await tab.goto("/inbox?view=late");
+      expect(late?.status()).toBe(200);
+      const row = tab.locator("li.conversation", { hasText: "Écran de la salle éteint" });
+      await expect(row.locator(".mark-late")).toHaveText(words[language][0]);
+      await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" })).toHaveCount(0);
+      await expect(tab.locator("#view-late")).toHaveAttribute("aria-current", "page");
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} late : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`p2-t4c-late-${language}-${colorScheme}.png`) });
+      await tab.goto("/inbox?view=soon");
+      await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" }).locator(".mark-soon")).toHaveText(words[language][1]);
+      await expect(tab.locator("details.more-views summary")).toHaveClass(/ici/);
+      if (colorScheme === "light") await tab.screenshot({ path: info.outputPath(`p2-t4c-soon-${language}.png`) });
+      await context.close();
+    }
+  }
+});
+
+test("ac_p2_t21b_live_stream_retried_after_outage", async ({ browser }, info) => {
+  // P2-T21b : base en panne plusieurs minutes (500 à chaque ouverture du flux). Le temps réel ne s'éteint pas : la page
+  // continue d'essayer, au plus une fois par minute environ, et reprend seule.
+  const number = replyableConversation("Panne du temps réel");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.clock.install();
+  let tries = 0;
+  await tab.route("**/events", (route) => {
+    tries += 1;
+    return tries <= 9 ? route.fulfill({ status: 500, body: "" }) : route.continue();
+  });
+  const back = tab.waitForResponse((r) => r.url().endsWith("/events") && r.status() === 200);
+  await tab.goto(`/c/WS-${number}`);
+  await expect.poll(() => tries).toBeGreaterThan(0);
+  for (let minutes = 0; minutes < 14 && tries < 10; minutes += 1) {
+    await tab.clock.runFor(65000);
+    await tab.waitForTimeout(150); // la réponse du réseau, elle, prend un temps réel
+  }
+  expect(tries).toBe(10);
+  await back;
+  await context.close();
+});
+
+test("ac_p2_t21b_saved_draft_does_not_hold_the_page", async ({ browser }, info) => {
+  // P2-T21b : session finie. Un brouillon que le serveur vient d'enregistrer, ou l'autre texte d'une autre demande, ne
+  // retient pas la page ; l'autre texte de cette demande-ci, si : il n'existe que dans l'onglet.
+  const number = replyableConversation("Brouillon enregistré");
+  const here = `/c/WS-${number}`;
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const row = sql("SELECT encode(id_hash, 'hex') FROM sessions WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1");
+  const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${row}', 'hex')`);
+  const act = async (other: string) => {
+    await tab.evaluate((where) => {
+      const owner = document.querySelector<HTMLFormElement>("form.reply")?.dataset.owner ?? "";
+      window.sessionStorage.setItem(`waqf.others:${owner}:${where}`, JSON.stringify(["autre texte"]));
+    }, other);
+    revoke("now()");
+    await tab.locator("#fiche > summary").click();
+    await tab.locator("#triage-priority").selectOption("high");
+    await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button").first().click();
+  };
+  await tab.goto(here);
+  const drafted = tab.waitForResponse((r) => r.url().endsWith("/draft") && r.status() === 204, { timeout: 15000 });
+  await tab.locator("#reply-body").fill("Réponse enregistrée");
+  await drafted;
+  await act("/c/WS-1");
+  await tab.waitForURL("**/login?next=*");
+  revoke("NULL");
+  await tab.goto(here);
+  await expect(tab.locator("#reply-body")).toHaveValue("Réponse enregistrée");
+  await act(here);
+  await expect(tab.locator("#request-error p")).toContainText("Votre session est terminée");
+  expect(new URL(tab.url()).pathname).toBe(here);
+  revoke("NULL");
+  await context.close();
 });

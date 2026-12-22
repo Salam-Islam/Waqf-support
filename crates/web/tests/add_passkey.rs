@@ -37,6 +37,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -366,6 +367,20 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     let body = format!(r#"{{"credential_id":"{last}"}}"#);
     let (status, _, _) = with_token(&app, "/passkeys/remove", &session, &body, Some(&REAUTH_TOKEN)).await?;
     assert_eq!(status, StatusCode::CONFLICT, "jamais la dernière");
+    Ok(())
+}
+
+/// Relecture de P2-T21b : confirmation expirée et session finie sont deux 401 différents, que la page dit autrement.
+#[tokio::test]
+async fn ac_p2_t21b_expired_reauth_is_not_an_ended_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 1, "full").await?;
+    for (cookie, named) in [(session.as_str(), None), ("__Host-sid=", Some("session"))] {
+        let (status, headers, _) = options(&app, cookie, &csrf(&app, cookie).await?).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(headers.get("x-waqf-refused").and_then(|v| v.to_str().ok()), named, "{cookie}");
+    }
     Ok(())
 }
 

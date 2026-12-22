@@ -67,9 +67,10 @@ services:
     mem_limit: 1g
     pids_limit: 256
     restart: unless-stopped
-    # Arrêt : chaque tâche de fond a 10 s pour finir son tour (INGEST_SHUTDOWN_GRACE), l'une après l'autre ; les 10 s
-    # par défaut de Docker coupaient un envoi en cours (P2-T22e, audit T3). Le processus sort de lui-même bien avant.
-    stop_grace_period: 2m
+    # Arrêt : le délai interne le plus long de l'application est de 255 s (un envoi en cours, 250 s, puis 5 s de travaux
+    # bloquants, PR 300) ; les 10 s par défaut de Docker coupaient un envoi (P2-T22e, audit T3). 270 s laissent le
+    # processus sortir de lui-même. Contrepartie : serveur de courrier muet, une livraison peut attendre environ 4 min 15.
+    stop_grace_period: 270s
     # Empreinte de config.toml (voir caddy) : une configuration changée recrée le service.
     labels:
       waqf.config-sha256: ${WAQF_CONFIG_SHA:-}

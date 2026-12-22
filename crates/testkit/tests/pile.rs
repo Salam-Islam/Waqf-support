@@ -111,13 +111,13 @@ fn ac_p2_t22e_waqf_compose_refuses_without_running_digest() -> TestResult {
 }
 
 /// Docker coupe un conteneur 10 s après la demande d'arrêt : trop court pour finir un envoi en cours (audit, T3 de
-/// 08-taches-de-fond). L'application a deux minutes, plus que le délai que lui laisse son propre code.
+/// 08-taches-de-fond). L'application a 270 s, plus que son propre délai interne le plus long (255 s, PR 300).
 #[test]
 fn ac_p2_t22e_app_stops_gracefully() -> TestResult {
     let compose = read("compose.yaml")?;
     let app =
         compose.split("\n  app:\n").nth(1).and_then(|s| s.split("\n  render:\n").next()).ok_or("service app absent")?;
-    assert!(has_line(app, "stop_grace_period: 2m"), "stop_grace_period du service app");
+    assert!(has_line(app, "stop_grace_period: 270s"), "stop_grace_period du service app");
     Ok(())
 }
 
