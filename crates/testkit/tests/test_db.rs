@@ -335,3 +335,36 @@ async fn ac_p2_t2c_template_removed_before_copy_is_rebuilt() -> R {
     assert_eq!(table.as_deref(), Some("rebuilt"), "copie sans les migrations du modèle reconstruit");
     Ok(())
 }
+
+/// Seul « modèle absent » (`3D000`) est réessayé : une autre erreur de copie (ici, modèle en usage, `55006`) remonte
+/// telle quelle, sans reconstruire de modèle ni réessayer.
+#[tokio::test]
+async fn ac_p2_t2c_other_copy_error_not_retried() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let unique: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(&mut conn).await?;
+    let migrator = Migrator::with_migrations(vec![migration(1, &format!("SELECT 1; -- {unique}"))]);
+    let would_be_rebuilt = db::template_name(&mut conn, &migrator).await?;
+    let busy = DbName::parse(&format!("waqf_test_{}_src", random_hex(&mut conn).await?))?;
+    create_database(&mut conn, &busy).await?;
+    let session = PgConnection::connect_with(&db::admin_options()?.database(busy.as_str())).await?;
+
+    let copied = db::copy_template_or_rebuild(&mut conn, &migrator, &busy).await;
+
+    session.close().await?;
+    let exists = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)";
+    let rebuilt: bool = sqlx::query_scalar(exists).bind(would_be_rebuilt.as_str()).fetch_one(&mut conn).await?;
+    if let Ok(copy) = &copied {
+        db::drop_unused_database(&mut conn, copy).await?;
+    }
+    if rebuilt {
+        db::drop_unused_database(&mut conn, &would_be_rebuilt).await?;
+    }
+    db::drop_unused_database(&mut conn, &busy).await?;
+    let code = match &copied {
+        Err(sqlx::Error::Database(e)) => e.code().map(|c| c.into_owned()),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55006"), "erreur de copie inattendue : {copied:?}");
+    assert!(!rebuilt, "modèle reconstruit pour une erreur qui n'est pas « modèle absent »");
+    Ok(())
+}
