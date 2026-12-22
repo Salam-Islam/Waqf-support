@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use ammonia::Builder;
 use domain::limits;
 use mail::html::{Sanitized, sanitize};
-use mail::html_copies::cost;
+use mail::html_copies::{Cost, cost};
 use proptest::prelude::*;
 
 const FORMATTING: [&str; 14] =
@@ -99,6 +99,66 @@ fn ac_p1_t6_displaced_closing_tags_are_counted() {
             let html = format!("{left_open}{}", repeated.repeat(times));
             assert_eq!(covered(&html), Ok(()));
         }
+    }
+}
+
+/// Valeurs exactes sur de petits documents. Une copie de `<b>`, `<i>` ou `<a>` coûte 384 octets, sa longueur jusqu'au
+/// `>` (2), et 5 pour ce `>` ; un attribut 64 de plus.
+#[test]
+fn ac_p1_t6_exact_cost_of_small_documents() {
+    let one = 384 + 2 + 5;
+    for (html, copies) in [
+        // Rien n'est recopié sans texte ni balise après ; un texte ou un commentaire recopie ce qui est ouvert.
+        ("<b>", 0),
+        ("<b>x", 1),
+        ("<b></b>x", 0),
+        ("<b><!--x-->", 1),
+        ("<b><!--x-->y", 2),
+        ("<b></>", 1),
+        ("<b><![x]>", 1),
+        ("<b><b>x", 1 + 2),
+        // Une fermeture sans effet ne change rien ; croisée (huit tours), elle laisse tout ouvert.
+        ("<b></img></b>x", 0),
+        ("<b><i></b></i>x", 1 + 8 * 2 + 8 * 2 + 2),
+        // Un second `<a>` ferme de force le premier : neuf tours, et la fermeture du premier n'est plus certaine.
+        ("<i><a></a>x", 1 + 1),
+        ("<a><a>", 1 + 9),
+        ("<a><a></a></a>x", 1 + 9 + 8 + 1),
+        // Le premier `<a>` est déjà déplacé : le second ne déséquilibre pas le `<b>` qui l'entoure, seulement douteux.
+        ("<a><i></a><b><a></a></b>x", 1 + 8 * 2 + 2 + 3 + 9 * 3 + 8 * 3 + 2),
+        // Contenu brut : une balise à l'intérieur n'en est pas une.
+        ("<b><style><style></style>x", 1 + 1),
+        ("<b><script><i></script>x", 1 + 1),
+    ] {
+        assert_eq!(copied_bytes(html), copies * one, "{html}");
+    }
+}
+
+/// Attributs comptés comme l'analyse les lit, et leur coût dans une copie.
+#[test]
+fn ac_p1_t6_exact_attributes() {
+    for (html, attributes, escaped) in [
+        ("<b a b>", 2, 1),
+        ("<b a/c>", 2, 1),
+        ("<b a =x y>", 2, 1),
+        ("<b a= \"x y\">", 1, 3),
+        ("<b a=xy\"z w\">", 2, 3),
+        ("<b a=x c>", 2, 1),
+        ("<b a='&<'>", 1, 3),
+    ] {
+        let copied_bytes = 384 + 64 * attributes + html.len() - 1 + 5 * escaped;
+        assert_eq!(cost(&format!("{html}x")), Cost { copied_bytes, attributes }, "{html}");
+    }
+}
+
+/// Quand on ne sait plus où commencent les balises, chaque `<` est compté comme la mise en forme la plus chère.
+#[test]
+fn ac_p1_t6_exact_cost_when_giving_up() {
+    // `<![x a`, sept caractères avec l'espace finale : une balise, deux attributs possibles.
+    assert_eq!(copied_bytes("<svg><![x a "), (384 + 2 * 64 + 7 * 6) * 12);
+    assert_eq!(copied_bytes("<svg><![<a "), (2 * 384 + 64 + 6 * 6) * 23);
+    for (spaces, attributes) in [(1, 0), (8_192, 0), (8_193, 8_193)] {
+        assert_eq!(cost(&format!("<svg><![{}", " ".repeat(spaces))).attributes, attributes, "{spaces}");
     }
 }
 

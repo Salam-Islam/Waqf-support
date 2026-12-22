@@ -2,7 +2,7 @@
 //! que Dovecot ne montre jamais : un email présent que le serveur n'arrive pas à décrire ou à rendre. async-imap lit le
 //! `NO` final d'un `FETCH` comme un succès : seul ce qui manque dans la réponse le trahit. Données inventées.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -34,6 +34,10 @@ struct Mailbox {
     lying: BTreeSet<u32>,
     /// Email supprimé juste après avoir été décrit.
     deleted_after_listing: Option<u32>,
+    /// Tailles annoncées, si ce ne sont pas les vraies.
+    announced: BTreeMap<u32, usize>,
+    /// Email dont la lecture coupe la connexion.
+    cut: Option<u32>,
 }
 
 type Shared = Arc<Mutex<Mailbox>>;
@@ -78,7 +82,7 @@ fn answer(mailbox: &Mailbox, command: &str) -> (String, bool) {
             continue;
         }
         lines.push_str(&if size {
-            format!("* {n} FETCH (UID {uid} RFC822.SIZE {})\r\n", raw.len())
+            format!("* {n} FETCH (UID {uid} RFC822.SIZE {})\r\n", mailbox.announced.get(&uid).unwrap_or(&raw.len()))
         } else if headers {
             let head = format!("Message-ID: <{uid}@example.net>\r\n\r\n");
             format!("* {n} FETCH (UID {uid} BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{head})\r\n", head.len())
@@ -100,6 +104,9 @@ async fn converse(tcp: TcpStream, acceptor: TlsAcceptor, mailbox: Shared) {
             return;
         }
         let command = line.trim_end();
+        if mailbox.lock().is_ok_and(|m| m.cut.is_some_and(|uid| command.contains(&format!("{uid} BODY.PEEK[]")))) {
+            return;
+        }
         let tag = command.split(' ').next().unwrap_or_default();
         let (data, complete) = match command.split(' ').nth(1) {
             Some("SELECT" | "EXAMINE") => ("* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n".to_owned(), true),
@@ -152,7 +159,7 @@ async fn serve(test: &str, mailbox: Mailbox) -> R<(ImapIdleSource, Shared)> {
         host: "localhost".into(),
         port: listener.local_addr()?.port(),
         user: "test".into(),
-        junk_folder: None,
+        junk_folder: Some("Junk".into()),
         sent_folder: None,
     };
     let shared = Arc::new(Mutex::new(mailbox));
@@ -296,6 +303,47 @@ async fn ac_p1_t1_folder_blocked_beyond_the_wait_is_distinct() -> R<()> {
     assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await.err(), Some(SourceError::Unreadable));
     tokio::time::sleep(Duration::from_millis(350)).await;
     assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await.err(), Some(SourceError::Blocked));
+    Ok(())
+}
+
+/// La taille annoncée décide seule : au maximum, l'email est lu ; au-delà, il est « trop gros » sans être lu. Un email
+/// trop gros ne prouve pas que le serveur rend les emails : la taille ne demande que l'index.
+#[tokio::test]
+async fn ac_p1_t1_announced_size_decides_at_the_limit() -> R<()> {
+    let max = limits::MAX_RAW_EMAIL_BYTES;
+    let sizes = Mailbox { announced: BTreeMap::from([(11, max), (12, max + 1)]), ..mailbox([11, 12], &[], &[]) };
+    let (mut source, _server) = serve("sizes", sizes).await?;
+    let large = Fetched::TooLarge { uid: ImapUid::new(12).ok_or("nul")?, size: u64::try_from(max + 1)? };
+    assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await?.items(), [message(11)?, large.clone()]);
+    assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await?.items(), [large]);
+    let stuck = Mailbox { announced: BTreeMap::from([(12, max + 1)]), ..mailbox([11, 12], &[11], &[11]) };
+    let (source, _server) = serve("sizes-stuck", stuck).await?;
+    let mut source = source.with_patience(Duration::ZERO);
+    assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await.err(), Some(SourceError::Blocked));
+    Ok(())
+}
+
+/// Une connexion coupée est une panne, pas un email trop gros.
+#[tokio::test]
+async fn ac_p1_t1_lost_connection_is_not_a_large_email() -> R<()> {
+    let cut = Mailbox { cut: Some(11), ..mailbox([11, 12], &[], &[]) };
+    let (mut source, _server) = serve("cut", cut).await?;
+    assert_eq!(source.fetch(MailFolder::Inbox, after(10)?).await.err(), Some(SourceError::Unavailable));
+    Ok(())
+}
+
+/// L'attente d'un email survit à la relève de l'autre dossier, mais pas à une relève où il n'est plus dans la liste.
+#[tokio::test]
+async fn ac_p1_t1_unreadable_wait_kept_per_folder() -> R<()> {
+    let (source, _server) = serve("folders", mailbox([12, 13], &[12], &[12])).await?;
+    let mut source = source.with_patience(Duration::from_millis(500));
+    for folder in [MailFolder::Inbox, MailFolder::Junk] {
+        assert_eq!(source.fetch(folder, after(11)?).await.err(), Some(SourceError::Unreadable));
+        tokio::time::sleep(Duration::from_millis(550)).await;
+    }
+    assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await?.items().len(), 2);
+    assert_eq!(source.fetch(MailFolder::Inbox, after(12)?).await?.items(), [message(13)?]);
+    assert_eq!(source.fetch(MailFolder::Inbox, after(11)?).await.err(), Some(SourceError::Unreadable));
     Ok(())
 }
 

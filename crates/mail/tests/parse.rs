@@ -125,6 +125,9 @@ fn ac_p1_t3_every_text_part_kept_in_order() -> TestResult {
     let text = |t: &str| format!("Content-Type: text/plain\r\n\r\n{t}");
     let email = parsed(&mixed(&[&text("Avant"), PHOTO, &text(" "), PHOTO, &text("Apres")]))?;
     assert_eq!((email.text.as_deref(), email.attachments.len()), (Some("Avant\n\nApres"), 2));
+    // Un premier morceau vide disparaît, sans ligne vide à sa place.
+    let email = parsed(&mixed(&[&text(" "), PHOTO, &text("Salam")]))?;
+    assert_eq!(email.text.as_deref(), Some("Salam"));
     // Deux versions identiques du même texte ne s'affichent qu'une fois.
     let both = String::from_utf8(mixed(&[&text("Salam"), &text("Salam ")]))?.replace("/mixed", "/alternative");
     assert_eq!(parsed(both.as_bytes())?.text.as_deref(), Some("Salam"));
