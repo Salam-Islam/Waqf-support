@@ -65,13 +65,17 @@ fn app(pool: &PgPool) -> R<Router> {
 fn routes() -> R<BTreeSet<String>> {
     let source = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))?;
     let built = source.split_once("Ok(Router::new()").ok_or("routeur")?.1.split("\n}").next().ok_or("fin")?;
+    for mounted in [".merge(", ".nest(", ".nest_service(", ".route_service(", ".fallback_service("] {
+        assert!(!built.contains(mounted), "{mounted} : routes que ce test ne lit pas");
+    }
     let mut found = BTreeSet::new();
     for route in built.split(".route(").skip(1) {
         let path = route.trim_start().strip_prefix('"').and_then(|r| r.split('"').next()).ok_or("chemin")?;
         let methods: Vec<&str> =
             [("get(", "GET"), ("post(", "POST")].into_iter().filter(|(c, _)| route.contains(c)).map(|m| m.1).collect();
         assert!(!methods.is_empty(), "méthode non lue : {path}");
-        for other in ["put(", "delete(", "patch(", "any(", "on("] {
+        for other in ["put(", "delete(", "patch(", "any(", "on(", "head(", "options(", "trace(", "connect("] {
+            // Avec sa parenthèse : un gestionnaire nommé `login::options` n'est pas une méthode.
             assert!(!route.contains(other), "{other} sur {path} : à lire aussi par ce test");
         }
         found.extend(methods.into_iter().map(|method| format!("{method} {path}")));
@@ -118,7 +122,16 @@ impl Browser {
     /// La requête est-elle refusée faute de session ? Vérifie la forme du refus, ordinaire puis htmx.
     async fn refused(&self, route: &str) -> R<bool> {
         let (method, path) = route.split_once(' ').ok_or("route")?;
-        let uri = path.replace(['{', '}'], "");
+        // Valeurs bien formées : la réponse vient de la garde de session, pas d'un chemin illisible.
+        let uri = path
+            .split('/')
+            .map(|part| match part {
+                "{number}" => "WS-1",
+                part if part.starts_with('{') => "00000000-0000-0000-0000-000000000000",
+                part => part,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
         let text = |headers: &HeaderMap, name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let (status, headers, body) = self.send(method, &uri, &[]).await?;
         let to_login = text(&headers, "location").is_some_and(|to| to.starts_with("/login?next="));
