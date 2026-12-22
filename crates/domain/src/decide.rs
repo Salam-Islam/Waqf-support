@@ -6,6 +6,7 @@ use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Prior
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::locale::Locale;
+use crate::sla::auto_due;
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -70,7 +71,7 @@ pub enum State {
     Opened(Box<Conversation>),
 }
 
-/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed` (voir sa note). L'ouverture et `MarkSpamBySystem` (email
+/// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed`, `AutoResolve` et `AutoClose` (voir leur note). L'ouverture et `MarkSpamBySystem` (email
 /// relevé dans les indésirables, F-MAIL-IN-1) viennent du job de réception (`CanIngest`).
 /// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
 /// conversation (P1-T5), seulement si sa catégorie rouvre (P1-T4 `effects`).
@@ -155,6 +156,12 @@ pub enum Command {
     /// porte déjà. Refusée avant `until` ou hors de « reportée », elle ne donne à personne plus que ce que le temps
     /// aurait donné (et tout agent qui traite la demande peut déjà la réveiller plus tôt par `Unsnooze`).
     WakeSnoozed,
+    /// En attente du client depuis `AUTO_RESOLVE_AFTER` (P2-T4, F-CONV-4) : la demande passe à Résolue, au nom du
+    /// système. Sans capacité pour la même raison que `WakeSnoozed` : refusée avant l'échéance ou hors de « en attente ».
+    AutoResolve,
+    /// Résolue depuis `AUTO_CLOSE_AFTER` (P2-T4, F-CONV-4) : la demande passe à Fermée, au nom du système. Sans
+    /// capacité, refusée avant l'échéance ou hors de « résolue ».
+    AutoClose,
 }
 
 /// Événements : identifiants et énumérations seulement, aucune donnée personnelle (ARCHITECTURE §6).
@@ -207,7 +214,9 @@ fn command_actor(command: &Command) -> Actor {
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. }
         | Command::SetLanguageFromEmail { .. }
-        | Command::WakeSnoozed => Actor::System,
+        | Command::WakeSnoozed
+        | Command::AutoResolve
+        | Command::AutoClose => Actor::System,
         Command::NotSpam { cap } => Actor::Agent(cap.agent()),
         Command::AddNote { cap } => Actor::Agent(cap.agent()),
         Command::SendPublicReply { cap, .. } => Actor::Agent(cap.agent()),
@@ -286,6 +295,11 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::Reopen { .. } => Trigger::Reopen,
         Command::Unsnooze { .. } => Trigger::Unsnooze,
         Command::WakeSnoozed => Trigger::Timer,
+        Command::AutoResolve | Command::AutoClose if !auto_due(&conversation.status, now) => {
+            return Err(DomainError::InvalidTransition);
+        }
+        Command::AutoResolve => Trigger::AutoResolve,
+        Command::AutoClose => Trigger::AutoClose,
         Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
         Command::NotSpam { .. } => Trigger::NotSpam,
         Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },

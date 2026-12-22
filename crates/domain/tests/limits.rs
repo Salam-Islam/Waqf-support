@@ -110,3 +110,10 @@ fn ac_p2_t10_hold_limits() {
     assert_eq!(limits::HOLD_BATCH_MAX, 50);
     assert_eq!(limits::SEND_MODE_HOLD_MAX, 1000);
 }
+
+/// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
+#[test]
+fn ac_p2_t4_auto_delays_match_spec() {
+    assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
+    assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
+}
