@@ -67,6 +67,7 @@ fn ac_p0_t8b_recovery_codes_shown_once_and_hashed() -> R<()> {
 fn ac_p5_t14_access_reset_code_read_back() -> R<()> {
     let origin = web::PublicOrigin::parse("https://support.example.org")?;
     let (link, hash) = AccessResetLink::generate(&origin).ok_or("aléa indisponible")?;
+    assert_eq!(format!("{link:?}"), "AccessResetLink(<masqué>)");
     let code = link.as_str().strip_prefix("https://support.example.org/login#recovery=").ok_or("lien inattendu")?;
     assert_eq!(RecoveryCodeHash::of_code(&parse_code(code).ok_or("code illisible")?), hash);
     assert!(!format!("{link:?}").contains(code));
