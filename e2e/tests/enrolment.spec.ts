@@ -3195,6 +3195,7 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
   // P2-T21 (audit W1 à W3) : un geste refusé ou perdu se dit à l'agent, la page reste en place et son texte aussi. Une
   // session finie ramène à la connexion puis à la même page, mais jamais en effaçant un texte que l'onglet ne garde pas.
   const number = replyableConversation("Refus dits");
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')"); // avancé par le test du compteur
   const said = {
     fr: { stale: "Cette page date d'avant", session: "Votre session est terminée", failed: "Le serveur a eu un problème", network: "Pas de réponse du serveur" },
     ar: { stale: "هذه الصفحة أقدم", session: "انتهت جلستك", failed: "حدثت مشكلة في الخادم", network: "لا رد من الخادم" },
