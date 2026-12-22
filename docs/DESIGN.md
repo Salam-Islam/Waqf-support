@@ -8,13 +8,10 @@ Ce document dit **à quoi l'interface doit ressembler et pourquoi**. Il sert de 
 
 - **Existe** (dans le code) : la coquille cible en trois zones (P1-T21b, section 2), la demande en deux moitiés, contact et nous (P1-T21c, section 2) ; pour le reste, l'habillage « Manuscrit »,
   décrit des sections 1 à 9 ci-dessous.
-- **Prévu** (validé par le propriétaire le 19 déc. 2026, sur maquette) : la direction « on parle, l'outil prépare, une personne décide ».
-  Trois zones (la file dans un volet repliable, le contact, nous), une barre de parole, toute proposition en pointillé à sa vraie place,
-  et chaque geste faisable à la voix, au clavier et à la souris. Règles, mesures, états et ordre de développement : `docs/design/CIBLE.md`,
-  avec `docs/design/jetons.css` (couleurs, caractères, mesures) et `docs/design/systeme.css` (composants de référence).
-  Vue d'ensemble des 19 écrans : `docs/images/design-cible-ensemble.jpg`.
-- Règle de passage : la tâche P1-T21 du PLAN remplace l'existant lot par lot. Chaque lot met à jour les sections ci-dessous qu'il
-  remplace, dans la même PR. Une nouvelle interface suit la cible ; une retouche d'un écran existant suit encore les sections 1 à 9.
+- **En cours** (validé par le propriétaire le 22 déc. 2026, sur maquette) : la direction `docs/design/DIRECTION.md`, un seul flux au lieu
+  des deux moitiés. La tâche P1-T22 du PLAN la met en place lot par lot ; chaque lot met à jour les sections qu'il remplace. **Fait** : les
+  couleurs, arrondis et boutons communs (T22a). Un écran pas encore refait garde sa disposition, décrite en section 2.
+- `docs/design/CIBLE.md` (19 déc. 2026) est remplacée ; les renvois « CIBLE » ci-dessous datent les règles des écrans pas encore refaits.
 - Ce qui ne change pas : la section 7 (règles de construction liées à la sécurité), la section 8, WCAG 2.2 AA, l'arabe de droite à gauche,
   et l'interdit de tout ornement autre que géométrique.
 
@@ -39,11 +36,11 @@ rester utilisable et ne jamais déborder sur un téléphone.
 - Le volet est sur fond de nuit (`--nuit`) ; le contact sur `--lettre`, nous sur `--papier` : les fonds séparent, aucun trait.
 - Contact (P1-T21c) : pas de bulle ni d'initiale ; au-dessus de chaque message, son auteur et l'heure. Le contact parle en
   Markazi Text (20 px), notre réponse passée garde la voix de l'outil, en retrait derrière un trait. Son dernier message,
-  court et dernier du fil, s'affiche en 34 px (20 px sous 48 rem). « adresse inconnue » est la seule alerte à pans coupés.
+  court et dernier du fil, s'affiche en 34 px (20 px sous 48 rem). « adresse inconnue » est écrite sur fond rouge clair.
 - Nous (P1-T21c) : « Ouverte · urgente · à moi » sur une ligne (la reprise d'une demande en pause aussi) ; les détails
   (assignation, priorité, langue, étiquettes, autres actions, contact, demandes récentes) restent derrière « + Détails »,
   que les touches `a`, `p`, `t` et la palette ouvrent d'elles-mêmes. Le destinataire reste écrit au-dessus du champ.
-  Un seul bouton plein, « Envoyer à <nom> », à pans coupés (double anneau intérieur au clavier) ; Résoudre et Reporter
+  Un seul bouton plein, « Envoyer à <nom> » ; Résoudre et Reporter
   sont à trait. L'annulation de 10 s est dans la barre du bas de notre moitié, qui recevra la barre
   de parole (T21d2).
 - Présence (P1-T11c) : juste au-dessus du champ, en 13 px, les collègues sur la même demande ; « Nour écrit une
@@ -56,10 +53,10 @@ rester utilisable et ne jamais déborder sur un téléphone.
   le texte (trait plein en 200 ms, curseur à la fin). Ctrl Z jusqu'au texte d'avant vaut Écarter (actions en file
   comprises) ; une frappe pendant la lecture d'une seconde réponse adopte la première, et Écarter, écrit comme une
   saisie, se rattrape par Ctrl Z. L'insertion est annoncée (« Réponse proposée : Modifier ou Écarter, juste dessous »).
-  Avec le focus dans le champ, le contour de focus est lui aussi en pointillé. « Envoyer à » reste le seul bouton
+  Avec le focus dans le champ, un anneau lapis s'ajoute. « Envoyer à » reste le seul bouton
   plein, et reste un geste de la personne.
 - Barre de parole (P1-T21d2, CIBLE §7 et §9) : en bas de notre moitié, au-dessus de l'annulation de 10 s, un champ à
-  pans coupés de 11 px (trait dessiné par le fond, lapis et plus épais au focus), caché sans script. Entrée envoie la
+  trait (lapis au focus), caché sans script. Entrée envoie la
   phrase au serveur, qui dit ce qu'il a compris ; la ligne d'état dessous (`role="status"`) l'annonce. Un geste qui change
   la demande montre « Compris : <geste> » puis Valider et Annuler (boutons à trait, focus sur Valider, Échap annule) ;
   aller se fait tout de suite (« Fait : … ») ; une réponse type nommée arrive en proposition, sur sa propre ligne ; envoyer
@@ -107,7 +104,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   **Markazi Text** (la voix du contact, servie dès ce lot, appliquée au message par T21c) et **IBM Plex Mono** (les touches),
   licence SIL OFL 1.1, servies par l'application elle-même (`/static/*.woff2`, 7 fichiers, environ 188 Kio en tout ; chaque jeu,
   latin, latin étendu ou arabe, n'est téléchargé que s'il sert). Aucune police ne vient d'un autre site : rien ne change dans la CSP.
-  Repli sur les polices du système. Texte courant en 14 px, graisse 350 ; graisses permises : 250, 350, 500, 600
+  Repli sur les polices du système. Texte courant en 14 px, graisse 400 ; graisses permises : 400, 500, 600 (250 pour le grand compte de la file, jusqu'à T22c)
   (`docs/design/CIBLE.md` §4). Les tailles et les graisses des zones existantes (tableau ci-dessus, « gras », 600 et 700
   dans `waqf.css`) restent jusqu'au lot qui refait chaque zone.
 - Pas d'italique décoratif, pas de capitales sauf le petit titre de groupe.
@@ -118,16 +115,16 @@ rester utilisable et ne jamais déborder sur un téléphone.
   trait de 1 px (filets, intervalle entre deux lignes de liste) et 32 px (avatar, espace avant le pied de la zone des vues).
 - Séparations par un **trait de 1 px** ou par un fond légèrement différent, jamais les deux, jamais d'ombre portée
   décorative, jamais de cadre dans un cadre.
-- Cibles cliquables : 36 px de haut au moins pour les boutons, les listes de choix, les vues et les options de la palette ;
+- Cibles cliquables : 34 px de haut au moins pour les boutons (P1-T22a), 36 px pour les listes de choix, les vues et les options de la palette ;
   24 px au strict minimum pour un lien (WCAG 2.2, critère 2.5.8). « Me l'assigner » est un lien de 32 px.
 
 ## 4. Couleurs
 
-**Remplacé par P1-T21a (19 déc. 2026)** : les couleurs sont les jetons de la direction cible (`docs/design/CIBLE.md` §3),
-copiés à l'identique de `docs/design/jetons.json` dans `waqf.css` (le test `ac_p1_t21_tokens_match_design_reference` compare
-les deux, en clair et en sombre). Encre et papier pour le texte et les surfaces, **lapis** pour l'action, les liens, le focus et le
-proposé, **vermillon** pour l'exception à voir tout de suite, **safran** pour la prudence et la note interne. Plus de vert :
-une chose faite redevient de l'encre. Le thème sombre suit le système de l'agent (`prefers-color-scheme`).
+**Remplacé par P1-T22a (22 déc. 2026)** : couleurs, arrondis et ombre sont les jetons de `docs/design/jetons.json`, copiés à l'identique
+dans `waqf.css` (test `ac_p1_t21_tokens_match_design_reference`, en clair et en sombre) ; leurs rôles sont dans `docs/design/DIRECTION.md` §3.
+**Lapis** pour l'action, **rouge** pour l'urgent et le danger, **safran** pour la note interne et la prudence, **vert** pour ce qui est fait,
+**turquoise** réservé à l'IA et à la voix. Le thème sombre suit le système de l'agent (`prefers-color-scheme`). Boutons de 34 px à angles de 6 px,
+44 px au téléphone pour l'envoi ; plus de pan coupé ni de pilule ; barres de défilement fines.
 
 Le temps de la refonte, les anciens noms de `waqf.css` (`--bg`, `--accent`, `--gold`…) restent, mais chacun lit un jeton et
 n'a pas de valeur à lui ; les deux teintes de sélection sont le lapis dilué dans le papier (`color-mix`). Chaque lot de P1-T21
