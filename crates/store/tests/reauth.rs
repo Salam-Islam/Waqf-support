@@ -225,3 +225,25 @@ async fn ac_p0_t8b_reauth_needs_own_passkey_and_full_session() -> R<()> {
     assert_eq!(audited, 0, "rien d'écrit pour un refus");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (S6) : passkey retirée ailleurs pendant la ré-authentification (simulée par un déclencheur,
+/// entre l'ouverture de la nouvelle session et l'usage de la passkey) : refus, et rien n'est écrit. La session en
+/// cours reste ouverte.
+#[tokio::test]
+async fn ac_p2_t21b_refused_reauth_keeps_the_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, old) = agent(&pool, 1).await?;
+    let new = SessionHash::of_token(&[8; 32]);
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.retire() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+           'BEGIN DELETE FROM public.agent_passkeys WHERE agent_id = NEW.agent_id; RETURN NEW; END';
+         CREATE TRIGGER retire AFTER INSERT ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.retire()",
+    )
+    .execute(&mut *owner(&pool).await?)
+    .await?;
+    assert!(!reauth(&pool, &old, &new, id, 1, NOW + 1).await?);
+    assert!(!fresh(&pool, &old, NOW + 2).await?, "session en cours gardée, sans ré-authentification");
+    let left = sessions::find(&mut *app_rw(&pool).await?, &new, Timestamp::from_unix_micros(NOW + 2)?).await?;
+    assert!(left.is_none(), "pas de nouvelle session");
+    Ok(())
+}

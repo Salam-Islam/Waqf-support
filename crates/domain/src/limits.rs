@@ -440,6 +440,12 @@ pub const EVENTS_STREAMS_PER_AGENT_MAX: usize = 8;
 /// les délais d'inactivité habituels des relais.
 pub const EVENTS_STREAM_MAX_SECS: u64 = 300;
 pub const EVENTS_KEEPALIVE_SECS: u64 = 25;
+/// Session d'un flux `/events` : relue avant une annonce si la dernière lecture a au moins cet âge (P2-T21b). Une session
+/// révoquée ne reçoit donc plus rien au-delà.
+pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
+/// Attente au hasard, au plus, avant cette lecture : un changement réveille tous les flux au même instant. L'annonce
+/// reste sous les 2 s d'AC-INBOX-1.
+pub const EVENTS_SESSION_SPREAD: Duration = Duration::from_millis(250);
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).
@@ -711,3 +717,18 @@ pub const SEARCH_GROUP_SHOWN: usize = 3;
 pub const BULK_PICKS_MAX: usize = 50;
 pub const BULK_FORM_MAX_FIELDS: usize = BULK_PICKS_MAX + 8;
 pub const BULK_FORM_MAX_BYTES: usize = 16 * KIB;
+
+// Chiffres de l'équipe (P2-T6a, SPEC F-REPORT-1) : semaines UTC entières, au plus 13 à l'écran.
+pub const REPORT_WEEKS_MAX: u8 = 13;
+/// Tendance : écart à la moyenne de tant de semaines précédentes.
+pub const REPORT_TREND_WEEKS: u8 = 13;
+/// Stock par âge depuis l'ouverture : moins de 3 jours, de 3 à 7 jours (bornes comprises), plus de 7 jours.
+pub const REPORT_STOCK_YOUNG: Duration = Duration::from_hours(72);
+pub const REPORT_STOCK_OLD: Duration = Duration::from_hours(168);
+/// Réouverture : un retour au plus tant après la résolution (7 jours pile compris ; au 8ᵉ jour, plus rien).
+pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
+/// Faits de demandes lus au plus pour un calcul (demandes ouvertes dans la période ou qui ont pu y changer de statut) ;
+/// au-delà, le calcul est refusé plutôt que faux. Ordre de grandeur attendu : quelques centaines par semaine. La
+/// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
+/// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
+pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
