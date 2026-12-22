@@ -287,6 +287,8 @@ pub enum ReauthPurpose {
     RemovePasskey,
     /// Un geste de l'écran Équipe (P5-T14d2b) : rôle, droits en plus, désactivation.
     ManageTeam,
+    /// Effacement d'une personne (P2-T8b, D3).
+    ErasePerson,
 }
 
 /// Empreinte SHA-256 du jeton de ré-authentification et de l'action visée : on ne peut la construire qu'en hachant un
@@ -302,6 +304,7 @@ impl ReauthTokenHash {
             ReauthPurpose::RenewCodes => b"waqf:reauth:renew_codes:",
             ReauthPurpose::RemovePasskey => b"waqf:reauth:remove_passkey:",
             ReauthPurpose::ManageTeam => b"waqf:reauth:manage_team:",
+            ReauthPurpose::ErasePerson => b"waqf:reauth:erase_person:",
         };
         Self(Sha256::digest([purpose, token.as_slice()].concat()).into())
     }

@@ -4,7 +4,7 @@ description: Démarrer une tâche du PLAN (ex. /tache P1-T5)
 Tâche demandée : $ARGUMENTS
 
 1. Lis `CLAUDE.md`, puis la tâche $ARGUMENTS dans `docs/PLAN.md`, puis les sections de `docs/` qu'elle cite.
-2. Donne-moi en moins de 15 lignes :
+2. Donne-moi en moins de 10 lignes :
    - ce que tu vas faire ;
    - les fichiers touchés ;
    - la liste des tests d'acceptation et des propriétés que tu écriras en premier ;

@@ -108,7 +108,6 @@ where
     let start = reconcile::start(pool, mailbox.id).await?;
     let window = domain::reconcile::window(now, start);
     let since = window.since;
-    let held = reconcile::held(pool, mailbox.id).await?;
     let mut source = match connect(mailbox) {
         Ok(source) => source,
         Err(error) => return Ok(Err(error.code())),
@@ -119,13 +118,13 @@ where
     }
     let mut found = Found { covered_from: since, partial: window.partial, ..Found::default() };
     for folder in folders {
-        let held = held.iter().find(|(of, _)| *of == folder).map(|(_, mark)| *mark);
         let (open, mark) = match source.list_since(folder, since).await {
             Ok(listing) => {
                 let compared = reconcile::compare_folder(pool, mailbox.id, folder, &listing).await?;
                 let listed = u32::try_from(listing.emails.len()).map_err(|_| RepoError::Corrupt)?;
                 found.listed = found.listed.saturating_add(listed);
-                let mark = domain::reconcile::carry(Some(listing.uid_validity), compared.mark, held);
+                // Repère déjà joint à celui du rapport précédent, lu avec le curseur.
+                let mark = compared.mark;
                 // Un repère gardé dont les emails ne sont plus listés : il en reste au moins un.
                 let pending = compared.pending.max(u32::from(mark.is_some()));
                 found.pending = found.pending.saturating_add(pending);
@@ -136,7 +135,8 @@ where
             // période ne bouge pas tant qu'il n'est pas couvert (`open_since`), et son repère reste.
             Err(SourceError::TooMany) => {
                 found.partial = true;
-                (Some(since), domain::reconcile::carry(None, None, held))
+                let held = reconcile::held(pool, mailbox.id).await?;
+                (Some(since), held.into_iter().find(|(of, _)| *of == folder).map(|(_, mark)| mark))
             }
             Err(error) => return Ok(Err(error.code())),
         };

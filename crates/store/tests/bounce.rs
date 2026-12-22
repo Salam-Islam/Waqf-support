@@ -66,6 +66,7 @@ async fn ac_p2_t4_bounce_needs_a_recorded_handover() -> TestResult {
     let app = fixture(&pool).await?;
     run(&pool, "UPDATE outbound_emails SET recipient = 'erased@invalid'").await?;
     assert_eq!(found(&app, MAILBOX, &failed(REPLY_ID, CLIENT)).await?, None);
+    assert_eq!(found(&app, MAILBOX, &failed(REPLY_ID, "erased@invalid")).await?, None, "valeur d'effacement nommée");
     run(&pool, "DELETE FROM outbound_emails").await?;
     assert_eq!(found(&app, MAILBOX, &failed(REPLY_ID, CLIENT)).await?, None);
     Ok(())

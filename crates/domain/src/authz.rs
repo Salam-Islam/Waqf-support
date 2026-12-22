@@ -147,6 +147,36 @@ pub struct CanManageTeam {
     _p: Private,
 }
 
+/// Qui efface un contact : un agent qui a D3 (données d'une personne), ou le rejeu de la liste des effacements après
+/// une restauration (tâche `effacement`, sans agent derrière : l'auteur est `Actor::System`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eraser {
+    Agent(AgentId),
+    Replay,
+}
+
+/// D3 : effacer un contact (SPEC F-CONTACT-4). Geste irréversible : la route exige en plus une ré-authentification
+/// consommée dans la transaction de l'effacement (« clé », SPEC §0), comme la gestion de l'équipe.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CanErasePerson {
+    by: Eraser,
+    _p: Private,
+}
+
+impl CanErasePerson {
+    /// Réservé au rejeu de la liste des effacements (`jobs::erasure`). Interdit ailleurs par `disallowed-methods`
+    /// (`clippy.toml`) et par la garde textuelle `ac_p2_t8b_replay_capability_only_in_erasure_job`. Il ne fait que
+    /// refaire un effacement déjà décidé par un agent qui avait D3 : la liste ne contient que ces identifiants.
+    #[must_use]
+    pub fn for_erasure_replay() -> Self {
+        Self { by: Eraser::Replay, _p: Private }
+    }
+    #[must_use]
+    pub fn by(&self) -> Eraser {
+        self.by
+    }
+}
+
 /// Capacité **système** du job de réception (F-MAIL-IN-1) : ouvrir une conversation, classer un email en spam.
 /// Aucun agent derrière : l'auteur est `Actor::System`. Seul le job de réception la crée (`disallowed-methods`).
 #[derive(Debug, PartialEq, Eq)]
@@ -307,6 +337,11 @@ pub fn can_edit_shared_responses(p: &Principal) -> Result<CanEditSharedResponses
 /// D16 : gérer l'équipe des agents et des observateurs (et des administrateurs pour un propriétaire, D19).
 pub fn can_manage_team(p: &Principal) -> Result<CanManageTeam, Denied> {
     allow(p, Right::ManageTeam).map(|()| CanManageTeam { agent: p.agent, role: p.role, _p: Private })
+}
+
+/// D3 : données d'une personne (administrateur et propriétaire ; jamais un droit en plus).
+pub fn can_erase_person(p: &Principal) -> Result<CanErasePerson, Denied> {
+    allow(p, Right::PersonData).map(|()| CanErasePerson { by: Eraser::Agent(p.agent), _p: Private })
 }
 
 pub fn can_edit_bot(p: &Principal) -> Result<CanEditBot, Denied> {

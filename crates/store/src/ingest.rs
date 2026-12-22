@@ -180,10 +180,12 @@ pub async fn thread_index(
     if let TokenCheck::Valid(id) = token {
         candidates.push(id.to_string());
     }
+    // Une demande effacée (P2-T8b) n'est candidate à rien : l'email ouvre une demande neuve.
     let rows = sqlx::query(
         "SELECT c.id::text AS id, c.status::text AS status, EXISTS (SELECT 1 FROM contact_emails ce
                 WHERE ce.contact_id = c.contact_id AND ce.email = $2::citext) AS contact
-         FROM conversations c WHERE c.id = ANY($1::uuid[])",
+         FROM conversations c WHERE c.id = ANY($1::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.id = c.contact_id AND k.erased_at IS NOT NULL)",
     )
     .bind(&candidates)
     .bind(sender.map(EmailAddress::as_str))

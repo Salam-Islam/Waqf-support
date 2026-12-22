@@ -9,6 +9,9 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::KIB, 1024);
     assert_eq!(limits::MIB, 1_048_576);
     assert_eq!(limits::MAX_RAW_EMAIL_BYTES, 26_214_400); // 25 Mio, DATA_MODEL.md
+    assert_eq!(limits::ERASURE_LIST_MAX_BYTES, 4_194_304); // 4 Mio, P2-T8b
+    assert_eq!(limits::ERASURE_BATCH_MAX, 100);
+    assert_eq!(limits::ERASURE_BUSY_ALERT_PASSES, 60);
     // version, body, confirm, 5 étiquettes, assignation, statut (P1-T12e2), 5 fichiers joints (P1-T7d2)
     assert_eq!(limits::REPLY_FORM_MAX_FIELDS, 15);
     assert_eq!(limits::MAX_MIME_DEPTH, 20);
@@ -160,6 +163,18 @@ fn ac_p2_t10_reconcile_limits() {
     assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
     assert!(limits::RECONCILE_OVERLAP > limits::RECONCILE_UNPROCESSED_GRACE, "la marge couvre la grâce");
     assert!(limits::RECONCILE_PASS_BUDGET < limits::TASK_STALL_GRACE, "un passage tient dans le battement");
+}
+
+/// P2-T4c1 (F-SLA-1, F-CONV-4) : objectifs SLA, marge « bientôt », bornes des délais réglables.
+#[test]
+fn ac_p2_t4_sla_limits_match_spec() {
+    assert_eq!(limits::SLA_FIRST_RESPONSE_DEFAULT, std::time::Duration::from_hours(24));
+    assert_eq!(limits::SLA_RESOLUTION_DEFAULT, std::time::Duration::from_hours(72));
+    assert_eq!(limits::SLA_TARGET_MAX_HOURS, 8_760);
+    assert_eq!(limits::SLA_SOON_WITHIN, std::time::Duration::from_hours(4));
+    assert_eq!(limits::AUTO_RESOLVE_MIN_HOURS, 24);
+    assert_eq!(limits::AUTO_CLOSE_MIN_HOURS, 168);
+    assert_eq!(limits::AUTO_DELAY_MAX_HOURS, 8_760);
 }
 
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.

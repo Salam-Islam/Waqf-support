@@ -404,8 +404,10 @@ async fn ac_p2_t4_commit_aged_refused_after_inbound() -> TestResult {
     let quiet = aged(&pool, "pending", 0).await?;
     let wrote = aged(&pool, "pending", 0).await?;
     let due = now(168 * 3600)?;
-    let decided_quiet = decided(&repo, quiet, Command::AutoResolve, due).await?;
-    let decided_wrote = decided(&repo, wrote, Command::AutoResolve, due).await?;
+    let decided_quiet =
+        decided(&repo, quiet, Command::AutoResolve { delays: domain::sla::AutoDelays::default() }, due).await?;
+    let decided_wrote =
+        decided(&repo, wrote, Command::AutoResolve { delays: domain::sla::AutoDelays::default() }, due).await?;
     sqlx::query(
         "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
                     SELECT id, 'inbound', contact_id, 'x', status_since + interval '1 second'

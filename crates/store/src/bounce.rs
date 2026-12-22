@@ -16,7 +16,8 @@ use domain::audit::AuditActor;
 
 /// Où va l'avis `dsn` reçu par la boîte `mailbox`, s'il cite une réponse que cette boîte a remise au serveur de courrier
 /// et parle de l'adresse à laquelle elle a été remise en dernier (`outbound_emails`). `None` : l'avis suit le chemin
-/// ordinaire. Une adresse effacée (RGPD) ne correspond plus à rien.
+/// ordinaire. Une adresse effacée (RGPD, `erased@invalid`) ne correspond à rien, même si l'avis la nomme : sinon un faux
+/// avis viserait une demande effacée, que la base refuse d'écrire, et serait repris sans fin.
 pub async fn cited(
     conn: &mut PgConnection,
     mailbox: MailboxId,
@@ -28,7 +29,8 @@ pub async fn cited(
          FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
          JOIN LATERAL (SELECT recipient FROM outbound_emails WHERE message_id = m.id
                        ORDER BY handed_at DESC, id DESC LIMIT 1) handed ON true
-         WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND b.id = $2::uuid AND lower(b.reply_domain) = lower($3)",
+         WHERE m.id = $1::uuid AND m.kind = 'public_reply' AND b.id = $2::uuid AND lower(b.reply_domain) = lower($3)
+           AND handed.recipient <> 'erased@invalid'",
     )
     .bind(cited.message.to_string())
     .bind(mailbox.to_string())

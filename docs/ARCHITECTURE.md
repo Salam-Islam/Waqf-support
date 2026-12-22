@@ -129,7 +129,7 @@ Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
 
-**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `Principal`…). Précisions sur l'état réel :
+**Existe** — `domain::authz` (capacités `CanReply`, `CanIngest`, `CanRecordSend`, `CanManageTags`, `CanReception`, `CanEditSharedResponses`, `CanEditBot`, `CanPublishBot`, `CanResumeBot`, `CanManageTeam`, `CanErasePerson` (D3, ou rejeu de la liste des effacements par `jobs::erasure`), `Principal`…). Précisions sur l'état réel :
 `authn` crée le `Principal` depuis une session, avec le rôle et les droits en plus actifs lus par la même requête (P5-T14c1) ; chaque
 capacité demande un droit de SPEC §0 (`domain::rights`) ; tout rôle lit toutes les conversations (pas de portée de lecture : décision du 9 déc. 2026, SPEC §9) ;
 `Command::AddNote` existe dans `domain` mais **aucune route web** ne l'appelle (P1-T10). Le code ci-dessous est un schéma de la cible, pas une copie du code.
@@ -171,7 +171,7 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
   et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
   entré sans rouvrir depuis le début du statut (indésirable, avis de retard ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
-  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais sont des constantes (`domain::limits`), pas encore un réglage (P2-T4c).
+  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais se règlent (`auto_resolve_hours`, `auto_close_hours` : `domain::sla::AutoDelays`, bornés, portés par les commandes ; P2-T4c1).
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
 ```rust

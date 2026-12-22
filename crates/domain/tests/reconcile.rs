@@ -5,7 +5,8 @@ use domain::limits::{
 };
 use domain::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
 use domain::reconcile::{
-    Compared, PendingMark, Seen, Window, carry, check_listed, compare, fetch_sets, imap_date, search_date, window,
+    Compared, Listing, PendingMark, Seen, Window, carry, check_listed, compare, fetch_sets, imap_date, search_date,
+    window,
 };
 use domain::timestamp::Timestamp;
 
@@ -244,17 +245,34 @@ fn ac_p2_t10_window_from_an_unknown_arrival_is_capped() -> R {
 }
 
 /// Le repère d'un dossier pas encore relevé au rapport précédent est gardé, même si ses emails ne sont plus listés
-/// (sortis de la recherche) : le plus grand UID et la plus ancienne arrivée des deux. Il tombe quand le dossier est
-/// renuméroté ; un dossier sauté (pas listé) le garde.
+/// (sortis de la recherche) : le plus grand UID et la plus ancienne arrivée des deux. Un dossier renuméroté ne le fait
+/// pas tomber : il passe à la nouvelle UIDVALIDITY avec son arrivée et le plus grand UID du dossier (à défaut le plus
+/// grand listé, à défaut 1). Il tombe quand le curseur de la relève a cette UIDVALIDITY et a atteint cet UID.
 #[test]
 fn ac_p2_t10_pending_mark_is_carried() -> R {
     let at = |micros: i64| Timestamp::from_unix_micros(micros);
     let held = mark(7, 3, at(10)?)?;
-    assert_eq!(carry(Some(validity(7)?), None, Some(held)), Some(held));
-    assert_eq!(carry(Some(validity(7)?), Some(mark(7, 9, at(50)?)?), Some(held)), Some(mark(7, 9, at(10)?)?));
-    assert_eq!(carry(Some(validity(7)?), Some(mark(7, 2, at(5)?)?), Some(held)), Some(mark(7, 3, at(5)?)?));
-    assert_eq!(carry(Some(validity(8)?), None, Some(held)), None);
-    assert_eq!(carry(None, None, Some(held)), Some(held));
-    assert_eq!(carry(Some(validity(7)?), None, None), None);
+    let folder = |v: u32, top: Option<u32>| -> Result<Listing, &'static str> {
+        Ok(Listing { uid_validity: validity(v)?, last_uid: top.map(uid).transpose()?, emails: Vec::new() })
+    };
+    let seven = folder(7, Some(9))?;
+    assert_eq!(carry(&seven, None, None, Some(held)), Some(held));
+    assert_eq!(carry(&seven, None, Some(mark(7, 9, at(50)?)?), Some(held)), Some(mark(7, 9, at(10)?)?));
+    assert_eq!(carry(&seven, None, Some(mark(7, 2, at(5)?)?), Some(held)), Some(mark(7, 3, at(5)?)?));
+    assert_eq!(carry(&seven, None, None, None), None);
+    // Renuméroté : le repère prend le plus grand UID du dossier (UIDNEXT − 1), ou à défaut le plus grand listé, ou 1.
+    assert_eq!(carry(&folder(8, Some(400))?, None, None, Some(held)), Some(mark(8, 400, at(10)?)?));
+    assert_eq!(
+        carry(&folder(8, Some(400))?, None, Some(mark(8, 9, at(50)?)?), Some(held)),
+        Some(mark(8, 400, at(10)?)?)
+    );
+    assert_eq!(carry(&folder(8, None)?, None, Some(mark(8, 9, at(50)?)?), Some(held)), Some(mark(8, 9, at(10)?)?));
+    let listed = Listing { emails: vec![(uid(12)?, None, None), (uid(5)?, None, None)], ..folder(8, None)? };
+    assert_eq!(carry(&listed, None, None, Some(held)), Some(mark(8, 12, at(10)?)?));
+    assert_eq!(carry(&folder(8, None)?, None, None, Some(held)), Some(mark(8, 1, at(10)?)?));
+    // Une relève qui a adopté la nouvelle numérotation sans aller jusqu'au bout le garde ; jusqu'au bout, il tombe.
+    let at_20 = cursor(8, 20)?;
+    assert_eq!(carry(&folder(8, Some(400))?, at_20, None, Some(held)), Some(mark(8, 400, at(10)?)?));
+    assert_eq!(carry(&folder(8, Some(400))?, cursor(8, 400)?, None, Some(held)), None);
     Ok(())
 }

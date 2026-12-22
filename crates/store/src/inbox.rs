@@ -5,6 +5,7 @@
 
 use domain::conversation::Priority;
 use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::sla::SlaPolicy;
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
@@ -38,6 +39,67 @@ pub struct InboxRow {
     pub reply_ready: bool,
     /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
     pub mention_unseen: bool,
+    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte, lue par `conversation_sla` (migration 0090).
+    #[sqlx(try_from = "Option<String>")]
+    pub sla: SlaMark,
+}
+
+/// Où en est une demande vis-à-vis de ses échéances SLA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlaMark {
+    /// Aucune échéance proche, ou demande qui n'est pas ouverte.
+    OnTime,
+    /// Prochaine échéance dans `SLA_SOON_WITHIN`.
+    Soon,
+    /// Échéance passée.
+    Late,
+}
+
+impl TryFrom<Option<String>> for SlaMark {
+    type Error = &'static str;
+
+    fn try_from(value: Option<String>) -> Result<Self, Self::Error> {
+        match value.as_deref() {
+            None => Ok(Self::OnTime),
+            Some("soon") => Ok(Self::Soon),
+            Some("late") => Ok(Self::Late),
+            Some(_) => Err("état SLA inconnu"),
+        }
+    }
+}
+
+/// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture. La règle
+/// est écrite une seule fois, dans la fonction SQL `conversation_sla` (migration 0090) ; les colonnes `*_due_at`
+/// restent vides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlaClock {
+    pub policy: SlaPolicy,
+    pub now: Timestamp,
+}
+
+impl SlaClock {
+    /// Paramètres liés à la requête. Au-delà du plus grand instant représentable, la fin de « bientôt » y est ramenée.
+    fn binds(self) -> SlaBinds {
+        let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
+        let targets = Priority::ALL.map(|p| (p.as_str(), self.policy.targets(p)));
+        let soon = self.now.checked_add(limits::SLA_SOON_WITHIN).unwrap_or(Timestamp::MAX);
+        SlaBinds {
+            priorities: targets.iter().map(|(p, _)| *p).collect(),
+            first: targets.iter().map(|(_, t)| micros(t.first_response())).collect(),
+            resolve: targets.iter().map(|(_, t)| micros(t.resolution())).collect(),
+            now: self.now.as_unix_micros(),
+            soon: soon.as_unix_micros(),
+        }
+    }
+}
+
+/// Priorités et leurs objectifs de première réponse et de résolution (µs), maintenant et fin de « bientôt » (µs UTC).
+struct SlaBinds {
+    priorities: Vec<&'static str>,
+    first: Vec<i64>,
+    resolve: Vec<i64>,
+    now: i64,
+    soon: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,13 +129,16 @@ pub async fn list(
     me: AgentId,
     after: Option<ConversationNumber>,
     filter: ListFilter,
+    sla: SlaClock,
 ) -> Result<InboxPage, RepoError> {
+    let sla = sla.binds();
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     // `page` choisit d'abord les demandes de la page ; contact, aperçu et marques ne sont lus que pour elles, et non
     // pour toute la vue avant le tri (budget de vitesse, P2-T20). Tri « récentes » : le curseur est une comparaison de
     // lignes, que l'index `(status, updated_at DESC, id DESC)` sait suivre ; un numéro inconnu la rend nulle (page vide).
     let mut rows: Vec<InboxRow> = sqlx::query_as(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
+         sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
            SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
@@ -87,6 +152,8 @@ pub async fn list(
                    WHEN 'snoozed' THEN c.status = 'snoozed'
                    WHEN 'mentions' THEN EXISTS (SELECT 1 FROM note_mentions nm
                                                 WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid)
+                   WHEN 'late' THEN c.status = 'open' AND c.id IN (SELECT s.conversation_id FROM sla s WHERE s.sla = 'late')
+                   WHEN 'soon' THEN c.status = 'open' AND c.id IN (SELECT s.conversation_id FROM sla s WHERE s.sla = 'soon')
                    ELSE false
                  END
              AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
@@ -123,7 +190,8 @@ pub async fn list(
                 EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
                         AND d.body IS NOT NULL) AS reply_ready,
                 EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid
-                        AND nm.seen_at IS NULL) AS mention_unseen
+                        AND nm.seen_at IS NULL) AS mention_unseen,
+                (SELECT s.sla FROM sla s WHERE s.conversation_id = c.id) AS sla
          FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
@@ -159,6 +227,11 @@ pub async fn list(
         Some(LanguageFilter::Unknown) | None => None,
     })
     .bind(filter.language == Some(LanguageFilter::Unknown))
+    .bind(&sla.priorities)
+    .bind(&sla.first)
+    .bind(&sla.resolve)
+    .bind(sla.now)
+    .bind(sla.soon)
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -192,13 +265,18 @@ pub struct ViewCounts {
     pub mine_ready: i64,
     /// Demandes, de tout statut, où une mention de moi n'est pas encore lue (P1-T10c).
     pub mentions: i64,
+    /// Demandes en retard et bientôt en retard (P2-T4c, `conversation_sla`, comme la liste).
+    pub late: i64,
+    pub soon: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
 /// `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test les compare).
-pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, RepoError> {
+pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Result<ViewCounts, RepoError> {
+    let sla = sla.binds();
     let counts = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
+        "WITH sla AS MATERIALIZED (SELECT * FROM conversation_sla($2, $3, $4, $5, $6))
+         SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
                 count(*) FILTER (WHERE c.status = 'open') AS open,
@@ -207,11 +285,18 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, 
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid AND EXISTS (SELECT 1 FROM drafts d
                     WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
-                 WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions
+                 WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
+                (SELECT count(*) FILTER (WHERE s.sla = 'late') FROM sla s) AS late,
+                (SELECT count(*) FILTER (WHERE s.sla = 'soon') FROM sla s) AS soon
          FROM conversations c
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
     .bind(me.to_string())
+    .bind(&sla.priorities)
+    .bind(&sla.first)
+    .bind(&sla.resolve)
+    .bind(sla.now)
+    .bind(sla.soon)
     .fetch_one(conn)
     .await?;
     Ok(counts)

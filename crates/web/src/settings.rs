@@ -36,6 +36,8 @@ pub struct Settings {
     pub allowed_links: domain::response::AllowedLinks,
     /// Délai d'annulation d'une réponse (P1-T9c5) : la réponse part à sa fin.
     pub reply_cancel: domain::reply::CancelWindow,
+    /// Objectifs SLA par priorité (F-SLA-1, P2-T4c) : marques et vues « En retard » et « Bientôt en retard ».
+    pub sla: domain::sla::SlaPolicy,
 }
 
 /// Origine publique du service (`https://support.example.org`), comparée à l'en-tête `Origin` des requêtes qui modifient un état.

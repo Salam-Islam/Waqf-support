@@ -83,11 +83,75 @@ struct Config {
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
+    /// Auto-résolution (P2-T4c) : heures en attente du client, de 24 à 8 760. Absent : 168.
+    #[serde(default)]
+    auto_resolve_hours: Option<u32>,
+    /// Auto-clôture (si `auto_close = true`) : heures après la résolution, de 168 à 8 760. Absent : 720.
+    #[serde(default)]
+    auto_close_hours: Option<u32>,
+    /// Objectifs SLA par priorité (F-SLA-1, tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`). Une
+    /// priorité absente garde 24 h pour la première réponse et 72 h pour la résolution.
+    #[serde(default)]
+    sla: SlaConfig,
+}
+
+/// Les tables `[sla.<priorité>]` de la configuration.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlaConfig {
+    low: Option<SlaHours>,
+    normal: Option<SlaHours>,
+    high: Option<SlaHours>,
+    urgent: Option<SlaHours>,
+}
+
+/// Un objectif : les deux durées, en heures, de 1 à 8 760 ; la première réponse ne vient pas après la résolution.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlaHours {
+    first_response_hours: u32,
+    resolution_hours: u32,
 }
 
 /// Le réglage `auto_close` de la configuration.
 fn auto_close(config: &Config) -> jobs::timers::AutoClose {
     if config.auto_close { jobs::timers::AutoClose::On } else { jobs::timers::AutoClose::Off }
+}
+
+/// Les réglages `auto_resolve_hours` et `auto_close_hours` (P2-T4c).
+fn auto_delays(config: &Config) -> Result<domain::sla::AutoDelays> {
+    let defaults = domain::sla::AutoDelays::default();
+    let hours = |delay: std::time::Duration| u32::try_from(delay.as_secs() / 3600).unwrap_or(u32::MAX);
+    let resolve = config.auto_resolve_hours.unwrap_or(hours(defaults.resolve_after()));
+    let close = config.auto_close_hours.unwrap_or(hours(defaults.close_after()));
+    domain::sla::AutoDelays::from_hours(resolve, close)
+        .context("auto_resolve_hours : de 24 à 8 760 ; auto_close_hours : de 168 à 8 760")
+}
+
+/// Les objectifs `[sla.<priorité>]` (F-SLA-1, P2-T4c).
+fn sla_policy(config: &Config) -> Result<domain::sla::SlaPolicy> {
+    use domain::conversation::Priority;
+    let set = &config.sla;
+    let given = [
+        (Priority::Low, &set.low),
+        (Priority::Normal, &set.normal),
+        (Priority::High, &set.high),
+        (Priority::Urgent, &set.urgent),
+    ];
+    let mut policy = domain::sla::SlaPolicy::default();
+    for (priority, hours) in given {
+        if let Some(hours) = hours {
+            let targets = domain::sla::SlaTargets::from_hours(hours.first_response_hours, hours.resolution_hours)
+                .with_context(|| {
+                    format!(
+                        "sla.{} : de 1 à 8 760 heures, première réponse au plus égale à la résolution",
+                        priority.as_str()
+                    )
+                })?;
+            policy = policy.with(priority, targets);
+        }
+    }
+    Ok(policy)
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -451,6 +515,9 @@ async fn process(
     });
     // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt, son propre battement.
     let mut purge_pause = pause.named("purge_pieces_jointes");
+    // Suites de l'effacement d'un contact (P2-T8b) : liste hors base dans ce dossier, rejeu, contenus à supprimer.
+    let mut erasure_pause = pause.named("effacement");
+    let erasures = jobs::erasure::ErasureList::in_dir(&dir);
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
@@ -461,13 +528,19 @@ async fn process(
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
+        jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
         rendering,
     );
     Exit::Stopped
 }
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
-async fn wake_snoozed(pool: sqlx::PgPool, close: jobs::timers::AutoClose, mut pause: StopPause) -> Exit {
+async fn wake_snoozed(
+    pool: sqlx::PgPool,
+    close: jobs::timers::AutoClose,
+    delays: domain::sla::AutoDelays,
+    mut pause: StopPause,
+) -> Exit {
     // Purge des brouillons oubliés (P1-T12f) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
     // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
@@ -476,7 +549,7 @@ async fn wake_snoozed(pool: sqlx::PgPool, close: jobs::timers::AutoClose, mut pa
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
-        jobs::timers::run_auto_status(&repo, &web::SystemClock, close, &mut aging_pause),
+        jobs::timers::run_auto_status(&repo, &web::SystemClock, close, delays, &mut aging_pause),
     );
     Exit::Stopped
 }
@@ -1001,6 +1074,15 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
     }
 
+    // Réglages des échéances lus avant de lancer la moindre tâche : un réglage refusé arrête `app` tout de suite, au
+    // lieu de faire relancer en boucle une tâche par le superviseur (relecture de la PR 291).
+    let delays = auto_delays(&config)?;
+    tracing::info!(
+        auto_resolve_secs = delays.resolve_after().as_secs(),
+        auto_close_secs = delays.close_after().as_secs(),
+        auto_close = config.auto_close,
+        "délais d'auto-résolution et d'auto-clôture"
+    );
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1010,6 +1092,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         conversation_prefix,
         allowed_links: allowed_links(&config)?,
         reply_cancel: reply_cancel(&config)?,
+        sla: sla_policy(&config)?,
     };
     let options = database_options(&config, "db_password")?;
     check_role_at_startup(options.clone()).await?;
@@ -1097,7 +1180,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     {
         let (pool, close) = (jobs_pool.clone(), auto_close(&config));
-        let start = move |pause| wake_snoozed(pool.clone(), close, pause);
+        let start = move |pause| wake_snoozed(pool.clone(), close, delays, pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
     let changes = store::realtime::Changes::default();
@@ -1156,9 +1239,9 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        auto_close, check_found, check_mailboxes, finish_tasks, images_retry, log_filter, log_panics_without_payload,
-        parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from, serve_logs, serve_until_stopped,
-        shutdown_grace, spawn_supervised,
+        auto_close, auto_delays, check_found, check_mailboxes, finish_tasks, images_retry, log_filter,
+        log_panics_without_payload, parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from,
+        serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1381,6 +1464,39 @@ mod tests {
         let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close = true\n"))?;
         assert_eq!(auto_close(&config), jobs::timers::AutoClose::On);
         assert!(parse_config(&format!("{staging}\nautoclose = true\n")).is_err());
+        Ok(())
+    }
+
+    /// P2-T4c : délais d'auto-statut et objectifs SLA réglables. Absents : les défauts (168 h, 720 h ; 24 h, 72 h) ;
+    /// hors bornes ou faute de frappe : refusés au démarrage.
+    #[test]
+    fn ac_p2_t4_config_delays_and_sla() -> anyhow::Result<()> {
+        use domain::conversation::Priority;
+        use domain::sla::{AutoDelays, SlaPolicy, SlaTargets};
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(auto_delays(&config)?, AutoDelays::default());
+        assert_eq!(sla_policy(&config)?, SlaPolicy::default());
+        let set = "auto_resolve_hours = 48\nauto_close_hours = 336\n[sla.urgent]\nfirst_response_hours = 4\nresolution_hours = 24\n";
+        let (config, _, _, _) = parse_config(&format!("{staging}\n{set}"))?;
+        assert_eq!(auto_delays(&config)?, AutoDelays::from_hours(48, 336)?);
+        let urgent = SlaTargets::from_hours(4, 24)?;
+        assert_eq!(sla_policy(&config)?, SlaPolicy::default().with(Priority::Urgent, urgent));
+        let (config, _, _, _) = parse_config(&format!("{staging}\nauto_resolve_hours = 1\n"))?;
+        assert!(auto_delays(&config).is_err(), "sous le plancher de 24 h");
+        let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close_hours = 100\n"))?;
+        assert!(auto_delays(&config).is_err(), "sous le plancher de 168 h");
+        let late = "[sla.low]\nfirst_response_hours = 80\nresolution_hours = 72\n";
+        let (config, _, _, _) = parse_config(&format!("{staging}\n{late}"))?;
+        assert!(sla_policy(&config).is_err(), "première réponse après la résolution");
+        assert!(
+            parse_config(&format!("{staging}\n[sla.critique]\nfirst_response_hours = 1\nresolution_hours = 2\n"))
+                .is_err()
+        );
+        assert!(
+            parse_config(&format!("{staging}\n[sla.high]\nfirst_response_hours = 1\n")).is_err(),
+            "objectif incomplet"
+        );
         Ok(())
     }
 

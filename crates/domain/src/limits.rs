@@ -80,6 +80,16 @@ pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 pub const DRAFT_PURGE_BATCH_MAX: i64 = 1_000;
 /// Brouillons : pause entre deux passages de la purge.
 pub const DRAFT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
+/// Effacement d'un contact (P2-T8b) : la tâche `effacement` passe toutes les `ERASURE_POLL_INTERVAL`. À chaque passage,
+/// au plus `ERASURE_BATCH_MAX` identifiants copiés dans la liste hors base et contenus supprimés du stockage (la suite
+/// au passage suivant) ; le rejeu essaie chaque contact de la liste pas encore effacé, borné par la liste. La liste se lit jusqu'à `ERASURE_LIST_MAX_BYTES` (4 Mio, plus de 100 000
+/// identifiants) : au-delà, le rejeu est refusé avec une alerte, jamais tronqué en silence.
+pub const ERASURE_POLL_INTERVAL: Duration = Duration::from_secs(60);
+pub const ERASURE_BATCH_MAX: u16 = 100;
+pub const ERASURE_LIST_MAX_BYTES: usize = 4 * MIB;
+/// Passages de suite où un contact à effacer de nouveau est refusé (réponse en file, email en cours) avant une alerte
+/// (P2-T8b, relecture de la PR 299) : une heure au rythme de `ERASURE_POLL_INTERVAL`, puis toutes les heures.
+pub const ERASURE_BUSY_ALERT_PASSES: u32 = 60;
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).
@@ -122,6 +132,18 @@ pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// La tâche `echeances` les applique au même rythme et par les mêmes pages bornées que le réveil (`WAKE_*`).
 pub const AUTO_RESOLVE_AFTER: Duration = Duration::from_hours(168);
 pub const AUTO_CLOSE_AFTER: Duration = Duration::from_hours(720);
+/// Bornes des délais réglables (P2-T4c, `auto_resolve_hours`, `auto_close_hours`), en heures. Le plancher évite qu'un
+/// réglage trop court résolve ou ferme en masse au premier passage (la clôture est irréversible).
+pub const AUTO_RESOLVE_MIN_HOURS: u32 = 24;
+pub const AUTO_CLOSE_MIN_HOURS: u32 = 168;
+pub const AUTO_DELAY_MAX_HOURS: u32 = 8_760;
+/// Objectifs SLA par défaut (F-SLA-1), comptés depuis l'ouverture de la demande, en durées écoulées UTC.
+pub const SLA_FIRST_RESPONSE_DEFAULT: Duration = Duration::from_hours(24);
+pub const SLA_RESOLUTION_DEFAULT: Duration = Duration::from_hours(72);
+/// Un objectif réglé va de 1 h à `SLA_TARGET_MAX_HOURS` (un an).
+pub const SLA_TARGET_MAX_HOURS: u32 = 8_760;
+/// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
+pub const SLA_SOON_WITHIN: Duration = Duration::from_hours(4);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

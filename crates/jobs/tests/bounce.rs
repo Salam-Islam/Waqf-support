@@ -151,10 +151,26 @@ impl Fixture {
         .await?)
     }
 
+    /// Marque SLA de la demande `offset` après l'envoi : première réponse en 3 h, résolution en 72 h, « bientôt » 4 h avant.
+    async fn sla(&self, offset: i64) -> TestResult<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT sla FROM conversation_sla(ARRAY['normal'], ARRAY[$1::bigint], ARRAY[$2::bigint], $3, $4)
+             WHERE conversation_id = $5::uuid",
+        )
+        .bind(3 * HOUR)
+        .bind(72 * HOUR)
+        .bind(T0 + offset)
+        .bind(T0 + offset + 4 * HOUR)
+        .bind(CONVERSATION)
+        .fetch_optional(&self.app)
+        .await?)
+    }
+
     /// Une semaine après l'envoi et l'avis, le passage des échéances ; rend le statut de la demande.
     async fn status_a_week_later(&self) -> TestResult<String> {
         let repo = store::conversation::PgRepo::new(self.app.clone());
-        jobs::timers::auto_status_pass(&repo, at(170 * HOUR)?, 100, jobs::timers::AutoClose::On).await?;
+        let (close, delays) = (jobs::timers::AutoClose::On, domain::sla::AutoDelays::default());
+        jobs::timers::auto_status_pass(&repo, at(170 * HOUR)?, 100, close, delays).await?;
         Ok(self.request().await?.0)
     }
 }
@@ -242,6 +258,30 @@ async fn ac_p2_t4_bounce_prevents_auto_resolution() -> TestResult {
     let mut f = Fixture::new(pool, "auto-resolve").await?;
     f.receive(MailFolder::Inbox, dsn(1, REPLY_ID, CLIENT, "failed")).await?;
     assert_eq!(f.status_a_week_later().await?, "open");
+    Ok(())
+}
+
+/// F-SLA-1 : un rebond n'arrête ni ne relance le délai. Client écrit à T0 - 1 h, objectif de 3 h, avis à T0 + 1 h :
+/// l'échéance reste T0 + 2 h, comptée depuis son message.
+#[tokio::test]
+async fn ac_p2_t4_bounce_restores_the_original_sla_deadline() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "sla").await?;
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+         SELECT id, 'inbound', contact_id, 'Bonjour', 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         FROM conversations WHERE id = $1::uuid",
+    )
+    .bind(CONVERSATION)
+    .bind(T0 - HOUR)
+    .execute(&f.pool)
+    .await?;
+    assert_eq!(f.sla(2 * HOUR).await?, None, "en attente du client : aucune échéance");
+    f.receive(MailFolder::Inbox, dsn(1, REPLY_ID, CLIENT, "delayed")).await?;
+    assert_eq!(f.sla(2 * HOUR).await?, None, "un retard ne relance rien");
+    f.receive(MailFolder::Inbox, dsn(2, REPLY_ID, CLIENT, "failed")).await?;
+    assert_eq!(f.sla(2 * HOUR - 1).await?, Some("soon".to_owned()));
+    assert_eq!(f.sla(2 * HOUR).await?, Some("late".to_owned()));
     Ok(())
 }
 

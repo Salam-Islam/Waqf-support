@@ -1,0 +1,791 @@
+//! P2-T8b (lot 1) : effacement d'un contact (SPEC F-CONTACT-4, AC-CONTACT-1 ; DATA_MODEL « Liste d'effacement RGPD »,
+//! INV-7). Un test par ligne de la liste (`ac_p2_t8b_erasure_*`), l'audit sans donnée personnelle, les droits que la
+//! base n'ouvre à l'application que pour un contact effacé. L'effacement tourne sous le rôle de l'application (`app_rw`).
+//! Données inventées (`testkit::erasure`).
+
+mod common;
+
+use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role};
+use domain::authz::{CanErasePerson, can_erase_person};
+use domain::ports::RawSha256;
+use domain::search::{Query, SearchText};
+use domain::threading::{ThreadDecision, TokenCheck, resolve_thread};
+use domain::{AgentId, ContactId, Role, Timestamp};
+use domain::{ConversationId, ConversationNumber};
+use sqlx::{Connection, PgPool};
+use store::conversation::RepoError;
+use store::erasure::{self, Erased, ErasureError, ErasureReauth};
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{
+    ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
+    seed,
+};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const NOW: i64 = 1_796_205_600;
+
+fn admin_cap() -> TestResult<CanErasePerson> {
+    let principal = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?;
+    Ok(can_erase_person(&principal)?)
+}
+
+fn at() -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(NOW * 1_000_000)?)
+}
+
+fn admin_session() -> SessionHash {
+    SessionHash::of_token(&ADMIN_SESSION)
+}
+
+fn erase_token() -> ReauthTokenHash {
+    ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson)
+}
+
+/// Efface `contact` sous le rôle `app_rw`, comme l'application, avec la capacité et la ré-authentification données.
+async fn erase_with(
+    pool: &PgPool,
+    cap: &CanErasePerson,
+    reauth: Option<ErasureReauth<'_>>,
+    contact: &str,
+) -> TestResult<Result<Erased, ErasureError>> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let done = erasure::erase(&mut conn, cap, reauth, ContactId::parse(contact)?, at()?).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    Ok(done)
+}
+
+/// L'administrateur se ré-authentifie, puis efface `contact`.
+async fn erase(pool: &PgPool, contact: &str) -> TestResult<Result<Erased, ErasureError>> {
+    reauthenticate_admin(pool, NOW * 1_000_000).await?;
+    let (session, token) = (admin_session(), erase_token());
+    erase_with(pool, &admin_cap()?, Some(ErasureReauth { session: &session, token: &token }), contact).await
+}
+
+/// Joue `sqls` dans une transaction sous le rôle `app_rw`, puis la valide : SQLSTATE de la première erreur (requête ou
+/// validation), `None` si tout passe.
+async fn in_tx(pool: &PgPool, sqls: &[&'static str]) -> TestResult<Option<String>> {
+    let mut conn = pool.acquire().await?;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
+    for sql in sqls {
+        if let Err(error) = sqlx::query(*sql).execute(&mut *tx).await {
+            return Ok(code(&error));
+        }
+    }
+    Ok(tx.commit().await.err().and_then(|error| code(&error)))
+}
+
+fn code(error: &sqlx::Error) -> Option<String> {
+    error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned())
+}
+
+async fn seeded_and_erased() -> TestResult<(PgPool, testkit::db::TestDb)> {
+    let (pool, db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    Ok((pool, db))
+}
+
+async fn texts(pool: &PgPool, sql: &'static str) -> TestResult<Vec<String>> {
+    Ok(sqlx::query_scalar(sql).fetch_all(pool).await?)
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_contacts() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let rows = texts(
+        &pool,
+        "SELECT concat_ws('|', id, display_name, notes, mosque_ref, unverified_email, erased_at IS NOT NULL)
+         FROM contacts ORDER BY id",
+    )
+    .await?;
+    assert_eq!(rows, [format!("{NADIA}|t"), format!("{KARIM}|karim-nom|karim-note|f")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_contact_emails() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(texts(&pool, "SELECT email::text FROM contact_emails ORDER BY 1").await?, ["karim-perso@example.net"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_messages() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    // Sa demande (reçu, réponse, note) et son message chez Karim ; Karim garde les siens.
+    let rows = texts(
+        &pool,
+        "SELECT concat_ws('|', right(id::text, 3), body_text, body_new_text, body_html_clean) FROM messages ORDER BY id",
+    )
+    .await?;
+    assert_eq!(
+        rows,
+        ["2e1|[effacé]", "2e4|karim-texte", "2e8|[effacé]", "2f1|[effacé]", "2f2|[effacé]", "2f4|karim-reponse"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_conversations() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let rows =
+        texts(&pool, "SELECT concat_ws('|', id, subject, attributes::text) FROM conversations ORDER BY id").await?;
+    assert_eq!(rows, [format!("{NADIA_CONV}||{{}}"), format!("{KARIM_CONV}|karim-sujet|{{}}")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_email_meta() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let rows = texts(
+        &pool,
+        "SELECT concat_ws('|', right(message_id_pk::text, 3), rfc_message_id, in_reply_to, references_ids::text,
+                          from_address::text, to_addresses::text, auth_results::text,
+                          encode(message_id_hash, 'hex') = repeat(right(message_id_pk::text, 2), 32),
+                          octet_length(raw_sha256))
+         FROM email_meta ORDER BY 1",
+    )
+    .await?;
+    // Empreintes gardées (idempotence, non réversibles) ; tout le reste vidé.
+    assert_eq!(
+        rows,
+        ["2e1|{}||{}|{}|t|32", "2e4|<karim-id@example.net>|{}|karim-perso@example.net|{support@example.org}|{}|t|32"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_attachments() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(texts(&pool, "SELECT filename FROM attachments").await?, ["karim-commun.pdf"]);
+    // Contenus de ses pièces (et de la copie) à supprimer s'ils ne servent plus : la tâche `effacement` en décide.
+    let queued = texts(&pool, "SELECT left(encode(blob_sha256, 'hex'), 2) FROM erasure_blobs ORDER BY 1").await?;
+    assert_eq!(queued, ["01", "02", "a1", "a2", "a3", "f1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_drafts() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(texts(&pool, "SELECT body FROM drafts").await?, ["karim-brouillon"]);
+    Ok(())
+}
+
+/// Ligne ajoutée à la liste par P2-T8b : les fichiers joints aux réponses de ses demandes (nom de fichier, contenu).
+#[tokio::test]
+async fn ac_p2_t8b_erasure_reply_files() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert!(texts(&pool, "SELECT filename FROM reply_files").await?.is_empty());
+    assert_eq!(texts(&pool, "SELECT left(encode(blob_sha256, 'hex'), 2) FROM reply_file_cleanups").await?, ["f1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_outbox_and_outbound_emails() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let outbox = texts(&pool, "SELECT concat_ws('|', recipient, payload::text) FROM outbox ORDER BY id").await?;
+    assert_eq!(outbox, ["erased@invalid|{}", "karim-perso@example.net|{}"]);
+    let outbound = texts(&pool, "SELECT recipient FROM outbound_emails ORDER BY outbox_id").await?;
+    assert_eq!(outbound, ["erased@invalid", "karim-perso@example.net"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_inbound_emails() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    // Son brut reçu et le brut refusé de son adresse non vérifiée : purgés ; celui de Karim reste.
+    let purged =
+        texts(&pool, "SELECT concat_ws('|', right(inbound_id::text, 3), reason) FROM inbound_purges ORDER BY 1")
+            .await?;
+    assert_eq!(purged, ["101|erasure", "102|erasure"]);
+    // Plus aucune empreinte de ses adresses.
+    let senders =
+        texts(&pool, "SELECT right(inbound_id::text, 3) FROM inbound_outcomes WHERE sender_sha256 IS NOT NULL").await?;
+    assert_eq!(senders, ["104"]);
+    Ok(())
+}
+
+/// Lignes « Prévu » de la liste : ces tables n'existent pas encore. Le jour où l'une est créée, ce test échoue tant que
+/// l'effacement ne la traite pas (et son test `ac_p2_t8b_erasure_*` n'est pas écrit).
+#[tokio::test]
+async fn ac_p2_t8b_erasure_planned_tables_absent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let present = texts(
+        &pool,
+        "SELECT name FROM unnest(ARRAY['tracking_tokens', 'ai_runs', 'ai_feedback', 'kb_feedback']) AS name
+         WHERE to_regclass('public.' || name) IS NOT NULL",
+    )
+    .await?;
+    assert!(present.is_empty(), "table de la liste d'effacement créée sans être effacée : {present:?}");
+    Ok(())
+}
+
+/// `conversation_events` et `audit_log` : rien à faire (INV-11). L'audit de l'effacement : l'auteur, le geste et
+/// l'identifiant du contact, sans détail.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_audit_without_personal_data() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let audit = texts(
+        &pool,
+        "SELECT concat_ws('|', actor_kind, actor_id, action, target, details::text) FROM audit.audit_log ORDER BY seq",
+    )
+    .await?;
+    assert_eq!(audit, [format!("agent|{ADMIN}|contact.erased|contact:{NADIA}|{{}}")]);
+    Ok(())
+}
+
+/// INV-7 : plus aucune trace de Nadia, dans aucune colonne d'aucune table ; Karim est intact (la recherche marche).
+#[tokio::test]
+async fn ac_p2_t8b_inv7_no_personal_data_left() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    assert!(!personal_data_left(&pool, None, "nadia").await?.is_empty(), "le marqueur se trouve avant");
+    erase(&pool, NADIA).await??;
+    assert_eq!(personal_data_left(&pool, None, "nadia").await?, Vec::<String>::new());
+    let karim = personal_data_left(&pool, None, "karim").await?;
+    for table in ["public.contacts", "public.contact_emails", "public.messages", "public.email_meta", "public.drafts"] {
+        assert!(karim.iter().any(|t| t == table), "Karim garde {table}");
+    }
+    Ok(())
+}
+
+/// AC-CONTACT-1 : la recherche ne trouve plus rien par son nom, son adresse ou ses textes ; Karim, si.
+#[tokio::test]
+async fn ac_p2_t8b_search_finds_nothing_after_erasure() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let mut conn = pool.acquire().await?;
+    for (text, hits) in [("nadia-nom", 0), ("nadia-perso", 0), ("nadia-pro", 0), ("nadia-texte", 0), ("karim-nom", 1)] {
+        let query = Query::parse(&SearchText::parse(text)?.ok_or("vide")?)?;
+        assert_eq!(store::search::find(&mut conn, &query, None).await?.rows.len(), hits, "{text}");
+    }
+    Ok(())
+}
+
+/// D3 : administrateur et propriétaire seulement.
+#[test]
+fn ac_p2_t8b_erasure_requires_person_data_right() -> TestResult {
+    let agent = AgentId::parse(ADMIN)?;
+    for (role, allowed) in [(Role::Viewer, false), (Role::Agent, false), (Role::Admin, true), (Role::Owner, true)] {
+        let principal = testkit::active_principal(agent, role)?;
+        assert_eq!(can_erase_person(&principal).is_ok(), allowed, "{role:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t8b_erasure_is_done_once() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Already);
+    let lines: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
+    assert_eq!(lines, 1, "aucune seconde ligne d'audit");
+    assert!(matches!(erase(&pool, "0190a8f0-0000-7000-8000-0000000000c9").await?, Err(ErasureError::NotFound)));
+    Ok(())
+}
+
+/// Une réponse encore en file ou un email pas encore traité : refus, rien n'a changé.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_refused_while_busy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery) VALUES
+           ('0190a8f0-0000-7000-8000-0000000002f9', '0190a8f0-0000-7000-8000-0000000000d1', 'public_reply',
+            '0190a8f0-0000-7000-8000-0000000000a1', 'En file', 'queued');
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient) VALUES ('send_email', 'send_email:f9',
+           '{}', '0190a8f0-0000-7000-8000-0000000002f9', 'nadia-perso@example.net')",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)));
+    sqlx::query("UPDATE outbox SET cancelled_at = now() WHERE idempotency_key = 'send_email:f9'")
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 1, 9, 'stored', decode(repeat('09', 32), 'hex'), 1)",
+    )
+    .execute(&pool)
+    .await?;
+    assert!(matches!(erase(&pool, NADIA).await?, Err(ErasureError::Busy)));
+    let erased: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(erased, 0);
+    // Un email en attente dans une autre boîte ne la concerne pas : l'effacement passe.
+    sqlx::raw_sql(
+        "INSERT INTO inbound_outcomes (inbound_id, outcome, refuse_reason)
+           SELECT id, 'refused', 'too_many_parts' FROM inbound_emails WHERE uid = 9;
+         INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'autre@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-autre');
+         INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'inbox', 1, 1, 'stored', decode(repeat('0a', 32), 'hex'), 1)",
+    )
+    .execute(&pool)
+    .await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    Ok(())
+}
+
+/// Les droits ouverts à l'application ne valent que pour un contact effacé : Karim ne se vide pas.
+#[tokio::test]
+async fn ac_p2_t8b_app_rw_cannot_blank_a_contact_in_service() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let mut conn = pool.acquire().await?;
+    let denied = Some(INSUFFICIENT_PRIVILEGE.to_owned());
+    for sql in [
+        "UPDATE email_meta SET from_address = '' WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "DELETE FROM attachments WHERE message_id = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "UPDATE outbound_emails SET recipient = 'erased@invalid' WHERE message_id = '0190a8f0-0000-7000-8000-0000000002f4'",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000104', 'erasure')",
+        "UPDATE inbound_outcomes SET sender_sha256 = NULL WHERE inbound_id = '0190a8f0-0000-7000-8000-000000000104'",
+        "UPDATE email_meta SET message_id_hash = message_id_hash",
+        "DELETE FROM contact_erasures",
+        "UPDATE outbound_emails SET recipient = 'autre@example.org' WHERE message_id = '0190a8f0-0000-7000-8000-0000000002f1'",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, denied, "app_rw : {sql}");
+    }
+    // La fiche effacée ne reprend pas de nom (contrainte de 0002).
+    let renamed = "UPDATE contacts SET display_name = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
+    assert_eq!(as_role(&mut conn, "app_rw", renamed).await?, Some(CHECK_VIOLATION.to_owned()));
+    let frozen =
+        "UPDATE outbox SET recipient = 'erased@invalid' WHERE message_id = '0190a8f0-0000-7000-8000-0000000002f4'";
+    assert_eq!(as_role(&mut conn, "app_rw", frozen).await?, Some("23000".to_owned()));
+    // Relecture de sécurité de la PR 299 : se marquer « effacé » pour vider Karim, puis se remettre en service.
+    const MARK: &str = "UPDATE contacts SET erased_at = now(), display_name = NULL, notes = NULL, mosque_ref = NULL
+                        WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'";
+    const BLANK: &str = "UPDATE email_meta SET from_address = '', to_addresses = '{}', rfc_message_id = NULL,
+                           in_reply_to = NULL, references_ids = '{}', auth_results = '{}'
+                         WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'";
+    const UNMARK: &str = "UPDATE contacts SET erased_at = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'";
+    const ONE_REQUEST: &str = "WITH marked AS (UPDATE contacts SET erased_at = now(), display_name = NULL, notes = NULL,
+                                 mosque_ref = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2' RETURNING id),
+                               blanked AS (DELETE FROM attachments WHERE message_id = '0190a8f0-0000-7000-8000-0000000002e4'
+                                 RETURNING id)
+                               UPDATE email_meta SET from_address = '', to_addresses = '{}', rfc_message_id = NULL,
+                                 in_reply_to = NULL, references_ids = '{}', auth_results = '{}'
+                               WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'";
+    for attempt in [
+        vec![ONE_REQUEST],
+        vec![ONE_REQUEST, UNMARK],
+        vec![MARK, BLANK],
+        vec![MARK, BLANK, UNMARK],
+        vec![
+            "UPDATE conversations SET contact_id = '0190a8f0-0000-7000-8000-0000000000c1' WHERE id = '0190a8f0-0000-7000-8000-0000000000d2'",
+        ],
+        vec![
+            "UPDATE contact_emails SET contact_id = '0190a8f0-0000-7000-8000-0000000000c1' WHERE email = 'karim-perso@example.net'",
+        ],
+        vec![
+            "UPDATE messages SET author_contact_id = '0190a8f0-0000-7000-8000-0000000000c1' WHERE id = '0190a8f0-0000-7000-8000-0000000002e4'",
+        ],
+        vec!["UPDATE contacts SET erased_at = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'"],
+        vec![
+            "INSERT INTO contact_erasures (contact_id, erased_at) VALUES ('0190a8f0-0000-7000-8000-0000000000c2', now())",
+        ],
+        // Sur une ligne effacée, seules les valeurs vides s'écrivent.
+        vec![
+            "UPDATE email_meta SET from_address = 'x@example.org' WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e1'",
+        ],
+    ] {
+        assert!(in_tx(&pool, &attempt).await?.is_some(), "app_rw : {attempt:?}");
+    }
+    let karim = personal_data_left(&pool, None, "karim").await?;
+    for table in ["public.contacts", "public.attachments", "public.email_meta"] {
+        assert!(karim.iter().any(|t| t == table), "Karim garde {table}");
+    }
+    let erased: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
+    assert_eq!(erased, [NADIA]);
+    let definer: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_proc WHERE prosecdef AND proname = 'erase_contact'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(definer, 0, "droits de l'appelant, jamais SECURITY DEFINER");
+    Ok(())
+}
+
+/// Rien de neuf pour un contact effacé ; un nouvel email de la même adresse ouvre un autre contact.
+#[tokio::test]
+async fn ac_p2_t8b_nothing_new_for_erased_contact() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let mut conn = pool.acquire().await?;
+    let refused = Some("55000".to_owned());
+    for sql in [
+        "INSERT INTO contact_emails (email, contact_id) VALUES ('nadia2@example.net', '0190a8f0-0000-7000-8000-0000000000c1')",
+        "INSERT INTO conversations (contact_id, channel, status, status_since) VALUES ('0190a8f0-0000-7000-8000-0000000000c1', 'email', 'open', now())",
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000c1', 'x')",
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'internal_note', '0190a8f0-0000-7000-8000-0000000000a1', 'x')",
+        // Aucun message, de quelque genre, dans une demande effacée (relecture de sécurité de la PR 299).
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'inbound', '0190a8f0-0000-7000-8000-0000000000c2', 'x')",
+        "INSERT INTO messages (conversation_id, kind, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'system', 'x')",
+        // Aucune pièce jointe sur le message d'un contact effacé (seconde relecture de sécurité de la PR 299).
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at) VALUES ('0190a8f0-0000-7000-8000-0000000002e1', decode(repeat('f3', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
+    ] {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, refused, "app_rw : {sql}");
+    }
+    let allowed = [
+        "INSERT INTO contact_emails (email, contact_id) VALUES ('nadia-perso@example.net', '0190a8f0-0000-7000-8000-0000000000c2')",
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000c2', 'x')",
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at) VALUES ('0190a8f0-0000-7000-8000-0000000002e4', decode(repeat('f3', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
+    ];
+    for sql in allowed {
+        assert_eq!(as_role(&mut conn, "app_rw", sql).await?, None, "app_rw : {sql}");
+    }
+    Ok(())
+}
+
+/// Rien ne se réécrit dans une demande effacée : brouillon, fichier joint, sujet, attributs, corps d'un message. Le
+/// refus arrive à l'application comme une erreur typée, « demande effacée ».
+#[tokio::test]
+async fn ac_p2_t8b_erased_request_frozen() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    for sql in [
+        "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', 'x', 0, now())",
+        "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', decode(repeat('f2', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
+        "UPDATE conversations SET subject = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'",
+        "UPDATE conversations SET attributes = '{\"a\": 1}' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'",
+        "UPDATE messages SET body_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002e1'",
+        "UPDATE messages SET body_html_clean = '<p>x</p>' WHERE id = '0190a8f0-0000-7000-8000-0000000002f2'",
+        "UPDATE messages SET body_new_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'",
+    ] {
+        assert_eq!(in_tx(&pool, &[sql]).await?.as_deref(), Some("55000"), "app_rw : {sql}");
+    }
+    // Le reste de la demande vit encore (statut, priorité) ; Karim écrit dans la sienne.
+    for sql in [
+        "UPDATE conversations SET priority = priority, subject = '' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'",
+        "UPDATE conversations SET subject = 'karim-autre' WHERE id = '0190a8f0-0000-7000-8000-0000000000d2'",
+        "UPDATE messages SET body_text = 'karim-autre' WHERE id = '0190a8f0-0000-7000-8000-0000000002e4'",
+    ] {
+        assert_eq!(in_tx(&pool, &[sql]).await?, None, "app_rw : {sql}");
+    }
+    let refused = sqlx::query("UPDATE conversations SET subject = 'x' WHERE id = $1::uuid")
+        .bind(NADIA_CONV)
+        .execute(&pool)
+        .await
+        .err()
+        .ok_or("refus attendu")?;
+    let refused = RepoError::from(refused);
+    assert!(matches!(refused, RepoError::Erased));
+    assert!(refused.is_transient(), "repris au passage suivant");
+    // Toute autre erreur garde son code.
+    let other = sqlx::query("SELECT 1 / 0").execute(&pool).await.err().ok_or("erreur attendue")?;
+    assert!(matches!(RepoError::from(other), RepoError::Database { sqlstate: Some(code) } if code == "22012"));
+    Ok(())
+}
+
+/// Un email qui cite une demande effacée (numéro, jeton, en-têtes) ne s'y rattache pas : il ouvre une demande neuve.
+#[tokio::test]
+async fn ac_p2_t8b_mail_for_erased_request_opens_new() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+        .bind(NADIA_CONV)
+        .fetch_one(&pool)
+        .await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let conversation = ConversationId::parse(NADIA_CONV)?;
+    let headers = ["<nadia-id@example.net>".to_owned()];
+    let lookup = async || -> TestResult<ThreadDecision> {
+        let mut conn = pool.acquire().await?;
+        let found =
+            store::ingest::thread_index(&mut conn, TokenCheck::Valid(conversation), &headers, Some(number), None)
+                .await?;
+        Ok(resolve_thread(&found.input, &found.known))
+    };
+    assert!(matches!(lookup().await?, ThreadDecision::Attach { .. }), "avant l'effacement, rattaché");
+    erase(&pool, NADIA).await??;
+    assert_eq!(lookup().await?, ThreadDecision::New);
+    Ok(())
+}
+
+/// Ré-authentification « clé » (D3) consommée dans la transaction : sans elle, ou avec un jeton d'un autre geste, ou
+/// déjà servie, rien ne change. Le rejeu de la liste n'en a pas besoin (`jobs/tests/erasure.rs`).
+#[tokio::test]
+async fn ac_p2_t8b_erasure_requires_reauth() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let session = admin_session();
+    let cap = admin_cap()?;
+    assert!(matches!(erase_with(&pool, &cap, None, NADIA).await?, Err(ErasureError::Reauth)));
+    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    let other = ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ManageTeam);
+    let wrong = Some(ErasureReauth { session: &session, token: &other });
+    assert!(matches!(erase_with(&pool, &cap, wrong, NADIA).await?, Err(ErasureError::Reauth)));
+    let token = erase_token();
+    let good = || Some(ErasureReauth { session: &session, token: &token });
+    assert_eq!(erase_with(&pool, &cap, good(), NADIA).await??, Erased::Now);
+    assert!(matches!(erase_with(&pool, &cap, good(), KARIM).await?, Err(ErasureError::Reauth)), "déjà servie");
+    let erased: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM contacts WHERE erased_at IS NOT NULL").fetch_all(&pool).await?;
+    assert_eq!(erased, [NADIA]);
+    Ok(())
+}
+
+fn sha(byte: u8) -> RawSha256 {
+    RawSha256::from_bytes([byte; 32])
+}
+
+/// Ce que la tâche `effacement` lit et écrit en base : identifiants à copier dans la liste, contacts à effacer de
+/// nouveau (ordre de la liste, sans doublon), contenus à supprimer, et la suppression elle-même sous verrou.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_job_queries() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let nadia = ContactId::parse(NADIA)?;
+    assert_eq!(erasure::unlisted(&pool).await?, [nadia]);
+    let later = Timestamp::from_unix_micros(NOW * 1_000_000 + 7)?;
+    erasure::mark_listed(&pool, &[nadia], later).await?;
+    assert_eq!(erasure::unlisted(&pool).await?, Vec::<ContactId>::new());
+    let listed: i64 = sqlx::query_scalar(
+        "SELECT ((extract(epoch FROM listed_at) * 1000000)::bigint) FROM contact_erasures WHERE contact_id = $1::uuid",
+    )
+    .bind(NADIA)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(listed, NOW * 1_000_000 + 7);
+    // Ordre de la liste (pas celui des identifiants), sans doublon ; effacés et inconnus écartés.
+    let third = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c3")?;
+    sqlx::query("INSERT INTO contacts (id) VALUES ($1::uuid)").bind(third.to_string()).execute(&pool).await?;
+    let karim = ContactId::parse(KARIM)?;
+    let unknown = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c9")?;
+    assert_eq!(erasure::not_erased(&pool, &[third, nadia, unknown, karim, third]).await?, [third, karim]);
+    assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x01), sha(0x02), sha(0xa1), sha(0xa2), sha(0xa3), sha(0xf1)]);
+    // Contenu encore utile (pièce jointe de Karim) : gardé, ligne retirée. Inutile : supprimé. Échec : la ligne reste.
+    let deleted = std::sync::Mutex::new(Vec::new());
+    let record = async |sha: RawSha256| -> Result<(), RepoError> {
+        deleted.lock().map_err(|_| RepoError::Corrupt)?.push(sha);
+        Ok(())
+    };
+    erasure::clean_blob(&pool, sha(0xa3), record).await?;
+    erasure::clean_blob(&pool, sha(0xa1), record).await?;
+    let failed = erasure::clean_blob(&pool, sha(0xa2), async |_| Err::<(), _>(RepoError::Corrupt)).await;
+    assert!(matches!(failed, Err(RepoError::Corrupt)));
+    assert_eq!(*deleted.lock().map_err(|_| "verrou")?, [sha(0xa1)]);
+    assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x01), sha(0x02), sha(0xa2), sha(0xf1)]);
+    Ok(())
+}
+
+/// Une demande effacée ne se rattache pas à un contact en service pour être réécrite ensuite, ni un message d'elle ou
+/// d'un contact effacé (seconde relecture de sécurité de la PR 299) : rattachement, puis sujet, brouillon, corps ; et
+/// un email qui la cite ouvre toujours une demande neuve.
+#[tokio::test]
+async fn ac_p2_t8b_erased_request_not_reattached() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    const REATTACH: &str = "UPDATE conversations SET contact_id = '0190a8f0-0000-7000-8000-0000000000c2' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'";
+    for attempt in [
+        vec![REATTACH],
+        vec![REATTACH, "UPDATE conversations SET subject = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'"],
+        vec![
+            REATTACH,
+            "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', 'x', 0, now())",
+        ],
+    ] {
+        assert_eq!(in_tx(&pool, &attempt).await?.as_deref(), Some("55000"), "app_rw : {attempt:?}");
+    }
+    // L'application n'a pas le droit de déplacer un message ; le déclencheur vaut pour tout rôle, rejoué ici en
+    // propriétaire.
+    for attempt in [
+        [
+            "UPDATE messages SET author_contact_id = '0190a8f0-0000-7000-8000-0000000000c2' WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'",
+            "UPDATE messages SET body_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'",
+        ],
+        [
+            "UPDATE messages SET conversation_id = '0190a8f0-0000-7000-8000-0000000000d2' WHERE id = '0190a8f0-0000-7000-8000-0000000002f2'",
+            "UPDATE messages SET body_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002f2'",
+        ],
+    ] {
+        let mut tx = pool.begin().await?;
+        let mut refused = None;
+        for sql in attempt {
+            if let Err(error) = sqlx::query(sql).execute(&mut *tx).await {
+                refused = code(&error);
+                break;
+            }
+        }
+        assert_eq!(refused.as_deref(), Some("55000"), "{attempt:?}");
+    }
+    // Pas même pour un autre rôle : le rattachement reste refusé, et un email qui cite la demande en ouvre une neuve.
+    assert!(sqlx::query(REATTACH).execute(&pool).await.is_err());
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+        .bind(NADIA_CONV)
+        .fetch_one(&pool)
+        .await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = pool.acquire().await?;
+    let found = store::ingest::thread_index(
+        &mut conn,
+        TokenCheck::Valid(ConversationId::parse(NADIA_CONV)?),
+        &[],
+        Some(number),
+        None,
+    )
+    .await?;
+    assert_eq!(resolve_thread(&found.input, &found.known), ThreadDecision::New);
+    Ok(())
+}
+
+/// La garde des droits d'effacement vaut pour tout rôle sauf le propriétaire des migrations (et un superutilisateur,
+/// qui peut de toute façon couper un déclencheur) : un autre compte membre de `app_rw` ne la contourne pas.
+#[tokio::test]
+async fn ac_p2_t8b_guard_holds_for_app_rw_members() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    // Rôle de test sans connexion, commun au serveur de test (créé une fois).
+    sqlx::query(
+        "DO $$ BEGIN CREATE ROLE erasure_probe NOLOGIN IN ROLE app_rw;
+         EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    for sql in [
+        "DELETE FROM attachments WHERE message_id = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "UPDATE email_meta SET from_address = '' WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000104', 'erasure')",
+    ] {
+        assert_eq!(
+            as_role(&mut conn, "erasure_probe", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "membre de app_rw : {sql}"
+        );
+    }
+    Ok(())
+}
+
+/// Un effacement pris dans un conflit de verrou passager (interblocage, sérialisation, attente trop longue) est
+/// « occupé » : rien n'a changé, la tâche ou l'agent réessaie.
+#[tokio::test]
+async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    let (session, token) = (admin_session(), erase_token());
+    let hold = "UPDATE contacts SET notes = 'tenu' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
+    // Attente trop longue (55P03).
+    let mut holder = pool.acquire().await?;
+    let mut held = holder.begin().await?;
+    sqlx::query(hold).execute(&mut *held).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
+    assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
+    held.rollback().await?;
+    // Sérialisation (40001) : la fiche change après la photo de la transaction d'effacement.
+    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    let mut held = holder.begin().await?;
+    sqlx::query(hold).execute(&mut *held).await?;
+    sqlx::query("SET lock_timeout = 0").execute(&mut *conn).await?;
+    sqlx::query("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *conn)
+        .await?;
+    let cap = admin_cap()?;
+    let waiting = async {
+        let reauth = Some(ErasureReauth { session: &session, token: &token });
+        erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
+    };
+    let release = async {
+        wait_for_lock_waiters(&pool, 1).await?;
+        held.commit().await?;
+        TestResult::Ok(())
+    };
+    let (busy, released): (TestResult<Erased>, TestResult) = tokio::join!(waiting, release);
+    released?;
+    let busy = busy.err().ok_or("refus attendu")?;
+    assert!(matches!(busy.downcast_ref::<ErasureError>(), Some(ErasureError::Busy)), "{busy:?}");
+    let erased: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(erased, 0, "rien n'a changé");
+    // Une erreur durable de la base n'est pas « occupé » : elle garde son code.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    let durable = erase(&pool, NADIA).await?;
+    assert!(
+        matches!(&durable, Err(ErasureError::Store(RepoError::Database { sqlstate: Some(code) })) if code == "XX000"),
+        "{durable:?}"
+    );
+    Ok(())
+}
+
+/// Attend que `count` sessions de la base de test attendent un verrou (au plus quelques secondes).
+async fn wait_for_lock_waiters(pool: &PgPool, count: i64) -> TestResult {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting >= count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err("aucune session n'attend de verrou".into())
+}
+
+/// Interblocage rejoué à trois sessions (seconde relecture de sécurité de la PR 299) : l'effacement de Karim attend sa
+/// seconde demande, tenue ailleurs ; une demande neuve qui suit la première arrive entre-temps. Verrous dans le même
+/// ordre (demandes, puis contact) : l'effacement passe, la demande neuve est refusée.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_no_deadlock_with_follow_up() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO conversations (id, contact_id, channel, status, status_since)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000d3', '0190a8f0-0000-7000-8000-0000000000c2', 'email', 'open', now())",
+    )
+    .execute(&pool)
+    .await?;
+    let mut holder = pool.acquire().await?;
+    let mut held = holder.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations WHERE id = '0190a8f0-0000-7000-8000-0000000000d3' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    let erasing = erase(&pool, KARIM);
+    let follow_up = async {
+        wait_for_lock_waiters(&pool, 1).await?;
+        let refused = in_tx(
+            &pool,
+            &["INSERT INTO conversations (contact_id, channel, status, status_since, previous_conversation_id)
+               VALUES ('0190a8f0-0000-7000-8000-0000000000c2', 'email', 'open', now(), '0190a8f0-0000-7000-8000-0000000000d2')"],
+        );
+        let release = async {
+            wait_for_lock_waiters(&pool, 2).await?;
+            held.commit().await?;
+            TestResult::Ok(())
+        };
+        let (refused, released) = tokio::join!(refused, release);
+        released?;
+        refused
+    };
+    let (erased, refused) = tokio::join!(erasing, follow_up);
+    assert_eq!(erased?.map_err(|e| format!("{e:?}"))?, Erased::Now);
+    assert_eq!(refused?.as_deref(), Some("55000"));
+    Ok(())
+}
+
+/// La langue d'un contact, gardée après l'effacement, n'est qu'un code de langue : jamais un texte libre où une donnée
+/// personnelle survivrait (seconde relecture de sécurité de la PR 299).
+#[tokio::test]
+async fn ac_p2_t8b_contact_locale_is_a_code() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    for (sql, refused) in [
+        (
+            "UPDATE contacts SET locale = 'karim-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'",
+            true,
+        ),
+        ("UPDATE contacts SET locale = 'fr-FR' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
+        ("UPDATE contacts SET locale = 'ckb' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+        ("UPDATE contacts SET locale = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+    ] {
+        let expected = refused.then(|| CHECK_VIOLATION.to_owned());
+        assert_eq!(common::sqlstate(sqlx::query(sql).execute(&mut *conn).await)?, expected, "{sql}");
+    }
+    Ok(())
+}

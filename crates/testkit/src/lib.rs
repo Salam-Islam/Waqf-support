@@ -1,6 +1,7 @@
 //! Outils de test partagés : horloge et aléa simulés, base de test modèle (jamais utilisés en production).
 
 pub mod db;
+pub mod erasure;
 
 mod fake_clock;
 mod principal;
