@@ -1,4 +1,4 @@
--- P2-T8b1-suite — Suites de la relecture de sécurité de la PR 299 (effacement d'un contact, migration 0090).
+-- P2-T8b1-suite — Suites de la relecture de sécurité de la PR 299 (effacement d'un contact, migration 0091).
 --
 -- 1. Plusieurs fiches d'une même personne : un email dont DMARC échoue ouvre un contact sans adresse vérifiée, avec
 --    l'adresse annoncée (`unverified_email`, `email_meta.from_address`). Effacer la personne efface aussi ces fiches
@@ -38,7 +38,7 @@ ALTER TABLE public.erased_raws OWNER TO migrator;
 GRANT SELECT, INSERT ON public.erased_raws TO app_rw;
 GRANT UPDATE (listed_at) ON public.erased_raws TO app_rw;
 
--- Un brut dont l'empreinte est effacée se purge aussi par l'application (garde de 0090).
+-- Un brut dont l'empreinte est effacée se purge aussi par l'application (garde de 0091).
 CREATE OR REPLACE FUNCTION public.inbound_of_erased(p_inbound uuid) RETURNS boolean LANGUAGE sql STABLE
   SET search_path = pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = p_inbound

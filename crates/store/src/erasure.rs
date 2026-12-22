@@ -250,7 +250,7 @@ pub async fn mark_raws_listed(pool: &PgPool, shas: &[RawSha256], now: Timestamp)
 }
 
 /// Après une restauration : remet les empreintes de la liste qui manquent en base (déjà listées). Chacune purge les
-/// bruts de même empreinte (déclencheur de 0091). Rend le nombre d'empreintes remises.
+/// bruts de même empreinte (déclencheur de 0092). Rend le nombre d'empreintes remises.
 pub async fn restore_raws(pool: &PgPool, shas: &[RawSha256], now: Timestamp) -> Result<usize, RepoError> {
     let restored = sqlx::query(
         "INSERT INTO erased_raws (raw_sha256, listed_at)
