@@ -133,6 +133,14 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 - **Allumer l'auto-clôture** (`auto_close = true`, P2-T4b) : éteinte par défaut, car une demande fermée ne se rouvre jamais (un nouveau message ouvre une autre demande, liée). L'auto-résolution à 168 h tourne toujours, elle (réversible : un message du contact rouvre). Au premier passage après l'allumage, **toutes** les demandes résolues depuis plus de 720 h sont fermées d'un coup. Avant d'allumer, les compter sur le serveur (en lecture seule) :
   `SELECT count(*) FROM conversations WHERE status = 'resolved' AND status_since <= now() - interval '720 hours';`
   puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer (les demandes déjà fermées le restent).
+- **Régler les délais et les objectifs SLA** (P2-T4c1), dans `config.local.toml`, puis recréer `app` :
+  `auto_resolve_hours` (de 24 à 8 760 ; absent : 168) et `auto_close_hours` (de 168 à 8 760 ; absent : 720, et seulement si `auto_close = true`) ;
+  objectifs par priorité dans des tables `[sla.low]`, `[sla.normal]`, `[sla.high]`, `[sla.urgent]`, chacune avec `first_response_hours` et
+  `resolution_hours` (de 1 à 8 760, la première au plus égale à la seconde ; une priorité absente garde 24 h et 72 h). Une valeur hors bornes,
+  une clé inconnue ou une table incomplète empêche `app` de démarrer (message qui nomme le réglage). Raccourcir `auto_resolve_hours` ou
+  `auto_close_hours` agit au passage suivant sur **toutes** les demandes déjà au-delà du nouveau délai : les compter d'abord comme ci-dessus. Un
+  objectif SLA changé vaut tout de suite pour toutes les demandes ouvertes (calcul à la lecture). Ces clés sont refusées par une image plus
+  ancienne : les ajouter après la livraison réussie, jamais avant (retour arrière).
 - **Activer l'email canari** (`canary = true`, P2-T17) : une fois l'envoi d'une boîte vérifié (étapes ci-dessous). Chaque boîte activée s'envoie alors un email par heure, de la boîte à la boîte, avec les mêmes réglages `smtp_host`/`smtp_port` et le même secret `mailbox-…` que les réponses.
   1. Passer `canary = true`, relancer. Dans l'heure, le journal ne doit porter aucune ligne « sonde du canari non envoyée ».
   2. Vingt minutes après, lire `/tasksz` (§4) : `ok`. Dans la boîte, l'email de sujet `waqf-canari …` est arrivé ; aucune demande n'apparaît dans l'outil.

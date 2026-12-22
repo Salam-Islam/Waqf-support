@@ -3997,6 +3997,43 @@ test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => 
   }
 });
 
+test("ac_p2_t4_sla_views_e2e", async ({ browser }, info) => {
+  // P2-T4c (F-INBOX-1, F-SLA-1) : une demande sans réponse ouverte depuis 30 h est en retard, une autre depuis 22 h
+  // bientôt en retard (objectif par défaut : 24 h). Les vues les listent, la ligne le dit en mots, sans violation axe,
+  // en français et en arabe (RTL), clair et sombre. Données inventées.
+  for (const [name, address, subject, hours] of [
+    ["Bilal", "bilal@example.org", "Écran de la salle éteint", 30],
+    ["سارة", "sara@example.net", "الإقامة لا تظهر", 22],
+  ] as const) {
+    sql(`WITH c AS (INSERT INTO contacts (display_name) VALUES ('${name}') RETURNING id),
+               e AS (INSERT INTO contact_emails (email, contact_id) SELECT '${address}', id FROM c),
+               v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
+                     SELECT id, 'email', '${subject}', 'open', now(), now() - interval '${hours} hours' FROM c RETURNING id, contact_id)
+          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+          SELECT id, 'inbound', contact_id, 'Salam', now() - interval '${hours} hours' FROM v`);
+  }
+  const words = { fr: ["En retard", "Bientôt en retard"], ar: ["متأخرة", "تتأخر قريبًا"] } as const;
+  for (const language of ["fr", "ar"] as const) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+      const late = await tab.goto("/inbox?view=late");
+      expect(late?.status()).toBe(200);
+      const row = tab.locator("li.conversation", { hasText: "Écran de la salle éteint" });
+      await expect(row.locator(".mark-late")).toHaveText(words[language][0]);
+      await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" })).toHaveCount(0);
+      await expect(tab.locator("#view-late")).toHaveAttribute("aria-current", "page");
+      const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((v) => `${language} ${colorScheme} late : ${v.id} (${v.nodes.length})`)).toEqual([]);
+      await tab.screenshot({ path: info.outputPath(`p2-t4c-late-${language}-${colorScheme}.png`) });
+      await tab.goto("/inbox?view=soon");
+      await expect(tab.locator("li.conversation", { hasText: "الإقامة لا تظهر" }).locator(".mark-soon")).toHaveText(words[language][1]);
+      await expect(tab.locator("details.more-views summary")).toHaveClass(/ici/);
+      if (colorScheme === "light") await tab.screenshot({ path: info.outputPath(`p2-t4c-soon-${language}.png`) });
+      await context.close();
+    }
+  }
+});
+
 test("ac_p2_t21b_live_stream_retried_after_outage", async ({ browser }, info) => {
   // P2-T21b : base en panne plusieurs minutes (500 à chaque ouverture du flux). Le temps réel ne s'éteint pas : la page
   // continue d'essayer, au plus une fois par minute environ, et reprend seule.

@@ -27,6 +27,7 @@ fn app(current: &str, previous: Option<&str>) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let pool = options.connect_lazy("postgres://inutilisee@127.0.0.1:1/aucune")?;
     Ok(web::router(settings, pool, std::sync::Arc::new(web::SystemClock))?)
