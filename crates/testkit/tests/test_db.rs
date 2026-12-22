@@ -1,6 +1,8 @@
 //! P2-T2c : base de test modèle (`testkit::db`). Une copie du modèle égale une base migrée de zéro ; chaque test a sa
 //! base ; une migration changée donne un nouveau modèle ; la base est supprimée à la fin.
 
+use std::time::Duration;
+
 use sqlx::migrate::{Migration, Migrator};
 use sqlx::{Connection, PgConnection, PgPool, SqlSafeStr};
 use testkit::db::{self, DbName};
@@ -264,6 +266,8 @@ async fn ac_p2_t2c_stale_databases_only_abandoned_ones() -> R {
     let build = DbName::parse(&format!("waqf_tpl_{}_build", random_hex(&mut conn).await?))?;
     let in_use = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
     let current = DbName::parse(&format!("waqf_tpl_{}", random_hex(&mut conn).await?))?;
+    // Seule base de ces tests hors des motifs du nettoyage (c'est ce qu'elle vérifie) : supprimée par le test, elle ne
+    // resterait que si le test était tué pendant ses quelques millisecondes d'existence.
     let unrelated = DbName::parse(&format!("waqf_test_{}_x", random_hex(&mut conn).await?))?;
     let all = [&copy, &other_template, &build, &in_use, &current, &unrelated];
     for name in all {
@@ -292,8 +296,8 @@ async fn ac_p2_t2c_stale_databases_only_abandoned_ones() -> R {
 #[tokio::test]
 async fn ac_p2_t2c_unused_database_dropped_never_a_connected_one() -> R {
     let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
-    let free = DbName::parse(&format!("waqf_test_{}_free", random_hex(&mut conn).await?))?;
-    let busy = DbName::parse(&format!("waqf_test_{}_busy", random_hex(&mut conn).await?))?;
+    let free = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
+    let busy = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
     create_database(&mut conn, &free).await?;
     create_database(&mut conn, &busy).await?;
     let session = PgConnection::connect_with(&db::admin_options()?.database(busy.as_str())).await?;
@@ -344,7 +348,7 @@ async fn ac_p2_t2c_other_copy_error_not_retried() -> R {
     let unique: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(&mut conn).await?;
     let migrator = Migrator::with_migrations(vec![migration(1, &format!("SELECT 1; -- {unique}"))]);
     let would_be_rebuilt = db::template_name(&mut conn, &migrator).await?;
-    let busy = DbName::parse(&format!("waqf_test_{}_src", random_hex(&mut conn).await?))?;
+    let busy = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
     create_database(&mut conn, &busy).await?;
     let session = PgConnection::connect_with(&db::admin_options()?.database(busy.as_str())).await?;
 
@@ -366,5 +370,66 @@ async fn ac_p2_t2c_other_copy_error_not_retried() -> R {
     };
     assert_eq!(code.as_deref(), Some("55006"), "erreur de copie inattendue : {copied:?}");
     assert!(!rebuilt, "modèle reconstruit pour une erreur qui n'est pas « modèle absent »");
+    Ok(())
+}
+
+/// Une copie se fait sous le verrou partagé : tant qu'un nettoyage ou une construction tient le verrou exclusif, elle
+/// attend ; le modèle ne peut donc pas disparaître entre sa copie et la lecture de ses réglages.
+#[tokio::test]
+async fn ac_p2_t2c_copy_waits_for_cleanup_and_build() -> R {
+    let mut holder = PgConnection::connect_with(&db::admin_options()?).await?;
+    let template = db::ensure_template(&mut holder, &db::MIGRATOR).await?;
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::TEMPLATE_LOCK).execute(&mut holder).await?;
+    let mut copier = PgConnection::connect_with(&db::admin_options()?).await?;
+    let blocked = tokio::time::timeout(Duration::from_millis(500), db::copy_template(&mut copier, &template)).await;
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(db::TEMPLATE_LOCK).execute(&mut holder).await?;
+    copier.close().await?;
+    if let Ok(Ok(copy)) = &blocked {
+        db::drop_unused_database(&mut holder, copy).await?;
+    }
+    assert!(blocked.is_err(), "copie faite pendant que le verrou exclusif était tenu : {blocked:?}");
+    Ok(())
+}
+
+/// Un modèle introuvable au moment de lire ses réglages est une erreur, jamais une copie sans réglages ni droits.
+#[tokio::test]
+async fn ac_p2_t2c_settings_of_missing_template_refused() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let copy = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
+    let missing = DbName::parse(&format!("waqf_tpl_{}", random_hex(&mut conn).await?))?;
+    create_database(&mut conn, &copy).await?;
+    let replayed = db::replay_database_level(&mut conn, &missing, &copy).await;
+    db::drop_unused_database(&mut conn, &copy).await?;
+    assert!(replayed.is_err(), "réglages d'un modèle absent rejoués sans erreur");
+    Ok(())
+}
+
+/// Le nettoyage prend le verrou sans attendre : tenu par une copie, il est sauté (rien n'est supprimé) ; libre, il a lieu.
+#[tokio::test]
+async fn ac_p2_t2c_cleanup_skipped_while_lock_held() -> R {
+    let mut holder = PgConnection::connect_with(&db::admin_options()?).await?;
+    let mut cleaner = PgConnection::connect_with(&db::admin_options()?).await?;
+    let current = DbName::parse(&format!("waqf_tpl_{}", random_hex(&mut holder).await?))?;
+    let build = DbName::parse(&format!("waqf_tpl_{}_build", random_hex(&mut holder).await?))?;
+    // Verrou partagé tenu comme pendant une copie : aucun nettoyage (le nôtre ni celui d'un autre test) ne peut passer.
+    sqlx::query("SELECT pg_advisory_lock_shared($1)").bind(db::TEMPLATE_LOCK).execute(&mut holder).await?;
+    create_database(&mut holder, &build).await?;
+    let while_held = db::clean_stale(&mut cleaner, &current).await?;
+    let exists = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)";
+    let kept: bool = sqlx::query_scalar(exists).bind(build.as_str()).fetch_one(&mut holder).await?;
+    sqlx::query("SELECT pg_advisory_unlock_shared($1)").bind(db::TEMPLATE_LOCK).execute(&mut holder).await?;
+    // Libre : d'autres tests peuvent le tenir un instant, on réessaie (borné).
+    let mut ran = false;
+    for _ in 0..50 {
+        ran = db::clean_stale(&mut cleaner, &current).await?;
+        if ran {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let left: bool = sqlx::query_scalar(exists).bind(build.as_str()).fetch_one(&mut holder).await?;
+    db::drop_unused_database(&mut holder, &build).await?;
+    assert!(!while_held && kept, "nettoyage fait malgré le verrou tenu (fait : {while_held}, base gardée : {kept})");
+    assert!(ran && !left, "nettoyage jamais fait une fois le verrou libre (fait : {ran}, base restante : {left})");
     Ok(())
 }

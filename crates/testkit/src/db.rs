@@ -101,6 +101,8 @@ impl Drop for TestDb {
 pub async fn fresh() -> Result<(PgPool, TestDb), sqlx::Error> {
     let admin = admin_options()?;
     let mut conn = PgConnection::connect_with(&admin).await?;
+    let current = template_name(&mut conn, &MIGRATOR).await?;
+    clean_stale(&mut conn, &current).await?;
     let template = ensure_template(&mut conn, &MIGRATOR).await?;
     let name = copy_template_or_rebuild(&mut conn, &MIGRATOR, &template).await?;
     conn.close().await?;
@@ -138,11 +140,10 @@ pub async fn template_name(conn: &mut PgConnection, migrator: &Migrator) -> Resu
 
 /// Crée le modèle s'il n'existe pas encore, sous verrou : construit sous `<modèle>_build` puis renommé, il n'existe sous
 /// son nom final que complet. Une construction interrompue (processus tué) est reprise de zéro au prochain appel.
-/// Sous le même verrou, avant : les bases abandonnées sont retirées (`stale_databases`).
 pub async fn ensure_template(conn: &mut PgConnection, migrator: &Migrator) -> Result<DbName, sqlx::Error> {
     let template = template_name(conn, migrator).await?;
     sqlx::query("SELECT pg_advisory_lock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
-    let built = clean_then_build(conn, migrator, &template).await;
+    let built = build_template_if_missing(conn, migrator, &template).await;
     // Libéré aussi en cas d'échec ; la fermeture de la connexion le libérerait de toute façon. L'erreur de construction,
     // la plus utile, passe avant celle de la libération.
     let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await;
@@ -151,20 +152,38 @@ pub async fn ensure_template(conn: &mut PgConnection, migrator: &Migrator) -> Re
     Ok(template)
 }
 
-async fn clean_then_build(conn: &mut PgConnection, migrator: &Migrator, template: &DbName) -> Result<(), sqlx::Error> {
-    for stale in stale_databases(conn, template, STALE_AFTER_SECS).await? {
+/// Retire les bases abandonnées (`stale_databases`) sous le verrou exclusif, pris sans attendre : s'il est tenu (une
+/// construction, un autre nettoyage ou une copie en cours), le nettoyage est sauté et le test n'attend pas ; un prochain
+/// test le fera. Rend `true` si le nettoyage a eu lieu.
+pub async fn clean_stale(conn: &mut PgConnection, current: &DbName) -> Result<bool, sqlx::Error> {
+    let locked: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_lock($1)").bind(TEMPLATE_LOCK).fetch_one(&mut *conn).await?;
+    if !locked {
+        return Ok(false);
+    }
+    let cleaned = drop_stale(conn, current).await;
+    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await;
+    cleaned?;
+    unlocked?;
+    Ok(true)
+}
+
+async fn drop_stale(conn: &mut PgConnection, current: &DbName) -> Result<(), sqlx::Error> {
+    for stale in stale_databases(conn, current, STALE_AFTER_SECS).await? {
         // Une base retrouvée en usage entre-temps reste : son échec ne fait pas échouer le test.
         let _ = drop_unused_database(conn, &stale)
             .await
             .inspect_err(|e| eprintln!("base abandonnée {} non supprimée : {e}", stale.as_str()));
     }
-    build_template_if_missing(conn, migrator, template).await
+    Ok(())
 }
 
 /// Bases laissées par un processus de test tué, sans session connectée : copies `waqf_test_*` et modèles `waqf_tpl_*`
 /// d'une autre empreinte que `current`, créés depuis plus de `older_than_secs` secondes (date du fichier `PG_VERSION`
-/// écrit à la création de la base, lue par `pg_stat_file`, réservé au superutilisateur) ; constructions `*_build`
-/// quel que soit leur âge (une construction ne se fait que sous le verrou). Aucune autre base, `waqf` comprise.
+/// écrit à la création de la base, lue par `pg_stat_file` : `DATABASE_URL` doit donc être un superutilisateur) ;
+/// constructions `*_build` quel que soit leur âge (une construction ne se fait que sous le verrou). Aucune autre base,
+/// `waqf` comprise. Le verrou consultatif ne vaut que dans une même base : tous les processus de test se connectent à
+/// celle de `DATABASE_URL`.
 pub async fn stale_databases(
     conn: &mut PgConnection,
     current: &DbName,
@@ -234,19 +253,49 @@ pub async fn copy_template_or_rebuild(
 }
 
 /// Copie neuve du modèle, au nom unique (`waqf_test_` et 32 chiffres hexadécimaux aléatoires), avec les réglages et les
-/// droits de base du modèle rejoués.
+/// droits de base du modèle rejoués. Sous le verrou partagé : ni nettoyage ni construction (verrou exclusif) ne peut
+/// retirer le modèle entre la copie et la lecture de ses réglages.
 pub async fn copy_template(conn: &mut PgConnection, template: &DbName) -> Result<DbName, sqlx::Error> {
     let raw: String = sqlx::query_scalar("SELECT 'waqf_test_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(&mut *conn)
         .await?;
     let name = DbName::parse(&raw)?;
+    sqlx::query("SELECT pg_advisory_lock_shared($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
+    let copied = create_copy(conn, template, &name).await;
+    let unlocked = sqlx::query("SELECT pg_advisory_unlock_shared($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await;
+    copied?;
+    unlocked?;
+    Ok(name)
+}
+
+async fn create_copy(conn: &mut PgConnection, template: &DbName, name: &DbName) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{}\" TEMPLATE \"{}\"", name.as_str(), template.as_str())))
         .execute(&mut *conn)
         .await?;
-    for statement in database_level_statements(conn, template, &name).await? {
+    if let Err(e) = replay_database_level(conn, template, name).await {
+        // Une copie sans les réglages ni les droits du modèle ne doit jamais servir.
+        drop_database(conn, name).await?;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Rejoue sur `copy` les réglages et les droits de base de `template` ; erreur si le modèle n'existe plus (sa lecture
+/// ne rendrait alors aucune ligne, sans erreur).
+pub async fn replay_database_level(
+    conn: &mut PgConnection,
+    template: &DbName,
+    copy: &DbName,
+) -> Result<(), sqlx::Error> {
+    if !database_exists(conn, template).await? {
+        return Err(sqlx::Error::Configuration(
+            format!("modèle {} disparu avant la lecture de ses réglages", template.as_str()).into(),
+        ));
+    }
+    for statement in database_level_statements(conn, template, copy).await? {
         sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *conn).await?;
     }
-    Ok(name)
+    Ok(())
 }
 
 /// Instructions qui donnent à `copy` les réglages (`pg_db_role_setting`) et les droits (`datacl`) de `template`,
