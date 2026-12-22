@@ -174,6 +174,18 @@ async fn ac_p1_t7_reply_files_bounded(admin: PgPool) -> R {
     assert_eq!(listed(&pool, &bilal, c).await?.len(), limits::REPLY_FILES_MAX);
     assert_eq!(puts.borrow().len(), 2 + limits::REPLY_FILES_MAX);
     assert_eq!(listed(&pool, &aisha, c).await?.iter().map(|f| f.1).sum::<u64>(), total);
+    // Au-delà de la borne (fichiers rendus par une annulation, P1-T7d2) : la liste en lit un de plus, pas tous.
+    for _ in 0..2 {
+        sqlx::query(
+            "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+             SELECT conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, clock_timestamp()
+               FROM reply_files WHERE agent_id = $1::uuid LIMIT 1",
+        )
+        .bind(BILAL)
+        .execute(&admin)
+        .await?;
+    }
+    assert_eq!(listed(&pool, &bilal, c).await?.len(), limits::REPLY_FILES_MAX + 1);
     Ok(())
 }
 
