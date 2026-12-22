@@ -157,8 +157,10 @@ async fn delete(blobs: Blobs, sha: RawSha256) -> Result<(), FileError> {
     Ok(tokio::task::spawn_blocking(move || blobs.delete(sha)).await.unwrap_or(Err(BlobError::Unavailable))?)
 }
 
-/// Le corps du fichier, borné en taille (413) et en temps (408) : `REPLY_FILE_STALL_MAX` entre deux morceaux et
-/// `REPLY_FILE_UPLOAD_MAX` en tout, pour qu'une connexion figée rende sa place. Une lecture coupée donne 400.
+/// Le corps du fichier, borné en temps (408) : `REPLY_FILE_STALL_MAX` entre deux morceaux et `REPLY_FILE_UPLOAD_MAX` en
+/// tout, pour qu'une connexion figée rende sa place. La taille est bornée par la couche de la route
+/// (`REPLY_FILE_MAX_BYTES`), qui coupe la lecture à l'octet de trop : 413. L'autre erreur de lecture, une connexion
+/// perdue, n'a plus personne à qui répondre.
 async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
     let end = tokio::time::Instant::now() + limits::REPLY_FILE_UPLOAD_MAX;
     let mut parts = body.into_data_stream();
@@ -167,11 +169,7 @@ async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
         let next = tokio::time::timeout(limits::REPLY_FILE_STALL_MAX, parts.next());
         let Ok(Ok(part)) = tokio::time::timeout_at(end, next).await else { return Err(StatusCode::REQUEST_TIMEOUT) };
         let Some(part) = part else { return Ok(content) };
-        let part = part.map_err(|_| StatusCode::BAD_REQUEST)?;
-        if content.len().saturating_add(part.len()) > limits::REPLY_FILE_MAX_BYTES {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
-        }
-        content.extend_from_slice(&part);
+        content.extend_from_slice(&part.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?);
     }
 }
 
