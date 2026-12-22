@@ -316,3 +316,29 @@ async fn ac_p1_t20_note_added_without_reload() -> R<()> {
     assert_eq!(location, expected);
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (E4) : une relecture de fond (`X-Waqf-Background` : temps réel, pastille d'envoi) ne marque
+/// pas une mention lue, l'agent n'a peut-être rien vu ; ouvrir la demande, si. La pastille d'envoi porte l'en-tête.
+#[tokio::test]
+async fn ac_p1_t10_background_read_keeps_mention_unread() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let author = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let named = signed_in(&app, &pool, "y@example.org", "agent").await?;
+    sqlx::query("UPDATE agents SET display_name = 'Youssef' WHERE email = 'y@example.org'").execute(&pool).await?;
+    let n = conversation(&pool).await?;
+    assert_eq!(post(&app, n, "note", &author, note("@Youssef tu peux voir ?"), true).await?.0, StatusCode::OK);
+    let uri = format!("/c/WS-{n}");
+    let req = Request::get(&uri).header(header::COOKIE, &named.cookies).header("X-Waqf-Background", "1");
+    assert_eq!(app.clone().oneshot(req.body(Body::empty())?).await?.status(), StatusCode::OK);
+    let count = r#"Mentions <span class="count">1</span></a>"#;
+    let (_, list) = get(&app, "/inbox", &named).await?;
+    assert!(list.contains(count), "toujours non lue : {list}");
+    assert_eq!(get(&app, &uri, &named).await?.0, StatusCode::OK);
+    let (_, list) = get(&app, "/inbox", &named).await?;
+    assert!(!list.contains(count), "lue en ouvrant la demande : {list}");
+    let page = include_str!("../templates/conversation.html");
+    let badge = page.split(r##"hx-select="#delivery-"##).nth(1).and_then(|s| s.split('>').next()).ok_or("pas de pastille")?;
+    assert!(badge.contains(r#"hx-headers='{"X-Waqf-Background":"1"}'"#), "{badge}");
+    Ok(())
+}

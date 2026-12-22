@@ -22,6 +22,11 @@ const ORIGIN: &str = "https://support.example.org";
 const NOW: i64 = 1_796_000_000_000_000;
 
 fn app(pool: &PgPool) -> R<Router> {
+    Ok(timed_app(pool)?.0)
+}
+
+/// L'application et son horloge, pour des enregistrements à des instants différents.
+fn timed_app(pool: &PgPool) -> R<(Router, Arc<FakeClock>)> {
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -33,7 +38,7 @@ fn app(pool: &PgPool) -> R<Router> {
         reply_cancel: domain::reply::CancelWindow::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
-    Ok(web::router(settings, pool.clone(), clock)?)
+    Ok((web::router(settings, pool.clone(), clock.clone())?, clock))
 }
 
 /// Session d'un agent de rôle `role` : cookie de session et de CSRF, jeton CSRF.
@@ -154,7 +159,8 @@ async fn ac_p1_t12_draft_saved_from_reply_field() -> R<()> {
     let long = form(&version, &"a".repeat(20_001));
     assert_eq!(post(&app, n, "draft", &agent, long, true).await?.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(post(&app, n + 1, "draft", &agent, form(&version, "x"), true).await?.0, StatusCode::NOT_FOUND);
-    let (status, _, _) = post(&app, n, "draft", &agent, form(&version, ""), true).await?;
+    let empty = format!("{}&seen={NOW}", form(&version, ""));
+    let (status, _, _) = post(&app, n, "draft", &agent, empty, true).await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert_eq!(saved(&html), None, "texte vide : brouillon effacé");
@@ -165,5 +171,45 @@ async fn ac_p1_t12_draft_saved_from_reply_field() -> R<()> {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, html) = get(&app, &format!("/c/WS-{n}"), &agent).await?;
     assert_eq!(saved(&html), None, "enregistrement périmé ignoré");
+    Ok(())
+}
+
+/// Valeur d'un attribut du champ de réponse.
+fn attribute(html: &str, name: &str) -> Option<String> {
+    let tag = html.split(r#"id="reply-body""#).nth(1)?.split('>').next()?;
+    Some(tag.split(&format!(r#" {name}=""#)).nth(1)?.split('"').next()?.to_owned())
+}
+
+/// Audit du 22 déc. 2026 (E2) : la page donne l'instant et la version du brouillon ; un onglet qui en connaît un plus
+/// ancien est refusé (409) et reçoit le plus récent, sans rien écraser ni effacer ; `seen` illisible ou en double : 400.
+#[tokio::test]
+async fn ac_p1_t12_old_tab_save_refused_with_the_newer_draft() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (app, clock) = timed_app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let version = form_version(&app, n, &agent).await?;
+    let page = format!("/c/WS-{n}");
+    assert_eq!(post(&app, n, "draft", &agent, form(&version, "vieux"), true).await?.0, StatusCode::NO_CONTENT);
+    let old = attribute(&get(&app, &page, &agent).await?.1, "data-saved-at").ok_or("instant absent")?;
+    assert_eq!(old, NOW.to_string());
+    clock.advance(std::time::Duration::from_secs(6))?;
+    let next = format!("{}&seen={old}", form(&version, "vieux, puis complet"));
+    assert_eq!(post(&app, n, "draft", &agent, next, true).await?.0, StatusCode::NO_CONTENT);
+    clock.advance(std::time::Duration::from_secs(6))?;
+    for text in ["vieux et retouché", ""] {
+        for seen in [format!("&seen={old}"), "&seen=".to_owned(), String::new()] {
+            let (status, _, body) =
+                post(&app, n, "draft", &agent, format!("{}{seen}", form(&version, text)), true).await?;
+            assert_eq!((status, body.as_str()), (StatusCode::CONFLICT, "vieux, puis complet"), "{text:?} {seen}");
+        }
+    }
+    let (_, html) = get(&app, &page, &agent).await?;
+    assert_eq!(saved(&html).as_deref(), Some("vieux, puis complet"));
+    assert_eq!(attribute(&html, "data-saved-version").as_deref(), Some(version.as_str()));
+    for seen in ["abc", "-1", "1&seen=1", "99999999999999999999"] {
+        let bad = format!("{}&seen={seen}", form(&version, "x"));
+        assert_eq!(post(&app, n, "draft", &agent, bad, true).await?.0, StatusCode::BAD_REQUEST, "{seen}");
+    }
     Ok(())
 }

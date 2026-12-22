@@ -1113,3 +1113,47 @@ async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it() -> TestResul
     assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'queued'").await?, 1);
     Ok(())
 }
+
+/// Prochain `NOTIFY conv_changed` en moins de 5 s ; `None` : aucun.
+async fn signalled(listener: &mut sqlx::postgres::PgListener) -> TestResult<Option<String>> {
+    match tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv()).await {
+        Ok(notice) => Ok(Some(notice?.payload().to_owned())),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Audit du 22 déc. 2026 (E11) : un échec définitif signale les pages ouvertes sur la demande (`conv_changed`), qui
+/// montraient encore « en file d'envoi » ; un échec suivi d'un nouvel essai ne change rien à l'écran, donc ne dit rien.
+#[tokio::test]
+async fn ac_p1_t8c_failed_send_signals_open_pages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let cap = testkit::send_worker_capability();
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool).await?;
+    listener.listen("conv_changed").await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let (now, retry) = (Timestamp::from_unix_micros(T0)?, Some(std::time::Duration::from_secs(60)));
+    send::finish_failed(&app, &cap, &claimed, "smtp_transient:451", retry, now).await?;
+    sqlx::query("SELECT pg_notify('conv_changed', 'repère')").execute(&pool).await?;
+    assert_eq!(signalled(&mut listener).await?.as_deref(), Some("repère"), "nouvel essai prévu : aucun signal");
+    let claimed = claim_at(&app, T0 + 61 * SECOND).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "smtp_permanent:550", None, now).await?;
+    assert_eq!(signalled(&mut listener).await?, Some(id.to_string()));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E11) : un travailleur disparu (bail échu) laisse un résultat inconnu, signalé lui aussi.
+#[tokio::test]
+async fn ac_p1_t8c_unknown_send_result_signals_open_pages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool).await?;
+    listener.listen("conv_changed").await?;
+    claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(claim_at(&app, T0 + 86_400 * SECOND).await?.is_none());
+    assert_eq!(outcome(&pool).await?.1, "failed");
+    assert_eq!(signalled(&mut listener).await?, Some(id.to_string()));
+    Ok(())
+}
