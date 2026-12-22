@@ -10,10 +10,12 @@ use crate::timestamp::Timestamp;
 
 /// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID, son `Message-ID`
 /// normalisé comme à la réception (sans `<>`, partie droite en minuscules) s'il en a un, et sa date d'arrivée dans la
-/// boîte (`INTERNALDATE`) si le serveur la donne.
+/// boîte (`INTERNALDATE`) si le serveur la donne. `last_uid` : le plus grand UID du dossier entier (UIDNEXT − 1), même
+/// hors de la période, si le serveur le donne et que le dossier n'est pas vide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub uid_validity: UidValidity,
+    pub last_uid: Option<ImapUid>,
     pub emails: Vec<(ImapUid, Option<String>, Option<Timestamp>)>,
 }
 
@@ -54,19 +56,37 @@ impl PendingMark {
 }
 
 /// Repère d'un dossier pour ce rapport : celui de sa liste (`fresh`), joint à celui du rapport précédent que la relève
-/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche),
-/// sauf si le dossier listé a été renuméroté depuis ; un dossier sauté (`listed` vide) le garde.
+/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche).
+/// Un dossier listé sous une autre UIDVALIDITY (renuméroté) garde l'arrivée de `held`, rattachée à la nouvelle
+/// numérotation : ses anciens UID ne disent plus rien, il prend le plus grand UID du dossier (UIDNEXT − 1, à défaut le
+/// plus grand listé, à défaut 1). Enfin, le repère tombe si le curseur de la relève, lu dans le même instantané, l'a
+/// déjà dépassé (même UIDVALIDITY, dernier UID au moins le sien).
 pub fn carry(
-    listed: Option<UidValidity>,
+    listing: &Listing,
+    cursor: Option<MailCursor>,
     fresh: Option<PendingMark>,
     held: Option<PendingMark>,
 ) -> Option<PendingMark> {
-    let held = held.filter(|held| listed.is_none_or(|validity| validity == held.uid_validity));
-    // `fresh` vient du dossier listé : même UIDVALIDITY que le `held` gardé.
-    match (fresh, held) {
+    let validity = listing.uid_validity;
+    let held = match held {
+        Some(held) if held.uid_validity != validity => {
+            let listed = listing.emails.iter().map(|(uid, _, _)| *uid).max();
+            listing.last_uid.max(listed).or(ImapUid::new(1)).map(|last_uid| PendingMark {
+                uid_validity: validity,
+                last_uid,
+                since: held.since,
+            })
+        }
+        held => held,
+    };
+    // `fresh` vient du dossier listé : même UIDVALIDITY que `held`, rattaché au besoin.
+    let mark = match (fresh, held) {
         (Some(fresh), Some(held)) => Some(fresh.join(held)),
         (fresh, held) => fresh.or(held),
-    }
+    };
+    mark.filter(|mark| {
+        !cursor.is_some_and(|c| c.uid_validity == mark.uid_validity && c.last_uid >= mark.last_uid.get())
+    })
 }
 
 /// Un email de la boîte est un écart quand la relève l'a déjà dépassé (même UIDVALIDITY que le curseur, UID au plus le

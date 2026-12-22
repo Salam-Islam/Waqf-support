@@ -369,7 +369,7 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     let cursor = store::inbound::cursor(&pool, id, MailFolder::Inbox).await?;
     assert_eq!(cursor, Some(MailCursor { uid_validity: validity, last_uid: 2 }));
     let present = [1, 2].into_iter().filter_map(ImapUid::new).map(|uid| (uid, None, None)).collect();
-    let listing = domain::reconcile::Listing { uid_validity: validity, emails: present };
+    let listing = domain::reconcile::Listing { uid_validity: validity, last_uid: None, emails: present };
     let compared = store::reconcile::compare_folder(&pool, id, MailFolder::Inbox, &listing).await?;
     assert_eq!(compared.missing, [ImapUid::new(1).ok_or("nul")?]);
     Ok(())
