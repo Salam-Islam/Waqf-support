@@ -152,6 +152,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
   été remis. Il passe en échec avec le code `unknown_result` et la page demande de vérifier le dossier « Envoyés » avant de renvoyer. Tout ce qui arrive avant le
   contenu n'est jamais « inconnu » : rien n'est parti. Une coupure ou un délai (connexion, TLS, `EHLO`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`) est une
   relance normale ; un refus du serveur suit les règles ci-dessus (4xx relancé, 5xx définitif, sauf à `AUTH`).
+  Une réponse du serveur au contenu compte toujours : s'il se tait ensuite à `QUIT`, la fermeture est abandonnée après 2 s (`limits::SMTP_CLOSE_TIMEOUT`) et l'issue reste celle qu'il a donnée.
   Même règle quand le travailleur a réservé la ligne puis n'a inscrit aucune issue (arrêt du processus, base injoignable juste après l'accord du serveur) :
   son bail (`outbox.lease_until`, 5 minutes) arrive à échéance et la ligne finit en `unknown_result` dès la première tentative, sans renvoi automatique.
   Le « renvoyer » est une action humaine, auditée, réservée à `unknown_result`, qui garde le même `Message-ID` (le client ne verra qu'un message si le premier est arrivé). Il n'écrit pas d'événement de conversation, seulement l'audit chaîné (`reply.resent`). La page suit la **dernière** tentative, comme le renvoi : un renvoi refusé s'affiche « échec », et le bouton disparaît après 3 renvois.
