@@ -3,13 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use domain::authz::CanIngest;
-use domain::decide::{Command, State, decide};
+use domain::Timestamp;
 use domain::report::{Period, Targets, WeekFigures};
-use domain::{ConversationId, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::conversation::{Change, PgRepo};
 use store::report::{self, ReportError};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -286,22 +283,14 @@ async fn send_failed(pool: &PgPool, id: &str, at: i64) -> R {
 }
 
 /// Relecture de la PR 305 (règle de l'architecte) : la demande rouverte par un agent, puis le client écrit : compté,
-/// même si le statut était déjà « ouverte ». Message reçu par le vrai chemin (`decide`, puis `PgRepo::commit`).
+/// même si le statut était déjà « ouverte ». Par la vraie réception : `jobs/tests/report_reopen.rs`.
 #[tokio::test]
 async fn ac_p2_t6a_client_writes_after_agent_reopen_counted() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let id = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &id, M + HOUR).await?;
     moved(&pool, &id, M + DAY, "open", "agent", None).await?;
-    let app = PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(pool.connect_options().as_ref().clone().options([("role", "app_rw")]))
-        .await?;
-    let repo = PgRepo::new(app);
-    let state = State::Opened(Box::new(repo.load(ConversationId::parse(&id)?).await?.ok_or("demande absente")?));
-    let now = Timestamp::from_unix_micros(M + 2 * DAY)?;
-    let decided = decide(&state, Command::ReceiveMessage { cap: CanIngest::for_reception_job() }, now)?;
-    repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
+    writes(&pool, &id, M + 2 * DAY).await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
     assert_eq!((week.resolution.count, week.reopened), (1, 1));
     Ok(())
