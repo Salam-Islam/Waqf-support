@@ -115,7 +115,7 @@ rester utilisable et ne jamais déborder sur un téléphone.
   trait de 1 px (filets, intervalle entre deux lignes de liste) et 32 px (avatar, espace avant le pied de la zone des vues).
 - Séparations par un **trait de 1 px** ou par un fond légèrement différent, jamais les deux, jamais d'ombre portée
   décorative, jamais de cadre dans un cadre.
-- Cibles cliquables : 34 px de haut au moins pour les boutons (P1-T22a), 36 px pour les listes de choix, les vues et les options de la palette ;
+- Cibles cliquables : 34 px de haut au moins pour les boutons et les listes de choix (P1-T22a), 36 px pour les vues et les options de la palette ;
   24 px au strict minimum pour un lien (WCAG 2.2, critère 2.5.8). « Me l'assigner » est un lien de 32 px.
 
 ## 4. Couleurs
