@@ -119,6 +119,11 @@ pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// UID demandés par commande de relève : jamais `n:*`, dont la réponse grandit avec la boîte (audit du 7 déc., S7).
 pub const IMAP_UID_WINDOW: u32 = 200;
+/// Email que le serveur n'arrive pas à rendre : la relève l'attend ce temps au moins avant de le dépasser en le signalant
+/// (audit du 22 déc. 2026, E3). Une panne plus courte ne fait donc sauter aucun email.
+pub const IMAP_UNREADABLE_PATIENCE: Duration = Duration::from_mins(30);
+/// Dossier dont la relève reste arrêtée : le journal le redit à ce rythme.
+pub const INGEST_STUCK_REMINDER: Duration = Duration::from_hours(24);
 /// Octets lus par commande au-delà de l'email lui-même (en-têtes de réponse IMAP).
 pub const IMAP_RESPONSE_SLACK_BYTES: usize = 64 * KIB;
 /// Nom d'un secret (`mailboxes.secret_ref`, même borne en SQL).
@@ -357,6 +362,13 @@ pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
 pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
+/// HTML d'un email (audit du 22 déc. 2026, E2) : mémoire au plus que l'analyse peut prendre en recopiant des balises de
+/// mise en forme restées ouvertes (`mail::html_copies` la majore avant l'analyse) ; au-delà, seul le texte s'affiche.
+pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
+/// HTML d'un email : attributs au plus par balise. L'analyse prend un temps au carré de leur nombre.
+pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
+/// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
+pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 
 /// Jeton de réponse (P1-T5c2) : adresses lues au plus, dans l'ordre `Delivered-To`, `To`, `Cc`.
 pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;
