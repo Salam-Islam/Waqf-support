@@ -118,11 +118,13 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 - **F-AUTH-4** : la session expire après 12 h d'inactivité et au maximum après 7 jours. Elle est révocable par un admin et par l'agent (« déconnecter mes autres sessions »).
 - **F-AUTH-5** : un compte désactivé perd immédiatement toutes ses sessions.
 - **F-AUTH-6** : chaque connexion, ajout ou suppression de passkey, utilisation de code de récupération et changement de rôle est journalisé (audit) et notifié par email à l'agent.
+- **F-AUTH-7** : une personne qui a perdu ses passkeys et ses codes, ou dont le compte a été volé, retrouve un accès par une **commande lancée sur le serveur** (`app agent-reset`), jamais par un écran. Elle ferme passkeys, codes, sessions et invitations en cours du compte, puis donne un lien à usage unique valable 1 h, qui ne sert qu'à ajouter une passkey ; elle est journalisée et annoncée par email à la personne, aux administrateurs et aux propriétaires. Elle ne réactive pas un compte désactivé.
 - **AC-AUTH-1** : test E2E avec un authentificateur virtuel Playwright, de l'invitation à la connexion. **Chromium uniquement** : l'authentificateur virtuel n'existe pas sous Firefox ni WebKit.
 - **AC-AUTH-2** : un lien d'invitation utilisé une fois est refusé la deuxième fois.
 - **AC-AUTH-3** : une session est refusée après sa date d'expiration (horloge simulée).
 - **AC-AUTH-4** : un code de récupération ne fonctionne qu'une fois.
 - **AC-AUTH-5** : un agent avec une seule passkey voit le rappel « ajoutez une 2ᵉ passkey » à chaque connexion ; avec deux, il ne le voit plus.
+- **AC-AUTH-6** : après une remise à zéro, aucun ancien accès du compte n'ouvre plus ; le lien ouvre une seule fois, pendant 1 h, et pour ce compte seulement ; un refus n'écrit rien.
 
 ---
 

@@ -334,6 +334,7 @@ async fn prop_ingest_idempotent() -> TestResult {
     let id = mailbox(&pool).await?;
     arm_commit_crash(&pool).await?;
     for seed in 0..24u64 {
+        sqlx::query("DELETE FROM inbound_copies").execute(&pool).await?;
         sqlx::query("DELETE FROM inbound_emails").execute(&pool).await?;
         sqlx::query("UPDATE mailboxes SET uid_validity = NULL, last_uid = NULL").execute(&pool).await?;
         let (_, blobs) = blob_dir(&format!("prop-{seed}"))?;
