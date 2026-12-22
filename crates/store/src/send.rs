@@ -28,13 +28,10 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let micros = now.as_unix_micros();
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
+    // Ne prend que les boîtes en service (`send_mode = 'live'`) : une réponse d'une boîte en marche parallèle n'est
+    // jamais réservée, même si `hold` n'a pas pu la retenir.
     let mut tx = pool.begin().await?;
-    // Verrou partagé de chaque boîte, pris en premier : un changement de mode en cours (`store::send_mode`, qui prend la
-    // boîte `FOR UPDATE`) se termine avant que cette réservation lise le mode, et l'inverse. `FOR KEY SHARE` ne gêne pas
-    // la relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
-    sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
-        .execute(&mut *tx)
-        .await?;
+    lock_mailboxes(&mut tx).await?;
     // Bail échu sans issue inscrite : le courriel est peut-être parti. Fin, résultat inconnu, jamais de renvoi
     // automatique (EMAIL §4.4), dès la première tentative.
     sqlx::query(
@@ -49,9 +46,6 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(max)
     .execute(&mut *tx)
     .await?;
-    // Marche parallèle (P2-T10a) : une réponse d'une boîte qui n'envoie pas, arrivée au moment où elle partirait (délai
-    // d'annulation passé), est retenue, jamais réservée. Arrêtée sans envoi, elle ne sera reprise par aucun chemin.
-    hold_due(&mut tx, micros).await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
@@ -73,6 +67,29 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .transpose()
 }
 
+/// Verrou partagé de chaque boîte, pris en premier : un changement de mode en cours (`store::send_mode`, qui prend la
+/// boîte `FOR UPDATE`) se termine avant que la transaction lise le mode, et l'inverse. `FOR KEY SHARE` ne gêne pas la
+/// relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
+/// Toutes les boîtes sont verrouillées, pas seulement celles qui ont une réponse due : borne acceptée, il y en a au plus
+/// `MAX_MAILBOXES`, et un verrou partagé ne bloque qu'un changement de mode, geste rare lancé à la main.
+async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
+    sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// Marche parallèle (P2-T10a) : retient les réponses des boîtes qui n'envoient pas, arrivées au moment où elles
+/// partiraient (délai d'annulation passé). Arrêtées sans envoi, elles ne seront reprises par aucun chemin. Le travailleur
+/// l'appelle avant `claim`, dans une transaction à part : l'audit attend le verrou de la chaîne (2 s au plus) ; s'il
+/// échoue, la retenue est remise au passage suivant sans empêcher la réservation des boîtes en service.
+pub async fn hold(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<(), RepoError> {
+    let mut tx = pool.begin().await?;
+    lock_mailboxes(&mut tx).await?;
+    hold_due(&mut tx, now.as_unix_micros()).await?;
+    Ok(tx.commit().await?)
+}
+
 /// Retient (marche parallèle) au plus `HOLD_BATCH_MAX` réponses des boîtes en `parallel` arrivées à leur heure de départ,
 /// avec une ligne d'audit `reply.held` par réponse (acteur système, le message seulement).
 async fn hold_due(tx: &mut PgConnection, micros: i64) -> Result<(), RepoError> {
@@ -92,7 +109,12 @@ async fn hold_due(tx: &mut PgConnection, micros: i64) -> Result<(), RepoError> {
     .bind(i64::from(limits::HOLD_BATCH_MAX))
     .fetch_all(&mut *tx)
     .await?;
-    for message in &held {
+    audit_held(tx, &held).await
+}
+
+/// Une ligne `reply.held` par réponse retenue (acteur système, le message seulement), dans la transaction de la retenue.
+pub(crate) async fn audit_held(tx: &mut PgConnection, held: &[String]) -> Result<(), RepoError> {
+    for message in held {
         let message = MessageId::parse(message).map_err(|_| RepoError::Corrupt)?;
         let entry = AuditEntry {
             actor: AuditActor::System,

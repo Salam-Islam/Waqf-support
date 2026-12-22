@@ -230,6 +230,7 @@ shortcut-priority = اختيار الأولوية
 shortcut-palette = البحث عن إجراء
 cancel-hint = ممكن خلال ثوانٍ قليلة بعد الإرسال
 cancel-expired = انتهت مهلة الإلغاء: أصبح الرد في قائمة الإرسال
+cancel-expired-parallel = انتهت مهلة الإلغاء: حُفظ الرد ولن يُرسل (تشغيل موازٍ)
 unit-seconds = ث
 admin-tags-title = الوسوم
 admin-tags-caption = فهرس الوسوم. لا يُحذف أي وسم أبدًا، بل يُؤرشف.

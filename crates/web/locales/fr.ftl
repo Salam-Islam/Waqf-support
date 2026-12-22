@@ -230,6 +230,7 @@ shortcut-priority = Choisir la priorité
 shortcut-palette = Rechercher une action
 cancel-hint = possible pendant quelques secondes après l'envoi
 cancel-expired = Délai d'annulation écoulé : la réponse est partie en file d'envoi
+cancel-expired-parallel = Délai d'annulation écoulé : réponse enregistrée, elle ne partira pas (marche parallèle)
 unit-seconds = s
 admin-tags-title = Étiquettes
 admin-tags-caption = Catalogue des étiquettes. Une étiquette n'est jamais supprimée : elle s'archive.

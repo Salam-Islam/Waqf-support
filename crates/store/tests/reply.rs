@@ -734,6 +734,34 @@ async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox(pool: PgPool) -> TestRe
     Ok(())
 }
 
+/// Relecture de la PR 277 : le renvoi prend la boîte en partage, comme la mise en file. Pendant un passage en marche
+/// parallèle pas encore validé, il attend la fin du changement, puis voit la marche parallèle et refuse.
+#[sqlx::test]
+async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let message = unknown_result(&pool, id).await?;
+    let app = app_pool(&pool).await?;
+    let mut change = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM mailboxes FOR UPDATE").execute(&mut *change).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&mut *change).await?;
+    let resend = tokio::spawn({
+        let app = app.clone();
+        async move {
+            let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+            let now = Timestamp::from_unix_micros(NOW)?;
+            let done = store::reply::resend_unknown(&app, &cap, &id, &message, now).await;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(done)
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!resend.is_finished(), "le renvoi doit attendre le changement de mode");
+    change.commit().await?;
+    let refused = resend.await?.map_err(|e| e.to_string())?;
+    assert!(matches!(refused, Err(RepoError::NotResendable)), "{refused:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 1);
+    Ok(())
+}
+
 /// P2-T10a : une réponse retenue ne s'annule pas et ne se renvoie pas.
 #[sqlx::test]
 async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent(pool: PgPool) -> TestResult {

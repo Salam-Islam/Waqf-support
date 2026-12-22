@@ -97,6 +97,9 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
     let cap = CanRecordSend::for_send_worker();
+    if let Err(error) = send::hold(pool, &cap, now).await {
+        tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
+    }
     let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
