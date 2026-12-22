@@ -79,8 +79,9 @@ async fn reports(pool: &PgPool) -> Result<Vec<(String, Option<String>, i32, i32)
 
 /// Un passage écrit le rapport de la boîte : l'UID 2, dépassé par la relève sans être inscrit, est un écart ; le
 /// verdict le dit. Les indésirables ne sont listés que si leur dossier est réglé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_daily_report_finds_the_missing_email(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_daily_report_finds_the_missing_email() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
     let fake = Fake { listed: Ok(vec![1, 2, 3]), asked: Mutex::new(Vec::new()) };
@@ -96,8 +97,9 @@ async fn ac_p2_t10_daily_report_finds_the_missing_email(pool: PgPool) -> TestRes
 
 /// Une boîte injoignable donne un rapport impossible, avec son code : c'est une alerte, et il est retenté au passage
 /// suivant (une heure plus tard), pas le lendemain.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_unreachable_mailbox_is_an_alert(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_unreachable_mailbox_is_an_alert() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
     let down = Fake { listed: Err(SourceError::Unavailable), asked: Mutex::new(Vec::new()) };
@@ -118,8 +120,9 @@ async fn ac_p2_t10_unreachable_mailbox_is_an_alert(pool: PgPool) -> TestResult {
 
 /// Le rapprochement n'est pas réservé à la marche parallèle : la boîte rallumée (`live`) a toujours son rapport, une
 /// fois par période, jamais deux.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_report_stays_on_after_switch_to_live(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_report_stays_on_after_switch_to_live() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "parallel").await?;
     let app = app_pool(&pool).await?;
     let fake = Fake { listed: Ok(vec![1]), asked: Mutex::new(Vec::new()) };
@@ -134,8 +137,9 @@ async fn ac_p2_t10_report_stays_on_after_switch_to_live(pool: PgPool) -> TestRes
 
 /// Un rapport sans écart n'écrit rien au journal ; un rapport avec écart écrit une ligne d'erreur qui ne porte que
 /// l'identifiant de la boîte et les nombres.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_gap_is_logged_only_when_found(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_gap_is_logged_only_when_found() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool, "live").await?;
     sqlx::query("DELETE FROM inbound_emails").execute(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -159,8 +163,9 @@ async fn ac_p2_t10_gap_is_logged_only_when_found(pool: PgPool) -> TestResult {
 }
 
 /// Chaque passage purge les rapports plus vieux que `RECONCILE_KEEP` et le dit dans son bilan.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_pass_purges_old_reports(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_pass_purges_old_reports() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
     let fake = Fake { listed: Ok(vec![1]), asked: Mutex::new(Vec::new()) };
@@ -190,8 +195,9 @@ impl jobs::reception::Pause for Scripted {
 
 /// La tâche fait un passage par pause jusqu'à l'arrêt et publie le verdict ; un passage impossible (base fermée) est
 /// publié comme une panne, sans perdre le dernier nombre de boîtes avec écart.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_task_runs_until_stop_and_publishes_the_verdict(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_task_runs_until_stop_and_publishes_the_verdict() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
     let fake = Fake { listed: Ok(vec![1, 2]), asked: Mutex::new(Vec::new()) };

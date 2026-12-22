@@ -82,8 +82,9 @@ fn listing(emails: &[(u32, Option<&str>)]) -> R<Listing> {
 
 /// Un email de la boîte que la relève a dépassé sans l'inscrire est un écart ; l'email inscrit n'en est pas un, celui
 /// qui n'est pas encore relevé non plus (compté à part).
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_missing_message_is_reported(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_missing_message_is_reported() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support", 2).await?;
     inbound(&pool, mailbox, 1, "stored", 600).await?;
     let app = app_pool(&pool).await?;
@@ -95,8 +96,9 @@ async fn ac_p2_t10_missing_message_is_reported(pool: PgPool) -> R<()> {
 
 /// Une copie déplacée d'un dossier à l'autre (brut identique, donc sans ligne sous son UID) n'est pas un écart : son
 /// `Message-ID` est celui d'un email déjà reçu.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_known_message_id_is_not_missing(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_known_message_id_is_not_missing() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support", 2).await?;
     sqlx::raw_sql(
         "INSERT INTO contacts (id, display_name) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'Nadia');
@@ -118,8 +120,9 @@ async fn ac_p2_t10_known_message_id_is_not_missing(pool: PgPool) -> R<()> {
 
 /// Côté registre, sur les dernières 24 h : stocké sans issue depuis plus d'une heure (pas moins), rejeté à la relève,
 /// refusé ou en échec au traitement. Un email traité, ou plus vieux que la période, n'est pas un écart.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_registry_gaps_are_unprocessed_or_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_registry_gaps_are_unprocessed_or_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support", 10).await?;
     let stuck = inbound(&pool, mailbox, 1, "stored", 7_200).await?;
     inbound(&pool, mailbox, 2, "stored", 600).await?;
@@ -144,8 +147,9 @@ async fn ac_p2_t10_registry_gaps_are_unprocessed_or_refused(pool: PgPool) -> R<(
 
 /// Le rapport et ses écarts ne portent que des nombres, des UID et des identifiants internes : ni adresse, ni sujet, ni
 /// `Message-ID` (les colonnes des deux tables sont celles-ci et rien d'autre).
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_report_carries_no_address_or_subject(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_report_carries_no_address_or_subject() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support", 2).await?;
     let stuck = inbound(&pool, mailbox, 1, "stored", 7_200).await?;
     let app = app_pool(&pool).await?;
@@ -203,8 +207,9 @@ async fn ac_p2_t10_report_carries_no_address_or_subject(pool: PgPool) -> R<()> {
 
 /// Un rapport impossible est inscrit avec son code, sans nombres ; il compte comme une panne au verdict. Le dernier
 /// rapport de chaque boîte décide : un rapport propre efface l'écart de la veille.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_latest_report_of_each_mailbox_decides(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_latest_report_of_each_mailbox_decides() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let a = mailbox(&pool, "a", 2).await?;
     let b = mailbox(&pool, "b", 2).await?;
     let app = app_pool(&pool).await?;
@@ -224,8 +229,9 @@ async fn ac_p2_t10_latest_report_of_each_mailbox_decides(pool: PgPool) -> R<()> 
 
 /// Un rapport par boîte et par période : une boîte déjà rapprochée depuis moins de 24 h n'est pas due ; un rapport
 /// impossible ne compte pas (retenté au passage suivant) ; une boîte désactivée n'est jamais due.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_report_due_once_per_period(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_report_due_once_per_period() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let a = mailbox(&pool, "a", 2).await?;
     let b = mailbox(&pool, "b", 2).await?;
     let off = mailbox(&pool, "off", 2).await?;
@@ -247,8 +253,9 @@ async fn ac_p2_t10_report_due_once_per_period(pool: PgPool) -> R<()> {
 
 /// Les rapports de plus de 90 jours sont supprimés avec leurs écarts ; les autres restent. Le rôle de l'application ne
 /// modifie jamais un rapport.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t10_old_reports_are_purged(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_old_reports_are_purged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let a = mailbox(&pool, "a", 2).await?;
     let app = app_pool(&pool).await?;
     let mut gap = Found::default();
