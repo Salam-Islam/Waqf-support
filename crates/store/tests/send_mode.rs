@@ -101,7 +101,9 @@ async fn reply_state(pool: &PgPool, reply: &str) -> R<(String, bool, bool, bool,
     .await?)
 }
 
+/// Un passage du travailleur d'envoi : la retenue, puis la réservation.
 async fn claim(app: &PgPool, micros: i64) -> R<Option<String>> {
+    send::hold(app, &testkit::send_worker_capability(), at(micros)?).await?;
     Ok(send::claim(app, &testkit::send_worker_capability(), at(micros)?).await?.map(|c| c.message_id))
 }
 
@@ -501,7 +503,10 @@ async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress() -> R<()> {
     let now = at(T0)?;
     let worker = tokio::spawn({
         let app = app.clone();
-        async move { send::claim(&app, &testkit::send_worker_capability(), now).await }
+        async move {
+            send::hold(&app, &testkit::send_worker_capability(), now).await?;
+            send::claim(&app, &testkit::send_worker_capability(), now).await
+        }
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(!worker.is_finished(), "la réservation doit attendre le changement de mode");
@@ -510,4 +515,58 @@ async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress() -> R<()> {
     assert_eq!(claimed.map(|c| c.message_id), None);
     assert_eq!(reply_state(&pool, REPLY_A).await?, held());
     Ok(())
+}
+
+/// Relecture de la PR 277 : la retenue et son audit se font dans leur propre transaction, avant la réservation. Si la
+/// chaîne d'audit est occupée au-delà du délai de son verrou (2 s), la retenue échoue seule : la réponse d'une boîte en
+/// service part quand même, et celle de la boîte en marche parallèle n'est pas réservée (retenue au passage suivant).
+#[sqlx::test]
+async fn ac_p2_t10_claim_serves_live_mailboxes_when_the_audit_chain_is_busy(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
+    parallel(&pool, BOX_A).await?;
+    let app = app_pool(&pool).await?;
+    let mut busy = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM audit.chain_lock FOR UPDATE").execute(&mut *busy).await?;
+    let cap = testkit::send_worker_capability();
+    let busy_hold = send::hold(&app, &cap, at(T0)?).await;
+    assert!(busy_hold.is_err(), "la retenue attend la chaîne d'audit puis renonce : {busy_hold:?}");
+    let claimed = send::claim(&app, &cap, at(T0)?).await?.map(|c| c.message_id);
+    busy.rollback().await?;
+    assert_eq!(claimed.as_deref(), Some(REPLY_B), "la boîte en service ne dépend pas de l'audit des retenues");
+    assert_eq!(reply_state(&pool, REPLY_A).await?, queued(), "retenue remise au passage suivant, jamais réservée");
+    assert_eq!(claim(&app, T0).await?, None);
+    assert_eq!(reply_state(&pool, REPLY_A).await?, held());
+    Ok(())
+}
+
+/// Relecture de la PR 277 : les réponses retenues par le changement de mode ont chacune leur ligne `reply.held`, comme
+/// celles que retient le travailleur d'envoi, écrites avant la ligne du changement.
+#[sqlx::test]
+async fn ac_p2_t10_switch_audits_each_held_reply(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await?;
+    let audit: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT actor_kind, action, target FROM audit.audit_log ORDER BY seq").fetch_all(&pool).await?;
+    assert_eq!(
+        audit,
+        [
+            ("system".into(), "reply.held".into(), Some(format!("message:{REPLY_A}"))),
+            ("system".into(), "mailbox.send_mode.changed".into(), Some(format!("mailbox:{BOX_A}"))),
+        ]
+    );
+    Ok(())
+}
+
+/// Relecture de la PR 277 : le refus pour trop de réponses en attente dit quoi faire, et où lire la procédure.
+#[test]
+fn ac_p2_t10_too_many_waiting_says_what_to_do() {
+    let text = SendModeError::TooMany.to_string();
+    assert!(text.contains(&domain::limits::SEND_MODE_HOLD_MAX.to_string()), "{text}");
+    assert!(text.contains("send_replies"), "{text}");
+    assert!(text.contains("OPERATIONS §2"), "{text}");
 }
