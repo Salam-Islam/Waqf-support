@@ -60,6 +60,11 @@ struct Config {
     /// `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi de la boîte).
     #[serde(default)]
     canary: bool,
+    /// Auto-clôture des demandes résolues depuis 720 h (P2-T4b) : éteinte par défaut, car une demande fermée ne se
+    /// rouvre jamais (OPERATIONS dit comment compter celles qu'un premier passage fermerait). L'auto-résolution à 168 h,
+    /// elle, tourne toujours.
+    #[serde(default)]
+    auto_close: bool,
     /// Empreinte de l'audit hors serveur (P2-T18) : adresse qui reçoit chaque jour le numéro et l'empreinte de la
     /// dernière ligne du journal d'audit. Absente : rien ne part. Exige `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi
     /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
@@ -72,6 +77,11 @@ struct Config {
     /// Délai d'annulation d'une réponse, en secondes (P1-T9c5) : de 0 (aucune annulation) à 30. Absent : 10.
     #[serde(default)]
     reply_cancel_secs: Option<u64>,
+}
+
+/// Le réglage `auto_close` de la configuration.
+fn auto_close(config: &Config) -> jobs::timers::AutoClose {
+    if config.auto_close { jobs::timers::AutoClose::On } else { jobs::timers::AutoClose::Off }
 }
 
 fn parse_config(text: &str) -> Result<(Config, Level, ConversationPrefix, web::client_ip::ClientIpSource)> {
@@ -418,13 +428,16 @@ async fn process(
 }
 
 /// Réveil des demandes reportées dont l'échéance est passée (P2-T4a), jusqu'à l'arrêt.
-async fn wake_snoozed(pool: sqlx::PgPool, mut pause: StopPause) -> Exit {
-    // Purge des brouillons oubliés (P1-T12f), même tâche (elle tourne toujours) : son propre battement.
+async fn wake_snoozed(pool: sqlx::PgPool, close: jobs::timers::AutoClose, mut pause: StopPause) -> Exit {
+    // Purge des brouillons oubliés (P1-T12f) et auto-résolution, auto-clôture (P2-T4), même tâche (elle tourne
+    // toujours) : chacune son propre battement.
     let mut drafts_pause = pause.named("purge_brouillons");
+    let mut aging_pause = pause.named("echeances");
     let repo = store::conversation::PgRepo::new(pool.clone());
     tokio::join!(
         jobs::timers::run(&repo, &web::SystemClock, &mut pause),
         jobs::drafts::run(&pool, &web::SystemClock, &mut drafts_pause),
+        jobs::timers::run_auto_status(&repo, &web::SystemClock, close, &mut aging_pause),
     );
     Exit::Stopped
 }
@@ -879,8 +892,8 @@ async fn main() -> Result<ExitCode> {
         (true, None) => anyhow::bail!("canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     }
     {
-        let pool = jobs_pool.clone();
-        let start = move |pause| wake_snoozed(pool.clone(), pause);
+        let (pool, close) = (jobs_pool.clone(), auto_close(&config));
+        let start = move |pause| wake_snoozed(pool.clone(), close, pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }
     let changes = store::realtime::Changes::default();
@@ -938,8 +951,8 @@ async fn main() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel,
-        secret_from, serve_logs, spawn_supervised,
+        auto_close, check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config,
+        reply_cancel, secret_from, serve_logs, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1149,6 +1162,19 @@ mod tests {
         let (config, _, _, _) = parse_config(&format!("{staging}\ncanary = true\n"))?;
         assert!(config.canary);
         assert!(parse_config(&format!("{staging}\ncanari = true\n")).is_err());
+        Ok(())
+    }
+
+    /// P2-T4b (revue de la PR 275) : l'auto-clôture, irréversible, est éteinte tant que la configuration ne l'allume
+    /// pas ; une faute de frappe est refusée.
+    #[test]
+    fn ac_p2_t4_auto_close_disabled_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(auto_close(&config), jobs::timers::AutoClose::Off, "le staging n'allume pas l'auto-clôture");
+        let (config, _, _, _) = parse_config(&format!("{staging}\nauto_close = true\n"))?;
+        assert_eq!(auto_close(&config), jobs::timers::AutoClose::On);
+        assert!(parse_config(&format!("{staging}\nautoclose = true\n")).is_err());
         Ok(())
     }
 
