@@ -665,8 +665,9 @@ async fn ac_p1_t9c_cancel_button_only_inside_window() -> R<()> {
 
 /// Relecture de la PR 277 : boîte en marche parallèle, le texte annoncé à la fin du délai d'annulation ne dit pas que la
 /// réponse est partie en file d'envoi ; il dit qu'elle ne partira pas. Boîte ordinaire : le texte d'avant.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;

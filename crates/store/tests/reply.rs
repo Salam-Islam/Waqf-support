@@ -1039,8 +1039,9 @@ async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox() -> TestResult {
 
 /// Relecture de la PR 277 : le renvoi prend la boîte en partage, comme la mise en file. Pendant un passage en marche
 /// parallèle pas encore validé, il attend la fin du changement, puis voit la marche parallèle et refuse.
-#[sqlx::test]
-async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let message = unknown_result(&pool, id).await?;
     let app = app_pool(&pool).await?;

@@ -520,8 +520,9 @@ async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress() -> R<()> {
 /// Relecture de la PR 277 : la retenue et son audit se font dans leur propre transaction, avant la réservation. Si la
 /// chaîne d'audit est occupée au-delà du délai de son verrou (2 s), la retenue échoue seule : la réponse d'une boîte en
 /// service part quand même, et celle de la boîte en marche parallèle n'est pas réservée (retenue au passage suivant).
-#[sqlx::test]
-async fn ac_p2_t10_claim_serves_live_mailboxes_when_the_audit_chain_is_busy(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_claim_serves_live_mailboxes_when_the_audit_chain_is_busy() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
@@ -543,8 +544,9 @@ async fn ac_p2_t10_claim_serves_live_mailboxes_when_the_audit_chain_is_busy(pool
 
 /// Relecture de la PR 277 : les réponses retenues par le changement de mode ont chacune leur ligne `reply.held`, comme
 /// celles que retient le travailleur d'envoi, écrites avant la ligne du changement.
-#[sqlx::test]
-async fn ac_p2_t10_switch_audits_each_held_reply(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_audits_each_held_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
     let app = app_pool(&pool).await?;
