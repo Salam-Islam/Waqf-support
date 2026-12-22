@@ -658,7 +658,6 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     reauthenticate_admin(&pool, NOW * 1_000_000).await?;
-    let replay = || -> TestResult<CanErasePerson> { Ok(admin_cap()?) };
     let (session, token) = (admin_session(), erase_token());
     let hold = "UPDATE contacts SET notes = 'tenu' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
     // Attente trop longue (55P03).
@@ -668,7 +667,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     let mut conn = pool.acquire().await?;
     sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
     let reauth = Some(ErasureReauth { session: &session, token: &token });
-    let busy = erasure::erase(&mut conn, &replay()?, reauth, ContactId::parse(NADIA)?, at()?).await;
+    let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
     assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
     held.rollback().await?;
     // Sérialisation (40001) : la fiche change après la photo de la transaction d'effacement.
@@ -679,7 +678,7 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     sqlx::query("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *conn)
         .await?;
-    let cap = replay()?;
+    let cap = admin_cap()?;
     let waiting = async {
         let reauth = Some(ErasureReauth { session: &session, token: &token });
         erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
