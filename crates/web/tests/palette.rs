@@ -30,6 +30,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -164,6 +165,8 @@ async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
             "Mentions",
             "Libres",
             "Toutes",
+            "En retard (SLA)",
+            "Bientôt en retard",
             "En attente du contact",
             "En pause",
             "Résolues",
@@ -234,6 +237,8 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions() -> R<()> {
             "À moi",
             "Libres",
             "Toutes",
+            "En retard (SLA)",
+            "Bientôt en retard",
             "En attente du contact",
             "En pause",
             "Résolues",
@@ -270,7 +275,7 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters() -> R<()> {
         .iter()
         .filter(|(_, attrs, _)| target(attrs) != "#go-search")
         .partition(|(_, attrs, _)| target(attrs).starts_with("#view-"));
-    assert_eq!((views.len(), filters.len()), (8, 6), "{p}");
+    assert_eq!((views.len(), filters.len()), (10, 6), "{p}");
     assert!(views.iter().all(|(_, attrs, key)| attr(attrs, "data-run") == Some("click") && key.is_none()), "{p}");
     for (_, attrs, key) in filters {
         let target = target(attrs);

@@ -132,6 +132,18 @@ pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// La tâche `echeances` les applique au même rythme et par les mêmes pages bornées que le réveil (`WAKE_*`).
 pub const AUTO_RESOLVE_AFTER: Duration = Duration::from_hours(168);
 pub const AUTO_CLOSE_AFTER: Duration = Duration::from_hours(720);
+/// Bornes des délais réglables (P2-T4c, `auto_resolve_hours`, `auto_close_hours`), en heures. Le plancher évite qu'un
+/// réglage trop court résolve ou ferme en masse au premier passage (la clôture est irréversible).
+pub const AUTO_RESOLVE_MIN_HOURS: u32 = 24;
+pub const AUTO_CLOSE_MIN_HOURS: u32 = 168;
+pub const AUTO_DELAY_MAX_HOURS: u32 = 8_760;
+/// Objectifs SLA par défaut (F-SLA-1), comptés depuis l'ouverture de la demande, en durées écoulées UTC.
+pub const SLA_FIRST_RESPONSE_DEFAULT: Duration = Duration::from_hours(24);
+pub const SLA_RESOLUTION_DEFAULT: Duration = Duration::from_hours(72);
+/// Un objectif réglé va de 1 h à `SLA_TARGET_MAX_HOURS` (un an).
+pub const SLA_TARGET_MAX_HOURS: u32 = 8_760;
+/// Une demande est « bientôt en retard » quand sa prochaine échéance tombe dans cet intervalle.
+pub const SLA_SOON_WITHIN: Duration = Duration::from_hours(4);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);

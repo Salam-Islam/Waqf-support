@@ -165,6 +165,18 @@ fn ac_p2_t10_reconcile_limits() {
     assert!(limits::RECONCILE_PASS_BUDGET < limits::TASK_STALL_GRACE, "un passage tient dans le battement");
 }
 
+/// P2-T4c1 (F-SLA-1, F-CONV-4) : objectifs SLA, marge « bientôt », bornes des délais réglables.
+#[test]
+fn ac_p2_t4_sla_limits_match_spec() {
+    assert_eq!(limits::SLA_FIRST_RESPONSE_DEFAULT, std::time::Duration::from_hours(24));
+    assert_eq!(limits::SLA_RESOLUTION_DEFAULT, std::time::Duration::from_hours(72));
+    assert_eq!(limits::SLA_TARGET_MAX_HOURS, 8_760);
+    assert_eq!(limits::SLA_SOON_WITHIN, std::time::Duration::from_hours(4));
+    assert_eq!(limits::AUTO_RESOLVE_MIN_HOURS, 24);
+    assert_eq!(limits::AUTO_CLOSE_MIN_HOURS, 168);
+    assert_eq!(limits::AUTO_DELAY_MAX_HOURS, 8_760);
+}
+
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
 #[test]
 fn ac_p2_t4_auto_delays_match_spec() {
