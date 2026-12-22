@@ -284,7 +284,7 @@ bdi { overflow-wrap: anywhere; }
 .preview, .conv-marks { color: var(--sur-nuit-3); font-size: var(--t-12); }
 .conv-marks { display: flex; flex-direction: column; gap: 2px; margin-block-start: 2px; }
 .mark { display: flex; align-items: center; gap: 6px; }
-.mark-mention { font-weight: var(--gras-nom); }
+.mark-mention, .mark-late { font-weight: var(--gras-nom); }
 .conversation[aria-current="true"] :is(time, .conv-subject) { color: var(--encre-2); }
 .conversation[aria-current="true"] :is(.preview, .conv-marks) { color: var(--encre-3); }
 .volet .mark-warn { color: var(--sur-nuit); }

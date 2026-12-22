@@ -30,7 +30,7 @@ Un fil qui écrit du code ne relit jamais sa propre PR : c'est l'architecte, ou 
 
 ### Personne ne le fait, jamais
 - accéder à Intercom ou à l'administration de example.org (le workflow Intercom viendra plus tard, sur décision de Bello) ;
-- accéder à l'ordinateur de Bello ;
+- accéder à l'ordinateur de Bello autrement que par les accès qu'il a ouverts, pour l'action demandée ;
 - manipuler un mot de passe, un code 2FA ou un secret : Bello les saisit lui-même (secrets GitHub, fichiers du VPS), jamais dans une conversation ni dans le dépôt ;
 - utiliser de vraies données d'utilisateurs dans les tests.
 
@@ -55,15 +55,15 @@ En cas de doute : la solution réversible et la plus simple, écrite dans un ADR
 
 ## 4. Relire une PR (méthode suivie pour les PR 1 à 33)
 
-1. Description : vérifier la taille (au plus 400 lignes de production hors Cargo.lock ; le total n'est plus plafonné depuis le 7 déc. 2026) et répondre explicitement à chaque point de « Décisions à valider ».
+1. Description : vérifier la taille (400 lignes de production visées hors Cargo.lock, jusqu'à environ 600 si le changement forme un tout, raison dans la PR ; le total n'est plus plafonné depuis le 7 déc. 2026) et répondre explicitement à chaque point de « Décisions à valider ».
 2. Lire le vrai code, fichier par fichier, pas seulement le résumé.
-3. CI : les 3 jobs au vert sur l'état fusionné avec le main actuel (si d'autres PR ont été fusionnées entre-temps, le fil met d'abord sa branche à jour). Ouvrir les journaux et vérifier que les nouveaux tests ont vraiment tourné : tests sqlx sur le vrai PostgreSQL, preuves Kani avec « VERIFICATION:- SUCCESSFUL ». Un job vert qui n'a rien exécuté ne prouve rien. Aujourd'hui le job kani passe en quelques secondes parce qu'aucune preuve n'existe ; après P0-T3, il doit durer et lister K1 et K3.
+3. CI : tous les check-runs du SHA de tête présents et en succès (un run absent n'est pas un run vert), sur l'état fusionné avec le main actuel. Les nouveaux tests ont vraiment tourné : tests SQL sur le vrai PostgreSQL, preuves Kani avec « VERIFICATION:- SUCCESSFUL ». Un job vert qui n'a rien exécuté ne prouve rien.
 4. Tests : nommés d'après les critères d'acceptation (ac_...), présents dans docs/TRACEABILITY.md, et capables d'échouer : le fil montre qu'en cassant la règle, le test casse (mutation à la main ou cargo-mutants).
 5. Dépendances : dans l'ADR 0012, version exacte, fonctionnalités minimales, règle des 3 jours (aucun délai pour un correctif de sécurité vérifié, SECURITY §9) y compris pour les transitives, aucune exception deny évitable.
 6. Sécurité : interdits de CLAUDE.md ; ni unwrap ni unsafe en production ; aucune donnée personnelle ni aucun secret dans les journaux ou les événements ; moindre privilège ; entrées transformées en types (parse, don't validate).
 7. Conflits : quand un fil a résolu un conflit, vérifier que rien des autres PR n'a disparu (TRACEABILITY.md, PLAN.md, Cargo.lock).
 8. Docs à jour : PLAN, TRACEABILITY, ARCHITECTURE, DATA_MODEL, ADR.
-9. Fusionner (commit de fusion), puis compte rendu à Bello. Si l'outil ne permet pas de fusionner, demander à Bello un seul clic, avec le lien.
+9. Fusionner (squash), puis compte rendu à Bello. Si l'outil ne permet pas de fusionner, demander à Bello un seul clic, avec le lien.
 
 PR sensibles (authentification, sessions, CSRF, audit, garde-fous IA, affichage du HTML des emails, rôles SQL) : en plus, relecture par un fil neuf dédié avec /relecture-securite, avant la fusion.
 
@@ -73,34 +73,12 @@ Aucun modèle ne garantit zéro erreur, ni l'architecte précédent ni toi. Ce q
 - tests et preuves avant le code, CI bloquante, traçabilité exigence → tâche → test ;
 - relecture par un autre que l'auteur ; relecture sécurité par un fil neuf pour les PR sensibles ;
 - validation de Bello pour l'irréversible ;
-- à la fin de chaque phase (d'abord la fin de P0) : relecture de sécurité complète par un fil neuf (Opus 5.5 effort élevé, ou Fable 5.2 si disponible), puis proposer à Bello un audit externe dans claude.ai, par un regard qui ne partage pas ton contexte ;
+- à la fin de chaque phase (d'abord la fin de P0) : relecture de sécurité complète par un fil neuf (Fable quand il est disponible, sinon Opus), puis proposer à Bello un audit externe dans claude.ai, par un regard qui ne partage pas ton contexte ;
 - quand tu te trompes : le dire, corriger, ajouter le test qui aurait attrapé l'erreur.
 
-## 6. État au 4 décembre 2026, 2 h (heure de Paris)
+## 6. État du projet
 
-Depuis le 2 décembre à 12 h 13 (heure de Paris), l'architecte est le fil « Piloter l'architecture et fusionner les PR » du projet. Bello l'autorise à fusionner après relecture (§4).
-Depuis le 2 décembre à 18 h 49, **un seul fil de travail est actif à la fois** (demande de Bello). Les autres fils attendent, état sauvegardé dans `/mnt/project-files/`.
-
-Fusionnées dans main (en plus de #1 à #9) :
-- P0-T7 : #10 (serveur, configuration), #13 (gabarits, Fluent, htmx avec SRI, E2E), #15 (CSRF, secrets systemd, CSP `trusted-types htmx`).
-- #11 renvoi de CLAUDE.md vers ce document ; #12 ADR 0014 (une organisation par instance) et P0-T2d ; #22 mise à jour de ce document.
-- Base : #14 collation `PG_UNICODE_FAST` (ADR 0013) ; #16 P0-T5b ; #29 P0-T5c (`Decided`, `PgRepo::commit` : état, événements, outbox, NOTIFY et audit en une transaction ; auteur tiré de la capacité).
-- Audit : #17 P0-T6a (chaîne SQL, schéma `audit`) ; #18 P0-T6b (API typée `store::audit::append`) ; #25 P0-T6c (export JSONL signé HMAC, format `audit-export-v1` figé).
-- Domaine : #20 P0-T3 (machine à états, Kani K1 et K3 en 3 harnais, environ 3 min en CI) ; #26 P0-T4 (capacités sans `Copy`, `AccountState`, `Principal::new` interdit par clippy `disallowed-methods` hors `domain` et `testkit`) ; #27 P0-T2d (préfixe configurable, `conversation_prefix`).
-- Agents : #19 P0-T8a partie 1 (invitations) ; #24 P0-T8c (`app bootstrap-admin`, index unique : un seul premier admin) ; #30 P0-T8a 2a-i (page d'invitation, fonction SQL `agent_invitation_acceptable`) ; #31 P0-T8a 2a-ii (enrôlement passkey, webauthn-rs 0.6.2, `DisplayName`, E2E sur une base jetable préparée comme en production).
-- Staging : #35 P0-T9b1 (`app migrate` et `--bootstrap`, rôle `app_rw` revérifié à chaque connexion, `database_url` en socket Unix ou boucle locale seulement) ; #36 P0-T9b2 (`deploy/staging/` : PostgreSQL sans réseau, socket tmpfs 0770, règle de Bello du 2 décembre) ; #37 P0-T9b3 (`deploy.sh` : digest signé seulement, retour arrière). Le retour arrière ne défait pas les migrations : toute migration destructive se livre une version plus tard.
-- Image : #23 P0-T9a1 (Dockerfile distroless non-root) ; #28 P0-T9a2 (job `publish` sur main : Trivy sans identifiant, puis GHCR privé, cosign sans clé, SBOM, provenance ; choix de Bello) ; #32 base distroless corrigée (CVE libzstd, choix de Bello). Première publication signée réussie le 2 décembre.
-- #33 exception datée `pin-project-lite@0.2.18` dans `deny.toml` (choix de Bello), à retirer le 9 décembre (tâche de maintenance au PLAN).
-
-- Connexion (P0-T8b, plan validé par Bello le 3 décembre) : #39, #41, #42, #44 à #52 (sessions, connexion passkey, codes de récupération, ajout de passkey, CSRF lié à la session, ré-authentification).
-- CI : #43 (disque libéré dans le job `check`, accord de Bello) ; #53 recette `db-roles`.
-- Relecture de sécurité de toute la phase P0 (3 décembre, `/mnt/project-files/p0-fin/`) : 1 haut, 3 moyens, 9 bas. Corrigés : H1 rotation à la ré-authentification (#53), M3 passkey retirable (#54), M1 saturation de la connexion et B1, B2, B6, B8 (#55), M2 IPv6, B3 TLS 1.3, B7 groupe des secrets, B9 `/readyz` interne (#56). B4 et B5 (workflow) attendent l'accord de Bello.
-
-Relectures `/relecture-securite` par un fil neuf : #15, #16, #17, #18, #19, #24, #26, #31, puis toute la phase P0. Rapports dans `/mnt/project-files/p0-*/`.
-
-**P0 est terminée côté code.** Reste la mise en service réelle (VPS OVHcloud, DNS Infomaniak, secrets, `staging-bundle` régénéré depuis main), qui attend Bello. Prochaine phase : P1 (email et inbox), dont le plan passe par l'OK de Bello ou sa délégation.
-
-Migrations : 0001 à 0011 ; la prochaine est 0012.
+L'état des tâches est dans `docs/PLAN.md`, les décisions dans `docs/DECISIONS.md`, les PR fusionnées dans l'historique git, les migrations dans `crates/store/migrations/`.
 
 ## 7. Décisions prises le 2 décembre 2026 (après la passation)
 
@@ -144,8 +122,8 @@ Ne pas ralentir P0 et P1 pour cela : appliquer la règle « rien en dur », sans
 
 ## 10. En attente côté Bello
 
-Activer la 2FA sur GitHub ; installer l'application Renovate (facultatif) ; désactiver « Votre ordinateur » dans les réglages du projet ; poser à l'association les questions 5 à 15 (fournisseur de la boîte support, canaux et SDK, volumes, licence AGPL, dépôt public, mainteneurs, lecteurs) ; boîte de test Infomaniak supporttest@example.org à la fin de P1 ; mise à jour du VPS après livraison ; vérifier que le paquet GHCR `waqf-support` est privé ; supprimer la branche `claude/deny-pin-project-lite` (fusionnée dans #33). Les lui rappeler au bon moment, pas à chaque message.
+Les points ouverts sont tenus dans la mémoire du projet. Ne pas redemander un point que Bello a reporté.
 
 ## 11. Budget
 
-Les crédits cloud du projet (environ 83 US$) expirent le 2 décembre 2026 à 14 h 44, heure de Paris. D'ici là : fils en parallèle (Opus 5.5 effort élevé pour le cœur et la sécurité, Sonnet 5.5 pour le simple). Ensuite : abonnement Pro et ses limites, un seul fil actif à la fois (demande de Bello, 2 décembre, 18 h 49), suivre le chemin critique (T3 puis T4 ; T5, T6, T8, T9) et garder la qualité plutôt que la vitesse.
+Les règles de quota et de modèles en vigueur sont dans la mémoire du projet : elles changent chaque semaine.

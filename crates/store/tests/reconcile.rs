@@ -86,6 +86,7 @@ async fn outcome(pool: &PgPool, inbound: &str, outcome: &str) -> R<()> {
 fn listing(emails: &[(u32, Option<&str>)]) -> R<Listing> {
     Ok(Listing {
         uid_validity: validity(7)?,
+        last_uid: None,
         emails: emails.iter().map(|(u, id)| Ok((uid(*u)?, id.map(str::to_owned), None))).collect::<R<Vec<_>>>()?,
     })
 }
@@ -329,8 +330,11 @@ async fn ac_p2_t10_renumbered_canary_probe_is_not_missing() -> R<()> {
         .execute(&pool)
         .await?;
     relève(&app, mailbox, MailFolder::Inbox, 8, 1, 1).await?;
-    let listed =
-        Listing { uid_validity: validity(8)?, emails: vec![(uid(1)?, Some("probe@example.org".into()), None)] };
+    let listed = Listing {
+        uid_validity: validity(8)?,
+        last_uid: None,
+        emails: vec![(uid(1)?, Some("probe@example.org".into()), None)],
+    };
     let compared = reconcile::compare_folder(&app, mailbox, MailFolder::Inbox, &listed).await?;
     assert_eq!((compared.missing, compared.pending), (vec![], 0));
     Ok(())
@@ -345,7 +349,7 @@ async fn ac_p2_t10_copy_without_message_id_is_not_missing() -> R<()> {
     let app = app_pool(&pool).await?;
     relève(&app, mailbox, MailFolder::Inbox, 7, 1, 2).await?;
     relève(&app, mailbox, MailFolder::Junk, 3, 5, 2).await?;
-    let listed = Listing { uid_validity: validity(3)?, emails: vec![(uid(5)?, None, None)] };
+    let listed = Listing { uid_validity: validity(3)?, last_uid: None, emails: vec![(uid(5)?, None, None)] };
     let compared = reconcile::compare_folder(&app, mailbox, MailFolder::Junk, &listed).await?;
     assert_eq!((compared.missing, compared.pending), (vec![], 0));
     Ok(())
@@ -443,7 +447,7 @@ async fn ac_p2_t10_copy_from_another_mailbox_does_not_count() -> R<()> {
     let app = app_pool(&pool).await?;
     relève(&app, a, MailFolder::Inbox, 7, 1, 3).await?;
     relève(&app, b, MailFolder::Inbox, 9, 4, 3).await?;
-    let listed = Listing { uid_validity: validity(9)?, emails: vec![(uid(4)?, None, None)] };
+    let listed = Listing { uid_validity: validity(9)?, last_uid: None, emails: vec![(uid(4)?, None, None)] };
     let compared = reconcile::compare_folder(&app, b, MailFolder::Inbox, &listed).await?;
     assert_eq!(compared.missing, vec![uid(4)?]);
     Ok(())
@@ -549,6 +553,7 @@ async fn ac_p2_t10_pending_arrival_is_read_by_uid() -> R<()> {
     let app = app_pool(&pool).await?;
     let listed = Listing {
         uid_validity: validity(7)?,
+        last_uid: None,
         emails: vec![(uid(1)?, None, Some(at(-600)?)), (uid(3)?, None, Some(at(-60)?))],
     };
     let compared = reconcile::compare_folder(&app, mailbox, MailFolder::Inbox, &listed).await?;
@@ -576,5 +581,57 @@ async fn ac_p2_t10_held_mark_lasts_until_the_releve_passes_it() -> R<()> {
     sqlx::query("UPDATE mailboxes SET last_uid = 2").execute(&pool).await?;
     reconcile::record(&app, a, at(86_400)?, &Ok(Found::default())).await?;
     assert_eq!(reconcile::held(&app, a).await?, []);
+    Ok(())
+}
+
+/// La purge d'un vieux rapport emporte son repère (cascade), sous le rôle de l'application.
+#[tokio::test]
+async fn ac_p2_t10_purge_takes_the_pending_mark() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let a = mailbox(&pool, "a", 2).await?;
+    let app = app_pool(&pool).await?;
+    let found = Found { marks: vec![(MailFolder::Inbox, mark(3, -60)?)], ..Found::default() };
+    reconcile::record(&app, a, at(0)?, &Ok(found)).await?;
+    reconcile::record(&app, a, at(86_400)?, &Ok(Found::default())).await?;
+    assert_eq!(reconcile::purge(&app, at(90 * 86_400 + 1)?).await?, 1);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM reconcile_pending").fetch_one(&pool).await?;
+    assert_eq!(left, 0);
+    Ok(())
+}
+
+/// Le repère lu par la comparaison est celui du même instantané que le curseur : une relève qui a dépassé l'email
+/// entre-temps le fait tomber.
+#[tokio::test]
+async fn ac_p2_t10_compare_reads_the_mark_with_the_cursor() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let a = mailbox(&pool, "a", 2).await?;
+    let app = app_pool(&pool).await?;
+    let found = Found { marks: vec![(MailFolder::Inbox, mark(3, -60)?)], ..Found::default() };
+    reconcile::record(&app, a, at(0)?, &Ok(found)).await?;
+    let listed = listing(&[])?;
+    let compared = reconcile::compare_folder(&app, a, MailFolder::Inbox, &listed).await?;
+    assert_eq!(compared.mark, Some(mark(3, -60)?));
+    sqlx::query("UPDATE mailboxes SET last_uid = 3").execute(&pool).await?;
+    let compared = reconcile::compare_folder(&app, a, MailFolder::Inbox, &listed).await?;
+    assert_eq!(compared.mark, None);
+    Ok(())
+}
+
+/// La relève a adopté la nouvelle numérotation et tout relevé avant le rapport : le repère rattaché tombe tout de
+/// suite (lu avec le curseur), sans fausse alerte d'un jour.
+#[tokio::test]
+async fn ac_p2_t10_renumbered_mark_falls_when_the_releve_is_done() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let a = mailbox(&pool, "a", 2).await?;
+    let app = app_pool(&pool).await?;
+    let found = Found { marks: vec![(MailFolder::Inbox, mark(3, -60)?)], ..Found::default() };
+    reconcile::record(&app, a, at(0)?, &Ok(found)).await?;
+    let listed = Listing { uid_validity: validity(8)?, last_uid: Some(uid(400)?), emails: Vec::new() };
+    sqlx::query("UPDATE mailboxes SET uid_validity = 8, last_uid = 20").execute(&pool).await?;
+    let compared = reconcile::compare_folder(&app, a, MailFolder::Inbox, &listed).await?;
+    assert_eq!(compared.mark.map(|mark| mark.last_uid), Some(uid(400)?));
+    sqlx::query("UPDATE mailboxes SET last_uid = 400").execute(&pool).await?;
+    let compared = reconcile::compare_folder(&app, a, MailFolder::Inbox, &listed).await?;
+    assert_eq!(compared.mark, None);
     Ok(())
 }
