@@ -1,14 +1,16 @@
 //! `MemoryRepo` : le dépôt des conversations en mémoire, pour la seule simulation (ARCHITECTURE §3). Il suit
 //! `store::conversation::PgRepo` règle par règle (la batterie `tests/contract.rs` le vérifie sur les deux) : version
-//! attendue, assigné vérifié à l'écriture, tags du catalogue, contraintes de l'outbox, échéances. Une écriture se fait sur
-//! une copie des tables, remise en place seulement si tout a réussi : tout ou rien, comme une transaction.
+//! attendue, assigné vérifié à l'écriture, tags du catalogue, contraintes de l'outbox, échéances.
+//! Chaque écriture vérifie tout avant de modifier quoi que ce soit : tout ou rien, comme une transaction, sans copie.
 //!
-//! Limites connues (à lever avec le simulateur, P2-T1b, s'il en a besoin) :
+//! Limites connues :
 //! - il n'y a aucune table `messages` : tout lien de l'outbox vers un message (`message_id`, ou celui que le déclencheur
 //!   `outbox_fill_message_id` recopie de la charge utile d'un `send_email`) est refusé comme une clé étrangère
 //!   manquante (23503) ;
-//! - la recopie ne reconnaît que l'écriture d'un UUID que `MessageId::parse` accepte ; PostgreSQL accepte aussi d'autres
-//!   graphies (majuscules, sans tirets) : ici, une telle valeur donne 22P02 au lieu de 23503 ;
+//! - la valeur recopie suit la grammaire du type `uuid` (casse, tirets après un groupe de quatre, accolades) ; une valeur
+//!   JSON non textuelle est lue par son texte JSON, comme `->>` ;
+//! - les aides de préparation (`insert`, `add_agent`, `add_tag`) ne connaissent pas les contacts ni les boîtes mail :
+//!   aucune clé étrangère vers elles n'est vérifiée ; `add_inbound` et `ingest` vérifient la demande visée ;
 //! - `[:space:]` et `[:cntrl:]` de la contrainte du destinataire sont lus comme `char::is_whitespace` et
 //!   `char::is_control` (Unicode), ce qui peut différer de la locale de la base pour des caractères rares ;
 //! - l'audit n'est pas écrit (seul son auteur est vérifié).
@@ -20,7 +22,7 @@ use domain::audit::AuditActor;
 use domain::conversation::{Actor, ConversationStatus, Priority};
 use domain::decide::{Conversation, Decided, Event, State, apply};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, Version, limits};
+use domain::{AgentId, ConversationId, TagId, Timestamp, Version, limits};
 use store::conversation::{Aging, Change, Committed, Due, OutboxKind, RepoError};
 
 use crate::repo::Repo;
@@ -107,8 +109,10 @@ struct Row {
     since: Timestamp,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Tables {
+    /// Borne de lignes, toutes tables (`MEMORY_MAX_ROWS` par défaut).
+    max_rows: usize,
     conversations: BTreeMap<ConversationId, Row>,
     agents: BTreeMap<AgentId, (Role, AgentState)>,
     tags: BTreeMap<TagId, TagState>,
@@ -121,7 +125,6 @@ struct Tables {
 #[derive(Debug)]
 pub struct MemoryRepo {
     tables: Mutex<Tables>,
-    max_rows: usize,
 }
 
 impl Default for MemoryRepo {
@@ -139,6 +142,14 @@ const UNIQUE_VIOLATION: &str = "23505";
 const CHECK_VIOLATION: &str = "23514";
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const INVALID_TEXT: &str = "22P02";
+const UNTRANSLATABLE: &str = "22021";
+const UNSUPPORTED_ESCAPE: &str = "22P05";
+
+/// Bornes de la contrainte `outbox_idempotency_key_format` (migration 0016), sans constante dans `domain::limits` :
+/// préfixe d'au plus 41 caractères, de un à trois segments d'au plus 80 caractères.
+const KEY_PREFIX_MAX_CHARS: usize = 41;
+const KEY_SEGMENT_MAX_CHARS: usize = 80;
+const KEY_SEGMENTS_MAX: usize = 3;
 const DISK_FULL: &str = "53100";
 
 fn database(code: &str) -> RepoError {
@@ -162,21 +173,43 @@ fn key_format_ok(key: &str) -> bool {
     let prefix = parts.next().unwrap_or_default();
     let mut head = prefix.chars();
     let prefix_ok = head.next().is_some_and(|c| c.is_ascii_lowercase())
-        && prefix.len() <= 41
+        && prefix.len() <= KEY_PREFIX_MAX_CHARS
         && head.all(|c| c.is_ascii_lowercase() || c == '_' || c == '.');
     let segments: Vec<&str> = parts.collect();
     let segment_ok = |s: &&str| {
-        (1..=80).contains(&s.len()) && s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c) || c == '-')
+        (1..=KEY_SEGMENT_MAX_CHARS).contains(&s.len())
+            && s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c) || c == '-')
     };
-    prefix_ok && (1..=3).contains(&segments.len()) && segments.iter().all(segment_ok)
+    prefix_ok && (1..=KEY_SEGMENTS_MAX).contains(&segments.len()) && segments.iter().all(segment_ok)
 }
 
-/// Contrainte de `outbox.recipient` : au plus 254 caractères, `^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$`.
+/// Ce que le type `uuid` de PostgreSQL accepte : 32 chiffres hexadécimaux (toute casse), un tiret possible après chaque
+/// groupe de quatre, le tout entre accolades ou non.
+fn pg_uuid_ok(text: &str) -> bool {
+    let inner = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')).unwrap_or(text);
+    let (mut digits, mut hyphen) = (0_usize, false);
+    for c in inner.chars() {
+        if c == '-' {
+            if digits == 0 || digits % 4 != 0 || hyphen {
+                return false;
+            }
+            hyphen = true;
+        } else if c.is_ascii_hexdigit() {
+            digits = digits.saturating_add(1);
+            hyphen = false;
+        } else {
+            return false;
+        }
+    }
+    digits == 32 && !hyphen
+}
+
+/// Contrainte de `outbox.recipient` : au plus `EMAIL_MAX_BYTES` (254) caractères, `^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$`.
 fn recipient_ok(recipient: &str) -> bool {
     let part_ok = |p: &str| {
         !p.is_empty() && p.chars().all(|c| !(c == '@' || c == '<' || c == '>' || c.is_whitespace() || c.is_control()))
     };
-    recipient.chars().count() <= 254
+    recipient.chars().count() <= limits::EMAIL_MAX_BYTES
         && recipient.split_once('@').is_some_and(|(local, domain)| part_ok(local) && part_ok(domain))
 }
 
@@ -225,18 +258,29 @@ impl Tables {
         )
     }
 
-    fn push_outbox(&mut self, kind: OutboxKind, key: String, now: Timestamp) -> Result<(), RepoError> {
-        if !key_format_ok(&key) {
-            return Err(database(CHECK_VIOLATION));
-        }
-        if self.outbox.iter().any(|o| o.key == key) {
-            return Err(database(UNIQUE_VIOLATION));
-        }
-        self.outbox.push(Outboxed { kind, key, delivery: Delivery::Queued { attempts: 0, not_before: now } });
-        Ok(())
+    /// Refuse, comme une base pleine, une écriture qui ajouterait `growth` lignes au-delà de la borne.
+    fn fits(&self, growth: usize) -> Result<(), RepoError> {
+        if self.rows().saturating_add(growth) > self.max_rows { Err(database(DISK_FULL)) } else { Ok(()) }
     }
 
-    /// Le corps de `write_change`, sur ces tables (une copie : l'appelant ne la garde qu'en cas de succès).
+    /// Une ligne d'outbox à ajouter, vérifiée contre l'outbox et contre celles déjà prévues (`pending`), sans rien écrire.
+    fn outbox_row(
+        &self,
+        pending: &[Outboxed],
+        kind: OutboxKind,
+        key: &str,
+        now: Timestamp,
+    ) -> Result<Outboxed, RepoError> {
+        if !key_format_ok(key) {
+            return Err(database(CHECK_VIOLATION));
+        }
+        if self.outbox.iter().chain(pending).any(|o| o.key == key) {
+            return Err(database(UNIQUE_VIOLATION));
+        }
+        Ok(Outboxed { kind, key: key.to_owned(), delivery: Delivery::Queued { attempts: 0, not_before: now } })
+    }
+
+    /// Le corps de `write_change` : tout est vérifié d'abord, puis tout est écrit d'un coup (tout ou rien, sans copie).
     fn write(&mut self, change: &Change<'_>, expected: Version) -> Result<Committed, RepoError> {
         let decided = change.decided;
         let id = decided.conversation();
@@ -249,17 +293,16 @@ impl Tables {
         let State::Opened(next) = apply(&State::Opened(Box::new(row.conversation.clone())), decided.events())? else {
             return Err(RepoError::Corrupt);
         };
+        let mut added: Vec<Outboxed> = Vec::new();
         for event in decided.events() {
             if let Event::Assigned { agent } = event {
                 if !self.assignable(*agent) {
                     return Err(RepoError::AssigneeUnavailable);
                 }
                 if audit_actor(decided) != AuditActor::Agent(*agent) {
-                    self.push_outbox(
-                        OutboxKind::NotifyAgent,
-                        format!("conversation_assigned:{id}:{}", next.version().get()),
-                        change.now,
-                    )?;
+                    let key = format!("conversation_assigned:{id}:{}", next.version().get());
+                    let row = self.outbox_row(&added, OutboxKind::NotifyAgent, &key, change.now)?;
+                    added.push(row);
                 }
             }
         }
@@ -278,14 +321,23 @@ impl Tables {
                 return Err(RepoError::TagUnavailable);
             }
         }
-        self.events.extend(decided.events().iter().map(|e| (id, e.clone())));
         let mut linked = false;
         for item in change.outbox {
+            // Un caractère nul ne passe pas dans un texte de PostgreSQL (22021), ni `\u0000` dans un `jsonb` (22P05) :
+            // refusés à l'envoi des paramètres, avant toute contrainte.
+            if item.recipient.as_deref().is_some_and(|r| r.contains('\0')) || item.idempotency_key.contains('\0') {
+                return Err(database(UNTRANSLATABLE));
+            }
+            if item.payload.to_string().contains("\\u0000") {
+                return Err(database(UNSUPPORTED_ESCAPE));
+            }
             // Déclencheur `outbox_fill_message_id` : un email sans lien prend celui de sa charge utile.
             let copied = match (item.kind, item.message_id, item.payload.get("message_id")) {
                 (OutboxKind::SendEmail, None, Some(value)) if !value.is_null() => {
                     let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-                    MessageId::parse(&text).map_err(|_| database(INVALID_TEXT))?;
+                    if !pg_uuid_ok(&text) {
+                        return Err(database(INVALID_TEXT));
+                    }
                     true
                 }
                 _ => false,
@@ -296,7 +348,8 @@ impl Tables {
             if item.recipient.as_deref().is_some_and(|r| !recipient_ok(r)) {
                 return Err(database(CHECK_VIOLATION));
             }
-            self.push_outbox(item.kind, item.idempotency_key.clone(), change.now)?;
+            let row = self.outbox_row(&added, item.kind, &item.idempotency_key, change.now)?;
+            added.push(row);
             linked |= copied || item.message_id.is_some();
         }
         // Clé étrangère vers `messages`, vérifiée au COMMIT : la simulation n'a aucun message.
@@ -318,6 +371,9 @@ impl Tables {
             version,
         )
         .map_err(|_| RepoError::Corrupt)?;
+        self.fits(decided.events().len().saturating_add(added.len()))?;
+        self.events.extend(decided.events().iter().map(|e| (id, e.clone())));
+        self.outbox.extend(added);
         self.conversations.insert(id, Row { conversation, since });
         Ok(Committed { version, events: decided.events().to_vec() })
     }
@@ -332,21 +388,17 @@ impl MemoryRepo {
         self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Écrit sur une copie et ne la garde que si `write` réussit et que la borne de lignes tient.
+    /// Une écriture sous le verrou. Règle de chaque écriture : tout vérifier (borne de lignes comprise, `fits`), puis
+    /// écrire ; rien ne peut échouer après la première modification, donc rien n'est à défaire. Aucune copie des
+    /// tables : le coût d'une écriture ne grandit pas avec leur taille (revue de la PR 298, A1).
     fn transaction<T>(&self, write: impl FnOnce(&mut Tables) -> Result<T, RepoError>) -> Result<T, RepoError> {
-        let mut tables = self.lock();
-        let mut copy = tables.clone();
-        let result = write(&mut copy)?;
-        if copy.rows() > self.max_rows {
-            return Err(database(DISK_FULL));
-        }
-        *tables = copy;
-        Ok(result)
+        write(&mut self.lock())
     }
 
     /// Un agent de l'équipe (créé ou modifié). Refusé au-delà de la borne de lignes.
     pub fn add_agent(&self, id: AgentId, role: Role, state: AgentState) -> Result<(), RepoError> {
         self.transaction(|tables| {
+            tables.fits(usize::from(!tables.agents.contains_key(&id)))?;
             tables.agents.insert(id, (role, state));
             Ok(())
         })
@@ -355,6 +407,7 @@ impl MemoryRepo {
     /// Un tag du catalogue (créé ou modifié). Refusé au-delà de la borne de lignes.
     pub fn add_tag(&self, id: TagId, state: TagState) -> Result<(), RepoError> {
         self.transaction(|tables| {
+            tables.fits(usize::from(!tables.tags.contains_key(&id)))?;
             tables.tags.insert(id, state);
             Ok(())
         })
@@ -369,14 +422,19 @@ impl MemoryRepo {
             if tables.conversations.contains_key(&id) {
                 return Err(database(UNIQUE_VIOLATION));
             }
+            tables.fits(1)?;
             tables.conversations.insert(id, Row { conversation, since: status_since(status, now) });
             Ok(())
         })
     }
 
-    /// Un message entrant de la demande `id`. Refusé au-delà de la borne de lignes.
+    /// Un message entrant de la demande `id`, qui doit exister (clé étrangère, 23503). Refusé au-delà de la borne.
     pub fn add_inbound(&self, id: ConversationId, at: Timestamp, inbound: Inbound) -> Result<(), RepoError> {
         self.transaction(|tables| {
+            if !tables.conversations.contains_key(&id) {
+                return Err(database(FOREIGN_KEY_VIOLATION));
+            }
+            tables.fits(1)?;
             tables.inbound.push((id, at, inbound));
             Ok(())
         })
@@ -384,7 +442,17 @@ impl MemoryRepo {
 
     /// Un dépôt vide qui refuse d'écrire au-delà de `max_rows` lignes en tout (`MEMORY_MAX_ROWS` par défaut).
     pub fn with_max_rows(max_rows: usize) -> Self {
-        Self { tables: Mutex::new(Tables::default()), max_rows }
+        let tables = Tables {
+            max_rows,
+            conversations: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            inbound: Vec::new(),
+            emails: BTreeMap::new(),
+            outbox: Vec::new(),
+            events: Vec::new(),
+        };
+        Self { tables: Mutex::new(tables) }
     }
 
     /// Réception d'un email (P2-T1b, modèle de `store::ingest`) : un email déjà reçu ne fait rien ; sinon, en une
@@ -403,6 +471,7 @@ impl MemoryRepo {
             if tables.emails.contains_key(&key) {
                 return Ok(Ingested::Duplicate);
             }
+            tables.fits(2)?;
             let ingested = match to {
                 Some(id) if tables.conversations.contains_key(&id) => {
                     tables.inbound.push((id, now, Inbound::Contact));

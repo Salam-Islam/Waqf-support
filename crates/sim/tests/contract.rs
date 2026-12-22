@@ -465,12 +465,23 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
     };
     let ghost = MessageId::parse("0190a8f0-0000-7000-8000-0000000000cc")?;
     let duplicate = [item(OutboxKind::NotifyAgent, "test:0a", None), item(OutboxKind::NotifyAgent, "test:0a", None)];
-    let refused: [(&[OutboxItem], &str); 5] = [
+    let prefix_42 = format!("{}:1", "a".repeat(42));
+    let refused: [(&[OutboxItem], &str); 10] = [
         (&duplicate, "23505"),
         (&[item(OutboxKind::NotifyAgent, "Test:0a", None)], "23514"),
         (&[item(OutboxKind::NotifyAgent, "test:0A", None)], "23514"),
         (&[item(OutboxKind::SendEmail, "test:0b", None)], "23514"),
         (&[item(OutboxKind::NotifyAgent, "test:0c", Some(ghost))], "23503"),
+        // Bornes du préfixe (au plus 41 caractères) et forme minimale (préfixe puis au moins un segment non vide).
+        (&[item(OutboxKind::NotifyAgent, &prefix_42, None)], "23514"),
+        (&[item(OutboxKind::NotifyAgent, "a", None)], "23514"),
+        (&[item(OutboxKind::NotifyAgent, "a:", None)], "23514"),
+        // Un caractère nul ne passe pas dans un texte de PostgreSQL : refusé avant toute contrainte (revue PR 298, M1).
+        (&[item(OutboxKind::NotifyAgent, "test:0\u{0}", None)], "22021"),
+        (
+            &[OutboxItem { payload: json!({ "note": "a\u{0}b" }), ..item(OutboxKind::NotifyAgent, "test:0d", None) }],
+            "22P05",
+        ),
     ];
     let decision = decided(t, id, Command::Resolve { cap: handler(agent)? }, now(0)?).await?;
     for (outbox, code) in refused {
@@ -478,7 +489,8 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
         assert_eq!(sqlstate(&result), Some(code), "{outbox:?} : {result:?}");
     }
     assert_eq!((version(t, id).await?, t.events(id).await?, t.outbox().await?.len()), (0, 0, 0));
-    let keys = ["test.x_y:0d", "test:0e:1f-2a:3", &format!("test:{}", "f".repeat(80))];
+    let keys =
+        ["test.x_y:0d", "test:0e:1f-2a:3", &format!("test:{}", "f".repeat(80)), &format!("{}:1", "a".repeat(41))];
     let working: Vec<_> = keys.iter().map(|k| item(OutboxKind::NotifyAgent, k, None)).collect();
     t.repo().commit(Change { outbox: &working, ..change(&decision, now(0)?) }).await?;
     let mut expected: Vec<_> = keys.iter().map(|k| ("notify_agent".to_owned(), (*k).to_owned())).collect();
@@ -514,6 +526,8 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
         let result = t.repo().commit(Change { outbox: &[to(bad)], ..change(&reopen, now(1)?) }).await;
         assert_eq!(sqlstate(&result), Some("23514"), "{bad:?}");
     }
+    let result = t.repo().commit(Change { outbox: &[to("a\u{0}@b.org")], ..change(&reopen, now(1)?) }).await;
+    assert_eq!(sqlstate(&result), Some("22021"), "{result:?}");
     // Email sans `message_id` mais dont la charge utile en porte un : la base le recopie (déclencheur), puis le lien
     // vers un message inconnu est refusé ; une valeur qui n'est pas un UUID est refusée à la recopie.
     let with_payload = |value: serde_json::Value| OutboxItem {
@@ -526,6 +540,28 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
     let result =
         t.repo().commit(Change { outbox: &[with_payload(json!("pas-un-uuid"))], ..change(&reopen, now(1)?) }).await;
     assert_eq!(sqlstate(&result), Some("22P02"), "{result:?}");
+    // Le type `uuid` lit aussi d'autres graphies (revue PR 298, M2) : la recopie réussit, puis le lien est refusé.
+    let plain = ghost.to_string();
+    for other in [
+        format!("{{{plain}}}"),
+        plain.replace('-', ""),
+        plain.to_uppercase(),
+        format!("{}-{}", &plain[..4], &plain[4..]),
+    ] {
+        let result =
+            t.repo().commit(Change { outbox: &[with_payload(json!(other))], ..change(&reopen, now(1)?) }).await;
+        assert_eq!(sqlstate(&result), Some("23503"), "{other} : {result:?}");
+    }
+    for bad in [
+        format!("{{{plain}"),
+        format!("-{plain}"),
+        format!("{plain}-"),
+        plain.replacen('-', "--", 1),
+        format!("{plain}0"),
+    ] {
+        let result = t.repo().commit(Change { outbox: &[with_payload(json!(bad))], ..change(&reopen, now(1)?) }).await;
+        assert_eq!(sqlstate(&result), Some("22P02"), "{bad} : {result:?}");
+    }
     let result =
         t.repo().commit(Change { outbox: &[with_payload(serde_json::Value::Null)], ..change(&reopen, now(1)?) }).await;
     assert_eq!(sqlstate(&result), Some("23514"), "{result:?}");
@@ -846,6 +882,16 @@ mod memory {
         assert_eq!((repo.load(id(1)?).await?.map(|c| c.version().get()), repo.event_count(id(1)?)), (Some(1), 1));
         assert!(repo.load(id(3)?).await?.is_none());
         assert_eq!(sim::memory::MEMORY_MAX_ROWS, 200_000);
+        Ok(())
+    }
+
+    /// Revue de la PR 298 (M4) : un message entrant vise une demande qui existe (clé étrangère, 23503), sans rien écrire.
+    #[tokio::test]
+    async fn ac_p2_t1_memory_inbound_needs_conversation() -> TestResult {
+        let repo = MemoryRepo::new();
+        let ghost = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+        let result = repo.add_inbound(ghost, now(0)?, Inbound::Contact);
+        assert_eq!(sqlstate(&result), Some("23503"), "{result:?}");
         Ok(())
     }
 }
