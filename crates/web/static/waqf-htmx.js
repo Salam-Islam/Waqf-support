@@ -47,7 +47,7 @@
   // chaque page), et ne remplace rien. Un refus qui porte son texte va dans la zone de son formulaire, comme avant, et
   // l'aperçu d'email garde son propre message. Ce que la page demande seule (présence, pastille, temps réel) ne parle
   // que d'une session finie ou d'une page périmée. Session finie : htmx change la page entière (`HX-Redirect`), sauf si
-  // un texte tapé serait perdu : la page de connexion efface ceux que l'onglet garde.
+  // un texte tapé n'est enregistré nulle part : l'onglet ne le garde que pour le même agent, et jamais hors de la réponse.
   const alone = (ctx) =>
     ctx.sourceElement?.id === "presence" || isBadge(ctx.sourceElement) || !!ctx.request?.headers?.["X-Waqf-Background"];
   const tell = (key) => {

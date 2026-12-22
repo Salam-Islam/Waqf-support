@@ -3851,7 +3851,7 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
     await tab.locator("#fiche > summary").click();
     await tab.locator("#triage-priority").selectOption("high");
     const save = tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button").first();
-    // Une réponse tapée retient aussi la page : la page de connexion efface les textes gardés dans l'onglet.
+    // Une réponse tapée retient aussi la page : l'agent la copie ou se reconnecte dans un autre onglet.
     await tab.locator("#reply-body").fill(`Réponse tardive ${language}`);
     const refusedSave = tab.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/priority"));
     await save.click();
