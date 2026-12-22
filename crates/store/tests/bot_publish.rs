@@ -145,8 +145,9 @@ async fn publish(pool: &PgPool, n: u32, seen: &Review) -> Result<u64, BotStoreEr
     .await
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_atomic_with_audit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_atomic_with_audit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     // Tout ou rien : un échec au déplacement du pointeur n'écrit ni version, ni audit, ni alerte.
@@ -209,8 +210,9 @@ async fn ac_p5_t3_publish_atomic_with_audit(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_library_edit_after_review_refuses_publish(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_library_edit_after_review_refuses_publish() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     revise(&pool, 2, "Lisez [l'aide](lien:1).").await?;
@@ -220,8 +222,9 @@ async fn ac_p5_t3_library_edit_after_review_refuses_publish(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_revalidates(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_revalidates() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     sqlx::query("UPDATE responses SET archived_at = now() WHERE id = $1::uuid").bind(R1).execute(&pool).await?;
@@ -242,8 +245,9 @@ async fn ac_p5_t3_publish_revalidates(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_concurrent_publish_one_wins(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_concurrent_publish_one_wins() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     // Le pointeur est tenu ailleurs : les deux mises en ligne attendent ensemble, puis passent l'une après l'autre.
@@ -262,8 +266,9 @@ async fn ac_p5_t3_concurrent_publish_one_wins(pool: PgPool) -> R {
 
 /// Double clic : la même opération envoyée deux fois en même temps donne une seule version, et les deux reçoivent son
 /// numéro.
-#[sqlx::test]
-async fn ac_p5_t3_publish_double_click_same_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_double_click_same_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     let mut hold = pool.begin().await?;
@@ -278,8 +283,9 @@ async fn ac_p5_t3_publish_double_click_same_version(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_replayed_once(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_replayed_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     assert_eq!(publish(&pool, 2, &seen).await, Ok(2));
@@ -293,8 +299,9 @@ async fn ac_p5_t3_publish_replayed_once(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_conflicts_with_pending_gesture(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_conflicts_with_pending_gesture() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     // Un geste en cours sur les changements en attente : la mise en ligne l'attend, puis refuse, sans rien écrire.
@@ -310,8 +317,9 @@ async fn ac_p5_t3_publish_conflicts_with_pending_gesture(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_quota_per_account(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_quota_per_account() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     // Mises en ligne déjà faites par ce compte : la plus ancienne juste au-delà des 24 heures écoulées.
     let max = i64::try_from(limits::BOT_PUBLISH_PER_DAY_MAX)?;
@@ -334,8 +342,9 @@ async fn ac_p5_t3_publish_quota_per_account(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_publish_while_stopped_stays_stopped(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_while_stopped_stays_stopped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
@@ -352,8 +361,9 @@ async fn ac_p5_t3_publish_while_stopped_stays_stopped(pool: PgPool) -> R {
 
 /// Première mise en service (BOT §6) : la commande du serveur crée la version 1, sans auteur, à partir des changements en
 /// attente prêts ; le bot reste arrêté ; l'audit la signe « système ». Une seconde exécution est refusée.
-#[sqlx::test]
-async fn ac_p5_t3_first_version_by_server_command(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_first_version_by_server_command() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     prepare(&pool).await?;
     // Sans première version, aucune mise en ligne.
     assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Err(BotStoreError::NoVersion));
@@ -391,8 +401,9 @@ async fn ac_p5_t3_first_version_by_server_command(pool: PgPool) -> R {
 }
 
 /// La première version suit les mêmes règles qu'une mise en ligne : rien n'est écrit si le bot n'est pas prêt.
-#[sqlx::test]
-async fn ac_p5_t3_first_version_needs_ready(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_first_version_needs_ready() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     prepare(&pool).await?;
     // Trop de langues servies : refusé avant toute lecture ; à la limite, la relecture décide (langues sans texte).
     let codes: Vec<String> =
@@ -415,8 +426,9 @@ async fn ac_p5_t3_first_version_needs_ready(pool: PgPool) -> R {
 }
 
 /// Seule la version 1 a l'origine « première » : l'application ne peut pas en créer une autre sans auteur.
-#[sqlx::test]
-async fn ac_p5_t3_first_origin_only_number_one(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_first_origin_only_number_one() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     prepare(&pool).await?;
     for (number, origin, author) in [(2, "first", None), (1, "publish", Some(KB))] {
         let mut tx = pool.begin().await?;
@@ -458,8 +470,9 @@ async fn refusal(pool: &PgPool) -> R<(Option<String>, serde_json::Value, Vec<Str
 }
 
 /// Version intacte : rien ne change, rien n'est écrit. Sans version : rien à contrôler.
-#[sqlx::test]
-async fn ac_p5_t3_load_accepts_untouched_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_load_accepts_untouched_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     prepare(&pool).await?;
     assert_eq!(load(&pool, &allowed()?).await, Ok(Loaded::NoVersion));
     assert_eq!(first(&pool).await, Ok(1));
@@ -473,8 +486,9 @@ async fn ac_p5_t3_load_accepts_untouched_version(pool: PgPool) -> R {
 
 /// Une version réécrite en base arrête le bot avec une alerte, même si ses empreintes ont été recalculées : le journal
 /// d'audit garde celles de la mise en ligne. Rien n'est retiré en silence.
-#[sqlx::test]
-async fn ac_p5_t3_tampered_version_stops_bot(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_tampered_version_stops_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     sqlx::query("UPDATE bot_versions SET texts = replace(texts, 'Voir', 'Fuir')").execute(&pool).await?;
@@ -510,8 +524,9 @@ async fn ac_p5_t3_tampered_version_stops_bot(pool: PgPool) -> R {
 }
 
 /// Un site retiré de la liste du jour arrête le bot avec une alerte.
-#[sqlx::test]
-async fn ac_p5_t3_delisted_host_stops_bot(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_delisted_host_stops_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
     let today = AllowedLinks::parse(&["autre.example.org/aide"])?;
@@ -525,8 +540,9 @@ async fn ac_p5_t3_delisted_host_stops_bot(pool: PgPool) -> R {
 
 /// Le journal doit porter exactement une mise en ligne de la version, du même auteur ; sinon la version est refusée. Un
 /// bot déjà arrêté le reste tel quel (motif et auteur de l'arrêt gardés), sans nouvelle alerte.
-#[sqlx::test]
-async fn ac_p5_t3_load_checks_audit_author_and_count(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_load_checks_audit_author_and_count() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
     sqlx::query("UPDATE bot_live SET stop_reason = 'wrong_answer', changed_by = $1::uuid")
@@ -557,8 +573,9 @@ async fn ac_p5_t3_load_checks_audit_author_and_count(pool: PgPool) -> R {
 
 /// Le pointeur bouge pendant le contrôle (mise en ligne d'une autre version) : la version nouvellement désignée n'est
 /// ni arrêtée ni accusée ; le contrôle rend un conflit, sans rien écrire.
-#[sqlx::test]
-async fn ac_p5_t3_load_ignores_moved_pointer(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_load_ignores_moved_pointer() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     assert_eq!(publish(&pool, 2, &review(&pool).await?).await, Ok(2));
     sqlx::query("UPDATE bot_versions SET note = 'autre' WHERE number = 1").execute(&pool).await?;
@@ -597,8 +614,9 @@ async fn resume_with(pool: &PgPool, allowed: &AllowedLinks, audit: bool) -> Resu
 /// La relance refait le contrôle du chargement (relecture de sécurité du 17 déc. 2026, G2) : une version dont un lien
 /// est sorti de la liste, ou réécrite en base même avec des empreintes recalculées, ne se relance pas ; le refus est
 /// noté à l'audit, le bot reste arrêté avec son motif.
-#[sqlx::test]
-async fn ac_p5_t3_resume_rechecks_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_resume_rechecks_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'admin')")
         .bind("0190a8f0-0000-7000-8000-00000000000d")
@@ -657,8 +675,9 @@ async fn blocked_on_audit(pool: &PgPool) -> R {
 /// Une ligne d'audit écrite par une autre transaction pendant la mise en ligne (relecture de sécurité du 17 déc. 2026,
 /// M2) : l'instantané de la mise en ligne ne la voit pas, l'ajout à la chaîne est refusé, et la mise en ligne est
 /// rejouée au lieu d'échouer. Une seule version, une seule ligne d'audit, chaîne intacte.
-#[sqlx::test]
-async fn ac_p5_t3_publish_survives_concurrent_audit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_survives_concurrent_audit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     prepare(&pool).await?;
     // La première version aussi : la commande du serveur attend la chaîne tenue ailleurs, puis rejoue.
     let mut other = pool.begin().await?;
@@ -691,8 +710,9 @@ async fn ac_p5_t3_publish_survives_concurrent_audit(pool: PgPool) -> R {
 
 /// Chaîne d'audit refusée à chaque essai : après `BOT_VERSION_WRITE_TRIES_MAX` essais, la mise en ligne rend « occupé »
 /// et n'a rien écrit ; la boucle est bornée.
-#[sqlx::test]
-async fn ac_p5_t3_publish_gives_up_after_bounded_tries(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_publish_gives_up_after_bounded_tries() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = review(&pool).await?;
     sqlx::query("CREATE SEQUENCE tries").execute(&pool).await?;
@@ -717,8 +737,9 @@ async fn ac_p5_t3_publish_gives_up_after_bounded_tries(pool: PgPool) -> R {
 /// Relecture de sécurité du 17 déc. 2026 (G1) : un bot dont le fichier des textes dépasse `BOT_FILE_MAX_BYTES` est
 /// refusé comme trop gros dès la relecture et à l'écriture d'une version. Avant, il était mis en ligne puis jugé
 /// illisible au chargement (bot arrêté, retour arrière impossible). Neuf réponses de 1 200 caractères en 26 langues.
-#[sqlx::test]
-async fn ac_p5_t3_oversized_bot_refused_before_live(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_oversized_bot_refused_before_live() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     for (id, role) in [(KB, "agent"), (ADMIN, "admin")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)

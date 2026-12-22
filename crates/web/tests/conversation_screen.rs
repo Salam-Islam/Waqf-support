@@ -137,8 +137,9 @@ fn rows(html: &str) -> Vec<&str> {
     html.split("<li class=\"conversation\"").skip(1).filter_map(|f| f.split("</li>").next()).collect()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_conversation_keeps_list() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -181,8 +182,9 @@ async fn ac_p1_t8d_conversation_keeps_list(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_bubbles_inbound_outbound() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -233,8 +235,9 @@ async fn ac_p1_t8d_bubbles_inbound_outbound(pool: PgPool) -> R<()> {
 
 /// P1-T8e : un séparateur par jour (UTC) avant le premier message de ce jour, « Aujourd'hui » pour le jour courant,
 /// sans étoile depuis P1-T21c (le motif n'a que quatre places, CIBLE §5).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8e_day_separators() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -255,8 +258,9 @@ async fn ac_p1_t8e_day_separators(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_details_panel() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -353,8 +357,9 @@ async fn ac_p1_t8d_details_panel(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_recent_requests_same_contact(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_recent_requests_same_contact() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "admin").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
@@ -395,8 +400,9 @@ async fn ac_p1_t8d_recent_requests_same_contact(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_no_fake_controls(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_no_fake_controls() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
@@ -433,8 +439,9 @@ fn articles(page: &str) -> Vec<String> {
 
 /// P1-T19b : le texte d'un message devient paragraphes, listes et liens fabriqués par nous ; rien de ce qui est reçu
 /// n'est interprété. Un lien s'ouvre dans un autre onglet, sans référent, et son texte est son adresse.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19_message_text_is_formatted(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19_message_text_is_formatted() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -458,8 +465,9 @@ async fn ac_p1_t19_message_text_is_formatted(pool: PgPool) -> R<()> {
 }
 
 /// P1-T19b : dans un message signalé (expéditeur douteux), une adresse reste du texte : aucun lien à cliquer.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19_flagged_message_has_no_clickable_link(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19_flagged_message_has_no_clickable_link() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -476,8 +484,9 @@ async fn ac_p1_t19_flagged_message_has_no_clickable_link(pool: PgPool) -> R<()> 
 
 /// P1-T19b : au-dessus du message, l'initiale, le nom, l'heure et le canal ; deux messages qui se suivent du même
 /// auteur, le même jour, sont groupés (la classe `message-grouped` masque l'initiale et le nom du second).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19_header_and_grouped_messages() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "imam Youssef", "imam@example.org", true).await?;
@@ -517,8 +526,9 @@ async fn ac_p1_t19_header_and_grouped_messages(pool: PgPool) -> R<()> {
 }
 
 /// P1-T19b : un long message est raccourci, avec une commande « Afficher la suite » ; un message court ne l'a pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19_long_message_is_folded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19_long_message_is_folded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -547,8 +557,9 @@ async fn ac_p1_t19_long_message_is_folded(pool: PgPool) -> R<()> {
 
 /// P1-T19c : dans une réponse écrite par un agent, `**texte**` s'affiche en gras et `[libellé](adresse)` en lien qui
 /// montre son libellé. Le même texte reçu d'un contact reste écrit tel quel : ni gras, ni libellé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -571,8 +582,9 @@ async fn ac_p1_t19c_agent_reply_shows_bold_and_labelled_link(pool: PgPool) -> R<
 /// P1-T19c : le champ de réponse porte trois boutons de mise en forme (gras, liste, lien), nommés pour un lecteur
 /// d'écran, qui n'envoient pas le formulaire ; cachés tant que le script ne les a pas montrés. Un lecteur seul
 /// (sans droit de répondre) ne les a pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_reply_field_has_format_buttons(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_reply_field_has_format_buttons() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Imam Youssef", "imam@example.org", true).await?;
@@ -608,8 +620,9 @@ async fn received(pool: &PgPool, number: i64, age_hours: i64) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('y@example.org', 'Yusuf', 'agent')")
@@ -684,8 +697,9 @@ async fn ac_p1_t15_banner_shows_open_duplicates_with_assignee(pool: PgPool) -> R
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_unverified_contact_page_shows_count_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_unverified_contact_page_shows_count_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
@@ -715,8 +729,9 @@ async fn ac_p1_t15_unverified_contact_page_shows_count_only(pool: PgPool) -> R<(
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_banner_count_is_exact_beyond_the_list(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_banner_count_is_exact_beyond_the_list() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
@@ -734,8 +749,9 @@ async fn ac_p1_t15_banner_count_is_exact_beyond_the_list(pool: PgPool) -> R<()> 
 }
 
 /// P1-T15b : page d'historique de l'adresse, par pages bornées, la plus récente d'abord, reliée depuis « Détails ».
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_history_is_bounded_and_paginated() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let page = usize::from(domain::limits::HISTORY_PAGE_MAX);
@@ -783,8 +799,9 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> R<()> {
 }
 
 /// P1-T15b (F-WIDGET-4b) : la page d'historique d'une demande d'adresse non confirmée n'en donne que le nombre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_history_page_of_unverified_contact_is_count_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_history_page_of_unverified_contact_is_count_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
@@ -808,8 +825,9 @@ async fn ac_p1_t15_history_page_of_unverified_contact_is_count_only(pool: PgPool
 /// demande en pause y dit seulement quand elle reprend. L'adresse du destinataire tient sur une ligne au-dessus du champ,
 /// avec la mise en garde si elle n'est pas vérifiée, et ne se répète pas dans le texte d'attente du champ. Le canal de
 /// chaque message est une icône, son nom reste lu par les lecteurs d'écran.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_conversation_shows_each_fact_once() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let bilal = new_contact(&pool, "Bilal", "bilal@example.net", false).await?;
@@ -862,8 +880,9 @@ async fn ac_p1_t20_conversation_shows_each_fact_once(pool: PgPool) -> R<()> {
 /// partager la sienne avec le numéro et le statut ; « adresse non vérifiée » ne se lit qu'au-dessus du champ de réponse
 /// (le panneau la garde pour qui ne peut pas répondre) ; la fin du délai d'annulation est dite aux lecteurs d'écran sans
 /// rester affichée, la pastille du message portant l'état.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_conversation_screen_stays_compact(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_conversation_screen_stays_compact() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -902,8 +921,9 @@ async fn ac_p1_t20_conversation_screen_stays_compact(pool: PgPool) -> R<()> {
 /// Retest du 16 déc. : après l'envoi, la pastille restait « en file d'envoi » jusqu'au rechargement de la page. Une
 /// réponse récente encore en file relit sa seule pastille sur la page de la demande toutes les quelques secondes ; la
 /// relecture s'arrête d'elle-même une fois la réponse partie, en échec, ou trop ancienne (borne : pas de boucle sans fin).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_delivery_badge_refreshes_while_queued(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_delivery_badge_refreshes_while_queued() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
@@ -950,8 +970,9 @@ fn between<'a>(html: &'a str, start: &str, end: &str) -> R<&'a str> {
 /// P1-T21c (CIBLE §2 et §6) : la moitié du contact porte son nom, l'objet et le fil ; l'exception sur l'adresse est dite
 /// en mots, une seule fois, et seulement si l'adresse n'est pas vérifiée ; le dernier message du contact, s'il est court
 /// et le dernier du fil, est marqué pour la voix du contact en grand.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_contact_half_names_exception_in_words(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_contact_half_names_exception_in_words() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", false).await?;
@@ -983,8 +1004,9 @@ async fn ac_p1_t21_contact_half_names_exception_in_words(pool: PgPool) -> R<()> 
 
 /// P1-T21c (CIBLE §7) : notre moitié dit l'état de la demande sur une ligne, garde les détails derrière « + Détails »,
 /// et n'a qu'un bouton plein, « Envoyer à <nom> » ; plus de bouton plein sombre ni de colonne de détails.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_us_half_one_filled_button_details_behind_plus() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let nadia = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;

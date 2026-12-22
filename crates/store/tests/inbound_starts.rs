@@ -43,8 +43,9 @@ async fn starts(pool: &PgPool) -> R<Vec<i16>> {
 }
 
 /// Chaque début est compté pour son email seul, et oublié un par un ; oublier sans début ne passe pas sous zéro.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p1_t18_starts_counted_and_forgotten_per_email(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t18_starts_counted_and_forgotten_per_email() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, pending) = two_pending(&pool).await?;
     let [first, second] = pending.as_slice() else { return Err("deux emails attendus".into()) };
     ingest::forget_start(&app, first).await?;
@@ -63,8 +64,9 @@ async fn ac_p1_t18_starts_counted_and_forgotten_per_email(pool: PgPool) -> R<()>
 
 /// Le compteur s'arrête juste au-delà du plafond : un email que l'on n'arrive pas à inscrire en échec (panne de la base)
 /// ne le fait pas grossir sans fin.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p1_t18_starts_stop_just_past_the_limit(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t18_starts_stop_just_past_the_limit() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, pending) = two_pending(&pool).await?;
     let first = pending.first().ok_or("email attendu")?;
     let mut last = 0;
@@ -77,8 +79,9 @@ async fn ac_p1_t18_starts_stop_just_past_the_limit(pool: PgPool) -> R<()> {
 }
 
 /// L'application compte et oublie, rien d'autre : elle ne peut ni supprimer un compteur ni le rattacher à un autre email.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p1_t18_starts_cannot_be_deleted_or_moved_by_the_app(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t18_starts_cannot_be_deleted_or_moved_by_the_app() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, pending) = two_pending(&pool).await?;
     let first = pending.first().ok_or("email attendu")?;
     ingest::count_start(&app, first).await?;

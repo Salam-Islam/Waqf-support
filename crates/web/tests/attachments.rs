@@ -176,8 +176,9 @@ fn article<'a>(page: &'a str, id: &str) -> R<&'a str> {
 
 /// Sous le message : chaque pièce avec son nom et sa taille ; un lien et un aperçu seulement pour une copie visible ;
 /// les autres disent pourquoi elles ne s'ouvrent pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_page_shows_files_under_each_message(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_page_shows_files_under_each_message() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let ok = file(&pool, &m, "facture-\u{202e}gpj.png", "clean", Some(1), 30).await?;
@@ -212,8 +213,9 @@ async fn ac_p1_t7_page_shows_files_under_each_message(pool: PgPool) -> R<()> {
 }
 
 /// Un message sans pièce jointe n'a pas de liste vide ; la page en arabe traduit les mentions.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_files_translated_and_absent_without_files(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_files_translated_and_absent_without_files() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let app = app(&pool, Some(Blobs::with(&[])))?;
@@ -235,8 +237,9 @@ async fn ac_p1_t7_files_translated_and_absent_without_files(pool: PgPool) -> R<(
 }
 
 /// D1 : l'observateur lit la demande sans ses pièces jointes, ni noms ni liens.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_viewer_page_has_no_files(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_viewer_page_has_no_files() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
     let (number, m) = request(&pool).await?;
     let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
@@ -250,8 +253,9 @@ async fn ac_p1_t7_viewer_page_has_no_files(pool: PgPool) -> R<()> {
 }
 
 /// AC-RBAC-2-2 : un observateur qui demande une pièce jointe reçoit 403.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_viewer_attachment_forbidden(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_viewer_attachment_forbidden() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
     let (number, m) = request(&pool).await?;
     let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
@@ -263,8 +267,9 @@ async fn ac_p5_t14_viewer_attachment_forbidden(pool: PgPool) -> R<()> {
 }
 
 /// La copie reconstruite, servie comme une image enfermée : type exact, `nosniff`, CSP `sandbox`, jamais en cache.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_copy_served_as_sandboxed_png(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_copy_served_as_sandboxed_png() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let ok = file(&pool, &m, "photo.png", "clean", Some(1), 30).await?;
@@ -286,8 +291,9 @@ async fn ac_p1_t7_copy_served_as_sandboxed_png(pool: PgPool) -> R<()> {
 
 /// Tout autre cas : connexion exigée, sinon 404 sans rien dire (pièce d'une autre demande, pas encore saine, sans copie,
 /// expirée, identifiant illisible, contenu absent ou qui n'est pas un PNG, stockage non branché).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_copy_refused_otherwise(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_copy_refused_otherwise() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let (other, _) = request(&pool).await?;
@@ -328,8 +334,9 @@ async fn ac_p1_t7_copy_refused_otherwise(pool: PgPool) -> R<()> {
 }
 
 /// Trop de pièces pour une page : la page le dit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_page_says_when_files_are_cut(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_page_says_when_files_are_cut() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
     let (number, m) = request(&pool).await?;
     let app = app(&pool, Some(Blobs::with(&[])))?;

@@ -184,13 +184,44 @@ fn production_sources() -> Result<Vec<(std::path::PathBuf, String)>, Box<dyn Err
 
 /// Règle « jamais de SQL interpolé » (CLAUDE.md) : depuis sqlx 0.9, une requête qui n'est pas une chaîne constante ne compile
 /// qu'enveloppée dans `AssertSqlSafe`. Le code de production n'en a jamais besoin ; seuls les tests peuvent l'employer.
+/// Une exception nommée : `testkit/src/db.rs` (base de test modèle, P2-T2c). Code de test, jamais dans le binaire
+/// (`testkit` n'est qu'une dépendance de test : `ac_p0_t5c_testkit_only_dev_dependency`), qui doit écrire des noms de
+/// base que `CREATE DATABASE` ne prend pas en paramètre (noms vérifiés par `DbName`).
 #[test]
 fn ac_p0_t5c_sql_never_built_at_runtime() -> TestResult {
     let sources = production_sources()?;
     assert!(sources.len() > 50, "sources de production introuvables ({} fichiers)", sources.len());
-    for (path, text) in &sources {
+    let test_db = std::path::Path::new("testkit").join("src").join("db.rs");
+    for (path, text) in sources.iter().filter(|(path, _)| !path.ends_with(&test_db)) {
         assert!(!text.contains("AssertSqlSafe"), "requête SQL construite à l'exécution : {}", path.display());
     }
+    Ok(())
+}
+
+/// P2-T2c : `sqlx::migrate!` embarque les migrations à la compilation sans suivre leur dossier. Toute crate qui l'appelle
+/// a un `build.rs` qui demande de recompiler quand ce dossier change ; sinon une migration ajoutée laisserait les tests
+/// (base modèle de `testkit`) ou le binaire (`store`) sur l'ancienne liste.
+#[test]
+fn ac_p2_t2c_migrate_macro_rebuilds_on_new_migration() -> TestResult {
+    let mut checked = 0;
+    for (path, text) in &production_sources()? {
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find("sqlx::migrate!(\"") {
+            let after = &rest[start + "sqlx::migrate!(\"".len()..];
+            let Some(end) = after.find('"') else { return Err(format!("appel illisible : {}", path.display()).into()) };
+            let dir = after[..end].trim_start_matches("./");
+            let krate = path.ancestors().find(|p| p.join("Cargo.toml").is_file()).ok_or("crate introuvable")?;
+            let build = std::fs::read_to_string(krate.join("build.rs")).unwrap_or_default();
+            assert!(
+                build.contains(&format!("cargo:rerun-if-changed={dir}\"")),
+                "{} : `sqlx::migrate!(\"{dir}\")` sans `cargo:rerun-if-changed={dir}` dans build.rs",
+                path.display()
+            );
+            checked += 1;
+            rest = &after[end..];
+        }
+    }
+    assert!(checked >= 2, "appels à sqlx::migrate! introuvables ({checked})");
     Ok(())
 }
 

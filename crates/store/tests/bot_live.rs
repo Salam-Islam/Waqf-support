@@ -83,8 +83,9 @@ async fn setup(pool: &PgPool, version: bool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_any_agent_stops_with_reason(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_any_agent_stops_with_reason() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     assert_eq!(stop(&pool, StopReason::WrongAnswer).await, Ok(Live::Stopped { version: Some(2) }));
     assert_eq!(bot::live(&mut *pool.acquire().await?).await?, Live::Stopped { version: Some(2) });
@@ -107,8 +108,9 @@ async fn ac_p5_t3_any_agent_stops_with_reason(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_stop_atomic_with_audit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_stop_atomic_with_audit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     sqlx::query("CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'échec'; END $$")
         .execute(&pool)
@@ -123,8 +125,9 @@ async fn ac_p5_t3_stop_atomic_with_audit(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_resume_admin_needs_two_admins(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_resume_admin_needs_two_admins() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     stop(&pool, StopReason::AccountAtRisk).await?;
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
@@ -144,8 +147,9 @@ async fn ac_p5_t3_resume_admin_needs_two_admins(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_resume_without_version_refused(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_resume_without_version_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, false).await?;
     assert_eq!(resume(&pool).await, Err(BotStoreError::NoVersion));
     assert_eq!(stop(&pool, StopReason::Other).await, Ok(Live::Stopped { version: None }));
@@ -153,8 +157,9 @@ async fn ac_p5_t3_resume_without_version_refused(pool: PgPool) -> R {
 }
 
 /// Le motif est une valeur de la liste ; jamais de motif pour un bot en marche.
-#[sqlx::test]
-async fn ac_p5_t3_stop_reason_checked_by_database(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_stop_reason_checked_by_database() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
@@ -174,8 +179,9 @@ async fn ac_p5_t3_stop_reason_checked_by_database(pool: PgPool) -> R {
 }
 
 /// Deux arrêts en même temps : un seul arrêt écrit, une seule alerte par administrateur.
-#[sqlx::test]
-async fn ac_p5_t3_concurrent_stops_one_effect(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_concurrent_stops_one_effect() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     let mut hold = pool.begin().await?;
     sqlx::query("SELECT id FROM bot_live WHERE id = 1 FOR UPDATE").execute(&mut *hold).await?;
@@ -202,8 +208,9 @@ async fn instance(pool: &PgPool) -> Result<Instance, BotStoreError> {
 /// X39 : la base porte l'empreinte de l'instance PostgreSQL qui l'a servie (identifiant du système, ligne de temps,
 /// base). Restaurée ailleurs, ou à un instant passé, elle ne correspond plus : le bot en marche s'arrête (motif
 /// « broken ») avec audit et alerte ; déjà arrêté, il garde son motif, sans alerte. L'empreinte est ensuite mise à jour.
-#[sqlx::test]
-async fn ac_p5_t3_starts_stopped_after_restore(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_starts_stopped_after_restore() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     assert_eq!(instance(&pool).await?, Instance::Recorded);
     assert_eq!(instance(&pool).await?, Instance::Same);
@@ -239,8 +246,9 @@ async fn ac_p5_t3_starts_stopped_after_restore(pool: PgPool) -> R {
 }
 
 /// Sans version, une base restaurée garde le bot arrêté : l'empreinte est relevée, l'audit le note.
-#[sqlx::test]
-async fn ac_p5_t3_restore_without_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_restore_without_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, false).await?;
     sqlx::query("UPDATE bot_live SET instance = '1/1/1'").execute(&pool).await?;
     assert_eq!(instance(&pool).await?, Instance::Restored);
@@ -252,8 +260,9 @@ async fn ac_p5_t3_restore_without_version(pool: PgPool) -> R {
 
 /// P5-T14b1 : un propriétaire compte comme administrateur (ADR 0020) : il reçoit l'alerte d'arrêt et compte parmi les
 /// deux administrateurs exigés pour relancer.
-#[sqlx::test]
-async fn ac_p5_t14_owner_counts_as_admin_for_bot(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_owner_counts_as_admin_for_bot() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(ADMIN2).execute(&pool).await?;
     stop(&pool, StopReason::AccountAtRisk).await?;
@@ -269,8 +278,9 @@ async fn ac_p5_t14_owner_counts_as_admin_for_bot(pool: PgPool) -> R {
 
 /// P5-T14c2b (G11, SPEC §0) : le droit D12 donné à un agent relance le bot, sauf après un arrêt pour « compte peut-être
 /// volé » : alors seul un administrateur ou un propriétaire relance, et le refus ne change rien.
-#[sqlx::test]
-async fn ac_p5_t14_account_at_risk_resume_admin_only(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_account_at_risk_resume_admin_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     let delegated = Extras::from_list(&[Extra::ResumeBot]);
     stop(&pool, StopReason::AccountAtRisk).await?;
@@ -299,8 +309,9 @@ async fn ac_p5_t14_account_at_risk_resume_admin_only(pool: PgPool) -> R {
 /// P5-T14c2b (G11) : un arrêt pour « compte à risque » sur un bot déjà arrêté pour un autre motif aggrave le motif,
 /// avec audit et alerte ; jamais l'inverse. Sinon un compte volé qui a D12 arrêterait d'abord avec un motif bénin, puis
 /// relancerait malgré l'alerte d'un collègue.
-#[sqlx::test]
-async fn ac_p5_t14_account_at_risk_stop_escalates(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_account_at_risk_stop_escalates() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     stop(&pool, StopReason::Other).await?;
     assert_eq!(stop(&pool, StopReason::AccountAtRisk).await, Ok(Live::Stopped { version: Some(2) }));
@@ -326,8 +337,9 @@ async fn ac_p5_t14_account_at_risk_stop_escalates(pool: PgPool) -> R {
 
 /// P5-T14c2b (relecture Fable du bot, 17 déc. 2026) : les administrateurs sont comptés sous verrou. Une désactivation
 /// en cours, pas encore validée, fait attendre la relance au lieu de la laisser compter un administrateur qui part.
-#[sqlx::test]
-async fn ac_p5_t14_resume_counts_admins_under_lock(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_resume_counts_admins_under_lock() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, true).await?;
     stop(&pool, StopReason::Broken).await?;
     let mut leaving = pool.begin().await?;

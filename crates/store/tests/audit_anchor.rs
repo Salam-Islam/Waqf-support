@@ -33,8 +33,9 @@ fn at(seconds: i64) -> R<Timestamp> {
 }
 
 /// La tête est la dernière ligne du journal (numéro et empreinte), absente tant que le journal est vide.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_head_is_the_last_audit_line(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_head_is_the_last_audit_line() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     assert_eq!(audit_anchor::head(&ro).await?, None);
     append(&rw, "agent.login").await?;
@@ -49,8 +50,9 @@ async fn ac_p2_t18_head_is_the_last_audit_line(pool: PgPool) -> R<()> {
 
 /// Le relevé garde chaque empreinte partie et l'heure du dernier envoi ; tant que le journal porte encore ces lignes à
 /// l'identique, rien ne manque. Une empreinte partie que le journal ne porte plus (ligne disparue ou réécrite) est comptée.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_sent_anchors_are_checked_against_the_log(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_sent_anchors_are_checked_against_the_log() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     assert_eq!(audit_anchor::last_sent(&rw, at(0)?).await?, None);
     assert_eq!(audit_anchor::missing(&ro).await?, 0);
@@ -75,8 +77,9 @@ async fn ac_p2_t18_sent_anchors_are_checked_against_the_log(pool: PgPool) -> R<(
 
 /// Le contrôle ne relit que les empreintes les plus récentes (`AUDIT_ANCHORS_CHECKED`) : une ligne fausse finit par
 /// sortir de la fenêtre au lieu de sonner pour toujours.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_only_the_latest_anchors_are_checked(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_only_the_latest_anchors_are_checked() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     append(&rw, "agent.login").await?;
     let head = audit_anchor::head(&ro).await?.ok_or("tête attendue")?;
@@ -92,8 +95,9 @@ async fn ac_p2_t18_only_the_latest_anchors_are_checked(pool: PgPool) -> R<()> {
 }
 
 /// La base refuse une empreinte datée de plus d'un jour après son horloge : elle ferait croire à un envoi récent.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_anchor_dated_in_the_future_is_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_anchor_dated_in_the_future_is_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let rw = role(&pool, "app_rw").await?;
     let now_us: i64 =
         sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint").fetch_one(&pool).await?;
@@ -105,8 +109,9 @@ async fn ac_p2_t18_anchor_dated_in_the_future_is_refused(pool: PgPool) -> R<()> 
 }
 
 /// Le relevé ne se retouche pas : l'application ajoute, elle ne modifie ni ne supprime ; les rapports le lisent.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_app_cannot_rewrite_sent_anchors(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_app_cannot_rewrite_sent_anchors() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     audit_anchor::record(&rw, &Head { seq: 1, hash: [1; 32] }, at(0)?).await?;
     for statement in [
@@ -147,8 +152,9 @@ async fn ac_p2_t18_app_cannot_rewrite_sent_anchors(pool: PgPool) -> R<()> {
 
 /// Vérification d'un email reçu : le numéro et l'empreinte qu'il porte se relisent, et la base dit si le journal en
 /// service porte encore cette ligne à l'identique. Une saisie mal formée est refusée, jamais devinée.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_received_anchor_is_checked_against_the_log(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_received_anchor_is_checked_against_the_log() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     append(&rw, "agent.login").await?;
     let head = audit_anchor::head(&ro).await?.ok_or("tête attendue")?;
@@ -172,8 +178,9 @@ async fn ac_p2_t18_received_anchor_is_checked_against_the_log(pool: PgPool) -> R
 
 /// La vérification d'un email reçu ne se contente pas de l'empreinte gardée : la base recalcule la chaîne. Un contenu
 /// modifié sous une empreinte laissée en place est vu, s'il est à cette ligne ou avant ; après elle, l'email n'en dit rien.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t18_verification_recomputes_the_chain(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t18_verification_recomputes_the_chain() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let first = append(&rw, "agent.login").await?;
     append(&rw, "agent.logout").await?;

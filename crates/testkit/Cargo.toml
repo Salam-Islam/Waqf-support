@@ -19,12 +19,13 @@ disallowed_methods = "allow"
 
 [dependencies]
 domain = { path = "../domain", version = "0.0.0" }
+# Base de test modèle (`db`, P2-T2c) : mêmes versions que les tests des autres crates, aucune crate nouvelle.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 serde_json = "1.0.157"
 store = { path = "../store", version = "0.0.0" }
-# Tests de `store::ingest` (P1-T5b), qui exigent `CanIngest` : mêmes versions et options que les tests de `store`.
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }
 trybuild = "1.0.125"

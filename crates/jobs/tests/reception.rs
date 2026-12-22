@@ -151,8 +151,9 @@ async fn set_crash(pool: &PgPool, on: bool) -> sqlx::Result<()> {
     sqlx::query("UPDATE crash SET on_commit = $1").bind(on).execute(pool).await.map(|_| ())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_seen_only_after_commit(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_seen_only_after_commit() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("seen-after-commit")?;
     let mut source = probe(7)?;
@@ -172,8 +173,9 @@ async fn ac_p1_t2_seen_only_after_commit(pool: PgPool) -> TestResult {
 }
 
 /// AC-MAIL-IN-2 : deux relèves en parallèle du même email (deux instances, par erreur) : une seule ligne.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_parallel_ingest_single_message(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_parallel_ingest_single_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (dir, blobs) = blob_dir("parallel")?;
     let (mut a, mut b) = (probe(7)?, probe(7)?);
@@ -192,8 +194,9 @@ async fn ac_p1_t2_parallel_ingest_single_message(pool: PgPool) -> TestResult {
 
 /// AC-MAIL-IN-4 : un email de 30 Mio est rejeté proprement (ligne `rejected`, aucun blob, laissé non lu) ; de même
 /// pour des en-têtes de plus de 1 Mio. Les suivants sont reçus normalement.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_oversized_email_rejected(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_oversized_email_rejected() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (dir, blobs) = blob_dir("oversized")?;
     let mut source = probe(7)?;
@@ -224,8 +227,9 @@ async fn ac_p1_t2_oversized_email_rejected(pool: PgPool) -> TestResult {
 
 /// Une source qui rend la main tout de suite ne fait pas tourner la boucle à vide : une relève par pause d'au moins
 /// `INGEST_MIN_POLL_INTERVAL` ; les indésirables sont relevés si la boîte en a.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_poll_interval_respected(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_poll_interval_respected() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("interval")?;
     let mut source = probe(7)?;
@@ -241,8 +245,9 @@ async fn ac_p1_t2_poll_interval_respected(pool: PgPool) -> TestResult {
 }
 
 /// Une seule relève par boîte : tant qu'une autre relève tient le verrou, celle-ci attend sans rien relever.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_single_ingest_per_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_single_ingest_per_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("single")?;
     let mut source = probe(7)?;
@@ -293,8 +298,9 @@ impl Pause for KillLock {
 }
 
 /// Connexion du verrou coupée entre deux cycles : le cycle suivant le voit et le reprend avant de relever.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t1_lost_lock_retaken(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t1_lost_lock_retaken() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("lost-lock")?;
     let mut source = probe(7)?;
@@ -305,8 +311,9 @@ async fn ac_p1_t1_lost_lock_retaken(pool: PgPool) -> TestResult {
 }
 
 /// En panne, l'attente double à partir du délai minimal, sans dépasser `INGEST_MAX_BACKOFF`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_backoff_bounded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_backoff_bounded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("backoff")?;
     let mut source = probe(7)?;
@@ -321,8 +328,9 @@ async fn ac_p1_t2_backoff_bounded(pool: PgPool) -> TestResult {
 
 /// Suites aléatoires de dépôts (parfois en double), relèves, pannes au COMMIT ou avant `\Seen`, renumérotations :
 /// chaque contenu déposé est inscrit exactement une fois, aucun n'est perdu, aucun `\Seen` sans ligne en base.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn prop_ingest_idempotent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn prop_ingest_idempotent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     arm_commit_crash(&pool).await?;
     for seed in 0..24u64 {
@@ -380,8 +388,9 @@ async fn prop_ingest_idempotent(pool: PgPool) -> TestResult {
 
 /// P1-T1d : deux boîtes activées, dont une sans secret valide. Seule la boîte au secret vérifié est relevée, et la
 /// relève s'arrête quand la pause le demande.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t1_ingests_only_checked_mailboxes(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t1_ingests_only_checked_mailboxes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let checked = mailbox(&pool).await?;
     sqlx::query(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)

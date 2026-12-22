@@ -90,8 +90,9 @@ fn choose(who: &Agent, value: &str, current: &str) -> R<Request<Body>> {
 /// Essai du 15 déc. : un navigateur en italien affichait l'interface en anglais, sans moyen d'en changer. L'agent choisit
 /// la langue dans le menu de son profil ; le choix est gardé dans un cookie du navigateur et passe avant celle du
 /// navigateur. Le retour se fait sur la même page de l'application, jamais vers une autre adresse.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_agent_chooses_interface_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let italian = "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7";
@@ -147,8 +148,9 @@ async fn ac_p1_t20_agent_chooses_interface_language(pool: PgPool) -> R<()> {
 }
 
 /// La déconnexion du menu passe par htmx : la page entière part vers l'accueil, la session est révoquée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_logout_from_the_profile_menu(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_logout_from_the_profile_menu() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let req = Request::post("/logout")
@@ -168,8 +170,9 @@ async fn ac_p1_t20_logout_from_the_profile_menu(pool: PgPool) -> R<()> {
 
 /// Le choix de langue ne demande pas de session (garde CSRF seulement) : il ne touche que le navigateur qui le fait, et
 /// sert aussi avant la connexion. Décision écrite dans DECISIONS (P1-T20d).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_language_choice_without_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_language_choice_without_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let res = app.clone().oneshot(Request::get("/login").body(Body::empty())?).await?;
     let csrf = res.headers().get(header::SET_COOKIE).ok_or("pas de cookie")?.to_str()?;

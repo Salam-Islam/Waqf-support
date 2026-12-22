@@ -32,7 +32,7 @@ db-roles:
     {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE waqf_roles'
 
 # Base de test plus rapide (CI) : ni fsync, ni attente du disque à la validation, ni pages complètes dans le journal. Chaque
-# test crée sa base et rejoue les migrations : le disque était le goulot. Une panne de la machine peut alors corrompre le
+# test crée sa base (copie de la base modèle, `testkit::db`) et la supprime : le disque était le goulot. Une panne de la machine peut alors corrompre le
 # cluster ; réservé au PostgreSQL jetable de la CI (`just db-reset` remet les réglages d'origine en local), jamais au staging.
 db-fast: db-up
     {{dev_compose}} exec -T postgres psql -qX -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
