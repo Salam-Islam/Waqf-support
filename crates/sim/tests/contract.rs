@@ -6,7 +6,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, can_assign, can_note, can_reception, can_reply};
 use domain::conversation::{Actor, ConversationStatus, Priority};
-use domain::decide::{Command, Conversation, Decided, Event, State, apply, decide};
+use domain::decide::{Command, Conversation, Decided, Event, SinceQueued, State, apply, decide};
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version};
 use serde_json::json;
@@ -592,10 +592,17 @@ async fn refused_before_writing<T: Target>(t: &T) -> TestResult {
     let message = MessageId::parse("0190a8f0-0000-7000-8000-0000000000cd")?;
     let cap = can_reply(&testkit::active_principal(agent, Role::Agent)?)?;
     let reply = decided(t, id, Command::SendPublicReply { cap, expected: Version::new(0)?, message }, now(0)?).await?;
-    let sent =
-        decided(t, id, Command::RecordPublicReplySent { cap: testkit::send_worker_capability(), message }, now(0)?)
+    let sent = decided(
+        t,
+        id,
+        Command::RecordPublicReplySent { cap: testkit::send_worker_capability(), message, since: SinceQueued::Nothing },
+        now(0)?,
+    )
+    .await?;
+    let failed =
+        decided(t, id, Command::RecordPublicReplyFailed { cap: testkit::send_worker_capability(), message }, now(0)?)
             .await?;
-    for decision in [reply, sent] {
+    for decision in [reply, sent, failed] {
         let result = t.repo().commit(change(&decision, now(0)?)).await;
         assert!(matches!(result, Err(RepoError::Unsupported)), "{result:?}");
         let result = t.repo().commit_aged(change(&decision, now(0)?)).await;

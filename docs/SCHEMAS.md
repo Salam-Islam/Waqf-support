@@ -180,7 +180,7 @@ flowchart TD
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `mailbox-send-mode`, `bot-first-version`, `audit-check` | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `bot-first-version`, `audit-check` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
@@ -246,7 +246,7 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
-| `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
+| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 
 Surveillance, en trois étages :
@@ -254,7 +254,7 @@ Surveillance, en trois étages :
 - **Tâche morte** (panique, erreur) : journalisée, relancée après 30 s (`jobs::supervise`).
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
-- **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
+- **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -357,6 +357,7 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
+    O->>P: une fois par passage : classer en résultat inconnu les lignes au bail échu (travailleur disparu),<br/>avec PublicReplyFailed
     O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
     O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
@@ -365,19 +366,22 @@ sequenceDiagram
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
-      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend)
+      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
     else échec temporaire
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
+    else échec définitif
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
     else résultat inconnu
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
       O->>M: chercher le Message-ID dans « Envoyés » (IMAP)
-      O->>P: sent si trouvé, sinon échec visible de l'agent
+      O->>P: sent si trouvé (même règle que « accepté »), sinon l'échec reste
     end
   end
 ```
 
 L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
-qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
+qu'à l'envoi effectif, et jamais par-dessus un message du client arrivé depuis la mise en file (ordre d'écriture, pas les dates). La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
 envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
 prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
@@ -386,13 +390,18 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
+et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
 en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
+Trois envois au plus en même temps ; un envoi sans un octet reçu pendant 30 s, ou de plus de 15 min, est coupé (408) et rend sa
+place. « Envoyer » pendant un envoi de fichier : la réponse attend dans la page, puis part avec ses fichiers.
 À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
 formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif (sauf résultat inconnu et fichier manquant) les rendent au
 brouillon ; au-delà de 5 fichiers, la liste en montre 5 et demande d'en retirer ; `jobs::outbox` relit chaque
-contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Un contenu absent ou différent :
+contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Sous la réponse envoyée, la page montre ses fichiers en pastilles (nom, taille, sans lien ni aperçu ; P1-T7d3), lus avec les pièces reçues par `store::attachments::for_messages`. Un contenu absent ou différent :
 rien ne part, échec `attachment_missing` ; stockage illisible : nouvel essai (`attachment_unavailable`). Les fichiers jamais
 envoyés sont effacés après 7 jours, et un contenu sans ligne (retrait, cascade, rangement sans ligne) est supprimé par la purge
 des pièces jointes (table `reply_file_cleanups`) s'il ne sert plus.
@@ -406,15 +415,15 @@ stateDiagram-v2
   direction LR
   [*] --> Open: email reçu
   Open --> Pending: PublicReplySent
-  Pending --> Open: MessageReceived
+  Pending --> Open: MessageReceived, PublicReplyFailed
   Open --> Snoozed: Snooze
   Pending --> Snoozed: Snooze
-  Snoozed --> Open: Timer, Unsnooze, MessageReceived
+  Snoozed --> Open: Timer, Unsnooze, MessageReceived, PublicReplyFailed
   Snoozed --> Pending: PublicReplySent
   Open --> Resolved: Resolve
   Pending --> Resolved: Resolve, AutoResolve (168 h)
   Snoozed --> Resolved: Resolve
-  Resolved --> Open: Reopen, MessageReceived
+  Resolved --> Open: Reopen, MessageReceived, PublicReplyFailed
   Resolved --> Pending: PublicReplySent
   Resolved --> Closed: AutoClose (720 h)
   Open --> Spam: MarkSpam
@@ -425,6 +434,8 @@ stateDiagram-v2
 Précisions que le dessin ne porte pas, pour rester lisible :
 
 - `MarkSpam` vaut aussi depuis `Pending`, `Snoozed` et `Resolved` ; `Snooze` depuis `Snoozed` change seulement l'échéance ; `PublicReplySent` depuis `Pending` y reste.
+- `PublicReplySent` ne change pas le statut si un message du client, ou l'échec d'une autre réponse, est entré depuis la mise en file (audit du 22 déc. 2026).
+- Un message du client sur une demande déjà ouverte n'en change pas le statut, mais s'écrit (`MessageReceived`) et fait avancer la version.
 - `Snooze` exige une échéance dans le futur ; `Timer` est refusé avant l'échéance.
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
@@ -458,7 +469,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 43 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 44 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -554,7 +565,9 @@ erDiagram
   inbound_emails ||--o| canary_probes : "sonde revenue"
   mailboxes ||--o{ reconcile_reports : "rapprochements"
   reconcile_reports ||--o{ reconcile_gaps : "écarts"
+  reconcile_reports ||--o{ reconcile_pending : "pas encore relevés"
   inbound_emails ||--o{ reconcile_gaps : "écart du registre"
+  inbound_emails ||--o{ inbound_copies : "copies sous un autre UID"
 
   mailboxes {
     uuid id PK
@@ -610,6 +623,17 @@ erDiagram
     uuid report_id FK
     text kind
     bigint uid
+    uuid inbound_id FK
+  }
+  reconcile_pending {
+    uuid report_id PK
+    text folder PK
+    bigint uid
+    timestamptz arrived
+  }
+  inbound_copies {
+    uuid mailbox_id PK
+    bigint uid PK
     uuid inbound_id FK
   }
 ```
@@ -906,7 +930,7 @@ Présent en partie seulement :
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
-- **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports` et `reconcile_gaps`, alerte dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.
+- **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :

@@ -31,6 +31,9 @@ impl TaskHealth for Health {
             (self.audit.missing() > 0, AUDIT_GAP),
             (self.audit.broken(), ANCHOR_BROKEN),
             (self.reconcile.gaps() > 0, reconcile::GAP),
+            (self.reconcile.partial(), reconcile::INCOMPLETE),
+            (self.reconcile.waiting(), reconcile::WAITING),
+            (self.reconcile.overdue(), reconcile::OVERDUE),
             (self.reconcile.broken(), reconcile::BROKEN),
         ];
         names.extend(alarms.into_iter().filter(|(raised, _)| *raised).map(|(_, name)| name));

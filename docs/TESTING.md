@@ -3,7 +3,7 @@
 Principe : **une exigence non testée n'existe pas.** Chaque `AC-…` de SPEC.md correspond à au moins un test nommé
 `ac_<phase>_<tache>_<cas>` (ex. `ac_p1_t5_reply_to_closed_creates_new`) ou à une preuve listée dans VERIFICATION.md.
 La correspondance exigence → tâche → test est tenue dans `TRACEABILITY.md` ; un script de CI (`ac_p0_t1_traceability_complete`) vérifie que chaque `AC-…` y figure
-et que chaque test cité pour une tâche terminée existe dans le code.
+et que chaque test cité existe dans le code, à ce nom exact ; seul un test marqué « (à écrire) », d'une tâche pas finie, peut manquer.
 
 ## 1. Les couches (forme « trophée » : beaucoup d'intégration réaliste, un cœur couvert par des propriétés)
 

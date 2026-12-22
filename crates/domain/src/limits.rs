@@ -59,6 +59,21 @@ pub const RECONCILE_MAX_GAPS: u32 = 200;
 pub const RECONCILE_UNPROCESSED_GRACE: Duration = Duration::from_hours(1);
 /// Rapprochement : les rapports plus vieux (90 jours) sont supprimés, avec leurs écarts (table bornée).
 pub const RECONCILE_KEEP: Duration = Duration::from_hours(2_160);
+/// Rapprochement : chaque rapport repart du précédent abouti moins cette marge (plus longue que la grâce ci-dessus),
+/// pour qu'un email arrivé juste avant un rapport soit revu par le suivant.
+pub const RECONCILE_OVERLAP: Duration = Duration::from_hours(2);
+/// Rapprochement : un rapport ne remonte jamais plus loin (après une longue panne, il le dit : `partial`).
+pub const RECONCILE_MAX_SPAN: Duration = Duration::from_hours(72);
+/// Rapprochement : UID par commande `FETCH` (seulement ceux que `SEARCH` a rendus).
+pub const RECONCILE_FETCH_BATCH: usize = 200;
+/// Rapprochement : au-delà de ce temps, un passage ne commence plus de boîte (les autres attendent le suivant). Avec 50
+/// boîtes injoignables à 120 s chacune, il tient dans `TASK_STALL_GRACE`. Ce n'est pas une garantie : la boîte commencée
+/// juste avant le budget peut encore durer (connexion, `EXAMINE`, `SEARCH` et dix `FETCH` à 120 s chacun, par dossier) ;
+/// une boîte aussi lente fait dire la tâche muette, ce qui mérite d'être vu.
+pub const RECONCILE_PASS_BUDGET: Duration = Duration::from_mins(20);
+/// Rapprochement : une boîte activée sans rapport abouti depuis cette durée (une période et deux passages de marge)
+/// est en retard : alerte `rapprochement_en_retard`.
+pub const RECONCILE_OVERDUE: Duration = Duration::from_hours(26);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).
@@ -164,7 +179,7 @@ pub const EMAIL_LOCAL_PART_MAX_BYTES: usize = 64;
 pub const EMAIL_DOMAIN_MAX_BYTES: usize = 253;
 pub const EMAIL_LABEL_MAX_BYTES: usize = 63;
 
-/// Événements produits par une seule commande (aujourd'hui une commande en produit un) : borne la boucle d'`apply`.
+/// Événements produits par une seule commande (un fait, puis le changement de statut) : borne la boucle d'`apply`.
 pub const MAX_EVENTS_PER_COMMAND: usize = 2;
 
 /// Tags posés sur une même conversation (borne de `Conversation::tags`).
@@ -250,6 +265,9 @@ pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
 pub const RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT: u32 = 5;
 pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
 pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
+/// Lien de remise à zéro d'un accès (`app agent-reset`), à compter de la commande : le temps de le transmettre de vive
+/// voix ou par un canal déjà sûr, pas plus.
+pub const ACCESS_RESET_VALIDITY: Duration = Duration::from_hours(1);
 
 /// Ré-authentification (P0-T8b4c) : une signature de passkey faite pour la session courante ouvre une seule action
 /// sensible (ajout de passkey, nouveaux codes de récupération) pendant au plus `REAUTH_VALIDITY`.
@@ -356,6 +374,11 @@ pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
 /// Envois de fichiers traités en même temps par le serveur (chacun tient jusqu'à `REPLY_FILE_MAX_BYTES` en mémoire et
 /// une connexion à la base) ; au-delà, 429 : la file des autres agents n'attend jamais derrière.
 pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
+/// Un envoi de fichier figé (connexion perdue) rend sa place après ce délai sans un seul octet reçu (408) ; un envoi lent
+/// mais vivant continue, au plus `REPLY_FILE_UPLOAD_MAX` en tout (10 Mio à 12 Kio/s), sinon une place se garde goutte à
+/// goutte.
+pub const REPLY_FILE_STALL_MAX: Duration = Duration::from_secs(30);
+pub const REPLY_FILE_UPLOAD_MAX: Duration = Duration::from_mins(15);
 /// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
 pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
 /// Fichier joint jamais envoyé (P1-T7d2) : effacé, avec son contenu s'il ne sert plus, après ce délai.

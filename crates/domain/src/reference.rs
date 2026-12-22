@@ -4,7 +4,7 @@
 //! si les deux divergent, un test ou une preuve échoue.
 
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Trigger};
-use crate::decide::{Command, Event, State, apply, decide};
+use crate::decide::{Command, Event, SinceQueued, State, apply, decide};
 use crate::timestamp::Timestamp;
 
 /// Statut sans ses données (ligne de la table).
@@ -31,14 +31,17 @@ use Cell::{Linked, No, Same, To};
 use Kind::{Closed, Open, Pending, Resolved, Snoozed, Spam};
 
 /// Colonnes : `MessageReceived`, `PublicReplySent`, `Snooze`, `Timer`, `Unsnooze`, `Resolve`, `AutoResolve`, `AutoClose`,
-/// `Reopen`, `MarkSpam`, `NotSpam`.
-pub const TABLE: [(Kind, [Cell; 11]); 6] = [
-    (Open, [To(Open), To(Pending), To(Snoozed), No, No, To(Resolved), No, No, No, To(Spam), No]),
-    (Pending, [To(Open), To(Pending), To(Snoozed), No, No, To(Resolved), To(Resolved), No, No, To(Spam), No]),
-    (Snoozed, [To(Open), To(Pending), To(Snoozed), To(Open), To(Open), To(Resolved), No, No, No, To(Spam), No]),
-    (Resolved, [To(Open), To(Pending), No, No, No, No, No, To(Closed), To(Open), To(Spam), No]),
-    (Closed, [Linked, No, No, No, No, No, No, No, No, No, No]),
-    (Spam, [Same, No, No, No, No, No, No, No, No, No, To(Open)]),
+/// `Reopen`, `MarkSpam`, `NotSpam`, `PublicReplyFailed`.
+pub const TABLE: [(Kind, [Cell; 12]); 6] = [
+    (Open, [To(Open), To(Pending), To(Snoozed), No, No, To(Resolved), No, No, No, To(Spam), No, To(Open)]),
+    (Pending, [To(Open), To(Pending), To(Snoozed), No, No, To(Resolved), To(Resolved), No, No, To(Spam), No, To(Open)]),
+    (
+        Snoozed,
+        [To(Open), To(Pending), To(Snoozed), To(Open), To(Open), To(Resolved), No, No, No, To(Spam), No, To(Open)],
+    ),
+    (Resolved, [To(Open), To(Pending), No, No, No, No, No, To(Closed), To(Open), To(Spam), No, To(Open)]),
+    (Closed, [Linked, No, No, No, No, No, No, No, No, No, No, No]),
+    (Spam, [Same, No, No, No, No, No, No, No, No, No, To(Open), No]),
 ];
 
 pub fn kind(status: &ConversationStatus) -> Kind {
@@ -65,6 +68,7 @@ pub fn column(trigger: &Trigger) -> usize {
         Trigger::Reopen => 8,
         Trigger::MarkSpam { .. } => 9,
         Trigger::NotSpam => 10,
+        Trigger::PublicReplyFailed => 11,
     }
 }
 
@@ -113,8 +117,10 @@ pub fn trigger_of(command: &Command) -> Option<Trigger> {
         Command::MarkSpamBySystem { .. } => Some(Trigger::MarkSpam { by: Actor::System }),
         Command::ReceiveMessage { .. } => Some(Trigger::MessageReceived),
         // La réponse ne change le statut qu'à l'envoi réel (`RecordPublicReplySent`, P1-T9c) : pas à la mise en file.
-        Command::RecordPublicReplySent { .. } => Some(Trigger::PublicReplySent),
-        Command::Open { .. }
+        Command::RecordPublicReplySent { since: SinceQueued::Nothing, .. } => Some(Trigger::PublicReplySent),
+        Command::RecordPublicReplyFailed { .. } => Some(Trigger::PublicReplyFailed),
+        Command::RecordPublicReplySent { since: SinceQueued::NeedsTeam, .. }
+        | Command::Open { .. }
         | Command::AddNote { .. }
         | Command::Assign { .. }
         | Command::Tag { .. }

@@ -8,6 +8,7 @@ use domain::limits;
 use domain::ports::SecretRng;
 use store::recovery::RecoveryCodeHash;
 
+use crate::PublicOrigin;
 use crate::os_rng::OsSecretRng;
 
 type Code = [u8; limits::RECOVERY_CODE_BYTES];
@@ -62,5 +63,32 @@ impl RecoveryCodes {
 impl fmt::Debug for RecoveryCodes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("RecoveryCodes(<masqués>)")
+    }
+}
+
+/// Lien de remise à zéro d'un accès (`app agent-reset`) : la page de connexion, avec un code neuf après le `#`. Le
+/// navigateur n'envoie jamais cette partie : ni journal d'accès, ni `Referer`. La page la met dans le champ du code ; la
+/// personne saisit son adresse, que le lien ne porte pas.
+pub struct AccessResetLink(String);
+
+impl AccessResetLink {
+    /// Le lien, à montrer une seule fois, et l'empreinte à enregistrer. `None` si l'aléa du système est indisponible.
+    #[must_use]
+    pub fn generate(origin: &PublicOrigin) -> Option<(Self, RecoveryCodeHash)> {
+        let mut code: Code = [0; limits::RECOVERY_CODE_BYTES];
+        OsSecretRng.fill_secret(&mut code).ok()?;
+        let link = format!("{}/login#recovery={}", origin.as_str(), format_code(&code));
+        Some((Self(link), RecoveryCodeHash::of_code(&code)))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for AccessResetLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccessResetLink(<masqué>)")
     }
 }
