@@ -1,6 +1,8 @@
 //! Copie reconstruite des images reçues (P1-T7b2b) : pour chaque image rangée, `app` dépose une requête dans le dossier
 //! d'échange du service `render` (sans réseau, T7b2a), attend sa réponse, range la copie PNG et marque la pièce `clean`.
-//! Image illisible, service muet ou réponse suspecte : `error`, sans relance. Le service est tenu pour hostile : sa réponse
+//! Image illisible ou réponse suspecte : `error`, sans relance ; requête prise sans réponse ou contenu absent : trois
+//! essais. Un service arrêté ou un stockage en panne ne condamne aucune image : l'essai n'est pas compté et le passage
+//! est en erreur. Le service est tenu pour hostile : sa réponse
 //! n'est lue que si c'est un fichier ordinaire (jamais un lien) de taille bornée qui commence comme un PNG. Les journaux
 //! ne citent ni nom de fichier ni contenu.
 
@@ -28,6 +30,15 @@ pub enum RenderJobError {
     /// Requête encore là à l'échéance : le service ne l'a jamais prise. Aucune image n'est en cause.
     #[error("service de copie des images arrêté")]
     ServiceDown,
+    #[error("dossier d'échange des images absent ou plein")]
+    NotPosted,
+}
+
+impl RenderJobError {
+    /// Panne du stockage ou du dossier d'échange : l'image n'y est pour rien.
+    fn storage_outage(&self) -> bool {
+        matches!(self, Self::NotPosted | Self::Blob(BlobError::Unavailable))
+    }
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -39,8 +50,12 @@ enum Answer {
     Copy(Vec<u8>),
     /// Réponse d'erreur ou suspecte : définitif.
     Refused,
-    /// Aucune réponse à temps, ou requête non déposée : l'image sera retentée (`RENDER_MAX_ATTEMPTS`).
+    /// Requête prise sans réponse à temps : l'image sera retentée (`RENDER_MAX_ATTEMPTS`).
     Silent,
+    /// Requête jamais prise : le service est arrêté.
+    NotTaken,
+    /// Requête non déposée : dossier d'échange absent ou plein.
+    NotPosted,
 }
 
 /// Lit une réponse du service : fichier ordinaire (même inode que `symlink_metadata`), borné, qui est un PNG.
@@ -90,7 +105,7 @@ fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer 
         fs::OpenOptions::new().write(true).create_new(true).open(&part).and_then(|mut f| f.write_all(content));
     if written.and_then(|()| fs::rename(&part, &request)).is_err() {
         remove(&part);
-        return Answer::Silent;
+        return Answer::NotPosted;
     }
     let (png, err) = (dir.join(format!("{id}.png")), dir.join(format!("{id}.err")));
     let start = Instant::now();
@@ -105,9 +120,9 @@ fn exchange(dir: &Path, id: &str, content: &[u8], deadline: Duration) -> Answer 
             return Answer::Refused;
         }
         if start.elapsed() >= deadline {
-            // Plus personne n'attend : la requête ne doit pas être traitée plus tard.
-            remove(&request);
-            return Answer::Silent;
+            // Plus personne n'attend : la requête ne doit pas être traitée plus tard. Encore là, elle n'a jamais été prise
+            // (le service la renomme en la prenant) : c'est lui qui est arrêté, pas l'image qui est en cause.
+            return if fs::remove_file(&request).is_ok() { Answer::NotTaken } else { Answer::Silent };
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -117,6 +132,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tokio::task::spawn_blocking(work).await.ok()
 }
 
+/// Vrai si l'image a eu une suite ; faux si son contenu n'est pas (encore) rangé.
 async fn render_one<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -124,11 +140,13 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
     image: &PendingImage,
     now: Timestamp,
     deadline: Duration,
-) -> Result<(), RenderJobError> {
+) -> Result<bool, RenderJobError> {
     let (store, sha) = (blobs.clone(), image.sha);
     let content = blocking(move || store.get(sha)).await.unwrap_or(Err(BlobError::Unavailable))?;
     let Some(content) = content else {
-        return Ok(attachments::set_error(pool, &image.id).await?);
+        // Les contenus sont rangés après le COMMIT du message (`processing`) : celui-ci peut arriver d'ici au prochain essai.
+        attachments::note_attempt(pool, &image.id).await?;
+        return Ok(false);
     };
     // Un identifiant par tentative : le service jette toute demande dont l'identifiant a déjà servi.
     let id = format!("{}-{:x}", image.id, now.as_unix_micros().unsigned_abs());
@@ -136,8 +154,10 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
     let answer = blocking(move || exchange(&dir, &id, &content, deadline)).await.unwrap_or(Answer::Silent);
     let png = match answer {
         Answer::Copy(png) => png,
-        Answer::Refused => return Ok(attachments::set_error(pool, &image.id).await?),
-        Answer::Silent => return Ok(attachments::note_attempt(pool, &image.id).await?),
+        Answer::Refused => return Ok(attachments::set_error(pool, &image.id).await.map(|()| true)?),
+        Answer::Silent => return Ok(attachments::note_attempt(pool, &image.id).await.map(|()| true)?),
+        Answer::NotTaken => return Err(RenderJobError::ServiceDown),
+        Answer::NotPosted => return Err(RenderJobError::NotPosted),
     };
     let copy = store::blobs::sha256(&png);
     let store = blobs.clone();
@@ -148,11 +168,12 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
         }
     })
     .await?;
-    Ok(())
+    Ok(true)
 }
 
-/// Traite au plus `RENDER_BATCH_MAX` images en attente, une à la fois, et renvoie leur nombre. Une image en erreur
-/// d'écriture est journalisée et laissée en attente ; la suivante est tentée.
+/// Traite au plus `RENDER_BATCH_MAX` images en attente, une à la fois, et renvoie leur nombre. Service arrêté : le passage
+/// s'arrête là. Stockage en panne : l'image reste en attente sans essai compté, la suivante est tentée, et le passage
+/// finit en erreur.
 pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -165,22 +186,26 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     blocking(move || sweep(&swept)).await;
     let images = attachments::pending_images(pool, now, limits::RENDER_BATCH_MAX).await?;
     let mut handled = 0;
+    let mut outage = None;
     for image in &images {
         match render_one(pool, blobs, dir, image, now, deadline).await {
-            Ok(()) => handled += 1,
+            Ok(true) => handled += 1,
+            Ok(false) => {}
+            Err(RenderJobError::ServiceDown) => return Err(RenderJobError::ServiceDown),
             Err(RenderJobError::Store(error)) if error.is_outage() => return Err(error.into()),
             // Verrou ou délai : cette image attend le prochain passage sans essai compté, les suivantes sont tentées.
             Err(RenderJobError::Store(error)) if error.is_contention() => {
                 tracing::warn!(%error, "copie d'une image gênée par un verrou ou un délai, nouvel essai au prochain passage");
             }
+            Err(error) if error.storage_outage() => outage = Some(error),
             Err(error) => {
-                // Stockage en panne : compté comme un essai, pour qu'une image qui échoue toujours ne bloque pas la file.
+                // Contenu abîmé ou refus de la base : compté, pour qu'une image qui échoue toujours ne bloque pas la file.
                 tracing::warn!(%error, "copie d'une image non faite, nouvel essai au prochain passage");
                 attachments::note_attempt(pool, &image.id).await?;
             }
         }
     }
-    Ok(handled)
+    outage.map_or(Ok(handled), Err)
 }
 
 /// Un passage par `RENDER_JOB_INTERVAL` (sans pause tant que le lot est plein), jusqu'à l'arrêt.

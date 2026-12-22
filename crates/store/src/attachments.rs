@@ -147,7 +147,7 @@ where
     Ok(true)
 }
 
-/// Image illisible ou réponse suspecte : `error`, définitif (aucune relance).
+/// Image illisible ou réponse suspecte : `error`, sans relance.
 pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     sqlx::query("UPDATE attachments SET scan = 'error' WHERE id = $1::uuid AND scan = 'pending'")
         .bind(id)
@@ -156,7 +156,8 @@ pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     Ok(())
 }
 
-/// Service muet, dépôt impossible ou stockage en panne : un essai de plus ; `error` à `RENDER_MAX_ATTEMPTS`.
+/// L'image est peut-être en cause (requête prise sans réponse, contenu absent ou abîmé) : un essai de plus ; `error` à
+/// `RENDER_MAX_ATTEMPTS`. Une panne du service ou du stockage ne passe jamais par ici.
 pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     sqlx::query(
         "UPDATE attachments SET render_attempts = render_attempts + 1,
@@ -170,9 +171,21 @@ pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     Ok(())
 }
 
-/// Remet en attente les images condamnées faute de réponse.
-pub async fn retry_unanswered(_conn: &mut PgConnection, _now: Timestamp) -> Result<u64, RepoError> {
-    Ok(0)
+/// Remet en attente, au plus `RENDER_RETRY_MAX`, les images condamnées faute de réponse (`error` avec tous leurs essais
+/// comptés) et encore gardées ; une image refusée par le service, elle, n'a pas tous ses essais comptés. Rend leur nombre. La base
+/// n'admet ce retour que pour `migrator` (migration 0070) : commande `app images-retry`.
+pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result<u64, RepoError> {
+    let done = sqlx::query(
+        "UPDATE attachments SET scan = 'pending', render_attempts = 0 WHERE id IN (
+           SELECT id FROM attachments WHERE scan = 'error' AND render_attempts >= $1 AND purged_at IS NULL
+             AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' ORDER BY id LIMIT $3)",
+    )
+    .bind(limits::RENDER_MAX_ATTEMPTS)
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limits::RENDER_RETRY_MAX))
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne. Le

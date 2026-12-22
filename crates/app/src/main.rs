@@ -836,24 +836,30 @@ where
     tracing_subscriber::registry().with(lines.with_filter(log_filter(level.min(Level::INFO)))).with(queries)
 }
 
-/// Fait tourner `work` jusqu'au bout.
-fn run_then_quit<T>(work: impl Future<Output = Result<T>>, _grace: Duration) -> Result<T> {
-    tokio::runtime::Runtime::new().context("démarrage impossible")?.block_on(work)
+/// Fait tourner `work` jusqu'au bout, puis laisse au plus `grace` aux travaux bloquants (disque, échange avec `render`) :
+/// `#[tokio::main]` les attendrait sans limite. Coupés, ils sont repris au redémarrage comme après une panne.
+fn run_then_quit<T>(work: impl Future<Output = Result<T>>, grace: Duration) -> Result<T> {
+    let runtime = tokio::runtime::Runtime::new().context("démarrage impossible")?;
+    let result = runtime.block_on(work);
+    runtime.shutdown_timeout(grace);
+    result
 }
 
-/// Délai laissé à la tâche `name` pour finir, à l'arrêt.
-fn shutdown_grace(_name: &str) -> Duration {
-    limits::INGEST_SHUTDOWN_GRACE
+/// Délai laissé à la tâche `name` pour finir, à l'arrêt : celle qui envoie peut avoir une session SMTP en cours.
+fn shutdown_grace(name: &str) -> Duration {
+    if name == SEND_TASK { limits::SEND_SHUTDOWN_GRACE } else { limits::INGEST_SHUTDOWN_GRACE }
 }
 
-/// Attend la fin des tâches de fond et rend le nom de celles qui sont coupées.
+/// Attend la fin des tâches de fond et rend le nom de celles qui sont coupées. Leurs délais courent ensemble, depuis
+/// l'appel : l'attente totale est le plus long, pas leur somme. Une tâche coupée l'est à la fin du processus, comme par
+/// une panne (chaque tâche est écrite pour reprendre après une coupure).
 async fn finish_tasks(
     tasks: Vec<(&'static str, tokio::task::JoinHandle<()>)>,
     grace: impl Fn(&str) -> Duration,
 ) -> Vec<&'static str> {
-    let mut cut = Vec::new();
+    let (start, mut cut) = (tokio::time::Instant::now(), Vec::new());
     for (name, task) in tasks {
-        if tokio::time::timeout(grace(name), task).await.is_err() {
+        if tokio::time::timeout_at(start + grace(name), task).await.is_err() {
             tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");
             cut.push(name);
         }
@@ -861,14 +867,27 @@ async fn finish_tasks(
     cut
 }
 
-/// Sert les pages jusqu'à l'arrêt.
+/// Sert les pages jusqu'à l'arrêt demandé, puis laisse au plus `grace` aux requêtes en cours.
 async fn serve_until_stopped(
     server: impl Future<Output = std::io::Result<()>>,
-    _stopped: tokio::sync::watch::Receiver<bool>,
-    _grace: Duration,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+    grace: Duration,
 ) -> Result<()> {
-    server.await.context("arrêt sur erreur")
+    let overdue = async {
+        let _ = stopped.wait_for(|stopped| *stopped).await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        served = server => served.context("arrêt sur erreur"),
+        () = overdue => {
+            tracing::warn!("requêtes web interrompues à l'arrêt");
+            Ok(())
+        }
+    }
 }
+
+/// Tâche d'envoi des réponses et des annonces, au même nom que dans `/tasksz`.
+const SEND_TASK: &str = "envoi";
 
 fn main() -> Result<ExitCode> {
     run_then_quit(run(), limits::BLOCKING_SHUTDOWN_GRACE)
@@ -1020,7 +1039,7 @@ async fn run() -> Result<ExitCode> {
                 let (dir, blobs) = (dir.clone(), blob_dir.clone());
                 send_replies(pool.clone(), dir, blobs, keys.clone(), prefix.clone(), origin.clone(), pause)
             };
-            tasks.push(("envoi", spawn_supervised("envoi", start, pause.clone())));
+            tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
         }
         (true, None) => anyhow::bail!("send_replies : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     }
@@ -1087,8 +1106,14 @@ async fn run() -> Result<ExitCode> {
         closing.close();
     };
     let server = axum::serve(listener, app).with_graceful_shutdown(shutdown).into_future();
-    serve_until_stopped(server, stopping, limits::WEB_SHUTDOWN_GRACE).await?;
-    finish_tasks(tasks, shutdown_grace).await;
+    // Requêtes web et tâches de fond finissent en même temps : l'arrêt dure au plus le délai le plus long.
+    let mut asked = stopping.clone();
+    let finishing = async {
+        let _ = asked.wait_for(|stopped| *stopped).await;
+        finish_tasks(tasks, shutdown_grace).await;
+        Ok(())
+    };
+    tokio::try_join!(serve_until_stopped(server, stopping, limits::WEB_SHUTDOWN_GRACE), finishing)?;
     tracing::info!("serveur arrêté proprement");
     Ok(ExitCode::SUCCESS)
 }
