@@ -198,6 +198,8 @@ fn ac_p1_t6_exact_cost_of_small_documents() {
         ("<svg><title>x</title></svg><b>x", 1),
         ("<b><object></i><i>x</object>", 2),
         ("<b><object><table></table></object>", 2),
+        ("<b><svg><p></p></svg>", 2),
+        ("<b><svg><span></span></svg>", 2),
         // Le `<b>` fermé entre deux `<a>` n'empêche pas de fermer le premier.
         ("<a><b></b><a>x", 1 + 1 + 9 + 1),
         // Sinon tout reste compté : la balise, puis chaque morceau.
