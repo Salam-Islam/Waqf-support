@@ -181,7 +181,7 @@ jobs:
           # Durées en secondes (CI de main du 22 déc. 2026, 4b125e1) ; toute preuve doit y figurer (test ac_p2_t22i_kani_proofs_all_costed).
           declare -A cost=(
             [proofs::kani_bot_graph_step_stays_human]=356 [proofs::kani_auto_status_never_early]=291
-            [proofs::kani_pending_only_after_send]=286 [proofs::kani_version_monotonic_note_assign]=152
+            [proofs::kani_pending_only_after_send]=254 [proofs::kani_send_outcome_status]=131 [proofs::kani_version_monotonic_note_assign]=152
             [proofs::kani_version_monotonic_tag]=138 [proofs::kani_bot_graph_human_exit]=129
             [proofs::kani_version_monotonic_status]=119 [proofs::kani_version_monotonic_untag]=75
             [proofs::kani_bot_outline_human_exit]=56 [proofs::kani_single_reply_per_version]=36
