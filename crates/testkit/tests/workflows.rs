@@ -480,6 +480,8 @@ impl StdinText for Command {
         let wrote = child.stdin.take().is_some_and(|mut s| s.write_all(format!("{text}\n").as_bytes()).is_ok());
         wrote && child.wait().is_ok_and(|s| s.success())
     }
+}
+
 /// Revue DevOps (P2-T22b) : `publish` construit l'image deux fois (l'archive scannée par Trivy, puis l'image poussée
 /// avec sa provenance). Avant toute signature, les couches de l'image poussée doivent être celles de l'archive scannée
 /// (`rootfs.diff_ids`) : une image signée est toujours une image scannée.
@@ -532,5 +534,41 @@ fn ac_p2_t22b_no_event_data_in_run_scripts() -> TestResult {
             assert!(allowed, "{} : donnée d'événement hors de `env:`/`if:` : {line}", path.display());
         }
     }
+    Ok(())
+}
+
+/// Une commande qui échoue au début d'un tube ne doit pas sauter une vérification en silence (P2-T22b, audit L3) : sans
+/// `pipefail`, `git diff … | grep` ou `just mutants-list … | wc -l` en échec donnaient « rien à prouver » ou « 0 mutant »,
+/// et le job était vert sans rien tester. La sortie est d'abord gardée dans une variable : un échec arrête l'étape.
+#[test]
+fn ac_p2_t22b_failed_listing_fails_the_job() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    for (name, listing) in [("kani", "git diff --name-only"), ("mutants", "just mutants-list")] {
+        let job = job(&ci, name).ok_or(format!("job {name} absent"))?;
+        let lines: Vec<&str> = job.lines().filter(|l| l.contains(listing)).collect();
+        assert!(!lines.is_empty(), "{name} : {listing} absent");
+        for line in lines {
+            let t = line.trim();
+            assert!(t.contains("=\"$(") && t.ends_with(")\""), "{name} : sortie gardée dans une variable : {t}");
+            assert!(!t.contains(" | "), "{name} : pas de tube après {listing} : {t}");
+        }
+    }
+    Ok(())
+}
+
+/// Chaque commit de main a sa CI et son image signée (P2-T22b, audit L8) : GitHub ne garde qu'un passage en attente par
+/// groupe, et des fusions rapprochées annulaient celui du milieu. Sur main, un groupe par commit ; sur une PR, la
+/// nouvelle poussée remplace l'ancienne.
+#[test]
+fn ac_p2_t22b_every_main_commit_runs() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let group = ci.lines().find(|l| l.trim_start().starts_with("group: ")).ok_or("groupe de concurrence absent")?;
+    assert_eq!(group.trim(), "group: ci-${{ github.event.pull_request.number || github.sha }}");
+    assert!(
+        ci.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"),
+        "annulation sur PR seulement"
+    );
     Ok(())
 }

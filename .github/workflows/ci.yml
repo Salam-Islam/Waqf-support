@@ -10,7 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Sur main, un groupe par commit : chaque commit a sa CI et son image signée (GitHub ne garde qu'un passage en attente
+  # par groupe et annulait celui du milieu, audit du 22 déc. L8). Sur une PR, la nouvelle poussée remplace l'ancienne.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -126,7 +128,9 @@ jobs:
         run: |
           relevant='^(crates/domain/|Cargo\.|rust-toolchain\.toml|tools\.toml|\.github/workflows/ci\.yml)'
           if [ "${{ github.event_name }}" = pull_request ]; then
-            git diff --name-only "origin/$BASE_REF...HEAD" | grep -Eq "$relevant" || { echo "kani : domain inchangé, rien à prouver"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
+            # Liste gardée d'abord : un `git diff` en échec arrête l'étape au lieu de sauter Kani (audit L3).
+            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+            grep -Eq "$relevant" <<<"$changed" || { echo "kani : domain inchangé, rien à prouver"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
           fi
           grep -rq 'kani::proof' crates || { echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
           echo run=true >> "$GITHUB_OUTPUT"
@@ -223,7 +227,9 @@ jobs:
         name: Mutants de cette part
         id: part
         run: |
-          count="$(just mutants-list "origin/$BASE_REF" $SHARD | wc -l)"
+          # Liste gardée d'abord : une liste en échec arrête l'étape au lieu de donner « 0 mutant » et un job vert (audit L3).
+          list="$(just mutants-list "origin/$BASE_REF" $SHARD)"
+          count="$(grep -c . <<<"$list" || true)"
           echo "mutants : $count dans la part ${{ matrix.shard }}"; echo "count=$count" >> "$GITHUB_OUTPUT"
       - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
