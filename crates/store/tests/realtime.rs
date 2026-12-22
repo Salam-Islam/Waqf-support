@@ -5,15 +5,15 @@ use std::error::Error;
 use std::time::Duration;
 
 use domain::ConversationId;
-use sqlx::PgPool;
 use store::realtime::{Change, Changes, relay};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
 const ID: &str = "0190a8f0-0000-7000-8000-0000000000c1";
 
-#[sqlx::test]
-async fn ac_p1_t8c_relay_forwards_changed_conversations(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_relay_forwards_changed_conversations() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let mut seen = changes.subscribe();
     let running = tokio::spawn({

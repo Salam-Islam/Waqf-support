@@ -106,8 +106,9 @@ async fn tag_id(pool: &PgPool, slug: &str) -> R<String> {
     Ok(sqlx::query_scalar("SELECT id::text FROM tags WHERE slug = $1").bind(slug).fetch_one(pool).await?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_page_lists_catalogue(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_page_lists_catalogue() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     sqlx::query("INSERT INTO tags (slug, label, color) VALUES ('urgent', '{\"fr\":\"Urgent\",\"ar\":\"عاجل\",\"en\":\"Urgent\"}', '#2e7d32')")
@@ -130,8 +131,9 @@ async fn ac_p1_t11_admin_tags_page_lists_catalogue(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_hidden_from_non_admin(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_hidden_from_non_admin() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     sqlx::query("INSERT INTO tags (slug, label, color) VALUES ('urgent', '{\"fr\":\"U\",\"ar\":\"U\",\"en\":\"U\"}', '#2e7d32')")
         .execute(&pool)
@@ -156,8 +158,9 @@ async fn ac_p1_t11_admin_tags_hidden_from_non_admin(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_create_then_listed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_create_then_listed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (code, location, _) = post(&app, "/admin/tags", &admin, GOOD, true).await?;
@@ -168,8 +171,9 @@ async fn ac_p1_t11_admin_tags_create_then_listed(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_invalid_input_422(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_invalid_input_422() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     for bad in [
@@ -189,8 +193,9 @@ async fn ac_p1_t11_admin_tags_invalid_input_422(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_slug_taken_409(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_slug_taken_409() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     assert_eq!(post(&app, "/admin/tags", &admin, GOOD, true).await?.0, StatusCode::OK);
@@ -201,8 +206,9 @@ async fn ac_p1_t11_admin_tags_slug_taken_409(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_archive_restore(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_archive_restore() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     post(&app, "/admin/tags", &admin, GOOD, true).await?;
@@ -222,8 +228,9 @@ async fn ac_p1_t11_admin_tags_archive_restore(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_post_requires_csrf(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_post_requires_csrf() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     assert_eq!(post(&app, "/admin/tags", &admin, GOOD, false).await?.0, StatusCode::FORBIDDEN);
@@ -236,8 +243,9 @@ async fn ac_p1_t11_admin_tags_post_requires_csrf(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_unknown_id_404(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_unknown_id_404() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     for id in ["pas-un-uuid", "0190a8f0-0000-7000-8000-0000000000ff"] {
@@ -250,8 +258,9 @@ async fn ac_p1_t11_admin_tags_unknown_id_404(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_no_inline_style(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_no_inline_style() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     post(&app, "/admin/tags", &admin, GOOD, true).await?;
@@ -271,8 +280,9 @@ async fn ac_p1_t11_admin_tags_no_inline_style(pool: PgPool) -> R<()> {
 }
 
 /// Le lien vers le catalogue n'apparaît que pour un admin : un autre agent n'a pas à voir une page qui lui répond 404.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_link_for_admin_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_link_for_admin_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (status, html) = get(&app, "/inbox", &admin).await?;
@@ -288,8 +298,9 @@ async fn ac_p1_t11_admin_tags_link_for_admin_only(pool: PgPool) -> R<()> {
 }
 
 /// Depuis le catalogue, un lien ramène à la boîte de réception.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_back_to_inbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_back_to_inbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (_, html) = get(&app, "/admin/tags", &admin).await?;
@@ -298,8 +309,9 @@ async fn ac_p1_t11_admin_tags_back_to_inbox(pool: PgPool) -> R<()> {
 }
 
 /// Après un refus, l'admin retrouve sa saisie (échappée) et le message reçoit le focus : rien à retaper.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_admin_tags_refusal_keeps_input(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_admin_tags_refusal_keeps_input() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (_, html) = get(&app, "/admin/tags", &admin).await?;
@@ -333,8 +345,9 @@ async fn ac_p1_t11_admin_tags_refusal_keeps_input(pool: PgPool) -> R<()> {
 
 /// P5-T14c2a : chaque page d'administration suit son droit. Le propriétaire a les deux ; un agent à qui « catalogue des
 /// étiquettes » (D6) est donné ouvre les étiquettes, pas la réception des emails (D23) ; le lien du menu suit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_admin_routes_follow_rights(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_admin_routes_follow_rights() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let owner = signed_in(&app, &pool, "owner@example.org", "owner").await?;
     assert_eq!(get(&app, "/admin/tags", &owner).await?.0, StatusCode::OK);

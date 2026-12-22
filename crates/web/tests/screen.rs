@@ -129,8 +129,9 @@ fn row<'a>(html: &'a str, subject: &str) -> Result<&'a str, String> {
     found.and_then(|f| f.split("</li>").next()).ok_or_else(|| format!("ligne introuvable pour {subject}"))
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_list_shows_only_exceptions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     // Ordinaire : ouverte, priorité normale, le contact a écrit en dernier.
@@ -185,8 +186,9 @@ async fn ac_p1_t8d_list_shows_only_exceptions(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_relative_time_rendered(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_relative_time_rendered() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for (subject, ago) in [("t-now", 10), ("t-hours", 3 * 3600 + 5), ("t-old", 40 * 86_400)] {
@@ -204,8 +206,9 @@ async fn ac_p1_t8d_relative_time_rendered(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_views_grouped_with_counts() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -241,8 +244,9 @@ async fn ac_p1_t8d_views_grouped_with_counts(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_empty_main_zone_and_single_main(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_empty_main_zone_and_single_main() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for (lang, phrase) in [("fr", "Choisissez une demande dans la liste"), ("en", "Choose a request from the list")] {
@@ -257,8 +261,9 @@ async fn ac_p1_t8d_empty_main_zone_and_single_main(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_row_links_keep_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_row_links_keep_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Nadia", "en-attente", "pending", "normal").await?;
@@ -272,8 +277,9 @@ async fn ac_p1_t8d_row_links_keep_view(pool: PgPool) -> R<()> {
 }
 
 /// Heure relative en arabe (« 4 س ») : pas de `dir="ltr"` (le texte s'afficherait à l'envers) ; une date, elle, reste en `ltr`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_relative_time_has_no_ltr_in_arabic(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_relative_time_has_no_ltr_in_arabic() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for (subject, ago) in [("t-hours", 4 * 3600 + 5), ("t-old", 40 * 86_400)] {

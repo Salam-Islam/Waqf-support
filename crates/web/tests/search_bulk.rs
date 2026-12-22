@@ -146,8 +146,9 @@ fn pick(n: i64, version: i64) -> String {
     format!("pick=WS-{n}%3A{version}")
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_bulk_refuses_bad_requests(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_bulk_refuses_bad_requests() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "salma@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "yanis@example.org", "viewer").await?;
@@ -218,8 +219,9 @@ async fn ac_p1_t21_bulk_refuses_bad_requests(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_bulk_tag_one_commit_each(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_bulk_tag_one_commit_each() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "salma@example.org", "agent").await?;
     let affichage = tag(&pool, "affichage", "affichage").await?;
@@ -270,8 +272,9 @@ async fn ac_p1_t21_bulk_tag_one_commit_each(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_bulk_assign_one_commit_each(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_bulk_assign_one_commit_each() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "salma@example.org", "agent").await?;
     let other = signed_in(&app, &pool, "yanis@example.org", "agent").await?;
@@ -309,8 +312,9 @@ async fn ac_p1_t21_bulk_assign_one_commit_each(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_bulk_hidden_from_viewer(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_bulk_hidden_from_viewer() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "salma@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "yanis@example.org", "viewer").await?;

@@ -19,7 +19,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Propriétés | `proptest` | `domain`, `mail`, `testkit` | `just check` | en place |
 | Propriétés à états (suites d'actions comparées à un modèle) | `proptest-state-machine` | `domain`, `sim` | `just check` | prévu (P2-T1) |
 | Sorties attendues | fichiers écrits à la main (`fixtures/mail/out`, `expected-*.txt`), comparés par les tests | emails sortants, corpus | `just check` | en place |
-| Intégration base | `sqlx` (`sqlx::test`, base jetable par test) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
+| Intégration base | `sqlx` (base jetable par test, copie de la base modèle migrée : `testkit::db::fresh`, §3 ; `sqlx::test` pour les seuls tests qui jouent les migrations eux-mêmes) sur un vrai PostgreSQL 18 | `store`, `web`, `jobs`, `testkit` | `just check` (`just test` démarre le PostgreSQL 18 de `deploy/dev/compose.yaml`) | en place |
 | Image Docker | `docker` piloté par les tests `ac_p0_t9a_*` (profil nextest `image`) | `testkit` (`tests/image.rs`) | CI (job `image`) + `just image` | en place |
 | Intégration email | Dovecot (IMAP réel, profil nextest `mail`), via `mail-test` | `mail` | CI (job `image`) + `just mail-test` | en place |
 | Corpus email | `fixtures/mail/*.eml` (37 fichiers synthétiques) | `mail` | `just check` | en place ; corpus complet de 100 `.eml` : prévu (P1-T17) |
@@ -55,6 +55,22 @@ tâche `prévu` est encore ouverte dans le PLAN.
 ## 3. Conventions
 - Nom des tests : `ac_<phase>_<tache>_<cas>` pour l'acceptation (`ac_p0_t5c_stale_version_rejected` : phase `p0`, tâche `t5c`, cas `stale_version_rejected` ; c'est le **seul** format), `prop_<invariant>` pour les propriétés, `kani_<propriete>` pour les preuves.
 - Un test = un comportement. Données construites par des **builders** de `testkit` (`ConversationBuilder::open().with_messages(3)…`).
+- Base de test (P2-T2c) : `let (pool, _db) = testkit::db::fresh().await?;` sous `#[tokio::test]`. Les migrations sont jouées une
+  fois dans une base modèle (`waqf_tpl_<empreinte des migrations>`, créée sous verrou par le premier test, refaite quand une
+  migration change) ; chaque test en reçoit une copie à lui (`CREATE DATABASE … TEMPLATE`), avec les réglages et les droits de
+  base rejoués (une copie ne les reprend pas), supprimée quand `_db` est libéré, même si le test échoue (jamais `let (pool, _)`).
+  `ac_p2_t2c_copy_matches_database_migrated_from_scratch` prouve que la copie égale une base migrée de zéro. Un test qui
+  joue les migrations lui-même garde `#[sqlx::test(migrations = false)]`. `testkit/build.rs` fait recompiler `testkit` quand
+  une migration change (`ac_p2_t2c_migrate_macro_rebuilds_on_new_migration`). Verrou consultatif : exclusif pour
+  construire et nettoyer, partagé pour copier (le modèle ne peut pas disparaître entre la copie et la lecture de ses
+  réglages). Nettoyage à chaque appel, sous le verrou exclusif pris sans attendre (tenu ailleurs : sauté, aucun test
+  n'attend) : une copie `waqf_test_*` ou un modèle `waqf_tpl_*` d'une autre empreinte, sans session et créé depuis plus
+  d'une heure (date du fichier `PG_VERSION` de la base), et toute construction `waqf_tpl_*_build` sont supprimés (bases
+  laissées par un processus tué : Ctrl-C, délai de nextest, mémoire épuisée) ; aucune autre base n'est touchée. Un modèle
+  retiré ainsi entre sa construction et sa copie (autre branche sur le même PostgreSQL) est reconstruit sous le verrou, et
+  la copie réessayée une seule fois (`ac_p2_t2c_template_removed_before_copy_is_rebuilt`). Conditions : `DATABASE_URL`
+  est un superutilisateur (`pg_stat_file`, rôles des migrations) et tous les processus de test se connectent à cette même
+  base (un verrou consultatif ne vaut que dans une base).
 - Horloge et aléa toujours injectés (`FakeClock`, `SeededRng`) : **aucun test ne dépend de l'heure réelle ni du hasard non contrôlé**.
 - Aucune donnée réelle : les fixtures sont anonymisées par un script versionné (`tools/anonymize-eml`) qui remplace noms, emails, téléphones et IP.
 - Un bug trouvé = d'abord un test qui le reproduit (graine de simulation, cas de fuzzing ou `.eml`), ensuite le correctif.
@@ -109,6 +125,7 @@ se fait à la main (OPERATIONS).
 Les jobs lourds (Kani, mutation, fuzzing, simulation longue) tournent **en CI, pas dans la session Claude Code**. Cela économise le quota de l'abonnement.
 La vérification de la matrice de traçabilité fait partie du job `check`.
 
+Vitesse (22 déc. 2026) : chaque test copie la base modèle au lieu de rejouer les 62 migrations (§3, P2-T2c).
 Vitesse (19 déc. 2026) : la base PostgreSQL de la CI tourne sans fsync (`just db-fast`, jamais ailleurs que sur une base jetable) ;
 les caches Cargo sont écrits par main seulement et relus par les PR ; la compilation de l'image reprend le cache de main
 (`just image-cache-in`), mais l'image publiée par `publish` est toujours compilée de zéro.

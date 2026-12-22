@@ -44,8 +44,9 @@ fn email(text: &str) -> R<EmailAddress> {
     Ok(EmailAddress::parse(text)?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_login_passkeys_of_active_agent_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_passkeys_of_active_agent_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1, 2]).await?;
     let disabled = agent(&pool, "parti@example.org", &[3]).await?;
     agent(&pool, "sans-passkey@example.org", &[]).await?;
@@ -71,8 +72,9 @@ async fn ac_p0_t8b_login_passkeys_of_active_agent_only(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_passkey_use_recorded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_passkey_use_recorded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let other = agent(&pool, "autre@example.org", &[2]).await?;
     let mut conn = app_rw(&pool).await?;

@@ -120,8 +120,9 @@ async fn rows(pool: &PgPool) -> Result<Vec<Row>, Error> {
 
 /// Chaque fichier est rangé (contenu relisible par son empreinte), typé par son contenu et non par le type annoncé ;
 /// un format hors liste est marqué refusé ; la date de purge est la réception plus 90 jours.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_files_stored_typed_and_dated(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_files_stored_typed_and_dated() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "stored").await?;
     f.receive(with_files(
         "a@example.net",
@@ -153,8 +154,9 @@ async fn ac_p1_t7_files_stored_typed_and_dated(pool: PgPool) -> TestResult {
 }
 
 /// Un doublon d'email (même identifiant de message) ne range aucune pièce de plus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_duplicate_email_adds_no_file(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_duplicate_email_adds_no_file() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "duplicate").await?;
     f.receive(with_files("d@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     f.receive(with_files("d@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
@@ -164,8 +166,9 @@ async fn ac_p1_t7_duplicate_email_adds_no_file(pool: PgPool) -> TestResult {
 
 /// Avant 90 jours rien n'est purgé ; après, le fichier disparaît du disque, la ligne garde nom et taille, le message
 /// et sa copie brute restent.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_purge_after_90_days_keeps_message_and_raw(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_purge_after_90_days_keeps_message_and_raw() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "purge").await?;
     f.receive(with_files("p@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     assert_eq!(f.purge(89 * DAY).await?, 0);
@@ -182,8 +185,9 @@ async fn ac_p1_t7_purge_after_90_days_keeps_message_and_raw(pool: PgPool) -> Tes
 }
 
 /// Le même fichier reçu dans deux messages : le contenu reste tant que l'un des deux n'a pas expiré.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_shared_file_kept_until_last_expiry(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_shared_file_kept_until_last_expiry() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "shared").await?;
     f.receive(with_files("s1@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
     f.receive(with_files("s2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
@@ -198,8 +202,9 @@ async fn ac_p1_t7_shared_file_kept_until_last_expiry(pool: PgPool) -> TestResult
 }
 
 /// Un fichier dont le contenu est celui d'une copie brute ne la supprime jamais.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_purge_never_removes_a_raw_copy(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_purge_never_removes_a_raw_copy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "rawguard").await?;
     f.receive(with_files("r@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     sqlx::query("UPDATE attachments SET blob_sha256 = (SELECT raw_blob_sha256 FROM messages LIMIT 1)")
@@ -213,8 +218,9 @@ async fn ac_p1_t7_purge_never_removes_a_raw_copy(pool: PgPool) -> TestResult {
 
 /// Droits SQL : l'application range et marque la purge, sans rien modifier d'autre ni supprimer ; l'ancre en lecture
 /// ne voit pas les noms de fichier.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_attachment_rights(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_attachment_rights() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "rights").await?;
     f.receive(with_files("g@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let mut conn = f.pool.acquire().await?;
@@ -237,8 +243,9 @@ async fn ac_p1_t7_attachment_rights(pool: PgPool) -> TestResult {
 }
 
 /// Un doublon d'email (même identifiant) dont la pièce diffère ne laisse aucun contenu orphelin sur le disque.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_duplicate_email_leaves_no_orphan_content(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_duplicate_email_leaves_no_orphan_content() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "orphan").await?;
     f.receive(with_files("o@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     f.receive(with_files("o@example.net", &[("recu.pdf", "application/pdf", PDF_B64)])).await?;
@@ -323,8 +330,9 @@ async fn scan_and_copy(pool: &PgPool, name: &str) -> Result<(String, Option<Vec<
         .await?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_stores_copy_and_marks_clean(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_stores_copy_and_marks_clean() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-ok").await?;
     f.receive(with_files("r1@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("ok")?;
@@ -352,8 +360,9 @@ impl jobs::reception::Pause for StopAtFirst {
 }
 
 /// P2-T19 : le passage qui purge un fichier expiré écrit sa ligne ; un lot non plein est suivi de la pause normale.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_purge_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_purge_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "purge-ligne").await?;
     f.receive(with_files("p9@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let clock = testkit::FakeClock::new(now()?.checked_add(91 * DAY)?);
@@ -367,8 +376,9 @@ async fn ac_p2_t19_purge_pass_writes_its_line(pool: PgPool) -> TestResult {
 }
 
 /// P2-T19 : le passage qui reconstruit une image écrit sa ligne ; un lot non plein est suivi de la pause normale.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_render_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_render_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-ligne").await?;
     f.receive(with_files("r9@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("ligne")?;
@@ -383,8 +393,9 @@ async fn ac_p2_t19_render_pass_writes_its_line(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_unreadable_image_marked_error(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_unreadable_image_marked_error() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-corrupt").await?;
     f.receive(with_files("r2@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("corrupt")?;
@@ -397,8 +408,9 @@ async fn ac_p1_t7_render_job_unreadable_image_marked_error(pool: PgPool) -> Test
 
 /// Service muet : la requête est retirée (il ne la traitera pas plus tard) et l'image est retentée ; après trois essais,
 /// `error` définitif (une image qui échoue toujours ne bloque pas la file).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-silent").await?;
     f.receive(with_files("r3@example.net", &[("ecran.png", "image/png", PNG_B64)])).await?;
     let dir = exchange_dir("silent")?;
@@ -414,8 +426,9 @@ async fn ac_p1_t7_render_job_silent_service_retried_then_fails_closed(pool: PgPo
 
 /// `render` compromis : une réponse qui n'est pas un PNG ordinaire (lien vers un autre fichier, tube nommé qui bloquerait
 /// la lecture, dossier, réponse démesurée, contenu quelconque) n'est jamais rangée ni montrée, et n'attend pas le délai.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_hostile_answers_refused(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_hostile_answers_refused() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-hostile").await?;
     let cases: [(&str, Answerer); 5] = [
         ("h0", answer_symlink),
@@ -439,8 +452,9 @@ async fn ac_p1_t7_render_job_hostile_answers_refused(pool: PgPool) -> TestResult
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_sends_images_only(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_sends_images_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-kinds").await?;
     f.receive(with_files(
         "r5@example.net",
@@ -456,8 +470,9 @@ async fn ac_p1_t7_render_job_sends_images_only(pool: PgPool) -> TestResult {
 }
 
 /// La copie part avec l'original (90 jours) ; partagée par deux messages, elle reste jusqu'au dernier.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_purge_removes_rendered_copy_with_original(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_purge_removes_rendered_copy_with_original() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-purge").await?;
     f.receive(with_files("q1@example.net", &[("a.png", "image/png", PNG_B64)])).await?;
     f.receive(with_files("q2@example.net", &[("b.png", "image/png", PNG_B64)])).await?;
@@ -481,8 +496,9 @@ async fn ac_p1_t7_purge_removes_rendered_copy_with_original(pool: PgPool) -> Tes
 
 /// Une image expirée encore en attente n'est plus demandée (la purge la prend) ; le droit de modifier `scan` ne permet
 /// que `pending` → `clean` ou `error`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "render-expired").await?;
     f.receive(with_files("r6@example.net", &[("a.png", "image/png", PNG_B64), ("x.pdf", "application/pdf", EXE_B64)]))
         .await?;
@@ -508,8 +524,9 @@ async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed(pool:
 /// P1-T7d2 : la purge efface les fichiers joints jamais envoyés après 7 jours et supprime leur contenu du disque ; un
 /// fichier parti avec sa réponse garde le sien, même s'il est plus ancien. Un contenu rangé sans ligne (orphelin) est
 /// supprimé une fois le délai de grâce passé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_reply_file_purge_removes_unused_content(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_file_purge_removes_unused_content() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let f = Fixture::new(pool, "reply-files").await?;
     let orphan: &[u8] = b"%PDF-1.4\n% orphan\n";
     for content in [PNG, PDF, orphan] {

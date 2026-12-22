@@ -134,8 +134,9 @@ async fn queued(pool: &PgPool) -> R<(i64, i64)> {
 
 /// AC-RBAC-1 : un `viewer` ne voit pas le formulaire et reçoit 403 ; sans jeton CSRF, 403 ; un agent met sa
 /// réponse en file, puis la page la montre « en file d'envoi ».
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9a_viewer_reply_forbidden() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -165,8 +166,9 @@ async fn ac_p1_t9a_viewer_reply_forbidden(pool: PgPool) -> R<()> {
 
 /// La version du formulaire est périmée (quelqu'un a agi entre-temps) ou la conversation est fermée : 409, rien
 /// d'écrit, et seul le message d'état est renvoyé (la zone de texte, et donc le brouillon, n'est pas remplacée).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9a_reply_form_conflict_keeps_draft(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9a_reply_form_conflict_keeps_draft() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -192,8 +194,9 @@ const STALE_FR: &str = "La demande a changé pendant que vous écriviez (nouveau
 /// en file ; l'autre reçoit 409 avec le message de collision, et rien d'autre n'est écrit. Le formulaire empêche le
 /// navigateur de remettre une version périmée au rechargement (`autocomplete="off"`) et porte le texte affiché
 /// quand la réponse est remise dans le champ.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_concurrent_replies_exactly_one_queued(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_concurrent_replies_exactly_one_queued() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let first = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let second = signed_in(&app, &pool, "b@example.org", "agent").await?;
@@ -242,8 +245,9 @@ async fn ac_p1_t11_concurrent_replies_exactly_one_queued(pool: PgPool) -> R<()> 
 
 /// Ajout 5 de l'architecte : 20 000 caractères de 4 octets, tous encodés en `%XX`, passent ; un caractère de plus
 /// est refusé (422) ; un corps au-delà de `REPLY_FORM_MAX_BYTES` est coupé par axum (413) sans être lu.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9a_reply_form_size_bounded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9a_reply_form_size_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -263,8 +267,9 @@ async fn ac_p1_t9a_reply_form_size_bounded(pool: PgPool) -> R<()> {
 
 /// Ajout 3 : texte brut seulement. Les contrôles bidirectionnels sont retirés avant stockage, le HTML saisi est
 /// affiché échappé ; un formulaire mal formé (champ en double, en trop, version signée, réponse vide) est refusé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9a_reply_body_escaped(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9a_reply_body_escaped() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -293,8 +298,9 @@ async fn ac_p1_t9a_reply_body_escaped(pool: PgPool) -> R<()> {
 
 /// L'agent voit à qui sa réponse ira, avant de l'envoyer. Tant que l'adresse n'est pas vérifiée (rien ne la marque
 /// encore vérifiée), un avertissement s'affiche dans le formulaire ; une adresse vérifiée n'en a pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -319,8 +325,9 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns(pool: PgPool) -> R<()> {
 }
 
 /// La page dit où en est chaque réponse : en file, envoyée, ou échec (l'agent doit pouvoir le voir).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9b_page_shows_delivery_state(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9b_page_shows_delivery_state() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -392,8 +399,9 @@ async fn resend_state(pool: &PgPool) -> R<(i64, i64, i64)> {
 
 /// Le renvoi met le MÊME message (même `Message-ID`) de nouveau en file, une seule fois, et laisse une trace d'audit
 /// sans contenu ; deux clics ne donnent pas deux envois.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -432,8 +440,9 @@ async fn ac_p1_t9c_resend_unknown_keeps_message_id_and_audits(pool: PgPool) -> R
 
 /// Audit du 9 déc. 2026 (G4, relecture) : le renvoi garde l'adresse figée, mais pas une adresse qui rebondit
 /// désormais : rien n'est remis en file, la réponse est celle d'un contact sans adresse utilisable.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -446,8 +455,9 @@ async fn ac_p1_t9c_resend_refuses_frozen_recipient_now_bouncing(pool: PgPool) ->
 }
 
 /// Le renvoi n'existe que pour `unknown_result` : ni un message envoyé, ni en file, ni un refus définitif.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_resend_only_for_unknown_result() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -470,8 +480,9 @@ async fn ac_p1_t9c_resend_only_for_unknown_result(pool: PgPool) -> R<()> {
 
 /// `viewer` : 403 et pas de bouton ; sans jeton CSRF : 403 ; le message d'une autre conversation
 /// n'est pas renvoyable ; au plus `REPLY_RESEND_MAX` renvois par message.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_resend_forbidden_and_bounded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_resend_forbidden_and_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -524,8 +535,9 @@ async fn claim_at(pool: &PgPool, secs_after: i64) -> R<bool> {
 
 /// Annuler : dans les 10 secondes, avant qu'un travailleur ait réservé la ligne. Le travailleur ne la prend pas avant
 /// la fin du délai, ni après l'annulation ; le message est « annulé », l'audit n'a pas de contenu, un 2e clic est refusé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_within_window() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -556,8 +568,9 @@ async fn ac_p1_t9c_cancel_within_window(pool: PgPool) -> R<()> {
 }
 
 /// Trop tard : un travailleur a réservé la ligne (l'envoi est en cours), ou le délai de 10 s est passé. Rien ne change.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_after_claim_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_after_claim_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -580,8 +593,9 @@ async fn ac_p1_t9c_cancel_after_claim_refused(pool: PgPool) -> R<()> {
 }
 
 /// `viewer` : 403 ; sans jeton CSRF : 403 ; identifiant mal formé : 400 ; message inconnu ou d'une autre conversation : 409.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_forbidden() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -600,8 +614,9 @@ async fn ac_p1_t9c_cancel_forbidden(pool: PgPool) -> R<()> {
 
 /// Audit du 7 déc. (S5, F-MAIL-OUT-4 « l'agent peut annuler un envoi ») : seul l'auteur de la réponse l'annule. Un
 /// collègue ne voit pas le bouton et reçoit 409 ; l'auteur, lui, annule encore après ce refus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_only_by_author(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_only_by_author() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let author = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let colleague = signed_in(&app, &pool, "b@example.org", "agent").await?;
@@ -619,8 +634,9 @@ async fn ac_p1_t9c_cancel_only_by_author(pool: PgPool) -> R<()> {
 
 /// Le bouton « Annuler l'envoi » n'est offert que dans la fenêtre de 10 s : il porte le temps restant (le script de la
 /// page le retire à l'échéance), et il n'est plus rendu une fois la fenêtre passée ni la ligne réservée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_button_only_inside_window() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -649,8 +665,9 @@ async fn ac_p1_t9c_cancel_button_only_inside_window(pool: PgPool) -> R<()> {
 
 /// Relecture de la PR 277 : boîte en marche parallèle, le texte annoncé à la fin du délai d'annulation ne dit pas que la
 /// réponse est partie en file d'envoi ; il dit qu'elle ne partira pas. Boîte ordinaire : le texte d'avant.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -671,8 +688,9 @@ async fn ac_p2_t10_cancel_expiry_text_in_a_parallel_mailbox(pool: PgPool) -> R<(
 }
 
 /// P1-T8d : la réponse envoyée depuis `/c/WS-n?view=pending` revient sur la même vue ; la valeur reçue n'est jamais recopiée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_reply_keeps_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_reply_keeps_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -715,8 +733,9 @@ async fn act_from(
 }
 
 /// P1-T8d : le renvoi revient sur la vue de la liste (`HX-Current-URL`), jamais sur une valeur recopiée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_resend_keeps_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -728,8 +747,9 @@ async fn ac_p1_t8d_resend_keeps_view(pool: PgPool) -> R<()> {
 }
 
 /// P1-T8d : l'annulation revient sur la vue de la liste.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_cancel_keeps_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_cancel_keeps_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -760,8 +780,9 @@ async fn agent_id(pool: &PgPool, email: &str) -> R<String> {
 /// attend son envoi : l'envoi demande une confirmation (409, rien d'écrit, numéro de l'autre demande et raison,
 /// bouton « Envoyer quand même » qui renvoie le formulaire avec `confirm=1`). Assignée à soi, non assignée, terminée :
 /// l'envoi part sans question. `confirm` n'accepte que `1`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_elsewhere(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_elsewhere() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
     signed_in(&app, &pool, "k@example.org", "agent").await?;
@@ -829,8 +850,9 @@ async fn ac_p1_t15_send_requires_confirmation_when_other_open_request_assigned_e
 
 /// P1-T15c et F-WIDGET-4b : une demande d'un contact provisoire de la même adresse (n'importe qui peut taper l'adresse
 /// d'un autre dans le widget), assignée à un autre agent, ne fait rien confirmer et n'est jamais nommée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "a@example.org", "agent").await?;
     signed_in(&app, &pool, "k@example.org", "agent").await?;
@@ -856,8 +878,9 @@ async fn ac_p1_t15_send_confirmation_ignores_unconfirmed_address(pool: PgPool) -
 /// Actions d'une macro insérée (P1-T12e2) : le formulaire de réponse les porte (`macro_tag` répété, `macro_assign`,
 /// `macro_status`) ; elles partent en file avec la réponse ; une valeur hors liste ou un champ en double refuse la
 /// réponse (422) sans rien écrire ; sans action, rien n'est enregistré.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_reply_carries_macro_actions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -914,8 +937,9 @@ async fn ac_p1_t12_reply_carries_macro_actions(pool: PgPool) -> R<()> {
 
 /// P1-T9c5 : le délai d'annulation vient de la configuration : la ligne d'outbox part à sa fin et le bouton
 /// « Annuler l'envoi » porte ce temps restant.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_window_from_settings(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_window_from_settings() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -930,8 +954,9 @@ async fn ac_p1_t9c_cancel_window_from_settings(pool: PgPool) -> R<()> {
 }
 
 /// Délai réglé à 3 s : le bouton porte 3 000 ms.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_cancel_button_follows_settings(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_cancel_button_follows_settings() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_with(&pool, domain::reply::CancelWindow::parse(3)?)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -942,8 +967,9 @@ async fn ac_p1_t9c_cancel_button_follows_settings(pool: PgPool) -> R<()> {
 }
 
 /// Délai réglé à 0 : aucun bouton d'annulation, l'annulation est refusée, la réponse part au premier passage.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_zero_window_no_cancel(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t9c_zero_window_no_cancel() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_with(&pool, domain::reply::CancelWindow::parse(0)?)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -957,8 +983,9 @@ async fn ac_p1_t9c_zero_window_no_cancel(pool: PgPool) -> R<()> {
 
 /// P1-T21c (CIBLE §7) : l'annulation de 10 s ne vit plus sous le message mais dans la barre en bas de notre moitié, une
 /// région annoncée aux lecteurs d'écran ; le message garde sa pastille « en file d'envoi ».
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_cancel_lives_in_bar(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_cancel_lives_in_bar() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -977,8 +1004,9 @@ async fn ac_p1_t21_cancel_lives_in_bar(pool: PgPool) -> R<()> {
 /// P1-T11c (F-COLLAB-4) : un collègue écrit une réponse sur la même demande (battement `composing` de moins de 30 s) :
 /// l'envoi demande une confirmation qui le nomme (409, rien d'écrit), puis part avec `confirm=1`. Un collègue qui ne
 /// fait que consulter ne fait rien confirmer.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_send_requires_confirmation_when_colleague_composing() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let bilal: String = sqlx::query_scalar(
@@ -1044,8 +1072,9 @@ fn location_of(headers: &axum::http::HeaderMap) -> R<serde_json::Value> {
 
 /// P1-T20 (envoi sans rechargement) : une réponse acceptée relit la page sans la recharger (`HX-Location` fusionné
 /// dans `#main`, vue gardée) ; jamais de `HX-Redirect`, qui rechargerait la page et ferait perdre au champ sa place.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_reply_sent_without_reload(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_reply_sent_without_reload() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -1060,8 +1089,9 @@ async fn ac_p1_t20_reply_sent_without_reload(pool: PgPool) -> R<()> {
 }
 
 /// P1-T20 : « Annuler l'envoi » relit la page sans la recharger, vue gardée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_cancel_without_reload(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_cancel_without_reload() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -1075,8 +1105,9 @@ async fn ac_p1_t20_cancel_without_reload(pool: PgPool) -> R<()> {
 }
 
 /// P1-T20 : le renvoi (résultat inconnu) relit lui aussi la page sans la recharger, vue gardée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_resend_without_reload(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_resend_without_reload() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;

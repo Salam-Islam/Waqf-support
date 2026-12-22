@@ -57,8 +57,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
     Ok(sqlx::query_scalar(sql).fetch_one(&mut *owner(pool).await?).await?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_remove_passkey_never_last(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_remove_passkey_never_last() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org", &[1, 2]).await?;
     let other = agent(&pool, "b@example.org", &[3, 4]).await?;
     assert_eq!(remove(&pool, id, 3).await?, Removal::NotFound, "passkey d'un autre agent");
@@ -85,8 +86,9 @@ async fn ac_p0_t8b_remove_passkey_never_last(pool: PgPool) -> R<()> {
 }
 
 /// Session « recovery » : après l'ajout de la nouvelle passkey, toutes les autres peuvent être retirées d'un coup.
-#[sqlx::test]
-async fn ac_p0_t8b_remove_other_passkeys_keeps_new(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_remove_other_passkeys_keeps_new() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org", &[1, 2, 3]).await?;
     let other = agent(&pool, "b@example.org", &[4]).await?;
     let mut conn = app_rw(&pool).await?;

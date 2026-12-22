@@ -130,8 +130,9 @@ fn saved(html: &str) -> Option<String> {
 /// F-COLLAB-5 : le champ de réponse enregistre le brouillon (POST `/c/{n}/draft`, 204) ; la page le rend à son auteur
 /// seul, échappé ; un texte vide l'efface ; sans jeton CSRF ou pour un observateur, refus ; une fois la réponse partie,
 /// un enregistrement de l'ancienne version est ignoré et la page ne rend plus rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_draft_saved_from_reply_field(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_draft_saved_from_reply_field() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let other = signed_in(&app, &pool, "b@example.org", "agent").await?;

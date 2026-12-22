@@ -55,8 +55,9 @@ async fn outcomes(pool: &PgPool) -> R<Vec<String>> {
 
 /// Une sonde inscrite puis relevée est marquée vue, avec l'heure et l'email, et l'email reçoit l'issue `canary` ; il
 /// n'attend plus de traitement. Le même jeton dans un second email n'est plus une sonde.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_probe_is_seen_once(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_probe_is_seen_once() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, pending) = stored(&pool, mailbox, 2).await?;
     let [first, second] = pending.as_slice() else { return Err("deux emails attendus".into()) };
@@ -81,8 +82,9 @@ async fn ac_p2_t17_probe_is_seen_once(pool: PgPool) -> R<()> {
 }
 
 /// Un jeton que l'outil n'a jamais envoyé, ou envoyé par une autre boîte, n'est pas une sonde : rien n'est écrit.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_unknown_or_foreign_token_is_not_a_probe(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_unknown_or_foreign_token_is_not_a_probe() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox_a = mailbox(&pool, "support").await?;
     let mailbox_b = mailbox(&pool, "contact").await?;
     let (app, pending) = stored(&pool, mailbox_a, 1).await?;
@@ -99,8 +101,9 @@ async fn ac_p2_t17_unknown_or_foreign_token_is_not_a_probe(pool: PgPool) -> R<()
 }
 
 /// Un email qui a déjà une issue (traité ailleurs entre-temps) ne consomme pas la sonde.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_email_already_decided_does_not_consume_the_probe(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_email_already_decided_does_not_consume_the_probe() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, pending) = stored(&pool, mailbox, 1).await?;
     let [email] = pending.as_slice() else { return Err("un email attendu".into()) };
@@ -116,8 +119,9 @@ async fn ac_p2_t17_email_already_decided_does_not_consume_the_probe(pool: PgPool
 
 /// L'application ne peut ni réécrire une sonde (jeton, heure d'envoi, boîte), ni défaire une sonde vue ; la base ne
 /// garde que l'empreinte du jeton, jamais le jeton.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_app_cannot_rewrite_a_probe(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_app_cannot_rewrite_a_probe() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, pending) = stored(&pool, mailbox, 1).await?;
     let [email] = pending.as_slice() else { return Err("un email attendu".into()) };
@@ -144,8 +148,9 @@ async fn ac_p2_t17_app_cannot_rewrite_a_probe(pool: PgPool) -> R<()> {
 
 /// Une sonde plus vieille que `CANARY_PROBE_MAX_AGE` n'est plus reconnue : l'email qui porte son jeton suit le chemin
 /// ordinaire. Juste avant la limite, elle l'est encore.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_probe_older_than_the_limit_is_not_seen(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_probe_older_than_the_limit_is_not_seen() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let age = i64::try_from(domain::limits::CANARY_PROBE_MAX_AGE.as_secs())?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, pending) = stored(&pool, mailbox, 2).await?;
@@ -159,8 +164,9 @@ async fn ac_p2_t17_probe_older_than_the_limit_is_not_seen(pool: PgPool) -> R<()>
 }
 
 /// L'application n'inscrit qu'une sonde jamais vue : elle ne peut pas en créer une déjà « vue ».
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_app_cannot_insert_a_seen_probe(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_app_cannot_insert_a_seen_probe() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, _) = stored(&pool, mailbox, 1).await?;
     let error = sqlx::query(
@@ -178,8 +184,9 @@ async fn ac_p2_t17_app_cannot_insert_a_seen_probe(pool: PgPool) -> R<()> {
 /// État du canari de chaque boîte activée : jamais de sonde, sonde encore dans son délai, sonde perdue (délai passé
 /// sans retour), puis de nouveau sain dès qu'une sonde plus récente a eu son délai et est revenue. Une boîte désactivée
 /// n'est pas surveillée.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_watched_mailboxes_report_last_probe_and_loss(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_watched_mailboxes_report_last_probe_and_loss() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let delay = i64::try_from(domain::limits::CANARY_MAX_DELAY.as_secs())?;
     let mailbox = mailbox(&pool, "support").await?;
     let off = self::mailbox(&pool, "ancienne").await?;
@@ -208,8 +215,9 @@ async fn ac_p2_t17_watched_mailboxes_report_last_probe_and_loss(pool: PgPool) ->
 /// Après une extinction ou un arrêt long, une vieille sonde jamais revenue ne déclenche pas d'alerte : le verdict ne juge
 /// que les sondes de moins de `CANARY_VERDICT_WINDOW`. Une sonde datée du futur (horloge qui a sauté) ne compte pas
 /// comme la dernière envoyée : elle bloquerait les envois sans que rien ne le dise.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_stale_and_future_probes_do_not_mislead(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_stale_and_future_probes_do_not_mislead() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let window = i64::try_from(domain::limits::CANARY_VERDICT_WINDOW.as_secs())?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, _) = stored(&pool, mailbox, 1).await?;
@@ -224,8 +232,9 @@ async fn ac_p2_t17_stale_and_future_probes_do_not_mislead(pool: PgPool) -> R<()>
 }
 
 /// La purge supprime les sondes plus vieilles que `CANARY_KEEP`, vues ou non, et garde les autres.
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p2_t17_old_probes_are_purged(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t17_old_probes_are_purged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let keep = i64::try_from(domain::limits::CANARY_KEEP.as_secs())?;
     let mailbox = mailbox(&pool, "support").await?;
     let (app, pending) = stored(&pool, mailbox, 1).await?;

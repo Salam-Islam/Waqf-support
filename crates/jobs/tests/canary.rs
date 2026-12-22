@@ -89,8 +89,9 @@ async fn hashes(pool: &PgPool) -> Result<Vec<Vec<u8>>, Error> {
 
 /// Une sonde part de la boîte vers elle-même, inscrite en base par son empreinte ; la suivante ne part qu'une période
 /// entière plus tard. Une boîte désactivée n'envoie rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_one_probe_per_mailbox_per_period(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_one_probe_per_mailbox_per_period() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     sqlx::query(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
@@ -122,8 +123,9 @@ async fn ac_p2_t17_one_probe_per_mailbox_per_period(pool: PgPool) -> TestResult 
 
 /// Bout en bout : la sonde composée et « envoyée » est déposée dans la boîte, relevée, traitée ; elle est reconnue,
 /// n'ouvre aucune conversation, et le canari reste sain une fois son délai passé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_probe_sent_then_received_keeps_the_canary_healthy(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_probe_sent_then_received_keeps_the_canary_healthy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -157,8 +159,9 @@ async fn ac_p2_t17_probe_sent_then_received_keeps_the_canary_healthy(pool: PgPoo
 
 /// Un envoi qui échoue (serveur, ou secret refusé à l'ouverture) laisse la sonde inscrite et jamais vue : une fois le
 /// délai passé, la boîte est en perte. Aucun renvoi de cette sonde ; la suivante part à l'heure prévue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_failed_send_becomes_a_lost_probe(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_failed_send_becomes_a_lost_probe() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![Err(SendFailure::Transient { code: Some(451) })]);
@@ -183,8 +186,9 @@ async fn ac_p2_t17_failed_send_becomes_a_lost_probe(pool: PgPool) -> TestResult 
 }
 
 /// Sans jeton (source d'aléa indisponible), rien n'est inscrit ni envoyé, et le passage rend l'erreur.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_no_token_no_probe(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_no_token_no_probe() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -200,8 +204,9 @@ async fn ac_p2_t17_no_token_no_probe(pool: PgPool) -> TestResult {
 }
 
 /// La panne d'une boîte (ici : pas de jeton pour la première) n'empêche ni la sonde ni le verdict de la suivante.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_one_failing_mailbox_does_not_stop_the_others(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_one_failing_mailbox_does_not_stop_the_others() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     sqlx::query(
         "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
@@ -230,8 +235,9 @@ async fn ac_p2_t17_one_failing_mailbox_does_not_stop_the_others(pool: PgPool) ->
 
 /// Passage impossible (base fermée) : la tâche le publie comme une panne du canari, sans perdre le dernier nombre de
 /// boîtes en perte, et continue jusqu'à l'arrêt. Un passage réussi efface la panne.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_failed_pass_is_published_as_broken(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_failed_pass_is_published_as_broken() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -252,8 +258,9 @@ async fn ac_p2_t17_failed_pass_is_published_as_broken(pool: PgPool) -> TestResul
 }
 
 /// Chaque passage purge les sondes plus vieilles que `CANARY_KEEP`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_pass_purges_old_probes(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_pass_purges_old_probes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -300,8 +307,9 @@ impl jobs::reception::Pause for Scripted {
 }
 
 /// La tâche fait un passage par pause jusqu'à l'arrêt et publie le verdict : ici une sonde ancienne jamais revenue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let old = ProbeToken::from_bytes([200; CANARY_TOKEN_BYTES]);
@@ -322,8 +330,9 @@ async fn ac_p2_t17_task_runs_until_stop_and_publishes_the_verdict(pool: PgPool) 
 
 /// P2-T19 : un passage qui envoie une sonde écrit sa ligne ; un passage sans rien à faire n'écrit rien ; un passage
 /// impossible écrit la sienne en avertissement.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_canary_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_canary_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let app = app_pool(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -343,8 +352,9 @@ async fn ac_p2_t19_canary_pass_writes_its_line(pool: PgPool) -> TestResult {
 
 /// P2-T10a : en marche parallèle (envoi des réponses coupé), le canari continue : il s'envoie de la boîte à la boîte,
 /// sans toucher personne, et c'est lui qui prouve que le chemin de réception tient pendant l'essai.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_canary_still_probes_a_parallel_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_canary_still_probes_a_parallel_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     let app = app_pool(&pool).await?;

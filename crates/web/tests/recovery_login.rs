@@ -81,8 +81,9 @@ async fn recover(app: &Router, csrf: &(String, String), ip: &str, email: &str, c
     send(app, req).await
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_recovery_login_opens_recovery_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_login_opens_recovery_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent_with_code(&pool, "aicha@example.org", 1).await?;
     let app = app(&pool)?;
     let csrf = csrf(&app).await?;
@@ -114,8 +115,9 @@ async fn ac_p0_t8b_recovery_login_opens_recovery_session(pool: PgPool) -> R<()> 
 
 /// Audit du 9 déc. 2026 (M5, décision du propriétaire) : la limite se compte par couple (IP, compte). Celui qui
 /// connaît l'adresse d'un admin épuise ses essais depuis son IP, jamais ceux de l'admin depuis une autre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_recovery_limit_per_ip_and_account(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_limit_per_ip_and_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent_with_code(&pool, "aicha@example.org", 1).await?;
     agent_with_code(&pool, "autre@example.org", 3).await?;
     let app = app(&pool)?;
