@@ -1,6 +1,8 @@
 # Direction cible de l'interface : « on parle, l'outil prépare, une personne décide »
 
-Validée par le propriétaire le 19 décembre 2026, sur maquette. Ce dossier suffit pour coder l'interface.
+> **Remplacée le 22 décembre 2026 par `docs/design/DIRECTION.md`.** Gardée pour l'histoire et pour les écrans pas encore refaits (P1-T22). Ses couleurs, formes et caractères ne valent plus.
+
+Validée par le propriétaire le 19 décembre 2026, sur maquette.
 Données des écrans : toutes fictives.
 
 ## 0. Ce que contient ce dossier
@@ -8,13 +10,11 @@ Données des écrans : toutes fictives.
 | Fichier | Rôle |
 |---|---|
 | `CIBLE.md` | ce document : règles, mesures, états, ordre de développement |
-| `jetons.css` | la source unique : couleurs (clair et sombre), caractères, mesures, durées |
-| `jetons.json` | les mêmes jetons, lisibles par un programme |
-| `systeme.css` | les composants de référence, écrits avec les jetons et en propriétés logiques |
+| `jetons.json` | la source unique des couleurs, caractères, mesures et durées (valeurs de `DIRECTION.md` depuis P1-T22a) |
 | `../images/design-cible-ensemble.jpg` | les 19 écrans de la maquette, d'un coup d'œil |
 
 **Statut : Prévu.** Rien de ceci n'est encore dans `crates/web/`. Ce qui existe dans le code est décrit par `docs/DESIGN.md` (habillage « Manuscrit »). Chaque lot de la tâche P1-T21 du PLAN remplace une partie de l'existant et met `docs/DESIGN.md` à jour dans la même PR.
-Les maquettes statiques complètes (pages HTML, captures, polices, scripts qui les régénèrent) sont gardées hors du dépôt par le propriétaire ; `systeme.css` et `jetons.css` suffisent pour coder.
+Les maquettes statiques complètes (pages HTML, captures, polices, scripts qui les régénèrent) sont gardées hors du dépôt par le propriétaire.
 
 ## 1. L'idée en une phrase
 
@@ -141,7 +141,7 @@ Mouvement : 120 ms pour un état, 200 ms pour le volet et une validation, courbe
 
 ## 11. Arabe et droite à gauche
 
-- `systeme.css` n'emploie que des propriétés logiques (`inline-start`, `block-end`) : aucun `left` ni `right`.
+- La feuille n'emploie que des propriétés logiques (`inline-start`, `block-end`) : aucun `left` ni `right`.
 - Icônes de direction retournées (`svg.sens`) ; icônes d'objet jamais retournées.
 - Adresse, numéro `WS-`, URL : classe `.ltr`. Texte d'un contact : `dir="auto"`.
 - Guillemets arabes collés au mot. Interligne plus grand. Un libellé arabe ne doit pas passer à la ligne là où le français tient.
