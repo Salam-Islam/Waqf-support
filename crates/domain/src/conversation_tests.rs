@@ -809,7 +809,7 @@ proptest! {
         };
         let now = t(start + offset);
         let command = if resolve { Command::AutoResolve { delays } } else { Command::AutoClose { delays } };
-        let accepted = decide(&with_status(status.clone()), command, now).is_ok();
+        let accepted = decide(&with_status(status), command, now).is_ok();
         prop_assert_eq!(accepted, pending == resolve && auto_due(&status, now, delays));
     }
 }
