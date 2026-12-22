@@ -35,7 +35,7 @@ impl Sandbox {
             // `/readyz` n'est plus public (relecture P0, B9) : lu dans le conteneur Caddy, sur le réseau interne.
             (
                 "docker",
-                "case \"$*\" in 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
+                "echo \"docker-env config=${WAQF_CONFIG_SHA:-} caddyfile=${WAQF_CADDYFILE_SHA:-}\" >> \"$(dirname \"$0\")/../calls.log\"; case \"$*\" in 'ps '*) [ -z \"${FAKE_POSTGRES:-}\" ] || echo cid123;; *' exec '*) [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ] && printf ready;; esac; true",
             ),
             ("curl", "if [ \"$WAQF_APP_DIGEST\" = \"${FAKE_HEALTHY:-}\" ]; then printf ok; fi"),
             ("sleep", "true"),
@@ -48,6 +48,7 @@ impl Sandbox {
         fs::copy(real, dir.join("scripts/deploy.sh"))?;
         // La configuration lue par défaut (celle du dossier du script) : sans adresse d'empreinte d'audit.
         fs::write(dir.join("scripts/config.toml"), "log_level = \"info\"\n")?;
+        fs::write(dir.join("scripts/Caddyfile"), "{$WAQF_DOMAIN} {\n}\n")?;
         let backup = format!(
             "#!/bin/sh\necho \"backup $* backups=${{WAQF_BACKUPS:-}}\" >> '{}'\n[ -z \"${{FAKE_BACKUP_FAIL:-}}\" ]\n",
             log.display()
@@ -382,5 +383,32 @@ fn ac_p2_t22a_deploy_backs_up_running_base_without_recreating() -> TestResult {
     let before: Vec<&String> = calls.iter().take(backup).filter(|c| c.contains(" up ")).collect();
     assert!(!before.is_empty(), "base démarrée avant la sauvegarde : {calls:?}");
     assert!(before.iter().all(|c| c.contains(" up --detach --wait --no-recreate postgres")), "{before:?}");
+    Ok(())
+}
+
+/// Une livraison applique un `config.toml` ou un `Caddyfile` changé, même avec le même digest (P2-T22e, audit L5) :
+/// Compose ne compare que la configuration des services, pas le contenu d'un fichier monté. L'empreinte de chaque
+/// fichier est donc une étiquette du service qui le lit : un fichier changé recrée le service.
+#[test]
+fn ac_p2_t22e_config_change_recreates_services() -> TestResult {
+    let compose = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/staging/compose.yaml"))?;
+    assert!(
+        compose.contains("      waqf.config-sha256: ${WAQF_CONFIG_SHA:-}\n"),
+        "étiquette de l'empreinte de config.toml"
+    );
+    assert!(
+        compose.contains("      waqf.caddyfile-sha256: ${WAQF_CADDYFILE_SHA:-}\n"),
+        "étiquette de l'empreinte du Caddyfile"
+    );
+    let sandbox = Sandbox::new("config-sha")?;
+    let new = digest('e');
+    let out = sandbox.run(&new, &[("FAKE_HEALTHY", &new)])?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sha = |name: &str| -> Result<String, Box<dyn Error>> {
+        let out = Command::new("sha256sum").arg(sandbox.0.join("scripts").join(name)).output()?;
+        Ok(String::from_utf8(out.stdout)?.split_whitespace().next().unwrap_or_default().to_owned())
+    };
+    let wanted = format!("docker-env config={} caddyfile={}", sha("config.toml")?, sha("Caddyfile")?);
+    assert!(sandbox.calls().contains(&wanted), "{wanted} attendu : {:?}", sandbox.calls());
     Ok(())
 }

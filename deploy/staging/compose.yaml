@@ -36,6 +36,10 @@ services:
       - "${WAQF_HTTPS_PORT:-443}:443"
     environment:
       WAQF_DOMAIN: ${WAQF_DOMAIN:?domaine public exigé}
+    # Empreinte du Caddyfile (posée par deploy.sh et waqf-compose, P2-T22e) : Compose ne regarde pas le contenu d'un
+    # fichier monté ; un Caddyfile changé change l'étiquette, donc recrée le service.
+    labels:
+      waqf.caddyfile-sha256: ${WAQF_CADDYFILE_SHA:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -63,6 +67,12 @@ services:
     mem_limit: 1g
     pids_limit: 256
     restart: unless-stopped
+    # Arrêt : chaque tâche de fond a 10 s pour finir son tour (INGEST_SHUTDOWN_GRACE), l'une après l'autre ; les 10 s
+    # par défaut de Docker coupaient un envoi en cours (P2-T22e, audit T3). Le processus sort de lui-même bien avant.
+    stop_grace_period: 2m
+    # Empreinte de config.toml (voir caddy) : une configuration changée recrée le service.
+    labels:
+      waqf.config-sha256: ${WAQF_CONFIG_SHA:-}
     command: ["/etc/waqf/config.toml"]
     volumes:
       - ${WAQF_CONFIG:-./config.toml}:/etc/waqf/config.toml:ro
