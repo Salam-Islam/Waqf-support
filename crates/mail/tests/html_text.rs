@@ -35,6 +35,8 @@ fn ac_p1_t6_html_text_marks_quotes() -> TestResult {
     assert_eq!(new_text(&top), NewText::Trimmed("Merci".to_owned()));
     // Tout est cité : le message n'est jamais vide.
     assert_eq!(new_text(&read("<blockquote>Bonjour</blockquote>")?), NewText::Whole);
+    // Une citation jamais fermée par l'expéditeur l'est par le nettoyage.
+    assert_eq!(read("<p>Merci</p><blockquote>un<p>deux")?, "Merci\n> un\n> deux");
     Ok(())
 }
 

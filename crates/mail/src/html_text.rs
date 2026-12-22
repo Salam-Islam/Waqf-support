@@ -28,7 +28,8 @@ pub fn text(html: &CleanHtml) -> String {
         depth = if opens { depth + 1 } else { depth.saturating_sub(1) };
         start = at;
     }
-    push(&mut out, html.get(start..).unwrap_or_default(), depth > 0);
+    // Le HTML nettoyé ferme tous ses éléments : la fin n'est jamais dans une citation.
+    push(&mut out, html.get(start..).unwrap_or_default(), false);
     bounded(out.trim(), limits::PARSED_MAX_BODY_CHARS)
 }
 
