@@ -53,7 +53,7 @@ pub async fn name(conn: &mut PgConnection, email: &EmailAddress, now: Timestamp)
     }
     set_role(&mut tx, agent, "owner").await?;
     sqlx::query("DELETE FROM agent_grants WHERE agent_id = $1::uuid").bind(agent.to_string()).execute(&mut *tx).await?;
-    announce(&mut tx, agent, "agent.owner.named", "owner_named", &role, now).await?;
+    announce(&mut tx, agent, "agent.owner.named", "owner_named", ("from", &role), now).await?;
     tx.commit().await?;
     Ok(agent)
 }
@@ -78,13 +78,13 @@ pub async fn remove(conn: &mut PgConnection, email: &EmailAddress, now: Timestam
         return Err(OwnerError::LastOwner);
     }
     set_role(&mut tx, agent, "admin").await?;
-    announce(&mut tx, agent, "agent.owner.removed", "owner_removed", &role, now).await?;
+    announce(&mut tx, agent, "agent.owner.removed", "owner_removed", ("from", &role), now).await?;
     tx.commit().await?;
     Ok(agent)
 }
 
 /// Compte de cette adresse, verrouillé, son rôle et s'il est désactivé.
-async fn locked_account(
+pub(crate) async fn locked_account(
     tx: &mut Transaction<'_, Postgres>,
     email: &EmailAddress,
 ) -> Result<(AgentId, String, bool), OwnerError> {
@@ -106,22 +106,22 @@ async fn set_role(tx: &mut Transaction<'_, Postgres>, agent: AgentId, role: &str
     Ok(())
 }
 
-/// Ligne d'audit (rôle de départ, sans adresse) et annonce à la personne et à toute l'administration active.
-async fn announce(
+/// Ligne d'audit (seul détail : `role`, son nom de champ et le rôle, jamais l'adresse) et annonce à la personne et à toute l'administration active.
+pub(crate) async fn announce(
     tx: &mut Transaction<'_, Postgres>,
     agent: AgentId,
     action: &'static str,
     template: &str,
-    from: &str,
+    role: (&'static str, &str),
     now: Timestamp,
 ) -> Result<(), OwnerError> {
-    let from = Role::parse(from).ok_or(OwnerError::Corrupt)?.as_str();
+    let (field, role) = (role.0, Role::parse(role.1).ok_or(OwnerError::Corrupt)?.as_str());
     let corrupt = |_| OwnerError::Corrupt;
     let mut details = AuditDetails::new();
     details
         .insert(
-            AuditCode::from_static("from").map_err(corrupt)?,
-            AuditValue::Code(AuditCode::from_static(from).map_err(corrupt)?),
+            AuditCode::from_static(field).map_err(corrupt)?,
+            AuditValue::Code(AuditCode::from_static(role).map_err(corrupt)?),
         )
         .map_err(corrupt)?;
     let target = AuditTarget::new("agent", agent.as_uuid()).map_err(corrupt)?;
