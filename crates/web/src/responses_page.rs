@@ -6,18 +6,18 @@
 
 use askama::Template;
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use domain::Locale;
 use domain::authz::{CanEditSharedResponses, CanReply, can_edit_shared_responses, can_reply};
 use domain::response::{ResponseError, ResponseScope, ResponseText, ResponseTitle, TextKind, Translation};
+use domain::{AgentId, Locale};
 use store::responses::{self, Editor, NewResponse, ResponseState, ResponsesError, Summary};
 
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, known_language};
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Saisie du formulaire, réaffichée après un refus. Le gabarit échappe tout.
@@ -54,21 +54,30 @@ pub(crate) fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Droits de la personne connectée : répondre, et peut-être rédiger. Connexion si non connecté, 404 sans droit de
-/// répondre (observateur).
-pub(crate) async fn rights(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(CanReply, Option<CanEditSharedResponses>), Box<Response>> {
-    match signed_in(state, headers).await {
-        Ok(Some((_, principal))) => {
-            let reply = can_reply(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response()))?;
-            Ok((reply, can_edit_shared_responses(&principal).ok()))
-        }
-        Ok(None) => {
-            Err(Box::new((StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response()))
-        }
-        Err(error) => Err(Box::new(internal(&error))),
+/// Droits de la personne connectée sur la bibliothèque : répondre, et peut-être rédiger. Extrait après la session
+/// (`Signed`, sans elle : son refus) ; 404 sans droit de répondre (observateur).
+pub(crate) struct Rights {
+    reply: CanReply,
+    pub(crate) kb: Option<CanEditSharedResponses>,
+}
+
+impl Rights {
+    pub(crate) fn agent(&self) -> AgentId {
+        self.reply.agent()
+    }
+
+    pub(crate) fn editor(&self) -> Editor<'_> {
+        self.kb.as_ref().map_or(Editor::Agent(&self.reply), Editor::Kb)
+    }
+}
+
+impl FromRequestParts<AppState> for Rights {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Signed { principal, .. } = Signed::from_request_parts(parts, state).await?;
+        let reply = can_reply(&principal).map_err(|_| StatusCode::NOT_FOUND.into_response())?;
+        Ok(Self { reply, kb: can_edit_shared_responses(&principal).ok() })
     }
 }
 
@@ -101,11 +110,8 @@ async fn show(
     res
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    match rights(&state, &headers).await {
-        Ok((_, kb)) => show(&state, &headers, StatusCode::OK, kb.is_some(), None, Draft::default()).await,
-        Err(res) => *res,
-    }
+pub(crate) async fn page(State(state): State<AppState>, rights: Rights, headers: HeaderMap) -> Response {
+    show(&state, &headers, StatusCode::OK, rights.kb.is_some(), None, Draft::default()).await
 }
 
 /// Clé du message d'un texte refusé.
@@ -148,11 +154,8 @@ pub(crate) fn translation(
     Translation::new(body, email).map_err(|_| ("responses-field-body", "responses-error-links"))
 }
 
-pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
-    let (reply, kb) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
+pub(crate) async fn create(State(state): State<AppState>, rights: Rights, headers: HeaderMap, form: Bytes) -> Response {
+    let kb_editor = rights.kb.is_some();
     let draft = Draft {
         title: field(&form, "title"),
         public: field(&form, "scope") == ResponseScope::Public.as_str(),
@@ -167,16 +170,15 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
         let mut draft = draft;
         draft.origin.clear();
         let error = Some(("responses-field-origin", "responses-error-origin"));
-        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb.is_some(), error, draft).await;
+        return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb_editor, error, draft).await;
     }
     let (title, translation) = match parse(&state, &draft) {
         Ok(parsed) => parsed,
         Err(error) => {
-            return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb.is_some(), Some(error), draft).await;
+            return show(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, kb_editor, Some(error), draft).await;
         }
     };
     let scope = if draft.public { ResponseScope::Public } else { ResponseScope::Agents };
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let created = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let origin = match chosen {
@@ -184,13 +186,13 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
             None => responses::team_source_lang(&mut conn).await?,
         };
         let new = NewResponse { title, scope, official: false, origin, original: translation };
-        responses::create(&mut conn, editor, &new, state.clock.now()).await
+        responses::create(&mut conn, rights.editor(), &new, state.clock.now()).await
     };
     match created.await {
         Ok(_) => no_store([("HX-Redirect", "/responses")].into_response()),
         Err(ResponsesError::Denied) => {
             let error = Some(("responses-field-scope", "responses-error-denied"));
-            show(&state, &headers, StatusCode::FORBIDDEN, kb.is_some(), error, draft).await
+            show(&state, &headers, StatusCode::FORBIDDEN, kb_editor, error, draft).await
         }
         Err(error) => internal(&error),
     }
@@ -198,12 +200,8 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
 
 /// Règle la langue d'origine des nouvelles réponses (ADR 0022) : qui gère les réponses partagées, une langue de la liste
 /// de l'outil (code exact) ; 403 sans ce droit, 400 pour une autre langue.
-pub(crate) async fn settings(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
-    let kb = match rights(&state, &headers).await {
-        Ok((_, Some(kb))) => kb,
-        Ok((_, None)) => return StatusCode::FORBIDDEN.into_response(),
-        Err(res) => return *res,
-    };
+pub(crate) async fn settings(State(state): State<AppState>, rights: Rights, form: Bytes) -> Response {
+    let Some(kb) = rights.kb else { return StatusCode::FORBIDDEN.into_response() };
     let code = field(&form, "lang");
     let Some(lang) = known_language(&code).and_then(|(code, _)| Locale::parse(code).ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
