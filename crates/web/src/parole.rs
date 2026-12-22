@@ -5,24 +5,15 @@
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use domain::parole::{Order, interpret};
 use serde_json::json;
 
-use crate::session::signed_in;
-use crate::{AppState, no_store};
+use crate::no_store;
+use crate::session::Signed;
 
-pub(crate) async fn understand(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
-    match signed_in(&state, &headers).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => {
-            tracing::error!(%error, "parole : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    }
+pub(crate) async fn understand(_: Signed, form: Bytes) -> Response {
     let mut fields = url::form_urlencoded::parse(&form).filter(|(key, _)| key == "texte");
     let (Some((_, text)), None) = (fields.next(), fields.next()) else {
         return StatusCode::BAD_REQUEST.into_response();

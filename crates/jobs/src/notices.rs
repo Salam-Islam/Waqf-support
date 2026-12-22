@@ -19,13 +19,15 @@ use crate::outbox::Outcome;
 
 /// Un passage : une annonce à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus rien à envoyer.
 /// Rend le nombre d'annonces prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu le passage.
-/// `prefix` : celui des numéros de demande (`WS`), pour le lien d'une mention ou d'une assignation.
+/// `prefix` : celui des numéros de demande (`WS`), pour le lien d'une mention ou d'une assignation. `stop`, lu avant
+/// chaque annonce : l'arrêt demandé n'en commence pas d'autre.
 pub async fn run_batch<S, F, C>(
     pool: &PgPool,
     origin: &str,
     prefix: &ConversationPrefix,
     open: F,
     clock: &C,
+    stop: impl Fn() -> bool,
 ) -> (u64, Result<(), RepoError>)
 where
     S: OutboundMail,
@@ -48,6 +50,9 @@ where
     }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
+        if stop() {
+            break;
+        }
         match run_once(pool, origin, prefix, &open, clock.now()).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
@@ -80,9 +85,13 @@ where
             return Ok(Outcome::Failed);
         }
     };
-    let sender = match open(&mailbox) {
-        Ok(sender) => sender,
-        Err(failure) => {
+    let result = match open(&mailbox) {
+        Ok(sender) => sender.send(&mail).await,
+        Err(failure) => Err(failure),
+    };
+    let failure = match result {
+        // Le vrai expéditeur ne se connecte que dans `send` : une boîte injoignable sort de là, pas de `open`.
+        Err(failure @ (SendFailure::Network | SendFailure::Tls)) => {
             // Rien n'est parti vers personne : l'annonce est rendue sans compter de tentative, et le passage s'arrête
             // (les suivantes trouveraient la même boîte injoignable). Elle attend au plus `NOTICE_MAX_AGE`.
             tracing::warn!(code = %failure.error_code(), "boîte d'envoi des annonces injoignable");
@@ -90,8 +99,6 @@ where
             notices::release(pool, &cap, &claimed, &failure.error_code(), delay, now).await?;
             return Ok(Outcome::Idle);
         }
-    };
-    let failure = match sender.send(&mail).await {
         Ok(()) => {
             // Une base gênée juste après l'envoi laisse la ligne finir « résultat inconnu » au bail échu : une fausse
             // alerte au balayage, jamais un renvoi (choix de simplicité, DECISIONS).

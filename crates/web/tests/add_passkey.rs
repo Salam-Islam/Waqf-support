@@ -114,7 +114,7 @@ async fn ac_p0_t8b_add_passkey_needs_session() -> R<()> {
     let (status, headers, _) = page(&app, "__Host-sid=").await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Fpasskeys%2Fnew".parse::<header::HeaderValue>()?)
     );
     assert_eq!(options(&app, "__Host-sid=", &csrf_none).await?.0, StatusCode::UNAUTHORIZED, "sans session");
 
@@ -274,7 +274,7 @@ async fn ac_p0_t8b_regenerate_codes_needs_reauth() -> R<()> {
         send(&app, Request::get("/recovery-codes").header(header::COOKIE, "__Host-sid=").body(Body::empty())?).await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Frecovery-codes".parse::<header::HeaderValue>()?)
     );
     assert_eq!(reauth(&app, "/recovery-codes", "__Host-sid=", "{}").await?.0, StatusCode::UNAUTHORIZED);
 
@@ -328,7 +328,7 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     let (status, headers, _) = send(&app, list("__Host-sid=".to_owned())?).await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Fpasskeys".parse::<header::HeaderValue>()?)
     );
 
     let session = agent_with_session(&pool, 2, "full").await?;
@@ -366,5 +366,22 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     let body = format!(r#"{{"credential_id":"{last}"}}"#);
     let (status, _, _) = with_token(&app, "/passkeys/remove", &session, &body, Some(&REAUTH_TOKEN)).await?;
     assert_eq!(status, StatusCode::CONFLICT, "jamais la dernière");
+    Ok(())
+}
+
+/// Une réponse d'authentificateur sans défi en cours, ou qui ne se vérifie pas, est refusée et n'ajoute rien.
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_refuses_unverified_answer() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 1, "recovery").await?;
+    let csrf = csrf(&app, &session).await?;
+    let fake = r#"{"id":"AA","rawId":"AA","type":"public-key","extensions":{},"response":{"attestationObject":"AA","clientDataJSON":"AA"}}"#;
+    let finish = "/passkeys/new/passkey";
+    assert_eq!(with_token(&app, finish, &session, fake, None).await?.0, StatusCode::BAD_REQUEST, "aucun défi");
+    assert_eq!(options(&app, &session, &csrf).await?.0, StatusCode::OK);
+    assert_eq!(with_token(&app, finish, &session, fake, None).await?.0, StatusCode::BAD_REQUEST, "réponse fausse");
+    let passkeys: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_passkeys").fetch_one(&pool).await?;
+    assert_eq!(passkeys, 1);
     Ok(())
 }

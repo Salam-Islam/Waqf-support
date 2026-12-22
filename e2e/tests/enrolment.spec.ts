@@ -3762,6 +3762,122 @@ test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
+  // P2-T21 (audit W1 à W3) : un geste refusé ou perdu se dit à l'agent, la page reste en place et son texte aussi. Une
+  // session finie ramène à la connexion puis à la même page, mais jamais en effaçant un texte que l'onglet ne garde pas.
+  const number = replyableConversation("Refus dits");
+  sql("UPDATE agent_passkeys SET passkey_json = jsonb_set(passkey_json, '{cred,counter}', '0')"); // avancé par le test du compteur
+  const said = {
+    fr: { stale: "Cette page date d'avant", session: "Votre session est terminée", failed: "Le serveur a eu un problème", network: "Pas de réponse du serveur" },
+    ar: { stale: "هذه الصفحة أقدم", session: "انتهت جلستك", failed: "حدثت مشكلة في الخادم", network: "لا رد من الخادم" },
+  };
+  for (const language of ["fr", "ar"] as const) {
+    const words = said[language];
+    const { context, tab } = await signedInTab(browser, info, { language });
+    const errors: string[] = [];
+    // Les refus voulus (401, 403, 500) et la coupure sont notés par le navigateur lui-même ; rien d'autre n'est admis.
+    tab.on("console", (msg) => {
+      if ((msg.type() === "error" || msg.type() === "warning") && !/Failed to load resource|htmx:error: Failed to fetch/.test(msg.text())) errors.push(msg.text());
+    });
+    tab.on("pageerror", (err) => errors.push(err.message));
+    const banner = tab.locator("#request-error");
+    const heard = async (key: keyof typeof words) => {
+      await expect(banner.locator("p")).toContainText(words[key]);
+      await expect(banner).toBeVisible();
+    };
+    const note = tab.locator("#note-body");
+    const add = tab.locator(".note-form button");
+    await tab.goto(`/c/WS-${number}`);
+    await expect(tab.locator("html")).toHaveAttribute("dir", language === "ar" ? "rtl" : "ltr");
+    await expect(banner).toBeHidden();
+    await tab.locator("#reply-body").fill(`Réponse ${language}`);
+    await note.fill(`Note ${language}`);
+    const kept = async () => {
+      await expect(note).toHaveValue(`Note ${language}`);
+      await expect(tab.locator("#reply-body")).toHaveValue(`Réponse ${language}`);
+      expect(new URL(tab.url()).pathname).toBe(`/c/WS-${number}`);
+    };
+
+    // Panne du serveur, puis réseau coupé.
+    const path = "**/c/*/note";
+    await tab.route(path, (route) => route.fulfill({ status: 500, body: "" }));
+    await add.click();
+    await heard("failed");
+    await kept();
+    await tab.screenshot({ path: info.outputPath(`refus-${language}.png`) });
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await banner.getByRole("button").click();
+    await expect(banner).toBeHidden();
+    await tab.unroute(path);
+    await tab.route(path, (route) => route.abort("failed"));
+    await add.click();
+    await heard("network");
+    await kept();
+    await tab.unroute(path);
+
+    // Ré-authentification dans un autre onglet : la session a changé, cette page est périmée (403 CSRF).
+    await page.goto("/recovery-codes");
+    const reauth = page.waitForResponse((r) => r.url().endsWith("/reauth"));
+    await page.locator("#reauth button").click();
+    expect((await reauth).status()).toBe(200);
+    await context.addCookies(await page.context().cookies()); // les deux onglets ont les mêmes cookies
+    await add.click();
+    await heard("stale");
+    await kept();
+    expect(sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                WHERE c.number = ${number} AND m.kind = 'internal_note' AND m.body_text = 'Note ${language}'`)).toBe("0");
+
+    // Même refus sur une page dont `#main` entier est la cible : le formulaire reste (audit W1, recette C).
+    await tab.goto("/responses");
+    await tab.locator('meta[name="csrf-token"]').evaluate((meta) => meta.setAttribute("content", "x"));
+    const title = tab.locator('#main input[name="title"]').first();
+    await title.fill(`Titre ${language}`);
+    await tab.locator('#main textarea[name="body"]').first().fill("Texte.");
+    await tab.locator("#main form", { has: tab.locator('textarea[name="body"]') }).locator("button:not([type=button])").last().click();
+    await heard("stale");
+    await expect(title).toHaveValue(`Titre ${language}`);
+
+    // Session finie, note tapée : le message, et la page reste. Sans texte à perdre : connexion, puis retour ici.
+    await tab.goto(`/c/WS-${number}`);
+    await tab.locator("#reply-body").fill("");
+    await note.fill(`Note ${language}`);
+    const row = sql("SELECT encode(id_hash, 'hex') FROM sessions WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1");
+    sql(`UPDATE sessions SET revoked_at = now() WHERE id_hash = decode('${row}', 'hex')`);
+    await add.click();
+    await heard("session");
+    await expect(note).toHaveValue(`Note ${language}`);
+    await note.fill("");
+    await tab.locator("#fiche > summary").click();
+    await tab.locator("#triage-priority").selectOption("high");
+    const save = tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button").first();
+    // Une réponse tapée retient aussi la page : l'agent la copie ou se reconnecte dans un autre onglet.
+    await tab.locator("#reply-body").fill(`Réponse tardive ${language}`);
+    const refusedSave = tab.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/priority"));
+    await save.click();
+    expect((await refusedSave).status()).toBe(401);
+    await tab.waitForTimeout(500);
+    expect(new URL(tab.url()).pathname).toBe(`/c/WS-${number}`);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Réponse tardive ${language}`);
+    await tab.locator("#reply-body").fill("");
+    await save.click();
+    await tab.waitForURL("**/login?next=*");
+    expect(new URL(tab.url()).searchParams.get("next")).toBe(`/c/WS-${number}`);
+    // Une recherche tapée ne retient pas la page : elle se retape.
+    const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${row}', 'hex')`);
+    revoke("NULL");
+    await tab.goto("/search");
+    await tab.locator("#search-q").fill(`recherche ${language}`);
+    revoke("now()");
+    await tab.evaluate(() => void (window as unknown as { htmx: { ajax: (m: string, u: string, o: object) => unknown } }).htmx.ajax("GET", "/inbox", { target: "#main" }));
+    await tab.waitForURL("**/login?next=%2Fsearch*");
+    sql(`UPDATE sessions SET revoked_at = NULL WHERE id_hash = decode('${row}', 'hex')`);
+    sql(`UPDATE conversations SET priority = 'normal' WHERE number = ${number}`);
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+});
+
 test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => {
   // P1-T7d3 : joindre, envoyer, voir les pastilles (nom, taille, sans lien ni aperçu) sous la réponse envoyée, même
   // après rechargement ; « Annuler l'envoi » au clavier : les pastilles quittent la réponse et les fichiers reviennent

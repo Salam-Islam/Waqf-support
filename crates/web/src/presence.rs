@@ -15,9 +15,8 @@ use domain::inbox::neutralize_bidi;
 use domain::presence::PresenceKind;
 use store::presence::{beat as record, others};
 use store::reply::find;
-use store::sessions::Activity;
 
-use crate::session::signed_in_for;
+use crate::session::{Background, Signed};
 use crate::{AppState, i18n, no_store, render};
 
 /// Champ `kind`, présent une seule fois, et rien d'autre (deux paires lues suffisent à refuser un champ de trop).
@@ -44,21 +43,13 @@ struct Present<'a> {
 
 pub(crate) async fn beat(
     State(state): State<AppState>,
+    Background(Signed { principal, .. }): Background,
     headers: HeaderMap,
     Path(number): Path<String>,
     form: Bytes,
 ) -> Response {
     let Ok(number) = ConversationNumber::parse(&number, &state.settings.conversation_prefix) else {
         return no_store(StatusCode::NOT_FOUND.into_response());
-    };
-    // Le battement part sans action de l'agent : il n'entretient pas la session (fin après 12 h d'inactivité).
-    let principal = match signed_in_for(&state, &headers, Activity::Background).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return no_store(StatusCode::UNAUTHORIZED.into_response()),
-        Err(error) => {
-            tracing::error!(%error, "présence : session illisible");
-            return no_store(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
     };
     let Some(kind) = kind(&form) else { return no_store(StatusCode::BAD_REQUEST.into_response()) };
     if kind == PresenceKind::Composing && can_reply(&principal).is_err() {
