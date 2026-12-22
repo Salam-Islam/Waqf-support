@@ -3,6 +3,7 @@
 //! Usage : `app [chemin/config.toml]` (par défaut `config.toml`) démarre le service ;
 //! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier compte, propriétaire (P0-T8c, P5-T14b2) ;
 //! `app owner-add|owner-remove --email <adresse> [chemin/config.toml]` nomme ou retire un propriétaire (G9, P5-T14b2) ;
+//! `app agent-reset --email <adresse> [chemin/config.toml]` ferme tous les accès d'un compte et affiche un lien d'une heure ;
 //! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
 //! d'une boîte (marche parallèle, P2-T10a) ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
@@ -640,6 +641,25 @@ async fn owner_change(config: &Config, email: &str, add: bool) -> Result<String>
     Ok(format!("compte {agent} {done}"))
 }
 
+/// Remet à zéro l'accès d'un compte actif (passkeys et codes perdus, ou compte volé) : seulement ici, sur le serveur.
+/// Le lien, qui contient le code, est affiché comme celui du premier admin : une seule fois, seul sur la sortie
+/// standard, jamais dans les journaux.
+async fn agent_reset(config: &Config, email: &str) -> Result<()> {
+    let email = EmailAddress::parse(email).context("adresse email invalide")?;
+    let origin = web::PublicOrigin::parse(&config.public_origin)?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let (link, code) =
+        web::recovery_code::AccessResetLink::generate(&origin).context("aléa du système indisponible")?;
+    store::access_reset::reset(&mut conn, &email, &code, now).await.context("remise à zéro refusée")?;
+    tracing::info!("accès d'un compte remis à zéro");
+    writeln!(std::io::stdout(), "{}", link.as_str()).context("lien non affiché : relancer la commande")?;
+    Ok(())
+}
+
 /// Marche parallèle (P2-T10a) : coupe (`parallel`) ou rallume (`live`) l'envoi des réponses d'une boîte, avec l'audit,
 /// et retient ce qui attendait encore. Une réponse retenue ne part jamais plus tard. Couper l'envoi quand des réponses
 /// attendent est refusé (leur nombre est dit) sauf avec `--force` (`Waiting::Hold`).
@@ -674,6 +694,7 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
                      | app owner-add --email <adresse> [config.toml] | app owner-remove --email <adresse> [config.toml] \
+                     | app agent-reset --email <adresse> [config.toml] \
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
@@ -685,6 +706,7 @@ enum Command {
     BootstrapAdmin(String),
     OwnerAdd(String),
     OwnerRemove(String),
+    AgentReset(String),
     MailboxSendMode(String, SendMode, Waiting),
     Migrate,
     MigrateBootstrap(String),
@@ -704,6 +726,10 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                 (Command::OwnerAdd(email.clone()), rest)
             }
             [flag, email, rest @ ..] if flag == "--email" => (Command::OwnerRemove(email.clone()), rest),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "agent-reset" => match rest {
+            [flag, email, rest @ ..] if flag == "--email" => (Command::AgentReset(email.clone()), rest),
             _ => anyhow::bail!(USAGE),
         },
         [command, rest @ ..] if command == "mailbox-send-mode" => match rest {
@@ -834,6 +860,10 @@ async fn main() -> Result<ExitCode> {
             let line = owner_change(&config, email, matches!(command, Command::OwnerAdd(_))).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
+        }
+        Command::AgentReset(email) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            return agent_reset(&config, &email).await.map(|()| ExitCode::SUCCESS);
         }
         Command::MailboxSendMode(ref address, mode, waiting) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
@@ -1490,6 +1520,29 @@ mod tests {
         for bad in [&["owner-add"][..], &["owner-add", "a@example.org"], &["owner-remove", "--mail", "a@example.org"]] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p5_t14_agent_reset_command_line() -> anyhow::Result<()> {
+        let reset = parse_args(&args(&["agent-reset", "--email", "a@example.org", "c.toml"]))?;
+        assert_eq!(reset, (Command::AgentReset("a@example.org".into()), "c.toml".into()));
+        let default = parse_args(&args(&["agent-reset", "--email", "a@example.org"]))?;
+        assert_eq!(default, (Command::AgentReset("a@example.org".into()), "config.toml".into()));
+        for bad in
+            [&["agent-reset"][..], &["agent-reset", "a@example.org"], &["agent-reset", "--mail", "a@example.org"]]
+        {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Refusée à la frontière, avant toute connexion à la base.
+    #[tokio::test]
+    async fn ac_p5_t14_agent_reset_refuses_bad_address() -> anyhow::Result<()> {
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let refused = super::agent_reset(&config, "pas-une-adresse").await.err().map(|e| e.to_string());
+        assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         Ok(())
     }
 

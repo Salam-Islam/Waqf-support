@@ -6,7 +6,10 @@ mod support;
 use std::sync::Mutex;
 
 use domain::ids::MailboxId;
-use domain::limits::{RECONCILE_KEEP, RECONCILE_PERIOD, RECONCILE_POLL_INTERVAL};
+use domain::limits::{
+    RECONCILE_KEEP, RECONCILE_MAX_SPAN, RECONCILE_OVERLAP, RECONCILE_PASS_BUDGET, RECONCILE_PERIOD,
+    RECONCILE_POLL_INTERVAL,
+};
 use domain::mailbox::{ImapUid, MailFolder, SourceError, UidValidity};
 use domain::ports::MailboxListing;
 use domain::reconcile::Listing;
@@ -26,23 +29,41 @@ fn clock(after: std::time::Duration) -> Result<testkit::FakeClock, Error> {
     Ok(testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?.checked_add(after)?))
 }
 
-/// Fausse boîte : le même contenu pour chaque dossier, ou la même erreur ; garde les dossiers demandés.
+/// Fausse boîte : le même contenu pour chaque dossier, ou la même erreur ; garde les dossiers demandés et le début de
+/// chaque période demandée. `junk` : erreur propre au dossier des indésirables.
 struct Fake {
     listed: Result<Vec<u32>, SourceError>,
+    /// Arrivée de chaque email listé (T0 par défaut ; hors bornes : inconnue).
+    arrived: i64,
+    junk: Option<SourceError>,
     asked: Mutex<Vec<MailFolder>>,
+    since: Mutex<Vec<Timestamp>>,
+}
+
+impl Fake {
+    fn new(listed: Result<Vec<u32>, SourceError>) -> Self {
+        Self { listed, arrived: T0, junk: None, asked: Mutex::new(Vec::new()), since: Mutex::new(Vec::new()) }
+    }
 }
 
 struct Shared<'a>(&'a Fake);
 
 impl MailboxListing for Shared<'_> {
-    async fn list_since(&mut self, folder: MailFolder, _since: Timestamp) -> Result<Listing, SourceError> {
+    async fn list_since(&mut self, folder: MailFolder, since: Timestamp) -> Result<Listing, SourceError> {
         if let Ok(mut asked) = self.0.asked.lock() {
             asked.push(folder);
         }
+        if let Ok(mut asked) = self.0.since.lock() {
+            asked.push(since);
+        }
+        if let (MailFolder::Junk, Some(error)) = (folder, self.0.junk) {
+            return Err(error);
+        }
         let uids = self.0.listed.clone()?;
+        let arrived = Timestamp::from_unix_micros(self.0.arrived).ok();
         Ok(Listing {
             uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?,
-            emails: uids.into_iter().filter_map(ImapUid::new).map(|uid| (uid, None)).collect(),
+            emails: uids.into_iter().filter_map(ImapUid::new).map(|uid| (uid, None, arrived)).collect(),
         })
     }
 }
@@ -62,10 +83,11 @@ async fn mailbox(pool: &PgPool, mode: &str) -> Result<MailboxId, Error> {
     .fetch_one(pool)
     .await?;
     sqlx::query(
-        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, size_bytes)
-         VALUES ($1::uuid, 'inbox', 7, 1, 'rejected', 'too_large', 99999999)",
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, size_bytes, received_at)
+         VALUES ($1::uuid, 'inbox', 7, 1, 'rejected', 'too_large', 99999999, to_timestamp($2::bigint / 1000000.0))",
     )
     .bind(&id)
+    .bind(T0)
     .execute(pool)
     .await?;
     Ok(MailboxId::parse(&id)?)
@@ -84,9 +106,12 @@ async fn ac_p2_t10_daily_report_finds_the_missing_email() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
-    let fake = Fake { listed: Ok(vec![1, 2, 3]), asked: Mutex::new(Vec::new()) };
+    let fake = Fake::new(Ok(vec![1, 2, 3]));
     let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), &clock(std::time::Duration::ZERO)?).await?;
-    assert_eq!((done.reports, done.latest), (1, Latest { with_gaps: 1, failed: 0 }));
+    assert_eq!(
+        (done.reports, done.latest),
+        (1, Latest { with_gaps: 1, failed: 0, partial: 0, waiting: 0, overdue: 0 })
+    );
     assert_eq!(reports(&pool).await?, [("done".into(), None, 3, 1)]);
     assert_eq!(fake.asked.lock().map(|a| a.clone()).unwrap_or_default(), [MailFolder::Inbox]);
     let gap: (String, i64) =
@@ -102,12 +127,15 @@ async fn ac_p2_t10_unreachable_mailbox_is_an_alert() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
-    let down = Fake { listed: Err(SourceError::Unavailable), asked: Mutex::new(Vec::new()) };
+    let down = Fake::new(Err(SourceError::Unavailable));
     let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&down)), &clock(std::time::Duration::ZERO)?).await?;
-    assert_eq!(done.latest, Latest { with_gaps: 0, failed: 1 });
+    assert_eq!(done.latest, Latest { with_gaps: 0, failed: 1, partial: 0, waiting: 0, overdue: 0 });
     let secret = |_: &MailboxConfig| Err::<Shared<'_>, _>(SourceError::SecretUnavailable);
     let done = pass(&app, secret, &clock(std::time::Duration::from_hours(1))?).await?;
-    assert_eq!((done.reports, done.latest), (1, Latest { with_gaps: 0, failed: 1 }));
+    assert_eq!(
+        (done.reports, done.latest),
+        (1, Latest { with_gaps: 0, failed: 1, partial: 0, waiting: 0, overdue: 0 })
+    );
     assert_eq!(
         reports(&pool).await?,
         [
@@ -125,7 +153,7 @@ async fn ac_p2_t10_report_stays_on_after_switch_to_live() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "parallel").await?;
     let app = app_pool(&pool).await?;
-    let fake = Fake { listed: Ok(vec![1]), asked: Mutex::new(Vec::new()) };
+    let fake = Fake::new(Ok(vec![1]));
     let open = |_: &MailboxConfig| Ok(Shared(&fake));
     assert_eq!(pass(&app, open, &clock(std::time::Duration::ZERO)?).await?.reports, 1);
     sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&pool).await?;
@@ -145,11 +173,11 @@ async fn ac_p2_t10_gap_is_logged_only_when_found() -> TestResult {
     let app = app_pool(&pool).await?;
     let (capture, _guard) = support::Capture::install();
     let gap = "rapprochement : écart entre la boîte et le registre des emails reçus";
-    let empty = Fake { listed: Ok(Vec::new()), asked: Mutex::new(Vec::new()) };
+    let empty = Fake::new(Ok(Vec::new()));
     let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&empty)), &clock(std::time::Duration::ZERO)?).await?;
     assert_eq!((done.reports, done.latest), (1, Latest::default()));
     assert_eq!(capture.messages(gap), Vec::<support::Line>::new());
-    let fake = Fake { listed: Ok(vec![1, 2]), asked: Mutex::new(Vec::new()) };
+    let fake = Fake::new(Ok(vec![1, 2]));
     pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), &clock(RECONCILE_PERIOD)?).await?;
     let fields = |line: &support::Line| line.keys().cloned().collect::<Vec<_>>();
     let lines = capture.messages(gap);
@@ -168,7 +196,7 @@ async fn ac_p2_t10_pass_purges_old_reports() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
-    let fake = Fake { listed: Ok(vec![1]), asked: Mutex::new(Vec::new()) };
+    let fake = Fake::new(Ok(vec![1]));
     let open = |_: &MailboxConfig| Ok(Shared(&fake));
     assert_eq!(pass(&app, open, &clock(std::time::Duration::ZERO)?).await?.purged, 0);
     let later = RECONCILE_KEEP.saturating_add(std::time::Duration::from_hours(1));
@@ -200,7 +228,7 @@ async fn ac_p2_t10_task_runs_until_stop_and_publishes_the_verdict() -> TestResul
     let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool, "live").await?;
     let app = app_pool(&pool).await?;
-    let fake = Fake { listed: Ok(vec![1, 2]), asked: Mutex::new(Vec::new()) };
+    let fake = Fake::new(Ok(vec![1, 2]));
     let open = |_: &MailboxConfig| Ok(Shared(&fake));
     let verdict = Verdict::default();
     let (capture, _guard) = support::Capture::install();
@@ -214,5 +242,271 @@ async fn ac_p2_t10_task_runs_until_stop_and_publishes_the_verdict() -> TestResul
     let mut pause = Scripted { delays: Vec::new(), answers: Vec::new() };
     run(&app, open, &clock(std::time::Duration::ZERO)?, &verdict, &mut pause).await;
     assert_eq!((verdict.gaps(), verdict.broken()), (1, true));
+    Ok(())
+}
+
+async fn report_counts(pool: &PgPool) -> Result<Vec<(i32, i32, bool)>, Error> {
+    Ok(sqlx::query_as("SELECT missing, unprocessed, partial FROM reconcile_reports ORDER BY ran_at, id")
+        .fetch_all(pool)
+        .await?)
+}
+
+/// Frontière entre deux rapports : un email stocké une demi-heure avant un rapport est encore dans sa grâce ; resté
+/// sans issue, le rapport suivant le voit (sa période commence avant le précédent).
+#[tokio::test]
+async fn ac_p2_t10_email_just_before_a_report_is_seen_by_the_next() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool, "live").await?;
+    sqlx::query(
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
+         VALUES ($1::uuid, 'inbox', 7, 2, 'stored', sha256('late'), 2048, to_timestamp($2::bigint / 1000000.0 - 1800))",
+    )
+    .bind(id.to_string())
+    .bind(T0)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(Ok(vec![1, 2]));
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    assert_eq!(report_counts(&pool).await?, [(0, 0, false), (0, 1, false)]);
+    Ok(())
+}
+
+/// Après une longue panne, le rapport ne remonte pas au-delà du plafond et dit qu'il est partiel.
+#[tokio::test]
+async fn ac_p2_t10_report_after_a_long_outage_is_partial() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(Ok(vec![1]));
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    let later = std::time::Duration::from_hours(24 * 10);
+    let done = pass(&app, open, &clock(later)?).await?;
+    assert_eq!(done.latest.partial, 1);
+    let floor = Timestamp::from_unix_micros(T0)?.checked_add(later)?.checked_sub(RECONCILE_MAX_SPAN)?;
+    assert_eq!(fake.since.lock().map(|s| s.last().copied()).unwrap_or_default(), Some(floor));
+    assert_eq!(report_counts(&pool).await?, [(0, 0, false), (0, 0, true)]);
+    let covered: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM covered_from) * 1000000)::bigint FROM reconcile_reports ORDER BY ran_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(covered, floor.as_unix_micros());
+    Ok(())
+}
+
+/// Trop d'emails dans les indésirables (inondation) : ce dossier est sauté, le rapport de la réception est fait, et
+/// partiel ; il ne devient pas un rapport impossible.
+#[tokio::test]
+async fn ac_p2_t10_flooded_junk_does_not_cut_the_inbox_report() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'Junk'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake { junk: Some(SourceError::TooMany), ..Fake::new(Ok(vec![1, 2])) };
+    let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), &clock(std::time::Duration::ZERO)?).await?;
+    assert_eq!(done.latest, Latest { with_gaps: 1, failed: 0, partial: 1, waiting: 0, overdue: 0 });
+    assert_eq!(reports(&pool).await?, [("done".into(), None, 2, 1)]);
+    Ok(())
+}
+
+/// Un passage ne commence plus de boîte après `RECONCILE_PASS_BUDGET` : avec des boîtes lentes (ici 21 minutes
+/// chacune), il s'arrête et laisse les autres au passage suivant, pour rester dans son battement.
+#[tokio::test]
+async fn ac_p2_t10_pass_stops_starting_mailboxes_after_its_budget() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('other@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-other')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let clock = clock(std::time::Duration::ZERO)?;
+    let slow = |_: &MailboxConfig| {
+        let _ = clock.advance(RECONCILE_PASS_BUDGET.saturating_add(std::time::Duration::from_mins(1)));
+        Err::<Shared<'_>, _>(SourceError::Unavailable)
+    };
+    assert_eq!(pass(&app, slow, &clock).await?.reports, 1);
+    assert_eq!(pass(&app, slow, &clock).await?.reports, 1);
+    Ok(())
+}
+
+/// Au budget juste, le passage commence encore la boîte suivante (seul un dépassement l'arrête).
+#[tokio::test]
+async fn ac_p2_t10_pass_still_starts_a_mailbox_at_its_budget() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('other@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-other')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let clock = clock(std::time::Duration::ZERO)?;
+    let slow = |_: &MailboxConfig| {
+        let _ = clock.advance(RECONCILE_PASS_BUDGET);
+        Err::<Shared<'_>, _>(SourceError::Unavailable)
+    };
+    assert_eq!(pass(&app, slow, &clock).await?.reports, 2);
+    Ok(())
+}
+
+/// Fausse boîte « concurrente » : pendant sa lecture, une autre instance (horloge en avance d'une minute) inscrit le
+/// rapport de la période.
+struct Racing(PgPool);
+
+impl MailboxListing for Racing {
+    async fn list_since(&mut self, _folder: MailFolder, _since: Timestamp) -> Result<Listing, SourceError> {
+        sqlx::query(
+            "INSERT INTO reconcile_reports (mailbox_id, ran_at, outcome, covered_from)
+             SELECT id, to_timestamp($1::bigint / 1000000.0 + 60), 'done', to_timestamp(0) FROM mailboxes",
+        )
+        .bind(T0)
+        .execute(&self.0)
+        .await
+        .map_err(|_| SourceError::Protocol)?;
+        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, emails: Vec::new() })
+    }
+}
+
+/// Un rapport déjà inscrit par un passage concurrent n'est ni inscrit deux fois ni compté.
+#[tokio::test]
+async fn ac_p2_t10_concurrent_report_is_not_counted() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let done = pass(&app, |_: &MailboxConfig| Ok(Racing(pool.clone())), &clock(std::time::Duration::ZERO)?).await?;
+    assert_eq!(done.reports, 0);
+    assert_eq!(reports(&pool).await?.len(), 1);
+    Ok(())
+}
+
+fn last_since(fake: &Fake) -> Option<Timestamp> {
+    fake.since.lock().ok().and_then(|s| s.last().copied())
+}
+
+/// Frontière d'un dossier sauté : le rapport suivant repart du début de la période du rapport partiel (moins la marge),
+/// pas de son heure ; l'alerte reste tant que le dossier n'est pas couvert.
+#[tokio::test]
+async fn ac_p2_t10_skipped_folder_holds_the_next_start() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'Junk'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake { junk: Some(SourceError::TooMany), ..Fake::new(Ok(vec![1])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    let done = pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    let t0 = Timestamp::from_unix_micros(T0)?;
+    let expected = t0.checked_sub(RECONCILE_PERIOD)?.checked_sub(RECONCILE_OVERLAP)?;
+    assert_eq!(last_since(&fake), Some(expected));
+    assert_eq!((done.latest.partial, done.latest.waiting), (1, 0));
+    Ok(())
+}
+
+/// Frontière d'un email qui reste « pas encore relevé » (relève bloquée) : le rapport suivant repart de son arrivée, et
+/// le dit (`waiting`) ; il ne sort pas de la période sans avoir été vérifié.
+#[tokio::test]
+async fn ac_p2_t10_pending_email_holds_the_next_start_and_alerts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let arrived = T0 - 3_600_000_000;
+    let fake = Fake { arrived, ..Fake::new(Ok(vec![1, 2, 3])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    let done = pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    let expected = Timestamp::from_unix_micros(arrived)?.checked_sub(RECONCILE_OVERLAP)?;
+    assert_eq!(last_since(&fake), Some(expected));
+    assert_eq!(done.latest.waiting, 1);
+    Ok(())
+}
+
+/// Famine : une boîte toujours en panne et lente ne passe pas chaque fois devant ; la suivante est tentée au passage
+/// d'après.
+#[tokio::test]
+async fn ac_p2_t10_failing_mailbox_does_not_starve_the_others() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query(
+        "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+         VALUES ('other@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-other')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let clock = clock(std::time::Duration::ZERO)?;
+    let slow = |_: &MailboxConfig| {
+        let _ = clock.advance(RECONCILE_PASS_BUDGET.saturating_add(std::time::Duration::from_mins(1)));
+        Err::<Shared<'_>, _>(SourceError::Unavailable)
+    };
+    pass(&app, slow, &clock).await?;
+    pass(&app, slow, &clock).await?;
+    let order: Vec<String> = sqlx::query_scalar(
+        "SELECT b.address::text FROM reconcile_reports r JOIN mailboxes b ON b.id = r.mailbox_id ORDER BY r.ran_at",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(order, ["support@example.org", "other@example.org"]);
+    Ok(())
+}
+
+/// Un email pas encore relevé sans date d'arrivée : le rapport suivant repart du plafond, partiel, et le passage ne
+/// s'arrête pas (une erreur arrêterait le rapprochement de toutes les boîtes).
+#[tokio::test]
+async fn ac_p2_t10_pending_without_arrival_does_not_stop_the_pass() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake { arrived: i64::MIN, ..Fake::new(Ok(vec![1, 3])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    let done = pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    assert_eq!((done.reports, done.latest.partial, done.latest.waiting), (1, 1, 1));
+    let floor = Timestamp::from_unix_micros(T0)?.checked_add(RECONCILE_PERIOD)?.checked_sub(RECONCILE_MAX_SPAN)?;
+    assert_eq!(last_since(&fake), Some(floor));
+    Ok(())
+}
+
+/// Un email pas encore relevé finit par sortir de la recherche (`SINCE`) ; tant que la relève ne l'a pas dépassé,
+/// l'alerte reste (`waiting`), et le rapport reste partiel.
+#[tokio::test]
+async fn ac_p2_t10_pending_out_of_the_search_still_alerts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let before = Fake { arrived: T0 - 3_600_000_000, ..Fake::new(Ok(vec![1, 3, 4])) };
+    pass(&app, |_: &MailboxConfig| Ok(Shared(&before)), &clock(std::time::Duration::ZERO)?).await?;
+    let after = Fake::new(Ok(vec![1]));
+    let done =
+        pass(&app, |_: &MailboxConfig| Ok(Shared(&after)), &clock(std::time::Duration::from_hours(120))?).await?;
+    assert_eq!((done.latest.partial, done.latest.waiting), (1, 1));
+    let pending: Vec<i32> =
+        sqlx::query_scalar("SELECT pending FROM reconcile_reports ORDER BY ran_at").fetch_all(&pool).await?;
+    assert_eq!(pending, [2, 1]);
+    Ok(())
+}
+
+/// Un dossier sauté après un dossier dont un email en attente est arrivé avant la période : le début suivant reste
+/// cette arrivée (le plus ancien des deux), pas le début de la période.
+#[tokio::test]
+async fn ac_p2_t10_skipped_folder_keeps_an_older_pending() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'Junk'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let arrived = T0 - 30 * 3_600_000_000;
+    let fake = Fake { arrived, junk: Some(SourceError::TooMany), ..Fake::new(Ok(vec![1, 3])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    let expected = Timestamp::from_unix_micros(arrived)?.checked_sub(RECONCILE_OVERLAP)?;
+    assert_eq!(last_since(&fake), Some(expected));
     Ok(())
 }
