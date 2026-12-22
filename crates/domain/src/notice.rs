@@ -14,6 +14,8 @@ pub enum Notice {
     RightsChanged,
     AccountDisabled,
     AccountEnabled,
+    /// Un administrateur a fermé toutes les sessions d'un compte (P2-T21b).
+    SessionsClosed,
     /// Une personne invitée a créé son compte.
     MemberJoined,
     /// Une personne invitée comme administrateur a créé son compte.
@@ -44,12 +46,13 @@ pub enum Notice {
 }
 
 impl Notice {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::RoleChanged,
         Self::AdminNamed,
         Self::RightsChanged,
         Self::AccountDisabled,
         Self::AccountEnabled,
+        Self::SessionsClosed,
         Self::MemberJoined,
         Self::AdminJoined,
         Self::OwnerNamed,
@@ -84,6 +87,7 @@ impl Notice {
             Self::RightsChanged => "team_rights_changed",
             Self::AccountDisabled => "team_account_disabled",
             Self::AccountEnabled => "team_account_enabled",
+            Self::SessionsClosed => "team_sessions_closed",
             Self::MemberJoined => "team_member_joined",
             Self::AdminJoined => "team_admin_joined",
             Self::OwnerNamed => "owner_named",
@@ -160,6 +164,7 @@ impl Notice {
                 | Self::AdminNamed
                 | Self::RightsChanged
                 | Self::AccountEnabled
+                | Self::SessionsClosed
                 | Self::MemberJoined
                 | Self::AdminJoined
                 | Self::OwnerNamed
@@ -173,6 +178,7 @@ impl Notice {
                 | Self::RightsChanged
                 | Self::AccountDisabled
                 | Self::AccountEnabled
+                | Self::SessionsClosed
                 | Self::MemberJoined
                 | Self::AdminJoined
                 | Self::OwnerNamed

@@ -1,5 +1,5 @@
 //! Page d'un compte de l'équipe, `/admin/team/{id}` (P5-T14d2b1, SPEC F-RBAC-4 et 5, G8, G10) : changer son rôle,
-//! désactiver ou réactiver son compte, cocher ou retirer ses droits en plus (P5-T14d2b2, F-RBAC-3). La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
+//! désactiver ou réactiver son compte, fermer ses sessions (P2-T21b), cocher ou retirer ses droits en plus (P5-T14d2b2, F-RBAC-3). La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
 //! `rights::may_change`) : 404 sinon, sans dire si le compte existe. Chaque geste exige une ré-authentification par
 //! passkey faite pour la gestion de l'équipe (`X-Waqf-Reauth`), consommée par lui seul ; `store::team` relit ensuite
 //! les rôles sous verrou, applique G8 et G10, écrit le journal et l'annonce.
@@ -297,6 +297,22 @@ pub(crate) async fn set_access(
     };
     let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let done = team::set_disabled(&mut tx, &cap, target, req.disabled, state.clock.now()).await;
+    finish(tx, done).await
+}
+
+/// Ferme toutes les sessions du compte (F-AUTH-4) : ordinateur partagé, appareil perdu. Rien d'autre ne change.
+pub(crate) async fn close_sessions(
+    State(state): State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+        Ok(gate) => gate,
+        Err(refusal) => return refusal.response(&state, &headers),
+    };
+    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let done = team::close_sessions(&mut tx, &cap, target, state.clock.now()).await;
     finish(tx, done).await
 }
 
