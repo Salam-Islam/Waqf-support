@@ -289,3 +289,20 @@ async fn ac_p2_t5_search_reads_stored_forms(pool: PgPool) -> TestResult {
     assert!(elapsed < std::time::Duration::from_secs(1), "recherche en {elapsed:?}");
     Ok(())
 }
+
+/// La forme stockée se calcule avec les droits de qui écrit : le rôle de l'application peut écrire une ligne (droit
+/// EXECUTE de `search_normalize`), et rien de plus que ce que la table lui permet déjà.
+#[sqlx::test]
+async fn ac_p2_t5_app_role_writes_stored_forms(pool: PgPool) -> TestResult {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
+    let stored: Option<String> =
+        sqlx::query_scalar("INSERT INTO contacts (display_name) VALUES ('Aïcha ٱلْمُؤذِّن') RETURNING name_search")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(stored.as_deref(), Some("aicha الموذن"));
+    // Une forme stockée ne s'écrit jamais à la main.
+    let refused = sqlx::query("UPDATE contacts SET name_search = 'x'").execute(&mut *tx).await;
+    assert!(refused.is_err(), "{refused:?}");
+    Ok(())
+}

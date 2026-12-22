@@ -56,10 +56,10 @@ Base (P0-T9b) :
   Sur une base neuve, les objets de 0002 appartiennent désormais à `migrator` ; sur le staging, ils restent au superutilisateur (sans effet).
 - Migration 0062 (P2-T5a, recherche) : elle ajoute quatre colonnes générées stockées (`conversations.subject_search`, `contacts.name_search`,
   `contact_emails.email_search`, `messages.body_search`). Chaque ajout **réécrit la table** sous verrou exclusif et calcule la forme
-  normalisée de chaque ligne (environ 2 Mo de texte par seconde : 1,8 s pour 1 000 messages de 4 400 caractères en dev) : l'application
+  normalisée de chaque ligne (en dev, environ 3 Mo de texte par seconde en français accentué, plus de 10 Mo/s en arabe) : l'application
   attend ou échoue sur ces tables pendant ce temps. Sur le staging (peu de messages), quelques secondes ; sur une grosse base, prévoir une
   fenêtre annoncée et regarder `SELECT pg_size_pretty(sum(octet_length(body_text))) FROM messages` avant. Ensuite, chaque écriture d'un
-  message paie ce calcul (environ 2 ms pour 4 Kio, moins d'une demi-seconde pour le plus long message admis).
+  message paie ce calcul (environ 1 ms pour 4 Kio, de l'ordre d'un dixième de seconde pour le plus long message admis).
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 

@@ -37,9 +37,10 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- Forme de recherche (P2-T5a, SPEC F-SEARCH-1). État : Existe (migration 0062). Même sortie que domain::search::normalize
 -- (test de comparaison) ; IMMUTABLE pour les colonnes générées et l'index de P2-T5b ; EXECUTE pour app_rw seulement.
-CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
-RETURN regexp_replace(translate(regexp_replace(lower(input COLLATE pg_unicode_fast), '<signes et invisibles>', '', 'g'),
-                      '<FOLD_FROM>', '<FOLD_TO>'), '<blancs>+', ' ', 'g');
+CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
+-- s := regexp_replace(lower(input COLLATE pg_unicode_fast), '<signes et invisibles>', '', 'g') ;
+-- puis, pour chaque écriture (Latin-1, Latin étendu A, lettres arabes, chiffres, sigma), translate(s, <de>, <vers>)
+-- seulement si s contient une de ses lettres ; enfin chaque suite de blancs devient une espace.
 -- Formes stockées (Existe, 0062) : colonnes générées, recalculées par la base à chaque écriture de la source.
 --   conversations.subject_search  text GENERATED ALWAYS AS (search_normalize(subject)) STORED
 --   contacts.name_search          text GENERATED ALWAYS AS (search_normalize(display_name)) STORED

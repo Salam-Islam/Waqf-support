@@ -43,8 +43,8 @@ impl SearchText {
     }
 }
 
-/// Lettres remplacées par la normalisation, une à une : `FOLD_FROM[i]` devient `FOLD_TO[i]`. Les mêmes chaînes sont
-/// dans la fonction SQL `search_normalize` (migration 0062) ; un test compare les deux sorties.
+/// Lettres remplacées par la normalisation, une à une : `FOLD_FROM[i]` devient `FOLD_TO[i]`. Les mêmes paires sont
+/// dans la fonction SQL `search_normalize` (migration 0062), coupées par écriture ; un test compare les deux sorties.
 /// Latin minuscule accentué → lettre de base ; alif à hamza ou madda et alif wasla → ا ; ى → ي ; ة → ه ; ؤ → و ;
 /// ئ → ي ; chiffres arabes-indiens et persans → 0-9 ; sigma final → σ.
 pub const FOLD_FROM: &str = "àáâãäåāăąçćĉċčďđèéêëēĕėęěĝğġģĥħìíîïĩīĭįıĵķĺļľŀłñńņňòóôõöøōŏőŕŗřśŝşšșţťŧțùúûüũūŭůűųŵýÿŷźżž\
