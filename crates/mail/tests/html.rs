@@ -217,7 +217,7 @@ fn ac_p1_t6_attributes_and_depth_bounded() {
         ("liste de définitions", "<li><dd>"),
         ("élément laissé ouvert par une liste", "<span><ul></span>"),
         ("dessin", "<svg><td></td>"),
-        ("dans un dessin", "<svg></svg><p><li></li>"),
+        ("dans un dessin", "<svg><p></svg><p><li></li>"),
     ] {
         assert!(sanitize(&piece.repeat(depth + 1)) == Sanitized::TooLarge, "{name}");
     }

@@ -12,7 +12,7 @@ pub const IDENTICAL_KEPT: usize = 3;
 
 /// Ce qu'une balise ferme, à son ouverture ou à sa fermeture.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     /// Ne ferme rien à son ouverture ; sa fermeture s'arrête au premier bloc : elle ne compte que juste au-dessus.
     Inline,
     /// `rt`, `rp` et `rb` se ferment l'un l'autre dans un `<ruby>` ; sinon comme `Inline`.
@@ -36,7 +36,7 @@ enum Kind {
     Unsure,
 }
 
-fn kind(name: &str) -> Kind {
+pub fn kind(name: &str) -> Kind {
     match name.to_ascii_lowercase().as_str() {
         "p" => Kind::Paragraph,
         "address" | "div" => Kind::Division,
@@ -145,16 +145,17 @@ impl<'a> Nest<'a> {
         self.live.push((tag, self.open.len()));
     }
 
-    /// La dernière balise de mise en forme est fermée avec certitude.
+    /// La dernière balise de mise en forme de ce texte est fermée avec certitude.
     pub fn formatting_closed(&mut self, tag: &str) {
-        self.live.pop_if(|(last, _)| *last == tag);
+        if let Some(at) = self.live.iter().rposition(|(other, _)| *other == tag) {
+            self.live.remove(at);
+        }
     }
 
     /// Compte `extra` éléments ouverts quelque part au-dessus des `rank` premiers, jusqu'à la fermeture d'un bloc.
     fn keep(&mut self, rank: usize, extra: usize) {
         self.extra = self.extra.saturating_add(extra);
-        let within = self.open.iter_mut().take(rank).rfind(|o| is_block(o.kind));
-        if let Some(open) = within {
+        if let Some(open) = self.open.iter_mut().take(rank).rfind(|o| is_block(o.kind)) {
             open.extra = open.extra.saturating_add(extra);
         }
     }
@@ -204,26 +205,23 @@ impl<'a> Nest<'a> {
         last.filter(|_| self.sure < self.open.len()).map(|last| last.kind)
     }
 
-    pub fn start(&mut self, name: &'a str) {
-        let kind = kind(name);
+    /// `kind` : `Kind::Unsure` si l'on ne suit plus les règles de la balise (dans `svg`, `object`…), comptée jusqu'à la fin.
+    pub fn start(&mut self, name: &'a str, kind: Kind) {
         match kind {
-            Kind::Inline => {
-                if ["a", "nobr"].iter().any(|closes| closes.eq_ignore_ascii_case(name)) {
-                    self.sure_inline = self.open.len();
+            // Ferment le précédent, où qu'il soit.
+            Kind::Inline if ["a", "nobr"].iter().any(|closes| closes.eq_ignore_ascii_case(name)) => {
+                self.sure_inline = self.open.len();
+            }
+            Kind::Inline => {}
+            Kind::Ruby => {
+                let at = self.open.iter().rposition(|o| o.kind != Kind::Ruby).unwrap_or(0);
+                let ruby = self.open.get(at).is_some_and(|o| o.name.eq_ignore_ascii_case("ruby"));
+                if ruby && self.live.is_empty() && at >= self.sure.max(self.sure_inline) {
+                    self.truncate(at + 1);
+                } else {
+                    self.doubt();
                 }
             }
-            Kind::Ruby => match self.find(|_, open| open.eq_ignore_ascii_case("ruby"), in_cell) {
-                Found::Nothing => {}
-                Found::At(ruby) if ruby >= self.sure_inline => {
-                    while self.current() == Some(Kind::Ruby) {
-                        self.truncate(self.open.len() - 1);
-                    }
-                    if self.current() != Some(Kind::Inline) {
-                        self.doubt();
-                    }
-                }
-                Found::At(_) | Found::Unknown => self.doubt(),
-            },
             Kind::Item | Kind::Definition => {
                 self.close(
                     |k, _| k == kind,
@@ -280,16 +278,9 @@ impl<'a> Nest<'a> {
     }
 
     fn push(&mut self, kind: Kind, name: &'a str) {
-        let extra = if kind == Kind::Table { TABLE_PARTS } else { 0 };
+        let extra = if name.eq_ignore_ascii_case("table") { TABLE_PARTS } else { 0 };
         self.extra = self.extra.saturating_add(extra);
         self.open.push(Open { kind, name, extra });
-    }
-
-    /// Une balise dont on ne suit plus les règles (`svg`, `object`…) : comptée jusqu'à la fin.
-    pub fn start_opaque(&mut self, name: &'a str) {
-        self.text();
-        self.push(Kind::Unsure, name);
-        self.doubt();
     }
 
     pub fn end(&mut self, name: &str) {
@@ -336,27 +327,22 @@ impl<'a> Nest<'a> {
 
     /// `</form>` retire le formulaire seul : ce qu'il contient encore reste ouvert.
     fn end_form(&mut self) {
-        let at = match std::mem::take(&mut self.form) {
-            Form::Open(Some(at)) => at,
-            Form::Closed | Form::Open(None) => return,
-            Form::Unknown => {
-                self.form = Form::Unknown;
-                return self.doubt();
-            }
-        };
+        if self.form == Form::Unknown {
+            return self.doubt();
+        }
+        let Form::Open(Some(at)) = std::mem::take(&mut self.form) else { return };
         // Hors du tableau ou de la cellule où l'on est, il reste ouvert.
         if self.open.iter().skip(at).any(|open| in_cell(open.kind)) {
             return;
         }
-        while self.current() == Some(Kind::Paragraph) {
+        if self.current() == Some(Kind::Paragraph) {
             self.truncate(self.open.len() - 1);
         }
         if at < self.sure || self.open.len() > at + 1 {
             return self.doubt();
         }
         // S'il reste de la mise en forme en lui, il la contient toujours dans l'arbre.
-        let extra = self.open.last().map_or(0, |form| form.extra);
-        let extra = if extra > 0 || !self.live.is_empty() { extra + 1 } else { 0 };
+        let extra = self.open.last().filter(|_| !self.live.is_empty()).map_or(0, |form| form.extra + 1);
         self.reopened_at(at);
         self.truncate(at);
         self.keep(at, extra);

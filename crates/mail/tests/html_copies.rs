@@ -183,9 +183,21 @@ fn ac_p1_t6_exact_cost_of_small_documents() {
         // Un second `<a>` ferme de force le premier : neuf tours, et la fermeture du premier n'est plus certaine.
         ("<i><a></a>x", 1 + 1),
         ("<a><a>", 1 + 9),
-        ("<a><a></a></a>x", 1 + 9 + 8 + 1),
-        // Le premier `<a>` est déjà déplacé : le second ne déséquilibre pas le `<b>` qui l'entoure, seulement douteux.
-        ("<a><i></a><b><a></a></b>x", 1 + 8 * 2 + 2 + 3 + 9 * 3 + 8 * 3 + 2),
+        ("<a><a></a></a>x", 1 + 9),
+        // Le premier `<a>`, déplacé, est fermé quand même : seul le `<i>` reste.
+        ("<a><i></a><b><a></a></b>x", 1 + 8 * 2 + 1 + 2 + 1),
+        // Lu d'un coup : ce qui était ouvert n'entre que dans une liste de choix, ce qui s'ouvre dedans n'en sort pas.
+        ("<b><object>x</object>", 1),
+        ("<b><object>x</object>y", 2),
+        ("<object><i>x</object>y", 1),
+        ("<b><select><option>x</select>", 6),
+        ("<b><svg><g><g>x</g></g></svg>", 1),
+        ("<b><svg/>x", 2),
+        ("<b><object><!--x--></object>", 1),
+        ("<b><i><object></b></object>", 3),
+        ("<svg><title>x</title></svg><b>x", 1),
+        // Sinon tout reste compté : la balise, puis chaque morceau.
+        ("<b><svg><desc>x</desc></svg>", 3),
         // Contenu brut : une balise à l'intérieur n'en est pas une.
         ("<b><style><style></style>x", 1 + 1),
         ("<b><script><i></script>x", 1 + 1),
@@ -286,6 +298,12 @@ fn ac_p1_t6_exact_depth_of_small_documents() {
         ("<b><b><b><b><b>", 11),
         ("<svg><td><td>", 4),
         ("<object><b><b><b><b><b>", 12),
+        ("<applet><table><td>", 7),
+        ("<svg></svg>", 4),
+        ("<div><svg><g/></svg>", 6),
+        ("<object><div></object><div>", 4),
+        ("<select><option></select>", 4),
+        ("<svg><![x", 3),
         ("<p><xmp></xmp><p>", 2),
         ("<p><b><xmp></xmp>", 4),
         ("</p>", 1),
@@ -308,6 +326,7 @@ fn ac_p1_t6_exact_depth_of_small_documents() {
         ("<table><form>", "<div></div>", 7),
         ("<table>", "<td><b></td>", 8),
         ("<table><tr><td></tr></table>", "<div>", 21),
+        ("<table><td><div></td>", "<div>", 25),
         ("<dialog>", "<div><li></li></div>", 23),
     ] {
         let html = format!("{before}{}", piece.repeat(20));
@@ -383,7 +402,29 @@ fn ac_p1_t6_real_layouts_stay_accepted() {
     // Balises oubliées dans un bloc qui se ferme, ou fermées d'office par la suivante : rien ne s'imbrique vraiment.
     let row = "<tr><td><div><font face=a>texte</div></td></tr>";
     let mut refused = Vec::new();
+    let numbered =
+        |piece: &str, times: usize| -> String { (0..times).map(|i| piece.replace('#', &i.to_string())).collect() };
+    let opaque = |before: &str| format!("{before}{}", numbered("<p><b>Titre #</b> texte</p>", 2_000));
     for (name, html) in [
+        ("après svg", opaque("<svg width=10><path d=\"M0 0\"/><g><title>x</title></g></svg>")),
+        ("après math", opaque("<math><mi>x</mi><mo>=</mo></math>")),
+        ("après svg vide", opaque("<svg/>")),
+        ("après object", opaque("<object><param><p><b>x</object>")),
+        ("après applet", opaque("<applet>x</applet>")),
+        ("après marquee", opaque("<marquee><font color=red><b>x</b></font></marquee>")),
+        ("après template", opaque("<template><div>x</div></template>")),
+        ("après select", opaque("<select><option>a<option>b</option></select>")),
+        ("objets", format!("{}{}", "<div><object><p>x</object></div>".repeat(40), "<p>t</p>".repeat(3_000))),
+        ("dessins", "<p><b>a</b><svg><path/><g></g></svg></p>".repeat(1_500)),
+        (
+            "liens croisés",
+            numbered("<p><a href=\"https://example.org/page/#\"><font color=\"blue\">lien #</a></font></p>", 1_000),
+        ),
+        ("liens jamais fermés", numbered("<li><a href=\"https://example.org/page/#\">lien #", 1_000)),
+        (
+            "liens après svg",
+            format!("<svg></svg>{}", numbered("<p><a href=\"https://example.org/page/#\">lien #</a></p>", 1_000)),
+        ),
         ("span dans un bloc", "<div><span>x</div>".repeat(3_100)),
         ("définitions", format!("<dl>{}", "<dt>a<dd>b".repeat(1_600))),
         ("paragraphes", "<p><span>Salam<br>".repeat(3_100)),
@@ -496,6 +537,30 @@ fn piece() -> impl Strategy<Value = String> {
         "<svg>",
         "</svg>",
         "<svg><title>",
+        "<svg/>",
+        "<svg><path/><g>x</g></svg>",
+        "<svg><title>x</title></svg>",
+        "<svg></p></svg>",
+        "<svg></br></svg>",
+        "<svg><p></svg>",
+        "<svg><g></svg>",
+        "<svg a=b/>x</svg>",
+        "<math><mi>x</mi></math>",
+        "<object><p>x</object>",
+        "<object><b class=kK>x</object>",
+        "<object></b></object>",
+        "<object></form><p></object>",
+        "<object><tr></object>",
+        "<template><p>x</template>",
+        "<template><i class=kK></template>",
+        "<select><option>x<option>y</select>",
+        "<select><b class=kK></select>",
+        "<a class=kK><font class=kK>x</a></font>",
+        "<a class=kK><b class=kK><p>x</a>x</b></p>",
+        "<a class=kK><div><div><div><div><div><div><div>x</a>",
+        "<a class=kK><div><div><div><div><div><div><div><div>x</a>",
+        "<li><a class=kK>x",
+        "<td><a class=kK>x",
         "<math><mi>",
         "</math>",
         "<![CDATA[",
@@ -526,7 +591,8 @@ fn piece() -> impl Strategy<Value = String> {
 fn tree() -> impl Strategy<Value = String> {
     let names = vec![
         "a", "b", "b", "i", "font", "nobr", "p", "div", "li", "span", "table", "table", "tbody", "tr", "tr", "td",
-        "td", "caption", "colgroup", "form", "button", "h1", "dd", "option", "ruby", "rt", "rp",
+        "td", "caption", "colgroup", "object", "svg", "template", "select", "marquee", "math", "path", "mi", "a",
+        "form", "button", "h1", "dd", "option", "ruby", "rt", "rp",
     ];
     let leaf = prop_oneof![4 => Just("x".to_owned()), 3 => piece(), 1 => Just("<br>".to_owned())];
     leaf.prop_recursive(6, 40, 5, move |inner| {
@@ -536,9 +602,59 @@ fn tree() -> impl Strategy<Value = String> {
     })
 }
 
+/// Liens croisés et éléments à contenu simple, sans rien qui rende toute la suite incertaine.
+fn links() -> impl Strategy<Value = String> {
+    let pieces = [
+        "<a class=kK>",
+        "<a class=kK>",
+        "<a class=k0>",
+        "</a>",
+        "</a>",
+        "<b class=kK>",
+        "<b class=k0>",
+        "</b>",
+        "<font class=kK>",
+        "</font>",
+        "<nobr class=kK>",
+        "</nobr>",
+        "<p>",
+        "</p>",
+        "<div>",
+        "<div><div><div>",
+        "</div>",
+        "<li>",
+        "<h1>",
+        "</h1>",
+        "<form>",
+        "</form>",
+        "<button>",
+        "<table>",
+        "<tr>",
+        "<td>",
+        "</td>",
+        "</tr>",
+        "</table>",
+        "x",
+        "x",
+        "x",
+        "<object><p>x<b class=kK><li>y</object>",
+        "<object><a class=kK>x</b></p></object>",
+        "<marquee><font class=kK>x</marquee>",
+        "<template></b><p>x</template>",
+        "<select><option>x<optgroup><option>y</select>",
+        "<select><option>x<option>y</option>z</select>",
+        "<svg><path/><g><a>x</a></g></svg>",
+        "<svg><title>x</title></svg>",
+        "<math><mi>x</mi><mrow></mrow></math>",
+        "<svg/>",
+    ];
+    prop::collection::vec(prop::sample::select(pieces.to_vec()), 1..16).prop_map(|pieces| pieces.concat())
+}
+
 /// Des morceaux au hasard, avec un numéro unique par balise.
 fn document() -> impl Strategy<Value = String> {
-    let parts = prop::collection::vec(prop_oneof![2 => piece(), 3 => tree()], 0..14);
+    let any_parts = prop::collection::vec(prop_oneof![2 => piece(), 3 => tree()], 0..14);
+    let parts = prop_oneof![2 => any_parts, 1 => links().prop_map(|part| vec![part])];
     (parts, 0_usize..12, any::<bool>()).prop_map(|(parts, paragraphs, first)| {
         let mut html = String::from(if first { "<p>" } else { "" });
         for (n, part) in parts.concat().split("kK").enumerate() {

@@ -9,7 +9,8 @@
 //! ouverte **jusqu'à la fin du document**, sauf si sa fermeture est certaine, c'est-à-dire si tout ce qui la sépare de
 //! sa balise fermante est exactement équilibré (chaque élément ouvert y est fermé, dans l'ordre). Alors, quel que soit
 //! l'état de l'analyse avant elle, il ne reste ni bloc, ni cellule de tableau au-dessus d'elle, et la norme la retire.
-//! Au premier déséquilibre, tout ce qui est ouvert à cet endroit est compté jusqu'à la fin. Trop compter ne coûte que
+//! Au premier déséquilibre, tout ce qui est ouvert à cet endroit est compté jusqu'à la fin, sauf le dernier `<a>`
+//! (`Copies::close_link`). Trop compter ne coûte que
 //! la mise en forme : le texte de l'email s'affiche. Vérifié contre l'analyseur réel par
 //! `prop_p1_t6_copies_never_underestimated`.
 
@@ -17,7 +18,7 @@ use std::collections::HashMap;
 
 use domain::limits;
 
-use crate::html_nest::{IDENTICAL_KEPT, Nest};
+use crate::html_nest::{IDENTICAL_KEPT, Kind, Nest, kind};
 
 /// Mémoire d'un élément recopié (nœud de l'arbre, place chez son parent, balises écrites), arrondie au-dessus.
 const ELEMENT_BYTES: usize = 384;
@@ -30,6 +31,8 @@ const ADOPTION_ROUNDS: usize = 8;
 
 const FORMATTING: [&str; 14] =
     ["a", "nobr", "b", "big", "code", "em", "font", "i", "s", "small", "strike", "strong", "tt", "u"];
+/// Rang de `a` dans `FORMATTING`.
+const LINK: usize = 0;
 /// `<a>` et `<nobr>` ne s'imbriquent pas : en ouvrir un ferme de force le précédent (les deux premiers de `FORMATTING`).
 const NEVER_NESTED: usize = 2;
 /// Ignorées par l'analyse d'un fragment.
@@ -40,9 +43,14 @@ const VOID: [&str; 18] = [
 ];
 /// Le contenu est du texte jusqu'à la balise fermante.
 const RAW: [&str; 9] = ["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"];
-/// À partir d'elles, l'équilibre ne prouve plus rien : `object` et consorts cachent la mise en forme déjà ouverte à sa
-/// balise fermante ; dans `svg` et `math`, d'autres règles s'appliquent.
+/// Sauf si leur contenu est simple (`Copies::region`), l'équilibre ne prouve plus rien après elles : `object` et consorts
+/// cachent la mise en forme déjà ouverte à sa balise fermante ; dans `svg` et `math`, d'autres règles s'appliquent.
 const OPAQUE: [&str; 8] = ["applet", "marquee", "object", "template", "select", "plaintext", "svg", "math"];
+/// Les balises en ligne qui font sortir l'analyse d'un dessin (`svg`, `math`) ou y ramènent du HTML ; les autres sont dans
+/// `FORMATTING`, `VOID` et `IGNORED`, ou ne sont pas en ligne (`html_nest::kind`).
+const DRAWING_BREAKING: [&str; 7] = ["ruby", "span", "sub", "sup", "var", "annotation-xml", "foreignobject"];
+/// Dans un dessin, leur texte suit les règles du HTML : il y rouvre la mise en forme.
+const DRAWING_TEXT: [&str; 7] = ["title", "desc", "mi", "mo", "mn", "ms", "mtext"];
 
 /// Quand on ne sait plus où commencent les balises : attributs au plus dans toute la suite.
 const UNSURE_ATTRIBUTES: usize = 8_192;
@@ -70,10 +78,16 @@ struct Open<'a> {
 struct Tag<'a> {
     name: &'a str,
     closing: bool,
+    /// Finit par `/>` : dans un dessin seulement, l'élément est déjà fermé.
+    self_closing: bool,
     cost: usize,
     /// La balise entière : deux balises de même texte sont identiques pour la norme.
     whole: &'a str,
     rest: &'a str,
+}
+
+fn named(name: &str, names: &[&str]) -> bool {
+    names.iter().any(|other| other.eq_ignore_ascii_case(name))
 }
 
 fn is_space(byte: u8) -> bool {
@@ -116,6 +130,7 @@ fn read_tag(html: &str) -> (Option<Tag<'_>>, usize) {
                 let tag = html.split_at_checked(i + 1).zip(name).map(|((whole, rest), name)| Tag {
                     name,
                     closing,
+                    self_closing: whole.ends_with("/>") && !matches!(at, At::Unquoted),
                     cost,
                     whole,
                     rest,
@@ -180,6 +195,8 @@ struct Copies<'a> {
     /// Combien de balises de même texte, parmi elles.
     identical: HashMap<&'a str, usize>,
     held: [u32; FORMATTING.len()],
+    /// Le dernier `<a>` encore compté : la balise, le coût d'une copie, et ce qui la suit.
+    link: Option<(&'a str, usize, &'a str)>,
     /// Ouvertes dans `open`, par sorte.
     nested: [u32; FORMATTING.len()],
     /// Événements après lesquels une balise ouverte a pu être retirée avant sa fermeture : celle-ci agira alors sur une
@@ -205,7 +222,7 @@ impl<'a> Copies<'a> {
     }
 
     fn start(&mut self, tag: &Tag<'a>) {
-        let is = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(tag.name));
+        let is = |names: &[&str]| named(tag.name, names);
         // Toute balise ouvrante rouvre au plus une fois ce qui était fermé de force.
         self.charge(1);
         if is(&OPAQUE) {
@@ -214,7 +231,7 @@ impl<'a> Copies<'a> {
         }
         let parent = self.open.last();
         let place = parent.map_or(Place::Flow, |p| p.place);
-        let within = |names: &[&str]| parent.is_some_and(|p| names.iter().any(|n| n.eq_ignore_ascii_case(p.name)));
+        let within = |names: &[&str]| parent.is_some_and(|p| named(p.name, names));
         let (place, orderly) = if is(&["table"]) {
             (Place::Table, place == Place::Flow)
         } else if is(&["td", "th"]) {
@@ -237,6 +254,11 @@ impl<'a> Copies<'a> {
         let formatting = FORMATTING.iter().position(|name| name.eq_ignore_ascii_case(tag.name));
         if let Some(kind) = formatting {
             self.start_formatting(kind);
+            if kind == LINK {
+                // La norme retire toujours le `<a>` précédent.
+                self.close_link(tag);
+                self.link = Some((tag.whole, tag.cost, tag.rest));
+            }
             self.nest.formatting(tag.whole, !self.opaque);
             let identical = self.identical.entry(tag.whole).or_default();
             *identical += 1;
@@ -248,7 +270,7 @@ impl<'a> Copies<'a> {
             }
         }
         if self.opaque {
-            self.nest.start_opaque(tag.name);
+            self.nest.start(tag.name, Kind::Unsure);
         } else if is(&["hr"]) {
             self.nest.close_paragraph();
         } else if is(&["col"]) {
@@ -256,7 +278,7 @@ impl<'a> Copies<'a> {
         } else if is(&VOID) {
             self.nest.text();
         } else if !is(&IGNORED) {
-            self.nest.start(tag.name);
+            self.nest.start(tag.name, kind(tag.name));
         }
         self.depth = self.depth.max(self.nest.depth());
         if self.opaque || is(&VOID) || is(&IGNORED) {
@@ -286,7 +308,7 @@ impl<'a> Copies<'a> {
     }
 
     fn end(&mut self, tag: &Tag<'a>) {
-        let is = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(tag.name));
+        let is = |names: &[&str]| named(tag.name, names);
         if is(&["br"]) {
             // `</br>` se lit `<br>`.
             self.nest.text();
@@ -303,6 +325,9 @@ impl<'a> Copies<'a> {
             if formatting {
                 self.charge(ADOPTION_ROUNDS);
             }
+            if is(&["a"]) {
+                self.close_link(tag);
+            }
             return self.unbalanced();
         };
         let Some((kind, cost)) = closed.formatting else { return };
@@ -311,7 +336,13 @@ impl<'a> Copies<'a> {
         } else {
             self.nest.formatting_closed(closed.whole);
         }
-        if let Some(identical) = self.identical.get_mut(closed.whole) {
+        self.forget(kind, closed.whole, cost);
+    }
+
+    /// Une balise de mise en forme n'est plus ouverte, et ne sera plus rouverte.
+    fn forget(&mut self, kind: usize, whole: &'a str, cost: usize) {
+        self.link = self.link.filter(|_| kind != LINK);
+        if let Some(identical) = self.identical.get_mut(whole) {
             if *identical <= IDENTICAL_KEPT {
                 self.pending = self.pending.saturating_sub(cost);
             }
@@ -322,6 +353,67 @@ impl<'a> Copies<'a> {
                 *count = count.saturating_sub(1);
             }
         }
+    }
+
+    /// `<a>` ou `</a>` mal placé (`tag`). La norme sort le dernier `<a>` d'un bloc à chaque tour : s'il y a moins de blocs
+    /// que de tours, et ni tableau ni cellule entre les deux (`<t`, `<c`), il n'est plus ouvert et ne sera plus rouvert.
+    fn close_link(&mut self, tag: &Tag<'a>) {
+        let Some((whole, cost, after)) = self.link.take().filter(|_| !self.opaque) else { return };
+        let between = after.get(..after.len().saturating_sub(tag.rest.len())).unwrap_or(after);
+        if between.matches('<').count() <= ADOPTION_ROUNDS
+            && !["<t", "<T", "<c", "<C"].iter().any(|t| between.contains(t))
+        {
+            self.nest.formatting_closed(whole);
+            self.forget(LINK, whole, cost);
+        }
+    }
+
+    /// Lit d'un coup l'élément `OPAQUE` ouvert par `opened`, et rend ce qui le suit, si sa balise fermante remet à coup sûr
+    /// l'analyse dans l'état d'avant lui. Un échec rend la suite opaque : une seule lecture de trop par document.
+    fn region(&mut self, opened: &Tag<'a>) -> Option<&'a str> {
+        if self.opaque || !named(opened.name, &OPAQUE) {
+            return None;
+        }
+        let (drawing, list) = (named(opened.name, &["svg", "math"]), named(opened.name, &["select"]));
+        let (mut open, mut rest, mut content, mut pieces) = (vec![opened.name], opened.rest, "", 1_usize);
+        while let Some(parent) = open.last().copied().filter(|_| !(drawing && opened.self_closing)) {
+            let markup = rest.get(rest.find('<')?..)?;
+            pieces += 1;
+            if markup.starts_with("<!--") {
+                rest = skip_markup(markup)?;
+                continue;
+            }
+            let tag = self.read(markup).filter(|tag| tag.name.starts_with(|c: char| c.is_ascii_alphabetic()))?;
+            rest = tag.rest;
+            if tag.closing && tag.name.eq_ignore_ascii_case(parent) {
+                content = opened.rest.get(..opened.rest.len() - markup.len())?;
+                open.pop();
+                continue;
+            }
+            let (kind, any) = (kind(tag.name), |lists: &[&[&str]]| lists.iter().any(|names| named(tag.name, names)));
+            let refused = if drawing {
+                let html = named(parent, &DRAWING_TEXT) || (self.pending > 0 && any(&[&DRAWING_TEXT]));
+                let breaking = kind != Kind::Inline || any(&[&DRAWING_BREAKING, &FORMATTING, &VOID, &IGNORED]);
+                tag.closing || html || breaking
+            } else if list {
+                !any(&[&["option", "optgroup"]])
+            } else {
+                matches!(kind, Kind::Table | Kind::Row | Kind::Cell | Kind::Form) || any(&[&RAW, &OPAQUE, &["col"]])
+            };
+            if refused {
+                return None;
+            }
+            if drawing && !tag.self_closing {
+                open.push(tag.name);
+            }
+        }
+        // Dans une liste de choix, la mise en forme d'avant se rouvre. Ailleurs, elle n'entre pas, et rien ne sort.
+        self.charge(if list { pieces.saturating_mul(2) } else { 1 });
+        self.nest.text();
+        let inside = if drawing { Cost { copied_bytes: 0, depth: pieces, attributes: 0 } } else { cost(content) };
+        self.total = self.total.saturating_add(inside.copied_bytes);
+        self.depth = self.depth.max(self.nest.depth().saturating_add(inside.depth).saturating_add(1));
+        Some(rest)
     }
 
     /// Lit la balise au début de `html`.
@@ -399,6 +491,8 @@ impl<'a> Copies<'a> {
                         None => return,
                     },
                 }
+            } else if let Some(after) = self.region(&tag) {
+                rest = after;
             } else {
                 self.start(&tag);
             }
