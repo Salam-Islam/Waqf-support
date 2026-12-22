@@ -284,13 +284,19 @@ combinants, des diacritiques arabes (tashkil) et du tatweel ; latin accentué �
 (propriété `prop_arabic_normalize_idempotent`), elle ne fait jamais grandir le texte. La forme normalisée de l'objet, du nom et des
 adresses du contact et du texte des messages est **stockée** (colonnes générées `*_search`). La page « Demandes » cherche les mots
 normalisés comme une suite (`strpos`) dans ces colonnes, avec les filtres
-`tag:`, `lang:` et `from:` (`domain::search::Query`) ; sans index, bornée par la période et 200 résultats.
+`tag:`, `lang:` et `from:` (`domain::search::Query`) ; bornée par la période et 200 résultats, les plus récentes d'abord.
 
-**Prévu** (P2-T5b) — le reste du paragraphe. Aucune colonne `tsvector`, aucune extension `pg_trgm` n'existe dans les migrations.
+**Existe** (P2-T5b, migration 0065, sans extension) : un index GIN (classe intégrée des tableaux) sur les trigrammes
+(`search_trigrams`, suites de 3 caractères) de chaque forme stockée. La fonction SQL `search_hits` donne les demandes dont
+un texte contient tous les trigrammes des mots, puis garde celles qui contiennent vraiment la suite (`strpos`) ; elle
+interdit la lecture séquentielle (`enable_seqscan = off`, limité à la fonction) parce qu'une lecture séquentielle
+recalculerait les trigrammes de chaque ligne. Mots de moins de 3 caractères : sans index, comme en P2-T5a. Mesure :
+100 000 messages, de 3 ms (mot rare) à 160 ms (mot présent partout) en dev.
 
-- Colonnes `tsvector` générées par langue : `french`, `english`, `simple` pour l'arabe, sur la forme normalisée.
-- `pg_trgm` pour les fautes de frappe et les noms (création en superutilisateur, livraison à part) ; `unaccent` n'est plus nécessaire, `search_normalize` retire déjà les accents.
-- Classement : `ts_rank_cd` + bonus titre + bonus produit courant.
+Écartés (DECISIONS du 22 déc. 2026) : `tsvector` par langue (la lemmatisation et le découpage en mots changeraient le
+sens « suite de caractères » : « مسجد » ne trouverait plus « المسجد ») et `pg_trgm` (superutilisateur, livraison à part).
+**Prévu, sans tâche** : tolérance aux fautes de frappe et classement par pertinence, si l'usage le demande.
+
 - **Plus tard** (si besoin, ADR) : `pgvector` pour une recherche sémantique.
 
 ## 9. Interface web
@@ -321,7 +327,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
 | POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
-| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée sans index, filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a ; plein texte : **Prévu**, P2-T5b) |
+| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index de trigrammes), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
 | POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |

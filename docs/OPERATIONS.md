@@ -63,6 +63,16 @@ Base (P0-T9b) :
   Place : `body_search` occupe à peu près autant que le texte des messages, en permanence, et la réécriture demande une copie
   entière de chaque table le temps de la migration. Restauration : `pg_dump` ne sauvegarde pas les colonnes générées, `pg_restore` les
   recalcule ligne par ligne au même débit ; l'exercice de restauration le compte dans sa durée.
+- Migration 0065 (P2-T5b, index de recherche, sans extension ni superutilisateur : `app migrate` suffit) : elle construit quatre
+  index GIN de trigrammes (`conversations`, `contacts`, `contact_emails`, `messages`). Ils sont créés dans la transaction de la
+  migration. `CREATE INDEX CONCURRENTLY` ne peut pas tourner dans une transaction ; sqlx envoie un fichier en un seul envoi, que
+  PostgreSQL exécute en une transaction dès qu'il contient plusieurs commandes (vérifié), même marqué `-- no-transaction`. Il
+  faudrait donc un fichier par index, et un échec laisserait un index invalide à retirer à la main : écarté au volume actuel. Pendant la construction, les
+  **écritures** de la table attendent (verrou `SHARE`), les lectures continuent. Débit mesuré en dev : environ 0,5 ms de calcul par
+  Kio de texte, plus l'écriture de l'index (100 000 messages de 200 caractères : environ 30 s sur une machine partagée) ; sur le
+  staging (peu de messages), quelques secondes. Sur une grosse base, prévoir une fenêtre annoncée (les écritures de messages et de
+  demandes attendent la fin de la construction). Place : l'index des messages occupe de la moitié à l'équivalent du texte des
+  messages. Ensuite, chaque message écrit paie l'index (environ 2 ms pour 4 Kio).
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
@@ -339,7 +349,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   `cargo test -p testkit --test search_normalize` (il dit quels caractères ont changé) ; si PostgreSQL a changé, recalculer les formes
   stockées (`ALTER TABLE messages ALTER COLUMN body_search SET EXPRESSION AS (public.search_normalize(body_text))`, de même pour
   `conversations.subject_search`, `contacts.name_search`, `contact_emails.email_search` ; chaque commande réécrit la table) puis
-  réindexer les index de recherche (P2-T5b).
+  réindexer les index de recherche (`REINDEX INDEX CONCURRENTLY` sur `messages_body_trigrams_idx`,
+  `conversations_subject_trigrams_idx`, `contacts_name_trigrams_idx`, `contact_emails_email_trigrams_idx`, P2-T5b).
 - Toujours : un changement = une PR = un déploiement réversible.
 
 ### Inventaire des actifs et moyen de savoir s'ils sont vulnérables

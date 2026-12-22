@@ -1,7 +1,7 @@
 //! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2, CIBLE écran 09) : quelques mots cherchés comme une suite, puis
 //! un seul regroupement à la fois. P2-T5a (F-SEARCH-1) : mots et texte cherché passent par la même normalisation
-//! (`normalize`, et `search_normalize` dans la base), filtres `tag:` `lang:` `from:` (`Query`). L'index plein texte
-//! viendra avec P2-T5b ; ce module ne fait que lire l'entrée et ranger des résultats déjà bornés.
+//! (`normalize`, et `search_normalize` dans la base), filtres `tag:` `lang:` `from:` (`Query`). L'index (trigrammes,
+//! P2-T5b) est dans la base ; ce module ne fait que lire l'entrée et ranger des résultats déjà bornés.
 
 use std::time::Duration;
 
