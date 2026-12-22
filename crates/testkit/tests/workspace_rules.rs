@@ -198,6 +198,33 @@ fn ac_p0_t5c_sql_never_built_at_runtime() -> TestResult {
     Ok(())
 }
 
+/// P2-T2c : `sqlx::migrate!` embarque les migrations à la compilation sans suivre leur dossier. Toute crate qui l'appelle
+/// a un `build.rs` qui demande de recompiler quand ce dossier change ; sinon une migration ajoutée laisserait les tests
+/// (base modèle de `testkit`) ou le binaire (`store`) sur l'ancienne liste.
+#[test]
+fn ac_p2_t2c_migrate_macro_rebuilds_on_new_migration() -> TestResult {
+    let mut checked = 0;
+    for (path, text) in &production_sources()? {
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find("sqlx::migrate!(\"") {
+            let after = &rest[start + "sqlx::migrate!(\"".len()..];
+            let Some(end) = after.find('"') else { return Err(format!("appel illisible : {}", path.display()).into()) };
+            let dir = after[..end].trim_start_matches("./");
+            let krate = path.ancestors().find(|p| p.join("Cargo.toml").is_file()).ok_or("crate introuvable")?;
+            let build = std::fs::read_to_string(krate.join("build.rs")).unwrap_or_default();
+            assert!(
+                build.contains(&format!("cargo:rerun-if-changed={dir}\"")),
+                "{} : `sqlx::migrate!(\"{dir}\")` sans `cargo:rerun-if-changed={dir}` dans build.rs",
+                path.display()
+            );
+            checked += 1;
+            rest = &after[end..];
+        }
+    }
+    assert!(checked >= 2, "appels à sqlx::migrate! introuvables ({checked})");
+    Ok(())
+}
+
 /// ADR 0017 : `ring` a quitté le projet (aucun échange de clés post-quantique) ; un retour, même indirect, se voit ici.
 /// On lit l'arbre compilé (`cargo tree`, fonctionnalités comprises) : `Cargo.lock` et `cargo metadata` gardent `ring`, dépendance
 /// optionnelle de rustls-webpki, qui n'est jamais compilée.

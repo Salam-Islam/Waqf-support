@@ -13,7 +13,9 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 async fn describe(pool: &PgPool) -> R<Vec<String>> {
     let mut lines: Vec<String> = sqlx::query_scalar(
         "SELECT 'db ' || pg_get_userbyid(datdba) || ' ' || pg_encoding_to_char(encoding) || ' ' || datcollate || ' '
-                || datctype || ' ' || datlocprovider::text || ' ' || datallowconn || ' ' || datconnlimit || ' ' || datistemplate
+                || datctype || ' ' || datlocprovider::text || ' ' || coalesce(datlocale, '') || ' ' || datallowconn || ' '
+                || datconnlimit || ' ' || datistemplate || ' ' || (SELECT spcname FROM pg_tablespace WHERE oid = dattablespace)
+                || ' ' || coalesce(shobj_description(oid, 'pg_database'), '')
            FROM pg_database WHERE datname = current_database()
          UNION ALL
          SELECT 'db acl ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END || ' ' || a.privilege_type || ' '
@@ -193,10 +195,13 @@ async fn ac_p2_t2c_interrupted_build_is_restarted() -> R {
     let migrator = Migrator::with_migrations(vec![migration(1, &format!("CREATE TABLE built (id int); -- {unique}"))]);
     let template = db::template_name(&mut conn, &migrator).await?;
     let build = format!("{}_build", template.as_str());
+    // Sous le verrou : le nettoyage d'un autre test retirerait sinon cette construction pendant qu'on la prépare.
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::TEMPLATE_LOCK).execute(&mut conn).await?;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{build}\""))).execute(&mut conn).await?;
     let mut half_built = PgConnection::connect_with(&db::admin_options()?.database(&build)).await?;
     sqlx::query("CREATE TABLE built (id int)").execute(&mut half_built).await?;
     half_built.close().await?;
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(db::TEMPLATE_LOCK).execute(&mut conn).await?;
 
     let ensured = db::ensure_template(&mut conn, &migrator).await?;
     let copy = db::copy_template(&mut conn, &ensured).await?;
@@ -235,4 +240,71 @@ fn ac_p2_t2c_db_name_refuses_unsafe_characters() {
             "nom refusé : {good:?}"
         );
     }
+}
+
+async fn create_database(conn: &mut PgConnection, name: &DbName) -> R {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{}\"", name.as_str()))).execute(&mut *conn).await?;
+    Ok(())
+}
+
+async fn random_hex(conn: &mut PgConnection) -> R<String> {
+    Ok(sqlx::query_scalar("SELECT md5(gen_random_uuid()::text)").fetch_one(&mut *conn).await?)
+}
+
+/// Nettoyage des bases laissées par un processus tué : seules les copies et modèles abandonnés (sans session, plus
+/// vieux que le seuil) et les constructions interrompues sont proposés ; jamais une base en usage, le modèle courant
+/// ni une base d'un autre nom.
+#[tokio::test]
+async fn ac_p2_t2c_stale_databases_only_abandoned_ones() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    // Sous le verrou : le nettoyage des autres tests retirerait sinon les constructions créées ici.
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::TEMPLATE_LOCK).execute(&mut conn).await?;
+    let copy = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
+    let other_template = DbName::parse(&format!("waqf_tpl_{}", random_hex(&mut conn).await?))?;
+    let build = DbName::parse(&format!("waqf_tpl_{}_build", random_hex(&mut conn).await?))?;
+    let in_use = DbName::parse(&format!("waqf_test_{}", random_hex(&mut conn).await?))?;
+    let current = DbName::parse(&format!("waqf_tpl_{}", random_hex(&mut conn).await?))?;
+    let unrelated = DbName::parse(&format!("waqf_test_{}_x", random_hex(&mut conn).await?))?;
+    let all = [&copy, &other_template, &build, &in_use, &current, &unrelated];
+    for name in all {
+        create_database(&mut conn, name).await?;
+    }
+    let session = PgConnection::connect_with(&db::admin_options()?.database(in_use.as_str())).await?;
+
+    let any_age = db::stale_databases(&mut conn, &current, 0).await?;
+    let old_only = db::stale_databases(&mut conn, &current, db::STALE_AFTER_SECS).await?;
+
+    session.close().await?;
+    for name in all {
+        db::drop_unused_database(&mut conn, name).await?;
+    }
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(db::TEMPLATE_LOCK).execute(&mut conn).await?;
+    let mine = |list: &[DbName]| -> Vec<String> {
+        list.iter().filter(|n| all.contains(n)).map(|n| n.as_str().to_owned()).collect()
+    };
+    let mut expected = vec![copy.as_str().to_owned(), other_template.as_str().to_owned(), build.as_str().to_owned()];
+    expected.sort();
+    assert_eq!(mine(&any_age), expected, "bases proposées sans seuil d'âge");
+    assert_eq!(mine(&old_only), vec![build.as_str().to_owned()], "bases récentes proposées avec le seuil d'une heure");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t2c_unused_database_dropped_never_a_connected_one() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let free = DbName::parse(&format!("waqf_test_{}_free", random_hex(&mut conn).await?))?;
+    let busy = DbName::parse(&format!("waqf_test_{}_busy", random_hex(&mut conn).await?))?;
+    create_database(&mut conn, &free).await?;
+    create_database(&mut conn, &busy).await?;
+    let session = PgConnection::connect_with(&db::admin_options()?.database(busy.as_str())).await?;
+    let dropped_free = db::drop_unused_database(&mut conn, &free).await;
+    let dropped_busy = db::drop_unused_database(&mut conn, &busy).await;
+    let exists = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)";
+    let free_left: bool = sqlx::query_scalar(exists).bind(free.as_str()).fetch_one(&mut conn).await?;
+    let busy_left: bool = sqlx::query_scalar(exists).bind(busy.as_str()).fetch_one(&mut conn).await?;
+    session.close().await?;
+    db::drop_unused_database(&mut conn, &busy).await?;
+    assert!(dropped_free.is_ok() && !free_left, "base libre non supprimée : {dropped_free:?}");
+    assert!(dropped_busy.is_err() && busy_left, "base en usage supprimée : {dropped_busy:?}");
+    Ok(())
 }

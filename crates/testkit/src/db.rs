@@ -23,8 +23,16 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 /// Les migrations de production, embarquées à la compilation (même dossier que les tests de `store`).
 pub static MIGRATOR: Migrator = sqlx::migrate!("../store/migrations");
 
-/// Clé du verrou consultatif qui sérialise la création du modèle entre processus (« waqftpl » en ASCII).
-const TEMPLATE_LOCK: i64 = 0x0077_6171_6674_706c;
+/// Clé du verrou consultatif qui sérialise la création du modèle et le nettoyage entre processus (« waqftpl » en ASCII).
+pub const TEMPLATE_LOCK: i64 = 0x0077_6171_6674_706c;
+
+/// Version du procédé de construction du modèle, comprise dans l'empreinte : à changer quand la construction change
+/// (réglages, droits) pour que les modèles déjà construits ne servent plus.
+const TEMPLATE_RECIPE_VERSION: &str = "1";
+
+/// Âge (en secondes, depuis sa création) au-delà duquel une base de test sans session est réputée abandonnée par un
+/// processus tué (Ctrl-C, délai de nextest, mémoire épuisée) : aucun test ne dure une heure.
+pub const STALE_AFTER_SECS: i64 = 3600;
 
 /// Connexions au plus par base de test, comme `#[sqlx::test]`.
 const TEST_POOL_MAX_CONNECTIONS: u32 = 5;
@@ -109,9 +117,10 @@ pub fn admin_options() -> Result<PgConnectOptions, sqlx::Error> {
 }
 
 /// Nom du modèle pour ces migrations : `waqf_tpl_` suivi de 32 chiffres hexadécimaux (empreinte MD5, calculée par
-/// PostgreSQL, des versions et sommes de contrôle). Une migration changée, ajoutée ou retirée change le nom.
+/// PostgreSQL, de la version du procédé, des versions et sommes de contrôle). Une migration changée, ajoutée ou retirée
+/// change le nom.
 pub async fn template_name(conn: &mut PgConnection, migrator: &Migrator) -> Result<DbName, sqlx::Error> {
-    let mut fingerprint = String::new();
+    let mut fingerprint = format!("recette {TEMPLATE_RECIPE_VERSION};");
     for migration in migrator.iter() {
         fingerprint.push_str(&format!("{}:{}:", migration.version, migration.migration_type.label()));
         for byte in migration.checksum.iter() {
@@ -126,14 +135,59 @@ pub async fn template_name(conn: &mut PgConnection, migrator: &Migrator) -> Resu
 
 /// Crée le modèle s'il n'existe pas encore, sous verrou : construit sous `<modèle>_build` puis renommé, il n'existe sous
 /// son nom final que complet. Une construction interrompue (processus tué) est reprise de zéro au prochain appel.
+/// Sous le même verrou, avant : les bases abandonnées sont retirées (`stale_databases`).
 pub async fn ensure_template(conn: &mut PgConnection, migrator: &Migrator) -> Result<DbName, sqlx::Error> {
     let template = template_name(conn, migrator).await?;
     sqlx::query("SELECT pg_advisory_lock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
-    let built = build_template_if_missing(conn, migrator, &template).await;
-    // Libéré aussi en cas d'échec ; la fermeture de la connexion le libérerait de toute façon.
-    sqlx::query("SELECT pg_advisory_unlock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
+    let built = clean_then_build(conn, migrator, &template).await;
+    // Libéré aussi en cas d'échec ; la fermeture de la connexion le libérerait de toute façon. L'erreur de construction,
+    // la plus utile, passe avant celle de la libération.
+    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await;
     built?;
+    unlocked?;
     Ok(template)
+}
+
+async fn clean_then_build(conn: &mut PgConnection, migrator: &Migrator, template: &DbName) -> Result<(), sqlx::Error> {
+    for stale in stale_databases(conn, template, STALE_AFTER_SECS).await? {
+        // Une base retrouvée en usage entre-temps reste : son échec ne fait pas échouer le test.
+        let _ = drop_unused_database(conn, &stale)
+            .await
+            .inspect_err(|e| eprintln!("base abandonnée {} non supprimée : {e}", stale.as_str()));
+    }
+    build_template_if_missing(conn, migrator, template).await
+}
+
+/// Bases laissées par un processus de test tué, sans session connectée : copies `waqf_test_*` et modèles `waqf_tpl_*`
+/// d'une autre empreinte que `current`, créés depuis plus de `older_than_secs` secondes (date du fichier `PG_VERSION`
+/// écrit à la création de la base, lue par `pg_stat_file`, réservé au superutilisateur) ; constructions `*_build`
+/// quel que soit leur âge (une construction ne se fait que sous le verrou). Aucune autre base, `waqf` comprise.
+pub async fn stale_databases(
+    conn: &mut PgConnection,
+    current: &DbName,
+    older_than_secs: i64,
+) -> Result<Vec<DbName>, sqlx::Error> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT d.datname::text FROM pg_database d
+          WHERE d.datname <> $1
+            AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datid = d.oid)
+            AND (d.datname ~ '^waqf_tpl_[0-9a-f]{32}_build$'
+                 OR ((d.datname ~ '^waqf_test_[0-9a-f]{32}$' OR d.datname ~ '^waqf_tpl_[0-9a-f]{32}$')
+                     AND (pg_stat_file(format('base/%s/PG_VERSION', d.oid), true)).modification
+                         < now() - make_interval(secs => $2)))
+          ORDER BY d.datname",
+    )
+    .bind(current.as_str())
+    .bind(older_than_secs as f64)
+    .fetch_all(&mut *conn)
+    .await?;
+    names.iter().map(|name| DbName::parse(name)).collect()
+}
+
+/// Supprime une base sans fermer de session : échoue si quelqu'un y est connecté (contrairement à la garde `TestDb`).
+pub async fn drop_unused_database(conn: &mut PgConnection, name: &DbName) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE IF EXISTS \"{}\"", name.as_str()))).execute(&mut *conn).await?;
+    Ok(())
 }
 
 async fn build_template_if_missing(
@@ -148,7 +202,7 @@ async fn build_template_if_missing(
     drop_database(conn, &build).await?;
     sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{}\"", build.as_str()))).execute(&mut *conn).await?;
     let mut build_conn = PgConnection::connect_with(&admin_options()?.database(build.as_str())).await?;
-    migrator.run_direct(None, &mut build_conn, false).await?;
+    migrator.run(&mut build_conn).await?;
     build_conn.close().await?;
     // Plus aucune connexion n'est admise sur le modèle : une connexion oubliée ferait échouer chaque copie.
     sqlx::raw_sql(AssertSqlSafe(format!("ALTER DATABASE \"{}\" WITH ALLOW_CONNECTIONS false", build.as_str())))
