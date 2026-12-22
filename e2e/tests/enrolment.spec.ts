@@ -2489,6 +2489,30 @@ test("ac_p1_t21_search_keyboard_and_preview", async ({ browser }, info) => {
   }
 });
 
+test("ac_p2_t5_search_normalized_and_filter_error", async ({ browser }, info) => {
+  // P2-T5a (AC-SEARCH-1-1, AC-SEARCH-1-2) : dans un navigateur, en arabe, une recherche avec harakat trouve un texte
+  // sans harakat (« مَسْجِد » trouve « المسجد ») ; un filtre mal formé est dit, le texte reste, rien n'est cherché. Axe vert.
+  const word = `qindil${Date.now()}`;
+  const number = replyableConversation(`المسجد ${word}`);
+  const { context, tab } = await signedInTab(browser, info, { language: "ar", colorScheme: "dark" });
+  await tab.goto("/search");
+  const field = tab.locator("#search-q");
+  await field.fill(`مَسْجِد ${word}`);
+  await field.press("Enter");
+  await expect(tab.locator("a.res")).toHaveCount(1);
+  await expect(tab.locator("a.res").first()).toHaveAttribute("href", `/c/WS-${number}`);
+  await expect(tab.getByRole("alert")).toHaveCount(0);
+  await field.fill(`${word} lang:arabe`);
+  await field.press("Enter");
+  await expect(tab.getByRole("alert")).toContainText("المرشح lang: غير صحيح");
+  await expect(field).toHaveValue(`${word} lang:arabe`);
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(tab.locator("a.res")).toHaveCount(0);
+  const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations.map((v) => `${v.id} (${v.nodes.length})`)).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t21_bulk_keyboard_and_mouse", async ({ browser }, info) => {
   // P1-T21e2 (CIBLE écran 09) : cocher une ligne à la souris et une autre avec « x » fait paraître les gestes et leur
   // nombre ; une demande de deux groupes est cochée dans les deux ; « Étiqueter » revient sur la même recherche avec le

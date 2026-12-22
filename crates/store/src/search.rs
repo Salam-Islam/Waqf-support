@@ -1,11 +1,14 @@
-//! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2), en lecture seule. Les mots sont cherchés tels quels, sans tenir
-//! compte de la casse (`lower`, règles Unicode de la base), dans l'objet, le nom et les adresses du contact, et le texte
+//! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2), en lecture seule. Les mots, déjà normalisés par
+//! `domain::search::Query`, sont cherchés tels quels dans la forme normalisée stockée (colonnes `*_search` calculées
+//! par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact, et le texte
 //! des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une réponse
 //! annulée ou en échec ; jamais une demande indésirable. `strpos` ne connaît pas de joker : `%` et `_` sont des
-//! caractères. Sans index (P2-T5 apportera le plein texte) : la période et `limits::SEARCH_RESULTS_MAX` bornent la lecture.
+//! caractères. Filtres `tag:` (slug), `lang:` (langue de la demande) et `from:` (une adresse du contact), F-SEARCH-1.
+//! Sans index (P2-T5b apportera le plein texte) : la période et `limits::SEARCH_RESULTS_MAX` bornent la lecture.
 
-use domain::search::SearchText;
-use domain::{Timestamp, limits};
+use domain::search::Query;
+use domain::tag::TagSlug;
+use domain::{EmailAddress, Locale, Timestamp, limits};
 use sqlx::PgConnection;
 
 use crate::conversation::RepoError;
@@ -41,24 +44,25 @@ pub struct SearchPage {
     pub more: bool,
 }
 
-pub async fn find(
-    conn: &mut PgConnection,
-    text: Option<&SearchText>,
-    since: Option<Timestamp>,
-) -> Result<SearchPage, RepoError> {
+pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestamp>) -> Result<SearchPage, RepoError> {
     let mut rows: Vec<SearchRow> = sqlx::query_as(
         "WITH hit AS (
            SELECT c.id FROM conversations c
            WHERE c.status <> 'spam'
              AND ($2::bigint IS NULL OR c.updated_at >= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
-             AND ($1::text IS NULL OR strpos(lower(c.subject), lower($1)) > 0
+             AND ($1::text IS NULL OR strpos(c.subject_search, $1) > 0
                   OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id
-                             AND strpos(lower(coalesce(ct.display_name, '')), lower($1)) > 0)
+                             AND strpos(ct.name_search, $1) > 0)
                   OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                             AND strpos(lower(ce.email::text), lower($1)) > 0)
+                             AND strpos(ce.email_search, $1) > 0)
                   OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
                              AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
-                             AND strpos(lower(m.body_text), lower($1)) > 0))
+                             AND strpos(m.body_search, $1) > 0))
+             AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t JOIN tags g ON g.id = t.tag_id
+                                              WHERE t.conversation_id = c.id AND g.slug = $6))
+             AND ($7::text IS NULL OR c.language = $7)
+             AND ($8::text IS NULL OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                                              AND ce.email = $8::citext))
            ORDER BY c.updated_at DESC, c.id DESC
            LIMIT $3)
          SELECT c.number, c.subject, ct.display_name AS contact_name,
@@ -79,11 +83,14 @@ pub async fn find(
          LEFT JOIN agents a ON a.id = c.assignee_id
          ORDER BY c.updated_at DESC, c.id DESC",
     )
-    .bind(text.map(SearchText::as_str))
+    .bind(query.words())
     .bind(since.map(|t| t.as_unix_micros()))
     .bind(i64::from(limits::SEARCH_RESULTS_MAX) + 1)
     .bind(i32::from(limits::SEARCH_PREVIEW_CHARS))
     .bind(i64::try_from(limits::MAX_TAGS_PER_CONVERSATION).map_err(|_| RepoError::Corrupt)?)
+    .bind(query.tag().map(TagSlug::as_str))
+    .bind(query.lang().map(Locale::as_str))
+    .bind(query.from().map(EmailAddress::as_str))
     .fetch_all(conn)
     .await?;
     let more = rows.len() > usize::from(limits::SEARCH_RESULTS_MAX);
