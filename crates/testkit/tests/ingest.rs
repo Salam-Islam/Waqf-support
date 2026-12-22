@@ -514,7 +514,8 @@ async fn ac_p1_t13c_automatic_email_does_not_set_the_language() -> TestResult {
 
 /// P1-T13c3 : quand la réception fixe la langue d'une demande, elle le dit dans le journal de la demande
 /// (`LanguageChanged`, au nom du système), une seule fois : à l'ouverture, ou par le premier message concluant. Une
-/// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision.
+/// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision (ici deux messages reçus et une
+/// langue).
 #[tokio::test]
 async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -543,7 +544,7 @@ async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     let proven = ThreadDecision::Attach { conversation: id, via: ThreadVia::Token, sender: SenderCheck::Contact };
     ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, proven).await?;
     ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, proven).await?;
-    assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 1)]);
+    assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 3)]);
     assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
     Ok(())
 }

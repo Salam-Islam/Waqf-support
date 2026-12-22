@@ -348,10 +348,14 @@ async fn queued_reply(pool: &PgPool) -> TestResult<(ConversationId, MessageId)> 
     Ok((id, message))
 }
 
-/// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), puis la réservation.
+/// Comme le travailleur d'envoi : la retenue des boîtes en marche parallèle (transaction à part), les baux échus, puis la
+/// réservation.
 async fn claim_at(app: &PgPool, at: i64) -> TestResult<Option<send::Claimed>> {
     let (cap, now) = (testkit::send_worker_capability(), Timestamp::from_unix_micros(at)?);
     send::hold(app, &cap, now).await?;
+    for lost in send::lost(app, &cap, now).await? {
+        send::finish_lost(app, testkit::send_worker_capability(), &lost, now).await?;
+    }
     Ok(send::claim(app, &cap, now).await?)
 }
 
@@ -396,6 +400,86 @@ async fn ac_p1_t9b_lost_lease_never_resent() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 : entre la lecture des baux échus et leur classement, le travailleur a fini par inscrire son
+/// issue (ici une relance). Elle est gardée : la ligne n'est pas classée « résultat inconnu ».
+#[tokio::test]
+async fn ac_p1_t9_lost_send_keeps_an_outcome_written_meanwhile() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let late = Timestamp::from_unix_micros(T0 + 301 * SECOND)?;
+    assert_eq!(send::lost(&app, &testkit::send_worker_capability(), at_us(T0 + 299 * SECOND)?).await?, []);
+    let lost = send::lost(&app, &testkit::send_worker_capability(), late).await?;
+    assert_eq!(lost, std::slice::from_ref(&claimed));
+    let retry = Some(std::time::Duration::from_secs(60));
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "network", retry, late).await?;
+    send::finish_lost(&app, testkit::send_worker_capability(), &claimed, late).await?;
+    assert_eq!(outcome(&pool).await?, (Some("network".to_owned()), "queued".to_owned(), false, false));
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'PublicReplyFailed'").await?, 0);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (constat B11) : un travailleur revenu après son bail, alors qu'un humain a déjà renvoyé la
+/// réponse, n'inscrit pas d'échec : le renvoi reste en file et partira.
+#[tokio::test]
+async fn ac_p1_t9_late_failure_does_not_undo_a_human_resend() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let first = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none());
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let later = at_us(T0 + 400 * SECOND)?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, later).await?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &first, "smtp_permanent:550", None, later).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'queued'").await?, 1);
+    let again = claim_at(&app, T0 + 401 * SECOND).await?.ok_or("le renvoi doit partir")?;
+    assert_eq!(again.message_id, message.to_string());
+    Ok(())
+}
+
+fn at_us(micros: i64) -> TestResult<Timestamp> {
+    Ok(Timestamp::from_unix_micros(micros)?)
+}
+
+/// Audit du 22 déc. 2026 (B5) : les pages ouvertes sont prévenues d'un bail échu, d'un renvoi, d'une annulation et d'une
+/// retenue, sans attendre leur relecture périodique.
+#[tokio::test]
+async fn ac_p1_t8c_every_delivery_change_signals_open_pages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool).await?;
+    listener.listen("conv_changed").await?;
+    let mut signalled = async |what: &str| -> TestResult {
+        let signal = tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv()).await;
+        assert_eq!(signal.map_err(|_| format!("aucun signal : {what}"))??.payload(), id.to_string(), "{what}");
+        Ok(())
+    };
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    assert!(claim_at(&app, T0 + 301 * SECOND).await?.is_none());
+    signalled("bail échu").await?;
+    store::reply::resend_unknown(&app, &cap, &id, &message, at_us(T0 + 400 * SECOND)?).await?;
+    signalled("renvoi").await?;
+    sqlx::query("UPDATE outbox SET not_before = not_before + interval '1 hour' WHERE dead_at IS NULL")
+        .execute(&pool)
+        .await?;
+    store::reply::cancel_queued(&app, &cap, &id, &message, at_us(T0 + 401 * SECOND)?).await?;
+    signalled("annulation").await?;
+    let (decided, _) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam encore").await?;
+    signalled("mise en file").await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch' WHERE cancelled_at IS NULL AND dead_at IS NULL")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    assert!(claim_at(&app, T0 + 500 * SECOND).await?.is_none());
+    signalled("retenue").await?;
+    Ok(())
+}
+
 /// Un message annulé (ou déjà parti) ne se réserve plus.
 #[tokio::test]
 async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {
@@ -432,7 +516,7 @@ async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry() -> TestResult {
     let failure = SendFailure::Permanent { code: Some(550) };
     send::finish_failed(
         &app,
-        &testkit::send_worker_capability(),
+        testkit::send_worker_capability(),
         &claimed,
         &failure.error_code(),
         failure.retry_after(claimed.attempts),
@@ -458,7 +542,7 @@ async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max() -> TestResult
         let retry = failure.retry_after(claimed.attempts);
         send::finish_failed(
             &app,
-            &testkit::send_worker_capability(),
+            testkit::send_worker_capability(),
             &claimed,
             &failure.error_code(),
             retry,
@@ -473,7 +557,7 @@ async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max() -> TestResult
     assert_eq!(last.attempts, 5);
     send::finish_failed(
         &app,
-        &testkit::send_worker_capability(),
+        testkit::send_worker_capability(),
         &last,
         &failure.error_code(),
         failure.retry_after(last.attempts),
@@ -958,9 +1042,16 @@ async fn ac_p1_t7_missing_file_failure_keeps_files() -> TestResult {
     let (decided, message) = reply(&app, id).await?;
     queue_with(&app, &decided, "Salam", &files).await?;
     sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
-    let cap = testkit::send_worker_capability();
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
-    send::finish_failed(&app, &cap, &claimed, "attachment_missing", None, Timestamp::from_unix_micros(T0)?).await?;
+    send::finish_failed(
+        &app,
+        testkit::send_worker_capability(),
+        &claimed,
+        "attachment_missing",
+        None,
+        Timestamp::from_unix_micros(T0)?,
+    )
+    .await?;
     assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'failed'").await?, 1);
     assert_eq!(attached(&pool).await?, [Some(message.to_string())]);
     Ok(())
@@ -977,23 +1068,29 @@ async fn ac_p1_t7_failed_reply_returns_files_to_draft() -> TestResult {
     queue_with(&app, &decided, "Salam", &files).await?;
     sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
     let now = Timestamp::from_unix_micros(T0)?;
-    let cap = testkit::send_worker_capability();
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
-    send::finish_failed(&app, &cap, &claimed, "smtp_transient:451", Some(std::time::Duration::from_secs(60)), now)
-        .await?;
+    send::finish_failed(
+        &app,
+        testkit::send_worker_capability(),
+        &claimed,
+        "smtp_transient:451",
+        Some(std::time::Duration::from_secs(60)),
+        now,
+    )
+    .await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string())], "nouvel essai prévu");
     let claimed = claim_at(&app, T0 + 61 * SECOND).await?.ok_or("rien à envoyer")?;
-    send::finish_failed(&app, &cap, &claimed, "unknown_result", None, now).await?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "unknown_result", None, now).await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string())], "renvoi humain possible");
     // Issue tardive d'un travailleur après le résultat inconnu : le message n'est plus en file, rien ne revient.
-    send::finish_failed(&app, &cap, &claimed, "smtp_permanent:550", None, now).await?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string())], "résultat inconnu gardé");
     sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
     sqlx::query("UPDATE outbox SET dead_at = NULL, send_error = NULL, next_attempt_at = 'epoch'")
         .execute(&pool)
         .await?;
     let claimed = claim_at(&app, T0 + 3_600 * SECOND).await?.ok_or("rien à envoyer")?;
-    send::finish_failed(&app, &cap, &claimed, "smtp_permanent:550", None, now).await?;
+    send::finish_failed(&app, testkit::send_worker_capability(), &claimed, "smtp_permanent:550", None, now).await?;
     assert_eq!(attached(&pool).await?, [None], "rendus au brouillon");
     Ok(())
 }
