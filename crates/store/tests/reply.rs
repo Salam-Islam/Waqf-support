@@ -550,6 +550,28 @@ async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResu
     Ok(())
 }
 
+/// Retrouvé dans « Envoyés » : l'appelant l'apprend une seule fois, avec le message « envoyé » et la ligne d'audit.
+#[tokio::test]
+async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let cap = testkit::send_worker_capability;
+    send::finish_failed(&app, cap(), &claimed, "unknown_result", None, at_us(T0)?).await?;
+    let (outbox_id, mailbox_id): (String, String) = sqlx::query_as(
+        "SELECT o.id::text, b.id::text FROM outbox o, mailboxes b WHERE o.send_error = 'unknown_result'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let item = send::Unsettled { outbox_id, message_id: message.to_string(), mailbox_id };
+    assert!(send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?);
+    assert!(!send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "déjà réglé");
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 1);
+    Ok(())
+}
+
 /// Un message annulé (ou déjà parti) ne se réserve plus.
 #[tokio::test]
 async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {
