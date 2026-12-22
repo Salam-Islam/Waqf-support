@@ -307,6 +307,16 @@ CREATE TABLE reconcile_gaps (
 -- app_rw : SELECT, INSERT sur les deux ; DELETE sur reconcile_reports (purge ; les écarts suivent). Jamais d'UPDATE.
 -- app_ro : SELECT sur reconcile_reports ; sur reconcile_gaps, id, report_id, kind, folder seulement (0067 : ni UID ni ligne
 -- du registre, comme pour inbound_emails en 0013). Au plus RECONCILE_MAX_GAPS (200) écarts de chaque sorte par rapport.
+-- Repère des emails pas encore relevés d'un rapport abouti (0067) : au plus une ligne par dossier ; le rapport suivant
+-- le reprend tant que la relève ne l'a pas dépassé (EMAIL §4.7, alerte `rapprochement_en_attente`).
+CREATE TABLE reconcile_pending (
+  report_id     uuid NOT NULL REFERENCES reconcile_reports(id) ON DELETE CASCADE,
+  folder        text NOT NULL CHECK (folder IN ('inbox', 'junk')),
+  uid_validity  bigint NOT NULL, uid bigint NOT NULL,   -- le plus grand UID pas encore relevé
+  arrived       timestamptz NOT NULL,                   -- arrivée du plus ancien (EPOCH si inconnue)
+  PRIMARY KEY (report_id, folder)
+);
+-- app_rw : SELECT, INSERT. app_ro : report_id, folder, arrived seulement.
 
 -- Copie déjà connue relevée sous un autre UID (P2-T10b, 0067, EMAIL §4.7) : brut identique à une ligne du registre,
 -- de la même boîte, revu après une renumérotation du dossier ou copié dans l'autre dossier. Inscrite par la relève dans la
