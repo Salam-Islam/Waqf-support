@@ -473,10 +473,11 @@ CREATE TABLE attachments (
   expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
-  render_attempts smallint NOT NULL DEFAULT 0                  -- essais sans réponse du service ; `error` à limits::RENDER_MAX_ATTEMPTS
+  render_attempts smallint NOT NULL DEFAULT 0                  -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
 -- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 
 -- État : Existe (migration 0002).
 CREATE TABLE conversation_events (
