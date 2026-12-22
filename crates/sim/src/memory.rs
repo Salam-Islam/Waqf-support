@@ -137,8 +137,9 @@ fn recipient_ok(recipient: &str) -> bool {
 /// l'auteur.
 fn writable(change: &Change<'_>) -> Result<Version, RepoError> {
     let decided = change.decided;
-    let tagged =
-        decided.events().iter().any(|e| matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. }));
+    let tagged = decided.events().iter().any(|e| {
+        matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } | Event::PublicReplyFailed { .. })
+    });
     let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
         return Err(RepoError::Unsupported);
     };

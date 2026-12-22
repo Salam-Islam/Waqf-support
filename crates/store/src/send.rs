@@ -13,7 +13,7 @@ use domain::timestamp::Timestamp;
 use domain::{ConversationId, MessageId};
 use sqlx::{PgConnection, PgPool};
 
-use crate::conversation::{Change, RepoError, read, write_change};
+use crate::conversation::{Change, RepoError, read, since_queued, write_change};
 use crate::recipient;
 
 /// Une ligne réservée : son identifiant, le message à envoyer, et le numéro de cette tentative (1 à 5).
@@ -29,23 +29,9 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
     // Ne prend que les boîtes en service (`send_mode = 'live'`) : une réponse d'une boîte en marche parallèle n'est
-    // jamais réservée, même si `hold` n'a pas pu la retenir.
+    // jamais réservée, même si `hold` n'a pas pu la retenir. Un bail échu n'est jamais repris (`lost`).
     let mut tx = pool.begin().await?;
     lock_mailboxes(&mut tx).await?;
-    // Bail échu sans issue inscrite : le courriel est peut-être parti. Fin, résultat inconnu, jamais de renvoi
-    // automatique (EMAIL §4.4), dès la première tentative.
-    sqlx::query(
-        "WITH gone AS (UPDATE outbox SET dead_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = 'unknown_result'
-                       WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
-                         AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-                              OR (lease_until IS NULL AND attempts >= $2 AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
-                       RETURNING message_id)
-         UPDATE messages SET delivery = 'failed' FROM gone WHERE messages.id = gone.message_id AND messages.delivery = 'queued'"
-    )
-    .bind(micros)
-    .bind(max)
-    .execute(&mut *tx)
-    .await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
@@ -65,6 +51,65 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
         Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
     })
     .transpose()
+}
+
+/// Les lignes sans issue inscrite dont le bail est échu (travailleur disparu : le courriel est peut-être parti) ou aux
+/// tentatives épuisées, au plus `OUTBOX_BATCH_MAX`. Une présélection : `finish_lost` revérifie chacune sous verrou.
+pub async fn lost(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Vec<Claimed>, RepoError> {
+    let rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT id::text, message_id::text, attempts FROM outbox
+         WHERE kind = 'send_email' AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
+           AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                OR (lease_until IS NULL AND attempts >= $2
+                    AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))
+         ORDER BY next_attempt_at, id LIMIT $3",
+    )
+    .bind(now.as_unix_micros())
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::from(limits::OUTBOX_BATCH_MAX))
+    .fetch_all(pool)
+    .await?;
+    let claimed = |(outbox_id, message_id, attempts)| {
+        Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
+    };
+    rows.into_iter().map(claimed).collect()
+}
+
+/// Fin d'une ligne rendue par `lost` : résultat inconnu, jamais de renvoi automatique (EMAIL §4.4), dès la première
+/// tentative. Le message passe en échec et la demande revient devant l'équipe, dans la même transaction. Rien si une
+/// issue a été inscrite entre-temps.
+pub async fn finish_lost(pool: &PgPool, cap: CanRecordSend, lost: &Claimed, now: Timestamp) -> Result<(), RepoError> {
+    let mut tx = pool.begin().await?;
+    let conversation = lock_conversation(&mut tx, &lost.message_id).await?;
+    let ended = sqlx::query(
+        "UPDATE outbox SET dead_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = 'unknown_result'
+         WHERE id = $2::uuid AND sent_at IS NULL AND cancelled_at IS NULL AND dead_at IS NULL
+           AND (lease_until <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                OR (lease_until IS NULL AND attempts >= $3
+                    AND next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')))",
+    )
+    .bind(now.as_unix_micros())
+    .bind(&lost.outbox_id)
+    .bind(i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if ended == 1 {
+        record_failed(&mut tx, cap, &conversation, &lost.message_id, now).await?;
+    }
+    Ok(tx.commit().await?)
+}
+
+/// Verrouille la demande du message, avant toute autre ligne : la mise en file et le renvoi prennent les verrous dans ce
+/// même ordre (demande, outbox, message), donc sans interblocage. Rend son identifiant.
+async fn lock_conversation(tx: &mut PgConnection, message_id: &str) -> Result<String, RepoError> {
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM conversations WHERE id = (SELECT conversation_id FROM messages WHERE id = $1::uuid) FOR UPDATE",
+    )
+    .bind(message_id)
+    .fetch_optional(tx)
+    .await?;
+    id.ok_or(RepoError::NotFound)
 }
 
 /// Verrou partagé de chaque boîte, pris en premier : un changement de mode en cours (`store::send_mode`, qui prend la
@@ -125,11 +170,19 @@ pub(crate) async fn audit_held(tx: &mut PgConnection, held: &[String]) -> Result
         };
         crate::audit::append(&mut *tx, &entry).await?;
     }
+    // Les pages ouvertes montrent « retenue » sans attendre leur relecture périodique.
+    sqlx::query(
+        "SELECT pg_notify('conv_changed', id::text)
+         FROM (SELECT DISTINCT conversation_id AS id FROM messages WHERE id = ANY($1::text[]::uuid[])) AS changed",
+    )
+    .bind(held)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
 /// Envoyé : la ligne et le message sont marqués ensemble, et la conversation passe « en attente » (`PublicReplySent`,
-/// P1-T9c) dans la même transaction. `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
+/// P1-T9c) dans la même transaction, sauf si quelque chose attend l'équipe depuis la mise en file (`since_queued`). `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
 /// travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
 pub async fn finish_sent(
     pool: &PgPool,
@@ -138,6 +191,7 @@ pub async fn finish_sent(
     now: Timestamp,
 ) -> Result<bool, RepoError> {
     let mut tx = pool.begin().await?;
+    let conversation = lock_conversation(&mut tx, &claimed.message_id).await?;
     let done = sqlx::query(
         "UPDATE outbox SET sent_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), send_error = NULL, lease_until = NULL
          WHERE id = $2::uuid AND sent_at IS NULL AND dead_at IS NULL AND cancelled_at IS NULL",
@@ -148,7 +202,7 @@ pub async fn finish_sent(
     .await?
     .rows_affected();
     if done == 1 {
-        record_sent(&mut tx, cap, &claimed.message_id, "queued", now).await?;
+        record_sent(&mut tx, cap, &conversation, &claimed.message_id, "queued", now).await?;
     }
     tx.commit().await?;
     Ok(done == 1)
@@ -156,33 +210,59 @@ pub async fn finish_sent(
 
 /// Le message `message_id` (en `from`) est parti : `delivery = 'sent'`, puis `decide` écrit le fait `PublicReplySent` et
 /// le statut « en attente » dans la même transaction. Idempotent : un message déjà `sent` (ou plus dans l'état `from`)
-/// ne rejoue rien.
+/// ne rejoue rien. L'appelant tient le verrou de la demande `conversation`.
 async fn record_sent(
     tx: &mut sqlx::PgConnection,
     cap: CanRecordSend,
+    conversation: &str,
     message_id: &str,
     from: &str,
     now: Timestamp,
 ) -> Result<bool, RepoError> {
-    let conversation: Option<String> = sqlx::query_scalar(
-        "UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = $2::message_delivery
-         RETURNING conversation_id::text",
-    )
-    .bind(message_id)
-    .bind(from)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(conversation) = conversation else { return Ok(false) };
+    let marked =
+        sqlx::query("UPDATE messages SET delivery = 'sent' WHERE id = $1::uuid AND delivery = $2::message_delivery")
+            .bind(message_id)
+            .bind(from)
+            .execute(&mut *tx)
+            .await?;
+    if marked.rows_affected() == 0 {
+        return Ok(false);
+    }
     let message = MessageId::parse(message_id).map_err(|_| RepoError::Corrupt)?;
-    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
-        .bind(&conversation)
+    let since = since_queued(tx, conversation, &message).await?;
+    record(tx, conversation, Command::RecordPublicReplySent { cap, message, since }, now).await?;
+    Ok(true)
+}
+
+/// Le message `message_id`, encore en file, ne partira plus seul : `delivery = 'failed'`, puis `decide` écrit le fait
+/// `PublicReplyFailed` et rouvre la demande si elle n'était plus « ouverte ». `false` : il n'était plus en file, rien
+/// n'est modifié. L'appelant tient le verrou de la demande `conversation`.
+async fn record_failed(
+    tx: &mut PgConnection,
+    cap: CanRecordSend,
+    conversation: &str,
+    message_id: &str,
+    now: Timestamp,
+) -> Result<bool, RepoError> {
+    let marked = sqlx::query("UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'")
+        .bind(message_id)
         .execute(&mut *tx)
         .await?;
-    let current = read(tx, &conversation).await?.ok_or(RepoError::NotFound)?;
-    let version = current.version();
-    let decided = decide(&State::Opened(Box::new(current)), Command::RecordPublicReplySent { cap, message }, now)?;
-    write_change(tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version).await?;
+    if marked.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let message = MessageId::parse(message_id).map_err(|_| RepoError::Corrupt)?;
+    record(tx, conversation, Command::RecordPublicReplyFailed { cap, message }, now).await?;
     Ok(true)
+}
+
+/// Décide `command` sur l'état lu sous le verrou de la demande et l'écrit, au nom du système.
+async fn record(tx: &mut PgConnection, conversation: &str, command: Command, now: Timestamp) -> Result<(), RepoError> {
+    let current = read(tx, conversation).await?.ok_or(RepoError::NotFound)?;
+    let version = current.version();
+    let decided = decide(&State::Opened(Box::new(current)), command, now)?;
+    write_change(tx, Change { decided: &decided, now, outbox: &[], audit: None }, AuditActor::System, version).await?;
+    Ok(())
 }
 
 /// Trace durable de la remise au serveur de courrier (G4), écrite APRÈS la composition et AVANT l'envoi : si elle échoue,
@@ -213,10 +293,11 @@ pub async fn record_handover(
 }
 
 /// Échec : `code` est une valeur de `outbox.send_error` ; `retry_after` `None` met fin à la ligne et le message passe en
-/// échec, sinon la ligne est reprise après ce délai.
+/// échec et la demande revient devant l'équipe (`PublicReplyFailed`), sinon la ligne est reprise après ce délai. Une ligne
+/// déjà terminée (issue inscrite par un autre travailleur après l'expiration du bail) ne change rien.
 pub async fn finish_failed(
     pool: &PgPool,
-    _cap: &CanRecordSend,
+    cap: CanRecordSend,
     claimed: &Claimed,
     code: &str,
     retry_after: Option<std::time::Duration>,
@@ -224,7 +305,8 @@ pub async fn finish_failed(
 ) -> Result<(), RepoError> {
     let delay = retry_after.map(|d| i64::try_from(d.as_secs())).transpose().map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
-    sqlx::query(
+    let conversation = lock_conversation(&mut tx, &claimed.message_id).await?;
+    let ended = sqlx::query(
         "UPDATE outbox SET send_error = $3, lease_until = NULL,
                            dead_at = CASE WHEN $4::bigint IS NULL THEN ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') END,
                            next_attempt_at = CASE WHEN $4::bigint IS NULL THEN next_attempt_at
@@ -236,16 +318,14 @@ pub async fn finish_failed(
     .bind(code)
     .bind(delay)
     .execute(&mut *tx)
-    .await?;
-    if delay.is_none() {
-        let failed = sqlx::query("UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'")
-            .bind(&claimed.message_id)
-            .execute(&mut *tx)
-            .await?;
+    .await?
+    .rows_affected();
+    if ended == 1 && delay.is_none() {
+        let failed = record_failed(&mut tx, cap, &conversation, &claimed.message_id, now).await?;
         // Échec définitif (P1-T7d2) : les fichiers joints reviennent au brouillon de l'auteur. Pas après un résultat
         // inconnu (un renvoi humain refait le même message, avec eux), ni un fichier absent ou altéré (il repartirait
         // cassé : les fichiers restent avec la réponse en échec, l'agent les joint de nouveau).
-        if failed.rows_affected() > 0 && code != "unknown_result" && code != "attachment_missing" {
+        if failed && code != "unknown_result" && code != "attachment_missing" {
             crate::reply_files::release(&mut tx, &claimed.message_id, now).await?;
         }
     }
@@ -478,7 +558,7 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
 }
 
 /// « Envoyés » contient le `Message-ID` : le message passe en « envoyé » (même chemin que `finish_sent`, donc la
-/// conversation passe aussi « en attente ») et l'audit `reply.settled_sent` est écrit dans la
+/// conversation passe aussi « en attente », avec la même exception) et l'audit `reply.settled_sent` est écrit dans la
 /// même transaction, sans contenu. La ligne d'outbox reste `unknown_result` (historique). `false` : le message n'était plus
 /// en échec (un humain l'a remis en file entre-temps) : rien n'est modifié.
 pub async fn settle_sent(
@@ -490,7 +570,8 @@ pub async fn settle_sent(
     let message = MessageId::parse(&item.message_id).map_err(|_| RepoError::Corrupt)?;
     let target = AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
-    let done = record_sent(&mut tx, cap, &item.message_id, "failed", now).await?;
+    let conversation = lock_conversation(&mut tx, &item.message_id).await?;
+    let done = record_sent(&mut tx, cap, &conversation, &item.message_id, "failed", now).await?;
     if done {
         let entry = AuditEntry {
             actor: AuditActor::System,

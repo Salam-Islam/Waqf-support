@@ -290,7 +290,8 @@ pub struct PageFiles {
 }
 
 /// Les pièces jointes des messages `messages` (du plus ancien au plus récent), message par message dans l'ordre
-/// d'arrivée. Au plus `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
+/// d'arrivée, et les fichiers partis avec nos réponses (P1-T7d3, `Shown::Sent`), dans leur ordre d'ajout. Au plus
+/// `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
 /// Exige la capacité d'ouvrir une pièce jointe (D2) : l'observateur n'en voit pas même le nom (D1).
 pub async fn for_messages(
     conn: &mut PgConnection,
@@ -301,13 +302,22 @@ pub async fn for_messages(
     if messages.is_empty() {
         return Ok(PageFiles { files: Vec::new(), truncated: false });
     }
-    type Row = (String, String, String, i64, String, bool, bool);
+    type Row = (String, String, String, i64, Option<String>, bool, bool);
     let max = i64::try_from(limits::ATTACHMENTS_SHOWN_MAX).map_err(|_| RepoError::Corrupt)?;
+    // Une seule requête pour les pièces reçues et nos fichiers envoyés (P1-T7d3, budget SQL de la page) : un fichier
+    // envoyé n'a pas d'analyse (`scan` NULL) ; il se range dans son ordre d'ajout, comme dans l'email.
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, message_id::text, filename, size_bytes, scan::text, rendered_sha256 IS NOT NULL,
-                purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
-         FROM attachments WHERE message_id = ANY($1::uuid[])
-         ORDER BY array_position($1::uuid[], message_id) DESC, id DESC LIMIT $3 + 1",
+        "SELECT id, message_id::text, filename, size_bytes, scan, copy, ended FROM (
+           SELECT id::text, message_id, filename, size_bytes, scan::text AS scan,
+                  rendered_sha256 IS NOT NULL AS copy,
+                  purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' AS ended,
+                  '-infinity'::timestamptz AS added, id AS tie
+             FROM attachments WHERE message_id = ANY($1::uuid[])
+           UNION ALL
+           SELECT id::text, message_id, filename, size_bytes, NULL, false, false, created_at, id
+             FROM reply_files WHERE message_id = ANY($1::uuid[])
+         ) f
+         ORDER BY array_position($1::uuid[], message_id) DESC, added DESC, tie DESC LIMIT $3 + 1",
     )
     .bind(messages)
     .bind(now.as_unix_micros())
@@ -320,8 +330,11 @@ pub async fn for_messages(
     let files = rows
         .into_iter()
         .map(|(id, message_id, name, size, scan, copy, ended)| {
-            let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
             let size = u64::try_from(size).map_err(|_| RepoError::Corrupt)?;
+            let Some(scan) = scan else {
+                return Ok(ShownFile { id, message_id, name, size, shown: Shown::Sent });
+            };
+            let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
             let copy = if copy { Rendered::Yes } else { Rendered::No };
             let retention = if ended { Retention::Ended } else { Retention::Kept };
             Ok(ShownFile { id, message_id, name, size, shown: shown(scan, copy, retention) })
