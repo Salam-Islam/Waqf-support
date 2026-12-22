@@ -764,7 +764,10 @@ async fn ac_p2_t8b_contact_locale_is_a_code() -> TestResult {
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     for (sql, refused) in [
-        ("UPDATE contacts SET locale = 'karim-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
+        (
+            "UPDATE contacts SET locale = 'karim-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'",
+            true,
+        ),
         ("UPDATE contacts SET locale = 'fr-FR' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
         ("UPDATE contacts SET locale = 'ckb' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
         ("UPDATE contacts SET locale = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
