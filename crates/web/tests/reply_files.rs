@@ -327,3 +327,121 @@ async fn ac_p1_t7_reply_with_too_many_draft_files_asks_to_remove() -> R<()> {
     assert_eq!(send(&app, n, &aisha, &ids(&list)).await?.0, StatusCode::OK);
     Ok(())
 }
+
+/// Un envoi dont le corps arrive par `parts`, morceau par morceau (sans longueur annoncée), dans sa propre tâche.
+type Parts = tokio::sync::mpsc::Sender<Vec<u8>>;
+
+async fn slow_upload(app: &Router, n: i64, who: &Agent) -> R<(Parts, tokio::task::JoinHandle<StatusCode>)> {
+    let (parts, arriving) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    let body = futures_util::stream::unfold(arriving, |mut arriving| async move {
+        arriving.recv().await.map(|part| (Ok::<_, std::io::Error>(part), arriving))
+    });
+    let req = Request::post(format!("/c/WS-{n}/files/new"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &who.token)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from_stream(body))?;
+    let app = app.clone();
+    let running =
+        tokio::spawn(
+            async move { app.oneshot(req).await.map_or(StatusCode::INTERNAL_SERVER_ERROR, |res| res.status()) },
+        );
+    // Deux morceaux acceptés : le premier est lu, la place est donc prise et le serveur attend la suite.
+    parts.send(PNG.to_vec()).await?;
+    parts.send(vec![0]).await?;
+    parts.reserve().await?;
+    Ok((parts, running))
+}
+
+/// Audit du 22 déc. 2026 (E7, S5) : trois envois figés (connexion mobile perdue) prenaient les trois places du serveur
+/// pour toujours, et toute l'équipe recevait 429. Sans un octet pendant `REPLY_FILE_STALL_MAX`, l'envoi est arrêté (408)
+/// et rend sa place. L'heure de `tokio` est simulée pendant l'attente seulement.
+#[tokio::test]
+async fn ac_p1_t7_stalled_uploads_give_their_places_back() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let mut stuck = Vec::new();
+    for _ in 0..limits::REPLY_FILE_UPLOADS_MAX {
+        stuck.push(slow_upload(&app, n, &aisha).await?);
+    }
+    assert_eq!(upload(&app, n, &aisha, None, PNG.to_vec()).await?, StatusCode::TOO_MANY_REQUESTS);
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(3_600)).await;
+    tokio::time::resume();
+    for (parts, running) in stuck {
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+        assert_eq!(ended.map_err(|_| "envoi figé toujours en cours après une heure")??, StatusCode::REQUEST_TIMEOUT);
+        drop(parts);
+    }
+    assert_eq!(blobs.count(), 0, "un envoi incomplet n'est jamais rangé");
+    assert_eq!(upload(&app, n, &aisha, None, PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    Ok(())
+}
+
+/// Un envoi lent mais vivant n'est pas coupé : le délai repart à chaque morceau reçu.
+#[tokio::test]
+async fn ac_p1_t7_slow_upload_that_moves_is_kept() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, Some(Arc::new(Blobs::default())))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let (parts, running) = slow_upload(&app, n, &aisha).await?;
+    let pause = limits::REPLY_FILE_STALL_MAX - std::time::Duration::from_secs(1);
+    tokio::time::pause();
+    for _ in 0..5 {
+        tokio::time::advance(pause).await;
+        parts.send(vec![0]).await?;
+        drop(parts.reserve().await?);
+    }
+    tokio::time::resume();
+    drop(parts);
+    assert_eq!(running.await?, StatusCode::NO_CONTENT);
+    Ok(())
+}
+
+/// Un envoi goutte à goutte, qui bouge toujours sans jamais finir, est arrêté lui aussi : `REPLY_FILE_UPLOAD_MAX` en tout.
+#[tokio::test]
+async fn ac_p1_t7_endless_upload_is_cut() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, Some(Arc::new(Blobs::default())))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let (parts, running) = slow_upload(&app, n, &aisha).await?;
+    let pause = limits::REPLY_FILE_STALL_MAX - std::time::Duration::from_secs(1);
+    let steps = limits::REPLY_FILE_UPLOAD_MAX.as_secs() / pause.as_secs() + 1;
+    tokio::time::pause();
+    for _ in 0..steps {
+        tokio::time::advance(pause).await;
+        // Refusé dès que le serveur a coupé : le morceau n'a plus de lecteur.
+        if parts.send(vec![0]).await.is_err() || parts.reserve().await.is_err() {
+            break;
+        }
+    }
+    tokio::time::resume();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+    assert_eq!(ended.map_err(|_| "envoi sans fin toujours en cours")??, StatusCode::REQUEST_TIMEOUT);
+    Ok(())
+}
+
+/// Borne de taille : un fichier de `REPLY_FILE_MAX_BYTES` exactement est joint ; au-delà, le refus (413) vient dès
+/// l'octet de trop, sans attendre la fin du corps.
+#[tokio::test]
+async fn ac_p1_t7_upload_size_bound_is_exact_and_early() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool, Some(Arc::new(Blobs::default())))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let mut full = PNG.to_vec();
+    full.resize(limits::REPLY_FILE_MAX_BYTES, 0);
+    assert_eq!(upload(&app, n, &aisha, None, full.clone()).await?, StatusCode::NO_CONTENT);
+    let (parts, running) = slow_upload(&app, n, &aisha).await?;
+    parts.send(full).await?;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+    assert_eq!(ended.map_err(|_| "le serveur attend la fin d'un corps trop gros")??, StatusCode::PAYLOAD_TOO_LARGE);
+    drop(parts);
+    Ok(())
+}

@@ -241,9 +241,14 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   accepté : changer la priorité ou recharger la page ne le perd plus, et « Annuler l'envoi » le remet dans le champ.
   Il est aussi enregistré sur le serveur toutes les 5 s quand il a changé, et quand l'onglet est quitté (P1-T12f2) : un
   autre onglet ou un autre poste le retrouve dans le champ vide, avec le message « Brouillon enregistré remis dans le
-  champ. » ; un texte gardé dans l'onglet passe avant. Deux onglets ouverts sur la même demande s'écrasent : le dernier
-  enregistrement gagne, sans signal. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien
-  brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
+  champ. » ; un texte gardé dans l'onglet passe avant s'il en est la suite. Un vieil onglet n'écrase jamais un brouillon
+  plus récent (audit du 22 déc. 2026) : son enregistrement est refusé, son texte reste dans le champ et le message le
+  dit ; rechargé, il montre le plus récent. « Afficher l'autre texte » passe de l'un à l'autre (une phrase le
+  dit), et celui que l'agent laisse dans le champ s'enregistre. Les refus suivants ne répètent pas l'annonce, et le texte
+  propre à l'onglet y reste gardé jusqu'à l'envoi, même après une frappe et un rechargement
+  (5 textes au plus). « Se déconnecter » efface tous ces textes de l'onglet (poste partagé) ; une session qui expire les garde pour la
+  reconnexion du même agent. Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
+  le texte n'est pas retouché. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit sur la ligne d'état de
   notre moitié (P1-T21c). Les demandes reportées ont leur vue « En pause » (lune).
@@ -260,6 +265,16 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   étiquettes), un statut qui garde la demande à l'écran et une note interne s'enregistrent sans recharger la page :
   le panneau reste ouvert, le brouillon et le défilement restent, « Enregistré » est annoncé et le focus reste dans le
   panneau. La liste de gauche se met à jour à la prochaine page (temps réel : P1-T8c).
+- Fichiers joints (P1-T7d, audit du 22 déc. 2026) : au-dessus des outils, sur leur propre ligne, le fichier en route
+  (« nom · Envoi du fichier… ») puis chaque refus avec le nom de son fichier. « Envoyer » n'est jamais bloqué : pendant
+  un envoi de fichier, la réponse attend, l'écran le dit, et elle part seule une fois les fichiers joints. « Annuler le
+  fichier », sur sa ligne, arrête un envoi figé ; le navigateur l'arrête de lui-même après 15 min. Un fichier refusé ou
+  annulé, ou un texte changé entre-temps (frappe, « Annuler l'envoi » d'une autre réponse), rend la décision à l'agent. Quitter la page alors demande confirmation.
+- Double clic (audit du 22 déc. 2026) : tout formulaire qui écrit porte `hx-sync="this:drop"` et le second clic d'un
+  double clic sur le même bouton est ignoré : une seule note, une seule fiche ; retirer vite plusieurs fichiers marche.
+- Changement accepté mais page impossible à relire (réseau coupé, panne) : la page reste en place et le message d'état du
+  formulaire demande de la recharger.
+- Un message destiné à l'agent se vérifie visible, avec une taille réelle, jamais par son seul texte.
 - File en direct (P1-T8c) : une demande qui arrive ou change paraît dans la file en moins de 2 s, sans recharger la page
   et sans toucher à la demande ouverte (brouillon, défilement) ; onglet caché, la file est relue quand il revient.
 - Demande ouverte en direct (P1-T8c2) : un message reçu, une note, une assignation ou un statut changés ailleurs paraissent
