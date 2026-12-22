@@ -216,7 +216,9 @@ async fn ac_p1_t8d_views_grouped_with_counts() -> R<()> {
     conversation(&pool, "Nadia", "libre", "open", "normal").await?;
     conversation(&pool, "Nadia", "attente", "pending", "normal").await?;
     let (_, html) = get(&app, "/inbox?view=pending", &agent).await?;
-    let at = |needle: &str| html.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
+    // Dans la liste des vues : `data-list` du volet nomme aussi la vue courante, avant elle.
+    let views = html.split("<nav class=\"vues\"").nth(1).ok_or("pas de liste des vues")?;
+    let at = |needle: &str| views.find(needle).ok_or_else(|| format!("{needle} absent : {html}"));
     // Onglets À moi, Libres, Toutes ; derrière « + » (P1-T21b) : le reste.
     let order = [
         "view=mine\"",

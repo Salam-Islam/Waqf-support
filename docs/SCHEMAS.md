@@ -246,7 +246,7 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
-| `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
+| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 
 Surveillance, en trois étages :
@@ -390,9 +390,14 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
+et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
 en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
+Trois envois au plus en même temps ; un envoi sans un octet reçu pendant 30 s, ou de plus de 15 min, est coupé (408) et rend sa
+place. « Envoyer » pendant un envoi de fichier : la réponse attend dans la page, puis part avec ses fichiers.
 À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
 formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif (sauf résultat inconnu et fichier manquant) les rendent au
 brouillon ; au-delà de 5 fichiers, la liste en montre 5 et demande d'en retirer ; `jobs::outbox` relit chaque

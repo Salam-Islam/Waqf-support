@@ -386,6 +386,11 @@ pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
 /// Envois de fichiers traités en même temps par le serveur (chacun tient jusqu'à `REPLY_FILE_MAX_BYTES` en mémoire et
 /// une connexion à la base) ; au-delà, 429 : la file des autres agents n'attend jamais derrière.
 pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
+/// Un envoi de fichier figé (connexion perdue) rend sa place après ce délai sans un seul octet reçu (408) ; un envoi lent
+/// mais vivant continue, au plus `REPLY_FILE_UPLOAD_MAX` en tout (10 Mio à 12 Kio/s), sinon une place se garde goutte à
+/// goutte.
+pub const REPLY_FILE_STALL_MAX: Duration = Duration::from_secs(30);
+pub const REPLY_FILE_UPLOAD_MAX: Duration = Duration::from_mins(15);
 /// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
 pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
 /// Fichier joint jamais envoyé (P1-T7d2) : effacé, avec son contenu s'il ne sert plus, après ce délai.
