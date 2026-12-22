@@ -4,7 +4,7 @@
 
 | Environnement | Machine | Données | Email |
 |---|---|---|---|
-| dev | VPS de développement ou VM locale | Synthétiques | Dovecot (IMAP de test) + Mailpit |
+| dev | VPS de développement ou VM locale | Synthétiques | Dovecot (IMAP de test, `just mail-up`) |
 | staging | VPS (peut être le même que dev au début) | Synthétiques + boîte de test du propriétaire | Boîte de test |
 | production | VPS dédié (ex. OVHcloud VPS-2 : 4 vCores, 8 Go, 75 Go NVMe) | Réelles | Boîte support de l'association |
 
@@ -123,8 +123,8 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
 - Clé des adresses de réponse (P1-T5c2) : facultative tant qu'aucune boîte n'a `plus_addressing` ; une boîte activée à `plus_addressing` sans
   `reply_key`, ou un fichier `reply_key` qui ne contient pas exactement 64 caractères hexadécimaux (fin de ligne tolérée), refuse le démarrage.
   Lue comme le mot de passe d'une boîte : fichier ordinaire dans `$CREDENTIALS_DIRECTORY`, sans droit pour les « autres », jamais une variable d'environnement.
-  Création, par Bello lui-même, dans le dossier `WAQF_SECRETS` : `openssl rand -hex 32 > reply_key`, puis `chown root:waqf-secrets reply_key` et
-  `chmod 0440 reply_key` ; déclarer le secret `reply_key` pour le service `app` dans `compose.yaml`, puis `./waqf-compose up -d`.
+  Création : `setup-server.sh` la crée (aléatoire, `root:waqf-secrets`, 0440) et `compose.yaml` la déclare déjà pour `app` ; rien à faire à la main.
+  Pour en créer une à la main (rotation) : `openssl rand -hex 32 > reply_key` dans le dossier `WAQF_SECRETS`, puis `chown root:waqf-secrets reply_key` et `chmod 0440 reply_key`.
   Rotation (annuelle, ou tout de suite en cas de fuite) : renommer `reply_key` en `reply_key_previous`, créer une nouvelle `reply_key` comme ci-dessus,
   déclarer les deux secrets, relancer. La précédente ne fait que vérifier les réponses aux emails déjà envoyés ; la retirer après 90 jours (date à
   noter dans le calendrier de l'équipe au moment de la rotation). En cas de fuite, ne pas garder de `reply_key_previous` : les réponses aux anciens
@@ -239,7 +239,7 @@ administrateur ; refusé pour le dernier propriétaire actif). Chaque geste écr
 au journal d'audit (sans l'adresse) et une annonce à la personne, à chaque administrateur et à chaque propriétaire actifs
 (rangée dans l'outbox ; l'email part par la première boîte activée quand `send_replies` est actif, à partir du lot e1b de P5-T14, et une annonce pas partie en 24 heures est abandonnée). Garder au moins deux propriétaires. Un compte de
 propriétaire volé : `owner-remove` (accepté aussi sur un compte déjà désactivé, qui ne compte pas parmi les propriétaires
-actifs), puis désactivation par un autre propriétaire, geste qui n'existe pas encore dans l'interface (écran Équipe, lot d). Limite connue : le rôle SQL `app_rw` peut modifier la table `agents` ; G9 tient au code (aucune route n'écrit
+actifs), puis désactivation par un autre propriétaire depuis l'écran Équipe (le compte, devenu administrateur, y est désactivable). Limite connue : le rôle SQL `app_rw` peut modifier la table `agents` ; G9 tient au code (aucune route n'écrit
 `owner`). Revenir à un binaire antérieur à P5-T14b1 alors qu'un propriétaire existe ferme sa session (rôle inconnu) :
 `owner-remove` d'abord.
 
@@ -326,7 +326,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 ## 4. Surveillance
 - **Uptime Kuma** sur une autre machine (ou un service gratuit) : `/healthz` (`/readyz` n'est pas public), centre d'aide, widget ; alerte par
   email et Telegram/Signal. L'état de la base est suivi par le healthcheck de compose et par les tests de fumée de `deploy.sh`.
-- **Tâches de fond** (relève, traitement, envoi, contrôle d'« Envoyés », réveil des demandes reportées) : si l'une meurt, le journal porte une ligne `ERROR` « tâche de fond … : relance » avec son nom (`task` = `releve`, `traitement`, `envoi`, `controle_envoyes` ou `reveil`),
+- **Tâches de fond** (relève, traitement, envoi, contrôle d'« Envoyés », réveil des demandes reportées) : si l'une meurt, le journal porte une ligne `ERROR` « tâche de fond … : relance » avec son nom (`task` = `releve`, `traitement`, `envoi`, `controle_envoyes`, `reveil`, `temps_reel`…, la liste complète est celle de `/tasksz` plus bas),
   et elle est relancée 30 s plus tard, sans redémarrer le service. Relancée ne veut pas dire réparée : une ligne isolée est sans gravité, mais la même ligne toutes les 30 s signale une panne qui dure (dossier illisible, secret refusé pour toutes les boîtes,
   défaut du code) et demande une intervention ; la ligne `panique` qui la précède donne le fichier et la ligne du code, jamais le contenu. Un email dont le traitement panique ne bloque pas les autres : après 3 essais il passe en échec
   (page `/admin/emails`, rejeu : §3). Pas encore vu : un email qui ferait tuer le processus par le système (P1-T18c).
@@ -354,7 +354,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   propre connexion attend une heure, change de réseau, ou un admin l'aide.
 
 ## 5. Mises à jour régulières (sans souci)
-- **Hebdomadaire** : Renovate regroupe les mises à jour de dépendances (après 3 jours de quarantaine ; les correctifs de sécurité arrivent tout de suite, dans leur propre PR) dans une PR. La CI complète tourne. Fusion par un humain si tout est vert.
+- **Hebdomadaire** : Renovate ouvre une PR par dépendance à mettre à jour (après 3 jours de quarantaine ; les correctifs de sécurité arrivent tout de suite). La CI complète tourne. Fusion par un humain si tout est vert.
 - **À la main** : Cargo applique le même délai de 3 jours (`.cargo/config.toml`, Cargo 1.100 ou plus). Un `cargo update` ne prend donc jamais une version publiée depuis moins de 3 jours. Dans les 3 jours qui suivent un correctif de sécurité, un `cargo update` général échoue (dépendance directe trop récente) ou redescend une dépendance indirecte : ne pas en lancer, ou vérifier ensuite que `cargo deny` reste vert. Pour un correctif de sécurité vérifié (SECURITY §9), l'exception vaut pour une seule commande : `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p <crate> --precise <version>`. Cette commande peut aussi faire entrer des dépendances indirectes trop récentes : relire ensuite le diff de `Cargo.lock`, qui ne doit changer que cette crate ; toute autre crate ajoutée ou montée suit SECURITY §9, sinon on annule. Ne pas compter sur ce délai pour `cargo install` : les outils de `tools.toml` restent vérifiés à la main.
 - **Actions de la CI** : on change le SHA et la version en commentaire sur la même ligne. `just actions-origin` (lancé aussi par la CI) refuse un SHA qui n'est pas le commit de cette version dans le dépôt officiel de l'action. À lancer avant de pousser.
 - **Chaque jour** (05 h 17 UTC, workflow `veille.yml`, lecture seule) : alertes RustSec sur `Cargo.lock` (`cargo deny check advisories`), Trivy sur l'image publiée par la dernière CI de main terminée (pas celle du commit de tête, que la veille pouvait chercher avant la fin de sa publication ; une CI de main terminée en échec rend la veille rouge), Trivy sur les images tierces de `deploy/staging/compose.yaml` et sur `e2e/package-lock.json`. Un job rouge = une faille connue et corrigeable (CRITICAL ou HIGH pour les images) : la correction passe par une PR normale. Exceptions : seulement pour les images tierces, dans `.github/veille-exceptions.yaml`, chacune justifiée et datée (14 jours au plus, accord du propriétaire) ; à l'échéance la veille redevient rouge et il faut corriger ou redemander. GitHub n'envoie le courriel d'échec qu'au dernier auteur de la ligne `cron` et suspend un workflow planifié après 60 jours sans activité du dépôt : regarder l'onglet Actions lors de la revue mensuelle. Lancement à la main : onglet Actions, « veille », « Run workflow ».
@@ -406,13 +406,13 @@ COMMIT;
 
 Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de l'agent par un autre canal.
 
-**R2 — Le domaine sert à envoyer du spam** : désactiver l'envoi (`imap.*.send_enabled=false`), vider l'outbox suspecte, révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
+**R2 — Le domaine sert à envoyer du spam** : couper l'envoi (`send_replies = false` dans `config.toml` puis livraison, ou tout de suite `./waqf-compose run --rm app mailbox-send-mode --address <boîte> parallel --force /etc/waqf/config.toml`, qui retient aussi les réponses en attente), révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
 
-**R3 — Article ou bulletin falsifié** : dépublier (version précédente), identifier l'auteur dans l'audit, appliquer R1 si besoin, puis vérifier les réponses IA données entre-temps (`ai_runs.source_ids`).
+**R3 — Article ou bulletin falsifié** (prévu : la base de connaissances n'existe pas encore) : dépublier (version précédente), identifier l'auteur dans l'audit, appliquer R1 si besoin.
 
-**R4 — L'IA dérape** (réponses fausses, coût anormal) : coupe-circuit `ai.answer.enabled=false` (effet immédiat), analyser `ai_runs`, ajouter les cas au jeu doré, ne réactiver qu'après une évaluation verte.
+**R4 — L'IA dérape** (prévu, P6 : aucune IA n'est branchée aujourd'hui) : le coupe-circuit, le journal des appels et le jeu doré seront décrits ici avec leur code.
 
-**R5 — Perte du serveur** : nouveau VPS, Docker, restauration pgBackRest au dernier point, restauration des blobs, mise à jour du DNS (TTL de 300 s), vérification. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
+**R5 — Perte du serveur** : **aujourd'hui, aucune copie n'existe hors du serveur** (sauvegardes et brut des emails sont sur son disque, §3) : la base est perdue. Ce qui se refait : nouveau VPS, `setup-server.sh`, `first-deploy.sh`, mise à jour du DNS (TTL de 300 s) ; les comptes et les réglages sont à recréer. Prévu (pgBackRest et copie chiffrée hors serveur, §3, décision du propriétaire) : restauration au dernier point et des blobs. La boîte mail conserve les emails non lus : l'IMAP rattrape automatiquement (idempotence).
 
 **R6 — Clé DKIM ou HMAC compromise** : générer une nouvelle clé, publier le DNS (DKIM : nouveau sélecteur), **révoquer immédiatement** l'ancienne clé HMAC (pas de période de vérification seule : les réponses signées avec elle tombent en `sender_mismatch` ou en nouvelle conversation). La rotation normale, elle, garde l'ancienne clé en vérification seule pendant 6 mois (SECURITY §8).
 
