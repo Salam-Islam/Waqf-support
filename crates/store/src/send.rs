@@ -29,6 +29,12 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
     let mut tx = pool.begin().await?;
+    // Verrou partagé de chaque boîte, pris en premier : un changement de mode en cours (`store::send_mode`, qui prend la
+    // boîte `FOR UPDATE`) se termine avant que cette réservation lise le mode, et l'inverse. `FOR KEY SHARE` ne gêne pas
+    // la relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
+    sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
+        .execute(&mut *tx)
+        .await?;
     // Bail échu sans issue inscrite : le courriel est peut-être parti. Fin, résultat inconnu, jamais de renvoi
     // automatique (EMAIL §4.4), dès la première tentative.
     sqlx::query(
@@ -45,22 +51,11 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .await?;
     // Marche parallèle (P2-T10a) : une réponse d'une boîte qui n'envoie pas, arrivée au moment où elle partirait (délai
     // d'annulation passé), est retenue, jamais réservée. Arrêtée sans envoi, elle ne sera reprise par aucun chemin.
-    sqlx::query(
-        "WITH held AS (UPDATE outbox o SET cancelled_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), held_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-                       FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
-                       WHERE m.id = o.message_id AND b.send_mode = 'parallel' AND m.delivery = 'queued'
-                         AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
-                         AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-                       RETURNING o.message_id)
-         UPDATE messages SET delivery = 'held' FROM held WHERE messages.id = held.message_id",
-    )
-    .bind(micros)
-    .execute(&mut *tx)
-    .await?;
+    hold_due(&mut tx, micros).await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
-                       JOIN conversations c ON c.id = m.conversation_id LEFT JOIN mailboxes b ON b.id = c.mailbox_id
-                       WHERE b.send_mode IS DISTINCT FROM 'parallel' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
+                       JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+                       WHERE b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
@@ -76,6 +71,39 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
         Ok(Claimed { outbox_id, message_id, attempts: u32::try_from(attempts).map_err(|_| RepoError::Corrupt)? })
     })
     .transpose()
+}
+
+/// Retient (marche parallèle) au plus `HOLD_BATCH_MAX` réponses des boîtes en `parallel` arrivées à leur heure de départ,
+/// avec une ligne d'audit `reply.held` par réponse (acteur système, le message seulement).
+async fn hold_due(tx: &mut PgConnection, micros: i64) -> Result<(), RepoError> {
+    let held: Vec<String> = sqlx::query_scalar(
+        "WITH due AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
+                      JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+                      WHERE b.send_mode = 'parallel' AND m.delivery = 'queued'
+                        AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
+                        AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                      ORDER BY o.id LIMIT $2 FOR UPDATE OF o SKIP LOCKED),
+              held AS (UPDATE outbox o SET cancelled_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'),
+                                           held_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                       FROM due WHERE o.id = due.id RETURNING o.message_id)
+         UPDATE messages SET delivery = 'held' FROM held WHERE messages.id = held.message_id RETURNING messages.id::text",
+    )
+    .bind(micros)
+    .bind(i64::from(limits::HOLD_BATCH_MAX))
+    .fetch_all(&mut *tx)
+    .await?;
+    for message in &held {
+        let message = MessageId::parse(message).map_err(|_| RepoError::Corrupt)?;
+        let entry = AuditEntry {
+            actor: AuditActor::System,
+            action: AuditCode::from_static("reply.held").map_err(|_| RepoError::Corrupt)?,
+            target: Some(AuditTarget::new("message", message.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+            ip_hash: None,
+            details: AuditDetails::default(),
+        };
+        crate::audit::append(&mut *tx, &entry).await?;
+    }
+    Ok(())
 }
 
 /// Envoyé : la ligne et le message sont marqués ensemble, et la conversation passe « en attente » (`PublicReplySent`,

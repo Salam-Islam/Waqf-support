@@ -352,7 +352,8 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
-    O->>P: retenir (held) les réponses des boîtes en marche parallèle arrivées à leur heure :<br/>arrêtées sans envoi, jamais reprises
+    O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
+    O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
     O->>P: lire le destinataire figé à la mise en file :<br/>un email du contact, jamais le From reçu
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
@@ -372,8 +373,9 @@ L'outbox porte des identifiants et l'adresse du destinataire, figée au moment o
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
 qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
-envoyée » sur la page) ; la commande du serveur `app mailbox-send-mode` change le mode, retient ce qui attendait et écrit l'audit dans une
-transaction. Une réponse retenue ne part jamais, même au rallumage, et ne fait pas avancer la demande.
+envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
+prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
+en attente exige `--force`). Une réponse retenue ne part jamais, même au rallumage (déclencheurs en base), et ne fait pas avancer la demande.
 
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses

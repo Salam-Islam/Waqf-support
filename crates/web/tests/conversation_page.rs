@@ -319,3 +319,65 @@ async fn ac_p2_t10_held_reply_says_it_was_not_sent(pool: PgPool) -> R<()> {
     assert!(body.contains(&format!("{badge}محتجزة، لم تُرسل (تشغيل موازٍ)</span>")), "{body}");
     Ok(())
 }
+
+/// Rattache la demande `number` à une boîte dans le mode `mode`.
+async fn in_mailbox(pool: &PgPool, number: i64, mode: &str) -> R<()> {
+    sqlx::query(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, send_mode)
+                    VALUES ('support@example.org', 'reply.example.org', 'imap', 993, 'smtp', 465, 'mailbox-support', $2)
+                    RETURNING id)
+         UPDATE conversations SET mailbox_id = (SELECT id FROM b) WHERE number = $1",
+    )
+    .bind(number)
+    .bind(mode)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// P2-T10a : boîte en marche parallèle, l'agent est prévenu avant d'écrire, près du bouton d'envoi, et le message
+/// qui suit l'envoi le redit ; en français et en arabe. Boîte ordinaire : rien de tel.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_agent_warned_before_writing_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Horaires", "open", None).await?;
+    in_mailbox(&pool, n, "parallel").await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert!(body.contains("<small class=\"reply-parallel\">Marche parallèle : rien ne partira.</small>"), "{body}");
+    assert!(body.contains("data-saved=\"Réponse enregistrée. Marche parallèle : elle ne partira pas.\""), "{body}");
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &format!("{cookie}; __Host-waqf-lang=ar")).await?;
+    assert!(body.contains("<small class=\"reply-parallel\">تشغيل موازٍ: لن يُرسل شيء.</small>"), "{body}");
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&pool).await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert!(!body.contains("reply-parallel"), "{body}");
+    assert!(body.contains("data-saved=\"Réponse mise en file d&#39;envoi.\""), "{body}");
+    Ok(())
+}
+
+/// P2-T10a : boîte en marche parallèle, un résultat d'envoi inconnu n'offre pas de renvoi (il serait refusé) ; boîte
+/// ordinaire, si.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_resend_button_hidden_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Horaires", "open", None).await?;
+    in_mailbox(&pool, n, "parallel").await?;
+    let id: String = sqlx::query_scalar(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT id, 'public_reply', $2::uuid, 'Salam', 'failed' FROM conversations WHERE number = $1
+                    RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, send_error, dead_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'unknown_result', now() FROM m RETURNING message_id::text",
+    )
+    .bind(n)
+    .bind(agent.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert!(!body.contains(&format!("resend-status-{id}")), "pas de renvoi en marche parallèle");
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&pool).await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    assert!(body.contains(&format!("resend-status-{id}")), "renvoi offert en envoi normal");
+    Ok(())
+}

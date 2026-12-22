@@ -410,6 +410,10 @@ pub const OUTBOX_BACKOFF_SECS: [u64; 4] = [60, 300, 900, 3_600];
 pub const OUTBOX_LEASE_SECS: u64 = 300;
 /// Envoi des réponses (P1-T9b3) : lignes de l'outbox traitées au plus par cycle, puis pause.
 pub const OUTBOX_BATCH_MAX: u32 = 20;
+/// Marche parallèle (P2-T10a) : réponses retenues au plus par réservation du travailleur d'envoi (le reste au passage suivant).
+pub const HOLD_BATCH_MAX: u32 = 50;
+/// Marche parallèle : réponses en attente qu'un changement de mode retient au plus, en une transaction ; au-delà, refus.
+pub const SEND_MODE_HOLD_MAX: u32 = 1000;
 /// Envoi des réponses : pause entre deux cycles.
 pub const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Résultat d'envoi inconnu (EMAIL §4.4) : contrôles de « Envoyés » après la fin de la ligne, en secondes (1, 5 et 15 min).

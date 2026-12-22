@@ -348,7 +348,7 @@ CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','s
 CREATE INDEX ON conversations (contact_id);
 
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
-CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais
+CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais ; [DB] déclencheur messages_held_is_final : un message held le reste
 
 -- État : Existe (migration 0002).
 CREATE TABLE messages (
@@ -593,7 +593,7 @@ CREATE TABLE outbox (
   sent_at          timestamptz,
   cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
   dead_at          timestamptz,
-  held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise)
+  held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise) ; [DB] déclencheur outbox_frozen_columns : une fois posé, ni held_at ni cancelled_at ne changent, même pour app_rw
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle

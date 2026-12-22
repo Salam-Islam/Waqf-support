@@ -9,7 +9,7 @@ use domain::{EmailAddress, Timestamp};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::send;
-use store::send_mode::{self, SendModeError};
+use store::send_mode::{self, SendModeError, Waiting};
 
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -173,7 +173,7 @@ async fn ac_p2_t10_switch_to_parallel_holds_waiting_replies_and_is_audited(pool:
     queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
-    let change = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, at(T0)?).await?;
+    let change = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await?;
     assert_eq!((change.mailbox.to_string().as_str(), change.held), (BOX_A, 1));
     let mode: String =
         sqlx::query_scalar("SELECT send_mode FROM mailboxes WHERE id = $1::uuid").bind(BOX_A).fetch_one(&pool).await?;
@@ -207,7 +207,7 @@ async fn ac_p2_t10_switch_back_to_live_sends_nothing_written_before(pool: PgPool
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
-    let change = send_mode::set(&mut conn, &address("a")?, SendMode::Live, at(T0)?).await?;
+    let change = send_mode::set(&mut conn, &address("a")?, SendMode::Live, Waiting::Refuse, at(T0)?).await?;
     assert_eq!(change.held, 1);
     assert_eq!(claim(&app, T0 + 20_000_000).await?, None);
     assert_eq!(reply_state(&pool, REPLY_A).await?, held());
@@ -225,7 +225,7 @@ async fn ac_p2_t10_reply_already_claimed_is_left_to_finish(pool: PgPool) -> R<()
     let app = app_pool(&pool).await?;
     let claimed = send::claim(&app, &testkit::send_worker_capability(), at(T0)?).await?.ok_or("rien de réservé")?;
     let mut conn = app.acquire().await?;
-    assert_eq!(send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, at(T0)?).await?.held, 0);
+    assert_eq!(send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await?.held, 0);
     assert!(send::finish_sent(&app, testkit::send_worker_capability(), &claimed, at(T0)?).await?);
     let delivery: String = sqlx::query_scalar("SELECT delivery::text FROM messages WHERE id = $1::uuid")
         .bind(REPLY_A)
@@ -240,7 +240,7 @@ async fn ac_p2_t10_switch_refuses_an_unknown_mailbox(pool: PgPool) -> R<()> {
     seed(&pool).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
-    let refused = send_mode::set(&mut conn, &address("inconnue")?, SendMode::Parallel, at(T0)?).await;
+    let refused = send_mode::set(&mut conn, &address("inconnue")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await;
     assert!(matches!(refused, Err(SendModeError::NoMailbox)), "{refused:?}");
     Ok(())
 }
@@ -252,7 +252,7 @@ async fn ac_p2_t10_switch_refuses_the_mode_already_set(pool: PgPool) -> R<()> {
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
     let before: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
-    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Live, at(T0)?).await;
+    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Live, Waiting::Refuse, at(T0)?).await;
     assert!(matches!(refused, Err(SendModeError::AlreadySet)), "{refused:?}");
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
     assert_eq!(before, after);
@@ -292,5 +292,181 @@ async fn ac_p2_t10_app_role_changes_only_the_send_mode(pool: PgPool) -> R<()> {
     assert_eq!(state.as_deref(), Some(common::INSUFFICIENT_PRIVILEGE));
     let state = common::as_role(&mut conn, "app_rw", "UPDATE mailboxes SET send_mode = 'off'").await?;
     assert_eq!(state.as_deref(), Some(common::CHECK_VIOLATION));
+    Ok(())
+}
+
+/// Couper l'envoi retiendrait pour toujours des réponses écrites en mode normal (délai d'annulation, relance après une
+/// panne) : sans accord explicite, la commande refuse, dit combien attendent, et n'écrit rien.
+#[sqlx::test]
+async fn ac_p2_t10_switch_to_parallel_refuses_waiting_replies_unless_asked(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Refuse, at(T0)?).await;
+    assert!(matches!(refused, Err(SendModeError::Waiting(1))), "{refused:?}");
+    let mode: String =
+        sqlx::query_scalar("SELECT send_mode FROM mailboxes WHERE id = $1::uuid").bind(BOX_A).fetch_one(&pool).await?;
+    assert_eq!(mode, "live");
+    assert_eq!(reply_state(&pool, REPLY_A).await?, queued());
+    let audited: i64 = sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(&pool).await?;
+    assert_eq!(audited, 0);
+    assert_eq!(send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await?.held, 1);
+    Ok(())
+}
+
+/// Sans réponse en attente, couper l'envoi ne demande rien de plus.
+#[sqlx::test]
+async fn ac_p2_t10_switch_to_parallel_without_waiting_replies_needs_no_consent(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    assert_eq!(send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Refuse, at(T0)?).await?.held, 0);
+    Ok(())
+}
+
+/// Plus de réponses en attente que la borne : refus sans rien écrire (une seule transaction, bornée).
+#[sqlx::test]
+async fn ac_p2_t10_switch_refuses_too_many_waiting_replies(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    let max = i64::from(domain::limits::SEND_MODE_HOLD_MAX);
+    sqlx::query(
+        "WITH c AS (SELECT conversation_id FROM messages WHERE id = $1::uuid),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT conversation_id, 'public_reply', '0190a8f0-0000-7000-8000-00000000000a', 'Salam', 'queued'
+                    FROM c, generate_series(1, $2::bigint) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id)
+         SELECT 'send_email', 'send_email:' || id, '{}', id FROM m",
+    )
+    .bind(REPLY_A)
+    .bind(max)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await;
+    assert!(matches!(refused, Err(SendModeError::TooMany)), "{refused:?}");
+    let held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE held_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(held, 0);
+    Ok(())
+}
+
+/// Une réponse retenue ne peut pas être remise en file, même par le rôle de l'application (web compromis) : sa ligne
+/// reste arrêtée (`held_at` et `cancelled_at` figés) et son message reste `held`. La purge de la charge utile reste
+/// permise.
+#[sqlx::test]
+async fn ac_p2_t10_held_reply_cannot_be_put_back_in_the_queue(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    parallel(&pool, BOX_A).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(claim(&app, T0).await?, None);
+    let mut conn = pool.acquire().await?;
+    for sql in [
+        "UPDATE outbox SET held_at = NULL, cancelled_at = NULL",
+        "UPDATE outbox SET held_at = NULL",
+        "UPDATE outbox SET held_at = now(), cancelled_at = now()",
+        "UPDATE messages SET delivery = 'queued' WHERE delivery = 'held'",
+        "UPDATE messages SET delivery = 'failed' WHERE delivery = 'held'",
+    ] {
+        let state = common::as_role(&mut conn, "app_rw", sql).await?;
+        assert_eq!(state.as_deref(), Some("23000"), "{sql}");
+    }
+    assert_eq!(common::as_role(&mut conn, "app_rw", "UPDATE outbox SET payload = '{}'").await?, None);
+    assert_eq!(reply_state(&pool, REPLY_A).await?, held());
+    Ok(())
+}
+
+/// Une relance en attente après une panne (tentative déjà faite, sans bail) est retenue comme les autres.
+#[sqlx::test]
+async fn ac_p2_t10_retry_waiting_after_a_failure_is_held(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    sqlx::query(
+        "UPDATE outbox SET attempts = 2, send_error = 'network',
+                next_attempt_at = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + interval '5 minutes'",
+    )
+    .bind(T0)
+    .execute(&pool)
+    .await?;
+    parallel(&pool, BOX_A).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(claim(&app, T0).await?, None);
+    assert_eq!(reply_state(&pool, REPLY_A).await?, held());
+    Ok(())
+}
+
+/// Chaque réponse retenue par le travailleur d'envoi est écrite au journal d'audit (acteur système, le message visé,
+/// sans contenu), comme une annulation.
+#[sqlx::test]
+async fn ac_p2_t10_claim_audits_each_held_reply(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    parallel(&pool, BOX_A).await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(claim(&app, T0).await?, None);
+    let audit: Vec<(String, String, Option<String>, String)> =
+        sqlx::query_as("SELECT actor_kind, action, target, details::text FROM audit.audit_log ORDER BY seq")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(audit, [("system".into(), "reply.held".into(), Some(format!("message:{REPLY_A}")), "{}".into())]);
+    Ok(())
+}
+
+/// Une réservation retient au plus `HOLD_BATCH_MAX` réponses ; les suivantes le sont à la réservation suivante.
+#[sqlx::test]
+async fn ac_p2_t10_claim_holds_a_bounded_batch(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    sqlx::query(
+        "WITH c AS (SELECT conversation_id FROM messages WHERE id = $1::uuid),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT conversation_id, 'public_reply', '0190a8f0-0000-7000-8000-00000000000a', 'Salam', 'queued'
+                    FROM c, generate_series(1, $2::bigint) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'epoch', 'epoch' FROM m",
+    )
+    .bind(REPLY_A)
+    .bind(i64::from(domain::limits::HOLD_BATCH_MAX))
+    .execute(&pool)
+    .await?;
+    parallel(&pool, BOX_A).await?;
+    let app = app_pool(&pool).await?;
+    let held = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages WHERE delivery = 'held'").fetch_one(&pool).await
+    };
+    assert_eq!(claim(&app, T0).await?, None);
+    assert_eq!(held().await?, i64::from(domain::limits::HOLD_BATCH_MAX));
+    assert_eq!(claim(&app, T0).await?, None);
+    assert_eq!(held().await?, i64::from(domain::limits::HOLD_BATCH_MAX) + 1);
+    Ok(())
+}
+
+/// Course entre la réservation et un changement de mode pas encore validé : la réservation attend la fin du changement,
+/// puis voit la marche parallèle et retient la réponse au lieu de l'envoyer.
+#[sqlx::test]
+async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    let app = app_pool(&pool).await?;
+    let mut change = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM mailboxes WHERE id = $1::uuid FOR UPDATE").bind(BOX_A).execute(&mut *change).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel' WHERE id = $1::uuid")
+        .bind(BOX_A)
+        .execute(&mut *change)
+        .await?;
+    let now = at(T0)?;
+    let worker = tokio::spawn({
+        let app = app.clone();
+        async move { send::claim(&app, &testkit::send_worker_capability(), now).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!worker.is_finished(), "la réservation doit attendre le changement de mode");
+    change.commit().await?;
+    let claimed = worker.await??;
+    assert_eq!(claimed.map(|c| c.message_id), None);
+    assert_eq!(reply_state(&pool, REPLY_A).await?, held());
     Ok(())
 }

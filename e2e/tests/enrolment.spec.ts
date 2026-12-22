@@ -1636,30 +1636,40 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
   await context.close();
 });
 
+/** Commande du serveur `app mailbox-send-mode`, par le binaire déjà construit pour le serveur de test (pas de `cargo`). */
+function sendMode(address: string, mode: "parallel" | "live") {
+  const app = path.join(process.env.CARGO_TARGET_DIR ?? path.join(root, "target"), "debug", "app");
+  return execFileSync(app, ["mailbox-send-mode", "--address", address, mode, "e2e/config.toml"], { cwd: root, encoding: "utf8" });
+}
+
 test("ac_p2_t10_held_reply_shown_in_french_and_arabic", async ({ browser }, info) => {
-  // P2-T10a : l'agent répond, puis la boîte passe en marche parallèle par la commande du serveur. La réponse est
-  // retenue (jamais envoyée, pas même plus tard) et la page le dit, en français puis en arabe, sans bouton d'annulation.
+  // P2-T10a : la boîte passe en marche parallèle par la commande du serveur ; l'agent en est prévenu avant d'écrire
+  // (FR et AR), répond, puis l'envoi est rallumé : la réponse écrite pendant la marche parallèle est retenue (jamais
+  // envoyée) et la page le dit, sans bouton d'annulation. Rien ne dépend du délai d'annulation : le rallumage retient
+  // ce qui attend, que ce délai soit écoulé ou non.
   const number = replyableConversation("Marche parallèle");
   const address = sql(`SELECT b.address FROM mailboxes b JOIN conversations c ON c.mailbox_id = b.id WHERE c.number = ${number}`);
+  expect(sendMode(address, "parallel")).toContain("0 réponse(s) retenue(s)");
   const fr = await signedInTab(browser, info, { language: "fr" });
   await fr.tab.goto(`/c/WS-${number}`);
+  await expect(fr.tab.getByText("Marche parallèle : rien ne partira.", { exact: true })).toBeVisible();
+  const ar = await signedInTab(browser, info, { language: "ar" });
+  await ar.tab.goto(`/c/WS-${number}`);
+  await expect(ar.tab.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(ar.tab.getByText("تشغيل موازٍ: لن يُرسل شيء.", { exact: true })).toBeVisible();
+  await ar.tab.screenshot({ path: info.outputPath("p2-t10-before-ar.png") });
   await fr.tab.getByLabel("Répondre au contact").fill("Wa alaykum salam, c'est corrigé.");
   const posted = fr.tab.waitForResponse((r) => r.url().endsWith("/reply"));
   await fr.tab.getByRole("button", { name: /^Envoyer à / }).click();
   expect((await posted).status()).toBe(200);
-  await expect(fr.tab.getByText("en file d'envoi", { exact: true })).toBeVisible();
-  const said = execFileSync(
-    "cargo",
-    ["run", "--locked", "-q", "-p", "app", "--", "mailbox-send-mode", "--address", address, "parallel", "e2e/config.toml"],
-    { cwd: root, encoding: "utf8" },
-  );
-  expect(said).toContain("1 réponse(s) retenue(s)");
+  await expect(fr.tab.locator("#reply-status")).toHaveText("Réponse enregistrée. Marche parallèle : elle ne partira pas.");
+  await fr.tab.screenshot({ path: info.outputPath("p2-t10-before-fr.png") });
+  expect(sendMode(address, "live")).toContain("1 réponse(s) retenue(s)");
   await fr.tab.reload();
   await expect(fr.tab.getByText("retenue, non envoyée (marche parallèle)", { exact: true })).toBeVisible();
   await expect(fr.tab.locator("form[data-hide-after-ms]")).toHaveCount(0);
-  const ar = await signedInTab(browser, info, { language: "ar" });
-  await ar.tab.goto(`/c/WS-${number}`);
-  await expect(ar.tab.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(fr.tab.getByText("Marche parallèle : rien ne partira.", { exact: true })).toHaveCount(0);
+  await ar.tab.reload();
   await expect(ar.tab.getByText("محتجزة، لم تُرسل (تشغيل موازٍ)", { exact: true })).toBeVisible();
   expect(sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
               WHERE c.number = ${number} AND o.held_at IS NOT NULL AND o.sent_at IS NULL AND m.delivery = 'held'`)).toBe("1");

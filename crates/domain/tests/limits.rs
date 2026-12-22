@@ -102,3 +102,11 @@ fn ac_p1_t7_reply_files_fit_in_one_email() {
     let text = 4 * limits::REPLY_FORM_MAX_BYTES + 2 * 4 * limits::MESSAGE_BODY_MAX_CHARS + limits::MAX_HEADERS_BYTES;
     assert!(encoded + text <= limits::MAX_RAW_EMAIL_BYTES, "{encoded} + {text}");
 }
+
+/// P2-T10a : la retenue des réponses (marche parallèle) est bornée : par passage du travailleur d'envoi, et pour un
+/// changement de mode (au-delà, la commande refuse sans rien écrire).
+#[test]
+fn ac_p2_t10_hold_limits() {
+    assert_eq!(limits::HOLD_BATCH_MAX, 50);
+    assert_eq!(limits::SEND_MODE_HOLD_MAX, 1000);
+}
