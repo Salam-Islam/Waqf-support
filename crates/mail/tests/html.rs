@@ -140,6 +140,39 @@ fn ac_p1_t6_html_bounds_fall_back_to_text() {
     assert_eq!(sanitize(&"<b>".repeat(tags + 1)), Sanitized::TooLarge);
 }
 
+/// `n` balises de mise en forme différentes laissées ouvertes, `between`, puis `n` paragraphes : la norme HTML5 recopie
+/// les `n` balises dans chaque paragraphe (audit du 22 déc. 2026, E2).
+fn copied(n: usize, between: impl Fn(usize) -> String) -> String {
+    let opened: String = (0..n).map(|i| format!("<b a{i}>{}", between(i))).collect();
+    format!("{opened}{}", "<p>y".repeat(n))
+}
+
+/// E2 : moins de 12 Kio de HTML, mais des centaines de milliers d'éléments une fois analysé. Le texte s'affiche.
+#[test]
+fn ac_p1_t6_copied_formatting_falls_back_to_text() {
+    let hostile = copied(900, |_| String::new());
+    assert!(hostile.len() < 12 * 1024, "{}", hostile.len());
+    assert!(sanitize(&hostile) == Sanitized::TooLarge);
+}
+
+/// Une seule balise ouverte suffit si elle est longue, ou si elle a beaucoup d'attributs.
+#[test]
+fn ac_p1_t6_copied_long_attribute_falls_back_to_text() {
+    let paragraphs = "<p>y".repeat(2_500);
+    let attributes: String = (0..9_000).map(|i| format!(" a{i}")).collect();
+    for tag in [format!("<b title=\"{}\">", "x".repeat(40_000)), format!("<b{attributes}>")] {
+        assert!(sanitize(&format!("{tag}{paragraphs}")) == Sanitized::TooLarge);
+    }
+}
+
+/// Un nettoyage peut allonger le HTML (`&` devient `&amp;`) : la sortie tient dans la même limite que l'entrée, sinon
+/// elle serait refusée à l'affichage, où elle est nettoyée de nouveau.
+#[test]
+fn ac_p1_t6_clean_html_stays_within_the_limit() {
+    let swollen = "&".repeat(domain::limits::EMAIL_HTML_MAX_KIB * 1024 / 4);
+    assert!(sanitize(&swollen) == Sanitized::TooLarge);
+}
+
 #[test]
 fn ac_p1_t6_deep_nesting_no_stack_overflow() -> R<()> {
     let tags = domain::limits::EMAIL_HTML_MAX_TAGS;

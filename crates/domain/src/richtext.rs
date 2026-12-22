@@ -473,6 +473,39 @@ mod tests {
         assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
+    /// Audit du 22 déc. 2026 (T1) : des adresses refusées puis des centaines de parenthèses fermantes. Le compte des
+    /// parenthèses était refait à chaque parenthèse retirée, à chaque essai de lien : 25 s de calcul par affichage pour
+    /// la recette entière (96 répétitions, 198 144 caractères). Un quart suffit à le voir.
+    #[test]
+    fn ac_p1_t19_closing_parentheses_stay_fast() {
+        for refused in ["https://@", "https://a<"] {
+            let line = format!("{}{}|", refused.repeat(76), ")".repeat(1_379)).replace('|', " ").repeat(24);
+            let started = std::time::Instant::now();
+            assert_eq!(blocks(&line).len(), 1);
+            assert!(started.elapsed().as_secs() < 5, "{refused} : {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn ac_p1_t19_trailing_parentheses_kept_in_pairs() {
+        for (written, link, rest) in [
+            ("https://example.org/a)", "https://example.org/a", ")"),
+            ("https://example.org/a_(b)", "https://example.org/a_(b)", ""),
+            ("https://example.org/a_(b))", "https://example.org/a_(b)", ")"),
+            ("https://example.org/a_(b).).", "https://example.org/a_(b)", ".)."),
+            ("https://example.org/a_((b)", "https://example.org/a_((b)", ""),
+            ("https://example.org/a)b)", "https://example.org/a)b", ")"),
+            ("https://example.org/)a(", "https://example.org/)a(", ""),
+            ("https://example.org/a)))...", "https://example.org/a", ")))..."),
+        ] {
+            let mut line = vec![l(link)];
+            if !rest.is_empty() {
+                line.push(t(rest));
+            }
+            assert_eq!(blocks(written), vec![Block::Paragraph(vec![line])], "{written}");
+        }
+    }
+
     fn b(s: &str) -> Inline {
         Inline::Bold(s.to_owned())
     }
