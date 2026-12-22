@@ -310,7 +310,7 @@ async fn ac_p1_t9a_reply_form_shows_recipient_and_warns() -> R<()> {
     assert!(form_html.contains("<bdi dir=\"ltr\">nadia@example.net</bdi>"), "{form_html}");
     // P1-T21c : l'avertissement est dit à côté du nom du contact, en mots ; le destinataire reste écrit dans le formulaire.
     assert!(form_html.contains(r#"<p class="reply-recipient" id="reply-recipient">"#), "{form_html}");
-    assert!(html.contains(r#"<span class="badge-alerte pan" id="address-alert">adresse inconnue</span>"#), "{html}");
+    assert!(html.contains(r#"<span class="badge-alerte" id="address-alert">adresse inconnue</span>"#), "{html}");
     // L'alerte fait partie de la description du champ de réponse : un lecteur d'écran l'entend en y entrant.
     assert!(form_html.contains(r#"aria-describedby="reply-recipient address-alert reply-insert-note""#), "{form_html}");
     sqlx::query("UPDATE contact_emails SET status = 'verified'").execute(&pool).await?;

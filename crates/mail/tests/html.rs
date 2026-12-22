@@ -193,9 +193,9 @@ fn ac_p1_t6_accepted_html_is_accepted_again() {
     assert!(matches!(sanitize(&"<p>Salam".repeat(9_000)), Sanitized::Clean { .. }));
 }
 
-/// Une balise à très nombreux attributs coûte un temps au carré : texte seul.
+/// Une balise à très nombreux attributs, ou une imbrication très profonde, coûte un temps au carré : texte seul.
 #[test]
-fn ac_p1_t6_attributes_bounded() {
+fn ac_p1_t6_attributes_and_depth_bounded() {
     let max = domain::limits::EMAIL_HTML_MAX_ATTRIBUTES;
     let attributes = |n: usize| (0..n).map(|i| format!(" a{i}")).collect::<String>();
     for (before, after) in [("<div", ">x"), ("<br", ">x"), ("</p", ">x"), ("<div", ""), ("<style></style", ">x")] {
@@ -207,12 +207,32 @@ fn ac_p1_t6_attributes_bounded() {
     }
     let hidden = format!("<svg><style></style><p {}>", "一 ".repeat(77_000));
     assert!(sanitize(&hidden) == Sanitized::TooLarge);
+    let depth = domain::limits::EMAIL_HTML_MAX_DEPTH;
+    for (name, piece) in [
+        ("blocs", "<div>"),
+        ("fausse fermeture", "<div><i></div>"),
+        ("fermeture en commentaire", "<div><!-- </div> -->"),
+        ("cellules", "<table><tr><td>"),
+        ("fermeture hors du tableau", "<div><table></div>"),
+        ("liste de définitions", "<li><dd>"),
+        ("élément laissé ouvert par une liste", "<span><ul></span>"),
+        ("dessin", "<svg><td></td>"),
+        ("dans un dessin", "<svg><p></svg><p><li></li>"),
+    ] {
+        assert!(sanitize(&piece.repeat(depth + 1)) == Sanitized::TooLarge, "{name}");
+    }
+    // Fermetures facultatives : elles n'imbriquent rien.
+    for piece in ["<p>x", "<li>x", "<p>x<br>"] {
+        assert!(matches!(sanitize(&piece.repeat(depth + 1)), Sanitized::Clean { .. }), "{piece}");
+    }
+    let rows = format!("<table>{}", "<tr><td>x<td>y".repeat(depth));
+    assert!(matches!(sanitize(&rows), Sanitized::Clean { .. }));
 }
 
 #[test]
 fn ac_p1_t6_deep_nesting_no_stack_overflow() -> R<()> {
-    let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
-    let deep = format!("{}x{}", "<div>".repeat(tags / 2), "</div>".repeat(tags / 2));
+    let depth = domain::limits::EMAIL_HTML_MAX_DEPTH;
+    let deep = format!("{}x{}", "<table><tr><td><li><p>".repeat(depth / 9), "</table>".repeat(depth / 9));
     // Pile de 2 Mio, celle d'un thread de travail de tokio.
     let ok = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
