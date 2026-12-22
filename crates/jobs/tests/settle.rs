@@ -1,6 +1,9 @@
 //! P1-T9c4b : contrôle de « Envoyés » après un résultat d'envoi inconnu (EMAIL §4.4). Faux dossier en mémoire, base jetable.
 //! Données inventées, domaines `example.*`.
 
+#[path = "support/inbound.rs"]
+mod inbound;
+
 use std::sync::Mutex;
 
 use domain::mailbox::{SentMessageId, SourceError};
@@ -142,6 +145,21 @@ async fn ac_p1_t9c_settle_found_marks_sent_and_audits() -> TestResult {
     assert_eq!(folder.searched().len(), 1);
     assert_eq!(audit_actions(&pool).await?.len(), 1);
     assert_eq!(pending_facts(&pool).await?, ("pending".to_owned(), 1));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-1) : le client a écrit avant que « Envoyés » ne confirme l'envoi. Le message passe en
+/// « envoyé », la demande reste « ouverte ».
+#[tokio::test]
+async fn ac_p1_t9_settle_after_client_message_keeps_request_open() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    let app = app_pool(&pool).await?;
+    inbound::client_writes(&pool, &app, "0190a8f0-0000-7000-8000-0000000000c1", T0 + 30 * SECOND).await?;
+    let folder = Folder::new(vec![Ok(true)]);
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    assert_eq!(state(&pool).await?.0, "sent");
+    assert_eq!(pending_facts(&pool).await?, ("open".to_owned(), 1));
     Ok(())
 }
 

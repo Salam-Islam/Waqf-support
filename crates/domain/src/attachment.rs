@@ -223,7 +223,8 @@ impl Scan {
     }
 }
 
-/// Ce que l'écran d'une demande montre d'une pièce jointe (P1-T7c1). Seule `Visible` a un lien et un aperçu.
+/// Ce que l'écran d'une demande montre d'une pièce jointe (P1-T7c1) ou d'un fichier envoyé (P1-T7d3). Seule `Visible` a
+/// un lien et un aperçu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
     /// Copie reconstruite saine, encore gardée.
@@ -234,6 +235,9 @@ pub enum Shown {
     Unreadable,
     /// Garde de 90 jours finie : le nom et la taille restent.
     Expired,
+    /// Fichier que nous avons joint à une réponse partie (P1-T7d3) : nom et taille seulement, ni aperçu ni lien (aucun
+    /// téléchargement sans antivirus, F-MAIL-IN-8).
+    Sent,
 }
 
 /// Copie reconstruite rangée ou non (`attachments.rendered_sha256`).

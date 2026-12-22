@@ -3190,3 +3190,59 @@ test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
     await context.close();
   }
 });
+
+test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => {
+  // P1-T7d3 : joindre, envoyer, voir les pastilles (nom, taille, sans lien ni aperçu) sous la réponse envoyée, même
+  // après rechargement ; « Annuler l'envoi » au clavier : les pastilles quittent la réponse et les fichiers reviennent
+  // sous le champ, encore après rechargement. Axe sans violation, FR clair et AR sombre. Contenus synthétiques.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const pdf = Buffer.from("%PDF-1.7\n% horaires synthetiques\n%%EOF\n");
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const number = replyableConversation(`Pastilles envoyées ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    const names = language === "fr" ? ["écran de la salle.png", "horaires.pdf"] : ["شاشة المسجد.png", "المواقيت.pdf"];
+    const listed = tab.locator("#reply-files li");
+    await tab.locator("#reply-attach-input").setInputFiles({ name: names[0], mimeType: "image/png", buffer: png });
+    await expect(listed).toHaveCount(1);
+    await tab.locator("#reply-attach-input").setInputFiles({ name: names[1], mimeType: "application/pdf", buffer: pdf });
+    await expect(listed).toHaveCount(2);
+    await tab.locator("#reply-body").fill(`Voici l'écran et les horaires ${language}`);
+    await tab.locator("form.reply .gestes button").click();
+    const cancel = tab.locator("form[data-hide-after-ms]");
+    await expect(cancel).toHaveCount(1);
+    await expect(listed).toHaveCount(0);
+    const message = sql(`SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                         WHERE c.number = ${number} AND m.kind = 'public_reply'`);
+    const chips = tab.locator(`#msg-${message} ul.pj li`);
+    await expect(chips).toHaveCount(2);
+    await expect(chips).toContainText(names);
+    await expect(chips.nth(0)).toContainText(`${png.length}`);
+    await expect(tab.locator(`#msg-${message} ul.pj a, #msg-${message} ul.pj img`)).toHaveCount(0);
+    // Rechargement : les pastilles restent sous la réponse envoyée.
+    await tab.reload();
+    await expect(chips).toHaveCount(2);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.locator(`#msg-${message} ul.pj`).scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`pastilles-envoyees-${language}-${colorScheme}.png`) });
+    // « Annuler l'envoi » au clavier : les fichiers quittent la réponse et reviennent sous le champ.
+    await cancel.getByRole("button").focus();
+    await tab.keyboard.press("Enter");
+    await expect(cancel).toHaveCount(0);
+    await expect(listed).toHaveCount(2);
+    await expect(listed).toContainText(names);
+    await expect(chips).toHaveCount(0);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Voici l'écran et les horaires ${language}`);
+    await tab.reload();
+    await expect(listed).toHaveCount(2);
+    await expect(listed).toContainText(names);
+    await expect(chips).toHaveCount(0);
+    await tab.locator("#reply-files").scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`pastilles-rendues-${language}-${colorScheme}.png`) });
+    expect(errors).toEqual([]);
+    await context.close();
+  }
+});
