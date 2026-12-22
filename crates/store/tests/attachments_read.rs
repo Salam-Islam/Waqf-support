@@ -271,11 +271,12 @@ async fn ac_p1_t7_sent_files_share_the_page_bound() -> TestResult {
 #[tokio::test]
 async fn ac_p1_t7_sent_files_indexed_by_message() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
-    let indexed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'reply_files' AND indexdef LIKE '%(message_id)%')",
+    let def: Option<String> = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE tablename = 'reply_files' AND indexname = 'reply_files_message'",
     )
-    .fetch_one(&pool)
+    .fetch_optional(&pool)
     .await?;
-    assert!(indexed, "index sur reply_files (message_id)");
+    let def = def.ok_or("index reply_files_message absent")?;
+    assert!(def.contains("(message_id) WHERE (message_id IS NOT NULL)"), "index partiel sur message_id : {def}");
     Ok(())
 }

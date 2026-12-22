@@ -290,7 +290,8 @@ pub struct PageFiles {
 }
 
 /// Les pièces jointes des messages `messages` (du plus ancien au plus récent), message par message dans l'ordre
-/// d'arrivée, et les fichiers partis avec nos réponses (P1-T7d3, `Shown::Sent`), dans leur ordre d'ajout. Au plus `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
+/// d'arrivée, et les fichiers partis avec nos réponses (P1-T7d3, `Shown::Sent`), dans leur ordre d'ajout. Au plus
+/// `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
 /// Exige la capacité d'ouvrir une pièce jointe (D2) : l'observateur n'en voit pas même le nom (D1).
 pub async fn for_messages(
     conn: &mut PgConnection,

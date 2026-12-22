@@ -392,6 +392,9 @@ async fn ac_p1_t7_sent_files_shown_under_reply() -> R<()> {
     assert_eq!(page.status, StatusCode::OK);
     let page = page.text();
     assert!(!article(&page, &m)?.contains("class=\"pj\""), "rien sous le message reçu");
+    // Aucun téléchargement d'un fichier envoyé (pas d'antivirus, F-MAIL-IN-8), même avec son contenu rangé.
+    let served = get(&app, &format!("/c/WS-{number}/a/{sent}"), Some(&cookie)).await?;
+    assert_eq!(served.status, StatusCode::NOT_FOUND);
     let reply = article(&page, &answer)?;
     let start = reply.find("<ul class=\"pj\"").ok_or("pastilles absentes")?;
     let reply = reply.get(start..).ok_or("découpe")?;
