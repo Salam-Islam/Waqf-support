@@ -179,7 +179,7 @@ flowchart TD
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `bot-first-version`, `audit-check` | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `mailbox-send-mode`, `bot-first-version`, `audit-check` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
@@ -238,7 +238,7 @@ flowchart TB
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
-| `envoi` | si `send_replies = true` | envoie les réponses en file (§6), puis les annonces d'équipe aux membres (EMAIL §4.5) |
+| `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
@@ -354,7 +354,9 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
-    O->>P: réserver une ligne (FOR UPDATE SKIP LOCKED, bail de 5 min)
+    O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
+    O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
+    O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
     O->>P: lire le destinataire figé à la mise en file :<br/>un email du contact, jamais le From reçu
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
@@ -372,6 +374,10 @@ sequenceDiagram
 L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
 qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
+Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
+envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
+prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
+en attente exige `--force`). Une réponse retenue ne part jamais, même au rallumage (déclencheurs en base), et ne fait pas avancer la demande.
 
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
@@ -541,6 +547,7 @@ erDiagram
     uuid id PK
     citext address UK
     boolean enabled
+    text send_mode
     bigint last_uid
   }
   inbound_emails {
@@ -598,6 +605,7 @@ erDiagram
     text recipient
     timestamptz not_before
     timestamptz lease_until
+    timestamptz held_at
   }
   outbound_emails {
     uuid id PK
@@ -823,7 +831,8 @@ flowchart LR
   ro -->|"SELECT, verify_chain()"| auditlog
 ```
 
-L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. Avec son rôle d'écriture
+L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. D'une boîte mail, elle n'écrit que
+les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
 
 ## 11. De la PR au serveur
@@ -863,6 +872,7 @@ Présent en partie seulement :
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1), mais ils ne partent pas encore avec l'email (P1-T7d2).
+- **Marche parallèle** (P2-T10) : l'envoi coupé par boîte existe (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) ; le rapport quotidien de comparaison (P2-T10b) et le tableau d'écarts (P2-T10c) non.
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :

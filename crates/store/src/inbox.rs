@@ -238,6 +238,8 @@ pub struct ConversationHead {
     pub language: Option<String>,
     /// Fin de la pause d'une demande reportée (P1-T20b), UTC, `AAAA-MM-JJ HH:MI`.
     pub snoozed_until: Option<String>,
+    /// Boîte en marche parallèle (P2-T10a) : aucune réponse ne partira.
+    pub parallel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -290,8 +292,10 @@ pub async fn conversation(
         "SELECT c.id::text AS id, c.subject, c.status::text AS status, ct.display_name AS contact_name,
                 NULL::text AS contact_email, false AS contact_email_verified, c.version,
                 c.assignee_id::text AS assignee_id, a.display_name AS assignee_name, c.priority::text AS priority,
-                c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until
+                c.language, to_char(c.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS snoozed_until,
+                coalesce(b.send_mode = 'parallel', false) AS parallel
          FROM conversations c JOIN contacts ct ON ct.id = c.contact_id LEFT JOIN agents a ON a.id = c.assignee_id
+         LEFT JOIN mailboxes b ON b.id = c.mailbox_id
          WHERE c.number = $1",
     )
     .bind(number)

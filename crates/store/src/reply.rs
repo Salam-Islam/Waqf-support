@@ -59,6 +59,14 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
     .await?;
     let (domain,) = found.ok_or(RepoError::NotFound)?;
     let domain = domain.ok_or(RepoError::NoMailbox)?;
+    // Marche parallèle (P2-T10a) : verrou partagé de la boîte ; un changement de mode en cours se termine avant, et
+    // celui qui suit voit cette réponse (il la retient s'il faut).
+    sqlx::query(
+        "SELECT 1 FROM mailboxes WHERE id = (SELECT mailbox_id FROM conversations WHERE id = $1::uuid) FOR KEY SHARE",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
     // Le destinataire est celui que la page affiche ; une adresse que l'envoi refuserait ne met rien en file. Il est
     // figé dans la ligne d'outbox : la réponse part à l'adresse que l'agent a vue, même si le contact change ensuite.
     let recipient = crate::recipient::primary(&mut tx, &id).await?.map(|r| r.email);
@@ -120,8 +128,8 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
 }
 
 /// Renvoi humain d'une réponse dont le résultat d'envoi est inconnu (P1-T9c2, EMAIL §4.4). Réservé à ce seul cas : le
-/// message est en échec, sa dernière ligne d'outbox est terminée en `unknown_result`, et la limite de renvois n'est pas
-/// atteinte. Une nouvelle ligne d'outbox reprend la charge utile, donc le même `Message-ID` (le client ne verra qu'un
+/// message est en échec, sa dernière ligne d'outbox est terminée en `unknown_result`, la limite de renvois n'est pas
+/// atteinte, et la boîte envoie (refus en marche parallèle, P2-T10a). Une nouvelle ligne d'outbox reprend la charge utile, donc le même `Message-ID` (le client ne verra qu'un
 /// message si le premier est arrivé). Le verrou de la conversation sérialise deux clics ; l'audit est dans la même
 /// transaction, sans contenu : l'agent et le message seulement.
 pub async fn resend_unknown(
@@ -146,7 +154,9 @@ pub async fn resend_unknown(
                        WHERE kind = 'send_email' AND message_id = m.id
                        ORDER BY created_at DESC, id DESC LIMIT 1) o ON true
          WHERE m.id = $1::uuid AND m.conversation_id = $2::uuid AND m.kind = 'public_reply' AND m.delivery = 'failed'
-           AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL",
+           AND o.send_error = 'unknown_result' AND o.dead_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM conversations c JOIN mailboxes b ON b.id = c.mailbox_id
+                       WHERE c.id = m.conversation_id AND b.send_mode = 'live')",
     )
     .bind(&message)
     .bind(&conversation)

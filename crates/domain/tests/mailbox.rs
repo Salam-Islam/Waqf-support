@@ -89,3 +89,17 @@ fn ac_p1_t1_oversized_message_becomes_too_large() -> TestResult {
     assert_eq!(batch.items(), [Fetched::TooLarge { uid: uid(1)?, size }]);
     Ok(())
 }
+
+/// P2-T10 : le mode d'envoi d'une boîte ne connaît que deux mots, ceux de la colonne `mailboxes.send_mode`.
+#[test]
+fn ac_p2_t10_send_mode_parses_known_words_only() {
+    use domain::mailbox::SendMode;
+    assert_eq!(SendMode::parse("live"), Ok(SendMode::Live));
+    assert_eq!(SendMode::parse("parallel"), Ok(SendMode::Parallel));
+    for bad in ["", "Live", "PARALLEL", "off", "on", " live", "parallel "] {
+        assert!(SendMode::parse(bad).is_err(), "{bad:?} accepté");
+    }
+    for mode in [SendMode::Live, SendMode::Parallel] {
+        assert_eq!(SendMode::parse(mode.as_str()), Ok(mode), "aller-retour de {mode:?}");
+    }
+}

@@ -231,3 +231,35 @@ impl SecretName {
         &self.0
     }
 }
+
+/// Mode d'envoi d'une boîte (P2-T10, colonne `mailboxes.send_mode`, même liste en SQL). En marche parallèle, la boîte
+/// reçoit et traite tout, l'équipe peut répondre, mais aucune réponse ne part au public : elle est retenue, et ne part
+/// jamais plus tard, même si l'envoi est rallumé (EMAIL §4.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendMode {
+    /// Les réponses partent (mode ordinaire).
+    Live,
+    /// Marche parallèle : les réponses sont retenues.
+    Parallel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("mode d'envoi inconnu : « live » ou « parallel »")]
+pub struct SendModeError;
+
+impl SendMode {
+    pub fn parse(input: &str) -> Result<Self, SendModeError> {
+        match input {
+            "live" => Ok(Self::Live),
+            "parallel" => Ok(Self::Parallel),
+            _ => Err(SendModeError),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Parallel => "parallel",
+        }
+    }
+}

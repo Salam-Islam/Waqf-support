@@ -345,3 +345,17 @@ async fn ac_p1_t10_mention_and_assignment_emailed(pool: PgPool) -> TestResult {
     assert_eq!(error.as_deref(), Some("compose_failed"));
     Ok(())
 }
+
+/// P2-T10a : en marche parallèle, les annonces d'équipe partent quand même : elles vont aux comptes de l'équipe, jamais
+/// au public, et ce sont des alertes de sécurité (G5) qu'un essai ne doit pas faire taire.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox(pool: PgPool) -> TestResult {
+    seed(&pool, true).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    change(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (3, 3));
+    Ok(())
+}

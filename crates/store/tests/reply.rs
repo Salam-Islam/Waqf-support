@@ -695,3 +695,87 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
     assert_eq!(store::agents::account(&mut conn, unknown).await?, None);
     Ok(())
 }
+
+/// Un message au résultat inconnu, dont la dernière ligne d'outbox s'est terminée en `unknown_result`.
+async fn unknown_result(pool: &PgPool, id: ConversationId) -> TestResult<MessageId> {
+    let message = "0190a8f0-0000-7000-8000-0000000000e1";
+    sqlx::query(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ($1::uuid, $2::uuid, 'public_reply', $3::uuid, 'Salam', 'failed')",
+    )
+    .bind(message)
+    .bind(id.to_string())
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, send_error, dead_at)
+         VALUES ('send_email', 'send_email:e1', jsonb_build_object('message_id', $1::text), $1::uuid,
+                 'nadia@example.net', 'unknown_result', now())",
+    )
+    .bind(message)
+    .execute(pool)
+    .await?;
+    Ok(MessageId::parse(message)?)
+}
+
+/// P2-T10a : boîte en marche parallèle, le renvoi d'un résultat inconnu est refusé sans rien écrire (il serait retenu
+/// aussitôt, ou partirait au rallumage).
+#[sqlx::test]
+async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let message = unknown_result(&pool, id).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let refused = store::reply::resend_unknown(&app, &cap, &id, &message, Timestamp::from_unix_micros(NOW)?).await;
+    assert!(matches!(refused, Err(RepoError::NotResendable)), "{refused:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 1);
+    Ok(())
+}
+
+/// P2-T10a : une réponse retenue ne s'annule pas et ne se renvoie pas.
+#[sqlx::test]
+async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent(pool: PgPool) -> TestResult {
+    let (id, message) = queued_reply(&pool).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + interval '10 seconds'")
+        .bind(NOW)
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let support = domain::EmailAddress::parse("support@example.org")?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    store::send_mode::set(&mut conn, &support, domain::mailbox::SendMode::Live, store::send_mode::Waiting::Refuse, now)
+        .await?;
+    assert_eq!(outcome(&pool).await?.1, "held");
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let cancel = store::reply::cancel_queued(&app, &cap, &id, &message, now).await;
+    assert!(matches!(cancel, Err(RepoError::NotCancellable)), "{cancel:?}");
+    let resend = store::reply::resend_unknown(&app, &cap, &id, &message, now).await;
+    assert!(matches!(resend, Err(RepoError::NotResendable)), "{resend:?}");
+    assert_eq!(outcome(&pool).await?.1, "held");
+    Ok(())
+}
+
+/// P2-T10a, course inverse : une réponse écrite pendant qu'un changement de mode n'est pas encore validé attend la fin
+/// du changement. Le changement vers l'envoi normal retient d'abord ce qui attendait ; la réponse écrite ensuite part.
+#[sqlx::test]
+async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    let mut change = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM mailboxes FOR UPDATE").execute(&mut *change).await?;
+    let writer = tokio::spawn({
+        let app = app.clone();
+        async move { queue(&app, &decided, "Salam").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!writer.is_finished(), "la mise en file doit attendre le changement de mode");
+    change.commit().await?;
+    writer.await??;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'queued'").await?, 1);
+    Ok(())
+}

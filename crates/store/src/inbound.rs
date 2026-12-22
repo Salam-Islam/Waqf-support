@@ -46,8 +46,10 @@ pub struct Recorded {
     pub outcome: Outcome,
 }
 
-const LOCK_INBOX: &str = "SELECT uid_validity, last_uid FROM mailboxes WHERE id = $1::uuid FOR UPDATE";
-const LOCK_JUNK: &str = "SELECT junk_uid_validity, junk_last_uid FROM mailboxes WHERE id = $1::uuid FOR UPDATE";
+// `FOR NO KEY UPDATE` suffit à sérialiser deux relèves (il s'exclut lui-même) et laisse passer le verrou partagé
+// `FOR KEY SHARE` que le travailleur d'envoi prend sur chaque boîte (marche parallèle, P2-T10a).
+const LOCK_INBOX: &str = "SELECT uid_validity, last_uid FROM mailboxes WHERE id = $1::uuid FOR NO KEY UPDATE";
+const LOCK_JUNK: &str = "SELECT junk_uid_validity, junk_last_uid FROM mailboxes WHERE id = $1::uuid FOR NO KEY UPDATE";
 const READ_INBOX: &str = "SELECT uid_validity, last_uid FROM mailboxes WHERE id = $1::uuid";
 const READ_JUNK: &str = "SELECT junk_uid_validity, junk_last_uid FROM mailboxes WHERE id = $1::uuid";
 const SET_INBOX: &str = "UPDATE mailboxes SET uid_validity = $2, last_uid = $3 WHERE id = $1::uuid";

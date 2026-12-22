@@ -3,6 +3,8 @@
 //! Usage : `app [chemin/config.toml]` (par défaut `config.toml`) démarre le service ;
 //! `app bootstrap-admin --email <adresse> [chemin/config.toml]` invite le premier compte, propriétaire (P0-T8c, P5-T14b2) ;
 //! `app owner-add|owner-remove --email <adresse> [chemin/config.toml]` nomme ou retire un propriétaire (G9, P5-T14b2) ;
+//! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
+//! d'une boîte (marche parallèle, P2-T10a) ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
@@ -18,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use domain::mailbox::SendMode;
 use domain::{ConversationPrefix, EmailAddress, Locale, Timestamp, limits};
 use jobs::heartbeat::{Beat, Heartbeats};
 use jobs::supervise::Exit;
@@ -25,6 +28,7 @@ use serde::Deserialize;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use store::mailboxes::{MailboxConfig, MailboxError};
+use store::send_mode::Waiting;
 use store::setup::SetupError;
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
@@ -605,6 +609,25 @@ async fn owner_change(config: &Config, email: &str, add: bool) -> Result<String>
     Ok(format!("compte {agent} {done}"))
 }
 
+/// Marche parallèle (P2-T10a) : coupe (`parallel`) ou rallume (`live`) l'envoi des réponses d'une boîte, avec l'audit,
+/// et retient ce qui attendait encore. Une réponse retenue ne part jamais plus tard. Couper l'envoi quand des réponses
+/// attendent est refusé (leur nombre est dit) sauf avec `--force` (`Waiting::Hold`).
+async fn send_mode_change(config: &Config, address: &str, mode: SendMode, waiting: Waiting) -> Result<String> {
+    let address = EmailAddress::parse(address).context("adresse email invalide")?;
+    let micros = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?;
+    let now = Timestamp::from_unix_micros(micros)?;
+    let mut conn = PgConnection::connect_with(&database_options(config, "db_password")?)
+        .await
+        .context("connexion à la base impossible")?;
+    let change = store::send_mode::set(&mut conn, &address, mode, waiting, now).await.context("changement refusé")?;
+    tracing::info!(mode = mode.as_str(), held = change.held, "mode d'envoi changé");
+    let done = match mode {
+        SendMode::Parallel => "marche parallèle : aucune réponse ne part",
+        SendMode::Live => "envoi rallumé : les nouvelles réponses partent",
+    };
+    Ok(format!("boîte {} : {done} ; {} réponse(s) retenue(s), elles ne partiront pas", change.mailbox, change.held))
+}
+
 /// Sous systemd (`$CREDENTIALS_DIRECTORY` défini), le fichier est exigé, sans repli sur la variable d'environnement :
 /// celle-ci est lisible dans `/proc/<pid>/environ` et héritée par les processus enfants. Elle sert au développement.
 fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<String>) -> Result<String> {
@@ -620,6 +643,7 @@ fn secret_from(name: &str, credentials_dir: Option<PathBuf>, env_value: Option<S
 
 const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <adresse> [config.toml] \
                      | app owner-add --email <adresse> [config.toml] | app owner-remove --email <adresse> [config.toml] \
+                     | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
@@ -630,6 +654,7 @@ enum Command {
     BootstrapAdmin(String),
     OwnerAdd(String),
     OwnerRemove(String),
+    MailboxSendMode(String, SendMode, Waiting),
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
@@ -648,6 +673,18 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
                 (Command::OwnerAdd(email.clone()), rest)
             }
             [flag, email, rest @ ..] if flag == "--email" => (Command::OwnerRemove(email.clone()), rest),
+            _ => anyhow::bail!(USAGE),
+        },
+        [command, rest @ ..] if command == "mailbox-send-mode" => match rest {
+            [flag, address, mode, force, rest @ ..]
+                if flag == "--address" && mode == "parallel" && force == "--force" =>
+            {
+                (Command::MailboxSendMode(address.clone(), SendMode::Parallel, Waiting::Hold), rest)
+            }
+            [flag, address, mode, rest @ ..] if flag == "--address" => (
+                Command::MailboxSendMode(address.clone(), SendMode::parse(mode).context(USAGE)?, Waiting::Refuse),
+                rest,
+            ),
             _ => anyhow::bail!(USAGE),
         },
         [command, flag, role, rest @ ..] if command == "migrate" && flag == "--bootstrap" && !role.starts_with('-') => {
@@ -764,6 +801,12 @@ async fn main() -> Result<ExitCode> {
         Command::OwnerAdd(ref email) | Command::OwnerRemove(ref email) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
             let line = owner_change(&config, email, matches!(command, Command::OwnerAdd(_))).await?;
+            writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::MailboxSendMode(ref address, mode, waiting) => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let line = send_mode_change(&config, address, mode, waiting).await?;
             writeln!(std::io::stdout(), "{line}").context("résultat non affiché")?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -1407,6 +1450,45 @@ mod tests {
         for bad in [&["owner-add"][..], &["owner-add", "a@example.org"], &["owner-remove", "--mail", "a@example.org"]] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
         }
+        Ok(())
+    }
+
+    /// P2-T10a : la commande de la marche parallèle ne connaît que les deux modes, après l'adresse de la boîte.
+    #[test]
+    fn ac_p2_t10_send_mode_command_line() -> anyhow::Result<()> {
+        use domain::mailbox::SendMode;
+        use store::send_mode::Waiting;
+        let box_ = || "support@example.org".to_owned();
+        let off = parse_args(&args(&["mailbox-send-mode", "--address", "support@example.org", "parallel", "c.toml"]))?;
+        assert_eq!(off, (Command::MailboxSendMode(box_(), SendMode::Parallel, Waiting::Refuse), "c.toml".into()));
+        let forced =
+            parse_args(&args(&["mailbox-send-mode", "--address", "support@example.org", "parallel", "--force"]))?;
+        assert_eq!(forced, (Command::MailboxSendMode(box_(), SendMode::Parallel, Waiting::Hold), "config.toml".into()));
+        let on = parse_args(&args(&["mailbox-send-mode", "--address", "support@example.org", "live"]))?;
+        assert_eq!(on, (Command::MailboxSendMode(box_(), SendMode::Live, Waiting::Refuse), "config.toml".into()));
+        for bad in [
+            &["mailbox-send-mode"][..],
+            &["mailbox-send-mode", "--address", "support@example.org"],
+            &["mailbox-send-mode", "--address", "support@example.org", "off"],
+            &["mailbox-send-mode", "--email", "support@example.org", "live"],
+            &["mailbox-send-mode", "support@example.org", "live"],
+            &["mailbox-send-mode", "--address", "support@example.org", "live", "--force"],
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    /// Une adresse de boîte invalide est refusée avant toute connexion à la base.
+    #[tokio::test]
+    async fn ac_p2_t10_send_mode_command_refuses_bad_address() -> anyhow::Result<()> {
+        let (config, _, _, _) = parse_config(include_str!("../../../deploy/staging/config.toml"))?;
+        let mode = domain::mailbox::SendMode::Parallel;
+        let refused = super::send_mode_change(&config, "pas-une-adresse", mode, store::send_mode::Waiting::Hold)
+            .await
+            .err()
+            .map(|e| e.to_string());
+        assert_eq!(refused.as_deref(), Some("adresse email invalide"));
         Ok(())
     }
 
