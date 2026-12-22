@@ -57,20 +57,28 @@ pub struct SlaClock {
 }
 
 impl SlaClock {
-    /// Paramètres liés : priorités, objectifs de première réponse et de résolution (µs), maintenant et fin de
-    /// « bientôt » (µs UTC). Au-delà du plus grand instant représentable, la fin de « bientôt » y est ramenée.
-    fn binds(self) -> (Vec<&'static str>, Vec<i64>, Vec<i64>, i64, i64) {
+    /// Paramètres liés à la requête. Au-delà du plus grand instant représentable, la fin de « bientôt » y est ramenée.
+    fn binds(self) -> SlaBinds {
         let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
         let targets = Priority::ALL.map(|p| (p.as_str(), self.policy.targets(p)));
         let soon = self.now.checked_add(limits::SLA_SOON_WITHIN).unwrap_or(Timestamp::MAX);
-        (
-            targets.iter().map(|(p, _)| *p).collect(),
-            targets.iter().map(|(_, t)| micros(t.first_response())).collect(),
-            targets.iter().map(|(_, t)| micros(t.resolution())).collect(),
-            self.now.as_unix_micros(),
-            soon.as_unix_micros(),
-        )
+        SlaBinds {
+            priorities: targets.iter().map(|(p, _)| *p).collect(),
+            first: targets.iter().map(|(_, t)| micros(t.first_response())).collect(),
+            resolve: targets.iter().map(|(_, t)| micros(t.resolution())).collect(),
+            now: self.now.as_unix_micros(),
+            soon: soon.as_unix_micros(),
+        }
     }
+}
+
+/// Priorités et leurs objectifs de première réponse et de résolution (µs), maintenant et fin de « bientôt » (µs UTC).
+struct SlaBinds {
+    priorities: Vec<&'static str>,
+    first: Vec<i64>,
+    resolve: Vec<i64>,
+    now: i64,
+    soon: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +110,7 @@ pub async fn list(
     filter: ListFilter,
     sla: SlaClock,
 ) -> Result<InboxPage, RepoError> {
-    let (priorities, first, resolve, now, soon) = sla.binds();
+    let sla = sla.binds();
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     // `page` choisit d'abord les demandes de la page ; contact, aperçu et marques ne sont lus que pour elles, et non
     // pour toute la vue avant le tri (budget de vitesse, P2-T20). Tri « récentes » : le curseur est une comparaison de
@@ -207,11 +215,11 @@ pub async fn list(
         Some(LanguageFilter::Unknown) | None => None,
     })
     .bind(filter.language == Some(LanguageFilter::Unknown))
-    .bind(&priorities)
-    .bind(&first)
-    .bind(&resolve)
-    .bind(now)
-    .bind(soon)
+    .bind(&sla.priorities)
+    .bind(&sla.first)
+    .bind(&sla.resolve)
+    .bind(sla.now)
+    .bind(sla.soon)
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -253,7 +261,7 @@ pub struct ViewCounts {
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
 /// `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test les compare).
 pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Result<ViewCounts, RepoError> {
-    let (priorities, first, resolve, now, soon) = sla.binds();
+    let sla = sla.binds();
     let counts = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
@@ -282,11 +290,11 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Resu
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
     .bind(me.to_string())
-    .bind(&priorities)
-    .bind(&first)
-    .bind(&resolve)
-    .bind(now)
-    .bind(soon)
+    .bind(&sla.priorities)
+    .bind(&sla.first)
+    .bind(&sla.resolve)
+    .bind(sla.now)
+    .bind(sla.soon)
     .fetch_one(conn)
     .await?;
     Ok(counts)
