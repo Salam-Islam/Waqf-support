@@ -192,6 +192,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   diffère de celle d'origine, juste après la liste dans l'ordre du focus.
 - Tout se fait aussi à la souris. Le clavier est un accélérateur, pas une obligation (Nielsen : reconnaître
   plutôt que se souvenir).
+- Refus ou panne d'un geste (P2-T21) : une seule zone, en haut de la page (`.panne`), annoncée tout de suite, avec « Fermer » ; elle dit quoi faire et ne remplace
+  rien. Un refus propre à un champ reste dans son formulaire (`.form-error`).
 - L'ordre du focus suit l'ordre de lecture ; le focus est toujours visible (contour de 3 px).
 
 ### Canevas du bot (ADR 0019, BOT §16)

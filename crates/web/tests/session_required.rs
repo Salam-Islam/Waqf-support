@@ -118,7 +118,7 @@ impl Browser {
     /// La requête est-elle refusée faute de session ? Vérifie la forme du refus, ordinaire puis htmx.
     async fn refused(&self, route: &str) -> R<bool> {
         let (method, path) = route.split_once(' ').ok_or("route")?;
-        let uri = path.replace('{', "").replace('}', "");
+        let uri = path.replace(['{', '}'], "");
         let text = |headers: &HeaderMap, name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let (status, headers, body) = self.send(method, &uri, &[]).await?;
         let to_login = text(&headers, "location").is_some_and(|to| to.starts_with("/login?next="));
