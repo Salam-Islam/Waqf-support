@@ -43,9 +43,10 @@ if ! id deploy >/dev/null 2>&1; then
 	adduser --disabled-password --gecos "" deploy >/dev/null
 fi
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-# Même clé que `debian` pour l'instant (la seule connue du serveur). À remplacer par une clé dédiée plus tard.
+# Première fois : même clé que `debian` (la seule connue du serveur). Une clé déjà posée pour deploy (clé dédiée) n'est
+# jamais remplacée par une relance (P2-T22e, audit M1).
 [[ -s /home/debian/.ssh/authorized_keys ]] || { echo "Clé SSH de debian introuvable." >&2; exit 1; }
-install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
+[[ -s /home/deploy/.ssh/authorized_keys ]] || install -m 600 -o deploy -g deploy /home/debian/.ssh/authorized_keys /home/deploy/.ssh/authorized_keys
 
 echo "== 3/7 SSH : clé seulement, pas de root"
 cat >/etc/ssh/sshd_config.d/00-waqf.conf <<'EOF'
@@ -65,8 +66,13 @@ echo "== 5/7 Docker Engine + compose (dépôt officiel Docker)"
 if ! command -v docker >/dev/null; then
 	install -m 0755 -d /etc/apt/keyrings
 	curl -fsSL https://download.docker.com/linux/debian/gpg -o /tmp/docker.asc
-	actual=$(gpg --show-keys --with-colons /tmp/docker.asc | awk -F: '$1=="fpr"{print $10; exit}')
-	[[ $actual == "$DOCKER_KEY_FPR" ]] || { echo "Empreinte de la clé Docker inattendue : $actual" >&2; exit 1; }
+	# Une seule clé primaire, celle attendue (P2-T22e, audit M2) : une seconde clé ajoutée au fichier serait de confiance
+	# pour apt sans que son empreinte soit lue.
+	keys=$(gpg --show-keys --with-colons /tmp/docker.asc)
+	primaries=$(awk -F: '$1=="pub"' <<<"$keys" | wc -l)
+	actual=$(awk -F: '$1=="fpr"{print $10; exit}' <<<"$keys")
+	[[ $primaries -eq 1 && $actual == "$DOCKER_KEY_FPR" ]] ||
+		{ echo "Clé Docker inattendue : $primaries clé(s), empreinte $actual" >&2; exit 1; }
 	gpg --dearmor </tmp/docker.asc >/etc/apt/keyrings/docker.gpg
 	rm -f /tmp/docker.asc
 	echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $VERSION_CODENAME stable" \

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Commande `docker compose` à la main sur la pile de staging (P2-T22e, OPERATIONS §2), avec ce que deploy.sh lui donne :
+# variables de staging.env, digest en service (jamais une étiquette), empreintes de config.toml et du Caddyfile, option
+# compose.audit.yaml si la configuration règle `audit_anchor_to`. Sans cela, une commande tapée à la main échoue
+# (digest manquant) ou recrée un service sans son secret, ou avec une autre empreinte.
+# Usage, depuis n'importe quel dossier : waqf-compose <arguments de docker compose>, par exemple `waqf-compose ps`.
+set -euo pipefail
+
+readonly DIGEST_PATTERN='^sha256:[0-9a-f]{64}$'
+
+die() {
+	echo "waqf-compose : $*" >&2
+	exit 1
+}
+
+readonly DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[[ -r $DIR/staging.env ]] || die "staging.env illisible dans $DIR (écrit par first-deploy.sh)"
+set -a
+# shellcheck source=/dev/null
+. "$DIR/staging.env"
+set +a
+readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé (staging.env)}
+[[ -r $STATE/current-digest ]] || die "aucune version en service : $STATE/current-digest absent"
+digest=$(<"$STATE/current-digest")
+[[ $digest =~ $DIGEST_PATTERN ]] || die "digest en service illisible : $STATE/current-digest"
+export WAQF_APP_DIGEST=$digest
+
+readonly CONFIG=${WAQF_CONFIG:-$DIR/config.toml}
+[[ -r $CONFIG ]] || die "configuration illisible : $CONFIG"
+files=(--file "$DIR/compose.yaml")
+if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
+	files+=(--file "$DIR/compose.audit.yaml")
+fi
+config_sha=$(sha256sum <"$CONFIG") || die "empreinte de $CONFIG impossible"
+caddyfile_sha=$(sha256sum <"$DIR/Caddyfile") || die "empreinte du Caddyfile impossible"
+export WAQF_CONFIG_SHA=${config_sha%% *} WAQF_CADDYFILE_SHA=${caddyfile_sha%% *}
+
+exec docker compose --project-directory "$DIR" "${files[@]}" "$@"
