@@ -695,6 +695,19 @@ async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
     let erased: i64 =
         sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
     assert_eq!(erased, 0, "rien n'a changé");
+    // Une erreur durable de la base n'est pas « occupé » : elle garde son code.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    let durable = erase(&pool, NADIA).await?;
+    assert!(
+        matches!(&durable, Err(ErasureError::Store(RepoError::Database { sqlstate: Some(code) })) if code == "XX000"),
+        "{durable:?}"
+    );
     Ok(())
 }
 
