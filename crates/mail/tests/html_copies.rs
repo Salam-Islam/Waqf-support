@@ -98,6 +98,19 @@ fn ac_p1_t6_displaced_closing_tags_are_counted() {
     }
 }
 
+/// Le majorant lit le HTML une seule fois : ni commentaires, ni balises mal fermées, ni contenus bruts ne le ralentissent.
+#[test]
+fn ac_p1_t6_copies_counted_in_linear_time() {
+    for piece in
+        ["<!-- --!>", "<!-- -->", "<style></style>", "<b x='", "<script></script>", "<table><b>", "</b>", "<a><i>"]
+    {
+        let html = piece.repeat(limits::EMAIL_HTML_MAX_KIB * 1024 / piece.len());
+        let started = std::time::Instant::now();
+        let _ = copied_bytes(&html);
+        assert!(started.elapsed().as_secs() < 5, "{piece} : {:?}", started.elapsed());
+    }
+}
+
 /// Un email ordinaire garde sa mise en forme : infolettre en tableaux imbriqués, long fil cité, texte de traitement de
 /// texte, balises oubliées çà et là. Aux tailles les plus grandes admises, ou presque.
 #[test]

@@ -92,6 +92,7 @@ fn read_tag(html: &str) -> Option<Tag<'_>> {
     let start = if closing { 2 } else { 1 };
     let (mut at, mut attributes, mut escaped, mut name_end) = (At::Name, 0_usize, 0_usize, None);
     for (i, byte) in html.bytes().enumerate().skip(start) {
+        // `0xA0` : fin d'une espace insécable en UTF-8, écrite `&nbsp;`.
         if matches!(byte, b'"' | b'&' | b'<' | b'>' | 0xA0) {
             escaped += 1;
         }
@@ -113,8 +114,7 @@ fn read_tag(html: &str) -> Option<Tag<'_>> {
             (At::BeforeValue, _) => At::Unquoted,
             (At::Unquoted, b) if !is_space(b) => At::Unquoted,
             (At::Name, b) if !is_space(b) && b != b'/' => At::Name,
-            (At::Attribute, b) if is_space(b) => At::AfterAttribute,
-            (_, b) if is_space(b) && matches!(at, At::AfterAttribute) => At::AfterAttribute,
+            (At::Attribute | At::AfterAttribute, b) if is_space(b) => At::AfterAttribute,
             (_, b) if is_space(b) || b == b'/' => At::BeforeAttribute,
             (At::Attribute | At::AfterAttribute, b'=') => At::BeforeValue,
             (At::Attribute, _) => At::Attribute,
@@ -135,8 +135,10 @@ fn skip_markup(html: &str) -> Option<&str> {
     if let Some(rest) = comment.strip_prefix('>').or_else(|| comment.strip_prefix("->")) {
         return Some(rest);
     }
-    let ends = ["-->", "--!>"].into_iter().filter_map(|end| comment.find(end).map(|at| at + end.len()));
-    comment.get(ends.min()?..)
+    // Une seule lecture : chercher `-->` puis `--!>` relirait tout le document à chaque commentaire.
+    let closes =
+        |at: &usize| comment.get(..*at).is_some_and(|before| before.ends_with("--") || before.ends_with("--!"));
+    comment.get(comment.match_indices('>').map(|(at, _)| at).find(closes)? + 1..)
 }
 
 /// Ce qui suit la balise fermante du contenu brut `name` ; `None` si elle manque. `Err` : un `<script` à l'intérieur
@@ -291,13 +293,13 @@ impl Copies<'_> {
     /// Fin du calcul quand on ne sait plus où commencent les balises de `rest` : chaque `<` y est supposé ouvrir une
     /// mise en forme jamais fermée, et déclencher la recopie la plus chère.
     fn give_up(mut self, rest: &str) -> usize {
-        let count =
-            |wanted: &[u8]| rest.bytes().filter(|b| wanted.contains(b) || is_space(*b) && wanted.len() > 1).count();
-        let tags = count(b"<");
+        let tags = rest.matches('<').count();
+        // Un attribut suit toujours une espace, une barre ou un guillemet fermant.
+        let attributes = rest.bytes().filter(|b| is_space(*b) || matches!(b, b'/' | b'"' | b'\'')).count();
         self.pending = self
             .pending
             .saturating_add(tags.saturating_mul(ELEMENT_BYTES))
-            .saturating_add(count(b"/\"'").saturating_mul(ATTRIBUTE_BYTES))
+            .saturating_add(attributes.saturating_mul(ATTRIBUTE_BYTES))
             .saturating_add(rest.len().saturating_mul(1 + ESCAPED_BYTES));
         self.charge(tags.saturating_mul(ADOPTION_ROUNDS + 3).saturating_add(1));
         self.total
@@ -338,8 +340,10 @@ pub fn copied_bytes(html: &str) -> usize {
         } else if RAW.iter().any(|name| name.eq_ignore_ascii_case(tag.name)) {
             copies.charge(1);
             // Dans `svg`, un `<title>` est une balise comme une autre.
+            if copies.opaque {
+                return copies.give_up(rest);
+            }
             match skip_raw(rest, tag.name) {
-                _ if copies.opaque => return copies.give_up(rest),
                 Err(()) => return copies.give_up(rest),
                 Ok(Some(after)) => rest = after,
                 Ok(None) => return copies.total,

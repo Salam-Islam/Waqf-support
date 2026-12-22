@@ -23,6 +23,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
+  ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
   ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email
@@ -58,6 +59,16 @@ IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossie
 
 Reprise après panne : si le processus s'arrête entre 9 et 10, l'email est relu au redémarrage. L'étape 2 ou la contrainte
 d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublon.**
+
+**Email que le serveur IMAP ne rend pas** (audit du 22 déc. 2026, E3). Un `FETCH` qui finit par `NO` est lu comme un succès par async-imap :
+l'email manque dans la réponse, sans erreur. La relève compare donc chaque fenêtre à une recherche (`UID SEARCH`), qui dit quels emails existent.
+Un email trouvé mais non rendu, ni avec sa taille ni avec son contenu, suit cette règle :
+1. le lot s'arrête **avant** lui ; premier du lot, il met la relève de ce dossier en erreur (jamais « rien de neuf ») ; l'autre dossier est relevé quand même. Nouvel essai toutes les 5 min au plus ;
+2. après `IMAP_UNREADABLE_PATIENCE` (30 min), et **seulement si un email plus récent du même lot est rendu**, il est dépassé, pour ne pas bloquer la boîte. Si aucun autre n'est rendu, c'est le serveur qui est en panne : la relève continue d'attendre ;
+3. dépassé, il laisse deux traces : une ligne `ERROR` au journal (boîte, dossier, UIDVALIDITY, UID, aucun contenu), et un écart « absent du registre » au rapprochement du jour (§4.7), donc une alerte. Il n'a pas de ligne au registre : rien n'a été reçu. Il reste non lu dans la boîte, où une personne peut l'ouvrir.
+L'attente est gardée en mémoire : un redémarrage la recommence. Limite dite : 20 emails de suite non rendus (un lot entier) ne sont jamais dépassés.
+
+**Texte en plusieurs parties** (audit du 22 déc. 2026, E1) : un téléphone coupe le texte autour de chaque photo. Toutes les parties texte sont jointes dans l'ordre, séparées par une ligne vide, et de même les parties HTML ; une photo placée avant le texte ne le cache plus. La limite de longueur vaut pour l'ensemble.
 
 ## 2bis. Adresses email : deux usages à ne jamais mélanger
 
@@ -175,6 +186,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - **Écarts du registre**, sur les 24 h passées : stocké sans issue depuis plus d'une heure (`unprocessed`, `RECONCILE_UNPROCESSED_GRACE`), rejeté à la relève (trop gros) ou refusé ou en échec au traitement (`refused`). Un email ingéré, doublon ou sonde du canari n'est pas un écart.
 - Résultat (`store::reconcile`, migration 0066) : une ligne `reconcile_reports` par rapport (abouti avec ses nombres, ou impossible avec un code court : `unavailable`, `auth_failed`, `folder_missing`, `protocol`, `secret_unavailable`, `too_many`) et une ligne `reconcile_gaps` par écart, au plus `RECONCILE_MAX_GAPS` (200) de chaque sorte (les nombres, eux, sont exacts) : dossier, UIDVALIDITY et UID pour un email absent, identifiant interne de la ligne du registre sinon. **Jamais d'adresse, de sujet, de `Message-ID` ni de contenu** : les `Message-ID` de la boîte ne servent qu'à la comparaison, en mémoire. Rapports de plus de 90 jours supprimés (`RECONCILE_KEEP`).
 - Alerte : le dernier rapport d'une boîte porte un écart → `/tasksz` rend `rapprochement_ecart` ; il est impossible, ou la tâche n'a pas pu faire son passage → `rapprochement_en_panne`. Le verdict est relu en base à chaque passage (juste après un redémarrage) ; il s'efface quand le rapport suivant de la boîte est propre. Le journal porte une ligne `ERROR` par rapport à écart ou impossible : identifiant de la boîte, nombres ou code, rien d'autre.
+- Un email que la recherche trouve mais dont le serveur ne rend pas l'en-tête reste dans la liste, sans identifiant : si la relève l'a dépassé (§2), c'est un écart.
 - Limites dites : un email arrivé et supprimé de la boîte avant la relève n'est vu par personne ; une copie déplacée dont l'original a été refusé (illisible, donc sans `Message-ID` connu) donne une fausse alerte ; le canari (P2-T17) reste la preuve de bout en bout heure par heure, le rapprochement est le contrôle exhaustif du jour. L'inverse (une ligne du registre dont l'email n'est plus dans la boîte) n'est pas un écart : une personne peut supprimer un email dans la boîte, c'est normal. Le tableau des écarts pour l'administration est P2-T10c.
 - Décision du lot (22 déc. 2026) : une réponse retenue en marche parallèle **ne fait toujours pas avancer la demande** (pas de fait `PublicReplyHeld`, ni « en attente », ni actions de macro). Raison : l'essai compare la réception, pas le suivi ; faire comme si la réponse était partie ajouterait un fait et des effets (macros) qui ne doivent jamais se produire sans envoi réel. L'agent change le statut lui-même ; à revoir si l'essai montre une gêne.
 
@@ -245,7 +257,9 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 - Liens : `http`, `https` et `mailto` seulement, `target="_blank"` et `rel="noopener noreferrer"` ; le `title` d'un lien est retiré
   (il pourrait afficher une autre adresse), le navigateur montre la vraie au survol. URL relatives refusées.
 - Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
-  20 000 balises, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
+  20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
+
+- **Recopies bornées** (audit du 22 déc. 2026, E2) : l'analyse HTML5 recopie dans chaque nouveau paragraphe les balises de mise en forme restées ouvertes ; `n` balises puis `n` paragraphes donnent `n²` éléments, et 30 Kio pouvaient épuiser la mémoire de l'application. Avant l'analyse, `mail::html_copies` majore cette mémoire ; au-delà de `EMAIL_HTML_MAX_COPIED_KIB` (64 Mio), seul le texte s'affiche. Une balise y est comptée ouverte jusqu'à la fin, sauf si tout ce qui la sépare de sa fermeture est exactement équilibré : compter « ouvertes moins fermées » se contourne (fermeture dans un commentaire, un script, une cellule, après 8 blocs). Une grande infolettre ou un long fil cité restent sous 20 % de la borne.
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 
