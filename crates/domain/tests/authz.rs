@@ -34,9 +34,10 @@ const MATRIX: [(Role, [bool; 6]); 5] = [
 
 /// Commandes de conversation × rôle, d'après SPEC §0 (« lire et traiter », notes, tags ; `viewer` : lecture seule).
 /// Rôles dans l'ordre de `Role::ALL` : admin, agent, `kb_editor`, viewer, owner.
-const COMMANDS: [(&str, [bool; 5]); 8] = [
+const COMMANDS: [(&str, [bool; 5]); 9] = [
     ("note", [true, true, true, false, true]),
     ("assign", [true, true, true, false, true]),
+    ("unassign", [true, true, true, false, true]),
     ("tag", [true, true, true, false, true]),
     ("snooze", [true, true, true, false, true]),
     ("resolve", [true, true, true, false, true]),
@@ -62,6 +63,7 @@ fn build(name: &str, p: &Principal) -> Result<Option<Command>, Box<dyn std::erro
     Ok(match name {
         "note" => authz::can_note(p).ok().map(|cap| Command::AddNote { cap }),
         "assign" => authz::can_assign(p).ok().map(|cap| Command::Assign { cap, agent: other }),
+        "unassign" => authz::can_assign(p).ok().map(|cap| Command::Unassign { cap }),
         "tag" => authz::can_assign(p).ok().map(|cap| Command::Tag { cap, tag }),
         "snooze" => authz::can_assign(p).ok().map(|cap| Command::Snooze { cap, until }),
         "resolve" => authz::can_assign(p).ok().map(|cap| Command::Resolve { cap }),
@@ -84,7 +86,8 @@ fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
         for (name, allowed) in COMMANDS {
             let command = build(name, &p)?;
             assert_eq!(command.is_some(), allowed[column], "{name} par {role:?}");
-            // Construite : `decide` l'accepte (sauf rouvrir et réveiller, invalides sur une conversation ouverte)
+            // Construite : `decide` l'accepte (sauf rouvrir et réveiller, invalides sur une conversation ouverte, et désassigner, sans
+            // effet faute d'assigné)
             // et l'auteur éventuel est l'agent de la capacité, jamais une donnée d'entrée.
             let Some(command) = command else { continue };
             match decide(&opened, command, now) {
@@ -104,7 +107,9 @@ fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
                     }
                     _ => {}
                 },
-                Err(e) => assert!(["reopen", "unsnooze"].contains(&name), "{name} par {role:?} refusée : {e}"),
+                Err(e) => {
+                    assert!(["reopen", "unsnooze", "unassign"].contains(&name), "{name} par {role:?} refusée : {e}")
+                }
             }
         }
     }

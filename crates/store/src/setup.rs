@@ -3,7 +3,8 @@
 //! - `bootstrap`, une seule fois, en superutilisateur : les migrations qui créent des rôles ou donnent des objets à
 //!   `audit_owner`/`audit_writer` (`SUPERUSER_MIGRATIONS`) et celles qui les précèdent ; la table de suivi passe à `migrator`.
 //! - `migrate`, à chaque livraison, en `migrator` : tout le reste ; refuse une migration qui exige le superutilisateur.
-//! - `check_app_role` : l'application n'est ni superutilisateur ni propriétaire d'un objet de la base ;
+//! - `check_app_role` : l'application n'est ni superutilisateur, ni propriétaire d'un objet de la base, ni membre d'un
+//!   autre rôle ;
 //!   `app_pool_options` le vérifie à chaque nouvelle connexion du pool de l'application.
 //!
 //! Les deux premières vérifient d'abord la base : propriétaire `migrator`, collation intégrée `PG_UNICODE_FAST`.
@@ -178,14 +179,16 @@ pub fn ahead_of_binary(applied: &[i64], known: &[i64]) -> Result<Option<i64>, Se
     Ok(unknown.iter().copied().max())
 }
 
-/// Migrations de `known` à jouer alors qu'une plus récente l'est déjà.
+/// Migrations de `known` à jouer alors qu'une plus récente l'est déjà (deux branches fusionnées dans le désordre) : elles
+/// s'appliquent à une base en service après la plus récente, à une base neuve avant elle.
 pub fn late(applied: &[i64], known: &[i64]) -> Vec<i64> {
-    let _ = (applied, known);
-    Vec::new()
+    let last = applied.iter().max().copied().unwrap_or(0);
+    known.iter().copied().filter(|v| *v < last && !applied.contains(v)).collect()
 }
 
 /// Livraison, en `migrator` : toutes les migrations restantes. Sur une base en avance sur ce binaire (retour à une
-/// version antérieure, P2-T22d), les migrations plus récentes sont acceptées et rien n'est joué de plus.
+/// version antérieure, P2-T22d), les migrations plus récentes sont acceptées et rien n'est joué de plus. Rend celles
+/// jouées après une plus récente (`late`) : jamais un refus, qui bloquerait une base en service, mais à signaler.
 pub async fn migrate(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
     let user: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
     if user != "migrator" || is_superuser(conn).await? {
@@ -205,21 +208,29 @@ pub async fn migrate(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
     Ok(late(&done, &known))
 }
 
-/// Au démarrage et à chaque `/readyz` : jamais superutilisateur, jamais propriétaire de la base ni d'un de ses objets.
+/// Au démarrage et à chaque `/readyz` : jamais superutilisateur, jamais propriétaire d'une base ni d'un objet de celle-ci
+/// (table, fonction, type, schéma), jamais membre d'un autre rôle (il en aurait les droits), jamais porteur d'un attribut
+/// qui dépasse la lecture et l'écriture des données.
 pub async fn check_app_role(conn: &mut PgConnection) -> Result<(), SetupError> {
     if is_superuser(conn).await? {
         return Err(SetupError::AppIsSuperuser);
     }
-    let owns: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() AND datdba = (SELECT oid FROM pg_roles WHERE rolname = current_user))
-             OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                        WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-                          AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%')",
+    // `pg_shdepend` tient le propriétaire (`deptype` « o ») de tout objet ; `dbid` 0 : objets communs, dont les bases.
+    let (owns, privileged): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM pg_shdepend d
+                        WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid AND d.deptype = 'o'
+                          AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))),
+                r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls
+                  OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
+         FROM pg_roles r WHERE r.rolname = current_user",
     )
     .fetch_one(&mut *conn)
     .await?;
     if owns {
         return Err(SetupError::AppIsOwner);
+    }
+    if privileged {
+        return Err(SetupError::AppIsPrivileged);
     }
     Ok(())
 }

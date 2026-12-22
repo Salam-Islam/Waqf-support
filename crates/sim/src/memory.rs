@@ -203,6 +203,12 @@ impl Tables {
             return Err(RepoError::Corrupt);
         };
         for event in decided.events() {
+            if let Event::Unassigned { agent } = event
+                && audit_actor(decided) == AuditActor::System
+                && self.assignable(*agent)
+            {
+                return Err(RepoError::StaleVersion);
+            }
             if let Event::Assigned { agent } = event {
                 if !self.assignable(*agent) {
                     return Err(RepoError::AssigneeUnavailable);

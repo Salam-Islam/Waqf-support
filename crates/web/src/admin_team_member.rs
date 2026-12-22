@@ -39,6 +39,8 @@ struct ExtraChoice {
     until: Option<String>,
     /// D11 et D12 seulement : une durée peut être donnée (F-RBAC-3).
     may_expire: bool,
+    /// Sa fonction n'est pas encore livrée : l'écran le dit (`Extra::in_effect`).
+    soon: bool,
 }
 
 #[derive(Template)]
@@ -142,6 +144,7 @@ async fn extra_choices(state: &AppState, target: AgentId) -> Result<Vec<ExtraCho
                 .and_then(|g| g.ends_at())
                 .map(day),
             may_expire: extra.may_expire(),
+            soon: !extra.in_effect(),
         })
         .collect())
 }

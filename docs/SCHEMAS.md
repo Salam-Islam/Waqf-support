@@ -192,7 +192,7 @@ flowchart TD
 
 Sources : `crates/app/src/main.rs` (lancement, contrôlé par le test), `crates/jobs/src/`, `crates/domain/src/limits.rs`, `docs/OPERATIONS.md` §4.
 
-Le conteneur `app` est **un seul processus** : le serveur web et treize tâches de fond, chacune surveillée. Il n'y a pas de service
+Le conteneur `app` est **un seul processus** : le serveur web et quatorze tâches de fond, chacune surveillée. Il n'y a pas de service
 « worker » séparé : à l'échelle visée (quelques milliers de demandes par mois), un second service coûterait plus qu'il ne rapporte.
 
 <!-- schema: tasks -->
@@ -200,13 +200,14 @@ Le conteneur `app` est **un seul processus** : le serveur web et treize tâches 
 flowchart TB
   subgraph proc["Processus app"]
     web["Serveur web<br/>pages et sondes"]
-    subgraph tasks["Treize tâches de fond, surveillées et relancées"]
+    subgraph tasks["Quatorze tâches de fond, surveillées et relancées"]
       direction LR
       subgraph watch["Échéances et contrôles"]
         direction TB
         reveil["reveil"]
         echeances["echeances"]
         purge_brouillons["purge_brouillons"]
+        purge_acces["purge_acces"]
         canari["canari"]
         rapprochement["rapprochement"]
         empreinte_audit["empreinte_audit"]
@@ -240,9 +241,10 @@ flowchart TB
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
+| `purge_acces` | toujours, avec `reveil` | oublie les sessions finies (sauf la dernière de chaque compte) et les invitations expirées depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
-| `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
+| `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) ; rend à « Non assignées » celles d'un compte désactivé ou passé observateur |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |

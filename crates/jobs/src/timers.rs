@@ -1,4 +1,5 @@
-//! Tâches à échéance : réveil des demandes reportées (P2-T4a), auto-résolution et auto-clôture (P2-T4, F-CONV-4).
+//! Tâches à échéance : réveil des demandes reportées (P2-T4a), libération des demandes dont l'assigné ne peut plus les
+//! traiter (audit du 22 déc. 2026, D-4), auto-résolution et auto-clôture (P2-T4, F-CONV-4).
 //! Le domaine décide (`WakeSnoozed`, `AutoResolve`, `AutoClose`, refusées avant l'échéance) ; ici on ne fait que
 //! lister les demandes candidates et écrire la décision, comme pour une action d'agent. Rien n'est envoyé.
 
@@ -43,6 +44,8 @@ pub enum AutoClose {
 #[derive(Debug, Clone, Copy)]
 enum Deadline {
     Wake,
+    /// Pas une date : l'assigné est désactivé ou observateur.
+    Release,
     AutoResolve,
     AutoClose,
 }
@@ -51,6 +54,7 @@ impl Deadline {
     fn command(self) -> Command {
         match self {
             Self::Wake => Command::WakeSnoozed,
+            Self::Release => Command::ReleaseAssignee,
             Self::AutoResolve => Command::AutoResolve,
             Self::AutoClose => Command::AutoClose,
         }
@@ -66,6 +70,10 @@ impl Deadline {
     ) -> Result<Vec<Due>, RepoError> {
         let (status, delay) = match self {
             Self::Wake => return repo.due_snoozed(now, after, page).await,
+            Self::Release => {
+                let orphaned = repo.orphaned(after.map(|due| due.id), page).await?;
+                return Ok(orphaned.into_iter().map(|id| Due { id, until: now }).collect());
+            }
             Self::AutoResolve => (Aging::Pending, limits::AUTO_RESOLVE_AFTER),
             Self::AutoClose => (Aging::Resolved, limits::AUTO_CLOSE_AFTER),
         };
@@ -83,7 +91,7 @@ async fn apply_one(repo: &PgRepo, id: ConversationId, now: Timestamp, kind: Dead
     let Ok(decided) = decide(&state, kind.command(), now) else { return Ok(false) };
     let change = Change { decided: &decided, now, outbox: &[], audit: None };
     match kind {
-        Deadline::Wake => repo.commit(change).await.map(|_| true),
+        Deadline::Wake | Deadline::Release => repo.commit(change).await.map(|_| true),
         // Un message du contact entré sans rouvrir depuis le début du statut l'emporte (`PgRepo::commit_aged`).
         Deadline::AutoResolve | Deadline::AutoClose => repo.commit_aged(change).await.map(|written| written.is_some()),
     }
@@ -127,6 +135,13 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
     deadline_pass(repo, now, page, Deadline::Wake).await
 }
 
+/// Rend à « Non assignées » les demandes encore à traiter d'un compte désactivé ou passé observateur (`deadline_pass`).
+/// Une tâche plutôt que le geste de l'équipe : le nombre de demandes n'est pas borné, un message du client peut rouvrir
+/// une demande résolue bien plus tard, et un compte peut aussi être fermé par une commande du serveur.
+pub async fn release_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken, RepoError> {
+    deadline_pass(repo, now, page, Deadline::Release).await
+}
+
 /// Résout les demandes en attente du client depuis `AUTO_RESOLVE_AFTER`, puis, si `close` est allumée, ferme celles
 /// résolues depuis `AUTO_CLOSE_AFTER` (`deadline_pass`, pour chacune).
 pub async fn auto_status_pass(repo: &PgRepo, now: Timestamp, page: u16, close: AutoClose) -> Result<Aged, RepoError> {
@@ -138,16 +153,24 @@ pub async fn auto_status_pass(repo: &PgRepo, now: Timestamp, page: u16, close: A
     Ok(Aged { resolved: resolved.woken, closed: closed.woken, failed: resolved.failed + closed.failed })
 }
 
-/// Un passage par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Une panne de base est journalisée et le passage suivant
+/// Tâche `reveil` : un passage de réveil puis de libération par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt. Une panne de base est journalisée et le passage suivant
 /// réessaie : la tâche ne meurt pas pour cela.
 pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let timed = pass_log::start("reveil");
-        match wake_pass(repo, clock.now(), limits::WAKE_BATCH_MAX).await {
-            Ok(done) => timed.done(pass_log::count(done.woken)),
+        let now = clock.now();
+        let woken = match wake_pass(repo, now, limits::WAKE_BATCH_MAX).await {
+            Ok(done) => done.woken,
             Err(error) => {
                 tracing::warn!(%error, "réveil des demandes reportées interrompu, nouvel essai au prochain passage");
-                timed.failed(0);
+                return timed.failed(0);
+            }
+        };
+        match release_pass(repo, now, limits::WAKE_BATCH_MAX).await {
+            Ok(done) => timed.done(pass_log::count(woken + done.woken)),
+            Err(error) => {
+                tracing::warn!(%error, "libération des demandes interrompue, nouvel essai au prochain passage");
+                timed.failed(pass_log::count(woken));
             }
         }
     })

@@ -557,7 +557,8 @@ Ajout du 14 déc. 2026 à P2-T1 : version légère d'abord, sans bibliothèque d
 **[ ] P2-T6c — Chiffres de priorité 2** : échanges par demande, événement `ResponseInserted` et usage de la bibliothèque, sujets à automatiser, charge par jour et tranche de 4 h. Tests : `ac_p2_t6c_response_use_recorded_without_text`, `ac_p2_t6c_automation_candidates_listed`.
 **[ ] P2-T7 — Sauvegardes et surveillance** : pgBackRest, restic, script d'exercice de restauration automatisé, Uptime Kuma, GlitchTip, alertes. Test : `ac_p2_t7_restore_drill_passes` (CI hebdomadaire sur VM jetable ou conteneur).
 **Note pour P2-T8b** (relecture sécurité de P0-T8a, B4) : purger les invitations utilisées ou expirées depuis N jours (email de la personne invitée),
-borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello).
+borne du nombre d'invitations en attente dans `domain::limits`, et durée de conservation dans SECURITY §7 (décision de Bello). **Purge faite** le 22 déc. 2026 (audit, C1 : tâche `purge_acces`,
+30 jours, sessions finies comprises) ; restent la borne du nombre d'invitations et la durée à inscrire dans SECURITY §7.
 
 **[ ] P2-T8a — Administration** (agents, rôles, équipes, tags, boîtes, paramètres) · **[ ] P2-T8b — RGPD** (rétention, export d'un contact, effacement selon la liste de DATA_MODEL). Tests : AC-CONTACT-1, `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement), `ac_p2_t8a_last_admin_cannot_be_removed`.
 Ajout du 14 déc. 2026 à P2-T8b : la liste des identifiants effacés (sans donnée personnelle) est gardée et rejouée après toute restauration de sauvegarde, pour qu'une personne effacée ne revienne pas. Test : `ac_p2_t8b_erasure_replayed_after_restore`.

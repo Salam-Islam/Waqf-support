@@ -344,7 +344,18 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::ReceiveMessage { .. } => return received_events(conversation, now),
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
-        Command::Unassign { .. } | Command::ReleaseAssignee => return Err(DomainError::NotOpened),
+        Command::ReleaseAssignee
+            if !matches!(
+                conversation.status,
+                ConversationStatus::Open | ConversationStatus::Pending { .. } | ConversationStatus::Snoozed { .. }
+            ) =>
+        {
+            return Err(DomainError::InvalidTransition);
+        }
+        Command::Unassign { .. } | Command::ReleaseAssignee => {
+            let agent = conversation.assignee.ok_or(DomainError::NoChange)?;
+            return Ok(vec![Event::Unassigned { agent }]);
+        }
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
         Command::Untag { tag, .. } if !conversation.tags.contains(&Some(tag)) => return Err(DomainError::NoChange),
         Command::Untag { tag, .. } => return Ok(vec![Event::Untagged { tag }]),
