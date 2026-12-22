@@ -60,6 +60,9 @@ Base (P0-T9b) :
   attend ou échoue sur ces tables pendant ce temps. Sur le staging (peu de messages), quelques secondes ; sur une grosse base, prévoir une
   fenêtre annoncée et regarder `SELECT pg_size_pretty(sum(octet_length(body_text))) FROM messages` avant. Ensuite, chaque écriture d'un
   message paie ce calcul (environ 1 ms pour 4 Kio, de l'ordre d'un dixième de seconde pour le plus long message admis).
+  Place : `body_search` occupe à peu près autant que le texte des messages, en permanence, et la réécriture demande une copie
+  entière de chaque table le temps de la migration. Restauration : `pg_dump` ne sauvegarde pas les colonnes générées, `pg_restore` les
+  recalcule ligne par ligne au même débit ; l'exercice de restauration le compte dans sa durée.
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
