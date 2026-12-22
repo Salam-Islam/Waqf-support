@@ -241,9 +241,7 @@ fn kani_single_reply_per_version() {
 
 /// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune autre commande (réponse mise en
 /// file, note interne, statut, assignation, spam, message reçu, échec d'envoi) ne fait passer une conversation qui
-/// n'était pas en attente à « en attente » ; `RecordPublicReplySent` y mène toujours si rien n'est entré depuis la mise en
-/// file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours la demande ouverte, sauf spam
-/// ou fermé.
+/// n'était pas en attente à « en attente ».
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_pending_only_after_send() {
@@ -276,6 +274,16 @@ fn kani_pending_only_after_send() {
     {
         assert!(was_pending);
     }
+}
+
+/// F-MAIL-OUT-5, suite de `kani_pending_only_after_send` : `RecordPublicReplySent` mène toujours à « en attente » si rien
+/// n'est entré depuis la mise en file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours
+/// la demande ouverte, sauf spam ou fermé. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_send_outcome_status() {
+    let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
+    let state = State::Opened(Box::new(before.clone()));
     let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
     let since = any_since();
     if let Ok(decided) = decide(&state, any_sent(since), any_time())
