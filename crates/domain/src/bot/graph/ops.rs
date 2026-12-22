@@ -215,7 +215,8 @@ impl GraphDraft {
             }
         };
         let graph = Graph::new(flows).map_err(GraphOpError::Graph)?;
-        Ok((Self { graph, revision, next_block, next_flow }, inverse))
+        // Même contrôle qu'à la relecture : un geste ne rend jamais un brouillon que le stockage refuserait de relire.
+        Ok((Self::new(graph, revision, next_block, next_flow)?, inverse))
     }
 }
 

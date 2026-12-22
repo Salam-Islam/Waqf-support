@@ -299,13 +299,13 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
 fn any_op() -> impl Strategy<Value = GraphOp> {
     let id = || 1u32..12;
     prop_oneof![
-        (1u32..5, 0usize..4, proptest::option::of(id())).prop_map(|(fl, k, t)| GraphOp::NewBlock {
+        (1u32..5, 0usize..4, proptest::option::of(id()), 3u32..8).prop_map(|(fl, k, t, sub)| GraphOp::NewBlock {
             flow: f(fl),
             kind: match k {
                 0 => message(t),
                 1 => BlockKind::Team,
                 2 => buttons(&[t, None]),
-                _ => BlockKind::GoTo { flow: f(3), exits: vec![t.map(b)] },
+                _ => BlockKind::GoTo { flow: f(sub), exits: vec![t.map(b)] },
             },
         }),
         id().prop_map(|n| GraphOp::RemoveBlock { id: b(n) }),
@@ -325,7 +325,46 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
     ]
 }
 
+/// Le brouillon rendu par un geste, relu comme le stockage le relira (graphe et compteurs).
+#[cfg(test)]
+fn reread(draft: &GraphDraft) -> Result<GraphDraft, GraphOpError> {
+    let graph = Graph::new(draft.graph().flows().to_vec()).map_err(GraphOpError::Graph)?;
+    GraphDraft::new(graph, draft.revision(), draft.next_block(), draft.next_flow())
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_call_to_unassigned_flow_refused() {
+    let draft = sample();
+    let goto = |n: u32| BlockKind::GoTo { flow: f(n), exits: vec![None] };
+    // Le prochain parcours porterait 4 : l'appeler d'avance rendrait le brouillon illisible, ou le brancherait seul.
+    for n in [4, 50] {
+        assert_eq!(draft.decide(GraphOp::NewBlock { flow: f(1), kind: goto(n) }), Err(GraphOpError::Fresh));
+        assert_eq!(draft.decide(GraphOp::SetBlock { id: b(6), kind: goto(n) }), Err(GraphOpError::Fresh));
+        let restore = GraphOp::RestoreBlock { flow: f(1), at: 1, block: block(8, goto(n)), relink: vec![] };
+        let (gone, _) = draft.decide(GraphOp::RemoveBlock { id: b(8) }).unwrap();
+        assert_eq!(gone.decide(restore), Err(GraphOpError::Fresh));
+    }
+    // Un sous-parcours attribué puis retiré reste appelable : son identifiant n'est jamais repris.
+    let (gone, _) = draft.decide(GraphOp::RemoveFlow { id: f(3) }).unwrap();
+    let calling = round_trip(&gone, GraphOp::SetBlock { id: b(6), kind: goto(3) });
+    assert_eq!(reread(&calling), Ok(calling));
+}
+
 proptest! {
+    /// Tout brouillon rendu par un geste ou son inverse est relu à l'identique par `GraphDraft::new`.
+    #[test]
+    fn ac_p5_t1_graph_ops_draft_always_rereadable(ops in proptest::collection::vec(any_op(), 1..20)) {
+        let mut draft = sample();
+        for op in ops {
+            if let Ok((next, inverse)) = draft.decide(op) {
+                prop_assert_eq!(reread(&next), Ok(next.clone()));
+                let (back, _) = next.decide(inverse).unwrap();
+                prop_assert_eq!(reread(&back), Ok(back.clone()));
+                draft = next;
+            }
+        }
+    }
+
     /// Toute suite de gestes acceptés se défait exactement, geste par geste, en ordre inverse (annuler, BOT §16).
     #[test]
     fn ac_p5_t1_graph_ops_inverse_round_trip(ops in proptest::collection::vec(any_op(), 1..20)) {
