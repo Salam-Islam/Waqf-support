@@ -392,10 +392,15 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         .singlepart(SinglePart::html(html));
     let body = if reply.files.is_empty() { body } else { with_files(body, reply.files, &message_id)? };
     let raw = builder.multipart(body).map_err(|_| ComposeError::Build)?.formatted();
-    if raw.len() > limits::MAX_RAW_EMAIL_BYTES {
+    if !fits_in_one_email(raw.len()) {
         return Err(ComposeError::TooLarge);
     }
     Ok(ComposedEmail { raw })
+}
+
+/// Un brut de `len` octets tient dans un email (`MAX_RAW_EMAIL_BYTES` compris) : au-delà, la réception le refuserait.
+fn fits_in_one_email(len: usize) -> bool {
+    len <= limits::MAX_RAW_EMAIL_BYTES
 }
 
 /// `multipart/mixed` (P1-T7d2) : le corps d'abord, puis chaque fichier en pièce jointe, au type lu dans son contenu,
@@ -470,4 +475,16 @@ pub fn audit_anchor(
         .singlepart(SinglePart::plain(body))
         .map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P1-T7d2 : la borne du brut est comprise ; un octet de plus est refusé.
+    #[test]
+    fn ac_p1_t7_raw_limit_is_inclusive() {
+        assert!(fits_in_one_email(limits::MAX_RAW_EMAIL_BYTES));
+        assert!(!fits_in_one_email(limits::MAX_RAW_EMAIL_BYTES + 1));
+    }
 }

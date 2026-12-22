@@ -762,3 +762,24 @@ async fn ac_p1_t7_reply_without_files_has_none(pool: PgPool) -> TestResult {
     assert!(context.files.is_empty());
     Ok(())
 }
+
+/// P1-T7d2 : `REPLY_FILES_MAX` fichiers partent ; un de plus (impossible par l'ajout, écrit ici à la main) et le
+/// contexte d'envoi est refusé (`Corrupt`) : jamais une réponse avec une partie seulement de ses fichiers.
+#[sqlx::test]
+async fn ac_p1_t7_send_context_refuses_more_files_than_allowed(pool: PgPool) -> TestResult {
+    let (conversation, message) = queued_reply(&pool).await?;
+    let max = u8::try_from(domain::limits::REPLY_FILES_MAX)?;
+    for byte in 1..=max {
+        draft_file(&pool, AGENT, &conversation.to_string(), byte, "x.png").await?;
+    }
+    sqlx::query("UPDATE reply_files SET message_id = $1::uuid").bind(message.to_string()).execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    assert_eq!(context.files.len(), domain::limits::REPLY_FILES_MAX);
+    draft_file(&pool, AGENT, &conversation.to_string(), max + 1, "x.png").await?;
+    sqlx::query("UPDATE reply_files SET message_id = $1::uuid").bind(message.to_string()).execute(&pool).await?;
+    assert!(matches!(send::context(&mut conn, &claimed).await, Err(RepoError::Corrupt)));
+    Ok(())
+}
