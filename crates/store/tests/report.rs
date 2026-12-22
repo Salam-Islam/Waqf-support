@@ -101,6 +101,36 @@ async fn resolve_by_agent(pool: &PgPool, id: &str, at: i64) -> R {
     change(pool, id, at, "resolved", Some("agent"), Some(&agent)).await
 }
 
+/// Passage à « ouverte » ou « reportée » par `actor` (`agent` ou `system`, comme l'écrit l'application) ; `until` :
+/// fin du report, dans le journal comme dans la ligne.
+async fn moved(pool: &PgPool, id: &str, at: i64, status: &str, actor: &str, until: Option<i64>) -> R {
+    let payload = serde_json::json!({ "status": status, "since_us": at, "until_us": until, "by_kind": null });
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         VALUES ($1::uuid, 'StatusChanged', $2::jsonb, $3, 'epoch'::timestamptz + $4 * interval '1 microsecond')",
+    )
+    .bind(id)
+    .bind(payload.to_string())
+    .bind(actor)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE conversations SET status = $2::conv_status,
+                status_since = 'epoch'::timestamptz + $3 * interval '1 microsecond',
+                snoozed_until = 'epoch'::timestamptz + $4 * interval '1 microsecond',
+                status_by_kind = NULL, status_by_agent = NULL
+         WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(at)
+    .bind(until)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 async fn figures(pool: &PgPool, weeks: u8) -> R<Vec<WeekFigures>> {
     let ro = ro(pool).await?;
     Ok(report::weekly(&ro, &period(weeks)?, &targets()).await?)
@@ -203,6 +233,58 @@ async fn ac_p2_t6a_reopen_within_7_days_counted_once() -> R {
         .await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
     assert_eq!((week.resolution.count, week.reopened), (3, 2));
+    Ok(())
+}
+
+/// Relecture de la PR 305 : résolue par le système avant la période, revenue, puis résolue par un agent dans la
+/// période : la résolution de l'agent compte, depuis l'ouverture. Résolue par le système dans la période après une
+/// résolution par un agent la semaine d'avant : comptée à part, sans délai.
+#[tokio::test]
+async fn ac_p2_t6a_team_resolution_after_auto_resolution_counted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let back = conv(&pool, M - 5 * DAY, "email", false, None).await?;
+    event(&pool, &back, M - 2 * DAY, "resolved", Some("system")).await?;
+    moved(&pool, &back, M - DAY, "open", "system", None).await?;
+    resolve_by_agent(&pool, &back, M + DAY).await?;
+    let auto = conv(&pool, M - 9 * DAY, "email", false, None).await?;
+    resolve_by_agent(&pool, &auto, M - 8 * DAY).await?;
+    moved(&pool, &auto, M - 7 * DAY, "open", "system", None).await?;
+    event(&pool, &auto, M + HOUR, "resolved", Some("system")).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.resolved_by_system), (1, 1));
+    assert_eq!(week.resolution.median, Some(Duration::from_hours(6 * 24)));
+    Ok(())
+}
+
+/// Relecture de la PR 305 (SPEC F-REPORT-1.6, « rouverte par le client ») : un agent qui rouvre n'est pas un retour.
+#[tokio::test]
+async fn ac_p2_t6a_reopen_by_agent_not_counted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &id, M + HOUR).await?;
+    moved(&pool, &id, M + DAY, "open", "agent", None).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.reopened), (1, 0));
+    Ok(())
+}
+
+/// Relecture de la PR 305 : le réveil d'une demande reportée (minuterie, à l'échéance) n'est pas un retour du client ;
+/// un message du client avant l'échéance du report, si.
+#[tokio::test]
+async fn ac_p2_t6a_wake_of_snoozed_not_counted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let woken = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &woken, M + HOUR).await?;
+    moved(&pool, &woken, M + 2 * HOUR, "open", "agent", None).await?;
+    moved(&pool, &woken, M + 3 * HOUR, "snoozed", "agent", Some(M + DAY)).await?;
+    moved(&pool, &woken, M + DAY, "open", "system", None).await?;
+    let written = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &written, M + HOUR).await?;
+    moved(&pool, &written, M + 2 * HOUR, "open", "agent", None).await?;
+    moved(&pool, &written, M + 3 * HOUR, "snoozed", "agent", Some(M + DAY)).await?;
+    moved(&pool, &written, M + 12 * HOUR, "open", "system", None).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.reopened), (2, 1));
     Ok(())
 }
 

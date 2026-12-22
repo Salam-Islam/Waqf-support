@@ -3,7 +3,8 @@
 //!
 //! Une semaine va du lundi 0 h UTC au lundi suivant 0 h (exclu). Chaque chiffre tombe dans la semaine de son fait :
 //! l'ouverture pour le volume, la première réponse publique envoyée pour le délai de première réponse, la première
-//! résolution pour le délai de résolution et les réouvertures. Délais en durées écoulées depuis l'ouverture ; médiane et
+//! résolution par un agent pour le délai de résolution et les réouvertures, la première résolution par le système pour
+//! le compte à part. Les réouvertures d'une semaine bougent encore pendant les 7 jours qui la suivent. Délais en durées écoulées depuis l'ouverture ; médiane et
 //! p90 au rang le plus proche (une valeur réellement observée, sans interpolation).
 
 use std::collections::BTreeMap;
@@ -114,19 +115,12 @@ impl Channel {
     }
 }
 
-/// Qui a résolu : un agent, ou le système (sans réponse du client, F-CONV-4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Resolver {
-    Team,
-    System,
-}
-
-/// Première résolution d'une demande, et ses premiers retours après elle.
+/// Première résolution d'une demande par un agent, et les premiers retours du client après elle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
     pub at: Timestamp,
-    pub by: Resolver,
-    /// Premier passage à « ouverte » après cette résolution (le client écrit, ou un agent rouvre).
+    /// Premier retour à « ouverte » par un message du client après cette résolution (ni un agent qui rouvre, ni le
+    /// réveil d'une demande reportée).
     pub reopened: Option<Timestamp>,
     /// Première demande liée à celle-ci (`previous_conversation_id`), ouverte après cette résolution.
     pub follow_up: Option<Timestamp>,
@@ -144,7 +138,10 @@ pub struct ConversationFacts {
     pub topic: Option<String>,
     /// Première réponse publique d'un agent réellement envoyée.
     pub first_reply: Option<Timestamp>,
-    pub first_resolution: Option<Resolution>,
+    /// Première résolution par un agent (F-REPORT-1.4) : délai, résolues par l'équipe, réouvertures.
+    pub team_resolution: Option<Resolution>,
+    /// Première résolution par le système (sans réponse du client, F-CONV-4) : comptée à part, sans délai.
+    pub system_resolution: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,17 +297,15 @@ pub fn weekly(
         {
             list.push(since(f.opened, reply));
         }
-        if let Some(res) = &f.first_resolution
+        if let Some(res) = &f.team_resolution
             && let Some(i) = week_of(res.at)
             && let (Some(w), Some(list)) = (weeks.get_mut(i), solved.get_mut(i))
         {
-            match res.by {
-                Resolver::System => w.resolved_by_system += 1,
-                Resolver::Team => {
-                    list.push(since(f.opened, res.at));
-                    w.reopened += u64::from(returned_in_window(res));
-                }
-            }
+            list.push(since(f.opened, res.at));
+            w.reopened += u64::from(returned_in_window(res));
+        }
+        if let Some(w) = f.system_resolution.and_then(week_of).and_then(|i| weeks.get_mut(i)) {
+            w.resolved_by_system += 1;
         }
     }
     for s in stock {

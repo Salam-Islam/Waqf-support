@@ -11,8 +11,8 @@
 //! premier (une demande naît ouverte, `store::ingest`).
 
 use domain::report::{
-    AgeBand, Channel, ConversationFacts, Period, Resolution, Resolver, StockCount, StockStatus, Targets, Week,
-    WeekCount, WeekFigures,
+    AgeBand, Channel, ConversationFacts, Period, Resolution, StockCount, StockStatus, Targets, Week, WeekCount,
+    WeekFigures,
 };
 use domain::{Timestamp, limits};
 use std::future::poll_fn;
@@ -55,8 +55,10 @@ fn duration_micros(d: std::time::Duration) -> Result<i64, ReportError> {
     i64::try_from(d.as_micros()).map_err(|_| ReportError::Corrupt)
 }
 
-/// Faits et stock de `period`, au plus `cap` demandes lues. La première résolution n'est lue (avec ses retours) que
-/// si elle tombe dans la période : hors période, elle ne compte nulle part.
+/// Faits et stock de `period`, au plus `cap` demandes lues. La première résolution par un agent n'est lue (avec ses
+/// retours) que si elle tombe dans la période : hors période, elle ne compte nulle part. Un retour du client est un
+/// passage à « ouverte » qui n'est pas d'un agent et qui n'est pas le réveil d'une demande reportée (passage depuis
+/// « reportée » à son échéance ou après) : le journal ne dit pas l'auteur d'une réception, écrite par le système.
 pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dataset, ReportError> {
     let limit = i64::try_from(cap).map_err(|_| ReportError::TooMany)?.saturating_add(1);
     let facts = sqlx::query(
@@ -74,31 +76,37 @@ pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dat
                    WHERE e.conversation_id = c.id AND e.type = 'PublicReplySent') AS reply_at,
                   (SELECT min(e.at) FROM conversation_events e
                    WHERE e.conversation_id = c.id AND e.type = 'StatusChanged'
-                     AND e.payload->>'status' = 'resolved') AS resolved_at
+                     AND e.payload->>'status' = 'resolved' AND e.payload->>'by_kind' = 'agent') AS team_at,
+                  (SELECT min(e.at) FROM conversation_events e
+                   WHERE e.conversation_id = c.id AND e.type = 'StatusChanged'
+                     AND e.payload->>'status' = 'resolved' AND e.payload->>'by_kind' = 'system') AS system_at
            FROM c),
          follow AS (
            SELECT ev.conversation_id, min(n.created_at) AS at
-           FROM ev JOIN conversations n ON n.previous_conversation_id = ev.conversation_id AND n.created_at > ev.resolved_at
+           FROM ev JOIN conversations n ON n.previous_conversation_id = ev.conversation_id AND n.created_at > ev.team_at
            WHERE n.created_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
            GROUP BY ev.conversation_id)
          SELECT (extract(epoch FROM c.created_at) * 1000000)::bigint AS opened_us, c.channel, c.language, c.product,
                 c.topic, c.via_bot,
                 (extract(epoch FROM ev.reply_at) * 1000000)::bigint AS reply_us,
-                (extract(epoch FROM x.resolved_at) * 1000000)::bigint AS resolved_us, x.by_kind,
+                (extract(epoch FROM ev.system_at) * 1000000)::bigint AS system_us,
+                (extract(epoch FROM x.team_at) * 1000000)::bigint AS team_us,
                 (extract(epoch FROM x.reopened) * 1000000)::bigint AS reopened_us,
                 (extract(epoch FROM follow.at) * 1000000)::bigint AS follow_us
          FROM c LEFT JOIN ev ON ev.conversation_id = c.id
                 LEFT JOIN follow ON follow.conversation_id = c.id
                 LEFT JOIN LATERAL (
-                  SELECT ev.resolved_at,
-                         (SELECT e.payload->>'by_kind' FROM conversation_events e
-                          WHERE e.conversation_id = c.id AND e.at = ev.resolved_at AND e.type = 'StatusChanged'
-                            AND e.payload->>'status' = 'resolved' ORDER BY e.id LIMIT 1) AS by_kind,
-                         (SELECT min(e.at) FROM conversation_events e
-                          WHERE e.conversation_id = c.id AND e.at > ev.resolved_at AND e.type = 'StatusChanged'
-                            AND e.payload->>'status' = 'open') AS reopened
-                  WHERE ev.resolved_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
-                    AND ev.resolved_at < 'epoch'::timestamptz + $2 * interval '1 microsecond') AS x ON true",
+                  SELECT ev.team_at,
+                         (SELECT min(o.at) FROM (
+                            SELECT e.at, e.actor_kind, e.payload->>'status' AS status,
+                                   lag(e.payload->>'status') OVER (ORDER BY e.at, e.id) AS before,
+                                   lag(e.payload->>'until_us') OVER (ORDER BY e.at, e.id) AS before_until
+                            FROM conversation_events e WHERE e.conversation_id = c.id AND e.type = 'StatusChanged') AS o
+                          WHERE o.status = 'open' AND o.at > ev.team_at AND o.actor_kind <> 'agent'
+                            AND (o.before IS DISTINCT FROM 'snoozed'
+                                 OR (extract(epoch FROM o.at) * 1000000)::bigint < (o.before_until)::bigint)) AS reopened
+                  WHERE ev.team_at >= 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                    AND ev.team_at < 'epoch'::timestamptz + $2 * interval '1 microsecond') AS x ON true",
     )
     .bind(period.start_micros())
     .bind(period.end_micros())
@@ -112,13 +120,6 @@ pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dat
     }
     let mut facts = Vec::with_capacity(rows.len());
     for row in rows {
-        let resolved = micros(row.try_get("resolved_us")?)?;
-        let first_resolution = match (resolved, row.try_get::<Option<String>, _>("by_kind")?.as_deref()) {
-            (None, _) => None,
-            (Some(at), Some("agent")) => Some((at, Resolver::Team)),
-            (Some(at), Some("system")) => Some((at, Resolver::System)),
-            (Some(_), _) => return Err(ReportError::Corrupt),
-        };
         facts.push(ConversationFacts {
             opened: micros(row.try_get("opened_us")?)?.ok_or(ReportError::Corrupt)?,
             channel: Channel::parse(row.try_get("channel")?).map_err(|_| ReportError::Corrupt)?,
@@ -127,15 +128,15 @@ pub async fn read_capped(ro: &PgPool, period: &Period, cap: usize) -> Result<Dat
             product: row.try_get("product")?,
             topic: row.try_get("topic")?,
             first_reply: micros(row.try_get("reply_us")?)?,
-            first_resolution: match first_resolution {
-                Some((at, by)) => Some(Resolution {
+            team_resolution: match micros(row.try_get("team_us")?)? {
+                Some(at) => Some(Resolution {
                     at,
-                    by,
                     reopened: micros(row.try_get("reopened_us")?)?,
                     follow_up: micros(row.try_get("follow_us")?)?,
                 }),
                 None => None,
             },
+            system_resolution: micros(row.try_get("system_us")?)?,
         });
     }
     Ok(Dataset { facts, opened_before, stock })

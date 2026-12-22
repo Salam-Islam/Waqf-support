@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use domain::report::{
-    AgeBand, Channel, ConversationFacts, Period, ReportError, Resolution, Resolver, StockCount, StockStatus, Targets,
-    Week, WeekCount, WeekFigures, nearest_rank, weekly,
+    AgeBand, Channel, ConversationFacts, Period, ReportError, Resolution, StockCount, StockStatus, Targets, Week,
+    WeekCount, WeekFigures, nearest_rank, weekly,
 };
 use domain::{Timestamp, limits};
 
@@ -33,12 +33,13 @@ fn facts(opened: i64) -> TestResult<ConversationFacts> {
         product: None,
         topic: None,
         first_reply: None,
-        first_resolution: None,
+        team_resolution: None,
+        system_resolution: None,
     })
 }
 
-fn resolution(at_micros: i64, by: Resolver) -> TestResult<Resolution> {
-    Ok(Resolution { at: at(at_micros)?, by, reopened: None, follow_up: None })
+fn resolution(at_micros: i64) -> TestResult<Resolution> {
+    Ok(Resolution { at: at(at_micros)?, reopened: None, follow_up: None })
 }
 
 /// Période d'une semaine : celle du lundi `MONDAY`.
@@ -201,13 +202,13 @@ fn ac_p2_t6a_delays_by_week_of_event_with_target() -> TestResult {
     }
     for hours in [2, 72, 73] {
         let mut f = facts(MONDAY)?;
-        f.first_resolution = Some(resolution(MONDAY + hours * HOUR, Resolver::Team)?);
+        f.team_resolution = Some(resolution(MONDAY + hours * HOUR)?);
         all.push(f);
     }
     // Réponse et résolution hors de la semaine : ailleurs.
     let mut outside = facts(MONDAY - 9 * DAY)?;
     outside.first_reply = Some(at(MONDAY - 8 * DAY)?);
-    outside.first_resolution = Some(resolution(MONDAY + 8 * DAY, Resolver::Team)?);
+    outside.team_resolution = Some(resolution(MONDAY + 8 * DAY)?);
     all.push(outside);
     let week = only(weekly(&period, &all, &[], &[], &targets()))?;
     let h = Duration::from_hours;
@@ -224,12 +225,28 @@ fn ac_p2_t6a_delays_by_week_of_event_with_target() -> TestResult {
 fn ac_p2_t6a_system_resolution_outside_delays() -> TestResult {
     let period = one_week()?;
     let mut by_system = facts(MONDAY - 8 * DAY)?;
-    by_system.first_resolution = Some(resolution(MONDAY + HOUR, Resolver::System)?);
+    by_system.system_resolution = Some(at(MONDAY + HOUR)?);
     let mut by_team = facts(MONDAY)?;
-    by_team.first_resolution = Some(resolution(MONDAY + 2 * HOUR, Resolver::Team)?);
-    let week = only(weekly(&period, &[by_system, by_team], &[], &[], &targets()))?;
+    by_team.team_resolution = Some(resolution(MONDAY + 2 * HOUR)?);
+    let mut outside = facts(MONDAY - 8 * DAY)?;
+    outside.system_resolution = Some(at(MONDAY - HOUR)?);
+    let week = only(weekly(&period, &[by_system, by_team, outside], &[], &[], &targets()))?;
     assert_eq!((week.resolution.count, week.resolved_by_system), (1, 1));
     assert_eq!(week.resolution.median, Some(Duration::from_hours(2)));
+    Ok(())
+}
+
+/// Résolue par le système, revenue, puis résolue par un agent : la résolution de l'agent compte, dans sa semaine,
+/// depuis l'ouverture ; celle du système reste à part, dans la sienne.
+#[test]
+fn ac_p2_t6a_team_resolution_after_system_one_counted() -> TestResult {
+    let period = one_week()?;
+    let mut f = facts(MONDAY - 5 * DAY)?;
+    f.system_resolution = Some(at(MONDAY + HOUR)?);
+    f.team_resolution = Some(resolution(MONDAY + 2 * DAY)?);
+    let week = only(weekly(&period, &[f], &[], &[], &targets()))?;
+    assert_eq!((week.resolution.count, week.resolved_by_system), (1, 1));
+    assert_eq!(week.resolution.median, Some(Duration::from_hours(7 * 24)));
     Ok(())
 }
 
@@ -238,21 +255,20 @@ fn ac_p2_t6a_return_within_window_counted_once() -> TestResult {
     let period = one_week()?;
     let solved = MONDAY + HOUR;
     let window = i64::try_from(limits::REPORT_RETURN_WINDOW.as_micros())?;
-    let make = |reopened: Option<i64>, follow_up: Option<i64>, by| -> TestResult<ConversationFacts> {
+    let make = |reopened: Option<i64>, follow_up: Option<i64>| -> TestResult<ConversationFacts> {
         let mut f = facts(MONDAY)?;
-        let mut r = resolution(solved, by)?;
+        let mut r = resolution(solved)?;
         r.reopened = reopened.map(|m| at(solved + m)).transpose()?;
         r.follow_up = follow_up.map(|m| at(solved + m)).transpose()?;
-        f.first_resolution = Some(r);
+        f.team_resolution = Some(r);
         Ok(f)
     };
     let all = [
-        make(Some(DAY), Some(2 * DAY), Resolver::Team)?,
-        make(Some(window), None, Resolver::Team)?,
-        make(None, Some(3 * DAY), Resolver::Team)?,
-        make(Some(window + 1), Some(8 * DAY), Resolver::Team)?,
-        make(None, None, Resolver::Team)?,
-        make(Some(DAY), None, Resolver::System)?,
+        make(Some(DAY), Some(2 * DAY))?,
+        make(Some(window), None)?,
+        make(None, Some(3 * DAY))?,
+        make(Some(window + 1), Some(8 * DAY))?,
+        make(None, None)?,
     ];
     let week = only(weekly(&period, &all, &[], &[], &targets()))?;
     assert_eq!((week.resolution.count, week.reopened), (5, 3));
