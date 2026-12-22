@@ -48,6 +48,11 @@ pub struct Progress {
 pub trait Pause {
     /// Attend `delay` ; `false` si l'arrêt est demandé.
     fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send;
+
+    /// L'arrêt est-il demandé ? Lu entre deux éléments d'un lot : celui en cours finit, le suivant ne commence pas.
+    fn stopping(&self) -> bool {
+        false
+    }
 }
 
 /// Écrit le brut hors de la boucle asynchrone (le stockage est bloquant).

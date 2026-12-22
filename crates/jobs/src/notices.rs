@@ -26,6 +26,7 @@ pub async fn run_batch<S, F, C>(
     prefix: &ConversationPrefix,
     open: F,
     clock: &C,
+    stop: impl Fn() -> bool,
 ) -> (u64, Result<(), RepoError>)
 where
     S: OutboundMail,

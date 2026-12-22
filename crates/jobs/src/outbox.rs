@@ -69,6 +69,7 @@ pub async fn run_batch<B, S, F, C>(
     blobs: Option<&B>,
     open: F,
     clock: &C,
+    stop: impl Fn() -> bool,
 ) -> (u64, Result<(), OutboxError>)
 where
     B: BlobStore + Clone + Send + 'static,

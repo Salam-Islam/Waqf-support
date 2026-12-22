@@ -123,6 +123,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     prefix: &ConversationPrefix,
     keys: Option<&ReplyKeys>,
     now: Timestamp,
+    stop: impl Fn() -> bool,
 ) -> Result<Processed, ProcessError> {
     let ids: Vec<_> = mailboxes.iter().map(|m| m.id).collect();
     let pending = ingest::pending(&mut *pool.acquire().await?, &ids, limits::PROCESS_BATCH_MAX).await?;
@@ -296,7 +297,7 @@ pub async fn run<B, C, P>(
     loop {
         let timed = pass_log::start("traitement");
         let full = match mailboxes::enabled(pool).await {
-            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
+            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping()).await {
                 Ok(done) => {
                     if done.stuck() {
                         tracing::error!(

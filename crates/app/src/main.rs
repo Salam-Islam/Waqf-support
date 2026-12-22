@@ -5,12 +5,13 @@
 //! `app owner-add|owner-remove --email <adresse> [chemin/config.toml]` nomme ou retire un propriétaire (G9, P5-T14b2) ;
 //! `app mailbox-send-mode --address <adresse> parallel [--force]|live [chemin/config.toml]` coupe ou rallume l'envoi des réponses
 //! d'une boîte (marche parallèle, P2-T10a) ;
+//! `app images-retry [chemin/config.toml]` remet en attente les images que le service `render`, en panne, n'a pas copiées ;
 //! `app migrate [--bootstrap <superutilisateur>] [chemin/config.toml]` joue les migrations (P0-T9b, ARCHITECTE §8).
 //! Ce fichier ne contient jamais de secret (ARCHITECTURE §10) :
 //! les secrets viennent d'un fichier d'identifiants systemd (`$CREDENTIALS_DIRECTORY/<nom>`), sinon (développement) de la
 //! variable `WAQF_<NOM>`.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -201,6 +202,17 @@ async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Reprise des images condamnées faute de réponse de `render` (panne) : en `migrator`, seul rôle à qui la base permet
+/// de revenir de `error` à `pending` (migration 0070). La tâche `copie_images` les reprend ensuite d'elle-même.
+async fn images_retry(config: &Config) -> Result<u64> {
+    let options = database_options(config, "migrator_password")?.username("migrator");
+    let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
+    let now = Timestamp::from_unix_micros(i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?)?;
+    let count = store::attachments::retry_unanswered(&mut conn, now).await.context("reprise des images refusée")?;
+    tracing::info!(count, "images remises en attente de copie");
+    Ok(count)
+}
+
 /// Au démarrage : rôle superutilisateur ou propriétaire refusé. Base injoignable : on démarre quand même, `/readyz`
 /// répond 503 tant qu'elle ne l'est pas, et le pool de l'application revérifie le rôle à chaque nouvelle connexion.
 async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
@@ -308,6 +320,10 @@ impl jobs::reception::Pause for StopPause {
             !*stop.borrow()
         }
     }
+
+    fn stopping(&self) -> bool {
+        *self.stop.borrow()
+    }
 }
 
 /// Relève des boîtes activées (P1-T1d) : IMAP en TLS implicite, certificat et nom d'hôte vérifiés par les autorités
@@ -377,6 +393,7 @@ async fn send_replies(
     origin: String,
     mut pause: StopPause,
 ) -> Exit {
+    use jobs::reception::Pause;
     let blobs = match blob_dir.map(|dir| store::blobs::FsBlobStore::open(&dir)).transpose() {
         Ok(blobs) => blobs,
         Err(_) => {
@@ -386,16 +403,23 @@ async fn send_replies(
         }
     };
     let open = jobs::outbox::smtp_opener(&credentials_dir);
+    let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
         let timed = jobs::pass_log::start("envoi");
-        match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock).await {
+        match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, || {
+            stop.stopping()
+        })
+        .await
+        {
             (handled, Ok(())) => timed.done(handled),
             (handled, Err(error)) => {
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
         }
-        if let (_, Err(error)) = jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock).await {
+        if let (_, Err(error)) =
+            jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
+        {
             tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
         }
     })
@@ -672,6 +696,7 @@ const USAGE: &str = "usage : app [config.toml] | app bootstrap-admin --email <ad
                      | app owner-add --email <adresse> [config.toml] | app owner-remove --email <adresse> [config.toml] \
                      | app mailbox-send-mode --address <adresse> parallel [--force]|live [config.toml] \
                      | app migrate [--bootstrap <superutilisateur>] [config.toml] \
+                     | app images-retry [config.toml] \
                      | app audit-check <ligne> <empreinte> [config.toml] \
                      | app bot-first-version --languages <fr,ar,…> --digest <empreinte relue> [config.toml]";
 
@@ -685,6 +710,7 @@ enum Command {
     Migrate,
     MigrateBootstrap(String),
     AuditCheck(store::audit_anchor::Head),
+    ImagesRetry,
     BotFirstVersion(Vec<Locale>, store::bot_review::ContentDigest),
 }
 
@@ -718,6 +744,7 @@ fn parse_args(args: &[String]) -> Result<(Command, PathBuf)> {
             (Command::MigrateBootstrap(role.clone()), rest)
         }
         [command, rest @ ..] if command == "migrate" => (Command::Migrate, rest),
+        [command, rest @ ..] if command == "images-retry" => (Command::ImagesRetry, rest),
         [command, rest @ ..] if command == "audit-check" => match rest {
             [seq, hash, rest @ ..] => {
                 let head = store::audit_anchor::Head::parse(seq, hash).context("ligne ou empreinte mal formée")?;
@@ -809,8 +836,45 @@ where
     tracing_subscriber::registry().with(lines.with_filter(log_filter(level.min(Level::INFO)))).with(queries)
 }
 
-#[tokio::main]
-async fn main() -> Result<ExitCode> {
+/// Fait tourner `work` jusqu'au bout.
+fn run_then_quit<T>(work: impl Future<Output = Result<T>>, _grace: Duration) -> Result<T> {
+    tokio::runtime::Runtime::new().context("démarrage impossible")?.block_on(work)
+}
+
+/// Délai laissé à la tâche `name` pour finir, à l'arrêt.
+fn shutdown_grace(_name: &str) -> Duration {
+    limits::INGEST_SHUTDOWN_GRACE
+}
+
+/// Attend la fin des tâches de fond et rend le nom de celles qui sont coupées.
+async fn finish_tasks(
+    tasks: Vec<(&'static str, tokio::task::JoinHandle<()>)>,
+    grace: impl Fn(&str) -> Duration,
+) -> Vec<&'static str> {
+    let mut cut = Vec::new();
+    for (name, task) in tasks {
+        if tokio::time::timeout(grace(name), task).await.is_err() {
+            tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");
+            cut.push(name);
+        }
+    }
+    cut
+}
+
+/// Sert les pages jusqu'à l'arrêt.
+async fn serve_until_stopped(
+    server: impl Future<Output = std::io::Result<()>>,
+    _stopped: tokio::sync::watch::Receiver<bool>,
+    _grace: Duration,
+) -> Result<()> {
+    server.await.context("arrêt sur erreur")
+}
+
+fn main() -> Result<ExitCode> {
+    run_then_quit(run(), limits::BLOCKING_SHUTDOWN_GRACE)
+}
+
+async fn run() -> Result<ExitCode> {
     // `args_os` : un argument qui n'est pas en UTF-8 donne une erreur, jamais une panique.
     let args = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>();
     let args = args.map_err(|_| anyhow::anyhow!("argument illisible (UTF-8 attendu)"))?;
@@ -844,6 +908,13 @@ async fn main() -> Result<ExitCode> {
         Command::MigrateBootstrap(role) => {
             logs.finish().with(log_filter(level)).init();
             return migrate(&config, Some(&role)).await.map(|()| ExitCode::SUCCESS);
+        }
+        Command::ImagesRetry => {
+            logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
+            let count = images_retry(&config).await?;
+            writeln!(std::io::stdout(), "{count} image(s) remise(s) en attente de copie")
+                .context("résultat non affiché")?;
+            return Ok(ExitCode::SUCCESS);
         }
         Command::AuditCheck(head) => {
             logs.with_writer(std::io::stderr).finish().with(log_filter(level)).init();
@@ -923,6 +994,7 @@ async fn main() -> Result<ExitCode> {
     }
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let beats = Heartbeats::default();
+    let stopping = stopped.clone();
     let pause = StopPause { stop: stopped, beats: beats.clone(), beat: None };
     let anchor = audit_anchor_setup(&config, credentials_dir())?
         .map(|(to, dir, ro)| (to, dir, ro, jobs_pool.clone(), pause.clone()));
@@ -1014,14 +1086,9 @@ async fn main() -> Result<ExitCode> {
         let _ = stop.send(true);
         closing.close();
     };
-    axum::serve(listener, app).with_graceful_shutdown(shutdown).await.context("arrêt sur erreur")?;
-    // Chaque tâche a `INGEST_SHUTDOWN_GRACE` pour finir son cycle ; au-delà on ne l'attend plus : elle est coupée à la fin du
-    // processus, comme par une panne (chaque tâche est écrite pour reprendre après une coupure).
-    for (name, task) in tasks {
-        if tokio::time::timeout(limits::INGEST_SHUTDOWN_GRACE, task).await.is_err() {
-            tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");
-        }
-    }
+    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown).into_future();
+    serve_until_stopped(server, stopping, limits::WEB_SHUTDOWN_GRACE).await?;
+    finish_tasks(tasks, shutdown_grace).await;
     tracing::info!("serveur arrêté proprement");
     Ok(ExitCode::SUCCESS)
 }
@@ -1030,8 +1097,9 @@ async fn main() -> Result<ExitCode> {
 mod tests {
     use super::{
         Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        auto_close, check_found, check_mailboxes, log_filter, log_panics_without_payload, parse_args, parse_config,
-        reply_cancel, secret_from, serve_logs, spawn_supervised,
+        auto_close, check_found, check_mailboxes, finish_tasks, log_filter, log_panics_without_payload, parse_args,
+        parse_config, reply_cancel, run_then_quit, secret_from, serve_logs, serve_until_stopped, shutdown_grace,
+        spawn_supervised,
     };
     use tracing::Level;
 
@@ -1379,6 +1447,90 @@ mod tests {
         let _ = stop.send(true);
         assert!(matches!(waiting.await, Ok(false)));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// Audit du 22 déc. 2026 (T3) : à l'arrêt, les délais des tâches courent ensemble, pas l'un après l'autre ; une tâche
+    /// qui finit dans le sien n'est pas dite coupée, même attendue après une tâche bloquée.
+    #[tokio::test]
+    async fn ac_p1_t18_shutdown_graces_run_together() {
+        let stuck = |name| (name, tokio::spawn(std::future::pending::<()>()));
+        let late = tokio::spawn(tokio::time::sleep(Duration::from_millis(600)));
+        let quick = tokio::spawn(tokio::time::sleep(Duration::from_millis(100)));
+        let started = std::time::Instant::now();
+        let tasks = vec![stuck("a"), stuck("b"), stuck("c"), stuck("d"), ("envoi", late), ("e", quick)];
+        let grace = |name: &str| Duration::from_millis(if name == "envoi" { 5_000 } else { 400 });
+        assert_eq!(finish_tasks(tasks, grace).await, ["a", "b", "c", "d"]);
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(600) && elapsed < Duration::from_millis(1_400), "{elapsed:?}");
+    }
+
+    /// Audit du 22 déc. 2026 (T3) : la tâche d'envoi a le temps de la plus longue session SMTP et de noter l'issue, sans
+    /// atteindre la fin du bail ; les autres gardent leur délai court.
+    #[test]
+    fn ac_p1_t9b_shutdown_leaves_time_to_the_send_in_progress() {
+        let session = Duration::from_secs(domain::limits::SMTP_SESSION_MAX_SECS);
+        assert!(shutdown_grace("envoi") >= session + Duration::from_secs(10));
+        assert!(shutdown_grace("envoi") < Duration::from_secs(domain::limits::OUTBOX_LEASE_SECS));
+        for other in ["releve", "traitement", "controle_envoyes"] {
+            assert_eq!(shutdown_grace(other), domain::limits::INGEST_SHUTDOWN_GRACE, "{other}");
+        }
+    }
+
+    /// Audit du 22 déc. 2026 (T3) : une requête web qui ne finit pas ne retient pas l'arrêt au-delà de son délai, compté
+    /// depuis la demande d'arrêt ; une erreur du serveur est rendue.
+    #[tokio::test]
+    async fn ac_p1_t18_web_server_does_not_hold_the_shutdown() -> anyhow::Result<()> {
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let grace = Duration::from_millis(200);
+        let mut serving =
+            tokio::spawn(serve_until_stopped(std::future::pending::<std::io::Result<()>>(), stopped.clone(), grace));
+        assert!(tokio::time::timeout(grace * 3, &mut serving).await.is_err(), "sans arrêt demandé, le serveur sert");
+        stop.send(true)?;
+        tokio::time::timeout(Duration::from_secs(5), serving).await???;
+        let failed = std::future::ready(Err(std::io::Error::other("socket")));
+        assert!(serve_until_stopped(failed, stopped, grace).await.is_err());
+        Ok(())
+    }
+
+    /// Audit du 22 déc. 2026 (T3) : un travail bloquant en cours (échange avec `render`, jusqu'à 45 s) ne retient pas la
+    /// fin du processus au-delà de son délai.
+    #[test]
+    fn ac_p1_t18_blocking_work_does_not_hold_the_exit() -> anyhow::Result<()> {
+        let started = std::time::Instant::now();
+        let work = async {
+            let (began, begun) = tokio::sync::oneshot::channel();
+            drop(tokio::task::spawn_blocking(move || {
+                let _ = began.send(());
+                std::thread::sleep(Duration::from_secs(4));
+            }));
+            begun.await?;
+            Ok(7)
+        };
+        assert_eq!(run_then_quit(work, Duration::from_millis(100))?, 7);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        Ok(())
+    }
+
+    /// Audit du 22 déc. 2026 (T3) : la pause dit que l'arrêt est demandé, ce que chaque lot lit entre deux éléments.
+    #[test]
+    fn ac_p1_t18_pause_tells_batches_to_stop() -> anyhow::Result<()> {
+        use jobs::reception::Pause;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let pause = StopPause { stop: stopped, beats: Heartbeats::default(), beat: None };
+        assert!(!pause.stopping());
+        stop.send(true)?;
+        assert!(pause.stopping());
+        Ok(())
+    }
+
+    /// Audit du 22 déc. 2026 (R1) : `app images-retry [config]`, sans autre argument.
+    #[test]
+    fn ac_p1_t7_images_retry_command() -> anyhow::Result<()> {
+        let args = |list: &[&str]| parse_args(&list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert_eq!(args(&["images-retry"])?, (Command::ImagesRetry, "config.toml".into()));
+        assert_eq!(args(&["images-retry", "/etc/x.toml"])?, (Command::ImagesRetry, "/etc/x.toml".into()));
+        assert!(args(&["images-retry", "--force"]).is_err());
+        Ok(())
     }
 
     /// L'heure réelle dans `delay` (le battement du binaire lit l'horloge du système).

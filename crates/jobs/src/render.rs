@@ -25,6 +25,9 @@ pub enum RenderJobError {
     Blob(#[from] BlobError),
     #[error(transparent)]
     Store(#[from] RepoError),
+    /// Requête encore là à l'échéance : le service ne l'a jamais prise. Aucune image n'est en cause.
+    #[error("service de copie des images arrêté")]
+    ServiceDown,
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

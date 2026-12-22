@@ -79,6 +79,14 @@ pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
 /// comme par une panne (l'ordre COMMIT puis `\Seen` le tolère).
 pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+/// À l'arrêt d'`app` : délai laissé à la tâche d'envoi pour finir l'email en cours, soit la plus longue session SMTP plus
+/// le temps de noter l'issue. Coupé avant, l'envoi finirait « résultat inconnu » alors que l'email est peut-être parti.
+pub const SEND_SHUTDOWN_GRACE: Duration = Duration::from_secs(SMTP_SESSION_MAX_SECS + 10);
+/// À l'arrêt d'`app` : délai laissé aux requêtes web en cours (celui d'une requête SQL), pendant que les tâches finissent.
+pub const WEB_SHUTDOWN_GRACE: Duration = DB_STATEMENT_TIMEOUT;
+/// À la fin du processus : délai laissé aux travaux bloquants (disque, échange avec `render`) avant de quitter. L'arrêt
+/// complet dure donc au plus `SEND_SHUTDOWN_GRACE` plus ce délai : `stop_grace_period` de Docker doit le dépasser.
+pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Tâche de fond morte (panique, erreur) : attente avant sa relance (P1-T18). Fixe : une panne qui dure donne une
 /// ligne d'erreur par période, sans jamais saturer les journaux ni la base.
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
@@ -148,6 +156,8 @@ pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub const RENDER_BATCH_MAX: u16 = 20;
 /// Essais d'une image dont le service n'a pas répondu (déploiement, panne) avant `error` définitif.
 pub const RENDER_MAX_ATTEMPTS: i16 = 3;
+/// Images remises en attente par une commande `app images-retry`, au plus (la suite en relançant la commande).
+pub const RENDER_RETRY_MAX: u16 = 1_000;
 pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
 pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;

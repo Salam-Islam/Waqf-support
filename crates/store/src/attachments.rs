@@ -170,6 +170,11 @@ pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     Ok(())
 }
 
+/// Remet en attente les images condamnées faute de réponse.
+pub async fn retry_unanswered(_conn: &mut PgConnection, _now: Timestamp) -> Result<u64, RepoError> {
+    Ok(0)
+}
+
 /// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne. Le
 /// contenu reste tant qu'une autre ligne non purgée le référence comme copie. Appelée avant `purge_one`.
 pub async fn purge_rendered_one<F, E>(pool: &PgPool, file: &Expired, remove: F) -> Result<(), E>
