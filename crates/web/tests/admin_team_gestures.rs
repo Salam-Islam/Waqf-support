@@ -497,3 +497,28 @@ async fn ac_p5_t14_team_open_invitations() -> R<()> {
     assert!(get(&app, "/admin/team/invite", &owner).await?.1.contains("chef@example.org"));
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (S3, F-AUTH-4) : un administrateur ferme les sessions d'un agent depuis l'écran Équipe, avec sa
+/// ré-authentification ; la personne est déconnectée, son compte et sa page restent.
+#[tokio::test]
+async fn ac_p2_t21b_sessions_closed_from_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (target, agent) = account(&pool, "b@example.org", "agent", Some(2)).await?;
+    let (other, _) = account(&pool, "c@example.org", "admin", Some(3)).await?;
+    let page = format!("/admin/team/{target}");
+    assert!(get(&app, &page, &admin).await?.1.contains(r#"id="team-sessions""#));
+    assert_eq!(get(&app, "/inbox", &agent).await?.0, StatusCode::OK);
+    let path = format!("{page}/sessions");
+    assert_eq!(post(&app, &path, &admin, "{}", false).await?, StatusCode::UNAUTHORIZED);
+    assert_eq!(get(&app, "/inbox", &agent).await?.0, StatusCode::OK, "sans ré-authentification, rien ne change");
+    reauthenticated(&pool, "a@example.org", ReauthPurpose::ManageTeam).await?;
+    assert_eq!(post(&app, &format!("/admin/team/{other}/sessions"), &admin, "{}", true).await?, StatusCode::FORBIDDEN);
+    assert_eq!(post(&app, "/admin/team/x/sessions", &admin, "{}", true).await?, StatusCode::NOT_FOUND);
+    assert_eq!(post(&app, &path, &admin, "{}", true).await?, StatusCode::OK);
+    assert_eq!(get(&app, "/inbox", &agent).await?.0, StatusCode::SEE_OTHER, "déconnecté");
+    assert_eq!(get(&app, &page, &admin).await?.0, StatusCode::OK, "l'administrateur reste connecté");
+    assert_eq!(audited(&pool, "team.sessions.closed").await?, 1);
+    Ok(())
+}

@@ -939,6 +939,7 @@ Présent en partie seulement :
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.
+- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a) ; aucun écran, aucun export ni chiffre par agent (P2-T6b), ni priorité 2 (P2-T6c).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
@@ -995,4 +996,4 @@ modifier (D11 sans D10 refusé), de même pour publier (D14 sans D13). L'ancien 
 
 Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. Aujourd'hui,
 seuls les gestes de l'écran Équipe (D16) existent dans l'interface, et ils la redemandent (`ReauthPurpose::ManageTeam`), comme
-l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).
+l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit ; le réactiver ne ranime aucune session. Fermer les sessions d'un compte (P2-T21b) garde ses droits. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).

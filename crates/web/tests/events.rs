@@ -222,3 +222,64 @@ async fn ac_p1_t8c_events_limited_for_the_whole_server() -> R<()> {
     assert_eq!(open(&app, Some(&late)).await?.status(), StatusCode::OK);
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (S10) : la session du flux est relue avant d'annoncer un changement, dès que la dernière lecture
+/// a `EVENTS_SESSION_RECHECK`. Révoquée : le flux se ferme sans rien annoncer. Toujours valable : il continue.
+#[tokio::test]
+async fn ac_p2_t21b_stream_stops_with_its_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let changes = Changes::default();
+    let (app, clock) = app(&pool, &changes)?;
+    let revoked = open(&app, Some(&session(&pool, "a@example.org", "agent").await?)).await?;
+    let kept = open(&app, Some(&session(&pool, "b@example.org", "agent").await?)).await?;
+    sqlx::query(
+        "UPDATE sessions SET revoked_at = now() WHERE agent_id = (SELECT id FROM agents WHERE email = 'a@example.org')",
+    )
+    .execute(&pool)
+    .await?;
+    clock.set(Timestamp::from_unix_micros(NOW)?.checked_add(limits::EVENTS_SESSION_RECHECK)?);
+    assert_eq!(changes.publish(Change::Resync), 2);
+    let next = tokio::time::timeout(Duration::from_secs(2), revoked.into_body().into_data_stream().next()).await?;
+    assert!(next.is_none(), "flux d'une session révoquée fermé, sans annonce");
+    read_until(kept, "event: resync").await?;
+    Ok(())
+}
+
+/// Entre deux relectures, un changement est annoncé sans interroger la base (une requête par flux et par 30 s au plus).
+#[tokio::test]
+async fn ac_p2_t21b_stream_session_read_at_most_every_30_s() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let changes = Changes::default();
+    let (app, clock) = app(&pool, &changes)?;
+    let cookie = session(&pool, "a@example.org", "agent").await?;
+    let res = open(&app, Some(&cookie)).await?;
+    pool.close().await;
+    let almost = limits::EVENTS_SESSION_RECHECK.checked_sub(Duration::from_secs(1)).ok_or("délai")?;
+    clock.set(Timestamp::from_unix_micros(NOW)?.checked_add(almost)?);
+    changes.publish(Change::Resync);
+    read_until(res, "event: resync").await?;
+    Ok(())
+}
+
+/// Arrêt du serveur pendant la relecture d'une session (base occupée) : le flux se ferme tout de suite, sans attendre.
+#[tokio::test]
+async fn ac_p2_t21b_stream_stops_during_session_read() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let changes = Changes::default();
+    let (app, clock) = app(&pool, &changes)?;
+    let res = open(&app, Some(&session(&pool, "a@example.org", "agent").await?)).await?;
+    let mut busy = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        busy.push(pool.acquire().await?);
+    }
+    clock.set(Timestamp::from_unix_micros(NOW)?.checked_add(limits::EVENTS_SESSION_RECHECK)?);
+    changes.publish(Change::Resync);
+    let mut stream = res.into_body().into_data_stream();
+    let end = tokio::spawn(async move { stream.next().await.is_none() });
+    tokio::time::sleep(limits::EVENTS_SESSION_SPREAD + Duration::from_millis(100)).await;
+    assert!(!end.is_finished(), "relecture en attente d'une connexion");
+    changes.close();
+    assert!(tokio::time::timeout(Duration::from_secs(2), end).await??, "fermé sans annonce");
+    drop(busy);
+    Ok(())
+}

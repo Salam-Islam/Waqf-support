@@ -58,7 +58,9 @@
   const losesText = () => {
     let others = false;
     try {
-      others = Object.keys(window.sessionStorage).some((key) => key.startsWith("waqf.others:"));
+      // Les autres textes de cette demande-ci (`keyOf` de waqf-compose.js) ; ceux d'une autre page ne la retiennent pas.
+      const mine = (key) => key.startsWith("waqf.others:") && key.endsWith(`:${window.location.pathname}`);
+      others = Object.keys(window.sessionStorage).some(mine);
     } catch {
       // Stockage refusé : rien n'est gardé.
     }
@@ -279,7 +281,7 @@
   // (session finie, erreur) ne remplace rien ; le titre de l'onglet ne change pas. Elle part de `#volet`, dans sa propre
   // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
   // les relectures des onglets ouverts. Le flux rouvert (échéance du serveur, coupure) relit aussi la file ; un flux
-  // refusé (serveur redémarré, 429) est rouvert après 2, 4, 8… s, `LIVE_RETRIES` fois au plus.
+  // refusé (serveur redémarré, 429) est rouvert après 2, 4, 8… s, puis toutes les 64 s : une longue panne n'éteint jamais le temps réel en silence.
   // La demande ouverte (P1-T8c2, `data-conversation` de `.lettre`) est relue de même quand le flux la nomme (ou dit de
   // tout relire) : fusion de `#main` comme après un enregistrement. Un brouillon commencé garde la version sur laquelle
   // il a été écrit : l'envoi après un changement reste refusé comme périmé (AC-COLLAB-1). Une relecture partie avant
@@ -289,7 +291,7 @@
   // autre fusion tant qu'il n'est ni envoyé ni vidé, et les messages d'état affichés restent.
   const LIVE_DELAY_MS = 500;
   const LIVE_SPREAD_MS = 500;
-  const LIVE_RETRIES = 6;
+  const LIVE_BACKOFF_MAX = 6;
   const LIVE_BOTTOM_PX = 80;
   let liveTimer = 0;
   let liveLate = false;
@@ -421,8 +423,8 @@
       source.addEventListener("resync", () => liveChanged(null));
       source.addEventListener("error", () => {
         // Coupure simple : le navigateur rouvre seul. Refus (statut autre que 200) : le flux est fermé, on le rouvre.
-        if (source.readyState !== EventSource.CLOSED || retries >= LIVE_RETRIES) return;
-        retries += 1;
+        if (source.readyState !== EventSource.CLOSED) return;
+        retries = Math.min(retries + 1, LIVE_BACKOFF_MAX);
         window.setTimeout(listen, 1000 * 2 ** retries);
       });
     };
