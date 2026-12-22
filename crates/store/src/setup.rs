@@ -8,6 +8,8 @@
 //!
 //! Les deux premières vérifient d'abord la base : propriétaire `migrator`, collation intégrée `PG_UNICODE_FAST`.
 
+use std::sync::LazyLock;
+
 use domain::limits;
 use sqlx::PgConnection;
 use sqlx::migrate::{MigrateError, Migrator};
@@ -15,6 +17,14 @@ use sqlx::postgres::PgPoolOptions;
 
 /// Toutes les migrations, embarquées dans le binaire.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// Les mêmes, quand la base est en avance sur ce binaire (retour à une version antérieure, P2-T22d) : les versions
+/// appliquées qu'il ne connaît pas sont ignorées ; celles qu'il connaît restent vérifiées (somme de contrôle).
+static MIGRATOR_BEHIND: LazyLock<Migrator> = LazyLock::new(|| {
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.set_ignore_missing(true);
+    migrator
+});
 
 /// Migrations qui exigent un superutilisateur : 0001 (rôles, extension), 0003 (rôle et objets `audit_owner`), 0041
 /// (règle des détails d'audit, fonction d'`audit_owner`).
@@ -43,6 +53,10 @@ pub enum SetupError {
     Database(String),
     #[error("migration refusée : {0}")]
     Migration(String),
+    #[error(
+        "migration {0} appliquée mais inconnue de ce binaire, et plus ancienne que sa dernière : base d'une autre version, refusée"
+    )]
+    UnknownMigration(i64),
 }
 
 impl From<sqlx::Error> for SetupError {
@@ -148,7 +162,20 @@ async fn ledger_plain(conn: &mut PgConnection) -> Result<(), SetupError> {
     Ok(())
 }
 
-/// Livraison, en `migrator` : toutes les migrations restantes.
+/// Versions appliquées inconnues de ce binaire (`known`) : aucune → `None` ; toutes plus récentes que sa dernière
+/// migration → `Some(la plus récente)` (base livrée par une version plus récente, retour en arrière) ; une seule au
+/// milieu → refus (trou, base d'une autre branche : ce n'est pas un retour en arrière).
+pub fn ahead_of_binary(applied: &[i64], known: &[i64]) -> Result<Option<i64>, SetupError> {
+    let last = known.iter().max().copied().unwrap_or(0);
+    let unknown: Vec<i64> = applied.iter().copied().filter(|v| !known.contains(v)).collect();
+    if let Some(v) = unknown.iter().copied().filter(|v| *v <= last).min() {
+        return Err(SetupError::UnknownMigration(v));
+    }
+    Ok(unknown.iter().copied().max())
+}
+
+/// Livraison, en `migrator` : toutes les migrations restantes. Sur une base en avance sur ce binaire (retour à une
+/// version antérieure, P2-T22d), les migrations plus récentes sont acceptées et rien n'est joué de plus.
 pub async fn migrate(conn: &mut PgConnection) -> Result<(), SetupError> {
     let user: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
     if user != "migrator" || is_superuser(conn).await? {
@@ -159,7 +186,12 @@ pub async fn migrate(conn: &mut PgConnection) -> Result<(), SetupError> {
     if let Some(version) = SUPERUSER_MIGRATIONS.iter().find(|v| !done.contains(*v)) {
         return Err(SetupError::NeedsBootstrap(*version));
     }
-    MIGRATOR.run(&mut *conn).await?;
+    let known: Vec<i64> = MIGRATOR.iter().map(|m| m.version).collect();
+    let migrator: &Migrator = match ahead_of_binary(&done, &known)? {
+        None => &MIGRATOR,
+        Some(_) => &MIGRATOR_BEHIND,
+    };
+    migrator.run(&mut *conn).await?;
     Ok(())
 }
 
