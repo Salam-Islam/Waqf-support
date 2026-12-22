@@ -355,8 +355,8 @@ pub const AUTH_RESULTS_MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const AUTH_RESULTS_MAX_RESULTS: usize = 32;
 pub const AUTH_RESULTS_MAX_COMMENT_DEPTH: usize = 8;
 
-/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte ou HTML (comme
-/// `messages.body_text`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
+/// Email analysé (P1-T3b) : destinataires gardés, en-têtes de classification, corps texte (comme
+/// `messages.body_text` ; le HTML suit `EMAIL_HTML_MAX_KIB`), sujet et Message-ID (longueur de ligne de la RFC 5322), identifiants `References` gardés.
 pub const PARSED_MAX_RECIPIENTS: usize = 100;
 pub const PARSED_MAX_CLASSIFICATION_HEADERS: usize = 32;
 pub const PARSED_MAX_BODY_CHARS: usize = 200_000;
