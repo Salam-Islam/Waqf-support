@@ -196,6 +196,10 @@ fn ac_p1_t6_exact_cost_of_small_documents() {
         ("<b><object><!--x--></object>", 1),
         ("<b><i><object></b></object>", 3),
         ("<svg><title>x</title></svg><b>x", 1),
+        ("<b><object></i><i>x</object>", 2),
+        ("<b><object><table></table></object>", 2),
+        // Le `<b>` fermé entre deux `<a>` n'empêche pas de fermer le premier.
+        ("<a><b></b><a>x", 1 + 1 + 9 + 1),
         // Sinon tout reste compté : la balise, puis chaque morceau.
         ("<b><svg><desc>x</desc></svg>", 3),
         // Contenu brut : une balise à l'intérieur n'en est pas une.
@@ -204,6 +208,13 @@ fn ac_p1_t6_exact_cost_of_small_documents() {
     ] {
         assert_eq!(copied_bytes(html), copies * one, "{html}");
     }
+    // `<nobr>` ferme aussi le précédent, mais sans certitude : il reste compté, et ce qui l'entoure n'est plus équilibré.
+    assert_eq!(copied_bytes("<nobr><nobr></nobr></nobr>x"), (1 + 9 + 8 + 1) * (one + 3));
+    let displaced = 1 + 8 * 2 + 2 + 3 + 9 * 3 + 8 * 3 + 2;
+    assert_eq!(
+        copied_bytes("<nobr><i></nobr><b><nobr></nobr></b>x"),
+        displaced * one + 3 * (1 + 8 + 1 + 1 + 9 + 8 + 1)
+    );
 }
 
 /// Attributs comptés comme l'analyse les lit, et leur coût dans une copie.
@@ -287,6 +298,8 @@ fn ac_p1_t6_exact_depth_of_small_documents() {
         ("<rt><rt>", 3),
         ("<ruby><p><rt></p><rt>", 5),
         ("<ruby><rt></rt></ruby><ruby><rt>", 3),
+        ("<ruby><span></span><rt><rt>", 3),
+        ("<a><ruby><a></a><rt><rt><rt>", 6),
         ("<rtc><div></div><div></div>", 3),
         ("<dialog><p><p>", 3),
         ("<p><dialog><p><dialog><p>", 6),
