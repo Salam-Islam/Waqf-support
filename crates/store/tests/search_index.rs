@@ -1,9 +1,11 @@
-//! P2-T5b : index de recherche (trigrammes sans extension, migration 0065) et mesure sur 100 000 messages. Données
-//! inventées.
+//! P2-T5b : index de recherche (`pg_trgm`, migration 0065, ADR 0023), même sens que la recherche sans index, et mesure
+//! sur 100 000 messages. Données inventées.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use domain::search::{Query, SearchText};
+use domain::Timestamp;
+use domain::search::{Query, SearchText, normalize};
 use sqlx::{PgConnection, PgPool};
 use store::search;
 
@@ -12,68 +14,172 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// Dernière activité de la demande la plus récente du jeu, en secondes depuis l'epoch.
 const NOW: i64 = 1_796_205_600;
 
-/// Les quatre index de recherche, un par forme stockée.
-const INDEXES: [&str; 4] = [
-    "conversations_subject_trigrams_idx",
-    "contacts_name_trigrams_idx",
-    "contact_emails_email_trigrams_idx",
-    "messages_body_trigrams_idx",
-];
+/// Un message du jeu : sorte, état d'envoi, texte.
+type Message<'a> = (&'a str, &'a str, &'a str);
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-0000000000a1";
 
 fn words(text: &str) -> TestResult<Query> {
     Ok(Query::parse(&SearchText::parse(text)?.ok_or("vide")?)?)
 }
 
-async fn numbers(conn: &mut PgConnection, text: &str) -> TestResult<Vec<i64>> {
-    let page = search::find(conn, &words(text)?, None).await?;
+async fn numbers(conn: &mut PgConnection, query: &Query) -> TestResult<Vec<i64>> {
+    let page = search::find(conn, query, None).await?;
     let mut numbers: Vec<i64> = page.rows.iter().map(|row| row.number).collect();
     numbers.sort_unstable();
     Ok(numbers)
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_trigrams_of_text(pool: PgPool) -> TestResult {
-    let rows: Vec<(Option<Vec<String>>,)> = sqlx::query_as(
-        "SELECT public.search_trigrams(t) FROM unnest(ARRAY['abcd', 'ab', '', 'مسجد', 'a b%', NULL]) WITH ORDINALITY AS x(t, n)
-         ORDER BY n",
+/// La recherche d'avant l'index (P2-T5a, `strpos`), gardée ici comme référence : mêmes sources, mêmes exclusions.
+async fn reference(conn: &mut PgConnection, words: &str) -> TestResult<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT c.number FROM conversations c
+         WHERE c.status <> 'spam'
+           AND (strpos(c.subject_search, $1) > 0
+                OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id AND strpos(ct.name_search, $1) > 0)
+                OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                           AND strpos(ce.email_search, $1) > 0)
+                OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+                           AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
+                           AND strpos(m.body_search, $1) > 0))
+         ORDER BY c.number",
     )
-    .fetch_all(&pool)
+    .bind(words)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Une demande de `name` (`email`), avec cet objet et ce statut, et des messages `(sorte, état d'envoi, texte)`.
+async fn conv(
+    pool: &PgPool,
+    name: &str,
+    email: &str,
+    subject: &str,
+    status: &str,
+    messages: &[(&str, &str, &str)],
+) -> TestResult {
+    let (id,): (String,) = sqlx::query_as(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES (NULLIF($1, '')) RETURNING id),
+         e AS (INSERT INTO contact_emails (email, contact_id) SELECT $2, id FROM c WHERE $2 <> '')
+         INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind, subject, updated_at)
+         SELECT c.id, 'email', $3::conv_status, now(), CASE WHEN $3 IN ('resolved', 'spam') THEN 'system' END, $4, to_timestamp($5)
+         FROM c RETURNING id::text",
+    )
+    .bind(name)
+    .bind(email)
+    .bind(status)
+    .bind(subject)
+    .bind(NOW)
+    .fetch_one(pool)
     .await?;
-    let got: Vec<Option<Vec<String>>> = rows.into_iter().map(|(t,)| t).collect();
-    let strings = |v: &[&str]| Some(v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
-    assert_eq!(
-        got,
-        [
-            strings(&["abc", "bcd"]),
-            strings(&[]),
-            strings(&[]),
-            strings(&["مسج", "سجد"]),
-            strings(&["a b", " b%"]),
-            None
-        ]
+    for (kind, delivery, body) in messages {
+        sqlx::query(
+            "INSERT INTO messages (conversation_id, kind, author_contact_id, author_agent_id, body_text, delivery)
+             SELECT c.id, $2::message_kind, CASE WHEN $2 = 'inbound' THEN c.contact_id END,
+                    CASE WHEN $2 <> 'inbound' THEN $5::uuid END, $3, $4::message_delivery
+             FROM conversations c WHERE c.id = $1::uuid",
+        )
+        .bind(&id)
+        .bind(kind)
+        .bind(body)
+        .bind(delivery)
+        .bind(AGENT)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// SPEC AC-SEARCH-1-3 : la recherche par l'index trouve exactement ce que trouvait la recherche sans index, pour chaque
+/// suite de 1 à 4 caractères tirée des textes du jeu (dont exactement 3), et pour `%`, `_`, `\`, des emoji, de l'arabe
+/// avec harakat ; une demande indésirable, une note interne, une réponse annulée ou en échec ne font rien trouver.
+#[sqlx::test]
+async fn ac_p2_t5_search_index_same_results_as_strpos(pool: PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'agent@example.org', 'Agent', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    let inbound = |body| ("inbound", "none", body);
+    let corpus: [(&str, &str, &str, &str, Vec<Message>); 12] = [
+        ("Bilal", "bilal@example.net", "abc", "open", vec![inbound("Écran noir à 100% depuis hier")]),
+        ("Mosquée An-Nour", "", "Prière_du_vendredi", "open", vec![inbound("a_b c\\d e%f")]),
+        (
+            "",
+            "Imam.Lille@Example.org",
+            "50% de remise",
+            "pending",
+            vec![("public_reply", "sent", "Débranchez l'écran")],
+        ),
+        ("أذان", "adhan@example.net", "المَسْجِدُ مُغْلَق", "open", vec![inbound("متى يفتح المسجد؟ الأذان خطأ")]),
+        (
+            "Omar",
+            "omar@example.net",
+            "🕌 horaires 🕌🕌🕌",
+            "open",
+            vec![("public_reply", "queued", "Rallumez 📺 l'écran")],
+        ),
+        ("Inès", "ines@example.net", "x", "resolved", vec![inbound("ab")]),
+        ("Hafsa", "hafsa@example.net", "back\\slash", "open", vec![inbound("C:\\Windows\\écran.txt")]),
+        (
+            "Salma",
+            "salma@example.net",
+            "Autre",
+            "open",
+            vec![
+                ("internal_note", "none", "notesecrete écran"),
+                ("public_reply", "cancelled", "annulee écran"),
+                ("public_reply", "failed", "echouee écran"),
+            ],
+        ),
+        ("Spam", "spam@example.net", "Écran pas cher 100%", "spam", vec![inbound("indesirable abc 🕌🕌🕌")]),
+        ("Yanis", "yanis@example.net", "aaa aaaa", "open", vec![inbound("ـــ tatweel مسـجد")]),
+        ("Zakaria", "zak@example.net", "a b c", "open", vec![inbound("x  y\tz\nw")]),
+        (
+            "Nour",
+            "nour@example.net",
+            "Question",
+            "open",
+            vec![inbound("Le boîtier ne s'allume plus, l'écran reste noir")],
+        ),
+    ];
+    let mut sources = Vec::new();
+    for (name, email, subject, status, messages) in &corpus {
+        conv(&pool, name, email, subject, status, messages).await?;
+        sources.extend([*name, *email, *subject]);
+        sources.extend(messages.iter().map(|(_, _, body)| *body));
+    }
+    let mut texts: BTreeSet<String> =
+        ["%", "_", "\\", "%%%", "a%b", "_b", "\\d", "🕌🕌🕌", "zzz", "abcd"].iter().map(|s| (*s).to_owned()).collect();
+    for source in sources {
+        let chars: Vec<char> = normalize(source).chars().collect();
+        for len in 1..=4 {
+            for window in chars.windows(len) {
+                texts.insert(window.iter().collect());
+            }
+        }
+    }
+    let mut conn = pool.acquire().await?;
+    let (mut compared, mut three, mut found) = (0, 0, 0);
+    for text in &texts {
+        let Ok(Some(search_text)) = SearchText::parse(text) else { continue };
+        let Ok(query) = Query::parse(&search_text) else { continue };
+        let Some(words) = query.words() else { continue };
+        let expected = reference(&mut conn, words).await?;
+        assert_eq!(numbers(&mut conn, &query).await?, expected, "« {words} »");
+        compared += 1;
+        three += usize::from(words.chars().count() == 3);
+        found += usize::from(!expected.is_empty());
+    }
+    assert!(
+        compared > 500 && three > 150 && found > 400,
+        "{compared} comparées, {three} de 3 caractères, {found} trouvées"
     );
     Ok(())
 }
 
-/// Un mot de moins de trois lettres n'a pas de trigramme : il est cherché sans index, avec le même sens.
-#[sqlx::test]
-async fn ac_p2_t5_search_short_words_without_index(pool: PgPool) -> TestResult {
-    let (tv,): (i64,) = sqlx::query_as(
-        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Omar') RETURNING id)
-         INSERT INTO conversations (contact_id, channel, status, status_since, subject, updated_at)
-         SELECT id, 'email', 'open', now(), 'La TV ne marche plus', to_timestamp($1) FROM c RETURNING number",
-    )
-    .bind(NOW)
-    .fetch_one(&pool)
-    .await?;
-    let mut conn = pool.acquire().await?;
-    assert_eq!(numbers(&mut conn, "tv").await?, [tv]);
-    assert_eq!(numbers(&mut conn, "tv ne").await?, [tv]);
-    assert!(numbers(&mut conn, "vt").await?.is_empty());
-    Ok(())
-}
-
-/// Le rôle de l'application écrit des lignes indexées et cherche (droits EXECUTE des fonctions de 0065).
+/// Le rôle de l'application écrit des lignes indexées et cherche.
 #[sqlx::test]
 async fn ac_p2_t5_app_role_searches_with_index(pool: PgPool) -> TestResult {
     let mut tx = pool.begin().await?;
@@ -89,37 +195,28 @@ async fn ac_p2_t5_app_role_searches_with_index(pool: PgPool) -> TestResult {
     .bind(NOW)
     .fetch_one(&mut *tx)
     .await?;
-    assert_eq!(numbers(&mut tx, "مسجد").await?, [number]);
+    assert_eq!(numbers(&mut tx, &words("مسجد")?).await?, [number]);
     Ok(())
 }
 
-/// `ANALYZE`, l'autovacuum et `REINDEX` calculent les trigrammes avec les droits du propriétaire des tables.
+/// La base coupe la compilation JIT pour chaque nouvelle connexion (migration 0065) : sans cela, la recherche était
+/// compilée à chaque fois (environ 0,6 s).
 #[sqlx::test]
-async fn ac_p2_t5_table_owner_analyzes_indexed_tables(pool: PgPool) -> TestResult {
-    sqlx::query(
-        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Bilal') RETURNING id),
-              e AS (INSERT INTO contact_emails (email, contact_id) SELECT 'bilal@example.net', id FROM c),
-              v AS (INSERT INTO conversations (contact_id, channel, status, status_since, subject)
-                    SELECT id, 'email', 'open', now(), 'Question' FROM c RETURNING id, contact_id)
-         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
-         SELECT id, 'inbound', contact_id, 'شاشة المسجد سوداء' FROM v",
-    )
-    .execute(&pool)
-    .await?;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET LOCAL ROLE migrator").execute(&mut *tx).await?;
-    sqlx::query("ANALYZE contacts, contact_emails, conversations, messages").execute(&mut *tx).await?;
+async fn ac_p2_t5_database_jit_off(pool: PgPool) -> TestResult {
+    let jit: String = sqlx::query_scalar("SHOW jit").fetch_one(&pool).await?;
+    assert_eq!(jit, "off");
     Ok(())
 }
 
-/// Médiane de cinq recherches de `text`, sur la même connexion.
-async fn median(conn: &mut PgConnection, text: &str) -> TestResult<(Duration, usize)> {
+/// Médiane de cinq recherches de `text` depuis `since` (secondes), sur la même connexion.
+async fn median(conn: &mut PgConnection, text: &str, since: Option<i64>) -> TestResult<(Duration, usize)> {
     let query = words(text)?;
+    let since = since.map(|s| Timestamp::from_unix_micros(s * 1_000_000)).transpose()?;
     let mut times = Vec::new();
     let mut found = 0;
     for _ in 0..5 {
         let start = Instant::now();
-        let page = search::find(conn, &query, None).await?;
+        let page = search::find(conn, &query, since).await?;
         times.push(start.elapsed());
         found = page.rows.len();
     }
@@ -128,9 +225,10 @@ async fn median(conn: &mut PgConnection, text: &str) -> TestResult<(Duration, us
 }
 
 /// SPEC AC-SEARCH-1-3 : 100 000 messages synthétiques (10 000 demandes de 10 messages, français et arabe), une
-/// recherche répond en moins de 500 ms. Deux preuves, pour rester sûr en CI chargée : la médiane de cinq essais de
-/// chaque recherche (un mot rare, un mot présent partout, une suite de mots, un mot arabe sans article ni hamza), et
-/// les compteurs de la transaction qui montrent que les quatre index ont servi.
+/// recherche répond en moins de 500 ms. La preuve robuste en CI chargée est le compteur de la transaction qui montre que
+/// l'index des messages a servi ; la borne de temps (médiane de cinq essais) garde une marge large (mesures en dev :
+/// 5 à 85 ms). Même borne pour lire 100 000 lignes par l'index quand la mémoire de travail est minuscule et que le
+/// bitmap devient à pertes (chaque ligne de chaque page revérifiée par `LIKE`).
 #[sqlx::test]
 async fn ac_p2_t5_search_under_500ms_100k(pool: PgPool) -> TestResult {
     sqlx::query(
@@ -163,26 +261,46 @@ async fn ac_p2_t5_search_under_500ms_100k(pool: PgPool) -> TestResult {
     sqlx::query("VACUUM ANALYZE contacts, contact_emails, conversations, messages").execute(&pool).await?;
 
     let mut tx = pool.begin().await?;
-    assert_eq!(numbers(&mut tx, "décalé de vingt").await?, [rare]);
-    assert_eq!(numbers(&mut tx, "اقامه").await?, [rare]);
-    let used: Vec<(String,)> = sqlx::query_as(
-        "SELECT relname::text FROM pg_class WHERE relname = ANY($1) AND pg_stat_get_xact_numscans(oid) > 0 ORDER BY 1",
-    )
-    .bind(INDEXES.as_slice())
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut expected: Vec<String> = INDEXES.iter().map(|s| (*s).to_owned()).collect();
-    expected.sort_unstable();
-    assert_eq!(used.into_iter().map(|(name,)| name).collect::<Vec<_>>(), expected);
+    assert_eq!(numbers(&mut tx, &words("décalé de vingt")?).await?, [rare]);
+    assert_eq!(numbers(&mut tx, &words("اقامه")?).await?, [rare]);
+    let scans: i64 = sqlx::query_scalar("SELECT pg_stat_get_xact_numscans('public.messages_body_trgm_idx'::regclass)")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert!(scans >= 2, "index des messages lu {scans} fois");
     tx.rollback().await?;
 
     let mut conn = pool.acquire().await?;
-    for (text, expected) in
-        [("décalé de vingt", 1), ("ecran", 200), ("mosquée affiche une heure", 200), ("مسجد", 200), ("introuvable", 0)]
-    {
-        let (time, found) = median(&mut conn, text).await?;
+    let hour = Some(NOW - 3600);
+    for (text, since, expected) in [
+        ("décalé de vingt", None, 1),
+        ("introuvable", None, 0),
+        ("ecran", None, 200),
+        ("mosquée affiche une heure", None, 200),
+        ("مسجد", None, 200),
+        ("affiche une heure", hour, 10),
+    ] {
+        let (time, found) = median(&mut conn, text, since).await?;
         assert_eq!(found, expected, "« {text} »");
         assert!(time < Duration::from_millis(500), "« {text} » : médiane {time:?}");
     }
+
+    // La falaise relevée en relecture de la première version (fonction de trigrammes en plpgsql) : un bitmap à pertes
+    // fait revérifier chaque ligne de chaque page ; avec `pg_trgm`, la revérification est un `LIKE` en C.
+    let mut lossy = pool.begin().await?;
+    sqlx::query("SET LOCAL work_mem = '64kB'").execute(&mut *lossy).await?;
+    sqlx::query("SET LOCAL enable_seqscan = off").execute(&mut *lossy).await?;
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN (ANALYZE, COSTS off, BUFFERS off) SELECT count(*) FROM messages WHERE body_search LIKE '%affiche une heure%'",
+    )
+    .fetch_all(&mut *lossy)
+    .await?;
+    assert!(plan.iter().any(|line| line.contains("lossy=")), "{plan:#?}");
+    let start = Instant::now();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM messages WHERE body_search LIKE '%affiche une heure%'")
+        .fetch_one(&mut *lossy)
+        .await?;
+    let time = start.elapsed();
+    assert_eq!(count, 100_000);
+    assert!(time < Duration::from_millis(500), "bitmap à pertes : {time:?}");
     Ok(())
 }

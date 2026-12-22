@@ -7,7 +7,7 @@
 > Tables **Prévues** (10) : `drafts`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> Les extensions `pg_trgm` et `unaccent` ne sont plus prévues pour la recherche des demandes : `search_normalize` (0062) retire les accents et `search_trigrams` (0065) remplace les index de `pg_trgm`, sans extension ; seule `citext` est créée aujourd'hui (l'index d'`article_versions`, Prévu en P4, cite encore `gin_trgm_ops` : à revoir avec P4). Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` **Existe** (migration 0065, P2-T5b, créée par `migrator`, extension de confiance) ; `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents ; ADR 0023). Extensions créées : `citext` et `pg_trgm`. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -31,9 +31,9 @@ Règles :
 
 ```sql
 -- ===== Extensions =====
--- État : `citext` Existe (0001) ; `unaccent` remplacé par search_normalize (0062, Existe) ; `pg_trgm` remplacé par
--- search_trigrams (0065, Existe) pour les demandes, à revoir pour les articles (P4).
+-- État : `citext` Existe (0001) ; `pg_trgm` Existe (0065) ; `unaccent` remplacé par search_normalize (0062, Existe).
 CREATE EXTENSION IF NOT EXISTS citext;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- Forme de recherche (P2-T5a, SPEC F-SEARCH-1). État : Existe (migration 0062). Même sortie que domain::search::normalize
 -- (test de comparaison) ; IMMUTABLE pour les colonnes générées et l'index de P2-T5b ; EXECUTE pour app_rw seulement.
@@ -47,16 +47,12 @@ CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE plpgsql IMMUT
 --   contact_emails.email_search   text GENERATED ALWAYS AS (search_normalize(email::text)) STORED
 --   messages.body_search          text GENERATED ALWAYS AS (search_normalize(body_text)) STORED
 
--- Index de recherche (P2-T5b, SPEC F-SEARCH-1). État : Existe (migration 0065), sans extension.
-CREATE FUNCTION search_trigrams(input text) RETURNS text[] LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
--- chaque suite de 3 caractères, dans l'ordre ; '{}' sous 3 caractères. EXECUTE : app_rw et migrator (ANALYZE, REINDEX).
-CREATE INDEX conversations_subject_trigrams_idx ON conversations USING gin (search_trigrams(subject_search));
-CREATE INDEX contacts_name_trigrams_idx ON contacts USING gin (search_trigrams(name_search));
-CREATE INDEX contact_emails_email_trigrams_idx ON contact_emails USING gin (search_trigrams(email_search));
-CREATE INDEX messages_body_trigrams_idx ON messages USING gin (search_trigrams(body_search));
-CREATE FUNCTION search_hits(words text) RETURNS SETOF uuid LANGUAGE sql STABLE STRICT SET enable_seqscan = off
--- demandes dont l'objet, le nom, une adresse ou un message échangé contient `words` (au moins 3 caractères) :
--- trigrammes par l'index, puis strpos. EXECUTE : app_rw.
+-- Index de recherche (P2-T5b, SPEC F-SEARCH-1, ADR 0023). État : Existe (migration 0065). Servent `LIKE '%…%'`.
+CREATE INDEX conversations_subject_trgm_idx ON conversations USING gin (subject_search gin_trgm_ops);
+CREATE INDEX contacts_name_trgm_idx ON contacts USING gin (name_search gin_trgm_ops);
+CREATE INDEX contact_emails_email_trgm_idx ON contact_emails USING gin (email_search gin_trgm_ops);
+CREATE INDEX messages_body_trgm_idx ON messages USING gin (body_search gin_trgm_ops);
+-- Réglage de la base (0065) : ALTER DATABASE <base> SET jit = off.
 
 -- ===== Agents et authentification =====
 CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer','owner');   -- 'owner' : migration 0048

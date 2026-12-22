@@ -286,16 +286,17 @@ adresses du contact et du texte des messages est **stockée** (colonnes génér�
 normalisés comme une suite (`strpos`) dans ces colonnes, avec les filtres
 `tag:`, `lang:` et `from:` (`domain::search::Query`) ; bornée par la période et 200 résultats, les plus récentes d'abord.
 
-**Existe** (P2-T5b, migration 0065, sans extension) : un index GIN (classe intégrée des tableaux) sur les trigrammes
-(`search_trigrams`, suites de 3 caractères) de chaque forme stockée. La fonction SQL `search_hits` donne les demandes dont
-un texte contient tous les trigrammes des mots, puis garde celles qui contiennent vraiment la suite (`strpos`) ; elle
-interdit la lecture séquentielle (`enable_seqscan = off`, limité à la fonction) parce qu'une lecture séquentielle
-recalculerait les trigrammes de chaque ligne. Mots de moins de 3 caractères : sans index, comme en P2-T5a. Mesure :
-100 000 messages, de 3 ms (mot rare) à 160 ms (mot présent partout) en dev.
+**Existe** (P2-T5b, migration 0065, ADR 0023) : index GIN `gin_trgm_ops` de `pg_trgm` (extension de confiance, créée
+par `migrator`) sur chaque forme stockée. La recherche est un `LIKE '%…%'` dont le motif échappe `\`, `%` et `_`
+(`store::search`) : même sens que `strpos` (test d'équivalence sur 934 recherches), et `pg_trgm` sert l'index à partir de
+3 caractères. Le planificateur choisit entre l'index et la lecture des seules demandes de la période (mot fréquent sur la
+dernière heure : 5 ms). Requête préparée sans nom (pas de plan générique) et JIT coupé pour la base (`ALTER DATABASE … SET
+jit = off`, sinon 0,6 s de compilation par recherche). Mesure : 100 000 messages, de 6 ms (mot rare) à 85 ms (mot
+présent partout) en dev.
 
-Écartés (DECISIONS du 22 déc. 2026) : `tsvector` par langue (la lemmatisation et le découpage en mots changeraient le
-sens « suite de caractères » : « مسجد » ne trouverait plus « المسجد ») et `pg_trgm` (superutilisateur, livraison à part).
-**Prévu, sans tâche** : tolérance aux fautes de frappe et classement par pertinence, si l'usage le demande.
+Écarté (ADR 0023) : `tsvector` par langue (la lemmatisation et le découpage en mots changeraient le sens « suite de
+caractères » : « مسجد » ne trouverait plus « المسجد »). **Prévu, sans tâche** : tolérance aux fautes de frappe (opérateurs
+de similarité de `pg_trgm`) et classement par pertinence, si l'usage le demande.
 
 - **Plus tard** (si besoin, ADR) : `pgvector` pour une recherche sémantique.
 
@@ -327,7 +328,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
 | POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
-| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index de trigrammes), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
+| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée (index `pg_trgm`), filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a, P2-T5b) |
 | POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |

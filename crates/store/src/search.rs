@@ -1,13 +1,13 @@
 //! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2), en lecture seule. Les mots, déjà normalisés par
-//! `domain::search::Query`, sont cherchés tels quels dans la forme normalisée stockée (colonnes `*_search` calculées
-//! par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact, et le texte
-//! des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une réponse
-//! annulée ou en échec ; jamais une demande indésirable. `strpos` ne connaît pas de joker : `%` et `_` sont des
-//! caractères. Filtres `tag:` (slug), `lang:` (langue de la demande) et `from:` (une adresse du contact), F-SEARCH-1.
-//! P2-T5b : des mots d'au moins trois caractères passent par les index de trigrammes (fonction SQL `search_hits`,
-//! migration 0065), qui donnent les demandes candidates, puis `strpos` ; plus courts, ils n'ont pas de trigramme et sont
-//! cherchés sans index, demande par demande, de la plus récente à la plus ancienne. Dans les deux cas, la période et
-//! `limits::SEARCH_RESULTS_MAX` bornent le résultat, les plus récentes d'abord.
+//! `domain::search::Query`, sont cherchés tels quels, n'importe où, dans la forme normalisée stockée (colonnes `*_search`
+//! calculées par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact,
+//! et le texte des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une
+//! réponse annulée ou en échec ; jamais une demande indésirable. Filtres `tag:` (slug), `lang:` (langue de la demande) et
+//! `from:` (une adresse du contact), F-SEARCH-1.
+//! P2-T5b (ADR 0023) : `LIKE '%…%'` avec `\`, `%` et `_` échappés (même sens que `strpos`, test d'équivalence), que les
+//! index GIN de `pg_trgm` (migration 0065) servent à partir de 3 caractères ; le planificateur choisit entre l'index et
+//! la lecture des seules demandes de la période. La période et `limits::SEARCH_RESULTS_MAX` bornent le résultat, les plus
+//! récentes d'abord.
 
 use domain::search::Query;
 use domain::tag::TagSlug;
@@ -54,16 +54,13 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
            WHERE c.status <> 'spam'
              AND ($2::bigint IS NULL OR c.updated_at >= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
              AND ($1::text IS NULL
-                  OR (char_length($1) >= 3 AND c.id IN (SELECT public.search_hits($1)))
-                  OR (char_length($1) < 3
-                      AND (strpos(c.subject_search, $1) > 0
-                           OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id
-                                      AND strpos(ct.name_search, $1) > 0)
-                           OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                                      AND strpos(ce.email_search, $1) > 0)
-                           OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
-                                      AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
-                                      AND strpos(m.body_search, $1) > 0))))
+                  OR c.subject_search LIKE $1
+                  OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id AND ct.name_search LIKE $1)
+                  OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
+                             AND ce.email_search LIKE $1)
+                  OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+                             AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
+                             AND m.body_search LIKE $1))
              AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t JOIN tags g ON g.id = t.tag_id
                                               WHERE t.conversation_id = c.id AND g.slug = $6))
              AND ($7::text IS NULL OR c.language = $7)
@@ -89,7 +86,7 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
          LEFT JOIN agents a ON a.id = c.assignee_id
          ORDER BY c.updated_at DESC, c.id DESC",
     )
-    .bind(query.words())
+    .bind(query.words().map(contains_pattern))
     .bind(since.map(|t| t.as_unix_micros()))
     .bind(i64::from(limits::SEARCH_RESULTS_MAX) + 1)
     .bind(i32::from(limits::SEARCH_PREVIEW_CHARS))
@@ -97,9 +94,28 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
     .bind(query.tag().map(TagSlug::as_str))
     .bind(query.lang().map(Locale::as_str))
     .bind(query.from().map(EmailAddress::as_str))
+    // Requête préparée sans nom, donc planifiée à chaque fois avec les vraies valeurs : le plan générique que PostgreSQL
+    // peut choisir après cinq exécutions d'une requête nommée ignore le motif et la période et lit l'index des messages
+    // une fois par demande (0,47 s mesurées sur 100 000 messages pour un mot rare, contre 6 ms).
+    .persistent(false)
     .fetch_all(conn)
     .await?;
     let more = rows.len() > usize::from(limits::SEARCH_RESULTS_MAX);
     rows.truncate(usize::from(limits::SEARCH_RESULTS_MAX));
     Ok(SearchPage { rows, more })
+}
+
+/// Motif `LIKE` qui trouve `words` n'importe où : `\`, `%` et `_` échappés (caractère d'échappement par défaut, `\`),
+/// pour que `LIKE` dise exactement ce que disait `strpos` ; une valeur liée, jamais du SQL construit.
+fn contains_pattern(words: &str) -> String {
+    let mut pattern = String::with_capacity(words.len() + 2);
+    pattern.push('%');
+    for c in words.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
 }

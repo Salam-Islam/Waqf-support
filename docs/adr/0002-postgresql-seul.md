@@ -1,6 +1,6 @@
 # ADR 0002 — PostgreSQL 18 comme unique stockage structuré
 
-- Statut : accepté
+- Statut : accepté. Recherche amendée par l'ADR 0023 (22 déc. 2026) : `pg_trgm` gardé, `unaccent` remplacé par la normalisation maison, pas de `tsvector`.
 - Contexte : données surtout textuelles, besoins transactionnels forts (état + événement + outbox), recherche multilingue, file de travaux, temps réel.
 - Décision : PostgreSQL 18, sans Redis ni broker. La file est la table `outbox` (`SKIP LOCKED`), le temps réel passe par `LISTEN/NOTIFY` relayé en SSE, la recherche par FTS + `pg_trgm` + `unaccent`. Les fichiers vont dans un stockage objet S3.
 - Alternatives :
