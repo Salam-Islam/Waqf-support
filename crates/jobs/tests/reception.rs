@@ -375,18 +375,19 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     Ok(())
 }
 
-/// Une boîte dont le dossier des indésirables n'existe plus chez le fournisseur ; la réception vient de `inner`.
-struct NoJunk {
+/// Une boîte dont le dossier `missing` n'existe plus chez le fournisseur ; l'autre vient de `inner`.
+struct NoFolder {
     inner: MemorySource,
+    missing: MailFolder,
     waits: usize,
 }
 
-impl InboundMailSource for NoJunk {
+impl InboundMailSource for NoFolder {
     async fn fetch(&mut self, folder: MailFolder, after: Option<MailCursor>) -> Result<FetchBatch, SourceError> {
-        match folder {
-            MailFolder::Junk => Err(SourceError::FolderMissing),
-            MailFolder::Inbox => self.inner.fetch(folder, after).await,
+        if folder == self.missing {
+            return Err(SourceError::FolderMissing);
         }
+        self.inner.fetch(folder, after).await
     }
     async fn mark_seen(&mut self, folder: MailFolder, v: UidValidity, uid: ImapUid) -> Result<(), SourceError> {
         self.inner.mark_seen(folder, v, uid).await
@@ -404,12 +405,18 @@ async fn ac_p1_t2_missing_junk_never_slows_the_inbox() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("no-junk")?;
-    let mut source = NoJunk { inner: MemorySource::new(UidValidity::new(7).ok_or("nulle")?), waits: 0 };
+    let inner = MemorySource::new(UidValidity::new(7).ok_or("nulle")?);
+    let mut source = NoFolder { inner, missing: MailFolder::Junk, waits: 0 };
     source.inner.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec())?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
     run(&mut source, &blobs, &pool, &config(id, Some("Junk"))?, &mut pause).await;
     assert_eq!(stored(&pool).await?.len(), 1);
     assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
+    // La réception refusée, elle, reste une panne : attente croissante.
+    source.missing = MailFolder::Inbox;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    run(&mut source, &blobs, &pool, &config(id, Some("Junk"))?, &mut pause).await;
+    assert_eq!((pause.delays, source.waits), ([5, 10, 20].map(Duration::from_secs).to_vec(), 3));
     Ok(())
 }
 
