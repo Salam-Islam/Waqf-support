@@ -176,7 +176,8 @@ CREATE CONSTRAINT TRIGGER contact_erasures_registered AFTER INSERT ON public.con
 CREATE FUNCTION public.refuse_erased_contact() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   v_contacts uuid[];
-  v_conversations uuid[] := '{}';
+  v_conversations uuid[];
+  v_erased boolean;
 BEGIN
   IF TG_TABLE_NAME = 'messages' THEN
     v_conversations := ARRAY[NEW.conversation_id];
@@ -191,14 +192,20 @@ BEGIN
       v_contacts := v_contacts || OLD.contact_id;
     END IF;
     IF TG_TABLE_NAME = 'conversations' THEN
-      v_conversations := ARRAY[NEW.previous_conversation_id];
+      IF NEW.previous_conversation_id IS NOT NULL THEN
+        v_conversations := ARRAY[NEW.previous_conversation_id];
+      END IF;
     END IF;
   END IF;
-  PERFORM 1 FROM public.conversations WHERE id = ANY (v_conversations) ORDER BY id FOR KEY SHARE;
-  v_contacts := array_remove(v_contacts || ARRAY(SELECT contact_id FROM public.conversations
-                                                   WHERE id = ANY (v_conversations)), NULL);
-  PERFORM 1 FROM public.contacts WHERE id = ANY (v_contacts) ORDER BY id FOR KEY SHARE;
-  IF EXISTS (SELECT 1 FROM public.contacts WHERE id = ANY (v_contacts) AND erased_at IS NOT NULL) THEN
+  -- Deux requêtes par ligne (insertions en masse) : demandes verrouillées et leurs contacts lus, puis contacts
+  -- verrouillés et vérifiés.
+  IF v_conversations IS NOT NULL THEN
+    SELECT v_contacts || array_agg(contact_id) INTO v_contacts
+      FROM (SELECT contact_id FROM public.conversations WHERE id = ANY (v_conversations) ORDER BY id FOR KEY SHARE) AS locked;
+  END IF;
+  SELECT bool_or(erased_at IS NOT NULL) INTO v_erased
+    FROM (SELECT erased_at FROM public.contacts WHERE id = ANY (v_contacts) ORDER BY id FOR KEY SHARE) AS locked;
+  IF v_erased THEN
     RAISE EXCEPTION 'contact effacé' USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
   RETURN NEW;
