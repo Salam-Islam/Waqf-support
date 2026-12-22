@@ -8,7 +8,7 @@ use std::panic::catch_unwind;
 use domain::EmailAddress;
 use domain::authz::CanIngest;
 use domain::canary::ProbeToken;
-use domain::classify::classify;
+use domain::classify::{Category, classify};
 use domain::conversation_number::ConversationPrefix;
 use domain::limits;
 use domain::parsed::ParseOutcome;
@@ -238,9 +238,23 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     if token == RecipientToken::Conflict {
         tracing::warn!(inbound = pending.id(), "jetons de réponse valides pour deux conversations : ignorés");
     }
-    let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, claimed_sender(&email)).await?;
+    // Avis de non-remise d'une de nos réponses (P2-T4c2) : il va dans sa demande. Une rafale d'avis du même serveur est
+    // classée « boucle » et compte aussi, sinon l'échec resterait caché ; un avis rangé aux indésirables reste du spam.
+    let bounced = match &email.dsn {
+        Some(dsn) if matches!(category, Category::Bounce | Category::Loop) => {
+            store::bounce::cited(&mut conn, pending.mailbox, dsn).await?
+        }
+        _ => None,
+    };
+    let thread = match bounced {
+        Some(thread) => thread,
+        None => {
+            let sender = claimed_sender(&email);
+            let lookup = ingest::thread_index(&mut conn, token.check(), &headers, subject, sender).await?;
+            resolve_thread(&lookup.input, &lookup.known)
+        }
+    };
     drop(conn);
-    let thread = resolve_thread(&lookup.input, &lookup.known);
     let caps = ReceptionCaps {
         open: CanIngest::for_reception_job(),
         status: CanIngest::for_reception_job(),

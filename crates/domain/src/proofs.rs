@@ -157,8 +157,13 @@ fn any_sent(since: SinceQueued) -> Command {
     Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: any_message(), since }
 }
 
+/// Échec d'envoi, ou avis de non-remise.
 fn any_failed() -> Command {
-    Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: any_message() }
+    if kani::any() {
+        Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: any_message() }
+    } else {
+        Command::RecordPublicReplyBounced { cap: CanIngest::for_reception_job(), message: any_message() }
+    }
 }
 
 /// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller (agent ou échéance), spam (agent ou système),
@@ -420,6 +425,8 @@ fn kani_thread_priority() {
         ThreadDecision::Attach { conversation, .. } => Some(conversation),
         ThreadDecision::NewLinked { previous, .. } => Some(previous),
         ThreadDecision::New => None,
+        // Un avis de non-remise ne passe pas par `resolve`.
+        ThreadDecision::Bounce { .. } => unreachable!(),
     };
     let decision = resolve(token, headers, subject, &known);
     let first_own = headers.iter().filter_map(|id| find(*id)).find(|k| k.sender == SenderCheck::Contact);

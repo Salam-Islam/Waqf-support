@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::attachments::{self, StoredFile};
+use crate::bounce;
 use crate::conversation::{Change, RepoError, insert_events, notify, read, write_change};
 use domain::audit::AuditActor;
 
@@ -190,15 +191,20 @@ pub async fn thread_index(
     .await?;
     let mut known = Vec::with_capacity(rows.len());
     for row in &rows {
-        let state = match row.try_get::<String, _>("status")?.as_str() {
-            "closed" => ConversationState::Closed,
-            "spam" => ConversationState::Spam,
-            _ => ConversationState::Active,
-        };
+        let state = conversation_state(&row.try_get::<String, _>("status")?);
         let sender = if row.try_get("contact")? { SenderCheck::Contact } else { SenderCheck::Mismatch };
         known.push(KnownConversation { id: parse(&row.try_get::<String, _>("id")?)?, state, sender });
     }
     Ok(ThreadLookup { input: ThreadInput { token, header_matches, subject_match }, known })
+}
+
+/// Ce qu'un statut lu en base change au rattachement d'un email.
+pub(crate) fn conversation_state(status: &str) -> ConversationState {
+    match status {
+        "closed" => ConversationState::Closed,
+        "spam" => ConversationState::Spam,
+        _ => ConversationState::Active,
+    }
 }
 
 /// Emails du même expéditeur reçus dans l'heure avant `now` (P1-T4 D4), compte borné juste au-delà du seuil de boucle.
@@ -318,6 +324,11 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
                 set_language(&mut tx, &id, *spoken, caps.language, r.now).await?;
             }
             (conversation, sender == SenderCheck::Mismatch)
+        }
+        // L'avis entre dans la demande de la réponse qu'il cite, jamais au nom de son contact (P2-T4c2).
+        ThreadDecision::Bounce { conversation, message, outcome } => {
+            bounce::record(&mut tx, &conversation.to_string(), message, outcome, caps.status, r.now).await?;
+            (conversation, true)
         }
         ThreadDecision::NewLinked { previous, sender } => {
             (open(&mut tx, &r, &contact, Some(previous), caps).await?, sender == SenderCheck::Mismatch)
