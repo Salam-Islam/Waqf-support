@@ -329,7 +329,7 @@ async fn ac_p0_t9b_late_migration_applied_and_named(pool: PgPool) -> TestResult 
     let played = applied(&mut conn).await?;
     assert!(played.contains(&68), "appliquée malgré l'avertissement : {played:?}");
     assert_eq!(setup::late(&[1, 2, 3], &[1, 2, 3, 5, 6]), Vec::<i64>::new(), "en attente, dans l'ordre");
-    assert_eq!(setup::late(&[], &[1, 2, 3]), Vec::<i64>::new());
+    assert_eq!(setup::late(&[], &[0, 1, 2]), Vec::<i64>::new(), "base vide : rien n'est en retard");
     assert_eq!(setup::late(&[1, 3, 6], &[1, 2, 3, 5, 6, 7]), [2, 5]);
     Ok(())
 }

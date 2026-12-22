@@ -500,3 +500,26 @@ async fn ac_p1_t11_orphaned_requests_listed() -> TestResult {
     assert_eq!((first.len(), got), (4, want));
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (D-4, S1), contrôle dans l'écriture : le système ne retire pas une demande à un agent qui peut
+/// encore la traiter ; un agent, lui, la rend quand il veut ; le système la retire une fois le compte désactivé.
+#[tokio::test]
+async fn ac_p1_t11_release_checked_in_write_transaction() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, agent) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let assign = decided(&repo, id, Command::Assign { cap: handler(agent)?, agent }, now(1)?).await?;
+    repo.commit(change(&assign, now(1)?)).await?;
+    let early = decided(&repo, id, Command::ReleaseAssignee, now(2)?).await?;
+    let result = repo.commit(change(&early, now(2)?)).await;
+    assert!(matches!(result, Err(RepoError::StaleVersion)), "{result:?}");
+    let given_back = decided(&repo, id, Command::Unassign { cap: handler(agent)? }, now(3)?).await?;
+    repo.commit(change(&given_back, now(3)?)).await?;
+    let again = decided(&repo, id, Command::Assign { cap: handler(agent)?, agent }, now(4)?).await?;
+    repo.commit(change(&again, now(4)?)).await?;
+    sqlx::query("UPDATE agents SET disabled_at = now()").execute(&pool).await?;
+    let release = decided(&repo, id, Command::ReleaseAssignee, now(5)?).await?;
+    repo.commit(change(&release, now(5)?)).await?;
+    assert_eq!(repo.load(id).await?.and_then(|c| c.assignee()), None);
+    Ok(())
+}
