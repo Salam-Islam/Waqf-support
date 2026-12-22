@@ -647,10 +647,12 @@ fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
     let kani = job(&ci, "kani").ok_or("job kani absent")?;
     assert!(kani.contains("\n    timeout-minutes: 30\n"), "kani : 30 min par part");
     let proofs = fs::read_to_string(root.join("crates/domain/src/proofs.rs"))?;
+    // Marque écrite en deux morceaux : le job compte les marques de preuve de tout `crates/`, ce fichier compris.
+    let mark = format!("#[{}::proof", "kani");
     let lines: Vec<&str> = proofs.lines().collect();
     let mut names = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        if line.trim() == "#[kani::proof]" {
+        if line.trim() == format!("{mark}]") {
             let name = lines
                 .iter()
                 .skip(i + 1)
@@ -664,7 +666,7 @@ fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
     let total = fs::read_dir(root.join("crates/domain/src"))?
         .filter_map(Result::ok)
         .filter_map(|e| fs::read_to_string(e.path()).ok())
-        .map(|s| s.matches("#[kani::proof").count())
+        .map(|s| s.matches(mark.as_str()).count())
         .sum::<usize>();
     assert_eq!(names.len(), total, "toutes les preuves sont dans proofs.rs");
     assert!(names.len() >= 16);
