@@ -465,6 +465,32 @@ async fn ac_p1_t8e_icon_sprite_served_and_complete() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (E5) : tout élément qui écrit (`hx-post`) porte `hx-sync` et laisse tomber un second envoi
+/// pendant le premier ; par défaut, htmx 4 le met en attente et l'envoie ensuite. Seul le battement de présence remplace.
+#[test]
+fn ac_p1_t10_every_writing_form_drops_a_second_submit() -> R<()> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let (mut seen, mut missing) = (0, Vec::new());
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let text = std::fs::read_to_string(&path)?;
+        for (at, _) in text.match_indices("hx-post=") {
+            let start = text.get(..at).and_then(|before| before.rfind('<')).ok_or("balise sans début")?;
+            let tag = text.get(start..).and_then(|tag| tag.lines().next()).unwrap_or_default();
+            let sync = if tag.contains(r#"id="presence""#) { "this:replace" } else { "this:drop" };
+            // Attribut cherché avant l'élément suivant de la même ligne.
+            let own = tag.get(1..).and_then(|rest| rest.split('<').next()).unwrap_or_default();
+            if !own.contains(&format!(r#"hx-sync="{sync}""#)) {
+                missing.push(format!("{} : {}", path.display(), own.chars().take(90).collect::<String>()));
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen >= 30, "gabarits introuvables : {seen}");
+    assert!(missing.is_empty(), "sans hx-sync : {missing:#?}");
+    Ok(())
+}
+
 /// La feuille des polices (P1-T21a) est servie avec son empreinte SRI et ne nomme que des fichiers de l'application :
 /// chaque `url(` pointe vers `/static/`, aucune adresse externe, et `waqf.css` reste sans `url(`. Chaque famille est
 /// découpée par écriture (un jeu n'est téléchargé que s'il sert) et l'interface prend Readex Pro, puis le système.
