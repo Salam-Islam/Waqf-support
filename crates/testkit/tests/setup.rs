@@ -27,9 +27,15 @@ fn has_line(text: &str, line: &str) -> bool {
 
 #[test]
 fn ac_p0_t9c_scripts_parse_and_use_waqf_names() -> TestResult {
-    for name in
-        ["backup.sh", "restore-check.sh", "setup-server.sh", "first-deploy.sh", "deploy.sh", "set-ro-password.sh"]
-    {
+    for name in [
+        "backup.sh",
+        "restore-check.sh",
+        "setup-server.sh",
+        "first-deploy.sh",
+        "deploy.sh",
+        "set-ro-password.sh",
+        "waqf-firewall.sh",
+    ] {
         let status = Command::new("bash").arg("-n").arg(staging().join(name)).status()?;
         assert!(status.success(), "{name} : syntaxe bash");
         let text = read(name)?;
@@ -48,10 +54,7 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
         "KbdInteractiveAuthentication no",
         "PermitRootLogin no",
         "AllowUsers debian deploy",
-        "ufw default deny incoming >/dev/null",
-        "ufw allow 22/tcp >/dev/null",
-        "ufw allow 80/tcp >/dev/null",
-        "ufw allow 443/tcp >/dev/null",
+        "bash \"$here/waqf-firewall.sh\"",
         "groupadd --gid 10999 waqf-secrets",
         "install -d -m 750 -o root -g waqf-secrets /srv/waqf/secrets",
         "chmod 0440 \"$f\"",
@@ -59,7 +62,14 @@ fn ac_p0_t9c_setup_server_hardening() -> TestResult {
     ] {
         assert!(has_line(&script, line), "setup-server.sh : {line} attendu");
     }
-    assert_eq!(script.matches("ufw allow ").count(), 3, "seuls 22, 80 et 443 sont ouverts");
+    // Le pare-feu est posé par `waqf-firewall.sh` (P2-T22a), seul à appeler ufw : jamais une seconde liste de règles ici.
+    assert!(
+        !script.contains("ufw allow") && !script.contains("ufw --force reset"),
+        "règles ufw hors de waqf-firewall.sh"
+    );
+    let firewall = script.find("\"$here/waqf-firewall.sh\"").ok_or("pare-feu absent")?;
+    let docker = script.find("apt-get install -y -qq docker-ce").ok_or("installation de Docker absente")?;
+    assert!(firewall < docker, "le pare-feu est posé avant Docker");
     // Les sept secrets aléatoires de la pile (option de l'empreinte d'audit comprise), générés au hasard et jamais affichés.
     let secrets = [
         "csrf_key",
@@ -293,5 +303,92 @@ fn ac_p2_t18_read_role_password_set_without_showing_it() -> TestResult {
     let untouched = !args.exists();
     let _ = fs::remove_dir_all(&dir);
     assert!(!ok && shown.contains("mal formé") && untouched, "refus sans Docker : {shown}");
+    Ok(())
+}
+
+/// Pare-feu du staging (`waqf-firewall.sh`, P2-T22a), essayé avec un `ufw` simulé qui note ses appels. Depuis le
+/// 19 déc. 2026, SSH n'est joignable que par WireGuard : relancer `setup-server.sh` (nouvelle version de cosign, filtre
+/// de sortie) ne doit jamais rouvrir SSH à Internet ni fermer le port de WireGuard.
+struct Firewall(PathBuf);
+
+impl Firewall {
+    fn new(name: &str, wg_conf: Option<&str>) -> Result<Self, Box<dyn Error>> {
+        let dir = std::env::temp_dir().join(format!("waqf-firewall-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin"))?;
+        let ufw = format!("#!/bin/sh\necho \"ufw $*\" >> '{}'\n", dir.join("calls.log").display());
+        fs::write(dir.join("bin/ufw"), ufw)?;
+        fs::set_permissions(dir.join("bin/ufw"), fs::Permissions::from_mode(0o755))?;
+        if let Some(conf) = wg_conf {
+            fs::write(dir.join("wg0.conf"), conf)?;
+        }
+        Ok(Self(dir))
+    }
+
+    fn run(&self) -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new("bash")
+            .arg(staging().join("waqf-firewall.sh"))
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.0.join("bin").display()))
+            .env("WAQF_WG_CONF", self.0.join("wg0.conf"))
+            .output()?)
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(self.0.join("calls.log")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+}
+
+impl Drop for Firewall {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const WG_CONF: &str = "[Interface]\nAddress = 10.44.0.1/24\nListenPort = 51820\nPrivateKey = (fictive)\n\n[Peer]\nAllowedIPs = 10.44.0.2/32\n";
+
+#[test]
+fn ac_p2_t22a_firewall_keeps_wireguard() -> TestResult {
+    let firewall = Firewall::new("wg", Some(WG_CONF))?;
+    let out = firewall.run()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = firewall.calls();
+    let allowed: Vec<&str> = calls.iter().filter_map(|c| c.strip_prefix("ufw allow ")).collect();
+    assert_eq!(
+        allowed,
+        ["51820/udp", "in on wg0 to any port 22 proto tcp", "80/tcp", "443/tcp"],
+        "WireGuard ouvert, SSH sur wg0 seulement : {calls:?}"
+    );
+    assert!(calls.contains(&"ufw default deny incoming".to_owned()), "{calls:?}");
+    assert_eq!(calls.last().map(String::as_str), Some("ufw --force enable"), "{calls:?}");
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t22a_firewall_without_wireguard_opens_ssh() -> TestResult {
+    // Serveur neuf, avant WireGuard : SSH reste joignable (sinon plus aucun accès hors console).
+    let firewall = Firewall::new("no-wg", None)?;
+    let out = firewall.run()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = firewall.calls();
+    let allowed: Vec<&str> = calls.iter().filter_map(|c| c.strip_prefix("ufw allow ")).collect();
+    assert_eq!(allowed, ["22/tcp", "80/tcp", "443/tcp"], "{calls:?}");
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t22a_firewall_refuses_unreadable_wireguard() -> TestResult {
+    // Fichier de WireGuard présent mais port illisible : arrêt AVANT toute commande ufw (règles en place gardées).
+    for conf in [
+        "[Interface]\nAddress = 10.44.0.1/24\n",
+        "[Interface]\nListenPort = 70000\n",
+        "[Interface]\nListenPort = 51820; 22\n",
+    ] {
+        let firewall = Firewall::new("bad-wg", Some(conf))?;
+        let out = firewall.run()?;
+        assert!(!out.status.success(), "accepté : {conf:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ListenPort"), "message sans la cause : {conf:?}");
+        assert!(firewall.calls().is_empty(), "ufw appelé malgré l'erreur : {:?}", firewall.calls());
+    }
     Ok(())
 }
