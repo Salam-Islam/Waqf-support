@@ -70,7 +70,8 @@ pub(crate) async fn record(
         BounceOutcome::Failed => {}
     }
     // L'avis peut arriver avant que « envoyé » soit inscrit : la ligne se termine alors ici. Mêmes verrous, dans le même
-    // ordre que l'envoi (demande, outbox, message).
+    // ordre que l'envoi (demande, outbox, message). Toutes les lignes du message, pas la dernière seule : après un renvoi,
+    // une ligne plus ancienne restée `unknown_result` ferait encore dire « résultat inconnu » à la page (`inbox`).
     sqlx::query(
         "UPDATE outbox SET send_error = 'smtp_permanent', lease_until = NULL,
                 dead_at = CASE WHEN sent_at IS NULL

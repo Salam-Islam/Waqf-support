@@ -315,14 +315,31 @@ async fn ac_p2_t4_bounce_forged_or_unknown_opens_another_request() -> TestResult
     Ok(())
 }
 
-/// Un avis rangé aux indésirables reste du spam, comme avant : il ne touche pas à la demande.
+/// Un vrai avis rangé aux indésirables par le fournisseur a le même effet : les trois correspondances le prouvent assez.
 #[tokio::test]
-async fn ac_p2_t4_bounce_in_junk_is_not_linked() -> TestResult {
+async fn ac_p2_t4_bounce_in_junk_is_linked() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "junk").await?;
     f.receive(MailFolder::Junk, dsn(1, REPLY_ID, CLIENT, "failed")).await?;
+    assert_eq!(f.received().await?, [(true, "spam".to_owned())], "la catégorie reste celle du fournisseur");
+    assert_eq!(f.request().await?, both("open", "failed"));
+    assert_eq!(f.events().await?, ["PublicReplyFailed", "StatusChanged"]);
+    Ok(())
+}
+
+/// Aux indésirables sans les trois correspondances : du spam dans une autre demande, rien ne change dans la première.
+#[tokio::test]
+async fn ac_p2_t4_bounce_in_junk_without_a_match_stays_spam() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "junk-forged").await?;
+    f.receive(MailFolder::Junk, dsn(1, REPLY_ID, "autre@example.net", "failed")).await?;
     assert_eq!(f.received().await?, [(false, "spam".to_owned())]);
     assert_eq!(f.request().await?, both("pending", "sent"));
+    let other: String = sqlx::query_scalar("SELECT status::text FROM conversations WHERE id <> $1::uuid")
+        .bind(CONVERSATION)
+        .fetch_one(&f.pool)
+        .await?;
+    assert_eq!(other, "spam");
     Ok(())
 }
 

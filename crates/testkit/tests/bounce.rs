@@ -196,3 +196,49 @@ async fn ac_p2_t4_bounce_ends_the_sent_folder_check() -> TestResult {
     assert!(events(&pool).await?.is_empty(), "l'échec était déjà au journal");
     Ok(())
 }
+
+/// L'avis entre pendant que le contrôle cherche la copie dans « Envoyés » : la copie trouvée ne remet pas la réponse en
+/// « envoyé », sinon la demande serait résolue seule alors que le client n'a rien reçu.
+#[tokio::test]
+async fn ac_p2_t4_bounce_during_the_sent_folder_check_wins() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool).await?;
+    run(
+        &pool,
+        "UPDATE conversations SET status = 'open';
+         UPDATE messages SET delivery = 'failed';
+         UPDATE outbox SET sent_at = NULL, send_error = 'unknown_result', dead_at = 'epoch'::timestamptz + 1796205000 * interval '1 second'",
+    )
+    .await?;
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let due = send::unsettled(&app, now, 10).await?;
+    enters(&pool, &app, 1, linked(BounceOutcome::Failed)?).await??;
+    let settled = send::settle_sent(&app, testkit::send_worker_capability(), due.first().ok_or("contrôle dû")?, now);
+    assert!(!settled.await?);
+    assert_eq!(state(&pool).await?, want("open", "failed", Some("smtp_permanent")));
+    assert!(events(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// Une réponse au résultat inconnu, renvoyée par un agent, puis rejetée : toutes ses lignes d'outbox deviennent un échec
+/// connu, sinon la page dirait encore « résultat inconnu » (elle le dit dès qu'une ligne le porte).
+#[tokio::test]
+async fn ac_p2_t4_bounce_after_a_resend_is_a_known_failure() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool).await?;
+    run(
+        &pool,
+        "UPDATE outbox SET sent_at = NULL, send_error = 'unknown_result', dead_at = 'epoch';
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, attempts, sent_at)
+           SELECT kind, 'send_email:e1:2', payload, message_id, recipient, 1, now() FROM outbox",
+    )
+    .await?;
+    enters(&pool, &app, 1, linked(BounceOutcome::Failed)?).await??;
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
+    let number = domain::ConversationNumber::new(number.try_into()?)?;
+    let page = store::inbox::conversation(&mut *app.acquire().await?, number).await?.ok_or("demande absente")?;
+    let shown: Vec<&str> =
+        page.messages.iter().filter(|m| m.kind == "public_reply").map(|m| m.delivery.as_str()).collect();
+    assert_eq!(shown, ["failed"]);
+    Ok(())
+}

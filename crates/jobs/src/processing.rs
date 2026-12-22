@@ -8,7 +8,7 @@ use std::panic::catch_unwind;
 use domain::EmailAddress;
 use domain::authz::CanIngest;
 use domain::canary::ProbeToken;
-use domain::classify::{Category, classify};
+use domain::classify::classify;
 use domain::conversation_number::ConversationPrefix;
 use domain::limits;
 use domain::parsed::ParseOutcome;
@@ -238,13 +238,12 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     if token == RecipientToken::Conflict {
         tracing::warn!(inbound = pending.id(), "jetons de réponse valides pour deux conversations : ignorés");
     }
-    // Avis de non-remise d'une de nos réponses (P2-T4c2) : il va dans sa demande. Une rafale d'avis du même serveur est
-    // classée « boucle » et compte aussi, sinon l'échec resterait caché ; un avis rangé aux indésirables reste du spam.
+    // Avis de non-remise d'une de nos réponses (P2-T4c2) : il va dans sa demande, quelle que soit sa catégorie. Une rafale
+    // d'avis du même serveur est classée « boucle » et le fournisseur en range aux indésirables : l'échec resterait caché.
+    // Les trois correspondances de `cited` suffisent contre un faux.
     let bounced = match &email.dsn {
-        Some(dsn) if matches!(category, Category::Bounce | Category::Loop) => {
-            store::bounce::cited(&mut conn, pending.mailbox, dsn).await?
-        }
-        _ => None,
+        Some(dsn) => store::bounce::cited(&mut conn, pending.mailbox, dsn).await?,
+        None => None,
     };
     let thread = match bounced {
         Some(thread) => thread,
