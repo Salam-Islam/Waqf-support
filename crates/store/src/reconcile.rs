@@ -7,9 +7,9 @@ use domain::limits::{
     MAX_MAILBOXES, RECONCILE_KEEP, RECONCILE_MAX_GAPS, RECONCILE_OVERDUE, RECONCILE_PERIOD, RECONCILE_UNPROCESSED_GRACE,
 };
 use domain::mailbox::{ImapUid, MailCursor, MailFolder, UidValidity};
-use domain::reconcile::{Compared, Listing, PendingMark, Seen, compare};
+use domain::reconcile::{Compared, Listing, PendingMark, Seen, carry, compare};
 use domain::timestamp::Timestamp;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::conversation::RepoError;
 
@@ -54,8 +54,8 @@ pub async fn due(pool: &PgPool, now: Timestamp) -> Result<Vec<MailboxId>, RepoEr
     ids.iter().map(|id| MailboxId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
 }
 
-/// Compare un dossier listé au registre : curseur de relève, lignes inscrites ou copies connues sous ces UID, et
-/// `Message-ID` déjà reçus par cette boîte, lus dans un seul instantané (une relève qui écrit pendant ce temps est vue en entier ou pas du tout).
+/// Compare un dossier listé au registre : curseur de relève, repère du rapport précédent (`carry`), lignes inscrites ou
+/// copies connues sous ces UID, et `Message-ID` déjà reçus par cette boîte, lus dans un seul instantané (une relève qui écrit pendant ce temps est vue en entier ou pas du tout).
 pub async fn compare_folder(
     pool: &PgPool,
     mailbox: MailboxId,
@@ -80,6 +80,8 @@ pub async fn compare_folder(
         }),
         _ => None,
     };
+    // Le repère du rapport précédent, lu avec le curseur : une relève qui l'a dépassé entre-temps le fait tomber.
+    let held = held_in(&mut tx, mailbox).await?.into_iter().find(|(of, _)| *of == folder).map(|(_, mark)| mark);
     let uids: Vec<i64> = listing.emails.iter().map(|(uid, _, _)| i64::from(uid.get())).collect();
     let ids: Vec<Option<String>> = listing.emails.iter().map(|(_, id, _)| id.clone()).collect();
     let rows: Vec<(i64, bool, bool)> = sqlx::query_as(
@@ -116,7 +118,9 @@ pub async fn compare_folder(
             Ok(Seen { uid, registered, known_message_id, arrived })
         })
         .collect::<Result<Vec<_>, RepoError>>()?;
-    Ok(compare(listing.uid_validity, cursor, &seen))
+    let mut compared = compare(listing.uid_validity, cursor, &seen);
+    compared.mark = carry(listing.uid_validity, compared.mark, held);
+    Ok(compared)
 }
 
 /// Écarts du côté du registre, reçus depuis le début de la période du rapport : identifiants des lignes, au plus `RECONCILE_MAX_GAPS` de chaque
@@ -220,6 +224,11 @@ pub async fn start(pool: &PgPool, mailbox: MailboxId) -> Result<Option<Timestamp
 /// Repères du dernier rapport abouti d'une boîte que la relève n'a pas encore dépassés : son curseur n'a pas la même
 /// UIDVALIDITY, ou s'arrête avant le plus grand UID du repère.
 pub async fn held(pool: &PgPool, mailbox: MailboxId) -> Result<Vec<(MailFolder, PendingMark)>, RepoError> {
+    let mut conn = pool.acquire().await?;
+    held_in(&mut conn, mailbox).await
+}
+
+async fn held_in(conn: &mut PgConnection, mailbox: MailboxId) -> Result<Vec<(MailFolder, PendingMark)>, RepoError> {
     let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
         "SELECT p.folder, p.uid_validity, p.uid, (extract(epoch FROM p.arrived) * 1000000)::bigint
          FROM reconcile_pending p JOIN mailboxes b ON b.id = $1::uuid
@@ -230,7 +239,7 @@ pub async fn held(pool: &PgPool, mailbox: MailboxId) -> Result<Vec<(MailFolder, 
          ORDER BY p.folder",
     )
     .bind(mailbox.to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
         .map(|(folder, validity, uid, arrived)| {

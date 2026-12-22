@@ -54,15 +54,18 @@ impl PendingMark {
 }
 
 /// Repère d'un dossier pour ce rapport : celui de sa liste (`fresh`), joint à celui du rapport précédent que la relève
-/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche),
-/// sauf si le dossier listé a été renuméroté depuis ; un dossier sauté (`listed` vide) le garde.
-pub fn carry(
-    listed: Option<UidValidity>,
-    fresh: Option<PendingMark>,
-    held: Option<PendingMark>,
-) -> Option<PendingMark> {
-    let held = held.filter(|held| listed.is_none_or(|validity| validity == held.uid_validity));
-    // `fresh` vient du dossier listé : même UIDVALIDITY que le `held` gardé.
+/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche).
+/// Un dossier listé sous une autre UIDVALIDITY (renuméroté) garde
+/// l'arrivée de `held`, rattachée à la nouvelle numérotation : ses anciens UID ne disent plus rien, il tombera quand la
+/// relève aura adopté la nouvelle et dépassé les emails listés (au moins l'UID 1).
+pub fn carry(listed: UidValidity, fresh: Option<PendingMark>, held: Option<PendingMark>) -> Option<PendingMark> {
+    let held = match (listed, held) {
+        (validity, Some(held)) if validity != held.uid_validity => {
+            ImapUid::new(1).map(|first| PendingMark { uid_validity: validity, last_uid: first, since: held.since })
+        }
+        (_, held) => held,
+    };
+    // `fresh` vient du dossier listé : même UIDVALIDITY que `held`, rattaché au besoin.
     match (fresh, held) {
         (Some(fresh), Some(held)) => Some(fresh.join(held)),
         (fresh, held) => fresh.or(held),
