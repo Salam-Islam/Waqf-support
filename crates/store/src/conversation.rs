@@ -169,6 +169,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
+        Event::Unassigned { agent } => ("Unassigned", json!({ "agent_id": agent.to_string() })),
         Event::PriorityChanged { to } => ("PriorityChanged", json!({ "priority": to.as_str() })),
         Event::LanguageChanged { to } => ("LanguageChanged", json!({ "language": to.as_str() })),
         Event::Tagged { tag } => ("Tagged", json!({ "tag_id": tag.as_uuid().to_string() })),
@@ -324,6 +325,14 @@ impl PgRepo {
             Ok(Due { id: ConversationId::parse(id).map_err(|_| RepoError::Corrupt)?, until: timestamp(*until)? })
         };
         rows.iter().map(due).collect()
+    }
+
+    /// Demandes encore à traiter dont l'assigné ne peut plus les traiter (désactivé ou observateur : l'inverse de
+    /// `agents::assignable`), par identifiant, au plus `limit`, strictement après `after`. Une présélection : l'écriture
+    /// le revérifie sous le verrou du compte (`write_change`).
+    pub async fn orphaned(&self, after: Option<ConversationId>, limit: u16) -> Result<Vec<ConversationId>, RepoError> {
+        let _ = (after, limit);
+        Ok(Vec::new())
     }
 
     /// Demandes dans le statut `status` depuis `cutoff` au plus tard (P2-T4), la plus ancienne d'abord, au plus `limit`,

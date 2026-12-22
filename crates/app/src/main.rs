@@ -197,7 +197,12 @@ async fn migrate(config: &Config, bootstrap_role: Option<&str>) -> Result<()> {
     let mut conn = PgConnection::connect_with(&options).await.context("connexion à la base impossible")?;
     match bootstrap_role {
         Some(_) => store::setup::bootstrap(&mut conn).await?,
-        None => store::setup::migrate(&mut conn).await?,
+        None => {
+            let late = store::setup::migrate(&mut conn).await?;
+            if !late.is_empty() {
+                tracing::warn!(migrations = ?late, "migrations jouées après de plus récentes : vérifier qu'elles ne les défont pas");
+            }
+        }
     }
     tracing::info!(amorcage = bootstrap_role.is_some(), "migrations jouées");
     Ok(())
@@ -223,7 +228,9 @@ async fn check_role_at_startup(options: PgConnectOptions) -> Result<()> {
         return Ok(());
     };
     match store::setup::check_app_role(&mut conn).await {
-        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner)) => Err(e).context("démarrage refusé"),
+        Err(e @ (SetupError::AppIsSuperuser | SetupError::AppIsOwner | SetupError::AppIsPrivileged)) => {
+            Err(e).context("démarrage refusé")
+        }
         Err(e) => {
             tracing::warn!(%e, "rôle non vérifié au démarrage");
             Ok(())

@@ -80,6 +80,13 @@ pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 pub const DRAFT_PURGE_BATCH_MAX: i64 = 1_000;
 /// Brouillons : pause entre deux passages de la purge.
 pub const DRAFT_PURGE_INTERVAL: Duration = Duration::from_hours(1);
+/// Traces d'accès (audit du 22 déc. 2026) : une session finie (expirée ou révoquée) et une invitation expirée, utilisée ou
+/// non, sont oubliées après ce délai. La dernière session de chaque compte reste (dernière activité, revue des accès).
+pub const ACCESS_TRACE_KEEP: Duration = Duration::from_hours(720);
+/// Traces d'accès oubliées par passage, au plus, de chaque sorte (la suite au passage suivant).
+pub const ACCESS_PURGE_BATCH_MAX: i64 = 1_000;
+/// Traces d'accès : pause entre deux passages de la purge.
+pub const ACCESS_PURGE_INTERVAL: Duration = Duration::from_hours(1);
 /// Empreinte de l'audit hors serveur (P2-T18) : un envoi par jour.
 pub const AUDIT_ANCHOR_PERIOD: Duration = Duration::from_hours(24);
 /// Empreinte de l'audit : pause entre deux passages de la tâche (un envoi raté est retenté au passage suivant).

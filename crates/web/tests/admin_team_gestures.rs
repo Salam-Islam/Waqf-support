@@ -10,6 +10,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use data_encoding::BASE64URL_NOPAD;
 use domain::Timestamp;
+use domain::rights::Extra;
 use sqlx::PgPool;
 use store::sessions::{ReauthPurpose, ReauthTokenHash};
 use testkit::FakeClock;
@@ -310,6 +311,64 @@ async fn ac_p5_t14_team_extras_from_page() -> R<()> {
     assert_eq!(post(&app, &path, &admin, r#"{"give":[],"remove":["bot_edit"]}"#, true).await?, StatusCode::OK);
     assert!(extras_of(&pool, &target).await?.is_empty(), "D11 part avec D10");
     assert_eq!(audited(&pool, "team.rights.revoked").await?, 1);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-5) : un droit en plus dont la fonction n'est pas encore livrée se dit « à venir », coché ou
+/// non ; ceux qui agissent déjà n'ont pas la mention.
+#[tokio::test]
+async fn ac_p5_t14_extras_without_effect_are_said() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (by, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
+    let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
+    sqlx::query("INSERT INTO agent_grants VALUES ($1::uuid, 'bulk_reply', $2::uuid, now(), NULL)")
+        .bind(&target)
+        .bind(&by)
+        .execute(&pool)
+        .await?;
+    let html = get(&app, &format!("/admin/team/{target}"), &admin).await?.1;
+    let soon = "(à venir, sans effet aujourd'hui)";
+    for (name, label, acts) in [
+        ("bot_edit", "Modifier le bot", true),
+        ("shared_macros", "Réponses partagées", true),
+        ("tag_catalog", "Catalogue des étiquettes", true),
+        ("bot_publish", "Mettre le bot en ligne", false),
+        ("bot_resume", "Relancer le bot", false),
+        ("kb_edit", "Modifier le centre d'aide", false),
+        ("kb_publish", "Publier le centre d'aide", false),
+        ("bulk_reply", "Réponse groupée", false),
+    ] {
+        let after = html.split(&format!(r#"name="extra" value="{name}""#)).nth(1).ok_or(name)?;
+        let shown = after.split("</label>").next().unwrap_or_default().replace("&#39;", "'");
+        assert!(shown.contains(label), "{shown}");
+        assert_eq!(shown.contains(soon), !acts, "{name} : {shown}");
+    }
+    assert!(html.replace("&#39;", "'").contains(&format!("<li>Réponse groupée {soon}</li>")), "{html}");
+    Ok(())
+}
+
+/// La mention « à venir » tombe avec la fonction : dès qu'un écran demande la capacité d'un de ces droits, ce test
+/// oblige à mettre `Extra::in_effect` à jour (sinon un droit actif se dirait sans effet).
+#[test]
+fn ac_p5_t14_extras_in_effect_follow_the_code() -> R<()> {
+    let mut code = String::new();
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))? {
+        code.push_str(&std::fs::read_to_string(file?.path())?);
+    }
+    let authz = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../domain/src/authz.rs"))?;
+    for (extra, used) in [
+        (Extra::EditBot, code.contains("can_edit_shared_responses(")),
+        (Extra::SharedMacros, code.contains("can_edit_shared_responses(")),
+        (Extra::TagCatalog, code.contains("can_manage_tags(")),
+        (Extra::PublishBot, code.contains("can_publish_bot(")),
+        (Extra::ResumeBot, code.contains("can_resume_bot(")),
+        (Extra::EditHelpCenter, authz.contains("Right::EditHelpCenter")),
+        (Extra::PublishHelpCenter, authz.contains("Right::PublishHelpCenter")),
+        (Extra::BulkReply, authz.contains("Right::BulkReply")),
+    ] {
+        assert_eq!(extra.in_effect(), used, "{extra:?}");
+    }
     Ok(())
 }
 

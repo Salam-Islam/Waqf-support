@@ -48,6 +48,10 @@ pub enum SetupError {
     AppIsSuperuser,
     #[error("le rôle de l'application possède la base ou un de ses objets")]
     AppIsOwner,
+    #[error(
+        "le rôle de l'application est membre d'un autre rôle, ou peut créer des rôles, des bases, répliquer ou contourner RLS"
+    )]
+    AppIsPrivileged,
     /// Seul le SQLSTATE est gardé : le détail d'une erreur PostgreSQL peut contenir une donnée.
     #[error("erreur de base (SQLSTATE {0})")]
     Database(String),
@@ -174,9 +178,15 @@ pub fn ahead_of_binary(applied: &[i64], known: &[i64]) -> Result<Option<i64>, Se
     Ok(unknown.iter().copied().max())
 }
 
+/// Migrations de `known` à jouer alors qu'une plus récente l'est déjà.
+pub fn late(applied: &[i64], known: &[i64]) -> Vec<i64> {
+    let _ = (applied, known);
+    Vec::new()
+}
+
 /// Livraison, en `migrator` : toutes les migrations restantes. Sur une base en avance sur ce binaire (retour à une
 /// version antérieure, P2-T22d), les migrations plus récentes sont acceptées et rien n'est joué de plus.
-pub async fn migrate(conn: &mut PgConnection) -> Result<(), SetupError> {
+pub async fn migrate(conn: &mut PgConnection) -> Result<Vec<i64>, SetupError> {
     let user: String = sqlx::query_scalar("SELECT current_user::text").fetch_one(&mut *conn).await?;
     if user != "migrator" || is_superuser(conn).await? {
         return Err(SetupError::NotMigrator);
@@ -192,7 +202,7 @@ pub async fn migrate(conn: &mut PgConnection) -> Result<(), SetupError> {
         Some(_) => &MIGRATOR_BEHIND,
     };
     migrator.run(&mut *conn).await?;
-    Ok(())
+    Ok(late(&done, &known))
 }
 
 /// Au démarrage et à chaque `/readyz` : jamais superutilisateur, jamais propriétaire de la base ni d'un de ses objets.

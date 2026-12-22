@@ -309,6 +309,41 @@ fn ac_p0_t3_open_starts_at_initial_version() {
     );
 }
 
+/// Audit du 22 déc. 2026 (D-4) : un agent rend une demande à l'équipe, quel que soit son statut ; sans assigné, rien.
+#[test]
+fn ac_p1_t11_unassign_by_agent() {
+    for status in statuses() {
+        let free = with_status(status);
+        let unassign = || Command::Unassign { cap: handler(1) };
+        assert_eq!(decide_events(&free, unassign(), t(1)), Err(DomainError::NoChange), "{status:?}");
+        let (taken, _) = execute(&free, Command::Assign { cap: handler(1), agent: agent(2) }, t(1)).unwrap();
+        assert_eq!(decide(&taken, unassign(), t(2)).map(|d| d.actor()), Ok(Actor::Agent(agent(1))));
+        let (freed, events) = execute(&taken, unassign(), t(2)).unwrap();
+        assert_eq!(events, vec![Event::Unassigned { agent: agent(2) }]);
+        let c = conversation(&freed);
+        assert_eq!((c.assignee(), c.status()), (None, status), "le statut ne bouge pas");
+    }
+}
+
+/// Audit du 22 déc. 2026 (D-4, S1) : le système ne libère qu'une demande encore à traiter ; résolue, fermée ou en
+/// indésirable, elle garde le nom de qui l'a traitée (elle sera libérée si elle se rouvre).
+#[test]
+fn ac_p1_t11_release_only_live_requests() {
+    for status in statuses() {
+        let free = with_status(status);
+        let live = matches!(
+            status,
+            ConversationStatus::Open | ConversationStatus::Pending { .. } | ConversationStatus::Snoozed { .. }
+        );
+        let refused = if live { DomainError::NoChange } else { DomainError::InvalidTransition };
+        assert_eq!(decide_events(&free, Command::ReleaseAssignee, t(1)), Err(refused), "{status:?}");
+        let (taken, _) = execute(&free, Command::Assign { cap: handler(1), agent: agent(2) }, t(1)).unwrap();
+        let got = decide(&taken, Command::ReleaseAssignee, t(2)).map(|d| (d.actor(), d.events().to_vec()));
+        let want = (Actor::System, vec![Event::Unassigned { agent: agent(2) }]);
+        assert_eq!(got, if live { Ok(want) } else { Err(DomainError::InvalidTransition) }, "{status:?}");
+    }
+}
+
 #[test]
 fn ac_p0_t3_note_assign_tag() {
     let state = opened();
@@ -380,6 +415,8 @@ enum Spec {
     Open,
     AddNote(u128),
     Assign(u128, u128),
+    Unassign(u128),
+    Release,
     Tag(u128),
     Snooze(Timestamp),
     Resolve(u128),
@@ -405,6 +442,8 @@ impl Spec {
             Spec::Open => Command::Open { cap: CanIngest::for_reception_job(), id: conv_id() },
             Spec::AddNote(n) => Command::AddNote { cap: noter(n) },
             Spec::Assign(by, n) => Command::Assign { cap: handler(by), agent: agent(n) },
+            Spec::Unassign(by) => Command::Unassign { cap: handler(by) },
+            Spec::Release => Command::ReleaseAssignee,
             Spec::Tag(n) => Command::Tag { cap: handler(1), tag: tag(n) },
             Spec::Snooze(until) => Command::Snooze { cap: handler(1), until },
             Spec::Resolve(n) => Command::Resolve { cap: handler(n) },
@@ -436,6 +475,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Open),
         (1_u128..4).prop_map(Spec::AddNote),
         (1_u128..4, 1_u128..4).prop_map(|(by, n)| Spec::Assign(by, n)),
+        (1_u128..4).prop_map(Spec::Unassign),
+        Just(Spec::Release),
         (1_u128..4).prop_map(Spec::Tag),
         any_time().prop_map(Spec::Snooze),
         (1_u128..4).prop_map(Spec::Resolve),

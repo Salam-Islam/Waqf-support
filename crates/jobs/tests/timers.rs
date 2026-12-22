@@ -211,6 +211,67 @@ async fn ac_p2_t19_wake_pass_writes_its_line() -> TestResult {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (D-4, S1) : dans la minute, les demandes d'un compte désactivé ou passé observateur reviennent
+/// dans « Non assignées », au nom du système ; une demande résolue y revient si elle se rouvre. Celles d'un agent actif
+/// ne bougent pas. Compté dans la ligne « passage ».
+#[tokio::test]
+async fn ac_p1_t11_orphaned_requests_released() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let repo = app_repo(&pool).await?;
+    let assigned = |role: &'static str, status: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let id: String = sqlx::query_scalar(
+                "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+                      a AS (INSERT INTO agents (email, display_name, role)
+                            VALUES (gen_random_uuid() || '@example.org', 'X', $1::agent_role) RETURNING id)
+                 INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind, assignee_id)
+                 SELECT c.id, 'email', $2::conv_status, now(), CASE WHEN $2 = 'resolved' THEN 'system' END, a.id
+                 FROM c, a RETURNING id::text",
+            )
+            .bind(role)
+            .bind(status)
+            .fetch_one(&pool)
+            .await?;
+            Ok::<_, Box<dyn std::error::Error>>(id)
+        }
+    };
+    let assignee = |id: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT assignee_id::text FROM conversations WHERE id = $1::uuid")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+        }
+    };
+    let (gone, viewer) = (assigned("agent", "open").await?, assigned("viewer", "open").await?);
+    let (kept, resolved) = (assigned("agent", "open").await?, assigned("agent", "resolved").await?);
+    let disable = "UPDATE agents SET disabled_at = now() WHERE id IN
+                     (SELECT assignee_id FROM conversations WHERE id = ANY($1::uuid[]))";
+    sqlx::query(disable).bind(vec![gone.clone(), resolved.clone()]).execute(&pool).await?;
+    let clock = testkit::FakeClock::new(at(0)?);
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run(&repo, &clock, &mut StopAtSecond(0)).await;
+    assert_eq!((assignee(gone.clone()).await?, assignee(viewer).await?), (None, None));
+    assert!(assignee(kept).await?.is_some() && assignee(resolved.clone()).await?.is_some());
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "reveil")]);
+    let (kind, actor): (String, String) =
+        sqlx::query_as("SELECT type, actor_kind FROM conversation_events WHERE conversation_id = $1::uuid")
+            .bind(gone)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((kind.as_str(), actor.as_str()), ("Unassigned", "system"));
+    // Le demandeur réécrit : la demande résolue se rouvre, puis est libérée au passage suivant.
+    sqlx::query("UPDATE conversations SET status = 'open', status_by_kind = NULL WHERE id = $1::uuid")
+        .bind(&resolved)
+        .execute(&pool)
+        .await?;
+    jobs::timers::run(&repo, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(assignee(resolved).await?, None);
+    Ok(())
+}
+
 /// Pause simulée : compte les passages, laisse faire le premier et arrête au second.
 struct StopAtSecond(u8);
 
