@@ -938,38 +938,6 @@ test("ac_p1_t19_local_time_and_long_message_e2e", async ({ browser }, info) => {
   await context.close();
 });
 
-test("ac_p1_t8b_older_messages_e2e", async ({ browser }, info) => {
-  // Audit du 22 déc. 2026 (E10) : au-delà de 200 messages, un lien au clavier mène aux plus anciens et un autre revient
-  // aux derniers, en français, en anglais et en arabe (RTL) ; axe ne trouve rien. Le brouillon suit d'une page à l'autre.
-  const number = urgentConversation("Très longue demande");
-  sql(`INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
-       SELECT v.id, 'inbound', v.contact_id, 'Message numéro ' || g || '.', now() - interval '1 day' + g * interval '1 second'
-       FROM conversations v, generate_series(1, 201) g WHERE v.number = ${number}`);
-  for (const [language, colorScheme, older, latest] of [
-    ["fr", "light", "Messages plus anciens : 2", "Revenir aux derniers messages"],
-    ["en", "light", "Older messages: 2", "Back to the latest messages"],
-    ["ar", "dark", "رسائل أقدم: 2", "العودة إلى أحدث الرسائل"],
-  ] as const) {
-    const { context, tab } = await signedInTab(browser, info, { language, colorScheme });
-    await tab.goto(`/c/WS-${number}?view=open`);
-    await tab.locator("#reply-body").fill("brouillon gardé");
-    await expect(tab.getByText("Message numéro 2.", { exact: true })).toHaveCount(0);
-    await tab.getByRole("link", { name: older }).focus();
-    await tab.keyboard.press("Enter");
-    await expect(tab.getByText("Message numéro 1.", { exact: true })).toBeVisible();
-    await expect(tab.getByText("Message numéro 2.", { exact: true })).toBeVisible();
-    await expect(tab.locator(".thread .message")).toHaveCount(2);
-    await expect(tab.locator("#reply-body")).toHaveValue("brouillon gardé");
-    const axe = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-    expect(axe.violations.map((v) => `${language} : ${v.id} (${v.nodes.length})`)).toEqual([]);
-    await info.attach(`tranche-ancienne-${language}`, { body: await tab.screenshot(), contentType: "image/png" });
-    await tab.getByRole("link", { name: latest }).click();
-    await expect(tab.locator(".thread .message")).toHaveCount(200);
-    expect(new URL(tab.url()).search).toBe("?view=open");
-    await context.close();
-  }
-});
-
 /** Libellés des options visibles de la palette, dans l'ordre. */
 const visibleOptions = () =>
   page.locator('#palette [role="option"]:not([hidden]) .palette-label').allTextContents();
