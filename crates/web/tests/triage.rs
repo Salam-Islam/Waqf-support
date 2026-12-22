@@ -249,7 +249,7 @@ async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
     let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
-    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid, status = 'resolved', resolved_at = now() WHERE number = $2")
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid, status = 'resolved', status_by_kind = 'system' WHERE number = $2")
         .bind(&other)
         .bind(n)
         .execute(&pool)
