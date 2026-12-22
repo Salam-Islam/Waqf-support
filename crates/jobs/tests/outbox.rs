@@ -872,3 +872,25 @@ async fn ac_p1_t7_worker_retries_when_store_unavailable(pool: PgPool) -> TestRes
     assert_eq!(state(&pool).await?, (Some("attachment_unavailable".to_owned()), "failed".to_owned()));
     Ok(())
 }
+
+/// P2-T10a : boîte en marche parallèle, le travailleur ne présente rien au serveur de courrier ; la réponse est retenue
+/// (ni envoyée, ni en échec), la demande ne passe pas « en attente » et les actions de macro ne s'exécutent pas.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_worker_sends_nothing_for_a_parallel_mailbox(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query(
+        "INSERT INTO reply_actions (message_id, agent_id, assign, status)
+         VALUES ($1::uuid, '0190a8f0-0000-7000-8000-00000000000a', 'me', 'resolve')",
+    )
+    .bind(MESSAGE)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    assert_eq!(run(&app, &fake, T0).await?, Outcome::Idle);
+    assert!(fake.calls().is_empty(), "rien n'est présenté au serveur");
+    assert_eq!(state(&pool).await?, (None, "held".to_owned()));
+    assert_eq!(status_and_assignee(&pool).await?, ("open".to_owned(), None));
+    Ok(())
+}

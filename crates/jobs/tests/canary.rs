@@ -340,3 +340,17 @@ async fn ac_p2_t19_canary_pass_writes_its_line(pool: PgPool) -> TestResult {
     assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 0, "canari")]);
     Ok(())
 }
+
+/// P2-T10a : en marche parallèle (envoi des réponses coupé), le canari continue : il s'envoie de la boîte à la boîte,
+/// sans toucher personne, et c'est lui qui prouve que le chemin de réception tient pendant l'essai.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_canary_still_probes_a_parallel_mailbox(pool: PgPool) -> TestResult {
+    mailbox(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let sent = pass(&app, open, &mut counting(), &fixed(std::time::Duration::ZERO)?).await?.sent;
+    assert_eq!((sent, fake.calls().len()), (1, 1));
+    Ok(())
+}

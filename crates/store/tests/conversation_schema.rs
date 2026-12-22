@@ -296,8 +296,14 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
             "SELECT",
             "mailbox_id folder status reject_reason size_bytes received_at".to_string(),
         ),
-        // Depuis 0020, l'application n'écrit que les curseurs de relève : la configuration est au propriétaire.
-        ("app_rw", "mailboxes", "UPDATE", "last_uid uid_validity junk_last_uid junk_uid_validity".to_string()),
+        // Depuis 0020, l'application n'écrit que les curseurs de relève : la configuration est au propriétaire. 0064 (P2-T10a) :
+        // plus le mode d'envoi, changé par la seule commande du serveur `mailbox-send-mode`, avec l'audit.
+        (
+            "app_rw",
+            "mailboxes",
+            "UPDATE",
+            "last_uid uid_validity junk_last_uid junk_uid_validity send_mode".to_string(),
+        ),
         ("app_ro", "conversations", "SELECT", reportable.to_string()),
         ("app_rw", "conversations", "INSERT", format!("id channel subject attributes created_at {mutable}")),
         ("app_rw", "conversations", "UPDATE", mutable.to_string()),

@@ -258,6 +258,11 @@ puis `sent_at` ou `attempts+1` avec backoff exponentiel plafonné (1 min, 5 min,
 Pour SMTP, la sémantique « au plus une fois » est approchée en générant le `Message-ID` **avant** l'envoi et en ne relançant pas
 une tentative dont le résultat est inconnu sans vérifier d'abord le dossier « Envoyés » via IMAP (EMAIL.md §4.4).
 
+**Marche parallèle (Existe, P2-T10a) :** une boîte en `send_mode = 'parallel'` ne fait partir aucune réponse : à la réservation, le worker
+retient (`held`) au lieu de réserver chaque réponse arrivée à son heure de départ ; la ligne est arrêtée sans envoi et ne repart jamais, même au
+rallumage (la commande `app mailbox-send-mode` retient aussi ce qui attendait, dans la transaction du changement, avec l'audit). Canari, empreinte
+d'audit et annonces à l'équipe continuent de partir (EMAIL.md §4.6). **Prévu** (P2-T10b, P2-T10c) : rapport quotidien de comparaison et tableau d'écarts.
+
 **Ingestion :** `INSERT … ON CONFLICT (message_id_hash) DO NOTHING` ; le SHA-256 du brut sert de clé secondaire.
 
 **Audit dans la même transaction :** `app_rw` n'a aucun droit sur `audit_log`. Il appelle la fonction `audit_append(...)`, déclarée

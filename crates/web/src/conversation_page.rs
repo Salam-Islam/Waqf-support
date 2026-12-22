@@ -161,6 +161,7 @@ impl Message {
                 "failed" => Some("reply-failed"),
                 "unknown" => Some("reply-unknown"),
                 "cancelled" => Some("reply-cancelled"),
+                "held" => Some("reply-held"),
                 _ => None,
             },
             warnings,
@@ -217,6 +218,8 @@ struct ConversationPage<'a> {
     urgent: bool,
     /// Délai d'annulation d'un envoi, en secondes (0 : pas d'annulation), dit sous le bouton d'envoi.
     cancel_secs: u64,
+    /// Boîte en marche parallèle (P2-T10a) : dit avant l'envoi que rien ne partira, et après que la réponse est retenue.
+    parallel: bool,
     /// Tri (statut, assignation, priorité) : seulement pour qui traite les conversations (P1-T11a).
     triage: Option<Triage>,
     /// Étiquettes de la demande, et celles qu'on peut encore ajouter (actives, pas déjà posées ; vide pour un lecteur).
@@ -558,7 +561,8 @@ pub(crate) async fn page(
             let author = Some((agent, message.note, message.author.clone(), message.from_address.clone()));
             message.grouped = previous_day == Some(day) && previous_author == author && message.warnings.is_empty();
             (previous_day, previous_author) = (Some(day), author);
-            message.resend = can && message.delivery == Some("reply-unknown");
+            // Marche parallèle (P2-T10a) : le renvoi serait refusé, il n'est pas offert.
+            message.resend = can && !head.parallel && message.delivery == Some("reply-unknown");
             let window_us =
                 i64::try_from(limits::DELIVERY_REFRESH_WINDOW_SECS.saturating_mul(1_000_000)).unwrap_or(i64::MAX);
             // Une date dans le futur (horloges décalées) ne prolonge pas la relecture : âge borné des deux côtés.
@@ -652,6 +656,7 @@ pub(crate) async fn page(
             mine: head.assignee_id.as_deref() == Some(principal.agent().to_string().as_str()),
             urgent: matches!(head.priority.as_str(), "high" | "urgent"),
             cancel_secs: state.settings.reply_cancel.secs(),
+            parallel: head.parallel,
             triage,
             shortcuts,
         };
