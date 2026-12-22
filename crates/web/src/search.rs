@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_assign;
 use domain::inbox::neutralize_bidi;
-use domain::search::{self, GroupBy, Period, SearchText};
+use domain::search::{self, Filter, GroupBy, Period, Query, QueryError, SearchText};
 use domain::{ConversationNumber, limits};
 use store::search::SearchRow;
 use store::tags::{CatalogueTag, TagState};
@@ -63,7 +63,8 @@ struct SearchPage<'a> {
     text: String,
     /// Suite d'adresse des mots (`q=…&`), vide sans mots.
     text_query: String,
-    too_long: bool,
+    /// Recherche refusée (trop longue, filtre mal formé ou répété) : clé du message, rien n'est cherché.
+    error: Option<&'static str>,
     by: &'static str,
     period: &'static str,
     /// Regroupements offerts : (nom dans l'URL, clé de traduction).
@@ -136,6 +137,18 @@ fn parameters(uri: &Uri) -> Option<(String, GroupBy, Period, Option<Done>)> {
         }
     }
     Some((text.unwrap_or_default(), by.unwrap_or(GroupBy::Tag), period.unwrap_or(Period::Recent), report.done()?))
+}
+
+/// Clé du message d'une recherche refusée.
+fn refusal(error: QueryError) -> &'static str {
+    match error {
+        QueryError::Malformed(Filter::Tag) => "search-tag-malformed",
+        QueryError::Malformed(Filter::Lang) => "search-lang-malformed",
+        QueryError::Malformed(Filter::From) => "search-from-malformed",
+        QueryError::Repeated(Filter::Tag) => "search-tag-repeated",
+        QueryError::Repeated(Filter::Lang) => "search-lang-repeated",
+        QueryError::Repeated(Filter::From) => "search-from-repeated",
+    }
 }
 
 fn hit(row: &SearchRow, me: &str, prefix: &domain::ConversationPrefix, now: i64) -> Option<Hit> {
@@ -227,14 +240,18 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
     let parsed = SearchText::parse(&raw);
     let too_long = parsed.is_err();
     let text = parsed.clone().ok().flatten();
+    let query = match &parsed {
+        Err(_) => Err("search-too-long"),
+        Ok(Some(text)) => Query::parse(text).map_err(refusal),
+        Ok(None) => Ok(Query::default()),
+    };
     let can_bulk = can_assign(&principal).is_ok();
     let now = state.clock.now();
     let found = async {
         let mut conn = state.pool.acquire().await?;
-        let page = if too_long {
-            store::search::SearchPage { rows: Vec::new(), more: false }
-        } else {
-            store::search::find(&mut conn, text.as_ref(), period.since(now)).await?
+        let page = match &query {
+            Ok(query) => store::search::find(&mut conn, query, period.since(now)).await?,
+            Err(_) => store::search::SearchPage { rows: Vec::new(), more: false },
         };
         let catalogue = if by == GroupBy::Tag || can_bulk {
             store::tags::list(&mut conn).await.map_err(|_| store::conversation::RepoError::Corrupt)?
@@ -302,7 +319,7 @@ pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri:
             csrf_token,
             text: text_shown,
             text_query,
-            too_long,
+            error: query.err(),
             by: by.as_str(),
             period: period.as_str(),
             ways,

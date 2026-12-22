@@ -268,12 +268,18 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 
 ## 8. Recherche multilingue
 
-**Prévu** (P2-T5) — tout le paragraphe. Aucune colonne `tsvector`, aucune extension `unaccent` ni `pg_trgm` n'existe dans les migrations.
+**Existe** (P2-T5a) : la normalisation, dans le code (`domain::search::normalize`) et dans la base (fonction `IMMUTABLE`
+`search_normalize`, migration 0062, sans extension) ; un test compare les deux sorties. Minuscules Unicode ; retrait des accents
+combinants, des diacritiques arabes (tashkil) et du tatweel ; latin accentué → lettre de base ; `أ إ آ ٱ → ا` ; `ى → ي` ;
+`ة → ه` ; `ؤ → و` ; `ئ → ي` ; chiffres arabes-indiens et persans → `0-9` (liste exacte : SPEC F-SEARCH-1). Idempotente
+(propriété `prop_arabic_normalize_idempotent`), elle ne fait jamais grandir le texte. La page « Demandes » cherche les mots
+normalisés comme une suite (`strpos`) dans la forme normalisée de l'objet, du contact et des messages, avec les filtres
+`tag:`, `lang:` et `from:` (`domain::search::Query`) ; sans index, bornée par la période et 200 résultats.
 
-- Colonnes `tsvector` générées par langue : `french`, `english`, `simple` pour l'arabe, après **normalisation arabe dans le code** :
-  suppression des diacritiques (tashkeel) et du tatweel ; `أ إ آ ٱ → ا` ; `ى → ي` ; `ة → ه` ; `ؤ → و` ; `ئ → ي` ;
-  chiffres arabes-indiens `٠-٩` → `0-9`. Même normalisation à l'indexation et à la requête (une fonction, testée par propriétés : idempotente).
-- `unaccent` pour le français, `pg_trgm` pour les fautes de frappe et les noms.
+**Prévu** (P2-T5b) — le reste du paragraphe. Aucune colonne `tsvector`, aucune extension `pg_trgm` n'existe dans les migrations.
+
+- Colonnes `tsvector` générées par langue : `french`, `english`, `simple` pour l'arabe, sur la forme normalisée.
+- `pg_trgm` pour les fautes de frappe et les noms (création en superutilisateur, livraison à part) ; `unaccent` n'est plus nécessaire, `search_normalize` retire déjà les accents.
 - Classement : `ts_rank_cd` + bonus titre + bonus produit courant.
 - **Plus tard** (si besoin, ADR) : `pgvector` pour une recherche sémantique.
 
@@ -305,7 +311,7 @@ Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 d�
 | POST | `/logout` | public | Déconnexion (htmx : `HX-Redirect: /`) | **Existe** |
 | POST | `/preferences/language` | public (garde CSRF) | Langue de l'interface (`fr`, `ar`, `en`) dans le cookie `__Host-waqf-lang` ; retour sur la page de l'application | **Existe** (P1-T20d) |
 | GET | `/inbox?view=&filters` | viewer | Liste | **Existe** (`view` ; filtres : **Prévu**, P1-T14) |
-| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche sans index, regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1 ; plein texte : **Prévu**, P2-T5) |
+| GET | `/search?q=&by=&period=` | viewer | Page « Demandes » : recherche normalisée sans index, filtres `tag:` `lang:` `from:` dans `q` (mal formé ou répété : message), regroupement unique, aperçu (valeur inconnue ou répétée : 400) | **Existe** (P1-T21e1, P2-T5a ; plein texte : **Prévu**, P2-T5b) |
 | POST | `/search/bulk` | agent (`can_assign`) | Gestes en lot « Étiqueter » et « Passer à » sur au plus 50 demandes cochées (`WS-n:version`), un commit par demande par `decide`, puis `HX-Redirect` vers la même recherche avec le compte rendu | **Existe** (P1-T21e2) |
 | GET | `/c/{number}` | viewer | Conversation (numéro inconnu : 404) | **Existe** |
 | GET | `/c/{number}/history` | viewer | Historique de la même adresse, par pages (`?before=` ; adresse non confirmée : nombre seul) | **Existe** (P1-T15b) |

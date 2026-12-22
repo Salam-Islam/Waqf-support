@@ -1,11 +1,13 @@
-//! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2, CIBLE écran 09) : quelques mots cherchés tels quels, sans tenir
-//! compte de la casse, puis un seul regroupement à la fois. La normalisation de l'arabe, l'index plein texte et la
-//! syntaxe `tag:` viendront avec P2-T5 ; ce module ne fait que lire l'entrée et ranger des résultats déjà bornés.
+//! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2, CIBLE écran 09) : quelques mots cherchés comme une suite, puis
+//! un seul regroupement à la fois. P2-T5a (F-SEARCH-1) : mots et texte cherché passent par la même normalisation
+//! (`normalize`, et `search_normalize` dans la base), filtres `tag:` `lang:` `from:` (`Query`). L'index plein texte
+//! viendra avec P2-T5b ; ce module ne fait que lire l'entrée et ranger des résultats déjà bornés.
 
 use std::time::Duration;
 
 use crate::limits::{BULK_PICKS_MAX, SEARCH_PERIOD_DAYS, SEARCH_TEXT_MAX_CHARS};
-use crate::{ConversationNumber, ConversationPrefix, Timestamp, Version};
+use crate::tag::TagSlug;
+use crate::{ConversationNumber, ConversationPrefix, EmailAddress, Locale, Timestamp, Version};
 
 /// Les mots cherchés : sans caractère de contrôle ni contrôle bidirectionnel, blancs réduits à une espace, au plus
 /// `limits::SEARCH_TEXT_MAX_CHARS` caractères, jamais vides.
@@ -39,6 +41,119 @@ impl SearchText {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Lettres remplacées par la normalisation, une à une : `FOLD_FROM[i]` devient `FOLD_TO[i]`. Les mêmes chaînes sont
+/// dans la fonction SQL `search_normalize` (migration 0062) ; un test compare les deux sorties.
+/// Latin minuscule accentué → lettre de base ; alif à hamza ou madda et alif wasla → ا ; ى → ي ; ة → ه ; ؤ → و ;
+/// ئ → ي ; chiffres arabes-indiens et persans → 0-9 ; sigma final → σ.
+pub const FOLD_FROM: &str = "àáâãäåāăąçćĉċčďđèéêëēĕėęěĝğġģĥħìíîïĩīĭįıĵķĺļľŀłñńņňòóôõöøōŏőŕŗřśŝşšșţťŧțùúûüũūŭůűųŵýÿŷźżž\
+                             أإآٱىةؤئ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹ς";
+pub const FOLD_TO: &str = "aaaaaaaaacccccddeeeeeeeeegggghhiiiiiiiiijklllllnnnnooooooooorrrsssssttttuuuuuuuuuuwyyyzzz\
+                           اااايهوي01234567890123456789σ";
+
+/// Signes retirés : accents combinants latins, signes coraniques, harakat (tashkil), alif suscrit et tatweel.
+fn is_removed_mark(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}'
+        | '\u{0610}'..='\u{061A}'
+        | '\u{0640}'
+        | '\u{064B}'..='\u{065F}'
+        | '\u{0670}'
+        | '\u{06D6}'..='\u{06DC}'
+        | '\u{06DF}'..='\u{06E8}'
+        | '\u{06EA}'..='\u{06ED}')
+}
+
+/// Forme de recherche d'un texte (SPEC F-SEARCH-1) : minuscules Unicode, signes de `is_removed_mark` retirés, puis
+/// lettres de `FOLD_FROM` remplacées. Idempotente ; ne fait jamais grandir le texte (en caractères).
+#[must_use]
+pub fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| !is_removed_mark(*c))
+        .map(|c| FOLD_FROM.chars().zip(FOLD_TO.chars()).find(|(from, _)| *from == c).map_or(c, |(_, to)| to))
+        .collect()
+}
+
+/// Filtre de la syntaxe de recherche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    /// `tag:<slug>`
+    Tag,
+    /// `lang:<code>`
+    Lang,
+    /// `from:<adresse>`
+    From,
+}
+
+/// Recherche refusée : la page le dit et ne cherche rien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum QueryError {
+    #[error("filtre mal formé")]
+    Malformed(Filter),
+    #[error("filtre répété")]
+    Repeated(Filter),
+}
+
+/// Recherche analysée : mots normalisés (une suite, cherchée telle quelle) et au plus un filtre de chaque sorte.
+/// `Query::default()` : tout, sans filtre.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    words: Option<String>,
+    tag: Option<TagSlug>,
+    lang: Option<Locale>,
+    from: Option<EmailAddress>,
+}
+
+impl Query {
+    /// Un mot qui commence exactement par `tag:`, `lang:` ou `from:` est un filtre ; les autres mots sont cherchés.
+    pub fn parse(text: &SearchText) -> Result<Self, QueryError> {
+        let mut query = Self::default();
+        let mut words = Vec::new();
+        for word in text.as_str().split(' ') {
+            if let Some(value) = word.strip_prefix("tag:") {
+                let slug = TagSlug::parse(value).map_err(|_| QueryError::Malformed(Filter::Tag))?;
+                set(&mut query.tag, slug, Filter::Tag)?;
+            } else if let Some(value) = word.strip_prefix("lang:") {
+                let lang = Locale::parse(value).map_err(|_| QueryError::Malformed(Filter::Lang))?;
+                set(&mut query.lang, lang, Filter::Lang)?;
+            } else if let Some(value) = word.strip_prefix("from:") {
+                let from = EmailAddress::parse(value).map_err(|_| QueryError::Malformed(Filter::From))?;
+                set(&mut query.from, from, Filter::From)?;
+            } else {
+                words.push(word);
+            }
+        }
+        let words = normalize(&words.join(" "));
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        query.words = (!words.is_empty()).then_some(words);
+        Ok(query)
+    }
+
+    /// Mots normalisés, `None` sans mot.
+    #[must_use]
+    pub fn words(&self) -> Option<&str> {
+        self.words.as_deref()
+    }
+
+    #[must_use]
+    pub fn tag(&self) -> Option<&TagSlug> {
+        self.tag.as_ref()
+    }
+
+    #[must_use]
+    pub fn lang(&self) -> Option<&Locale> {
+        self.lang.as_ref()
+    }
+
+    #[must_use]
+    pub fn from(&self) -> Option<&EmailAddress> {
+        self.from.as_ref()
+    }
+}
+
+fn set<T>(slot: &mut Option<T>, value: T, filter: Filter) -> Result<(), QueryError> {
+    if slot.replace(value).is_some() { Err(QueryError::Repeated(filter)) } else { Ok(()) }
 }
 
 /// Le regroupement unique de la page : un seul à la fois.

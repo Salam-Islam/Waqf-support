@@ -7,7 +7,7 @@
 > Tables **Prévues** (10) : `drafts`, `kb_collections`, `articles`, `article_versions`, `redirects`, `bulletins`,
 > `kb_feedback`, `tracking_tokens`, `ai_runs`, `ai_feedback`. Tables **existantes mais jamais lues ni écrites par le code** : `teams`, `team_members`, `settings`
 > (créées par 0001 en avance ; la colonne `conversations.team_id` et la liste d'effacement ci-dessous les citent aussi).
-> Les extensions `pg_trgm` et `unaccent` sont **Prévues** (P2-T5) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
+> L'extension `pg_trgm` est **Prévue** (P2-T5b) et `unaccent` n'est plus prévue (la fonction `search_normalize`, migration 0062, **Existe** et retire les accents) : seule `citext` est créée aujourd'hui. Les types `kb_status`, `kb_authority`, `bulletin_status`, `ai_task` et `ai_verdict`
 > sont **Prévus** avec leurs tables. Dans la liste d'effacement RGPD, les lignes sur des tables **Prévues** sont donc aussi **Prévues**.
 
 Règles :
@@ -31,10 +31,14 @@ Règles :
 
 ```sql
 -- ===== Extensions =====
--- État : `citext` Existe (0001) ; `pg_trgm` et `unaccent` Prévus (P2-T5).
+-- État : `citext` Existe (0001) ; `pg_trgm` Prévu (P2-T5b) ; `unaccent` remplacé par search_normalize (0062, Existe).
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS unaccent;
+
+-- Forme de recherche (P2-T5a, SPEC F-SEARCH-1). État : Existe (migration 0062). Même sortie que domain::search::normalize
+-- (test de comparaison) ; IMMUTABLE pour l'index de P2-T5b ; EXECUTE pour app_rw et app_ro seulement.
+CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+RETURN translate(regexp_replace(lower(input COLLATE pg_unicode_fast), '<signes retirés>', '', 'g'), '<FOLD_FROM>', '<FOLD_TO>');
 
 -- ===== Agents et authentification =====
 CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer','owner');   -- 'owner' : migration 0048

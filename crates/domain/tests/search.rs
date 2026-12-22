@@ -1,0 +1,139 @@
+//! P2-T5 (lot a) : normalisation des mots cherchés et syntaxe `tag:` `lang:` `from:` (SPEC F-SEARCH-1).
+
+use domain::search::{Filter, Query, QueryError, SearchText, normalize};
+use proptest::prelude::*;
+
+/// `None` : rien à chercher (texte vide ou trop long).
+fn query(text: &str) -> Option<Result<Query, QueryError>> {
+    SearchText::parse(text).ok().flatten().map(|t| Query::parse(&t))
+}
+
+#[test]
+fn ac_p2_t5_harakat_and_tatweel_removed() {
+    // « المَسْجِدُ » avec ses voyelles, et un tatweel au milieu de « مسـجد ».
+    assert_eq!(normalize("المَسْجِدُ"), "المسجد");
+    assert_eq!(normalize("مسـجد"), "مسجد");
+    assert_eq!(normalize("الصَّلاة"), "الصلاه");
+    // Alif suscrit et signes coraniques.
+    assert_eq!(normalize("رَحْمٰن"), "رحمن");
+}
+
+#[test]
+fn ac_p2_t5_arabic_letters_folded() {
+    assert_eq!(normalize("أذان"), "اذان");
+    assert_eq!(normalize("إمام"), "امام");
+    assert_eq!(normalize("آية"), "ايه");
+    assert_eq!(normalize("ٱلله"), "الله");
+    assert_eq!(normalize("مستشفى"), "مستشفي");
+    assert_eq!(normalize("مؤذن"), "موذن");
+    assert_eq!(normalize("مسائل"), "مسايل");
+    assert_eq!(normalize("٠١٢٣٤٥٦٧٨٩ ۰۱۲۳۴۵۶۷۸۹"), "0123456789 0123456789");
+    // Hamza seule et lettres persanes : laissées telles quelles.
+    assert_eq!(normalize("ءیک"), "ءیک");
+}
+
+#[test]
+fn ac_p2_t5_latin_lowercased_without_accents() {
+    assert_eq!(normalize("Mosquée"), "mosquee");
+    assert_eq!(normalize("ÉCRAN ÀÇÎÔÛ Ñ Ÿ"), "ecran aciou n y");
+    assert_eq!(normalize("Łódź Şişli Ţară Øresund"), "lodz sisli tara oresund");
+    // Accent combinant (forme décomposée) et i turc pointé.
+    assert_eq!(normalize("Mosque\u{0301}e İstanbul"), "mosquee istanbul");
+    // Sigma final : une seule forme.
+    assert_eq!(normalize("ΟΔΟΣ οδος"), "οδοσ οδοσ");
+    // Ligatures non décomposées (décision P2-T5a) : la chaîne ne grandit jamais.
+    assert_eq!(normalize("Cœur Straße"), "cœur straße");
+}
+
+#[test]
+fn ac_p2_t5_query_words_normalized() {
+    let q = query("  Mosquée   أَذان ").unwrap().unwrap();
+    assert_eq!(q.words(), Some("mosquee اذان"));
+    assert_eq!((q.tag(), q.lang(), q.from()), (None, None, None));
+    // Seulement des voyelles : rien à chercher par les mots.
+    assert_eq!(query("َ ُ").unwrap().unwrap().words(), None);
+}
+
+#[test]
+fn ac_p2_t5_query_filters_parsed() {
+    let q = query("écran tag:panne-ecran lang:AR from:Imam.Lille@Example.org noir").unwrap().unwrap();
+    assert_eq!(q.words(), Some("ecran noir"));
+    assert_eq!(q.tag().map(domain::tag::TagSlug::as_str), Some("panne-ecran"));
+    assert_eq!(q.lang().map(domain::Locale::as_str), Some("ar"));
+    assert_eq!(q.from().map(domain::EmailAddress::as_str), Some("imam.lille@example.org"));
+    let only = query("lang:fr-FR").unwrap().unwrap();
+    assert_eq!((only.words(), only.lang().map(domain::Locale::as_str)), (None, Some("fr")));
+    // Un préfixe inconnu ou en majuscules reste un mot ; un deux-points au milieu aussi.
+    assert_eq!(query("TAG:x sujet:panne 10:30").unwrap().unwrap().words(), Some("tag:x sujet:panne 10:30"));
+}
+
+#[test]
+fn ac_p2_t5_malformed_filter_refused() {
+    assert_eq!(query("tag:").unwrap().unwrap_err(), QueryError::Malformed(Filter::Tag));
+    assert_eq!(query("tag:Panne").unwrap().unwrap_err(), QueryError::Malformed(Filter::Tag));
+    assert_eq!(query("tag:-x").unwrap().unwrap_err(), QueryError::Malformed(Filter::Tag));
+    assert_eq!(query("lang:").unwrap().unwrap_err(), QueryError::Malformed(Filter::Lang));
+    assert_eq!(query("lang:arabe").unwrap().unwrap_err(), QueryError::Malformed(Filter::Lang));
+    assert_eq!(query("lang:a1").unwrap().unwrap_err(), QueryError::Malformed(Filter::Lang));
+    assert_eq!(query("from:").unwrap().unwrap_err(), QueryError::Malformed(Filter::From));
+    assert_eq!(query("from:omar").unwrap().unwrap_err(), QueryError::Malformed(Filter::From));
+    assert_eq!(query("from:a@b@c").unwrap().unwrap_err(), QueryError::Malformed(Filter::From));
+}
+
+#[test]
+fn ac_p2_t5_repeated_filter_refused() {
+    assert_eq!(query("tag:a tag:b").unwrap().unwrap_err(), QueryError::Repeated(Filter::Tag));
+    assert_eq!(query("tag:a tag:a").unwrap().unwrap_err(), QueryError::Repeated(Filter::Tag));
+    assert_eq!(query("lang:ar mot lang:fr").unwrap().unwrap_err(), QueryError::Repeated(Filter::Lang));
+    assert_eq!(query("from:a@b.org from:c@d.org").unwrap().unwrap_err(), QueryError::Repeated(Filter::From));
+    // La première erreur dans l'ordre du texte l'emporte.
+    assert_eq!(query("lang:x1 tag:a tag:b").unwrap().unwrap_err(), QueryError::Malformed(Filter::Lang));
+}
+
+/// Texte mêlant arabe (lettres, voyelles, tatweel, chiffres), latin accentué, accents combinants et blancs.
+fn mixed() -> impl Strategy<Value = String> {
+    let chars = prop_oneof![
+        proptest::char::range('\u{0600}', '\u{06FF}'),
+        proptest::char::range('\u{0020}', '\u{024F}'),
+        proptest::char::range('\u{0300}', '\u{036F}'),
+        proptest::char::range('\u{0370}', '\u{04FF}'),
+        Just('İ'),
+        Just('Σ'),
+        Just(' '),
+    ];
+    proptest::collection::vec(chars, 0..64).prop_map(|v| v.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn prop_arabic_normalize_idempotent(text in mixed()) {
+        let once = normalize(&text);
+        prop_assert_eq!(normalize(&once), once.clone(), "texte : {:?}", text);
+    }
+
+    /// Jamais plus de caractères qu'à l'entrée : la borne `SEARCH_TEXT_MAX_CHARS` tient après normalisation.
+    #[test]
+    fn prop_p2_t5_normalize_never_grows(text in mixed()) {
+        let out = normalize(&text);
+        prop_assert!(out.chars().count() <= text.chars().count(), "{:?} -> {:?}", text, out);
+    }
+
+    #[test]
+    fn prop_p2_t5_normalize_never_grows_any_char(text in "\\PC{0,64}") {
+        let out = normalize(&text);
+        prop_assert!(out.chars().count() <= text.chars().count(), "{:?} -> {:?}", text, out);
+    }
+}
+
+#[test]
+fn ac_p2_t5_fold_table_pairs_each_letter_once() {
+    use domain::search::{FOLD_FROM, FOLD_TO};
+    let from: Vec<char> = FOLD_FROM.chars().collect();
+    assert_eq!(from.len(), FOLD_TO.chars().count());
+    let mut unique = from.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), from.len(), "lettre en double dans {FOLD_FROM}");
+    // Aucune cible n'est elle-même remplacée : c'est ce qui rend la normalisation idempotente.
+    assert!(FOLD_TO.chars().all(|c| !from.contains(&c)), "{FOLD_TO}");
+}
