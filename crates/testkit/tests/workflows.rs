@@ -334,20 +334,20 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     let count = |needle: &str| exceptions.lines().filter(|l| l.starts_with(needle)).count();
     assert_eq!(
         count("  - id: CVE-"),
-        31,
-        "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13)"
+        35,
+        "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13), plus 4 le 22 déc. 2026"
     );
-    assert_eq!(count("    expired_at: 2026-12-30"), 31, "chaque exception finit le 30 déc. 2026");
-    assert_eq!(count("    statement: "), 31, "chaque exception est justifiée");
+    assert_eq!(count("    expired_at: 2026-12-30"), 35, "chaque exception finit le 30 déc. 2026");
+    assert_eq!(count("    statement: "), 35, "chaque exception est justifiée");
     // Une justification est une valeur YAML nue : « : » ou « # » la casseraient, et Trivy refuserait tout le fichier.
     for line in exceptions.lines().filter_map(|l| l.strip_prefix("    statement: ")) {
         assert!(!line.contains(": ") && !line.contains(" #"), "justification illisible en YAML : {line}");
     }
-    assert_eq!(count("      - usr/"), 28, "exceptions des binaires Go limitées à leur fichier");
+    assert_eq!(count("      - usr/"), 30, "exceptions des binaires Go limitées à leur fichier");
     // Rien d'autre dans le fichier : une entrée d'une autre forme ou une autre section change ce compte.
     let data: Vec<&str> = exceptions.lines().filter(|l| !l.starts_with('#')).collect();
     assert_eq!(data.first(), Some(&"vulnerabilities:"), "une seule section : vulnerabilities");
-    assert_eq!(data.len(), 1 + 31 * 3 + 28 * 2, "lignes du fichier d'exceptions");
+    assert_eq!(data.len(), 1 + 35 * 3 + 30 * 2, "lignes du fichier d'exceptions");
     // Aucun autre moyen de taire un constat, dans aucun job : ni autre fichier, ni politique, ni VEX, ni fichier sauté.
     let quiet = |l: &&str| !l.trim_start().starts_with('#') && l.replace("--ignore-unfixed", "").contains("ignore");
     assert_eq!(watch.lines().filter(quiet).count(), 1, "une seule ligne lit des exceptions");
@@ -544,7 +544,7 @@ fn ac_p2_t22b_no_event_data_in_run_scripts() -> TestResult {
 fn ac_p2_t22b_failed_listing_fails_the_job() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-    for (name, listing) in [("kani", "git diff --name-only"), ("mutants", "just mutants-list")] {
+    for (name, listing) in [("scope", "git diff --name-only"), ("mutants", "just mutants-list")] {
         let job = job(&ci, name).ok_or(format!("job {name} absent"))?;
         let lines: Vec<&str> = job.lines().filter(|l| l.contains(listing)).collect();
         assert!(!lines.is_empty(), "{name} : {listing} absent");
@@ -603,5 +603,37 @@ fn ac_p2_t22g_hung_test_is_terminated() -> TestResult {
         default.lines().any(|l| l.trim() == r#"slow-timeout = { period = "60s", terminate-after = 5 }"#),
         "slow-timeout du profil par défaut"
     );
+    Ok(())
+}
+
+/// Kani et la mutation ne réservent des runners que si la PR les demande (P2-T22h) : un job `scope` décide une fois,
+/// avant eux. Avant, chaque poussée lançait 10 runners de plus, presque tous vides, et la file d'attente des runners
+/// retardait les jobs utiles (`check`, `e2e`) de 4 à 8 min en médiane. Sur main, Kani tourne toujours.
+#[test]
+fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let scope = job(&ci, "scope").ok_or("job scope absent")?;
+    assert!(
+        scope.contains("kani: ${{ steps.scope.outputs.kani }}")
+            && scope.contains("rust: ${{ steps.scope.outputs.rust }}")
+    );
+    assert!(scope.contains("kani=true; rust=true"), "par défaut (main) : tout tourne");
+    assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"), "seule une PR peut sauter Kani ou la mutation");
+    let kani = job(&ci, "kani").ok_or("job kani absent")?;
+    assert!(
+        kani.contains("    needs: scope\n    if: needs.scope.outputs.kani == 'true'\n"),
+        "kani : lancé seulement si demandé"
+    );
+    let mutants = job(&ci, "mutants").ok_or("job mutants absent")?;
+    assert!(
+        mutants.contains(
+            "    needs: scope\n    if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'\n"
+        ),
+        "mutants : lancé seulement si du code Rust change"
+    );
+    for (name, body) in [("kani", &kani), ("mutants", &mutants)] {
+        assert!(!body.contains("steps.scope"), "{name} : plus de décision dans chaque runner");
+    }
     Ok(())
 }
