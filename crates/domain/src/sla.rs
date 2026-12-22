@@ -24,8 +24,8 @@ pub enum SlaError {
 /// Délais de l'auto-résolution et de l'auto-clôture (F-CONV-4), réglables entre les bornes de `limits`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AutoDelays {
-    pub(crate) resolve_after: Duration,
-    pub(crate) close_after: Duration,
+    resolve_after: Duration,
+    close_after: Duration,
 }
 
 impl Default for AutoDelays {

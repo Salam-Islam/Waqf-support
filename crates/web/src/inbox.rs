@@ -16,7 +16,7 @@ use domain::tag::TagSlug;
 use domain::{ConversationNumber, ConversationPrefix};
 use store::agents::Assignable;
 use store::conversation::RepoError;
-use store::inbox::{self, InboxRow, ListFilter};
+use store::inbox::{self, InboxRow, ListFilter, SlaMark};
 use store::sessions::Activity;
 use store::tags::{CatalogueTag, TagState};
 
@@ -85,10 +85,10 @@ impl Row {
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
             row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
-            match row.sla.as_deref() {
-                Some("late") => Some(("late", "mark-sla-late")),
-                Some("soon") => Some(("soon", "mark-sla-soon")),
-                _ => None,
+            match row.sla {
+                SlaMark::Late => Some(("late", "mark-sla-late")),
+                SlaMark::Soon => Some(("soon", "mark-sla-soon")),
+                SlaMark::OnTime => None,
             },
         ];
         let name = neutralize_bidi(row.contact_name.as_deref().unwrap_or_default());
@@ -422,9 +422,9 @@ pub(crate) async fn load_screen(
         InboxView::Snoozed => Some(counts.snoozed),
         // Mentions non lues seulement : sans elles, pas de compteur.
         InboxView::Mentions => (counts.mentions > 0).then_some(counts.mentions),
-        // En retard : compteur seulement s'il y en a, comme les mentions.
+        // En retard et bientôt en retard : compteur seulement s'il y en a, comme les mentions.
         InboxView::Late => (counts.late > 0).then_some(counts.late),
-        InboxView::Soon => Some(counts.soon),
+        InboxView::Soon => (counts.soon > 0).then_some(counts.soon),
         InboxView::Resolved | InboxView::Spam => None,
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();

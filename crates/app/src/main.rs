@@ -929,6 +929,16 @@ async fn main() -> Result<ExitCode> {
         Command::Serve => serve_logs(level, std::io::stdout, web::note_query).init(),
     }
 
+    // Réglages des échéances lus avant de lancer la moindre tâche : un réglage refusé arrête `app` tout de suite, au
+    // lieu de faire relancer en boucle une tâche par le superviseur (relecture de la PR 291).
+    let delays = auto_delays(&config)?;
+    let hours = |d: std::time::Duration| d.as_secs() / 3600;
+    tracing::info!(
+        auto_resolve_hours = hours(delays.resolve_after()),
+        auto_close_hours = hours(delays.close_after()),
+        auto_close = config.auto_close,
+        "délais d'auto-résolution et d'auto-clôture"
+    );
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1016,7 +1026,7 @@ async fn main() -> Result<ExitCode> {
         (true, None) => anyhow::bail!("canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     }
     {
-        let (pool, close, delays) = (jobs_pool.clone(), auto_close(&config), auto_delays(&config)?);
+        let (pool, close) = (jobs_pool.clone(), auto_close(&config));
         let start = move |pause| wake_snoozed(pool.clone(), close, delays, pause);
         tasks.push(("reveil", spawn_supervised("reveil", start, pause.clone())));
     }

@@ -3141,9 +3141,10 @@ test("ac_p2_t4_sla_views_e2e", async ({ browser }, info) => {
                e AS (INSERT INTO contact_emails (email, contact_id) SELECT '${address}', id FROM c),
                v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
                      SELECT id, 'email', '${subject}', 'open', now(), now() - interval '${hours} hours' FROM c RETURNING id, contact_id)
-          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) SELECT id, 'inbound', contact_id, 'Salam' FROM v`);
+          INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+          SELECT id, 'inbound', contact_id, 'Salam', now() - interval '${hours} hours' FROM v`);
   }
-  const words = { fr: ["En retard", "Bientôt en retard"], ar: ["متأخر", "يتأخر قريبًا"] } as const;
+  const words = { fr: ["En retard", "Bientôt en retard"], ar: ["متأخرة", "تتأخر قريبًا"] } as const;
   for (const language of ["fr", "ar"] as const) {
     for (const colorScheme of ["light", "dark"] as const) {
       const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });

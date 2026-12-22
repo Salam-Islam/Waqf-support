@@ -39,17 +39,38 @@ pub struct InboxRow {
     pub reply_ready: bool,
     /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
     pub mention_unseen: bool,
-    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte : `late` (passée) ou `soon` (dans `SLA_SOON_WITHIN`).
-    pub sla: Option<String>,
+    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte, lue par `conversation_sla` (migration 0069).
+    #[sqlx(try_from = "Option<String>")]
+    pub sla: SlaMark,
 }
 
-/// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture.
-///
-/// Seule une demande ouverte (au tour de l'équipe) a une échéance. Première réponse : l'ouverture plus l'objectif de sa
-/// priorité, tant qu'aucune réponse publique n'est partie (en file, envoyée ou retenue en marche parallèle).
-/// Résolution : l'ouverture plus l'objectif, tant que la demande n'a jamais été résolue (journal `StatusChanged`). La
-/// prochaine des deux est en retard dès qu'elle est atteinte, bientôt en retard dans les `SLA_SOON_WITHIN` qui précèdent.
-/// Calculées à la lecture (un réglage changé vaut tout de suite) : les colonnes `*_due_at` restent vides.
+/// Où en est une demande vis-à-vis de ses échéances SLA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlaMark {
+    /// Aucune échéance proche, ou demande qui n'est pas ouverte.
+    OnTime,
+    /// Prochaine échéance dans `SLA_SOON_WITHIN`.
+    Soon,
+    /// Échéance passée.
+    Late,
+}
+
+impl TryFrom<Option<String>> for SlaMark {
+    type Error = &'static str;
+
+    fn try_from(value: Option<String>) -> Result<Self, Self::Error> {
+        match value.as_deref() {
+            None => Ok(Self::OnTime),
+            Some("soon") => Ok(Self::Soon),
+            Some("late") => Ok(Self::Late),
+            Some(_) => Err("état SLA inconnu"),
+        }
+    }
+}
+
+/// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture. La règle
+/// est écrite une seule fois, dans la fonction SQL `conversation_sla` (migration 0069) ; les colonnes `*_due_at`
+/// restent vides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlaClock {
     pub policy: SlaPolicy,
@@ -117,20 +138,10 @@ pub async fn list(
     // lignes, que l'index `(status, updated_at DESC, id DESC)` sait suivre ; un numéro inconnu la rend nulle (page vide).
     let mut rows: Vec<InboxRow> = sqlx::query_as(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
+         sla AS MATERIALIZED (SELECT * FROM conversation_sla($15, $16, $17, $18, $19)),
          page AS (
-           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority, d.sla
+           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
            FROM conversations c
-           LEFT JOIN LATERAL (SELECT CASE WHEN due <= 'epoch'::timestamptz + $18 * interval '1 microsecond' THEN 'late'
-                                          WHEN due <= 'epoch'::timestamptz + $19 * interval '1 microsecond' THEN 'soon' END AS sla
-                              FROM (SELECT LEAST(
-                                CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
-                                                      AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held'))
-                                     THEN c.created_at + s.first_us * interval '1 microsecond' END,
-                                CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id
-                                                      AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved')
-                                     THEN c.created_at + s.resolve_us * interval '1 microsecond' END) AS due
-                                    FROM unnest($15::text[], $16::bigint[], $17::bigint[]) AS s(priority, first_us, resolve_us)
-                                    WHERE c.status = 'open' AND s.priority = c.priority::text) n) d ON true
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
                    WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
@@ -141,8 +152,8 @@ pub async fn list(
                    WHEN 'snoozed' THEN c.status = 'snoozed'
                    WHEN 'mentions' THEN EXISTS (SELECT 1 FROM note_mentions nm
                                                 WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid)
-                   WHEN 'late' THEN d.sla = 'late'
-                   WHEN 'soon' THEN d.sla = 'soon'
+                   WHEN 'late' THEN c.status = 'open' AND c.id IN (SELECT s.conversation_id FROM sla s WHERE s.sla = 'late')
+                   WHEN 'soon' THEN c.status = 'open' AND c.id IN (SELECT s.conversation_id FROM sla s WHERE s.sla = 'soon')
                    ELSE false
                  END
              AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
@@ -179,7 +190,8 @@ pub async fn list(
                 EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
                         AND d.body IS NOT NULL) AS reply_ready,
                 EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid
-                        AND nm.seen_at IS NULL) AS mention_unseen, c.sla
+                        AND nm.seen_at IS NULL) AS mention_unseen,
+                (SELECT s.sla FROM sla s WHERE s.conversation_id = c.id) AS sla
          FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
@@ -253,7 +265,7 @@ pub struct ViewCounts {
     pub mine_ready: i64,
     /// Demandes, de tout statut, où une mention de moi n'est pas encore lue (P1-T10c).
     pub mentions: i64,
-    /// Demandes en retard et bientôt en retard (P2-T4c, mêmes règles que `SlaClock`).
+    /// Demandes en retard et bientôt en retard (P2-T4c, `conversation_sla`, comme la liste).
     pub late: i64,
     pub soon: i64,
 }
@@ -263,7 +275,8 @@ pub struct ViewCounts {
 pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Result<ViewCounts, RepoError> {
     let sla = sla.binds();
     let counts = sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
+        "WITH sla AS MATERIALIZED (SELECT * FROM conversation_sla($2, $3, $4, $5, $6))
+         SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
                 count(*) FILTER (WHERE c.status = 'pending') AS pending,
                 count(*) FILTER (WHERE c.status = 'open') AS open,
@@ -273,20 +286,9 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Resu
                     WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
                  WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
-                count(*) FILTER (WHERE d.sla = 'late') AS late,
-                count(*) FILTER (WHERE d.sla = 'soon') AS soon
+                (SELECT count(*) FILTER (WHERE s.sla = 'late') FROM sla s) AS late,
+                (SELECT count(*) FILTER (WHERE s.sla = 'soon') FROM sla s) AS soon
          FROM conversations c
-         LEFT JOIN LATERAL (SELECT CASE WHEN due <= 'epoch'::timestamptz + $5 * interval '1 microsecond' THEN 'late'
-                                        WHEN due <= 'epoch'::timestamptz + $6 * interval '1 microsecond' THEN 'soon' END AS sla
-                            FROM (SELECT LEAST(
-                              CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
-                                                    AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held'))
-                                   THEN c.created_at + s.first_us * interval '1 microsecond' END,
-                              CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id
-                                                    AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved')
-                                   THEN c.created_at + s.resolve_us * interval '1 microsecond' END) AS due
-                                  FROM unnest($2::text[], $3::bigint[], $4::bigint[]) AS s(priority, first_us, resolve_us)
-                                  WHERE c.status = 'open' AND s.priority = c.priority::text) n) d ON true
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
     .bind(me.to_string())

@@ -335,7 +335,9 @@ CREATE TABLE conversations (
   topic            text,
   attributes       jsonb NOT NULL DEFAULT '{}',    -- plateforme, versions… (schéma validé dans domain)
   bot_path         text[] NOT NULL DEFAULT '{}',
-  first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1)
+  first_response_due_at timestamptz,            -- non remplie : échéances SLA calculées à la lecture (P2-T4c1), règle écrite une
+                                                --   seule fois : fonction conversation_sla(objectifs, instant), STABLE, search_path
+                                                --   figé, EXECUTE pour app_rw seul (migration 0069), lue par la liste et les compteurs
   resolution_due_at     timestamptz,            -- non remplie (idem)
   first_responded_at    timestamptz,            -- non remplie : lue dans messages (réponse publique partie)
   previous_conversation_id uuid REFERENCES conversations(id),

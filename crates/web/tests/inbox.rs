@@ -306,13 +306,15 @@ async fn ac_p1_t20_snoozed_view_lists_and_counts() -> R<()> {
     Ok(())
 }
 
-/// Une demande ouverte de sujet `subject`, ouverte `age_h` heures avant l'horloge de l'application, sans réponse.
+/// Une demande ouverte de sujet `subject`, reçue `age_h` heures avant l'horloge de l'application, sans réponse.
 async fn opened_hours_ago(pool: &PgPool, subject: &str, age_h: i64) -> R<()> {
     sqlx::query(
-        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
-         INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
-         SELECT id, 'email', $1, 'open', now(), 'epoch'::timestamptz + ($2 - $3 * 3600000000) * interval '1 microsecond'
-         FROM c",
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id),
+              v AS (INSERT INTO conversations (contact_id, channel, subject, status, status_since)
+                    SELECT id, 'email', $1, 'open', now() FROM c RETURNING id, contact_id)
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+         SELECT id, 'inbound', contact_id, 'Salam', 'epoch'::timestamptz + ($2 - $3 * 3600000000) * interval '1 microsecond'
+         FROM v",
     )
     .bind(subject)
     .bind(NOW)
@@ -329,9 +331,12 @@ async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    opened_hours_ago(&pool, "sujet-neuf", 1).await?;
+    let (_, calm) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert_eq!(shown_count(&calm, "late")?, None, "aucun compteur à zéro");
+    assert_eq!(shown_count(&calm, "soon")?, None, "aucun compteur à zéro");
     opened_hours_ago(&pool, "sujet-retard", 30).await?;
     opened_hours_ago(&pool, "sujet-bientot", 22).await?;
-    opened_hours_ago(&pool, "sujet-neuf", 1).await?;
     let (status, late) = get(&app, "/inbox?view=late", &cookie).await?;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -345,6 +350,7 @@ async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
     assert_eq!(shown_count(&soon, "soon")?.as_deref(), Some("1"));
     let (_, open) = get(&app, "/inbox?view=open", &cookie).await?;
     assert_eq!(open.matches("class=\"mark mark-late\"").count(), 1, "une seule ligne en retard");
-    assert!(open.contains(">En retard</span>") && open.contains(">Bientôt en retard</span>"), "{open}");
+    assert_eq!(open.matches("class=\"mark mark-soon\"").count(), 1, "une seule ligne bientôt en retard");
+    assert!(open.contains("</svg>En retard</span>") && open.contains("</svg>Bientôt en retard</span>"), "{open}");
     Ok(())
 }
