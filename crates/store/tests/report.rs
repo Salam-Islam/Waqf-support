@@ -3,10 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use domain::Timestamp;
+use domain::authz::CanIngest;
+use domain::decide::{Command, State, decide};
+use domain::{ConversationId, Timestamp};
 use domain::report::{Period, Targets, WeekFigures};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use store::conversation::{Change, PgRepo};
 use store::report::{self, ReportError};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -217,12 +220,12 @@ async fn ac_p2_t6a_reopen_within_7_days_counted_once() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let twice = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &twice, M + HOUR).await?;
-    event(&pool, &twice, M + DAY, "open", None).await?;
+    writes(&pool, &twice, M + DAY).await?;
     resolve_by_agent(&pool, &twice, M + 2 * DAY).await?;
-    event(&pool, &twice, M + 3 * DAY, "open", None).await?;
+    writes(&pool, &twice, M + 3 * DAY).await?;
     let late = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &late, M + HOUR).await?;
-    event(&pool, &late, M + HOUR + 7 * DAY + 1, "open", None).await?;
+    writes(&pool, &late, M + HOUR + 7 * DAY + 1).await?;
     let linked = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &linked, M + HOUR).await?;
     let next = conv(&pool, M + 2 * DAY, "email", false, None).await?;
@@ -256,54 +259,98 @@ async fn ac_p2_t6a_team_resolution_after_auto_resolution_counted() -> R {
     Ok(())
 }
 
-/// Relecture de la PR 305 (SPEC F-REPORT-1.6, « rouverte par le client ») : un agent qui rouvre n'est pas un retour.
+/// Un message du client, tel que la réception l'écrit dans le journal (`MessageReceived`, charge vide, par le système).
+async fn writes(pool: &PgPool, id: &str, at: i64) -> R {
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         VALUES ($1::uuid, 'MessageReceived', '{}'::jsonb, 'system', 'epoch'::timestamptz + $2 * interval '1 microsecond')",
+    )
+    .bind(id)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Échec définitif d'une réponse (PR 304) : `PublicReplyFailed` et passage à « ouverte » au même instant, par le système.
+async fn send_failed(pool: &PgPool, id: &str, at: i64) -> R {
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+         VALUES ($1::uuid, 'PublicReplyFailed', '{}'::jsonb, 'system', 'epoch'::timestamptz + $2 * interval '1 microsecond')",
+    )
+    .bind(id)
+    .bind(at)
+    .execute(pool)
+    .await?;
+    moved(pool, id, at, "open", "system", None).await
+}
+
+/// Relecture de la PR 305 (règle de l'architecte) : la demande rouverte par un agent, puis le client écrit : compté,
+/// même si le statut était déjà « ouverte ». Message reçu par le vrai chemin (`decide`, puis `PgRepo::commit`).
 #[tokio::test]
-async fn ac_p2_t6a_reopen_by_agent_not_counted() -> R {
+async fn ac_p2_t6a_client_writes_after_agent_reopen_counted() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let id = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &id, M + HOUR).await?;
     moved(&pool, &id, M + DAY, "open", "agent", None).await?;
+    let app = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(pool.connect_options().as_ref().clone().options([("role", "app_rw")]))
+        .await?;
+    let repo = PgRepo::new(app);
+    let state = State::Opened(Box::new(repo.load(ConversationId::parse(&id)?).await?.ok_or("demande absente")?));
+    let now = Timestamp::from_unix_micros(M + 2 * DAY)?;
+    let decided = decide(&state, Command::ReceiveMessage { cap: CanIngest::for_reception_job() }, now)?;
+    repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
-    assert_eq!((week.resolution.count, week.reopened), (1, 0));
+    assert_eq!((week.resolution.count, week.reopened), (1, 1));
     Ok(())
 }
 
-/// Relecture de la PR 305 : le réveil d'une demande reportée (minuterie, à l'échéance) n'est pas un retour du client ;
-/// un message du client avant l'échéance du report, si.
+/// Relecture de la PR 305 : l'envoi d'une réponse échoue (la demande redevient « ouverte »), puis le client écrit :
+/// compté.
 #[tokio::test]
-async fn ac_p2_t6a_wake_of_snoozed_not_counted() -> R {
+async fn ac_p2_t6a_client_writes_after_send_failure_counted() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
+    let id = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &id, M + HOUR).await?;
+    send_failed(&pool, &id, M + DAY).await?;
+    writes(&pool, &id, M + 2 * DAY).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.reopened), (1, 1));
+    Ok(())
+}
+
+/// Relecture de la PR 305 : sans message du client, rien n'est un retour, ni un agent qui rouvre, ni le réveil d'une
+/// demande reportée, ni l'échec d'un envoi.
+#[tokio::test]
+async fn ac_p2_t6a_reopen_without_client_message_not_counted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let reopened = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &reopened, M + HOUR).await?;
+    moved(&pool, &reopened, M + DAY, "open", "agent", None).await?;
     let woken = conv(&pool, M, "email", false, None).await?;
     resolve_by_agent(&pool, &woken, M + HOUR).await?;
     moved(&pool, &woken, M + 2 * HOUR, "open", "agent", None).await?;
     moved(&pool, &woken, M + 3 * HOUR, "snoozed", "agent", Some(M + DAY)).await?;
     moved(&pool, &woken, M + DAY, "open", "system", None).await?;
-    let written = conv(&pool, M, "email", false, None).await?;
-    resolve_by_agent(&pool, &written, M + HOUR).await?;
-    moved(&pool, &written, M + 2 * HOUR, "open", "agent", None).await?;
-    moved(&pool, &written, M + 3 * HOUR, "snoozed", "agent", Some(M + DAY)).await?;
-    moved(&pool, &written, M + 12 * HOUR, "open", "system", None).await?;
+    let failed = conv(&pool, M, "email", false, None).await?;
+    resolve_by_agent(&pool, &failed, M + HOUR).await?;
+    send_failed(&pool, &failed, M + DAY).await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
-    assert_eq!((week.resolution.count, week.reopened), (2, 1));
+    assert_eq!((week.resolution.count, week.reopened), (3, 0));
     Ok(())
 }
 
-/// Une réponse définitivement en échec rouvre la demande (PR 304, `PublicReplyFailed` et passage à « ouverte » au même
-/// instant, par le système) : ce n'est pas un retour du client.
+/// Relecture de la PR 305 : le client écrit au 8e jour après la résolution : hors fenêtre, non compté ; le client qui
+/// avait écrit avant la résolution ne compte pas non plus.
 #[tokio::test]
-async fn ac_p2_t6a_send_failure_reopen_not_counted() -> R {
+async fn ac_p2_t6a_client_writes_on_8th_day_not_counted() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let id = conv(&pool, M, "email", false, None).await?;
+    writes(&pool, &id, M + HOUR / 2).await?;
     resolve_by_agent(&pool, &id, M + HOUR).await?;
-    sqlx::query(
-        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
-         VALUES ($1::uuid, 'PublicReplyFailed', '{}'::jsonb, 'system', 'epoch'::timestamptz + $2 * interval '1 microsecond')",
-    )
-    .bind(&id)
-    .bind(M + DAY)
-    .execute(&pool)
-    .await?;
-    moved(&pool, &id, M + DAY, "open", "system", None).await?;
+    writes(&pool, &id, M + HOUR + 7 * DAY + 1).await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
     assert_eq!((week.resolution.count, week.reopened), (1, 0));
     Ok(())
@@ -351,7 +398,7 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
                 CASE WHEN number % 4 = 0 THEN 'system' ELSE 'agent' END), 'system', created_at + interval '30 hours'
          FROM conversations WHERE status = 'resolved'
          UNION ALL
-         SELECT id, 'StatusChanged', '{\"status\": \"open\"}'::jsonb, 'system', created_at + interval '50 hours'
+         SELECT id, 'MessageReceived', '{}'::jsonb, 'system', created_at + interval '50 hours'
          FROM conversations WHERE number % 25 = 1
          UNION ALL
          SELECT id, 'StatusChanged', '{\"status\": \"closed\"}'::jsonb, 'system', created_at + interval '40 days'

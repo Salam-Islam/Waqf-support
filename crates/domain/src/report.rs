@@ -119,8 +119,8 @@ impl Channel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolution {
     pub at: Timestamp,
-    /// Premier retour à « ouverte » par un message du client après cette résolution (ni un agent qui rouvre, ni le
-    /// réveil d'une demande reportée).
+    /// Premier message du client (`MessageReceived`) après cette résolution, quel que soit le statut à ce moment (un
+    /// agent qui rouvre ou le réveil d'une demande reportée ne sont pas des messages).
     pub reopened: Option<Timestamp>,
     /// Première demande liée à celle-ci (`previous_conversation_id`), ouverte après cette résolution.
     pub follow_up: Option<Timestamp>,
