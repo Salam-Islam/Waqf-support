@@ -126,7 +126,8 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - Surveillance : taux de bounce > 2 % sur 24 h ou plainte → alerte.
 
 ### 4.4 Échecs et doublons
-- Erreur SMTP permanente (5xx) → `PublicReplyFailed`, alerte à l'agent, pas de relance.
+- Erreur SMTP permanente (5xx), relances épuisées ou résultat inconnu → événement `PublicReplyFailed`, pas de relance. La demande revient à « ouverte » si elle ne l'était plus
+  (en attente, reportée, résolue), donc dans la file de l'équipe, et les pages ouvertes se relisent (`conv_changed`). Aucune annonce n'est envoyée à l'auteur.
 - Erreur temporaire (4xx, réseau) → relance avec backoff.
 - **Copie dans « Envoyés »** : si `sent_copy = append`, l'application dépose la copie par `IMAP APPEND` après un envoi réussi (pour que l'historique reste complet dans le webmail).
 - **Résultat inconnu** (coupure ou délai APRÈS le début du contenu, `DATA`) : le message n'est **jamais relancé automatiquement**, parce qu'il a peut-être déjà

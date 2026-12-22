@@ -4,7 +4,7 @@
 
 use domain::audit::{AuditActor, AuditEntry};
 use domain::conversation::{Actor, ConversationStatus, DomainError, Priority};
-use domain::decide::{Conversation, Decided, Event, State, apply};
+use domain::decide::{Conversation, Decided, Event, SinceQueued, State, apply};
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version, limits};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
@@ -173,6 +173,7 @@ fn actor_json(actor: Actor) -> (&'static str, Option<String>) {
 pub fn event_record(event: &Event) -> (&'static str, Value) {
     match event {
         Event::ConversationOpened { id } => ("ConversationOpened", json!({ "conversation_id": id.to_string() })),
+        Event::MessageReceived => ("MessageReceived", json!({})),
         Event::InternalNoteAdded { author } => ("InternalNoteAdded", json!({ "author_id": author.to_string() })),
         Event::Untagged { tag } => ("Untagged", json!({ "tag_id": tag.as_uuid().to_string() })),
         Event::Assigned { agent } => ("Assigned", json!({ "agent_id": agent.to_string() })),
@@ -183,6 +184,7 @@ pub fn event_record(event: &Event) -> (&'static str, Value) {
             ("PublicReplyQueued", json!({ "author_id": author.to_string(), "message_id": message.to_string() }))
         }
         Event::PublicReplySent { message } => ("PublicReplySent", json!({ "message_id": message.to_string() })),
+        Event::PublicReplyFailed { message } => ("PublicReplyFailed", json!({ "message_id": message.to_string() })),
         Event::StatusChanged { to } => {
             let c = StatusColumns::of(to, None);
             let mut payload = Map::new();
@@ -406,14 +408,65 @@ impl PgRepo {
         tx.commit().await?;
         Ok(Some(committed))
     }
+
+    /// Écrit le changement de statut demandé avec la réponse `reply` (macro, P1-T12e3) comme `commit`, sauf si quelque
+    /// chose attend l'équipe depuis la mise en file de cette réponse : `None`, rien n'est écrit. Contrôlé sous le verrou
+    /// de la ligne, dans la transaction d'écriture.
+    pub async fn commit_after_reply(
+        &self,
+        change: Change<'_>,
+        reply: &MessageId,
+    ) -> Result<Option<Committed>, RepoError> {
+        let (actor, expected) = writable(&change)?;
+        let id = change.decided.conversation().to_string();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
+        if since_queued(&mut tx, &id, reply).await? == SinceQueued::NeedsTeam {
+            return Ok(None);
+        }
+        let committed = write_change(&mut tx, change, actor, expected).await?;
+        tx.commit().await?;
+        Ok(Some(committed))
+    }
+}
+
+/// Ce qui est entré dans la demande depuis la mise en file de la réponse `reply` : un message du client, ou l'échec d'une
+/// autre réponse qui n'est toujours pas partie. L'ordre est celui des écritures, pas celui des dates : l'identifiant de la
+/// réponse et ceux du journal sont des `uuidv7()` de la même base, tirés à l'écriture. Un message entré entre le tirage de
+/// l'identifiant et la mise en file fait refuser celle-ci (version périmée). L'appelant tient le verrou de la demande.
+pub(crate) async fn since_queued(
+    tx: &mut PgConnection,
+    conversation: &str,
+    reply: &MessageId,
+) -> Result<SinceQueued, RepoError> {
+    let needs_team: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM conversation_events e
+                        WHERE e.conversation_id = $1::uuid AND e.id > $2::uuid
+                          AND (e.type = 'MessageReceived'
+                               OR (e.type = 'PublicReplyFailed' AND EXISTS (
+                                     SELECT 1 FROM messages m WHERE m.id = (e.payload->>'message_id')::uuid
+                                        AND m.id <> $2::uuid AND m.delivery = 'failed'))))",
+    )
+    .bind(conversation)
+    .bind(reply.to_string())
+    .fetch_one(tx)
+    .await?;
+    Ok(if needs_team { SinceQueued::NeedsTeam } else { SinceQueued::Nothing })
+}
+
+/// Prévient les pages ouvertes au COMMIT (temps réel, P1-T8c) que la demande `id` a changé.
+pub(crate) async fn notify(tx: &mut PgConnection, id: &str) -> Result<(), RepoError> {
+    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(id).execute(tx).await?;
+    Ok(())
 }
 
 /// Ce que `PgRepo::commit` exige d'une décision avant d'ouvrir la transaction : l'auteur et la version attendue.
 fn writable(change: &Change<'_>) -> Result<(AuditActor, Version), RepoError> {
     let decided = change.decided;
     // Une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
-    let tagged =
-        decided.events().iter().any(|e| matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. }));
+    let tagged = decided.events().iter().any(|e| {
+        matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } | Event::PublicReplyFailed { .. })
+    });
     let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
         return Err(RepoError::Unsupported);
     };
@@ -519,7 +572,7 @@ pub(crate) async fn write_change(
         .await?;
     }
     // La notification ne part qu'au COMMIT ; l'audit vient en dernier, pour tenir le verrou de chaîne le moins longtemps.
-    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;
+    notify(tx, &id).await?;
     if let Some(entry) = change.audit {
         audit::append(tx, entry).await?;
     }
