@@ -573,3 +573,27 @@ async fn ac_p2_t10_releve_during_the_listing_clears_the_mark() -> TestResult {
     assert_eq!(done.latest.waiting, 0);
     Ok(())
 }
+
+/// Un dossier sauté garde son propre repère, pas celui de l'autre dossier : ici, les indésirables (jamais relevés)
+/// gardent le leur quand ils sont inondés, alors que la relève a dépassé celui de la réception.
+#[tokio::test]
+async fn ac_p2_t10_skipped_folder_keeps_its_own_mark() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'Junk'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let before = Fake { arrived: T0 - 3_600_000_000, ..Fake::new(Ok(vec![1, 3])) };
+    pass(&app, |_: &MailboxConfig| Ok(Shared(&before)), &clock(std::time::Duration::ZERO)?).await?;
+    sqlx::query("UPDATE mailboxes SET last_uid = 3").execute(&pool).await?;
+    let flooded = Fake { junk: Some(SourceError::TooMany), ..Fake::new(Ok(vec![1, 3])) };
+    let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&flooded)), &clock(RECONCILE_PERIOD)?).await?;
+    assert_eq!(done.latest.waiting, 1);
+    let folders: Vec<String> = sqlx::query_scalar(
+        "SELECT p.folder FROM reconcile_pending p JOIN reconcile_reports r ON r.id = p.report_id
+         ORDER BY r.ran_at DESC LIMIT 1",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(folders, ["junk"]);
+    Ok(())
+}
