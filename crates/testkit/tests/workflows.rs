@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -402,4 +403,81 @@ fn ac_p2_t2a_mutants_on_pr_diff() -> TestResult {
     assert!(recipe.contains("if [ ! -f target/mutants.out/missed.txt ]"), "pas de bilan : échec, jamais succès");
     assert!(recipe.contains("rm -rf target/mutants.out"), "le bilan d'un passage précédent n'est jamais relu");
     Ok(())
+}
+
+/// Revue DevOps (P2-T22c) : Renovate voit aussi les outils de `tools.toml` et les images d'outils des workflows (Trivy,
+/// BuildKit), que ses gestionnaires ordinaires ne lisent pas. Chaque ligne à suivre doit être prise par un gestionnaire
+/// `regex` de `renovate.json` (expression rejouée avec `grep -E`, groupes nommés ramenés à des groupes simples).
+#[test]
+fn ac_p2_t22c_renovate_sees_every_tool() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let renovate: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("renovate.json"))?)?;
+    let managers =
+        renovate.get("customManagers").and_then(serde_json::Value::as_array).ok_or("customManagers absent")?;
+    let mut tracked: Vec<(String, String)> = Vec::new();
+    let tools = fs::read_to_string(root.join("tools.toml"))?;
+    for line in tools.lines().filter(|l| l.contains(" = \"")) {
+        tracked.push(("tools.toml".to_owned(), line.to_owned()));
+    }
+    for (path, text) in workflows()? {
+        let name = format!(".github/workflows/{}", path.file_name().and_then(|n| n.to_str()).ok_or("nom")?);
+        for line in text.lines().filter(|l| l.trim_start().split(':').next().is_some_and(|k| k.ends_with("_IMAGE"))) {
+            tracked.push((name.clone(), line.to_owned()));
+        }
+    }
+    assert!(tracked.len() >= 8, "lignes à suivre : {tracked:?}");
+    for (file, line) in &tracked {
+        let covered = managers.iter().any(|m| {
+            let files = m.get("managerFilePatterns").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+            let file_ok = files.iter().filter_map(serde_json::Value::as_str).any(|p| {
+                let re = p.trim_matches('/');
+                Command::new("grep").args(["-qE", re]).stdin_text(file)
+            });
+            let strings = m.get("matchStrings").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+            file_ok
+                && strings.iter().filter_map(serde_json::Value::as_str).any(|s| {
+                    let re = plain_groups(s);
+                    Command::new("grep").args(["-qE", &re]).stdin_text(line)
+                })
+        });
+        assert!(covered, "{file} : ligne non suivie par Renovate : {line}");
+    }
+    // Les images restent épinglées par digest : le gestionnaire des workflows lit et réécrit le digest.
+    let images = managers.iter().filter(|m| m.get("datasourceTemplate") == Some(&serde_json::json!("docker")));
+    assert!(
+        images
+            .flat_map(|m| m.get("matchStrings").and_then(serde_json::Value::as_array).cloned().unwrap_or_default())
+            .all(|s| s.as_str().is_some_and(|s| s.contains("(?<currentDigest>")))
+    );
+    Ok(())
+}
+
+/// `(?<nom>…)` (groupe nommé de Renovate) devient `(…)`, que `grep -E` comprend.
+fn plain_groups(re: &str) -> String {
+    let mut out = String::new();
+    let mut rest = re;
+    while let Some(i) = rest.find("(?<") {
+        out.push_str(rest.get(..i).unwrap_or(""));
+        out.push('(');
+        let after = rest.get(i + 3..).unwrap_or("");
+        rest = after.split_once('>').map_or("", |(_, r)| r);
+    }
+    out.push_str(rest);
+    out
+}
+
+trait StdinText {
+    fn stdin_text(&mut self, text: &str) -> bool;
+}
+
+impl StdinText for Command {
+    /// Lance la commande avec `text` sur l'entrée standard ; vrai si elle réussit.
+    fn stdin_text(&mut self, text: &str) -> bool {
+        use std::io::Write;
+        let Ok(mut child) = self.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn() else {
+            return false;
+        };
+        let wrote = child.stdin.take().is_some_and(|mut s| s.write_all(format!("{text}\n").as_bytes()).is_ok());
+        wrote && child.wait().is_ok_and(|s| s.success())
+    }
 }
