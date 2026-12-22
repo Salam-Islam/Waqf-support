@@ -683,6 +683,8 @@ pub const BOT_BUTTONS_MAX: usize = 9;
 pub const BOT_SUB_EXITS_MAX: usize = 9;
 pub const BOT_TRIGGER_PATHS_MAX: usize = 10;
 pub const BOT_TRIGGER_PATH_MAX_CHARS: usize = 200;
+/// Adresse de la page visitée, en octets au plus (un titre arabe encodé prend 6 octets par lettre) ; au-delà, inconnue.
+pub const BOT_VISIT_PAGE_MAX_BYTES: usize = 8 * KIB;
 pub const BOT_PROMPT_CODE_MAX_CHARS: usize = 32;
 /// Conseils du graphe (« prêt » ne bloque pas) : marche longue, parcours chargé.
 pub const BOT_DEPTH_ADVICE: usize = 6;

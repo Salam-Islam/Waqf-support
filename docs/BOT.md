@@ -377,7 +377,7 @@ décrivent le cas d'un seul parcours ; ils seront réécrits sur le graphe avec 
   Condition (langue, page, canal, heures d'ouverture, « Sinon » obligatoire, 6 branches). Refusés : question libre, appel d'un service, IA.
 - Chaque **sortie** porte un lien au plus, vers un bloc du même parcours. Les boutons fixes restent ajoutés par le moteur (§3).
 - **Déclencheur** : conjonction de critères en liste fermée : canal (bouton du site, application), préfixes de chemin pris dans la liste des
-  sites autorisés (10 au plus), langues. Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
+  sites autorisés (10 au plus), langues. De la page visitée, seul le début lisible compte (« /ar/ » pour un titre arabe encodé). Ni cookie, ni identifiant, ni historique du visiteur. Le serveur choisit le parcours (fonction pure
   unique, aussi utilisée par l'outil « Qui voit quoi ? ») ; un parcours arrêté ou absent donne la même réponse publique : le formulaire.
 
 ### Règles du graphe (s'ajoutent à la §4)
