@@ -266,11 +266,19 @@ pub(crate) async fn read(conn: &mut PgConnection, id: &str) -> Result<Option<Con
     Ok(Some(conversation.map_err(|_| RepoError::Corrupt)?))
 }
 
-/// Une demande reportée et son échéance : sert aussi de repère pour lire la page suivante (`PgRepo::due_snoozed`).
+/// Une demande et l'instant qui la classe : l'échéance de son report (`PgRepo::due_snoozed`), ou le début de son statut
+/// (`PgRepo::due_aged`). Sert aussi de repère pour lire la page suivante.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Due {
     pub id: ConversationId,
     pub until: Timestamp,
+}
+
+/// Statut qui a une échéance automatique (P2-T4, F-CONV-4) : en attente du client, ou résolue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aging {
+    Pending,
+    Resolved,
 }
 
 /// Dépôt des conversations. Le pool agit en `app_rw`.
@@ -306,6 +314,38 @@ impl PgRepo {
         .await?;
         let due = |(id, until): &(String, Option<i64>)| {
             Ok(Due { id: ConversationId::parse(id).map_err(|_| RepoError::Corrupt)?, until: timestamp(*until)? })
+        };
+        rows.iter().map(due).collect()
+    }
+
+    /// Demandes dans le statut `status` depuis `cutoff` au plus tard (P2-T4), la plus ancienne d'abord, au plus `limit`,
+    /// strictement après `after` s'il est donné. Une simple présélection : c'est `decide` qui juge l'échéance.
+    pub async fn due_aged(
+        &self,
+        status: Aging,
+        cutoff: Timestamp,
+        after: Option<Due>,
+        limit: u16,
+    ) -> Result<Vec<Due>, RepoError> {
+        let status = match status {
+            Aging::Pending => "pending",
+            Aging::Resolved => "resolved",
+        };
+        let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
+            "SELECT id::text, (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations
+             WHERE status = $1::conv_status AND status_since <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
+               AND ($3::bigint IS NULL OR (status_since, id) > ('epoch'::timestamptz + $3 * interval '1 microsecond', $4::uuid))
+             ORDER BY status_since, id LIMIT $5",
+        )
+        .bind(status)
+        .bind(cutoff.as_unix_micros())
+        .bind(after.map(|due| due.until.as_unix_micros()))
+        .bind(after.map(|due| due.id.to_string()))
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        let due = |(id, since): &(String, Option<i64>)| {
+            Ok(Due { id: ConversationId::parse(id).map_err(|_| RepoError::Corrupt)?, until: timestamp(*since)? })
         };
         rows.iter().map(due).collect()
     }

@@ -188,6 +188,83 @@ fn ac_p2_t4_wake_refused_when_not_snoozed() {
     }
 }
 
+/// Une heure, en microsecondes.
+const HOUR: i64 = 3_600_000_000;
+
+/// P2-T4 (AC-CONV-2, F-CONV-4) : 168 h pile après la dernière réponse envoyée, une demande en attente du client passe
+/// à Résolue, au nom du système.
+#[test]
+fn ac_p2_t4_auto_resolve_at_168_hours() {
+    let pending = with_status(ConversationStatus::Pending { since: t(HOUR) });
+    let due = t(HOUR + 168 * HOUR);
+    let resolved = ConversationStatus::Resolved { at: due, by: Actor::System };
+    assert_eq!(decide_events(&pending, Command::AutoResolve, due), Ok(vec![Event::StatusChanged { to: resolved }]));
+    assert_eq!(decide(&pending, Command::AutoResolve, due).map(|d| d.actor()), Ok(Actor::System));
+}
+
+/// AC-CONV-2, juste avant : une microseconde avant les 168 h, rien ne change.
+#[test]
+fn ac_p2_t4_auto_resolve_refused_just_before_168_hours() {
+    let pending = with_status(ConversationStatus::Pending { since: t(HOUR) });
+    let got = decide_events(&pending, Command::AutoResolve, t(HOUR + 168 * HOUR - 1));
+    assert_eq!(got, Err(DomainError::InvalidTransition));
+}
+
+#[test]
+fn ac_p2_t4_auto_resolve_refused_when_not_pending() {
+    for status in statuses().into_iter().filter(|s| !matches!(s, ConversationStatus::Pending { .. })) {
+        let got = decide_events(&with_status(status), Command::AutoResolve, Timestamp::MAX);
+        assert_eq!(got, Err(DomainError::InvalidTransition), "{status:?}");
+    }
+}
+
+/// F-CONV-4 : 720 h pile après sa résolution (par un agent ou par le système), une demande passe à Fermée.
+#[test]
+fn ac_p2_t4_auto_close_at_720_hours() {
+    for by in [Actor::Agent(agent(1)), Actor::System] {
+        let resolved = with_status(ConversationStatus::Resolved { at: t(HOUR), by });
+        let due = t(HOUR + 720 * HOUR);
+        let closed = Ok(vec![Event::StatusChanged { to: ConversationStatus::Closed { at: due } }]);
+        assert_eq!(decide_events(&resolved, Command::AutoClose, due), closed, "{by:?}");
+        assert_eq!(decide(&resolved, Command::AutoClose, due).map(|d| d.actor()), Ok(Actor::System));
+    }
+}
+
+#[test]
+fn ac_p2_t4_auto_close_refused_just_before_720_hours() {
+    let resolved = with_status(ConversationStatus::Resolved { at: t(HOUR), by: Actor::System });
+    let got = decide_events(&resolved, Command::AutoClose, t(HOUR + 720 * HOUR - 1));
+    assert_eq!(got, Err(DomainError::InvalidTransition));
+}
+
+#[test]
+fn ac_p2_t4_auto_close_refused_when_not_resolved() {
+    for status in statuses().into_iter().filter(|s| !matches!(s, ConversationStatus::Resolved { .. })) {
+        let got = decide_events(&with_status(status), Command::AutoClose, Timestamp::MAX);
+        assert_eq!(got, Err(DomainError::InvalidTransition), "{status:?}");
+    }
+}
+
+/// K8 (cas limites ; la preuve est `kani_sla_no_overflow`) : l'échéance est le départ plus le délai.
+#[test]
+fn ac_p2_t4_deadline_adds_delay() {
+    let delay = std::time::Duration::from_hours(168);
+    assert_eq!(crate::sla::deadline(t(HOUR), delay), Some(t(HOUR + 168 * HOUR)));
+}
+
+/// Au-delà du plus grand instant représentable, pas d'échéance (ni débordement ni échéance avancée) : la demande n'est
+/// jamais résolue ni fermée trop tôt, même à `Timestamp::MAX`.
+#[test]
+fn ac_p2_t4_deadline_beyond_max_never_due() {
+    let late = t(Timestamp::MAX.as_unix_micros() - HOUR);
+    assert_eq!(crate::sla::deadline(late, std::time::Duration::from_hours(168)), None);
+    assert_eq!(crate::sla::deadline(late, std::time::Duration::MAX), None);
+    let pending = with_status(ConversationStatus::Pending { since: late });
+    assert_eq!(decide_events(&pending, Command::AutoResolve, Timestamp::MAX), Err(DomainError::InvalidTransition));
+    let resolved = with_status(ConversationStatus::Resolved { at: late, by: Actor::System });
+    assert_eq!(decide_events(&resolved, Command::AutoClose, Timestamp::MAX), Err(DomainError::InvalidTransition));
+}
+
 #[test]
 fn ac_p0_t3_snooze_must_be_in_future() {
     let state = opened();
@@ -302,6 +379,8 @@ enum Spec {
     Reopen,
     Unsnooze,
     Wake,
+    AutoResolve,
+    AutoClose,
     MarkSpam(u128),
     NotSpam(u128),
     SystemSpam,
@@ -323,6 +402,8 @@ impl Spec {
             Spec::Reopen => Command::Reopen { cap: handler(2) },
             Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
             Spec::Wake => Command::WakeSnoozed,
+            Spec::AutoResolve => Command::AutoResolve,
+            Spec::AutoClose => Command::AutoClose,
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::NotSpam(n) => Command::NotSpam { cap: admin(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },
@@ -352,6 +433,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         Just(Spec::Reopen),
         Just(Spec::Unsnooze),
         Just(Spec::Wake),
+        Just(Spec::AutoResolve),
+        Just(Spec::AutoClose),
         (1_u128..4).prop_map(Spec::MarkSpam),
         (1_u128..4).prop_map(Spec::NotSpam),
         Just(Spec::SystemSpam),

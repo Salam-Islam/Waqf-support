@@ -7,7 +7,7 @@ use domain::authz::can_assign;
 use domain::decide::{Command, State, decide};
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Timestamp, limits};
-use jobs::timers::{Woken, wake_pass};
+use jobs::timers::{Aged, Woken, auto_status_pass, wake_pass};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo};
@@ -308,5 +308,175 @@ async fn ac_p2_t4_wake_yields_to_concurrent_agent_write(pool: PgPool) -> TestRes
     held.commit().await?;
     assert_eq!(waker.await??, Woken::default(), "version périmée : ni réveil ni échec");
     assert_eq!(status(&pool, id).await?, "snoozed");
+    Ok(())
+}
+
+/// P2-T4 : une demande dans le statut `status` (`pending`, ou `resolved` par le système) depuis `since_s` secondes après
+/// `NOW`, insérée par le superutilisateur (version 0).
+async fn aged(pool: &PgPool, status: &str, since_s: i64) -> TestResult<ConversationId> {
+    let id: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind)
+         SELECT id, 'email', $1::conv_status, 'epoch'::timestamptz + $2 * interval '1 microsecond',
+                CASE WHEN $1 = 'resolved' THEN 'system' END
+         FROM c RETURNING id::text",
+    )
+    .bind(status)
+    .bind(at(since_s)?.as_unix_micros())
+    .fetch_one(pool)
+    .await?;
+    Ok(ConversationId::parse(&id)?)
+}
+
+const HOUR_S: i64 = 3600;
+
+/// Le dernier événement écrit (type, auteur) et la version de la demande.
+async fn last_event(pool: &PgPool) -> TestResult<(String, String, i64)> {
+    Ok(sqlx::query_as(
+        "SELECT e.type, e.actor_kind, c.version FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id
+         ORDER BY e.at DESC, e.id DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// AC-CONV-2 : avec une horloge simulée, une seconde avant les 168 h rien ne change ; à 168 h la demande en attente
+/// passe à Résolue au nom du système, sans rien envoyer ; le passage suivant n'a plus rien à faire.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_pending_resolved_after_168_hours(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let id = aged(&pool, "pending", 0).await?;
+
+    assert_eq!(auto_status_pass(&repo, at(168 * HOUR_S - 1)?, 100).await?, Aged::default(), "juste avant");
+    assert_eq!(status(&pool, id).await?, "pending");
+
+    assert_eq!(auto_status_pass(&repo, at(168 * HOUR_S)?, 100).await?, Aged { resolved: 1, closed: 0, failed: 0 });
+    assert_eq!(status(&pool, id).await?, "resolved");
+    assert_eq!(last_event(&pool).await?, ("StatusChanged".into(), "system".into(), 1), "au nom du système");
+    let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox").fetch_one(&pool).await?;
+    assert_eq!(outbox, 0, "aucun email ne part à l'auto-résolution");
+
+    assert_eq!(auto_status_pass(&repo, at(169 * HOUR_S)?, 100).await?, Aged::default(), "rejoué : rien à refaire");
+    Ok(())
+}
+
+/// F-CONV-4 : une demande résolue passe à Fermée à 720 h, pas une seconde avant.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_resolved_closed_after_720_hours(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let id = aged(&pool, "resolved", 0).await?;
+
+    assert_eq!(auto_status_pass(&repo, at(720 * HOUR_S - 1)?, 100).await?, Aged::default(), "juste avant");
+    assert_eq!(status(&pool, id).await?, "resolved");
+
+    assert_eq!(auto_status_pass(&repo, at(720 * HOUR_S)?, 100).await?, Aged { resolved: 0, closed: 1, failed: 0 });
+    assert_eq!(status(&pool, id).await?, "closed");
+    assert_eq!(last_event(&pool).await?, ("StatusChanged".into(), "system".into(), 1), "au nom du système");
+    Ok(())
+}
+
+/// Une demande en attente et une résolue, toutes deux dues, dans le même passage ; une demande ouverte n'est pas touchée.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_status_leaves_open_alone(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let pending = aged(&pool, "pending", 0).await?;
+    let resolved = aged(&pool, "resolved", 0).await?;
+    let open = aged(&pool, "open", 0).await?;
+
+    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100).await?;
+    assert_eq!(done, Aged { resolved: 1, closed: 1, failed: 0 });
+    assert_eq!(
+        (status(&pool, pending).await?, status(&pool, resolved).await?, status(&pool, open).await?),
+        ("resolved".into(), "closed".into(), "open".into())
+    );
+    Ok(())
+}
+
+/// Une demande que la base refuse d'écrire est comptée en échec et ne retient pas les suivantes.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_status_continues_after_one_refused_write(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let broken = aged(&pool, "pending", 0).await?;
+    let healthy = aged(&pool, "pending", 10).await?;
+    let broken_resolved = aged(&pool, "resolved", 0).await?;
+    break_updates(&pool, broken, "P0001").await?;
+    sqlx::query("INSERT INTO test_broken (id, code) VALUES ($1::uuid, 'P0001')")
+        .bind(broken_resolved.to_string())
+        .execute(&pool)
+        .await?;
+    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100).await?;
+    assert_eq!(done, Aged { resolved: 1, closed: 0, failed: 2 }, "un échec par phase, les deux comptés");
+    assert_eq!((status(&pool, broken).await?, status(&pool, healthy).await?), ("pending".into(), "resolved".into()));
+    assert_eq!(status(&pool, broken_resolved).await?, "resolved");
+    Ok(())
+}
+
+/// Base en panne : le passage s'arrête et le dit.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_status_stops_on_database_outage(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let broken = aged(&pool, "resolved", 0).await?;
+    break_updates(&pool, broken, "08006").await?;
+    let stopped = auto_status_pass(&repo, at(800 * HOUR_S)?, 100).await;
+    assert!(stopped.as_ref().is_err_and(store::conversation::RepoError::is_outage), "{stopped:?}");
+    Ok(())
+}
+
+/// Le contact répond entre la lecture et l'écriture de l'auto-résolution : son message (nouvelle version, demande
+/// rouverte) l'emporte, sans échec compté.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_resolve_yields_to_contact_message(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let id = aged(&pool, "pending", 0).await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+        .bind(id.to_string())
+        .execute(&mut *held)
+        .await?;
+    let resolver = {
+        let (repo, now) = (repo.clone(), at(168 * HOUR_S)?);
+        tokio::spawn(async move { auto_status_pass(&repo, now, 100).await })
+    };
+    let mut blocked = false;
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if waiting > 0 {
+            blocked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(blocked, "l'auto-résolution n'a jamais attendu le verrou de la ligne");
+    sqlx::query("UPDATE conversations SET status = 'open', version = version + 1 WHERE id = $1::uuid")
+        .bind(id.to_string())
+        .execute(&mut *held)
+        .await?;
+    held.commit().await?;
+    assert_eq!(resolver.await??, Aged::default(), "version périmée : ni résolution ni échec");
+    assert_eq!(status(&pool, id).await?, "open");
+    Ok(())
+}
+
+/// La boucle `echeances` lit l'heure de l'horloge injectée, applique les échéances, écrit sa ligne de passage (une
+/// demande résolue et une fermée : 2), puis attend `WAKE_POLL_INTERVAL` et s'arrête sur demande.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_status_worker_runs_until_stop(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let pending = aged(&pool, "pending", 0).await?;
+    let resolved = aged(&pool, "resolved", 0).await?;
+    let early = testkit::FakeClock::new(at(168 * HOUR_S - 1)?);
+    jobs::timers::run_auto_status(&repo, &early, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(status(&pool, pending).await?, "pending");
+    let clock = testkit::FakeClock::new(at(720 * HOUR_S)?);
+    let mut pause = StopAtFirst(Vec::new());
+    let (capture, _guard) = support::Capture::install();
+    jobs::timers::run_auto_status(&repo, &clock, &mut pause).await;
+    assert_eq!((status(&pool, pending).await?, status(&pool, resolved).await?), ("resolved".into(), "closed".into()));
+    assert_eq!(pause.0, [limits::WAKE_POLL_INTERVAL]);
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "echeances")]);
     Ok(())
 }

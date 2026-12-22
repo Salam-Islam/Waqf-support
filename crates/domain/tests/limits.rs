@@ -102,3 +102,10 @@ fn ac_p1_t7_reply_files_fit_in_one_email() {
     let text = 4 * limits::REPLY_FORM_MAX_BYTES + 2 * 4 * limits::MESSAGE_BODY_MAX_CHARS + limits::MAX_HEADERS_BYTES;
     assert!(encoded + text <= limits::MAX_RAW_EMAIL_BYTES, "{encoded} + {text}");
 }
+
+/// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
+#[test]
+fn ac_p2_t4_auto_delays_match_spec() {
+    assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
+    assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
+}
