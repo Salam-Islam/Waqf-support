@@ -17,6 +17,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use crate::audit;
 use crate::bot::{self, BotStoreError};
+use crate::bot_rollback;
 
 /// Empreinte du contenu d'une future version : langues servies, plan et textes des réponses citées dans ces langues.
 /// Elle se répète pour un même contenu (retour arrière, BOT §5).
@@ -271,11 +272,6 @@ async fn publish_once(
     if draft.revision() != ask.seen.revision {
         return Err(BotStoreError::Conflict);
     }
-    // Écarts d'un retour arrière encore marqués : ils seraient remis en ligne sans que personne les ait confirmés.
-    let discarded: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bot_discarded)").fetch_one(&mut *tx).await?;
-    if discarded {
-        return Err(BotStoreError::Discarded);
-    }
     let (uses, cited) = library(&mut tx, draft.outline(), &ask.served, allowed).await?;
     let done = ready(draft.outline(), &ask.served, &uses).map_err(|_| BotStoreError::NotReady)?;
     let exchange = Exchange::new(done.outline().clone(), cited).map_err(|_| BotStoreError::Corrupt)?;
@@ -283,9 +279,16 @@ async fn publish_once(
     if content != seen {
         return Err(BotStoreError::Changed);
     }
+    let copy = Stored::of(&done, &exchange)?;
+    // Écarts d'un retour arrière ni annulés ni confirmés : ils seraient remis en ligne sans que personne l'ait voulu.
+    if bot_rollback::blocked(&mut tx, copy.texts.as_bytes()).await? {
+        return Err(BotStoreError::Discarded);
+    }
     quota(&mut tx, editor.agent(), "publish", limits::BOT_PUBLISH_PER_DAY_MAX, now).await?;
     let new = NewVersion { origin: "publish", author: Some(editor.agent()), op: Some(op), note: ask.note.as_str() };
-    let number = write_version(&mut tx, new, &Stored::of(&done, &exchange)?, &content, now).await?;
+    let number = write_version(&mut tx, new, &copy, &content, now).await?;
+    // Ce qui part en ligne est désormais voulu : les écarts annulés ne doivent pas bloquer les corrections suivantes.
+    sqlx::query("DELETE FROM bot_discarded").execute(&mut *tx).await?;
     tx.commit().await?;
     number_u64(number)
 }

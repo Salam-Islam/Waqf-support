@@ -314,6 +314,107 @@ async fn ac_p5_t3_discarded_changes_block_next_publish() -> R {
     Ok(())
 }
 
+/// Identifiants des écarts encore marqués, dans l'ordre.
+async fn marked(pool: &PgPool) -> R<Vec<i64>> {
+    let mut conn = pool.acquire().await?;
+    Ok(bot_rollback::discarded(&mut conn).await?.into_iter().map(|d| d.id).collect())
+}
+
+/// Confirme un écart avec les droits SQL de l'application.
+async fn confirm(pool: &PgPool, id: i64) -> Result<(), BotStoreError> {
+    let mut conn = pool.acquire().await.map_err(BotStoreError::from)?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await.map_err(BotStoreError::from)?;
+    let done = bot_rollback::confirm(&mut conn, &publisher().map_err(|_| BotStoreError::Corrupt)?, id).await;
+    sqlx::query("RESET ROLE").execute(&mut *conn).await.map_err(BotStoreError::from)?;
+    done
+}
+
+/// Un écart dont l'élément a retrouvé la valeur en ligne ne bloque plus ; un seul écart qui reste suffit à bloquer. Une
+/// fois en ligne, les marques sont levées et la correction passe à la mise en ligne suivante.
+#[tokio::test]
+async fn ac_p5_t3_discarded_change_undone_unblocks_publish() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    rename(&pool, 5, 2, "Connexion").await?;
+    assert_eq!(publish(&pool, 6).await, Err(BotStoreError::Discarded));
+    // Un autre texte que celui en ligne n'annule pas l'écart : personne n'a dit que la faute n'y est plus.
+    revise(&pool, 3, "Lisez [la page corrigée](lien:1).").await?;
+    assert_eq!(publish(&pool, 7).await, Err(BotStoreError::Discarded));
+    assert_eq!(marked(&pool).await?.len(), 2);
+    revise(&pool, 4, "Voir [l'aide](lien:1).").await?;
+    assert_eq!(publish(&pool, 8).await, Ok(4));
+    assert_eq!(marked(&pool).await?, Vec::<i64>::new());
+    rename(&pool, 9, 2, "Mot de passe").await?;
+    assert_eq!(publish(&pool, 10).await, Ok(5));
+    Ok(())
+}
+
+/// Chaque écart se confirme un par un, une seule fois, avec une ligne d'audit sans texte ; la mise en ligne reprend
+/// quand il n'en reste plus. Un nouveau retour redemande tout.
+#[tokio::test]
+async fn ac_p5_t3_discarded_changes_confirmed_one_by_one() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    assert_eq!(rollback(&pool, 4, 1).await?, 3);
+    let mut conn = pool.acquire().await?;
+    let list = bot_rollback::discarded(&mut conn).await?;
+    let seen: Vec<_> = list
+        .iter()
+        .map(|d| (d.change.as_str(), d.topic, d.place.as_deref(), d.response.as_deref(), d.lang.as_deref()))
+        .collect();
+    assert_eq!(
+        seen,
+        [("text", Some(2), Some("label"), None, Some("fr")), ("response", None, None, Some(R1), Some("fr"))]
+    );
+    let ids = marked(&pool).await?;
+    let (first, second) = (*ids.first().ok_or("aucun écart")?, *ids.last().ok_or("aucun écart")?);
+    assert_eq!(confirm(&pool, first).await, Ok(()));
+    assert_eq!(confirm(&pool, first).await, Err(BotStoreError::Conflict));
+    assert_eq!(marked(&pool).await?, [second]);
+    assert_eq!(publish(&pool, 5).await, Err(BotStoreError::Discarded));
+    assert_eq!(confirm(&pool, second).await, Ok(()));
+    let audit: Vec<(Option<String>, serde_json::Value)> = sqlx::query_as(
+        "SELECT actor_id::text, details FROM audit.audit_log WHERE action = 'bot.discarded.confirmed' ORDER BY seq",
+    )
+    .fetch_all(&pool)
+    .await?;
+    let line = |id: i64| (Some(KB.to_owned()), serde_json::json!({ "version": 3, "mark": id }));
+    assert_eq!(audit, [line(first), line(second)]);
+    // Le contenu quitté revient en ligne, confirmé : c'est celui de la version 2.
+    assert_eq!(publish(&pool, 6).await, Ok(4));
+    assert_eq!(digest_of(&pool, 4).await?, digest_of(&pool, 2).await?);
+    // Un nouveau retour marque de nouveau, sous d'autres numéros : une ancienne confirmation ne vaut plus.
+    assert_eq!(rollback(&pool, 7, 3).await?, 5);
+    assert_eq!(confirm(&pool, first).await, Err(BotStoreError::Conflict));
+    assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    Ok(())
+}
+
+/// Un sujet retiré par la version quittée ne peut pas revenir (identifiant jamais repris) : confirmer est la sortie.
+#[tokio::test]
+async fn ac_p5_t3_discarded_removal_can_be_confirmed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    setup(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    let theme = TopicId::new(1)?;
+    for (n, edit) in [
+        (4, Edit::AddTopic { theme, label: label("Plus")?, kind: TopicKind::Team }),
+        (5, Edit::Remove { id: TopicId::new(3)? }),
+    ] {
+        let revision = bot::draft(&mut conn).await?.ok_or("aucun changement")?.revision();
+        bot::apply(&mut conn, &editor()?, op(n)?, revision, edit, now()?).await?;
+    }
+    assert_eq!(publish(&pool, 6).await?, 3);
+    assert_eq!(rollback(&pool, 7, 2).await?, 4);
+    assert_eq!(publish(&pool, 8).await, Err(BotStoreError::Discarded));
+    for id in marked(&pool).await? {
+        confirm(&pool, id).await?;
+    }
+    assert_eq!(publish(&pool, 9).await, Ok(5));
+    Ok(())
+}
+
 /// Seule la version précédente se remet sans accord ; un numéro hors des versions d'avant n'est pas une version à
 /// remettre ; l'empreinte doit être celle montrée.
 #[tokio::test]
