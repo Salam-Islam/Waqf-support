@@ -11,7 +11,7 @@ use domain::{AgentId, ConversationId, TagId, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
-use store::conversation::{Change, Due, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
+use store::conversation::{Aging, Change, Due, OutboxItem, OutboxKind, PgRepo, RepoError, event_record};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -346,6 +346,83 @@ async fn snoozed(pool: &PgPool, repo: &PgRepo, agent: AgentId, until_s: i64) -> 
     let snooze = decided(repo, id, Command::Snooze { cap: handler(agent)?, until: now(until_s)? }, now(0)?).await?;
     repo.commit(change(&snooze, now(0)?)).await?;
     Ok(id)
+}
+
+/// Une demande dans le statut `status` (`pending` ou `resolved`, par le système) depuis `since_s` secondes après `NOW`,
+/// insérée par le superutilisateur.
+async fn aged(pool: &PgPool, status: &str, since_s: i64) -> TestResult<ConversationId> {
+    let id: String = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO contacts DEFAULT VALUES RETURNING id)
+         INSERT INTO conversations (contact_id, channel, status, status_since, status_by_kind)
+         SELECT id, 'email', $1::conv_status, 'epoch'::timestamptz + $2 * interval '1 microsecond',
+                CASE WHEN $1 = 'resolved' THEN 'system' END
+         FROM c RETURNING id::text",
+    )
+    .bind(status)
+    .bind(now(since_s)?.as_unix_micros())
+    .fetch_one(pool)
+    .await?;
+    Ok(ConversationId::parse(&id)?)
+}
+
+/// P2-T4 : seules les demandes du statut demandé, entrées dans ce statut au plus tard au seuil, sont rendues, la plus
+/// ancienne d'abord, par pages bornées qui repartent après un repère.
+#[sqlx::test]
+async fn ac_p2_t4_due_aged_pages_oldest_first(pool: PgPool) -> TestResult {
+    let (open, _) = fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let later = aged(&pool, "pending", 200).await?;
+    let first = aged(&pool, "pending", 100).await?;
+    aged(&pool, "pending", 900).await?;
+    let resolved = aged(&pool, "resolved", 50).await?;
+
+    let (first_due, later_due) = (Due { id: first, until: now(100)? }, Due { id: later, until: now(200)? });
+    let pending = |cutoff, after, limit| repo.due_aged(Aging::Pending, cutoff, after, limit);
+    assert_eq!(pending(now(300)?, None, 1).await?, [first_due], "borné, la plus ancienne d'abord");
+    assert_eq!(pending(now(300)?, None, 10).await?, [first_due, later_due], "ni l'ouverte {open}, ni la résolue");
+    assert_eq!(pending(now(100)?, None, 10).await?, [first_due], "le seuil atteint compte");
+    assert_eq!(pending(now(99)?, None, 10).await?, []);
+    assert_eq!(pending(now(300)?, Some(first_due), 10).await?, [later_due], "la page suivante repart après le repère");
+    assert_eq!(pending(now(300)?, Some(later_due), 10).await?, []);
+    let resolved_due = [Due { id: resolved, until: now(50)? }];
+    assert_eq!(repo.due_aged(Aging::Resolved, now(300)?, None, 10).await?, resolved_due, "seulement les résolues");
+    Ok(())
+}
+
+/// Revue de la PR 275 : la décision d'échéance a été prise, puis un message du contact entre sans rouvrir (rangé en
+/// indésirable) avant l'écriture : `commit_aged` n'écrit rien. Sans message, elle écrit.
+#[sqlx::test]
+async fn ac_p2_t4_commit_aged_refused_after_inbound(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let quiet = aged(&pool, "pending", 0).await?;
+    let wrote = aged(&pool, "pending", 0).await?;
+    let due = now(168 * 3600)?;
+    let decided_quiet = decided(&repo, quiet, Command::AutoResolve, due).await?;
+    let decided_wrote = decided(&repo, wrote, Command::AutoResolve, due).await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                    SELECT id, 'inbound', contact_id, 'x', status_since + interval '1 second'
+                    FROM conversations WHERE id = $1::uuid RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
+         SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'brut', 'UTF8')),
+                'contact@example.org', '{}', 'spam', true
+         FROM m",
+    )
+    .bind(wrote.to_string())
+    .execute(&pool)
+    .await?;
+    let listed = repo.due_aged(Aging::Pending, now(0)?, None, 10).await?;
+    assert_eq!(listed, [Due { id: quiet, until: now(0)? }], "présélection : sans la demande où le contact a écrit");
+    assert!(repo.commit_aged(change(&decided_wrote, due)).await?.is_none(), "le message du contact l'emporte");
+    assert!(repo.commit_aged(change(&decided_quiet, due)).await?.is_some());
+    let status = |id: ConversationId| {
+        sqlx::query_scalar::<_, String>("SELECT status::text FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+    };
+    assert_eq!((status(wrote).await?, status(quiet).await?), ("pending".into(), "resolved".into()));
+    Ok(())
 }
 
 /// P2-T4a : seules les demandes reportées dont l'échéance est passée sont rendues, la plus ancienne d'abord, par pages

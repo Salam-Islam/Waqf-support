@@ -81,6 +81,11 @@ pub const TASK_STALL_GRACE: Duration = Duration::from_mins(60);
 pub const WAKE_BATCH_MAX: u16 = 100;
 pub const WAKE_PASS_PAGES_MAX: u16 = 100;
 pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// Auto-résolution et auto-clôture (P2-T4, F-CONV-4), en durées écoulées UTC : une demande en attente du client
+/// depuis `AUTO_RESOLVE_AFTER` passe à Résolue ; une demande résolue depuis `AUTO_CLOSE_AFTER` passe à Fermée.
+/// La tâche `echeances` les applique au même rythme et par les mêmes pages bornées que le réveil (`WAKE_*`).
+pub const AUTO_RESOLVE_AFTER: Duration = Duration::from_hours(168);
+pub const AUTO_CLOSE_AFTER: Duration = Duration::from_hours(720);
 /// IMAP (P1-T1b) : délai de toute commande (connexion comprise), puis repli en scrutation quand IDLE ne dit rien.
 pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
