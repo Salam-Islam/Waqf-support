@@ -66,7 +66,7 @@ async fn lock_batch(conn: &mut PgConnection, agent: AgentId, conversation: Conve
     Ok(())
 }
 
-/// Joint un fichier : sous le verrou du lot puis celui de l'empreinte, vérifie les bornes, range le contenu (`put`),
+/// Joint un fichier : sous les verrous de la demande, du lot puis de l'empreinte (cet ordre partout), vérifie les bornes, range le contenu (`put`),
 /// puis écrit la ligne. `NotFound` si la demande n'existe pas ; `put` échoue ⇒ rien n'est écrit.
 pub async fn add<F, E>(
     pool: &PgPool,
@@ -94,7 +94,9 @@ where
     .await
     .map_err(RepoError::from)?;
     let mut tx = pool.begin().await.map_err(RepoError::from)?;
-    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM conversations WHERE id = $1::uuid")
+    // La demande avant le lot : la clé étrangère de la ligne la verrouillerait de toute façon, mais après, et un échec
+    // d'envoi au même moment (demande puis lot) finirait en interblocage.
+    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM conversations WHERE id = $1::uuid FOR KEY SHARE")
         .bind(conversation.to_string())
         .fetch_optional(&mut *tx)
         .await

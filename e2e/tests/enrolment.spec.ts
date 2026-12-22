@@ -1,7 +1,7 @@
 // AC-AUTH-1 : de l'invitation du premier admin à sa passkey enregistrée (P0-T8a), puis à la connexion (P0-T8b), avec
 // l'authentificateur virtuel de Chromium (protocole CDP WebAuthn ; n'existe ni sous Firefox ni sous WebKit).
 // Les tests partagent la page et l'authentificateur : ils s'exécutent dans l'ordre.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
@@ -223,6 +223,68 @@ test("ac_p0_t8b_reauth_counter_regression_audited_e2e", async () => {
   expect(audited).toBe("agent.login.counter_regression|t");
   expect(sql("SELECT count(*) FROM sessions WHERE reauth_at IS NOT NULL")).toBe("0");
   problems.length = 0; // Le refus 401 est attendu (la console le signale).
+});
+
+/** Remise à zéro d'un accès par la commande du serveur : sa sortie standard (le lien, seul) et son journal. */
+function resetAccess(address: string) {
+  const app = ["run", "--locked", "-q", "-p", "app", "--", "agent-reset", "--email", address, "e2e/config.toml"];
+  const done = spawnSync("cargo", app, { cwd: root, encoding: "utf8" });
+  expect(done.status, done.stderr).toBe(0);
+  return { link: done.stdout.trim(), log: done.stderr };
+}
+
+test("ac_p5_t14_access_reset_link_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E1) : un compte sans passkey ni code retrouve un accès, de la commande à la nouvelle passkey.
+  const address = "sans-acces@example.org";
+  const agent = `(SELECT id FROM agents WHERE email = '${address}')`;
+  sql(`INSERT INTO agents (email, display_name, role) VALUES ('${address}', 'Sans accès', 'agent')`);
+  const { link, log } = resetAccess(address);
+  const code = /^http:\/\/localhost:8080\/login#recovery=((?:[A-Z2-7]{4}-){6}[A-Z2-7]{2})$/.exec(link)?.[1] ?? "";
+  expect(code, link).not.toBe("");
+  // Ni l'adresse ni le code dans les journaux de la commande.
+  expect(log).toContain("accès d'un compte remis à zéro");
+  expect(log).not.toContain(address);
+  expect(log).not.toContain(code);
+
+  const context = await browser.newContext({ baseURL: info.project.use.baseURL, locale: "fr-FR" });
+  const tab = await context.newPage();
+  const errors: string[] = [];
+  tab.on("console", (msg) => ["error", "warning"].includes(msg.type()) && errors.push(msg.text()));
+  tab.on("pageerror", (err) => errors.push(err.message));
+  const urls: string[] = [];
+  tab.on("request", (r) => urls.push(`${r.url()} ${r.headers()["referer"] ?? ""}`));
+  const client = await context.newCDPSession(tab);
+  await client.send("WebAuthn.enable");
+  await client.send("WebAuthn.addVirtualAuthenticator", { options: authenticator });
+
+  await tab.goto(link);
+  await expect(tab.getByLabel("Code de récupération")).toHaveValue(code);
+  await expect(tab.getByLabel("Adresse email du compte")).toBeFocused();
+  expect(new URL(tab.url()).hash).toBe(""); // le code quitte la barre d'adresse
+  await tab.getByLabel("Adresse email du compte").fill(address);
+  await tab.getByRole("button", { name: "Utiliser un code de récupération" }).click();
+  await tab.waitForURL("**/passkeys/new");
+  const added = tab.waitForResponse((r) => r.url().includes("/passkeys/new/passkey"));
+  await tab.getByRole("button", { name: "Créer une passkey sur cet appareil" }).click();
+  expect((await added).status()).toBe(200);
+  await expect(tab.locator("#enrol-status")).toHaveText("Votre nouvelle passkey est enregistrée.");
+  expect(sql(`SELECT count(*) FROM agent_passkeys WHERE agent_id = ${agent}`)).toBe("1");
+  expect(urls.filter((url) => url.includes(code))).toEqual([]);
+  expect(errors).toEqual([]);
+
+  // Le lien, collé dans un onglet déjà sur la page de connexion, remplit aussi le champ ; il ne sert qu'une fois.
+  await context.clearCookies();
+  await tab.goto("/login");
+  await tab.evaluate((hash) => (location.hash = hash), new URL(link).hash);
+  await expect(tab.getByLabel("Code de récupération")).toHaveValue(code);
+  await tab.getByLabel("Adresse email du compte").fill(address);
+  const refused = tab.waitForResponse((r) => r.url().endsWith("/login/recovery"));
+  await tab.getByRole("button", { name: "Utiliser un code de récupération" }).click();
+  expect((await refused).status()).toBe(401);
+  await context.close();
+  // Compte et annonces d'essai retirés : les tests suivants comptent les agents et la file.
+  sql(`DELETE FROM outbox WHERE payload->>'about' = ${agent}::text`);
+  sql(`DELETE FROM agents WHERE email = '${address}'`);
 });
 
 let inboxSeeded = false;
@@ -3125,6 +3187,62 @@ test("ac_p1_t7_reply_files_e2e", async ({ browser }, info) => {
     expect(sql(`SELECT count(*) FROM ${files} AND f.message_id IS NULL`)).toBe("2");
     // Seuls les refus voulus (415, 409) sont notés par le navigateur.
     expect(errors.filter((text) => !text.includes("415 (Unsupported Media Type)") && !text.includes("409 (Conflict)"))).toEqual([]);
+    await context.close();
+  }
+});
+
+test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => {
+  // P1-T7d3 : joindre, envoyer, voir les pastilles (nom, taille, sans lien ni aperçu) sous la réponse envoyée, même
+  // après rechargement ; « Annuler l'envoi » au clavier : les pastilles quittent la réponse et les fichiers reviennent
+  // sous le champ, encore après rechargement. Axe sans violation, FR clair et AR sombre. Contenus synthétiques.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const pdf = Buffer.from("%PDF-1.7\n% horaires synthetiques\n%%EOF\n");
+  for (const [language, colorScheme] of [["fr", "light"], ["ar", "dark"]] as const) {
+    const number = replyableConversation(`Pastilles envoyées ${language}`);
+    const { context, tab } = await signedInTab(browser, info, { language, colorScheme, width: 1440 });
+    const errors: string[] = [];
+    tab.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+    await tab.goto(`/c/WS-${number}`);
+    const names = language === "fr" ? ["écran de la salle.png", "horaires.pdf"] : ["شاشة المسجد.png", "المواقيت.pdf"];
+    const listed = tab.locator("#reply-files li");
+    await tab.locator("#reply-attach-input").setInputFiles({ name: names[0], mimeType: "image/png", buffer: png });
+    await expect(listed).toHaveCount(1);
+    await tab.locator("#reply-attach-input").setInputFiles({ name: names[1], mimeType: "application/pdf", buffer: pdf });
+    await expect(listed).toHaveCount(2);
+    await tab.locator("#reply-body").fill(`Voici l'écran et les horaires ${language}`);
+    await tab.locator("form.reply .gestes button").click();
+    const cancel = tab.locator("form[data-hide-after-ms]");
+    await expect(cancel).toHaveCount(1);
+    await expect(listed).toHaveCount(0);
+    const message = sql(`SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                         WHERE c.number = ${number} AND m.kind = 'public_reply'`);
+    const chips = tab.locator(`#msg-${message} ul.pj li`);
+    await expect(chips).toHaveCount(2);
+    await expect(chips).toContainText(names);
+    await expect(chips.nth(0)).toContainText(`${png.length}`);
+    await expect(tab.locator(`#msg-${message} ul.pj a, #msg-${message} ul.pj img`)).toHaveCount(0);
+    // Rechargement : les pastilles restent sous la réponse envoyée.
+    await tab.reload();
+    await expect(chips).toHaveCount(2);
+    const results = await new AxeBuilder({ page: tab }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations.map((v) => `${language} ${colorScheme} : ${v.id} (${v.nodes.length})`)).toEqual([]);
+    await tab.locator(`#msg-${message} ul.pj`).scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`pastilles-envoyees-${language}-${colorScheme}.png`) });
+    // « Annuler l'envoi » au clavier : les fichiers quittent la réponse et reviennent sous le champ.
+    await cancel.getByRole("button").focus();
+    await tab.keyboard.press("Enter");
+    await expect(cancel).toHaveCount(0);
+    await expect(listed).toHaveCount(2);
+    await expect(listed).toContainText(names);
+    await expect(chips).toHaveCount(0);
+    await expect(tab.locator("#reply-body")).toHaveValue(`Voici l'écran et les horaires ${language}`);
+    await tab.reload();
+    await expect(listed).toHaveCount(2);
+    await expect(listed).toContainText(names);
+    await expect(chips).toHaveCount(0);
+    await tab.locator("#reply-files").scrollIntoViewIfNeeded();
+    await tab.screenshot({ path: info.outputPath(`pastilles-rendues-${language}-${colorScheme}.png`) });
+    expect(errors).toEqual([]);
     await context.close();
   }
 });

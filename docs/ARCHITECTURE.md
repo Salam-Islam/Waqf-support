@@ -64,7 +64,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
 - Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées, email canari, rapprochement des boîtes, empreinte d'audit), chacune sous la surveillance de `jobs::supervise` :
-  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), `rapprochement_ecart` et `rapprochement_en_panne` pour le rapprochement quotidien de chaque boîte avec le registre des emails reçus (P2-T10b : `jobs::reconcile`, EMAIL §4.7), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
+  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), `rapprochement_ecart` et `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne` pour le rapprochement quotidien de chaque boîte avec le registre des emails reçus (P2-T10b : `jobs::reconcile`, EMAIL §4.7), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
   **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
 
 ## 2. Principes appliqués (et où)
@@ -185,14 +185,14 @@ pub enum ConversationStatus {
 }
 ```
 
-| Depuis \ Événement | MessageReceived (client) | PublicReplySent | Snooze(t) | Timer(t) | Unsnooze | Resolve | AutoResolve (168 h) | AutoClose (720 h) | Reopen | MarkSpam | NotSpam |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Open | Open | Pending | Snoozed | — | — | Resolved | — | — | — | Spam | — |
-| Pending | Open | Pending | Snoozed | — | — | Resolved | Resolved | — | — | Spam | — |
-| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved | — | — | — | Spam | — |
-| Resolved | Open | Pending | — | — | — | — | — | Closed | Open | Spam | — |
-| Closed | **nouvelle conversation liée** | — | — | — | — | — | — | — | — | — | — |
-| Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open |
+| Depuis \ Événement | MessageReceived (client) | PublicReplySent | Snooze(t) | Timer(t) | Unsnooze | Resolve | AutoResolve (168 h) | AutoClose (720 h) | Reopen | MarkSpam | NotSpam | PublicReplyFailed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Open | Open | Pending | Snoozed | — | — | Resolved | — | — | — | Spam | — | Open |
+| Pending | Open | Pending | Snoozed | — | — | Resolved | Resolved | — | — | Spam | — | Open |
+| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved | — | — | — | Spam | — | Open |
+| Resolved | Open | Pending | — | — | — | — | — | Closed | Open | Spam | — | Open |
+| Closed | **nouvelle conversation liée** | — | — | — | — | — | — | — | — | — | — | — |
+| Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open | — |
 
 - « — » : transition refusée (`DomainError::InvalidTransition`).
 - `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation, 10 s par défaut, et acceptation par le serveur SMTP), pas à la mise en file.
@@ -200,7 +200,16 @@ pub enum ConversationStatus {
   (`jobs::outbox`) la crée (`for_send_worker`, `disallowed-methods` + garde textuelle, comme `CanIngest`). Elle s'applique dans la même transaction que
   `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
   Conversation devenue spam ou fermée entre-temps : le fait `PublicReplySent` s'écrit (le message est parti) et le statut ne change pas.
+  **Exception** (audit du 22 déc. 2026) : si un message du client (`MessageReceived`), ou l'échec d'une autre réponse toujours pas partie, est entré dans la
+  demande depuis la mise en file de cette réponse, le fait s'écrit et **le statut ne change pas** (`SinceQueued::NeedsTeam`) : la demande n'est jamais mise « en attente du client »
+  par-dessus un message que personne n'a lu. C'est l'ordre d'écriture qui compte (`uuidv7()` de la base, sous le verrou de la demande : `store::conversation::since_queued`), pas les dates :
+  tout un lot de réception porte l'heure de son début. Limite acceptée : `uuidv7()` lit l'horloge du serveur de base ; si elle recule entre la mise en file et l'arrivée du message,
+  l'ordre peut s'inverser et ce message ne plus retenir la demande. Le « résoudre » ou le « reporter » d'une macro suit la même règle (`PgRepo::commit_after_reply`).
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
+- `PublicReplyFailed` (audit du 22 déc. 2026) : réponse définitivement refusée, ou au résultat inconnu (coupure, travailleur disparu). Commande `RecordPublicReplyFailed`, même capacité, dans la
+  même transaction que `delivery = 'failed'`. Une demande en attente, reportée ou résolue revient à Ouverte ; elle n'est donc plus résolue toute seule. Un échec temporaire, repris plus tard, n'écrit rien.
+- `MessageReceived` s'écrit pour **chaque** message du client qui rouvre (`classify::effects`), même sur une demande déjà ouverte : la version avance, et une page ouverte avant lui est
+  refusée à l'envoi comme au changement de statut (F-COLLAB-4). La réception prend le verrou de la demande avant de la lire. En spam : rien ne s'écrit.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
 - `MarkSpam` et `Assign` exigent `CanAssign` (tout rôle qui traite les conversations, admin compris). `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) exige `CanReception` (D23) ; la couche web l'inscrit au journal d'audit (`conversation.not_spam`).
@@ -212,8 +221,8 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 10 événements (`domain::decide::Event`) : `ConversationOpened`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
-`LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`. (`InternalNoteAdded` existe dans le domaine, mais aucune route ne le produit.)
+**Existe** — 12 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+`LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`.
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
 
@@ -222,8 +231,8 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 10 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
-n'écrit qu'un `StatusChanged`, et seulement si le statut change.
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 12 ci-dessus. Le premier message d'une demande n'écrit que
+`ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement.
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
 `inbound_emails` (P1-T2), pas un événement.

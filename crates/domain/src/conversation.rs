@@ -67,6 +67,8 @@ pub enum Trigger {
     MessageReceived,
     /// Réponse publique effectivement envoyée (pas sa mise en file).
     PublicReplySent,
+    /// Réponse publique définitivement en échec, ou au résultat d'envoi inconnu : l'équipe doit regarder.
+    PublicReplyFailed,
     Snooze {
         until: Timestamp,
     },
@@ -135,6 +137,7 @@ pub fn transition(status: &ConversationStatus, trigger: &Trigger, now: Timestamp
         | (S::Snoozed { .. }, T::Unsnooze)
         | (S::Open | S::Pending { .. } | S::Snoozed { .. } | S::Resolved { .. }, T::MessageReceived) => S::Open,
         (S::Closed { .. } | S::Spam { .. }, _) => return Err(DomainError::InvalidTransition),
+        (_, T::PublicReplyFailed) => S::Open,
         (_, T::PublicReplySent) => S::Pending { since: now },
         (_, T::MarkSpam { by }) => S::Spam { at: now, by: *by },
         (S::Resolved { .. }, T::AutoClose) => S::Closed { at: now },

@@ -287,6 +287,181 @@ async fn ac_p1_t5_effects_applied_by_decide() -> TestResult {
     Ok(())
 }
 
+async fn version(pool: &PgPool, id: ConversationId) -> TestResult<i64> {
+    let sql = "SELECT version FROM conversations WHERE id = $1::uuid";
+    Ok(sqlx::query_scalar(sql).bind(id.to_string()).fetch_one(pool).await?)
+}
+
+/// Audit du 22 déc. 2026 (D-2, B1 ; F-COLLAB-4) : un nouveau message du client sur une demande déjà ouverte change la
+/// version. La réponse préparée avant lui est donc refusée, au lieu de partir sans que l'agent l'ait lu.
+#[tokio::test]
+async fn ac_p1_t11_client_message_makes_open_page_stale() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let id = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let page = version(&pool, id).await?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    opened(ingest(&app, b, &email("2@example.net", FROM), Category::Human, attach).await?)?;
+    assert_eq!((status(&pool, id).await?.as_str(), version(&pool, id).await?), ("open", page + 1));
+    let sql = "SELECT count(*) FROM conversation_events WHERE type = 'MessageReceived' AND actor_kind = 'system'
+                 AND payload = '{}'";
+    assert_eq!(count(&pool, sql).await?, 1);
+    Ok(())
+}
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+
+/// Une réponse d'Aïcha décidée sur l'état lu maintenant, comme sa page ouverte.
+async fn decided_reply(
+    pool: &PgPool,
+    app: &PgPool,
+    id: ConversationId,
+) -> TestResult<(domain::decide::Decided, domain::MessageId)> {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Aïcha', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    let agent = domain::AgentId::parse(AGENT)?;
+    let cap = domain::authz::can_reply(&testkit::active_principal(agent, domain::role::Role::Agent)?)?;
+    let conversation = store::conversation::PgRepo::new(app.clone()).load(id).await?.ok_or("absente")?;
+    let message = store::reply::new_message_id(app).await?;
+    let command = domain::decide::Command::SendPublicReply { cap, expected: conversation.version(), message };
+    let state = domain::decide::State::Opened(Box::new(conversation));
+    Ok((domain::decide::decide(&state, command, at(0)?)?, message))
+}
+
+async fn queue(app: &PgPool, decided: &domain::decide::Decided) -> Result<(), RepoError> {
+    let body = domain::reply::ReplyBody::parse("Salam").map_err(|_| RepoError::Corrupt)?;
+    let reply = store::reply::QueuedReply {
+        decided,
+        body: &body,
+        now: Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?,
+        actions: &domain::response_actions::MacroActions::none(),
+        cancel: domain::reply::CancelWindow::default(),
+        files: &[],
+    };
+    store::reply::queue_public_reply(app, reply).await.map(|_| ())
+}
+
+/// F-COLLAB-4, au bout de la chaîne : la réponse est décidée, un vrai message entre, la mise en file la refuse sous le
+/// verrou de la demande et n'écrit rien.
+#[tokio::test]
+async fn ac_p1_t11_received_message_refuses_reply_already_decided() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let id = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let (decided, _) = decided_reply(&pool, &app, id).await?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    opened(ingest(&app, b, &email("2@example.net", FROM), Category::Human, attach).await?)?;
+    let refused = queue(&app, &decided).await;
+    assert!(matches!(refused, Err(RepoError::StaleVersion)), "{refused:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE kind = 'public_reply'").await?, 0);
+    Ok(())
+}
+
+/// Attend que `n` connexions de cette base attendent un verrou.
+async fn blocked(pool: &PgPool, n: i64) -> TestResult {
+    let waiting =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for _ in 0..150 {
+        if count(pool, waiting).await? == n {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err(format!("{n} connexions devaient attendre un verrou").into())
+}
+
+/// Réception et « envoyé » en même temps, dans les deux ordres : la demande finit toujours « ouverte ». Les deux
+/// attendent la même ligne, tenue ailleurs ; PostgreSQL les sert dans l'ordre d'arrivée, que le journal confirme.
+#[tokio::test]
+async fn ac_p1_t9_concurrent_send_and_message_end_open() -> TestResult {
+    for message_first in [true, false] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = app_pool(&pool).await?;
+        let inbound = stored(&pool, "inbox", 2).await?;
+        let (Some(a), Some(b)) = (inbound.first().cloned(), inbound.get(1).cloned()) else {
+            return Err("deux emails".into());
+        };
+        let id = opened(ingest(&app, &a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+        let (decided, _) = decided_reply(&pool, &app, id).await?;
+        queue(&app, &decided).await?;
+        let claimed = store::send::claim(&app, &testkit::send_worker_capability(), at(20)?).await?.ok_or("en file")?;
+        let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+        let receive = {
+            let app = app.clone();
+            async move { ingest(&app, &b, &email("2@example.net", FROM), Category::Human, attach).await.map(|_| ()) }
+        };
+        let send = {
+            let (app, now) = (app.clone(), at(20)?);
+            async move { store::send::finish_sent(&app, testkit::send_worker_capability(), &claimed, now).await.map(|_| ()) }
+        };
+        let mut holder = pool.begin().await?;
+        sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *holder).await?;
+        let (first, second) = if message_first {
+            let first = tokio::spawn(receive);
+            blocked(&pool, 1).await?;
+            (first, tokio::spawn(send))
+        } else {
+            let first = tokio::spawn(send);
+            blocked(&pool, 1).await?;
+            (first, tokio::spawn(receive))
+        };
+        blocked(&pool, 2).await?;
+        holder.commit().await?;
+        first.await??;
+        second.await??;
+        let events: Vec<String> = sqlx::query_scalar(
+            "SELECT type FROM conversation_events WHERE type NOT IN ('ConversationOpened', 'PublicReplyQueued') ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let want: &[&str] = if message_first {
+            &["MessageReceived", "PublicReplySent"]
+        } else {
+            &["PublicReplySent", "StatusChanged", "MessageReceived", "StatusChanged"]
+        };
+        assert_eq!(events, want);
+        assert_eq!(status(&pool, id).await?, "open", "message d'abord : {message_first}");
+    }
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B4) : « Résoudre » est validé pendant que la réception attend la ligne. Le message rouvre la
+/// demande au lieu d'entrer dans une demande résolue que personne ne regarde.
+#[tokio::test]
+async fn ac_p1_t11_client_message_reopens_request_resolved_meanwhile() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first().cloned(), inbound.get(1).cloned()) else {
+        return Err("deux emails".into());
+    };
+    let id = opened(ingest(&app, &a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    let mut resolving = pool.begin().await?;
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system', version = version + 1")
+        .execute(&mut *resolving)
+        .await?;
+    let reception = tokio::spawn({
+        let app = app.clone();
+        async move { ingest(&app, &b, &email("2@example.net", FROM), Category::Human, attach).await }
+    });
+    // La réception est bien arrivée au verrou de la ligne avant que « Résoudre » soit validé.
+    blocked(&pool, 1).await?;
+    resolving.commit().await?;
+    opened(reception.await??)?;
+    assert_eq!(status(&pool, id).await?, "open");
+    Ok(())
+}
+
 /// EMAIL §3, étape 2 : le `Message-ID` d'une réponse que nous avons envoyée (`<id du message>@<reply_domain>`)
 /// rattache la réponse du contact, même sans adresse signée ni numéro dans le sujet. Un autre domaine, un identifiant
 /// inconnu ou mal formé ne rattachent rien et ne font pas échouer la lecture.
@@ -441,7 +616,8 @@ async fn ac_p1_t13c_automatic_email_does_not_set_the_language() -> TestResult {
 
 /// P1-T13c3 : quand la réception fixe la langue d'une demande, elle le dit dans le journal de la demande
 /// (`LanguageChanged`, au nom du système), une seule fois : à l'ouverture, ou par le premier message concluant. Une
-/// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision.
+/// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision (ici deux messages reçus et une
+/// langue).
 #[tokio::test]
 async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -470,7 +646,7 @@ async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
     let proven = ThreadDecision::Attach { conversation: id, via: ThreadVia::Token, sender: SenderCheck::Contact };
     ingest(&app, c, &email_in("3@example.net", Some("fr")), Category::Human, proven).await?;
     ingest(&app, d, &email_in("4@example.net", Some("en")), Category::Human, proven).await?;
-    assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 1)]);
+    assert_eq!(journal(id).await?, vec![(serde_json::json!({ "language": "fr" }), "system".to_owned(), 3)]);
     assert_eq!(languages(&pool, id).await?.0, Some("fr".into()));
     Ok(())
 }
