@@ -135,6 +135,9 @@ CREATE TABLE agent_recovery_codes (
   PRIMARY KEY (agent_id, code_hash)
 );
 -- Migration 0009 (P0-T8b3a) : app_rw ne modifie que used_at ; régénérer supprime puis réinsère toute la série.
+-- Un lien de remise à zéro (`app agent-reset`, `store::access_reset`) est une ligne de cette table, seule après la commande : empreinte
+-- calculée avec un préfixe à elle et marquée (8 premiers octets `reset\0\0\0`), refusée 1 h après created_at
+-- (`limits::ACCESS_RESET_VALIDITY`), effacée quand le compte est désactivé. Un code de la série n'expire pas.
 
 -- État : Existe (migration 0001, modifiée par 0007, 0009 à 0011).
 CREATE TABLE sessions (

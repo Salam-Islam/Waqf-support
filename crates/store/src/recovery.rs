@@ -14,14 +14,27 @@ use crate::agents::NewAgent;
 use crate::audit;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
-/// Empreinte SHA-256 d'un code : on ne peut la construire qu'en hachant un code.
+/// Début de l'empreinte d'un lien de remise à zéro en base : le reconnaître pour l'effacer (`drop_reset`). Il reste 192
+/// bits d'empreinte, pour un code de 128 bits.
+const RESET_MARK: &[u8; 8] = b"reset\0\0\0";
+
+/// Empreintes SHA-256 d'un code, qu'on ne peut construire qu'en hachant un code : comme code de la feuille de l'agent,
+/// et comme code d'un lien de remise à zéro (`access_reset`). La seconde a son préfixe et sa marque : en base, un lien ne se
+/// confond jamais avec un code de la feuille, qui n'expire pas.
 #[derive(PartialEq, Eq)]
-pub struct RecoveryCodeHash([u8; 32]);
+pub struct RecoveryCodeHash {
+    sheet: [u8; 32],
+    reset: [u8; 32],
+}
 
 impl RecoveryCodeHash {
     #[must_use]
     pub fn of_code(code: &[u8; limits::RECOVERY_CODE_BYTES]) -> Self {
-        Self(Sha256::digest(code).into())
+        let mut reset: [u8; 32] = Sha256::digest([b"waqf:access-reset:".as_slice(), code.as_slice()].concat()).into();
+        for (byte, mark) in reset.iter_mut().zip(RESET_MARK) {
+            *byte = *mark;
+        }
+        Self { sheet: Sha256::digest(code).into(), reset }
     }
 }
 
@@ -71,7 +84,7 @@ pub async fn replace(
         .bind(agent.as_uuid().to_string())
         .execute(&mut *conn)
         .await?;
-    let hashes: Vec<&[u8]> = codes.iter().map(|code| code.0.as_slice()).collect();
+    let hashes: Vec<&[u8]> = codes.iter().map(|code| code.sheet.as_slice()).collect();
     sqlx::query(
         "INSERT INTO agent_recovery_codes (agent_id, code_hash, created_at)
          SELECT $1::uuid, hash, to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
@@ -93,6 +106,39 @@ pub async fn replace(
     Ok(true)
 }
 
+/// Seul accès laissé par une remise à zéro (`access_reset::reset`, qui efface les autres codes dans la même
+/// transaction) : accepté par `consume` pendant `limits::ACCESS_RESET_VALIDITY` à partir de `now`.
+pub(crate) async fn open_reset(
+    tx: &mut Transaction<'_, Postgres>,
+    agent: AgentId,
+    code: &RecoveryCodeHash,
+    now: Timestamp,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO agent_recovery_codes (agent_id, code_hash, created_at)
+         VALUES ($1::uuid, $2, to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond')",
+    )
+    .bind(agent.to_string())
+    .bind(code.reset.as_slice())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Efface le lien de remise à zéro de l'agent, s'il en a un : à la désactivation du compte, sinon il revaudrait à une
+/// réactivation dans l'heure. Les codes de la feuille restent.
+pub(crate) async fn drop_reset(tx: &mut Transaction<'_, Postgres>, agent: AgentId) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM agent_recovery_codes WHERE agent_id = $1::uuid AND substring(code_hash FROM 1 FOR 8) = $2",
+    )
+    .bind(agent.to_string())
+    .bind(RESET_MARK.as_slice())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Connexion par code de récupération : l'adresse saisie (comparée sans casse) et l'empreinte du code saisi.
 pub struct RecoveryLogin<'a> {
     pub email: &'a EmailAddress,
@@ -106,23 +152,27 @@ pub struct RecoveryLogin<'a> {
 /// Utilise le code, dans la transaction : marqué utilisé (une seule fois, même pour deux usages simultanés), session
 /// du navigateur et toutes les autres sessions de l'agent révoquées, session « recovery » ouverte, alerte par email
 /// (outbox `notify_agent`), puis l'audit `agent.login.recovery_code` en dernier. `None` (rien d'écrit) si le code n'est pas un code inutilisé
-/// d'un agent actif à cette adresse.
+/// d'un agent actif à cette adresse, ou si c'est celui d'un lien de remise à zéro expiré.
 pub async fn consume(
     tx: &mut Transaction<'_, Postgres>,
     login: RecoveryLogin<'_>,
     now: Timestamp,
 ) -> Result<Option<AgentId>, SessionError> {
+    let reset_since = now.checked_sub(limits::ACCESS_RESET_VALIDITY)?;
     // Sous READ COMMITTED, un second UPDATE simultané attend le premier puis relit `used_at` : il ne trouve plus rien.
     let found: Option<String> = sqlx::query_scalar(
         "UPDATE agent_recovery_codes c
          SET used_at = to_timestamp(0) + ($3 / 1000000) * interval '1 second' + ($3 % 1000000) * interval '1 microsecond'
          FROM agents a
-         WHERE c.agent_id = a.id AND a.email = $1 AND a.disabled_at IS NULL AND c.code_hash = $2 AND c.used_at IS NULL
+         WHERE c.agent_id = a.id AND a.email = $1 AND a.disabled_at IS NULL AND c.used_at IS NULL
+           AND (c.code_hash = $2 OR (c.code_hash = $4 AND c.created_at > to_timestamp(0) + ($5 / 1000000) * interval '1 second' + ($5 % 1000000) * interval '1 microsecond'))
          RETURNING a.id::text",
     )
     .bind(login.email.as_str())
-    .bind(login.code.0.as_slice())
+    .bind(login.code.sheet.as_slice())
     .bind(now.as_unix_micros())
+    .bind(login.code.reset.as_slice())
+    .bind(reset_since.as_unix_micros())
     .fetch_optional(&mut **tx)
     .await?;
     let Some(agent) = found else { return Ok(None) };
