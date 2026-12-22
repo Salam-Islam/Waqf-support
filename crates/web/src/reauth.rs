@@ -24,7 +24,7 @@ use crate::client_ip::{client_ip, ip_hash};
 use crate::csrf;
 use crate::login::{failure, refused, translated};
 use crate::os_rng::OsSecretRng;
-use crate::session::{new_session_token, session_cookie, signed_in};
+use crate::session::{Signed, new_session_token, session_cookie};
 use crate::{AppState, no_store};
 
 /// En-tête qui porte le jeton de ré-authentification dans la requête sensible.
@@ -61,6 +61,7 @@ pub(crate) fn presented(headers: &HeaderMap, purpose: ReauthPurpose) -> Option<R
 
 pub(crate) async fn options(
     State(state): State<AppState>,
+    Signed { session: hash, principal }: Signed,
     headers: HeaderMap,
     Json(req): Json<OptionsRequest>,
 ) -> Response {
@@ -71,12 +72,11 @@ pub(crate) async fn options(
         Purpose::ManageTeam => ReauthPurpose::ManageTeam,
     };
     let found = async {
-        let Some((hash, principal)) = signed_in(&state, &headers).await? else { return Ok(None) };
         let registrant = store::passkeys::registrant(&mut *state.pool.acquire().await?, principal.agent()).await?;
-        Ok::<_, SessionError>(registrant.map(|who| (hash, principal.agent(), who.passkeys)))
+        Ok::<_, SessionError>(registrant.map(|who| who.passkeys))
     };
-    let (hash, agent, stored) = match found.await {
-        Ok(Some(found)) => found,
+    let stored = match found.await {
+        Ok(Some(stored)) => stored,
         Ok(None) => return refused(&state, &headers),
         Err(error) => return failure(&error),
     };
@@ -85,7 +85,11 @@ pub(crate) async fn options(
         tracing::error!("webauthn : options de ré-authentification impossibles");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    if !state.reauth.put(*hash.as_bytes(), ReauthState { agent, purpose, passkeys, auth }, state.clock.now()) {
+    if !state.reauth.put(
+        *hash.as_bytes(),
+        ReauthState { agent: principal.agent(), purpose, passkeys, auth },
+        state.clock.now(),
+    ) {
         tracing::warn!("trop de ré-authentifications en cours : demande refusée");
         return translated(&state, &headers, StatusCode::SERVICE_UNAVAILABLE, "login-busy");
     }
@@ -114,16 +118,12 @@ async fn audit_regression(
 
 pub(crate) async fn finish(
     State(state): State<AppState>,
+    Signed { session: hash, principal }: Signed,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(credential): Json<PublicKeyCredential>,
 ) -> Response {
     let now = state.clock.now();
-    let (hash, principal) = match signed_in(&state, &headers).await {
-        Ok(Some(found)) => found,
-        Ok(None) => return refused(&state, &headers),
-        Err(error) => return failure(&error),
-    };
     // Défi de cette session seulement, retiré dès la première réponse (une seule tentative).
     let Some(ReauthState { agent, purpose, mut passkeys, auth }) = state.reauth.take(hash.as_bytes(), now) else {
         return refused(&state, &headers);

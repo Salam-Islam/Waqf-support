@@ -114,7 +114,7 @@ async fn ac_p0_t8b_add_passkey_needs_session() -> R<()> {
     let (status, headers, _) = page(&app, "__Host-sid=").await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Fpasskeys%2Fnew".parse::<header::HeaderValue>()?)
     );
     assert_eq!(options(&app, "__Host-sid=", &csrf_none).await?.0, StatusCode::UNAUTHORIZED, "sans session");
 
@@ -274,7 +274,7 @@ async fn ac_p0_t8b_regenerate_codes_needs_reauth() -> R<()> {
         send(&app, Request::get("/recovery-codes").header(header::COOKIE, "__Host-sid=").body(Body::empty())?).await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Frecovery-codes".parse::<header::HeaderValue>()?)
     );
     assert_eq!(reauth(&app, "/recovery-codes", "__Host-sid=", "{}").await?.0, StatusCode::UNAUTHORIZED);
 
@@ -328,7 +328,7 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     let (status, headers, _) = send(&app, list("__Host-sid=".to_owned())?).await?;
     assert_eq!(
         (status, &headers[header::LOCATION]),
-        (StatusCode::SEE_OTHER, &"/login".parse::<header::HeaderValue>()?)
+        (StatusCode::SEE_OTHER, &"/login?next=%2Fpasskeys".parse::<header::HeaderValue>()?)
     );
 
     let session = agent_with_session(&pool, 2, "full").await?;

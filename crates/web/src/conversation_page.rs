@@ -4,8 +4,7 @@
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::Uri;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::attachment::{Shown, SizeUnit, size_label};
 use domain::authz::{can_assign, can_note, can_open_attachment, can_reception, can_reply};
@@ -18,9 +17,8 @@ use store::inbox::{self, AddressRequests, MessageRow, OtherRequest};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::inbox::{Filters, PaletteAction, Screen, load_screen};
-use crate::session::signed_in_for;
+use crate::session::{Reread, Signed};
 use crate::{AppState, assets, i18n, render, with_csrf};
-use store::sessions::Activity;
 
 struct Message {
     id: String,
@@ -354,22 +352,13 @@ fn list_view(uri: &Uri) -> InboxView {
 
 pub(crate) async fn page(
     State(state): State<AppState>,
+    Reread(Signed { principal, .. }): Reread,
     headers: HeaderMap,
     Path(number): Path<String>,
     uri: Uri,
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    // Relecture de fond par le temps réel (P1-T8c) : elle ne repousse pas la fin de session.
-    let activity = if headers.contains_key("x-waqf-background") { Activity::Background } else { Activity::Agent };
-    let principal = match signed_in_for(&state, &headers, activity).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "conversation : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     let found = async {
         let mut conn = state.pool.acquire().await?;
         let page = inbox::conversation(&mut conn, number).await?;

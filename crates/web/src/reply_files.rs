@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64;
 use domain::attachment::{FileName, OutgoingError, SizeUnit, outgoing_kind, size_label};
-use domain::authz::{CanReply, can_reply};
+use domain::authz::{CanReply, Principal, can_reply};
 use domain::inbox::neutralize_bidi;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{ConversationId, ConversationNumber, limits};
@@ -19,7 +19,7 @@ use store::conversation::RepoError;
 use store::reply::find;
 use store::reply_files::{self, Added, NewFile, Removed};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
 /// En-tête du nom de fichier, encodé en base64 (UTF-8) par le script.
@@ -76,24 +76,16 @@ enum FileError {
     Blob(#[from] BlobError),
 }
 
-/// Agent connecté, autorisé à répondre, et la demande : sinon le statut du refus.
+/// Agent autorisé à répondre, et la demande : sinon le statut du refus.
 async fn allowed(
     state: &AppState,
-    headers: &HeaderMap,
+    principal: &Principal,
     number: &str,
 ) -> Result<(CanReply, ConversationNumber, ConversationId), StatusCode> {
     let Ok(number) = ConversationNumber::parse(number, &state.settings.conversation_prefix) else {
         return Err(StatusCode::NOT_FOUND);
     };
-    let principal = match signed_in(state, headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return Err(StatusCode::UNAUTHORIZED),
-        Err(error) => {
-            tracing::error!(%error, "fichiers joints : session illisible");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let Ok(cap) = can_reply(&principal) else { return Err(StatusCode::FORBIDDEN) };
+    let Ok(cap) = can_reply(principal) else { return Err(StatusCode::FORBIDDEN) };
     match find(&state.pool, number).await {
         Ok(Some(id)) => Ok((cap, number, id)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
@@ -161,11 +153,12 @@ async fn delete(blobs: Blobs, sha: RawSha256) -> Result<(), FileError> {
 /// même temps sur le serveur), `503` (sans stockage).
 pub(crate) async fn upload(
     State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
     headers: HeaderMap,
     Path(number): Path<String>,
     body: Body,
 ) -> Response {
-    let (cap, _, id) = match allowed(&state, &headers, &number).await {
+    let (cap, _, id) = match allowed(&state, &principal, &number).await {
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };
@@ -201,8 +194,13 @@ pub(crate) async fn upload(
 }
 
 /// La liste des fichiers joints par l'agent, relue par le script après un envoi.
-pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
-    match allowed(&state, &headers, &number).await {
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
+    match allowed(&state, &principal, &number).await {
         Ok((cap, number, id)) => listed(&state, &headers, &cap, number, id).await,
         Err(refused) => refused.into_response(),
     }
@@ -211,10 +209,11 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
 /// Retire un fichier de l'agent et rend la liste ; `404` si ce fichier n'est pas le sien sur cette demande.
 pub(crate) async fn remove(
     State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
     headers: HeaderMap,
     Path((number, file)): Path<(String, String)>,
 ) -> Response {
-    let (cap, number, id) = match allowed(&state, &headers, &number).await {
+    let (cap, number, id) = match allowed(&state, &principal, &number).await {
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };

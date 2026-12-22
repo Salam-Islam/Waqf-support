@@ -140,7 +140,10 @@ async fn ac_p1_t2_admin_emails_admin_only() -> R<()> {
     // Non connecté : redirection vers la connexion, comme /admin/tags.
     let res = app.clone().oneshot(Request::get("/admin/emails").body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login"));
+    assert_eq!(
+        res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()),
+        Some("/login?next=%2Fadmin%2Femails")
+    );
     // L'admin voit le lien depuis la boîte de réception.
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;
     let (_, inbox) = get(&app, "/inbox", &admin).await?;

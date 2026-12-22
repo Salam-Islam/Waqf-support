@@ -4,17 +4,22 @@
 
 use std::fmt;
 
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
 use axum::http::header::{COOKIE, LOCATION, SET_COOKIE};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64URL_NOPAD;
+use domain::authz::Principal;
 use domain::limits;
 use domain::ports::{SecretRng, SecretRngError};
 use store::sessions::{self, Activity, SessionError, SessionHash};
+use url::Url;
+use url::form_urlencoded::byte_serialize;
 
-use crate::AppState;
+use crate::login::safe_next;
 use crate::os_rng::OsSecretRng;
+use crate::{AppState, no_store};
 
 const COOKIE_NAME: &str = "__Host-sid";
 const TOKEN_BYTES: usize = 32;
@@ -82,41 +87,124 @@ pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
     (StatusCode::SEE_OTHER, [(LOCATION, "/"), (SET_COOKIE, CLEARED_COOKIE)]).into_response()
 }
 
-/// Agent authentifié par le cookie de session (session complète d'un compte actif), avec l'empreinte de son jeton.
+/// En-tête d'une relecture que la page fait seule (temps réel, P1-T8c) : elle ne repousse pas la fin de session pour
+/// inactivité. Lu par `Reread` seulement ; il ne peut que retirer l'activité, jamais en ajouter.
+const BACKGROUND_HEADER: &str = "x-waqf-background";
+
+/// Agent connecté (session complète d'un compte actif), avec l'empreinte du jeton de sa session. **Seule garde de
+/// session** : une route qui n'est pas publique prend cet extracteur, ou un extracteur bâti sur lui, en premier.
+/// Vérifié sur chaque route par `ac_p2_t21_public_routes_declared`.
+pub(crate) struct Signed {
+    pub(crate) session: SessionHash,
+    pub(crate) principal: Principal,
+}
+
+/// Comme `Signed`, pour une page que le temps réel relit aussi, avec `X-Waqf-Background`.
+pub(crate) struct Reread(pub(crate) Signed);
+
+/// Comme `Signed`, pour une route que seule la page appelle d'elle-même (présence, flux du temps réel).
+pub(crate) struct Background(pub(crate) Signed);
+
+impl FromRequestParts<AppState> for Signed {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        required(parts, state, Activity::Agent).await.map_err(|refused| *refused)
+    }
+}
+
+impl FromRequestParts<AppState> for Reread {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let alone = parts.headers.contains_key(BACKGROUND_HEADER);
+        let activity = if alone { Activity::Background } else { Activity::Agent };
+        required(parts, state, activity).await.map(Self).map_err(|refused| *refused)
+    }
+}
+
+impl FromRequestParts<AppState> for Background {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        required(parts, state, Activity::Background).await.map(Self).map_err(|refused| *refused)
+    }
+}
+
+async fn required(parts: &Parts, state: &AppState, activity: Activity) -> Result<Signed, Box<Response>> {
+    match signed_in(state, &parts.headers, activity).await {
+        Ok(Some(signed)) => Ok(signed),
+        Ok(None) => Err(Box::new(unauthenticated(parts, activity))),
+        Err(error) => {
+            tracing::error!(%error, "session illisible");
+            Err(Box::new(no_store(StatusCode::INTERNAL_SERVER_ERROR.into_response())))
+        }
+    }
+}
+
+/// Réponse unique à une requête sans session valable. Page ouverte par le navigateur : renvoi à la connexion, qui y
+/// ramène. Geste htmx : 401 et `HX-Redirect`, qui change la page entière (jamais la page de connexion dans un morceau).
+/// Requête d'un script, d'un cadre ou envoyée par la page seule : 401, rien d'autre, l'agent n'a rien demandé.
+pub(crate) fn unauthenticated(parts: &Parts, activity: Activity) -> Response {
+    let headers = &parts.headers;
+    // `Sec-Fetch-Dest` absent (navigateur ancien) : une lecture reste une page.
+    let page = matches!(parts.method, Method::GET | Method::HEAD)
+        && headers.get("sec-fetch-dest").is_none_or(|dest| dest == "document");
+    no_store(if activity == Activity::Background {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else if headers.contains_key("hx-request") {
+        let current = headers.get("hx-current-url").and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
+        let next = current.map_or_else(|| "/".to_owned(), |url| path_and_query(url.path(), url.query()));
+        (StatusCode::UNAUTHORIZED, [("HX-Redirect", login_url(&next))]).into_response()
+    } else if page {
+        let next = path_and_query(parts.uri.path(), parts.uri.query());
+        (StatusCode::SEE_OTHER, [(LOCATION, login_url(&next))]).into_response()
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    })
+}
+
+fn path_and_query(path: &str, query: Option<&str>) -> String {
+    query.map_or_else(|| path.to_owned(), |query| format!("{path}?{query}"))
+}
+
+/// Page de connexion qui ramène à `next`, un chemin de l'application vérifié par `safe_next` (jamais une autre origine).
+fn login_url(next: &str) -> String {
+    match safe_next(next) {
+        "/" => "/login".to_owned(),
+        next => format!("/login?next={}", byte_serialize(next.as_bytes()).collect::<String>()),
+    }
+}
+
+/// Agent de la session du cookie, s'il y en a une : pour les extracteurs ci-dessus et l'accueil, public.
 pub(crate) async fn signed_in(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
-    signed_in_for(state, headers, Activity::Agent).await
-}
-
-/// Comme `signed_in` ; `Activity::Background` pour une requête que la page envoie seule (n'entretient pas la session).
-pub(crate) async fn signed_in_for(
-    state: &AppState,
-    headers: &HeaderMap,
     activity: Activity,
-) -> Result<Option<(SessionHash, domain::authz::Principal)>, SessionError> {
-    let Some(hash) = session_hash(headers) else { return Ok(None) };
+) -> Result<Option<Signed>, SessionError> {
+    let Some(session) = session_hash(headers) else { return Ok(None) };
     let mut conn = state.pool.acquire().await?;
-    let principal = authn::authenticate_for(&mut conn, &hash, state.clock.now(), activity).await?;
+    let principal = authn::authenticate_for(&mut conn, &session, state.clock.now(), activity).await?;
     Ok(principal.map(|principal| {
         crate::access_log::note_role(principal.role());
-        (hash, principal)
+        Signed { session, principal }
     }))
 }
 
 /// Révoque toutes les autres sessions de l'agent connecté ; la session courante reste ouverte.
-pub(crate) async fn logout_others(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn logout_others(
+    State(state): State<AppState>,
+    Signed { session: current, principal }: Signed,
+    headers: HeaderMap,
+) -> Response {
     let done = async {
-        let Some((current, principal)) = signed_in(&state, &headers).await? else { return Ok(false) };
         let mut tx = state.pool.begin().await?;
         sessions::revoke_others(&mut tx, &current, &principal, state.clock.now()).await?;
         tx.commit().await?;
-        Ok::<_, SessionError>(true)
+        Ok::<_, SessionError>(())
     };
     match done.await {
-        Ok(true) => (StatusCode::OK, state.i18n.negotiate(&headers).msg("sessions-others-done")).into_response(),
-        Ok(false) => StatusCode::UNAUTHORIZED.into_response(),
+        Ok(()) => (StatusCode::OK, state.i18n.negotiate(&headers).msg("sessions-others-done")).into_response(),
         Err(error) => {
             tracing::error!(%error, "déconnexion des autres sessions : erreur interne");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
