@@ -56,6 +56,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-SEARCH-3-1 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_picks_parse_and_bound`, `ac_p1_t21_bulk_refuses_bad_requests` |
 | AC-SEARCH-3-2 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_tag_one_commit_each`, `ac_p1_t21_bulk_assign_one_commit_each`, `ac_p1_t21_bulk_hidden_from_viewer` |
 | AC-SEARCH-3-3 | P1-T21 (lot T21e2) | `ac_p1_t21_bulk_keyboard_and_mouse` (navigateur, FR clair et AR sombre, axe) |
+| AC-INBOX-12 | P1-T22 (lot T22a) | `ac_p1_t22_token_contrasts_pass_aa` |
 | AC-INBOX-3 | P1-T21 (lot T21a) | `ac_p1_t21_tokens_match_design_reference`, `ac_p1_t21_fonts_served_with_fixed_hash`, `ac_p1_t21_fonts_stylesheet_only_local_urls`, `ac_p1_t21_fonts_applied_without_external_request` (navigateur, FR et AR) ; les contrastes des nouveaux jetons restent vérifiés par le test axe de la ligne AC-INBOX-2 |
 | AC-CONV-1 | P0-T3 | `prop_transitions_only_from_table`, `ac_p0_t3_table_exhaustive`, preuve K1 (`kani_transition_total_and_sound`) |
 | AC-CONV-2 | P2-T4b | `ac_p2_t4_auto_resolve_at_168_hours`, `ac_p2_t4_auto_resolve_refused_just_before_168_hours`, `ac_p2_t4_pending_resolved_after_168_hours`, `ac_p2_t4_resolved_closed_after_720_hours`, `ac_p2_t4_auto_resolve_yields_to_contact_message` |

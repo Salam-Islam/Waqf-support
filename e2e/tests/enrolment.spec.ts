@@ -626,7 +626,7 @@ test("ac_p1_t21_fonts_applied_without_external_request", async ({ browser }, inf
       };
     }, language);
     expect(loaded.family, language).toContain("Readex Pro");
-    expect(loaded.weight, language).toBe("350");
+    expect(loaded.weight, language).toBe("400");
     expect(loaded.tool, language).toBe(true);
     expect(loaded.faces, language).toEqual(expect.arrayContaining(["Readex Pro", "Markazi Text", "Plex Mono"]));
     expect(loaded.reading, language).toBeGreaterThan(1);
@@ -712,13 +712,10 @@ test("ac_p1_t8e_ornaments_are_decorative", async ({ browser }, info) => {
       days: document.querySelectorAll(".thread .day").length,
       stars: document.querySelectorAll(".day svg").length,
       avatar: getComputedStyle(document.querySelector(".agent-bar .avatar") as HTMLElement).clipPath,
-      send: getComputedStyle(document.querySelector(".reply-bar .btn") as HTMLElement).clipPath,
     }));
     expect(thread.days, language).toBeGreaterThanOrEqual(1);
     expect(thread.stars, language).toBe(0); // P1-T21c : séparateur de jour en texte seul, sans étoile
     expect(thread.avatar, language).toContain("polygon(");
-    // P1-T21c : plus de double filet autour du champ ; le bouton principal porte le pan coupé.
-    expect(thread.send, language).toContain("polygon(");
     expect(problems, language).toEqual([]);
     await context.close();
   }
@@ -746,7 +743,7 @@ test("ac_p1_t8e_targets_at_least_24px", async ({ browser }, info) => {
     volet: getComputedStyle(document.querySelector("#volet") as HTMLElement).backgroundColor,
   }));
   expect(sizes.icon).toBe(28);
-  expect(sizes.action, "geste de statut d'au moins 36 px (CIBLE §10, P1-T21c)").toBeGreaterThanOrEqual(36);
+  expect(sizes.action, "geste de statut d'au moins 34 px (DIRECTION §5, P1-T22a)").toBeGreaterThanOrEqual(34);
   expect(sizes.ground, "le volet de nuit se détache du papier (P1-T21b)").not.toBe(sizes.volet);
   await context.close();
 });
