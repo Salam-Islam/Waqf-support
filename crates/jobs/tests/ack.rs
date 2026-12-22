@@ -1,0 +1,396 @@
+//! P1-T16a : accusé de réception automatique de bout en bout (EMAIL §4.2) : un email reçu, traité, puis l'accusé remis à un
+//! faux serveur. Emails synthétiques, domaines `example.*`.
+
+mod support;
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use domain::auth::AuthservId;
+use domain::ids::MailboxId;
+use domain::mailbox::{MailFolder, SecretName, UidValidity};
+use domain::parsed::{ParseOutcome, ParsedEmail};
+use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
+use domain::{ConversationPrefix, Timestamp, limits};
+use jobs::outbox::Outcome;
+use jobs::processing::{Processed, Settings, process_batch};
+use jobs::reception::ingest_once;
+use mail::MemorySource;
+use mail::reply::{ReplyKey, ReplyKeys};
+use sqlx::PgPool;
+use store::ack::AutoAcks;
+use store::blobs::FsBlobStore;
+use store::mailboxes::MailboxConfig;
+
+type R<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// L'instant de l'en-tête `Date` des emails de test : ven. 4 déc. 2026, 10 h UTC.
+const T0: i64 = 1_796_378_400_000_000;
+const MINUTE: i64 = 60_000_000;
+
+/// Faux serveur : répond selon la liste `script` (puis succès) et garde chaque message présenté.
+#[derive(Default)]
+struct Fake {
+    script: Mutex<Vec<SendFailure>>,
+    sent: Mutex<Vec<OutgoingMail>>,
+}
+
+impl Fake {
+    fn failing(failure: SendFailure) -> Self {
+        Self { script: Mutex::new(vec![failure]), ..Self::default() }
+    }
+    fn calls(&self) -> Vec<OutgoingMail> {
+        self.sent.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+struct Shared<'a>(&'a Fake);
+
+impl OutboundMail for Shared<'_> {
+    async fn send(&self, mail: &OutgoingMail) -> Result<(), SendFailure> {
+        if let Ok(mut sent) = self.0.sent.lock() {
+            sent.push(mail.clone());
+        }
+        self.0.script.lock().ok().and_then(|mut script| script.pop()).map_or(Ok(()), Err)
+    }
+}
+
+struct Fixture {
+    pool: PgPool,
+    config: MailboxConfig,
+    source: MemorySource,
+    blobs: FsBlobStore,
+    keys: ReplyKeys,
+    prefix: ConversationPrefix,
+}
+
+impl Fixture {
+    async fn new(pool: PgPool, test: &str) -> R<Self> {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref,
+                                    junk_folder, authserv_id, plus_addressing)
+             VALUES ('support@example.org', 'example.org', 'imap', 993, 'smtp', 465, 'mailbox-support', 'Junk',
+                     'mx.example.org', true) RETURNING id::text",
+        )
+        .fetch_one(&pool)
+        .await?;
+        let config = MailboxConfig {
+            id: MailboxId::parse(&id)?,
+            secret_ref: SecretName::parse("mailbox-support")?,
+            junk_folder: Some("Junk".into()),
+            sent_folder: None,
+            imap_host: "imap".into(),
+            imap_port: 993,
+            login: "support@example.org".into(),
+            authserv_id: Some(AuthservId::parse("mx.example.org")?),
+            reply_domain: "example.org".into(),
+            plus_addressing: true,
+        };
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ack").join(test);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        Ok(Self {
+            pool,
+            config,
+            source: MemorySource::new(UidValidity::new(7).ok_or("UIDVALIDITY nulle")?),
+            blobs: FsBlobStore::open(&dir)?,
+            keys: ReplyKeys::new(ReplyKey::from_hex("33".repeat(32).as_bytes(), "reply-key")?, None),
+            prefix: ConversationPrefix::parse("WS")?,
+        })
+    }
+
+    fn settings(&self, acks: AutoAcks) -> Settings<'_> {
+        Settings { prefix: &self.prefix, keys: Some(&self.keys), acks }
+    }
+
+    /// Relève et traite cet email à T0 ; il devient un message.
+    async fn receive(&mut self, folder: MailFolder, raw: String, acks: AutoAcks) -> R<()> {
+        self.source.deliver(folder, raw.into_bytes())?;
+        ingest_once(&mut self.source, &self.blobs, &self.pool, self.config.id, folder).await?;
+        let boxes = std::slice::from_ref(&self.config);
+        let now = Timestamp::from_unix_micros(T0)?;
+        let done = process_batch(&self.pool, &self.blobs, boxes, self.settings(acks), now, || false).await?;
+        assert_eq!(done, Processed { ingested: 1, ..Processed::default() });
+        Ok(())
+    }
+
+    /// Un passage du travailleur des accusés, à `at`.
+    async fn send(&self, fake: &Fake, at: i64) -> R<()> {
+        let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
+        let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
+        jobs::ack::run_batch(&self.pool, self.keys.signer(), &self.prefix, open, &clock, || false).await?;
+        Ok(())
+    }
+
+    async fn count(&self, sql: &'static str) -> R<i64> {
+        Ok(sqlx::query_scalar(sql).fetch_one(&self.pool).await?)
+    }
+
+    /// Tout ce qu'un accusé ne doit pas changer : la demande entière, ses événements et ses messages.
+    async fn request(&self) -> R<String> {
+        Ok(sqlx::query_scalar(
+            "SELECT concat((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM conversations c),
+                           (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM conversation_events e),
+                           (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.id) FROM messages m))",
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+}
+
+const ACKS: &str = "SELECT count(*) FROM outbox WHERE kind = 'ack_email'";
+
+/// Un email authentifié par le serveur de la boîte, d'une personne qui écrit pour la première fois.
+fn email(from: &str, id: &str, subject: &str, extra: &str) -> String {
+    let domain = from.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+    format!(
+        "Authentication-Results: mx.example.org; dmarc=pass header.from={domain}\r\n{extra}From: Nadia Piege <{from}>\r\n\
+         To: support@example.org\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\nDate: Fri, 04 Dec 2026 10:00:00 +0000\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n\
+         Bonjour, l'horaire affiché dans la mosquée est faux depuis hier, pouvez-vous le corriger ? piege-corps\r\n"
+    )
+}
+
+fn simple(from: &str) -> String {
+    email(from, "a@example.net", "Horaires", "")
+}
+
+fn parsed(mail: &OutgoingMail) -> R<ParsedEmail> {
+    match mail::parse::parse(&mail.raw, None, &[]) {
+        ParseOutcome::Parsed(email) => Ok(*email),
+        ParseOutcome::Refused(refusal) => Err(format!("{refusal:?}").into()),
+    }
+}
+
+/// Une nouvelle demande reçoit un accusé, dans sa langue, avec son numéro, et rien de ce que l'expéditeur a écrit. La ligne
+/// naît dans la transaction de la demande. L'accusé parti ne change rien à la demande : ni statut, ni version, ni
+/// événement, ni message (donc ni délai de première réponse, ni auto-résolution, ni chiffres).
+#[tokio::test]
+async fn ac_p1_t16_new_request_acknowledged_without_touching_it() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "nouvelle").await?;
+    let raw = email("nadia@example.net", "a@example.net", "piege-sujet =?utf-8?Q?=0ABcc:_x=40example.com?=", "");
+    f.receive(MailFolder::Inbox, raw, AutoAcks::On).await?;
+    let together = "SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id AND m.xmin = o.xmin
+                    JOIN conversations c ON c.id = m.conversation_id AND c.xmin = o.xmin WHERE o.kind = 'ack_email'";
+    assert_eq!(f.count(together).await?, 1, "même transaction que la demande");
+    let before = f.request().await?;
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    f.send(&fake, T0 + MINUTE).await?;
+    let [mail] = <[_; 1]>::try_from(fake.calls()).map_err(|_| "un seul accusé attendu")?;
+    assert_eq!((mail.from.as_str(), mail.to.as_str()), ("support@example.org", "nadia@example.net"));
+    let ack = parsed(&mail)?;
+    assert_eq!(ack.subject, "Nous avons bien reçu votre message [WS-1000]");
+    assert!(ack.text.clone().unwrap_or_default().contains("le numéro WS-1000."));
+    assert_eq!(ack.in_reply_to, ["a@example.net"]);
+    let sent = format!("{}{:?}{:?}", String::from_utf8_lossy(&mail.raw), ack.subject, ack.text).to_lowercase();
+    assert!(!sent.contains("piege") && !sent.contains("bcc"), "{sent}");
+    assert_eq!(f.request().await?, before);
+    let done = "SELECT count(*) FROM outbox o JOIN outbound_emails e ON e.outbox_id = o.id
+                WHERE o.kind = 'ack_email' AND o.sent_at IS NOT NULL AND o.lease_until IS NULL";
+    assert_eq!(f.count(done).await?, 1);
+
+    // La réponse du contact à l'accusé revient à sa demande, et n'en reçoit pas un second.
+    let extra = format!("In-Reply-To: <{}>\r\n", ack.message_id.ok_or("Message-ID")?);
+    let raw = String::from_utf8(mail.raw)?;
+    let to = raw.lines().find_map(|l| l.strip_prefix("Reply-To: ")).ok_or("Reply-To absent")?;
+    let reply = email("nadia@example.net", "b@example.net", "Merci", &extra)
+        .replace("To: support@example.org", &format!("To: {to}"));
+    f.receive(MailFolder::Inbox, reply, AutoAcks::On).await?;
+    assert_eq!(f.count("SELECT count(DISTINCT conversation_id) FROM messages").await?, 1);
+    assert_eq!(f.count(ACKS).await?, 1);
+    Ok(())
+}
+
+/// EMAIL §4.2 : aucun accusé à une machine, une liste, un indésirable, un expéditeur suspect ou non authentifié. Chaque
+/// email devient pourtant une demande que l'équipe voit.
+#[tokio::test]
+async fn ac_p1_t16_no_ack_to_autoreply_or_noreply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "machines").await?;
+    let nadia = "nadia@example.net";
+    let cases = [
+        (MailFolder::Inbox, email(nadia, "1@example.net", "Question", "Auto-Submitted: auto-replied\r\n")),
+        (MailFolder::Inbox, email(nadia, "2@example.net", "Automatic reply: Question", "")),
+        (MailFolder::Inbox, email("no-reply@example.net", "3@example.net", "Facture", "")),
+        (MailFolder::Inbox, email("mailer-daemon@example.net", "4@example.net", "Undelivered Mail", "")),
+        (MailFolder::Inbox, email(nadia, "5@example.net", "Lettre", "List-Id: <annonces.example.net>\r\n")),
+        (MailFolder::Junk, email(nadia, "6@example.net", "Question", "")),
+        (MailFolder::Inbox, email(nadia, "7@example.net", "Question", "X-Spam-Flag: YES\r\n")),
+        (MailFolder::Inbox, email(nadia, "8@example.net", "Question", "Return-Path: <>\r\n")),
+        (MailFolder::Inbox, email(nadia, "9@example.net", "Question", "").replace("dmarc=pass", "dmarc=none")),
+        (MailFolder::Inbox, email(nadia, "10@example.net", "Question", "").replace("Nadia Piege", "Example Support")),
+        (MailFolder::Inbox, email(nadia, "11@example.net", "Question", "").replace("04 Dec 2026", "03 Dec 2025")),
+        (MailFolder::Inbox, email("support+r.x@example.org", "12@example.org", "Question", "")),
+    ];
+    let total = i64::try_from(cases.len())?;
+    for (folder, raw) in cases {
+        let shown = raw.clone();
+        f.receive(folder, raw, AutoAcks::On).await?;
+        assert_eq!(f.count(ACKS).await?, 0, "{shown}");
+    }
+    assert_eq!(f.count("SELECT count(*) FROM conversations").await?, total);
+    f.receive(MailFolder::Inbox, email(nadia, "13@example.net", "Question", ""), AutoAcks::On).await?;
+    assert_eq!(f.count(ACKS).await?, 1, "témoin : une personne en reçoit un");
+    Ok(())
+}
+
+/// EMAIL §4.6 : boîte en marche parallèle, l'accusé est retenu ; rien ne part, même après le rallumage.
+#[tokio::test]
+async fn ac_p1_t16_no_ack_from_a_parallel_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "parallele").await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&f.pool).await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    assert_eq!(f.count("SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND held_at IS NOT NULL").await?, 1);
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'live'").execute(&f.pool).await?;
+    f.send(&fake, T0 + MINUTE).await?;
+    assert_eq!(fake.calls().len(), 0);
+    Ok(())
+}
+
+/// Pause simulée : l'arrêt est demandé à la première pause.
+struct StopAtOnce;
+
+impl jobs::reception::Pause for StopAtOnce {
+    fn pause(&mut self, _: std::time::Duration) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+}
+
+/// Éteint : rien ne s'écrit, donc rien ne partira pour ces demandes après l'allumage. Éteindre arrête ce qui attendait.
+#[tokio::test]
+async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "eteint").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::Off).await?;
+    assert_eq!(f.count(ACKS).await?, 0);
+    let fake = Fake::default();
+    f.send(&fake, T0).await?;
+
+    f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+    let waiting = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND cancelled_at IS NULL";
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
+    assert_eq!(f.count(waiting).await?, 1, "allumé : l'accusé attend son départ");
+    jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
+    assert_eq!(f.count(waiting).await?, 0);
+    f.send(&fake, T0 + MINUTE).await?;
+    assert_eq!(fake.calls().len(), 0);
+    Ok(())
+}
+
+/// Un accusé refusé, ou au résultat inconnu, ne part pas deux fois et ne change rien à la demande. Le journal ne cite ni
+/// adresse ni sujet.
+#[tokio::test]
+async fn ac_p1_t16_failed_ack_leaves_the_request_alone() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    for (test, failure, code) in [
+        ("refus", SendFailure::Permanent { code: Some(550) }, "smtp_permanent:550"),
+        ("inconnu", SendFailure::Unknown, "unknown_result"),
+    ] {
+        sqlx::raw_sql("TRUNCATE mailboxes, conversations, contacts, outbox, inbound_emails, email_meta CASCADE")
+            .execute(&pool)
+            .await?;
+        let mut f = Fixture::new(pool.clone(), test).await?;
+        f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+        let before = f.request().await?;
+        let fake = Fake::failing(failure);
+        f.send(&fake, T0).await?;
+        f.send(&fake, T0 + 10 * MINUTE).await?;
+        assert_eq!(fake.calls().len(), 1);
+        let end: (Option<String>, bool) =
+            sqlx::query_as("SELECT send_error, dead_at IS NOT NULL FROM outbox").fetch_one(&f.pool).await?;
+        assert_eq!(end, (Some(code.to_owned()), true));
+        assert_eq!(f.request().await?, before);
+    }
+    Ok(())
+}
+
+/// Un refus temporaire arrête le passage (la boîte est sans doute gênée) ; l'accusé est repris après le délai, sous le même
+/// `Message-ID`, les autres au passage suivant.
+#[tokio::test]
+async fn ac_p1_t16_ack_retried_later_with_the_same_id() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "relance").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+    let fake = Fake::failing(SendFailure::Network);
+    f.send(&fake, T0).await?;
+    assert_eq!(fake.calls().len(), 1, "le passage s'arrête");
+    f.send(&fake, T0 + MINUTE).await?;
+    let ids: Vec<Option<String>> =
+        fake.calls().iter().map(|m| parsed(m).map(|e| e.message_id)).collect::<Result<_, _>>()?;
+    assert_eq!(ids.len(), 3);
+    assert!(ids.iter().skip(1).any(|id| Some(id) == ids.first()));
+    assert_eq!(f.count("SELECT count(*) FROM outbox WHERE sent_at IS NOT NULL").await?, 2);
+    Ok(())
+}
+
+/// Un travailleur mort en plein envoi laisse un bail échu : l'accusé est clos « résultat inconnu », jamais renvoyé.
+#[tokio::test]
+async fn ac_p1_t16_lost_ack_is_never_sent_again() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "perdu").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let now = Timestamp::from_unix_micros(T0)?;
+    store::ack::claim(&f.pool, &testkit::send_worker_capability(), now).await?.ok_or("réservé")?;
+    let fake = Fake::default();
+    f.send(&fake, T0 + 10 * MINUTE).await?;
+    assert_eq!(fake.calls().len(), 0);
+    assert_eq!(f.count("SELECT count(*) FROM outbox WHERE send_error = 'unknown_result'").await?, 1);
+    Ok(())
+}
+
+/// Contre un abus : au-delà de la borne horaire, la demande s'ouvre sans accusé, et une alerte sans adresse le dit.
+#[tokio::test]
+async fn ac_p1_t16_flood_is_capped_and_logged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "abus").await?;
+    sqlx::query(
+        "INSERT INTO outbox (kind, idempotency_key, payload, recipient, created_at, sent_at)
+         SELECT 'ack_email', 'ack:' || n, '{}', 'x' || n || '@example.com', t.at, t.at
+         FROM generate_series(1, $1) AS n, (SELECT 'epoch'::timestamptz + $2::bigint * interval '1 microsecond' AS at) t",
+    )
+    .bind(i32::try_from(limits::ACK_MAX_PER_HOUR)?)
+    .bind(T0)
+    .execute(&f.pool)
+    .await?;
+    let (capture, _guard) = support::Capture::install();
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let alerts =
+        capture.messages("trop d'accusés de réception en une heure : aucun pour cet email, un abus est possible");
+    let [alert] = <[_; 1]>::try_from(alerts).map_err(|_| "une alerte attendue")?;
+    let names: Vec<&str> = alert.keys().map(String::as_str).collect();
+    assert_eq!(names, ["inbound", "level", "max", "message"]);
+    assert_eq!(alert.get("level").map(String::as_str), Some("ERROR"));
+    assert_eq!(f.count(ACKS).await?, i64::from(limits::ACK_MAX_PER_HOUR));
+    assert_eq!(f.count("SELECT count(*) FROM conversations").await?, 1);
+    Ok(())
+}
+
+/// L'arrêt demandé ne commence pas d'accusé ; une boîte sans secret lisible est un échec temporaire, sans appel réseau.
+#[tokio::test]
+async fn ac_p1_t16_ack_pass_stops_and_survives_a_closed_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let mut f = Fixture::new(pool, "arret").await?;
+    f.receive(MailFolder::Inbox, simple("nadia@example.net"), AutoAcks::On).await?;
+    let fake = Fake::default();
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    jobs::ack::run_batch(&f.pool, f.keys.signer(), &f.prefix, open, &clock, || true).await?;
+    assert_eq!(fake.calls().len(), 0);
+    let closed = |_: &store::send::MailboxSmtp| Err::<Shared<'_>, _>(SendFailure::Tls);
+    let once = |at| Timestamp::from_unix_micros(at);
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, closed, once(T0)?).await?;
+    assert_eq!(outcome, Outcome::Retry);
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, once(T0 + MINUTE)?).await?;
+    assert_eq!(outcome, Outcome::Sent);
+    let outcome = jobs::ack::run_once(&f.pool, f.keys.signer(), &f.prefix, open, once(T0 + MINUTE)?).await?;
+    assert_eq!(outcome, Outcome::Idle);
+    Ok(())
+}

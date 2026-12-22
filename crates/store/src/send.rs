@@ -11,7 +11,7 @@ use domain::limits;
 use domain::ports::RawSha256;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, MessageId};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::conversation::{Change, RepoError, read, since_queued, write_change};
 use crate::recipient;
@@ -117,7 +117,7 @@ async fn lock_conversation(tx: &mut PgConnection, message_id: &str) -> Result<St
 /// relève (`FOR NO KEY UPDATE` sur ses curseurs). Toujours dans le même ordre : pas d'interblocage entre travailleurs.
 /// Toutes les boîtes sont verrouillées, pas seulement celles qui ont une réponse due : borne acceptée, il y en a au plus
 /// `MAX_MAILBOXES`, et un verrou partagé ne bloque qu'un changement de mode, geste rare lancé à la main.
-async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
+pub(crate) async fn lock_mailboxes(tx: &mut PgConnection) -> Result<(), RepoError> {
     sqlx::query("SELECT count(*) FROM (SELECT 1 FROM mailboxes ORDER BY id FOR KEY SHARE) AS locked")
         .execute(&mut *tx)
         .await?;
@@ -268,7 +268,7 @@ async fn record(tx: &mut PgConnection, conversation: &str, command: Command, now
 /// Trace durable de la remise au serveur de courrier (G4), écrite APRÈS la composition et AVANT l'envoi : si elle échoue,
 /// rien ne part. Une ligne par tentative (`outbound_emails`, ajout seul). Le destinataire n'est jamais journalisé.
 pub async fn record_handover(
-    pool: &PgPool,
+    conn: impl PgExecutor<'_>,
     _cap: &CanRecordSend,
     claimed: &Claimed,
     recipient: &str,
@@ -287,7 +287,7 @@ pub async fn record_handover(
     .bind(i64::try_from(size_bytes).map_err(|_| RepoError::Corrupt)?)
     .bind(i32::try_from(claimed.attempts).map_err(|_| RepoError::Corrupt)?)
     .bind(now.as_unix_micros())
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }

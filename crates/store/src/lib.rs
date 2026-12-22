@@ -1,6 +1,7 @@
 //! Persistance PostgreSQL.
 
 pub mod access_reset;
+pub mod ack;
 pub mod agents;
 pub mod attachments;
 pub mod audit;

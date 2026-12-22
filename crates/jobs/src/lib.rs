@@ -1,5 +1,6 @@
 //! Tâches de fond (réception des emails ; plus tard outbox, SLA, nettoyage).
 
+pub mod ack;
 pub mod attachments;
 pub mod audit_anchor;
 pub mod canary;
