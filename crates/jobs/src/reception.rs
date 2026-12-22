@@ -6,7 +6,7 @@
 
 use std::future::Future;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use domain::ids::MailboxId;
 use domain::limits;
@@ -120,16 +120,30 @@ impl Backoff {
     }
 }
 
+/// Un dossier dont la relève est arrêtée, pourquoi, et quand le journal l'a dit.
+type Stuck = (MailFolder, SourceError, Instant);
+
+/// Ce que le journal doit dire de ce dossier : une cause nouvelle, ou dite il y a plus de `INGEST_STUCK_REMINDER`.
+fn news(stuck: &mut Vec<Stuck>, folder: MailFolder, error: Option<SourceError>, now: Instant) -> Option<SourceError> {
+    let recent = |at: Instant| now.duration_since(at) < limits::INGEST_STUCK_REMINDER;
+    if stuck.iter().any(|(f, known, at)| *f == folder && Some(*known) == error && recent(*at)) {
+        return None;
+    }
+    stuck.retain(|(other, ..)| *other != folder);
+    stuck.extend(error.map(|error| (folder, error, now)));
+    error
+}
+
 /// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
 /// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier : l'autre est relevé, et
-/// ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés et pourquoi : une ligne au journal quand
-/// cela change, pas à chaque cycle.
+/// ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés : une ligne au journal quand cela
+/// change, puis une fois par jour, pas à chaque cycle.
 async fn cycle<S, B>(
     source: &mut S,
     blobs: &B,
     pool: &PgPool,
     mailbox: &MailboxConfig,
-    stuck: &mut Vec<(MailFolder, SourceError)>,
+    stuck: &mut Vec<Stuck>,
 ) -> Result<(), IngestError>
 where
     S: InboundMailSource,
@@ -143,21 +157,19 @@ where
                 Ok(progress) if progress.fetched == 0 => break,
                 Ok(_) => {}
                 Err(IngestError::Source(error @ (SourceError::Unreadable | SourceError::Blocked))) => {
-                    now = Some((folder, error));
+                    now = Some(error);
                     break;
                 }
                 Err(error) => return Err(error),
             }
         }
-        let known = now.as_ref().is_some_and(|now| stuck.contains(now));
-        stuck.retain(|(other, _)| *other != folder);
-        let Some((_, error)) = &now else { continue };
-        if !known && *error == SourceError::Blocked {
-            tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
-        } else if !known {
-            tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email");
+        match news(stuck, folder, now, Instant::now()) {
+            Some(error @ SourceError::Blocked) => {
+                tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
+            }
+            Some(error) => tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email"),
+            None => {}
         }
-        stuck.extend(now);
     }
     Ok(source.wait_for_new(MailFolder::Inbox).await?)
 }
@@ -276,4 +288,27 @@ where
         }
     }
     Exit::Stopped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un dossier arrêté se dit une fois, puis une fois par jour, et de nouveau si la cause change.
+    #[test]
+    fn ac_p1_t2_stuck_folder_repeated_once_a_day() {
+        let (start, mut stuck) = (Instant::now(), Vec::new());
+        let mut said =
+            |folder, error, hours| news(&mut stuck, folder, Some(error), start + Duration::from_hours(hours)).is_some();
+        assert!(said(MailFolder::Inbox, SourceError::Unreadable, 0));
+        assert!(!said(MailFolder::Inbox, SourceError::Unreadable, 1));
+        assert!(said(MailFolder::Inbox, SourceError::Blocked, 1));
+        assert!(said(MailFolder::Junk, SourceError::Blocked, 2));
+        assert!(!said(MailFolder::Inbox, SourceError::Blocked, 24));
+        assert!(said(MailFolder::Inbox, SourceError::Blocked, 25));
+        assert!(!said(MailFolder::Inbox, SourceError::Blocked, 26));
+        // Réparé puis arrêté de nouveau : c'est nouveau.
+        assert_eq!(news(&mut stuck, MailFolder::Inbox, None, start), None);
+        assert!(news(&mut stuck, MailFolder::Inbox, Some(SourceError::Blocked), start).is_some());
+    }
 }

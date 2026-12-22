@@ -37,62 +37,6 @@ fn real_copies(html: &str) -> usize {
     count(&out, " class=\"k").iter().map(|(k, n)| n.saturating_sub(written.get(k).copied().unwrap_or(0))).sum()
 }
 
-/// Profondeur de l'arbre réellement construit, balises que l'application retire comprises.
-fn real_depth(html: &str) -> usize {
-    let elements = [
-        "a",
-        "address",
-        "b",
-        "big",
-        "blockquote",
-        "button",
-        "caption",
-        "center",
-        "code",
-        "dd",
-        "div",
-        "em",
-        "font",
-        "form",
-        "h1",
-        "h2",
-        "i",
-        "li",
-        "marquee",
-        "math",
-        "mi",
-        "nobr",
-        "o:p",
-        "object",
-        "option",
-        "p",
-        "pre",
-        "rt",
-        "ruby",
-        "s",
-        "small",
-        "span",
-        "strike",
-        "strong",
-        "svg",
-        "table",
-        "tbody",
-        "td",
-        "th",
-        "tr",
-        "tt",
-        "u",
-        "ul",
-    ];
-    let out = Builder::empty().tags(HashSet::from(elements)).link_rel(None).clean(html).to_string();
-    let (mut depth, mut deepest) = (0_usize, 0);
-    for tag in out.split('<').skip(1) {
-        depth = if tag.starts_with('/') { depth.saturating_sub(1) } else { depth + 1 };
-        deepest = deepest.max(depth);
-    }
-    deepest
-}
-
 /// Le majorant couvre les éléments réellement recopiés, à 384 octets au moins chacun.
 fn covered(html: &str) -> Result<(), String> {
     let (real, bound) = (real_copies(html), copied_bytes(html));
@@ -203,6 +147,19 @@ fn ac_p1_t6_real_layouts_stay_accepted() {
         let share = copied_bytes(&html) / 1024 * 100 / limits::EMAIL_HTML_MAX_COPIED_KIB;
         eprintln!("{name} : {} Kio, {} balises, {share} % de la borne", html.len() / 1024, html.matches('<').count());
         assert!(share < 20 && html.matches('<').count() > 9_000, "{name} : {share} %");
+        assert!(matches!(sanitize(&html), Sanitized::Clean { .. }), "{name}");
+    }
+    // Balises oubliées dans un bloc qui se ferme, ou fermées d'office par la suivante : rien ne s'imbrique vraiment.
+    let row = "<tr><td><div><font face=a>texte</div></td></tr>";
+    for (name, html) in [
+        ("span dans un bloc", "<div><span>x</div>".repeat(3_100)),
+        ("définitions", format!("<dl>{}", "<dt>a<dd>b".repeat(1_600))),
+        ("paragraphes", "<p><span>Salam<br>".repeat(3_100)),
+        ("liens d'une liste", format!("<ul>{}", "<li><a href=https://example.org>lien".repeat(3_100))),
+        ("lignes de tableau", format!("<table>{}</table>", row.repeat(1_600))),
+        ("lignes sans fermeture", format!("<table>{}", "<tr><td><div>a<th><span>b".repeat(1_600))),
+        ("titres", "<h2><span>Titre</h2><ul><li><span>x</ul>".repeat(1_600)),
+    ] {
         assert!(matches!(sanitize(&html), Sanitized::Clean { .. }), "{name}");
     }
 }
@@ -355,15 +312,6 @@ proptest! {
         let still_open = real_copies(&after).saturating_sub(real_copies(&before));
         let counted = copied_bytes(&after).saturating_sub(copied_bytes(&before));
         prop_assert!(still_open * 384 * 2 <= counted, "{} ouvertes, {} comptés : {}", still_open, counted, html);
-    }
-
-    /// La profondeur annoncée ne manque aucun élément, même répétée vingt fois (un oubli par répétition se verrait). Entre
-    /// deux éléments comptés, au plus cinq qui ne le sont pas : partie de tableau, ligne, cellule, `<li>`, `<p>`.
-    #[test]
-    fn prop_p1_t6_depth_never_underestimated(html in document()) {
-        let html = html.repeat(20);
-        let (real, counted) = (real_depth(&html), cost(&html).depth);
-        prop_assert!(real <= 6 * (counted + 1), "{} imbriqués, {} comptés : {}", real, counted, html);
     }
 
     /// Ce que `sanitize` accepte, il l'accepte encore à l'affichage, sans rien y changer.

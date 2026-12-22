@@ -2,7 +2,7 @@
 //! bloc les balises de mise en forme (`<b>`, `<a>`, `<font>`…) restées ouvertes : `n` balises puis `n` paragraphes
 //! donnent `n²` éléments, donc quelques Kio de HTML peuvent épuiser la mémoire. Ce module lit le HTML une fois, sans
 //! construire d'arbre, et rend un nombre d'octets jamais inférieur à la mémoire prise par ces copies. Il majore aussi
-//! ce qui coûte un temps au carré : attributs d'une balise, éléments ouverts les uns dans les autres.
+//! ce qui coûte un temps au carré : les attributs d'une balise.
 //!
 //! Compter « ouvertes moins fermées » ne suffit pas : un `</b>` dans un commentaire, un attribut, un script ou une
 //! cellule de tableau, ou après 8 blocs, ne ferme rien. La règle est inversée : une balise de mise en forme est supposée
@@ -43,31 +43,6 @@ const RAW: [&str; 9] = ["script", "style", "title", "textarea", "xmp", "iframe",
 /// balise fermante ; dans `svg` et `math`, d'autres règles s'appliquent.
 const OPAQUE: [&str; 8] = ["applet", "marquee", "object", "template", "select", "plaintext", "svg", "math"];
 
-/// Un `<p>` ferme le `<p>` précédent, et ainsi de suite : entre deux éléments d'une même sorte ouverts l'un dans l'autre,
-/// il y en a toujours un d'une autre sorte que celles-ci (`dd` et `dt` n'en sont pas : `<li><dd><li><dd>` s'imbrique).
-/// Non comptées dans la profondeur, elles la multiplient donc par une petite constante au plus.
-const SELF_CLOSING: [&str; 9] = ["p", "li", "td", "th", "tr", "tbody", "thead", "tfoot", "colgroup"];
-/// Leur fermeture ferme aussi les `SELF_CLOSING` ouverts en elles. Celle d'un `<span>`, non : `<span><li></span>` le laisse
-/// ouvert.
-const BLOCKS: [&str; 17] = [
-    "div",
-    "table",
-    "ul",
-    "ol",
-    "dl",
-    "dd",
-    "dt",
-    "blockquote",
-    "center",
-    "address",
-    "pre",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-];
 /// Quand on ne sait plus où commencent les balises : attributs au plus dans toute la suite.
 const UNSURE_ATTRIBUTES: usize = 8_192;
 
@@ -211,12 +186,6 @@ struct Copies<'a> {
     doubts: u32,
     opaque: bool,
     total: usize,
-    /// Éléments ouverts : seule la fermeture certaine du dernier en retire un, toute autre est ignorée. Il n'en manque
-    /// donc jamais, et une balise oubliée compte jusqu'à ce que son bloc se ferme, ou jusqu'à la fin.
-    nest: Vec<&'a str>,
-    /// Rang, dans `nest`, de ceux qui comptent dans la profondeur (sans `SELF_CLOSING`).
-    counted: Vec<usize>,
-    depth: usize,
     /// Le plus grand nombre d'attributs d'une balise.
     attributes: usize,
 }
@@ -239,13 +208,6 @@ impl<'a> Copies<'a> {
         if is(&OPAQUE) {
             self.opaque = true;
             self.unbalanced();
-        }
-        if self.opaque || !(is(&VOID) || is(&IGNORED)) {
-            if self.opaque || !is(&SELF_CLOSING) {
-                self.counted.push(self.nest.len());
-                self.depth = self.depth.max(self.counted.len());
-            }
-            self.nest.push(tag.name);
         }
         let parent = self.open.last();
         let place = parent.map_or(Place::Flow, |p| p.place);
@@ -316,7 +278,6 @@ impl<'a> Copies<'a> {
         if is(&VOID) || is(&IGNORED) {
             return;
         }
-        self.leave(tag.name);
         let formatting = is(&FORMATTING);
         let Some(closed) = self.open.pop_if(|open| open.name.eq_ignore_ascii_case(tag.name)) else {
             if formatting {
@@ -341,28 +302,6 @@ impl<'a> Copies<'a> {
         }
     }
 
-    /// Une balise fermante, pour la profondeur seulement.
-    fn leave(&mut self, name: &str) {
-        let is = |other: &str| other.eq_ignore_ascii_case(name);
-        let from = self.counted.last().map_or(0, |at| at + 1);
-        if self.opaque {
-            return;
-        }
-        if self.nest.len() > from {
-            // Des `SELF_CLOSING` sont ouverts dans le dernier élément compté.
-            let last = self.nest.last().is_some_and(|open| is(open));
-            if last {
-                self.nest.pop();
-            }
-            if last || !BLOCKS.iter().any(|block| is(block)) {
-                return;
-            }
-        }
-        if self.counted.pop_if(|at| self.nest.get(*at).is_some_and(|open| is(open))).is_some() {
-            self.nest.truncate(from.saturating_sub(1));
-        }
-    }
-
     /// Lit la balise au début de `html`.
     fn read(&mut self, html: &'a str) -> Option<Tag<'a>> {
         let (tag, attributes) = read_tag(html);
@@ -382,7 +321,6 @@ impl<'a> Copies<'a> {
             .saturating_add(attributes.saturating_mul(ATTRIBUTE_BYTES))
             .saturating_add(rest.len().saturating_mul(1 + ESCAPED_BYTES));
         self.charge(tags.saturating_mul(ADOPTION_ROUNDS + 3).saturating_add(1));
-        self.depth = self.depth.max(self.counted.len().saturating_add(tags));
         if attributes > UNSURE_ATTRIBUTES {
             self.attributes = self.attributes.max(attributes);
         }
@@ -441,8 +379,6 @@ impl<'a> Copies<'a> {
 pub struct Cost {
     /// Mémoire, en octets, prise par les balises de mise en forme recopiées.
     pub copied_bytes: usize,
-    /// Éléments ouverts les uns dans les autres, sans ceux qui se ferment d'eux-mêmes (`<p>`, `<li>`, cellules…).
-    pub depth: usize,
     /// Attributs d'une même balise.
     pub attributes: usize,
 }
@@ -452,5 +388,5 @@ pub struct Cost {
 pub fn cost(html: &str) -> Cost {
     let mut copies = Copies::default();
     copies.read_all(html);
-    Cost { copied_bytes: copies.total, depth: copies.depth, attributes: copies.attributes }
+    Cost { copied_bytes: copies.total, attributes: copies.attributes }
 }

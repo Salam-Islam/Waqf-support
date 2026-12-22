@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use ammonia::{Builder, UrlRelative};
 use domain::limits;
+use tokio::sync::Semaphore;
+use tokio::task::JoinError;
 
 use crate::html_copies;
 
@@ -126,10 +128,9 @@ fn admissible(html: &str) -> bool {
     let cost = html_copies::cost(html);
     cost.copied_bytes <= limits::EMAIL_HTML_MAX_COPIED_KIB * 1024
         && cost.attributes <= limits::EMAIL_HTML_MAX_ATTRIBUTES
-        && cost.depth <= limits::EMAIL_HTML_MAX_DEPTH
 }
 
-/// Coûte du calcul (jusqu'à une seconde environ pour un email hostile) : à appeler hors de la boucle asynchrone.
+/// Coûte du calcul (jusqu'à une seconde environ pour un email hostile) : dans du code asynchrone, [`sanitize_apart`].
 ///
 /// Le HTML rendu est stable : nettoyé de nouveau à l'affichage, il est accepté et ne change pas. Une balise retirée peut
 /// changer la lecture de ce qui l'entourait (`<p><button><p>`) : le nettoyage est donc refait jusqu'à ne plus rien
@@ -150,6 +151,19 @@ pub fn sanitize(html: &str) -> Sanitized {
         clean = again;
     }
     Sanitized::TooLarge
+}
+
+static CLEANINGS: Semaphore = Semaphore::const_new(limits::EMAIL_HTML_MAX_CLEANINGS);
+
+/// [`sanitize`] hors de la boucle asynchrone, `EMAIL_HTML_MAX_CLEANINGS` à la fois au plus dans tout le programme. Une
+/// demande abandonnée garde sa place jusqu'à la fin de son calcul, qui ne s'interrompt pas.
+pub async fn sanitize_apart(html: String) -> Result<Sanitized, JoinError> {
+    let place = CLEANINGS.acquire().await;
+    tokio::task::spawn_blocking(move || {
+        let _place = place;
+        sanitize(&html)
+    })
+    .await
 }
 
 /// Un nettoyage : le HTML, les images distantes retirées et les images `cid:` retirées. `None` : trop grand.

@@ -128,6 +128,9 @@ fn ac_p1_t3_every_text_part_kept_in_order() -> TestResult {
     // Deux versions identiques du même texte ne s'affichent qu'une fois.
     let both = String::from_utf8(mixed(&[&text("Salam"), &text("Salam ")]))?.replace("/mixed", "/alternative");
     assert_eq!(parsed(both.as_bytes())?.text.as_deref(), Some("Salam"));
+    // Répété de part et d'autre d'une photo, il a été écrit deux fois.
+    let email = parsed(&mixed(&[&text("Oui"), PHOTO, &text("Oui")]))?;
+    assert_eq!(email.text.as_deref(), Some("Oui\n\nOui"));
     // La limite de taille vaut pour l'ensemble.
     let long = "a".repeat(limits::PARSED_MAX_BODY_CHARS - 3);
     let email = parsed(&mixed(&[&text(&long), PHOTO, &text("Apres")]))?;

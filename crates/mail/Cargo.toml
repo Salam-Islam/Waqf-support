@@ -16,7 +16,7 @@ async-imap = { version = "=0.12.0", default-features = false, features = ["runti
 futures-util = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
-tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "io-util"] }
+tokio = { version = "1.54.1", default-features = false, features = ["net", "time", "io-util", "rt", "sync"] }
 # Analyse MIME (ADR 0015, P1-T3b) : jeux de caractères complets (Windows-1256, ISO-8859-6) ; les versions suivantes ont moins de 7 jours.
 mail-parser = { version = "=1.0.6", features = ["full_encoding"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
