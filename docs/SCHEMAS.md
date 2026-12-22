@@ -223,6 +223,7 @@ flowchart TB
         traitement["traitement"]
         copie_images["copie_images"]
         purge_pieces_jointes["purge_pieces_jointes"]
+        effacement["effacement"]
       end
     end
   end
@@ -239,6 +240,7 @@ flowchart TB
 | `traitement` | si `blob_dir` est configuré | transforme chaque email du registre en message d'une demande (§5) |
 | `copie_images` | avec `traitement`, si `render_dir` est configuré | fait recopier les images jointes par `render` (§5) |
 | `purge_pieces_jointes` | avec `traitement` | supprime le contenu des pièces jointes 90 jours après la réception ; la ligne reste |
+| `effacement` | avec `traitement` | copie chaque contact effacé dans la liste hors base `<blob_dir>/erasures.list`, efface de nouveau ceux de la liste qu'une restauration a ramenés, supprime du stockage les contenus effacés qui ne servent plus (P2-T8b) |
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
@@ -476,7 +478,7 @@ transaction** : tout est écrit, ou rien.
 ## 9. Modèle de données
 
 Source : `crates/store/migrations/` (contrôlé par le test : toute table doit figurer ici, et réciproquement). Seules les clés et les
-colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 44 tables sont dessinées en six groupes ; une
+colonnes utiles à la lecture sont montrées ; le détail est dans `DATA_MODEL.md`. Les 46 tables sont dessinées en six groupes ; une
 table d'un autre groupe y apparaît sans ses colonnes.
 
 <!-- schema: tables -->
@@ -486,6 +488,7 @@ table d'un autre groupe y apparaît sans ses colonnes.
 erDiagram
   contacts ||--o{ contact_emails : "a pour adresses"
   contacts ||--o{ conversations : "ouvre"
+  contacts ||--o| contact_erasures : "effacé"
   conversations ||--o{ messages : "contient"
   conversations ||--o{ conversation_events : "journal"
   conversations ||--o{ conversation_tags : "porte"
@@ -500,6 +503,15 @@ erDiagram
   contacts {
     uuid id PK
     timestamptz erased_at
+  }
+  contact_erasures {
+    uuid contact_id PK
+    timestamptz erased_at
+    timestamptz listed_at
+  }
+  erasure_blobs {
+    bytea blob_sha256 PK
+    timestamptz queued_at
   }
   contact_emails {
     citext email PK
@@ -878,8 +890,9 @@ erDiagram
 ```
 
 `audit_log` et `chain_lock` vivent dans le schéma `audit`. `audit_anchors` est le relevé des empreintes d'audit parties par email : il
-recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` n'est encore écrite par aucun code : la table
-est prête pour l'effacement et la durée de conservation du brut (§12).
+recopie un numéro et une empreinte de `audit_log`, sans clé étrangère. `inbound_purges` est écrite par l'effacement d'un contact
+(P2-T8b) ; la raison `retention` attend la durée de conservation du brut (§12). `erasure_blobs` (empreintes de contenus effacés à supprimer
+du stockage) n'a pas de clé étrangère : un contenu est partagé par empreinte.
 
 ## 10. Rôles SQL : qui peut écrire quoi
 
@@ -896,7 +909,11 @@ flowchart LR
   ro -->|"SELECT, verify_chain()"| auditlog
 ```
 
-L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. D'une boîte mail, elle n'écrit que
+L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. Pour l'effacement d'un contact
+(P2-T8b, migration 0091), elle reçoit quelques droits de plus (vider les métadonnées email, supprimer les pièces jointes, marquer un brut
+purgé, remplacer un destinataire par `erased@invalid`) que des déclencheurs limitent aux lignes d'un contact déjà effacé, et aux seules
+valeurs vides, pour tout rôle sauf `migrator` et un superutilisateur ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
+du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
 Fonctions qu'elle peut exécuter (`EXECUTE`, retiré à `PUBLIC`) : `audit.audit_append` (0003), `agent_invitation_acceptable` (0006), `session_usable` (0007), `search_normalize` (0062) et `conversation_sla` (0090, échéances SLA de l'inbox, P2-T4c1).
@@ -935,7 +952,7 @@ Présent en partie seulement :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
-- **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
+- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; l'export d'un contact et la rétention non plus.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
