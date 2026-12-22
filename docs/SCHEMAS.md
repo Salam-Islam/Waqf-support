@@ -289,7 +289,7 @@ sequenceDiagram
   P-->>R: COMMIT
   R->>B: marquer lus les emails stockés (jamais avant le COMMIT)
 
-  T->>P: lire les emails du registre sans issue
+  T->>P: lire la file des emails sans issue (inbound_queue)
   T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
   T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé
@@ -575,6 +575,8 @@ erDiagram
   mailboxes ||--o{ conversations : "reçoit"
   mailboxes ||--o{ inbound_emails : "relève"
   inbound_emails ||--o| inbound_outcomes : "issue"
+  inbound_emails ||--o| inbound_queue : "attend son traitement"
+  mailboxes ||--o{ inbound_queue : "attend"
   inbound_emails ||--o| inbound_starts : "débuts de traitement"
   inbound_emails ||--o| inbound_purges : "brut purgé"
   messages ||--o{ inbound_outcomes : "devient"
@@ -603,6 +605,10 @@ erDiagram
   inbound_outcomes {
     uuid inbound_id PK
     uuid message_id FK
+  }
+  inbound_queue {
+    uuid inbound_id PK
+    timestamptz received_at
   }
   inbound_starts {
     uuid inbound_id PK

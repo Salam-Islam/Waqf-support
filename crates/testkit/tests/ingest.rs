@@ -127,6 +127,85 @@ async fn status(pool: &PgPool, id: ConversationId) -> TestResult<String> {
     Ok(sqlx::query_scalar(sql).bind(id.to_string()).fetch_one(pool).await?)
 }
 
+/// La file des emails à traiter ne lit que ce qui attend, jamais l'historique : relue toutes les 5 s, elle ne doit pas
+/// coûter plus cher à mesure que le registre grandit (audit du 22 déc. 2026). Compté en lignes lues, pas en durée.
+#[tokio::test]
+async fn ac_p1_t5_queue_never_reads_the_history() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let waiting = stored(&pool, "inbox", 3).await?;
+    let history = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+        SELECT id, 'inbox', 2, n, 'stored', sha256(n::text::bytea), 100 FROM mailboxes, generate_series(1, 20000) n";
+    sqlx::query(history).execute(&pool).await?;
+    let done = "INSERT INTO inbound_outcomes (inbound_id, outcome) SELECT id, 'duplicate' FROM inbound_emails WHERE uid_validity = 2";
+    sqlx::query(done).execute(&pool).await?;
+    sqlx::query("ANALYZE inbound_emails, inbound_outcomes").execute(&pool).await?;
+    // Lignes et entrées d'index lues dans cette transaction, sur toutes les tables de la réception.
+    let read = "SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(c.oid) + pg_stat_get_xact_tuples_fetched(c.oid)), 0)::bigint
+        FROM pg_class c WHERE c.relname LIKE 'inbound\\_%'";
+    let mut tx = pool.begin().await?;
+    // Sans travailleurs parallèles : leurs lectures ne sont pas comptées dans cette transaction.
+    sqlx::query("SET LOCAL max_parallel_workers_per_gather = 0").execute(&mut *tx).await?;
+    let mailbox = waiting.first().ok_or("aucun email en attente")?.mailbox;
+    let before: i64 = sqlx::query_scalar(read).fetch_one(&mut *tx).await?;
+    assert_eq!(pending(&mut tx, &[mailbox], 50).await?, waiting);
+    let after: i64 = sqlx::query_scalar(read).fetch_one(&mut *tx).await?;
+    assert!(after - before < 100, "{} lignes lues pour 3 emails en attente", after - before);
+    Ok(())
+}
+
+/// La migration reprend ce qui attendait déjà : ni un email traité, ni un brut purgé, ni un rejeté.
+#[tokio::test]
+async fn ac_p1_t5_queue_migration_takes_what_was_waiting() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let undo = "DROP TABLE inbound_queue;
+        DROP FUNCTION inbound_queue_enter, inbound_queue_leave, inbound_queue_return CASCADE";
+    let migration =
+        testkit::db::MIGRATOR.iter().find(|m| m.description == "inbound queue").ok_or("migration absente")?;
+    let all = stored(&pool, "inbox", 4).await?;
+    let [first, done, purged, last] = all.as_slice() else { return Err("quatre emails attendus".into()) };
+    sqlx::raw_sql(undo).execute(&pool).await?;
+    for (sql, id) in [
+        ("INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ($1::uuid, 'failed')", done.id()),
+        ("INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'erasure')", purged.id()),
+    ] {
+        sqlx::query(sql).bind(id).execute(&pool).await?;
+    }
+    sqlx::raw_sql(migration.sql.clone()).execute(&pool).await?;
+    assert_eq!(pending(&mut *pool.acquire().await?, &[first.mailbox], 50).await?, vec![first.clone(), last.clone()]);
+    Ok(())
+}
+
+/// Un email entre dans la file avec sa ligne du registre et en sort avec son issue ou sa purge, même écrits par
+/// `app_rw` ou par une version qui ne connaît pas la file. Rejoué (OPERATIONS §3), il y revient ; rejeté, il n'y entre pas.
+#[tokio::test]
+async fn ac_p1_t5_queue_follows_the_register() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let all = stored(&pool, "inbox", 3).await?;
+    let [first, second, third] = all.as_slice() else { return Err("trois emails attendus".into()) };
+    let queue = "SELECT count(*) FROM inbound_queue";
+    let mut conn = pool.acquire().await?;
+    let rejected =
+        "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, size_bytes)
+        SELECT id, 'inbox', 1, 9, 'rejected', 'too_large', 1 FROM mailboxes";
+    sqlx::query(rejected).execute(&pool).await?;
+    assert_eq!(count(&pool, queue).await?, 3);
+    let app = app_pool(&pool).await?;
+    let outcome = "INSERT INTO inbound_outcomes (inbound_id, outcome) VALUES ($1::uuid, 'failed')";
+    sqlx::query(outcome).bind(first.id()).execute(&app).await?;
+    sqlx::query("INSERT INTO inbound_purges (inbound_id, reason) VALUES ($1::uuid, 'erasure')")
+        .bind(second.id())
+        .execute(&pool)
+        .await?;
+    assert_eq!(pending(&mut conn, &[first.mailbox], 50).await?, vec![third.clone()]);
+    // Rejeu à la main : l'issue supprimée remet l'email en file, à sa place d'origine ; pas un brut purgé.
+    sqlx::query("DELETE FROM inbound_outcomes").execute(&pool).await?;
+    assert_eq!(pending(&mut conn, &[first.mailbox], 50).await?, vec![first.clone(), third.clone()]);
+    sqlx::query(outcome).bind(second.id()).execute(&app).await?;
+    sqlx::query("DELETE FROM inbound_outcomes").execute(&pool).await?;
+    assert_eq!(count(&pool, queue).await?, 2);
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t5_commit_is_atomic() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
