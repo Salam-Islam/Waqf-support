@@ -904,7 +904,7 @@ flowchart LR
 L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. Pour l'effacement d'un contact
 (P2-T8b, migration 0090), elle reçoit quelques droits de plus (vider les métadonnées email, supprimer les pièces jointes, marquer un brut
 purgé, remplacer un destinataire par `erased@invalid`) que des déclencheurs limitent aux lignes d'un contact déjà effacé, et aux seules
-valeurs vides ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
+valeurs vides, pour tout rôle sauf `migrator` et un superutilisateur ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
 du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.

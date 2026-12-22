@@ -755,3 +755,22 @@ async fn ac_p2_t8b_erasure_no_deadlock_with_follow_up() -> TestResult {
     assert_eq!(refused?.as_deref(), Some("55000"));
     Ok(())
 }
+
+/// La langue d'un contact, gardée après l'effacement, n'est qu'un code de langue : jamais un texte libre où une donnée
+/// personnelle survivrait (seconde relecture de sécurité de la PR 299).
+#[tokio::test]
+async fn ac_p2_t8b_contact_locale_is_a_code() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    for (sql, refused) in [
+        ("UPDATE contacts SET locale = 'karim-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
+        ("UPDATE contacts SET locale = 'fr-FR' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
+        ("UPDATE contacts SET locale = 'ckb' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+        ("UPDATE contacts SET locale = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+    ] {
+        let expected = refused.then(|| CHECK_VIOLATION.to_owned());
+        assert_eq!(common::sqlstate(sqlx::query(sql).execute(&mut *conn).await)?, expected, "{sql}");
+    }
+    Ok(())
+}

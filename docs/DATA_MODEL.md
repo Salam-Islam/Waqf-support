@@ -171,7 +171,7 @@ CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
 CREATE TABLE contacts (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   display_name  text,
-  locale        text,                             -- fr, ar, en, …
+  locale        text,                             -- fr, ar, en, … : code de langue seul (0090, `^[a-z]{2,3}$`), gardé à l'effacement
   mosque_ref    text,                             -- identifiant externe, facultatif
   notes         text,
   merged_into   uuid REFERENCES contacts(id),
@@ -922,12 +922,20 @@ toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
 même transaction (`ReauthPurpose::ErasePerson`). Un effacement ne se défait pas et ne se pose qu'avec sa ligne de `contact_erasures` (vérifié à la
 validation). Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact effacé, tout message de quelque genre dans
-ses demandes, tout rattachement à lui (`contact_id`, `author_contact_id`), et toute réécriture de ses demandes (brouillon, fichier joint, sujet,
-attributs, corps) : erreur typée « demande effacée » (`RepoError::Erased`). Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
+ses demandes, tout rattachement à lui ou depuis lui (`contact_id`, `author_contact_id`, `conversation_id` : l'ancien contact compte aussi),
+toute pièce jointe sur un de ses messages, et toute réécriture de ses demandes (brouillon, fichier joint, sujet, attributs, corps) : erreur typée
+« demande effacée » (`RepoError::Erased`). Les droits d'effacement de l'application valent pour tout rôle sauf `migrator` et un superutilisateur
+(un autre membre de `app_rw` n'y échappe pas). Un conflit de verrou passager (interblocage, sérialisation, attente trop longue) rend « occupé »,
+comme une réponse en file : rien n'a changé. Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
 demande neuve ; un nouvel email de la même adresse ouvre un nouveau contact. La tâche `effacement`
 copie l'identifiant dans la liste hors base, rejoue cette liste après une restauration (audit `contact.erasure.replayed`) et supprime les fichiers.
 INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::personal_data_left`, tests `ac_p2_t8b_inv7_no_personal_data_left` et
 `ac_p2_t8b_erasure_raw_blobs`). Pas encore d'écran (lot suivant).
+
+Limites connues du lot 1 : les copies des emails restées dans la boîte IMAP du fournisseur ne sont pas supprimées (P2-T16) ; les contenus des pièces
+jointes sont rangés juste après l'enregistrement du message (`jobs::processing`, après `commit_inbound`) : un effacement qui passe entre les deux
+supprime les lignes avant que le contenu soit écrit, et ce contenu reste orphelin dans le stockage, cité par aucune ligne (ni lisible par
+l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse-miettes du stockage (suite de P2-T8b).
 
 | Élément | Traitement |
 |---|---|

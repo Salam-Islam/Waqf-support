@@ -346,3 +346,7 @@ ALTER FUNCTION public.conversation_of_erased(uuid) OWNER TO migrator;
 ALTER FUNCTION public.message_of_erased(uuid) OWNER TO migrator;
 ALTER FUNCTION public.erased_sender(bytea) OWNER TO migrator;
 ALTER FUNCTION public.inbound_of_erased(uuid) OWNER TO migrator;
+
+-- 7. La langue d'un contact reste après l'effacement : un code de langue seulement (`domain::Locale`, comme 0033), jamais
+--    un texte libre où une donnée personnelle survivrait.
+ALTER TABLE public.contacts ADD CONSTRAINT contacts_locale_code CHECK (locale ~ '^[a-z]{2,3}$');
