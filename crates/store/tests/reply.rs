@@ -106,8 +106,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
 
 /// État, événement, message et outbox ensemble, ou rien : une panne au milieu (clé d'outbox déjà prise) n'écrit rien.
 /// `PgRepo::commit` refuse une réponse : seul `queue_public_reply` écrit son message.
-#[sqlx::test]
-async fn ac_p1_t9a_reply_queued_in_one_transaction(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_reply_queued_in_one_transaction() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -140,8 +141,9 @@ async fn ac_p1_t9a_reply_queued_in_one_transaction(pool: PgPool) -> TestResult {
 
 /// Audit du 9 déc. 2026 (M10) : la ligne d'outbox est liée au message par la colonne `message_id` (clé étrangère), en
 /// plus de la charge utile.
-#[sqlx::test]
-async fn ac_p1_t9a_outbox_row_linked_to_message(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_outbox_row_linked_to_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -154,8 +156,9 @@ async fn ac_p1_t9a_outbox_row_linked_to_message(pool: PgPool) -> TestResult {
 /// Audit du 9 déc. 2026 (G4) : le destinataire est figé à la mise en file, celui que l'agent a vu en écrivant. Si le
 /// contact change d'adresse ensuite, l'envoi garde la première ; seule une ancienne ligne (sans adresse figée) retombe
 /// sur le calcul du moment.
-#[sqlx::test]
-async fn ac_p1_t9b_recipient_frozen_at_queue(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_recipient_frozen_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -189,8 +192,9 @@ async fn ac_p1_t9b_recipient_frozen_at_queue(pool: PgPool) -> TestResult {
 }
 
 /// L'outbox ne porte que des identifiants : ni l'adresse du contact, ni le corps.
-#[sqlx::test]
-async fn ac_p1_t9a_outbox_payload_has_no_personal_data(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_outbox_payload_has_no_personal_data() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -208,8 +212,9 @@ async fn ac_p1_t9a_outbox_payload_has_no_personal_data(pool: PgPool) -> TestResu
 }
 
 /// Sans email utilisable du contact (aucun, ou seulement une adresse qui rebondit) : refusée, rien n'est écrit.
-#[sqlx::test]
-async fn ac_p1_t9a_reply_refused_without_contact_email(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_reply_refused_without_contact_email() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("ancienne@example.net", "bouncing")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;
@@ -222,8 +227,9 @@ async fn ac_p1_t9a_reply_refused_without_contact_email(pool: PgPool) -> TestResu
 }
 
 /// Sans boîte mail d'où partir : refusée, rien n'est écrit.
-#[sqlx::test]
-async fn ac_p1_t9a_reply_refused_without_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_reply_refused_without_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], false).await?;
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;
@@ -236,8 +242,9 @@ async fn ac_p1_t9a_reply_refused_without_mailbox(pool: PgPool) -> TestResult {
 }
 
 /// Une réponse décidée sur une version dépassée (deux onglets) est refusée par le store aussi.
-#[sqlx::test]
-async fn ac_p1_t9a_store_rejects_stale_version(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_store_rejects_stale_version() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (first, _) = reply(&app, id).await?;
@@ -249,8 +256,9 @@ async fn ac_p1_t9a_store_rejects_stale_version(pool: PgPool) -> TestResult {
 }
 
 /// Clé d'idempotence sans adresse ni `Message-ID` ; code d'erreur catégorisé seulement (jamais une réponse SMTP brute).
-#[sqlx::test]
-async fn ac_p1_t9a_idempotency_key_format_enforced(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9a_idempotency_key_format_enforced() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let insert = "INSERT INTO outbox (kind, idempotency_key, payload, send_error) VALUES ('ack_email', $1, '{}', $2)";
     let ok = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), true);
     let ko = |key: &str, code: Option<&str>| (key.to_owned(), code.map(str::to_owned), false);
@@ -277,8 +285,9 @@ async fn ac_p1_t9a_idempotency_key_format_enforced(pool: PgPool) -> TestResult {
 
 /// Demande de l'architecte (#16) : l'agent voit l'adresse à laquelle la réponse partira. La liste, la page et l'envoi
 /// retiennent la même : la première adresse du contact qui ne rebondit pas.
-#[sqlx::test]
-async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let emails = [
         ("a-ancienne@example.net", "bouncing"),
         ("b-bonne@example.net", "verified"),
@@ -312,8 +321,9 @@ async fn ac_p1_t9b_recipient_rule_shared_by_display_and_send(pool: PgPool) -> Te
 
 /// Une adresse que l'envoi refuserait (hors `EmailAddress`, EMAIL §2bis) est refusée dès la mise en file : l'agent
 /// ne voit pas « en file » pour un message qui ne partira jamais.
-#[sqlx::test]
-async fn ac_p1_t9b_unparseable_recipient_refused_at_queue(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_unparseable_recipient_refused_at_queue() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("\"nadia\"@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;
@@ -355,8 +365,9 @@ async fn outcome(pool: &PgPool) -> TestResult<(Option<String>, String, bool, boo
 }
 
 /// Deux travailleurs en même temps : une seule réservation (`SKIP LOCKED` et bail).
-#[sqlx::test]
-async fn ac_p1_t9b_two_workers_never_claim_same_row(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_two_workers_never_claim_same_row() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (_, message) = queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let (a, b) = tokio::join!(claim_at(&app, T0), claim_at(&app, T0));
@@ -372,8 +383,9 @@ async fn ac_p1_t9b_two_workers_never_claim_same_row(pool: PgPool) -> TestResult 
 /// Audit du 9 déc. 2026 (G3) : un travailleur a réservé la ligne puis n'a rien inscrit (arrêt, ou base injoignable
 /// après l'accord du serveur SMTP). Le courriel est peut-être parti : dès la première tentative, le bail expiré met
 /// fin à la ligne en `unknown_result`, sans aucun renvoi automatique (EMAIL §4.4).
-#[sqlx::test]
-async fn ac_p1_t9b_lost_lease_never_resent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_lost_lease_never_resent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let first = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
@@ -385,8 +397,9 @@ async fn ac_p1_t9b_lost_lease_never_resent(pool: PgPool) -> TestResult {
 }
 
 /// Un message annulé (ou déjà parti) ne se réserve plus.
-#[sqlx::test]
-async fn ac_p1_t9b_claim_skips_message_no_longer_queued(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     sqlx::query("UPDATE messages SET delivery = 'cancelled' WHERE kind = 'public_reply'").execute(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -395,8 +408,9 @@ async fn ac_p1_t9b_claim_skips_message_no_longer_queued(pool: PgPool) -> TestRes
 }
 
 /// Envoyé : la ligne et le message sont marqués ensemble, plus de réservation, aucune erreur gardée.
-#[sqlx::test]
-async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_sent_marks_message_sent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
@@ -409,8 +423,9 @@ async fn ac_p1_t9b_sent_marks_message_sent(pool: PgPool) -> TestResult {
 }
 
 /// Refus définitif : plus de relance, le message est en échec, le code est catégorisé.
-#[sqlx::test]
-async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
@@ -430,8 +445,9 @@ async fn ac_p1_t9b_permanent_failure_marks_failed_no_retry(pool: PgPool) -> Test
 }
 
 /// Refus temporaire : relance après 1 min, puis 5, 15 et 60 min ; la cinquième tentative échouée met fin aux relances.
-#[sqlx::test]
-async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let failure = SendFailure::Transient { code: Some(451) };
@@ -470,8 +486,9 @@ async fn ac_p1_t9b_transient_failure_backoff_then_dead_after_max(pool: PgPool) -
 }
 
 /// Un travailleur disparu pendant la dernière tentative : le bail expiré met fin à la ligne en `unknown_result`.
-#[sqlx::test]
-async fn ac_p1_t9b_exhausted_lease_ends_as_unknown_result(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_exhausted_lease_ends_as_unknown_result() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     sqlx::query("UPDATE outbox SET attempts = 5, next_attempt_at = 'epoch'::timestamptz + interval '1 second'")
         .execute(&pool)
@@ -484,8 +501,9 @@ async fn ac_p1_t9b_exhausted_lease_ends_as_unknown_result(pool: PgPool) -> TestR
 
 /// Un autre travailleur a déjà classé la ligne en `unknown_result` (bail expiré) : l'arrivée tardive de `finish_sent`
 /// ne la déclare pas envoyée et ne touche pas le message, qui reste en échec.
-#[sqlx::test]
-async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
@@ -500,8 +518,9 @@ async fn ac_p1_t9b_finish_sent_after_unknown_result_keeps_failed(pool: PgPool) -
 
 /// Relecture de la PR #90 : la cinquième tentative, encore sous bail, n'est pas classée « résultat inconnu » par un
 /// autre travailleur ; elle ne l'est qu'à l'échéance de son bail.
-#[sqlx::test]
-async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     sqlx::query("UPDATE outbox SET attempts = 4").execute(&pool).await?;
     let app = app_pool(&pool).await?;
@@ -516,8 +535,9 @@ async fn ac_p1_t9b_last_attempt_in_flight_keeps_its_lease(pool: PgPool) -> TestR
 
 /// Renvoi d'un résultat inconnu (P1-T9c) au niveau du dépôt : la conversation se retrouve par son numéro, le renvoi remet
 /// une ligne en file sous le verrou de la conversation ; une conversation inconnue est refusée sans rien écrire.
-#[sqlx::test]
-async fn ac_p1_t9c_resend_unknown_requeues_once_found(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_resend_unknown_requeues_once_found() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let number: i64 = sqlx::query_scalar("SELECT number FROM conversations").fetch_one(&pool).await?;
     let number = domain::ConversationNumber::new(u64::try_from(number)?)?;
@@ -559,8 +579,9 @@ async fn ac_p1_t9c_resend_unknown_requeues_once_found(pool: PgPool) -> TestResul
 /// P1-T19c2 : l'aperçu lit, en `app_rw` et sans rien écrire, la langue de la conversation et le texte qui serait
 /// cité, avec les règles de l'envoi : le texte nouveau du dernier message du contact, sinon son texte complet ; rien
 /// sans message, sans identifiant de message, ou si le message n'est pas écrit par un humain.
-#[sqlx::test]
-async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, message) = queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
@@ -603,8 +624,9 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote(pool: PgPoo
 
 /// Actions d'une macro insérée (P1-T12e2) : enregistrées avec la réponse en file, dans sa transaction, au nom de
 /// l'auteur ; rien n'est écrit sans action ; non exécutées à la mise en file (`applied_at` vide).
-#[sqlx::test]
-async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_reply_actions_queued_with_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::response_actions::MacroActions;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
@@ -659,8 +681,9 @@ async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
 
 /// P1-T12e3 : les actions d'une réponse se prennent une seule fois, avec leur auteur et leur demande ; le compte de
 /// l'auteur se relit en base (rôle, état), inconnu = `None`.
-#[sqlx::test]
-async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_reply_actions_taken_once_with_author_account() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::authz::AccountState;
     use domain::response_actions::MacroActions;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
@@ -725,8 +748,9 @@ async fn draft_file(pool: &PgPool, agent: &str, conversation: &str, byte: u8, na
 /// P1-T7d2 : à la mise en file, les fichiers joints par l'auteur sur cette demande partent avec la réponse (même
 /// transaction) ; ceux d'un collègue ou d'une autre demande restent des brouillons. Le contexte d'envoi les relit
 /// dans l'ordre d'ajout : empreinte, nom et type.
-#[sqlx::test]
-async fn ac_p1_t7_reply_files_leave_with_the_reply(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_files_leave_with_the_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     const BILAL: &str = "0190a8f0-0000-7000-8000-00000000000b";
     sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'agent')")
@@ -764,8 +788,9 @@ async fn ac_p1_t7_reply_files_leave_with_the_reply(pool: PgPool) -> TestResult {
 }
 
 /// P1-T7d2 : une réponse sans fichier joint a un contexte d'envoi sans fichier.
-#[sqlx::test]
-async fn ac_p1_t7_reply_without_files_has_none(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_without_files_has_none() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
@@ -777,8 +802,9 @@ async fn ac_p1_t7_reply_without_files_has_none(pool: PgPool) -> TestResult {
 
 /// P1-T7d2 : `REPLY_FILES_MAX` fichiers partent ; un de plus (impossible par l'ajout, écrit ici à la main) et le
 /// contexte d'envoi est refusé (`Corrupt`) : jamais une réponse avec une partie seulement de ses fichiers.
-#[sqlx::test]
-async fn ac_p1_t7_send_context_refuses_more_files_than_allowed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_send_context_refuses_more_files_than_allowed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (conversation, message) = queued_reply(&pool).await?;
     let max = u8::try_from(domain::limits::REPLY_FILES_MAX)?;
     for byte in 1..=max {
@@ -818,8 +844,9 @@ async fn attached(pool: &PgPool) -> TestResult<Vec<Option<String>>> {
 
 /// P1-T7d2 : l'envoi dit quels fichiers l'agent a vus ; si le lot trouvé sous le verrou diffère (un fichier en plus,
 /// en moins, ou inconnu), rien n'est écrit (`FilesChanged`).
-#[sqlx::test]
-async fn ac_p1_t7_reply_refused_when_files_changed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_refused_when_files_changed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, files) = files_fixture(&pool, &[(1, 1), (2, 1)]).await?;
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;
@@ -844,8 +871,9 @@ async fn ac_p1_t7_reply_refused_when_files_changed(pool: PgPool) -> TestResult {
 
 /// P1-T7d2 : un lot au-delà des bornes (fichiers rendus au brouillon par une annulation pendant que l'agent en joignait
 /// d'autres) n'est jamais mis en file : `FilesTooLarge`, rien n'est écrit.
-#[sqlx::test]
-async fn ac_p1_t7_reply_refused_when_files_over_bounds(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_refused_when_files_over_bounds() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let max = i64::try_from(domain::limits::REPLY_FILE_MAX_BYTES)?;
     let total = i64::try_from(domain::limits::REPLY_FILES_TOTAL_MAX_BYTES)?;
     let (id, files) = files_fixture(&pool, &[(1, max), (2, total - max + 1)]).await?;
@@ -862,8 +890,9 @@ async fn ac_p1_t7_reply_refused_when_files_over_bounds(pool: PgPool) -> TestResu
 }
 
 /// P1-T7d2 : plus de `REPLY_FILES_MAX` fichiers, même petits : `FilesTooLarge`.
-#[sqlx::test]
-async fn ac_p1_t7_reply_refused_when_too_many_files(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_reply_refused_when_too_many_files() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let many: Vec<(u8, i64)> = (1..=u8::try_from(domain::limits::REPLY_FILES_MAX)? + 1).map(|b| (b, 1)).collect();
     let (id, files) = files_fixture(&pool, &many).await?;
     let app = app_pool(&pool).await?;
@@ -879,8 +908,9 @@ async fn ac_p1_t7_reply_refused_when_too_many_files(pool: PgPool) -> TestResult 
 }
 
 /// P1-T7d2 : « Annuler l'envoi » rend les fichiers au brouillon de l'auteur (même transaction que l'annulation).
-#[sqlx::test]
-async fn ac_p1_t7_cancel_returns_files_to_draft(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_cancel_returns_files_to_draft() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, files) = files_fixture(&pool, &[(1, 1), (2, 1)]).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -903,8 +933,9 @@ async fn ac_p1_t7_cancel_returns_files_to_draft(pool: PgPool) -> TestResult {
 }
 
 /// P1-T7d2 : une réponse retenue (marche parallèle, P2-T10a) garde ses fichiers : rien ne revient au brouillon.
-#[sqlx::test]
-async fn ac_p1_t7_held_reply_keeps_its_files(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_held_reply_keeps_its_files() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -919,8 +950,9 @@ async fn ac_p1_t7_held_reply_keeps_its_files(pool: PgPool) -> TestResult {
 
 /// P1-T7d2 : échec `attachment_missing` (un contenu absent ou altéré) : les fichiers restent avec la réponse en échec,
 /// jamais rendus au brouillon où le fichier cassé repartirait.
-#[sqlx::test]
-async fn ac_p1_t7_missing_file_failure_keeps_files(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_missing_file_failure_keeps_files() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -936,8 +968,9 @@ async fn ac_p1_t7_missing_file_failure_keeps_files(pool: PgPool) -> TestResult {
 
 /// P1-T7d2 : échec définitif d'une réponse : ses fichiers reviennent au brouillon de l'auteur ; un échec temporaire ou
 /// un résultat inconnu (qu'un renvoi humain refait avec le même message) les laisse à la réponse.
-#[sqlx::test]
-async fn ac_p1_t7_failed_reply_returns_files_to_draft(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_failed_reply_returns_files_to_draft() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
     let app = app_pool(&pool).await?;
     let (decided, message) = reply(&app, id).await?;
@@ -990,8 +1023,9 @@ async fn unknown_result(pool: &PgPool, id: ConversationId) -> TestResult<Message
 
 /// P2-T10a : boîte en marche parallèle, le renvoi d'un résultat inconnu est refusé sans rien écrire (il serait retenu
 /// aussitôt, ou partirait au rallumage).
-#[sqlx::test]
-async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let message = unknown_result(&pool, id).await?;
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
@@ -1005,8 +1039,9 @@ async fn ac_p2_t10_resend_refused_for_a_parallel_mailbox(pool: PgPool) -> TestRe
 
 /// Relecture de la PR 277 : le renvoi prend la boîte en partage, comme la mise en file. Pendant un passage en marche
 /// parallèle pas encore validé, il attend la fin du changement, puis voit la marche parallèle et refuse.
-#[sqlx::test]
-async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let message = unknown_result(&pool, id).await?;
     let app = app_pool(&pool).await?;
@@ -1032,8 +1067,9 @@ async fn ac_p2_t10_resend_waits_for_a_mode_change_in_progress(pool: PgPool) -> T
 }
 
 /// P2-T10a : une réponse retenue ne s'annule pas et ne se renvoie pas.
-#[sqlx::test]
-async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, message) = queued_reply(&pool).await?;
     sqlx::query("UPDATE outbox SET not_before = 'epoch'::timestamptz + $1::bigint * interval '1 microsecond' + interval '10 seconds'")
         .bind(NOW)
@@ -1058,8 +1094,9 @@ async fn ac_p2_t10_held_reply_cannot_be_cancelled_or_resent(pool: PgPool) -> Tes
 
 /// P2-T10a, course inverse : une réponse écrite pendant qu'un changement de mode n'est pas encore validé attend la fin
 /// du changement. Le changement vers l'envoi normal retient d'abord ce qui attendait ; la réponse écrite ensuite part.
-#[sqlx::test]
-async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_reply_queued_during_a_mode_change_waits_for_it() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;

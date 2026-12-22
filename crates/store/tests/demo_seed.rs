@@ -17,8 +17,9 @@ async fn run(pool: &PgPool, setup: &str) -> R<(String, i64)> {
     Ok((error.to_string(), count))
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p1_t8_demo_seed_refuses_without_explicit_flag(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8_demo_seed_refuses_without_explicit_flag() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     for setup in ["SELECT 1", "SET waqf.demo_seed = 'off'", "SET waqf.demo_seed = ''"] {
         let (error, count) = run(&pool, setup).await?;
         assert!(error.contains("waqf.demo_seed=on absent"), "{setup} : {error}");
@@ -27,8 +28,9 @@ async fn ac_p1_t8_demo_seed_refuses_without_explicit_flag(pool: PgPool) -> R<()>
     Ok(())
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn ac_p1_t8_demo_seed_refuses_other_database(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8_demo_seed_refuses_other_database() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (error, count) = run(&pool, "SET waqf.demo_seed = 'on'").await?;
     assert!(error.contains("base de dev"), "{error}");
     assert_eq!(count, 0);

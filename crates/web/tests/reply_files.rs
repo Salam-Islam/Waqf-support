@@ -154,8 +154,9 @@ fn ids(html: &str) -> Vec<String> {
 
 /// Un fichier envoyé est rangé (une fois, même envoyé deux fois), listé sous le champ de réponse de son auteur seul
 /// (nom nettoyé dans un `<bdi>`, taille, bouton « Retirer »), puis retiré : la liste se relit sans lui.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_reply_file_attached_listed_removed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_reply_file_attached_listed_removed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let blobs = Arc::new(Blobs::default());
     let app = app(&pool, Some(blobs.clone()))?;
     let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -191,8 +192,9 @@ async fn ac_p1_t7_reply_file_attached_listed_removed(pool: PgPool) -> R<()> {
 
 /// Refus : type hors liste (415), vide ou nom illisible (400), trop gros (413), trop de fichiers (409), observateur
 /// (403), demande inconnue (404), stockage absent (503). Rien n'est rangé dans ces cas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_reply_file_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_reply_file_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let blobs = Arc::new(Blobs::default());
     let app = app(&pool, Some(blobs.clone()))?;
     let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -248,8 +250,9 @@ async fn send(app: &Router, n: i64, who: &Agent, files: &[String]) -> R<(StatusC
 /// P1-T7d2 : chaque fichier listé sous le champ porte un champ caché `file` du formulaire ; la réponse part avec les
 /// fichiers que l'agent a vus. Une liste qui a changé depuis (fichier ajouté ailleurs, retiré, purgé) : 409, « relisez
 /// la liste », rien n'est mis en file ; trop de champs `file` : 400.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_reply_sends_the_files_it_listed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_reply_sends_the_files_it_listed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let blobs = Arc::new(Blobs::default());
     let app = app(&pool, Some(blobs.clone()))?;
     let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -288,8 +291,9 @@ async fn ac_p1_t7_reply_sends_the_files_it_listed(pool: PgPool) -> R<()> {
 /// P1-T7d2 : un brouillon de plus de `REPLY_FILES_MAX` fichiers (fichiers rendus par une annulation pendant que l'agent
 /// en joignait d'autres) : la liste en montre `REPLY_FILES_MAX` et dit d'en retirer ; l'envoi de ceux-là est refusé
 /// pour la borne (« retirez-en »), pas en boucle « fichiers changés » ; un retrait, puis l'envoi passe.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t7_reply_with_too_many_draft_files_asks_to_remove(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t7_reply_with_too_many_draft_files_asks_to_remove() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let blobs = Arc::new(Blobs::default());
     let app = app(&pool, Some(blobs.clone()))?;
     let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;

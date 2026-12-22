@@ -45,8 +45,9 @@ async fn add(pool: &PgPool, agent: AgentId, n: u8) -> R<bool> {
     Ok(added)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_add_passkey_bounded_audited_and_notified(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_bounded_audited_and_notified() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool).await?;
     let max = u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?;
     for n in 0..max {
@@ -79,8 +80,9 @@ async fn ac_p0_t8b_add_passkey_bounded_audited_and_notified(pool: PgPool) -> R<(
 }
 
 /// Demande de l'architecte : après l'ajout, la session « recovery » est révoquée et une session complète neuve créée.
-#[sqlx::test]
-async fn ac_p0_t8b_add_passkey_rotates_recovery_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_rotates_recovery_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool).await?;
     let now = Timestamp::from_unix_micros(NOW)?;
     let (recovery, full) = (SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]));
@@ -117,8 +119,9 @@ async fn ac_p0_t8b_add_passkey_rotates_recovery_session(pool: PgPool) -> R<()> {
 
 /// Audit du 9 déc. 2026 (G5) : pendant la récupération, le voleur d'une passkey a pu rouvrir une session complète.
 /// L'ajout d'une passkey depuis la session « recovery » ferme toutes les autres sessions du compte, pas celles des autres.
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_upgrade_revokes_other_sessions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_upgrade_revokes_other_sessions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool).await?;
     let other: String = sqlx::query_scalar(
         "INSERT INTO agents (email, display_name, role) VALUES ('b@example.org', 'Bilal', 'agent') RETURNING id::text",
@@ -169,8 +172,9 @@ async fn ac_p0_t8b_recovery_upgrade_revokes_other_sessions(pool: PgPool) -> R<()
 
 /// Audit du 9 déc. 2026 (relecture du lot 3) : en récupération, la nouvelle passkey remplace les autres ; le plafond
 /// ne la refuse pas avant leur retrait (un voleur qui remplit le compte ne bloque pas la récupération).
-#[sqlx::test]
-async fn ac_p0_t8b_add_passkey_replacing_others_ignores_cap(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_replacing_others_ignores_cap() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool).await?;
     let max = u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?;
     for n in 0..max {

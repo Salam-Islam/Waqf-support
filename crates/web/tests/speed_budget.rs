@@ -180,8 +180,9 @@ fn report(conversations: u32, measures: &[Measure]) -> String {
 /// Sur une année d'activité, la liste (chaque vue, les deux tris, la page suivante, les filtres) et une demande
 /// (courte ou longue) répondent sous le budget. `WAQF_SPEED_VOLUME` remplace le nombre de demandes, pour mesurer à la
 /// main une base plus grosse (`docs/TESTING.md`).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t20_screens_answer_within_the_budget_on_a_year_of_requests(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t20_screens_answer_within_the_budget_on_a_year_of_requests() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let conversations = match std::env::var("WAQF_SPEED_VOLUME") {
         Ok(volume) => volume.parse().map_err(|_| "WAQF_SPEED_VOLUME : un nombre de demandes attendu")?,
         Err(_) => YEAR,
@@ -198,8 +199,9 @@ async fn ac_p2_t20_screens_answer_within_the_budget_on_a_year_of_requests(pool: 
 
 /// Le nombre de requêtes SQL d'un écran est fixe : le même avec 300 demandes (des vues presque vides) qu'avec une
 /// année (des pages pleines). Une requête par ligne affichée ferait grandir ce nombre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t20_sql_queries_do_not_grow_with_the_data(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t20_sql_queries_do_not_grow_with_the_data() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let measures = measure(&pool, 300).await?;
     for (uri, sql, budget, _) in &measures {
         assert_eq!(sql, budget, "{uri}\n{}", report(300, &measures));
@@ -208,8 +210,9 @@ async fn ac_p2_t20_sql_queries_do_not_grow_with_the_data(pool: PgPool) -> R<()> 
 }
 
 /// Le jeu de volume a la forme annoncée : sinon le budget mesurerait autre chose que ce qu'il dit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t20_volume_set_has_the_announced_shape(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t20_volume_set_has_the_announced_shape() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     volume(&pool, 300).await?;
     let by_status: Vec<(String, i64)> =
         sqlx::query_as("SELECT status::text, count(*) FROM conversations GROUP BY status ORDER BY status::text")

@@ -90,8 +90,9 @@ fn raw(byte: &str) -> String {
     byte.repeat(32)
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_erasure_finds_every_raw_of_contact(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_erasure_finds_every_raw_of_contact() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     drain(&pool).await?;
     let mut conn = pool.acquire().await?;
@@ -116,8 +117,9 @@ async fn ac_p1_t2_erasure_finds_every_raw_of_contact(pool: PgPool) -> TestResult
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_erasure_refused_while_reply_queued(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_erasure_refused_while_reply_queued() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::raw_sql(
         "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery) VALUES
@@ -144,8 +146,9 @@ async fn ac_p1_t2_erasure_refused_while_reply_queued(pool: PgPool) -> TestResult
 }
 
 /// Un brut stocké sans issue : son expéditeur n'est pas encore connu, il échapperait à l'effacement.
-#[sqlx::test]
-async fn ac_p1_t2_erasure_refused_while_raw_pending(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_erasure_refused_while_raw_pending() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(refusal(&mut conn).await?, Some(OBJECT_IN_USE.to_owned()));
@@ -167,8 +170,9 @@ async fn refusal(conn: &mut PgConnection) -> Result<Option<String>, sqlx::Error>
     }
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_erasure_rights(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_erasure_rights() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     drain(&pool).await?;
     let mut conn = pool.acquire().await?;
@@ -214,8 +218,9 @@ async fn ac_p1_t2_erasure_rights(pool: PgPool) -> TestResult {
 }
 
 /// Un brut purgé avant d'avoir été traité n'est plus proposé au traitement (son fichier n'existe plus).
-#[sqlx::test]
-async fn ac_p1_t2_purged_raw_not_pending(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_purged_raw_not_pending() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query(
         "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000106', 'retention')",

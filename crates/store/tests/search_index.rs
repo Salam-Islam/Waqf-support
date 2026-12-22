@@ -93,8 +93,9 @@ async fn conv(
 /// SPEC AC-SEARCH-1-3 : la recherche par l'index trouve exactement ce que trouvait la recherche sans index, pour chaque
 /// suite de 1 à 4 caractères tirée des textes du jeu (dont exactement 3), et pour `%`, `_`, `\`, des emoji, de l'arabe
 /// avec harakat ; une demande indésirable, une note interne, une réponse annulée ou en échec ne font rien trouver.
-#[sqlx::test]
-async fn ac_p2_t5_search_index_same_results_as_strpos(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_index_same_results_as_strpos() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'agent@example.org', 'Agent', 'agent')",
     )
@@ -180,8 +181,9 @@ async fn ac_p2_t5_search_index_same_results_as_strpos(pool: PgPool) -> TestResul
 }
 
 /// Le rôle de l'application écrit des lignes indexées et cherche.
-#[sqlx::test]
-async fn ac_p2_t5_app_role_searches_with_index(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_app_role_searches_with_index() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
     let (number,): (i64,) = sqlx::query_as(
@@ -201,8 +203,9 @@ async fn ac_p2_t5_app_role_searches_with_index(pool: PgPool) -> TestResult {
 
 /// La base coupe la compilation JIT pour chaque nouvelle connexion (migration 0065) : sans cela, la recherche était
 /// compilée à chaque fois (environ 0,6 s).
-#[sqlx::test]
-async fn ac_p2_t5_database_jit_off(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_database_jit_off() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let jit: String = sqlx::query_scalar("SHOW jit").fetch_one(&pool).await?;
     assert_eq!(jit, "off");
     Ok(())
@@ -229,8 +232,9 @@ async fn median(conn: &mut PgConnection, text: &str, since: Option<i64>) -> Test
 /// l'index des messages a servi ; la borne de temps (médiane de cinq essais) garde une marge large (mesures en dev :
 /// 5 à 85 ms). Même borne pour lire 100 000 lignes par l'index quand la mémoire de travail est minuscule et que le
 /// bitmap devient à pertes (chaque ligne de chaque page revérifiée par `LIKE`).
-#[sqlx::test]
-async fn ac_p2_t5_search_under_500ms_100k(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_under_500ms_100k() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "WITH c AS (INSERT INTO contacts (display_name) SELECT 'Contact ' || n FROM generate_series(1, 10000) AS n
                     RETURNING id),

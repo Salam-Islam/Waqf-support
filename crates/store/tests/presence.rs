@@ -59,8 +59,9 @@ fn present(name: &str, kind: PresenceKind) -> Present {
 
 /// Visible 30 s après le dernier battement, plus à 30 s pile ; un nouveau battement prolonge et change le type ;
 /// l'agent ne se voit pas ; un agent désactivé n'est plus nommé ; une autre demande ne voit rien.
-#[sqlx::test]
-async fn ac_p1_t11_presence_expires_after_30s(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_presence_expires_after_30s() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let (me, amina) = (agent(&pool, 1, "Moi", true).await?, agent(&pool, 2, "Amina", true).await?);
     let (conv, elsewhere) = (conversation(&pool).await?, conversation(&pool).await?);
@@ -87,8 +88,9 @@ async fn ac_p1_t11_presence_expires_after_30s(pool: PgPool) -> TestResult {
 
 /// Ceux qui écrivent d'abord, puis par nom ; au plus `PRESENCE_SHOWN_MAX`. Un battement efface les lignes expirées
 /// (au plus `PRESENCE_PURGE_MAX`), sur toutes les demandes.
-#[sqlx::test]
-async fn ac_p1_t11_presence_ordered_bounded_and_purged(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_presence_ordered_bounded_and_purged() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let me = agent(&pool, 0, "Moi", true).await?;
     let conv = conversation(&pool).await?;

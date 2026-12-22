@@ -1,5 +1,5 @@
 //! Journal d'audit chaîné (P0-T6a) : `audit.audit_append`, `audit.verify_chain`, droits et durcissement.
-//! Chaque test reçoit une base jetable (`#[sqlx::test]`) où les migrations de `crates/store/migrations` sont appliquées.
+//! Chaque test reçoit une base jetable (`testkit::db::fresh`, copie de la base modèle) où les migrations de `crates/store/migrations` sont appliquées.
 //! La connexion de test est superutilisateur : elle joue l'attaquant qui contourne tout, et `as_role` joue les autres rôles.
 
 use std::fmt::Write as _;
@@ -53,8 +53,9 @@ async fn audit_rows(pool: &PgPool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM audit.audit_log").fetch_one(pool).await
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_tamper_detected(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_tamper_detected() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let seqs = append_committed(&pool, 5).await?;
     let [_, second, third, fourth, fifth] = seqs.as_slice() else { panic!("5 lignes attendues : {seqs:?}") };
     assert_eq!(verify(&pool).await?, None, "chaîne neuve intacte");
@@ -85,8 +86,9 @@ async fn ac_p0_t6_tamper_detected(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_audit_in_same_transaction(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_audit_in_same_transaction() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // L'état et l'audit sont écrits par la même transaction de l'application : annulée, il ne reste rien.
     let mut tx = app_transaction(&pool).await?;
     sqlx::query("INSERT INTO teams (name) VALUES ('Mosquées')").execute(&mut *tx).await?;
@@ -106,8 +108,9 @@ async fn ac_p0_t6_audit_in_same_transaction(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_concurrent_appends_keep_chain(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_concurrent_appends_keep_chain() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     const WRITERS: i32 = 8;
     const PER_WRITER: i32 = 25;
     let mut writers = Vec::new();
@@ -123,8 +126,9 @@ async fn ac_p0_t6_concurrent_appends_keep_chain(pool: PgPool) -> sqlx::Result<()
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_canonical_hash_vector(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_canonical_hash_vector() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Vecteur figé : toute modification de la ligne canonique (ou du texte jsonb de PostgreSQL) le casse.
     // La même valeur, calculée hors de PostgreSQL, sert à vérifier l'export (P0-T6b).
     let hash: String = sqlx::query_scalar(
@@ -139,8 +143,9 @@ async fn ac_p0_t6_canonical_hash_vector(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_append_definer_fixed_search_path(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_append_definer_fixed_search_path() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // SECURITY DEFINER, possédée par audit_writer, search_path figé sans schéma inscriptible, attente de verrou bornée.
     let (definer, owner, config): (bool, String, Vec<String>) = sqlx::query_as(
         "SELECT prosecdef, proowner::regrole::text, coalesce(proconfig, '{}') FROM pg_proc
@@ -169,8 +174,9 @@ async fn ac_p0_t6_append_definer_fixed_search_path(pool: PgPool) -> sqlx::Result
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_append_executable_only_by_app_rw(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_append_executable_only_by_app_rw() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // PUBLIC n'a EXECUTE sur aucune fonction de l'audit ; seul app_rw écrit, seul app_ro vérifie.
     let public_grants: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_proc, aclexplode(coalesce(proacl, acldefault('f', proowner))) AS a
@@ -194,8 +200,9 @@ async fn ac_p0_t6_append_executable_only_by_app_rw(pool: PgPool) -> sqlx::Result
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_no_temporary_for_public(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_no_temporary_for_public() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Sans TEMPORARY, aucun rôle de l'application ne peut glisser un objet dans pg_temp.
     let public_temp: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_database, aclexplode(coalesce(datacl, acldefault('d', datdba))) AS a
@@ -213,8 +220,9 @@ async fn ac_p0_t6_no_temporary_for_public(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_audit_log_append_only(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_audit_log_append_only() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     append_committed(&pool, 1).await?;
     let mut conn = pool.acquire().await?;
 
@@ -271,8 +279,9 @@ async fn ac_p0_t6_audit_log_append_only(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_chain_lock_private_and_bounded(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_chain_lock_private_and_bounded() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Aucun rôle ne peut prendre le verrou de la chaîne pour bloquer l'audit (et donc l'application).
     let mut conn = pool.acquire().await?;
     for role in ["app_rw", "app_ro", "migrator"] {
@@ -291,8 +300,9 @@ async fn ac_p0_t6_chain_lock_private_and_bounded(pool: PgPool) -> sqlx::Result<(
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_columns_reject_free_text(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t6_columns_reject_free_text() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Aucune colonne ne laisse passer du texte libre (un nom, un email) : seuls des codes et des identifiants entrent.
     let refused = [
         "SELECT audit.audit_append('system', NULL, 'Connexion de ali@example.org', NULL, NULL, '{}')",

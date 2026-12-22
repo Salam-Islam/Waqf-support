@@ -75,8 +75,9 @@ async fn read_until(res: Response<Body>, wanted: &str) -> R<String> {
     Ok(seen)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_events_need_a_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_events_need_a_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     assert_eq!(open(&app, None).await?.status(), StatusCode::UNAUTHORIZED);
@@ -86,8 +87,9 @@ async fn ac_p1_t8c_events_need_a_session(pool: PgPool) -> R<()> {
 }
 
 /// Tout rôle reçoit le flux (toute l'équipe voit toutes les demandes) : seul l'identifiant de la demande y passe.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_events_announce_changed_conversations(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_events_announce_changed_conversations() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     let viewer = session(&pool, "v@example.org", "viewer").await?;
@@ -109,8 +111,9 @@ async fn ac_p1_t8c_events_announce_changed_conversations(pool: PgPool) -> R<()> 
 }
 
 /// Un flux qui ne suit pas perd les plus anciens changements et reçoit « tout relire » : rien ne grossit sans borne.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_late_stream_asks_to_reload_everything(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_late_stream_asks_to_reload_everything() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     let agent = session(&pool, "a@example.org", "agent").await?;
@@ -124,8 +127,9 @@ async fn ac_p1_t8c_late_stream_asks_to_reload_everything(pool: PgPool) -> R<()> 
 }
 
 /// Au plus `EVENTS_STREAMS_PER_AGENT_MAX` flux par agent (onglets) ; un flux fermé rend sa place.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_events_limited_per_agent(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_events_limited_per_agent() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     let agent = session(&pool, "a@example.org", "agent").await?;
@@ -148,8 +152,9 @@ async fn ac_p1_t8c_events_limited_per_agent(pool: PgPool) -> R<()> {
 
 /// Ni le flux ni une page relue par le temps réel (`X-Waqf-Background`) ne repoussent la fin de session pour
 /// inactivité (SECURITY) ; une page ouverte par l'agent la repousse.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_background_reads_do_not_keep_session_alive(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_background_reads_do_not_keep_session_alive() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, clock) = app(&pool, &changes)?;
     let agent = session(&pool, "a@example.org", "agent").await?;
@@ -176,8 +181,9 @@ async fn ac_p1_t8c_background_reads_do_not_keep_session_alive(pool: PgPool) -> R
 }
 
 /// À l'arrêt du serveur, chaque flux ouvert se ferme tout de suite (l'arrêt n'attend pas son échéance) et rend sa place.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_events_close_when_server_stops(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_events_close_when_server_stops() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     let agent = session(&pool, "a@example.org", "agent").await?;
@@ -192,8 +198,9 @@ async fn ac_p1_t8c_events_close_when_server_stops(pool: PgPool) -> R<()> {
 }
 
 /// Au plus `EVENTS_STREAMS_MAX` flux pour tout le serveur, quel que soit le nombre d'agents.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_events_limited_for_the_whole_server(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_events_limited_for_the_whole_server() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let changes = Changes::default();
     let (app, _) = app(&pool, &changes)?;
     let mut kept = Vec::new();

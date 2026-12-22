@@ -26,4 +26,6 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+# Base jetable par test, copiée de la base modèle (`testkit::db`, P2-T2c).
+testkit = { path = "../testkit", version = "0.0.0" }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt"] }

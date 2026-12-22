@@ -132,8 +132,9 @@ fn header_of<'a>(answer: &'a Answer, name: &str) -> &'a str {
 
 /// La demande d'aperçu rend une iframe isolée ; l'iframe charge l'email tel qu'il partirait (mise en forme, signature
 /// au nom de l'agent, message cité, numéro), dans la langue du contact, sous la CSP stricte des emails affichés.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let n = conversation(&pool, "fr", "L'écran reste <noir>.").await?;
@@ -178,8 +179,9 @@ async fn ac_p1_t19c_preview_shows_the_email_in_an_isolated_frame(pool: PgPool) -
 
 /// L'aperçu ne cite que ce que l'email citerait : rien si le dernier message reçu n'est pas écrit par un humain, ni
 /// s'il n'a pas d'identifiant de message.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_quotes_only_what_the_email_would_quote(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_quotes_only_what_the_email_would_quote() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let changes = [
@@ -204,8 +206,9 @@ async fn ac_p1_t19c_preview_quotes_only_what_the_email_would_quote(pool: PgPool)
 }
 
 /// Un aperçu n'écrit rien : ni message, ni file d'envoi, ni événement, ni audit, et la version ne bouge pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_writes_nothing(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_writes_nothing() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let n = conversation(&pool, "fr", "Salam").await?;
@@ -223,8 +226,9 @@ async fn ac_p1_t19c_preview_writes_nothing(pool: PgPool) -> R<()> {
 
 /// Réservé à qui peut répondre : un `viewer` reçoit 403, un inconnu va à la connexion, une demande sans jeton CSRF
 /// est refusée ; une conversation inconnue donne 404.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_needs_the_right_to_reply(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_needs_the_right_to_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "Vera", "viewer").await?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
@@ -244,8 +248,9 @@ async fn ac_p1_t19c_preview_needs_the_right_to_reply(pool: PgPool) -> R<()> {
 
 /// L'aperçu n'est servi qu'à la session qui l'a demandé, pour la conversation demandée, une seule fois, et pendant
 /// `PREVIEW_VALIDITY` au plus. Un nouvel aperçu remplace le précédent.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_is_private_single_use_and_short_lived(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_is_private_single_use_and_short_lived() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, clock) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let other = signed_in(&app, &pool, "b@example.org", "Bilal", "agent").await?;
@@ -280,8 +285,9 @@ async fn ac_p1_t19c_preview_is_private_single_use_and_short_lived(pool: PgPool) 
 
 /// Un texte vide ou trop long n'ouvre pas d'aperçu : le message d'état du formulaire l'explique (htmx le place dans
 /// `#reply-status`) et rien n'est rangé. Un formulaire mal formé est refusé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_preview_of_empty_or_too_long_text_is_explained(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_preview_of_empty_or_too_long_text_is_explained() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let n = conversation(&pool, "fr", "Salam").await?;
@@ -306,8 +312,9 @@ async fn ac_p1_t19c_preview_of_empty_or_too_long_text_is_explained(pool: PgPool)
 
 /// Le champ de réponse offre « Aperçu de l'email » (caché sans script, comme les boutons de mise en forme) et la
 /// page porte le dialogue qui le reçoit ; un `viewer`, sans champ de réponse, n'a ni l'un ni l'autre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19c_reply_field_offers_the_email_preview(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19c_reply_field_offers_the_email_preview() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "Aïcha", "agent").await?;
     let n = conversation(&pool, "fr", "Salam").await?;

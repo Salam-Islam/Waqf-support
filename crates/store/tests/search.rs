@@ -68,8 +68,9 @@ async fn found(pool: &PgPool, text: &str, since: Option<i64>) -> TestResult<Vec<
     Ok(numbers)
 }
 
-#[sqlx::test]
-async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t21_search_matches_subject_contact_and_messages() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'agent@example.org', 'Agent', 'agent')",
     )
@@ -130,8 +131,9 @@ async fn ac_p1_t21_search_matches_subject_contact_and_messages(pool: PgPool) -> 
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t21_search_results_bounded_newest_first(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t21_search_results_bounded_newest_first() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let total = i64::from(limits::SEARCH_RESULTS_MAX) + 1;
     sqlx::query(
         "WITH c AS (INSERT INTO contacts (display_name) SELECT 'Contact ' || n FROM generate_series(1, $1) AS n RETURNING id)
@@ -159,8 +161,9 @@ async fn ac_p1_t21_search_results_bounded_newest_first(pool: PgPool) -> TestResu
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_ignores_harakat_both_ways(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_ignores_harakat_both_ways() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (voweled, _) = conv(&pool, "Bilal", "bilal@example.net", "المَسْجِدُ مُغْلَق", "open", 60).await?;
     let (plain, id) = conv(&pool, "Omar", "omar@example.net", "سؤال", "open", 120).await?;
     message(&pool, &id, "inbound", "none", "متى يفتح المسجد؟").await?;
@@ -170,16 +173,18 @@ async fn ac_p2_t5_search_ignores_harakat_both_ways(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_word_finds_with_article(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_word_finds_with_article() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (article, _) = conv(&pool, "Bilal", "bilal@example.net", "شاشة المسجد سوداء", "open", 60).await?;
     conv(&pool, "Omar", "omar@example.net", "سؤال آخر", "open", 120).await?;
     assert_eq!(found(&pool, "مسجد", None).await?, [article]);
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_hamza_forms_match(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_hamza_forms_match() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (hamza, _) = conv(&pool, "Bilal", "bilal@example.net", "وقت الأذان خطأ", "open", 60).await?;
     let (bare, _) = conv(&pool, "Omar", "omar@example.net", "وقت الاذان خطا", "open", 120).await?;
     assert_eq!(found(&pool, "أذان", None).await?, [hamza, bare]);
@@ -190,8 +195,9 @@ async fn ac_p2_t5_search_hamza_forms_match(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_latin_accents_ignored(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_latin_accents_ignored() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (accent, _) = conv(&pool, "Bilal", "bilal@example.net", "Écran de la Mosquée", "open", 60).await?;
     let (plain, _) = conv(&pool, "Aïcha", "aicha@example.net", "ecran de la mosquee", "open", 120).await?;
     assert_eq!(found(&pool, "mosquee", None).await?, [accent, plain]);
@@ -204,8 +210,9 @@ async fn ac_p2_t5_search_latin_accents_ignored(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_filters_tag_lang_from(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_filters_tag_lang_from() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (tagged, id) = conv(&pool, "Bilal", "bilal@example.net", "Écran noir", "open", 60).await?;
     sqlx::query(
         "WITH t AS (INSERT INTO tags (slug, label, color)
@@ -229,8 +236,9 @@ async fn ac_p2_t5_search_filters_tag_lang_from(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_finds_across_invisibles_and_line_breaks(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_finds_across_invisibles_and_line_breaks() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (marked, _) = conv(&pool, "Bilal", "bilal@example.net", "شاشة\u{200F} سوداء", "open", 60).await?;
     let (lines, id) = conv(&pool, "Omar", "omar@example.net", "Question", "open", 120).await?;
     message(&pool, &id, "inbound", "none", "Bonjour,\r\nl'écran\n\néteint\u{00A0}depuis hier").await?;
@@ -239,8 +247,9 @@ async fn ac_p2_t5_search_finds_across_invisibles_and_line_breaks(pool: PgPool) -
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t5_search_spam_never_found_by_filters(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_spam_never_found_by_filters() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (_, id) = conv(&pool, "Spam", "spam@example.net", "Écran pas cher", "spam", 60).await?;
     sqlx::query(
         "WITH t AS (INSERT INTO tags (slug, label, color)
@@ -260,8 +269,9 @@ async fn ac_p2_t5_search_spam_never_found_by_filters(pool: PgPool) -> TestResult
 /// Mesure grossière : 1 000 demandes de 4 400 caractères chacune, un mot absent partout. La forme normalisée est
 /// stockée à l'écriture (colonnes générées, migration 0062) : la recherche ne la recalcule pas. Recalculée à la
 /// lecture, elle prend environ 1,8 s sur ces données, contre 3 ms stockée (mesure de la PR 274, PostgreSQL 18.7 de dev).
-#[sqlx::test]
-async fn ac_p2_t5_search_reads_stored_forms(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_search_reads_stored_forms() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "WITH c AS (INSERT INTO contacts (display_name) SELECT 'Contact ' || n FROM generate_series(1, 1000) AS n RETURNING id),
               v AS (INSERT INTO conversations (contact_id, channel, status, status_since, subject, updated_at)
@@ -292,8 +302,9 @@ async fn ac_p2_t5_search_reads_stored_forms(pool: PgPool) -> TestResult {
 
 /// La forme stockée se calcule avec les droits de qui écrit : le rôle de l'application peut écrire une ligne (droit
 /// EXECUTE de `search_normalize`), et rien de plus que ce que la table lui permet déjà.
-#[sqlx::test]
-async fn ac_p2_t5_app_role_writes_stored_forms(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_app_role_writes_stored_forms() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL ROLE app_rw").execute(&mut *tx).await?;
     let stored: Option<String> =

@@ -122,8 +122,9 @@ fn row<'a>(html: &'a str, subject: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("ligne introuvable pour {subject} : {html}"))
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_every_page_has_own_title() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "normal").await?;
@@ -141,8 +142,9 @@ async fn ac_p1_t8d_every_page_has_own_title(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_skip_link_targets_main(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_skip_link_targets_main() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "normal").await?;
@@ -166,8 +168,9 @@ async fn ac_p1_t8d_skip_link_targets_main(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_dates_and_addresses_ltr() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "normal").await?;
@@ -197,8 +200,9 @@ async fn ac_p1_t8d_dates_and_addresses_ltr(pool: PgPool) -> R<()> {
 
 /// P1-T8e : la couleur ou l'icône n'est jamais le seul signal d'une ligne de la liste. Chaque marque porte une icône
 /// décorative (cachée aux lecteurs d'écran) suivie de son texte ; « réponse attendue » reste écrit pour eux.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8e_row_states_have_text() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let n = conversation(&pool, "Compte", "urgent").await?;
@@ -228,8 +232,9 @@ async fn ac_p1_t8e_row_states_have_text(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_marks_are_separate_badges() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let n = conversation(&pool, "Compte", "normal").await?;
@@ -260,8 +265,9 @@ async fn ac_p1_t8d_marks_are_separate_badges(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_inbox_shows_preview_priority_awaiting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     // A : dernier message reçu, texte nouveau stocké, blancs et contrôles bidirectionnels, priorité haute.

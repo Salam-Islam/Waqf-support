@@ -116,8 +116,9 @@ fn email(from: &str, id: &str, extra: &str, body: &str) -> String {
 }
 
 /// EMAIL §2 étape 3 : un email que l'analyse refuse (MIME trop profond) est inscrit `refused`, sans message.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_refused_email_recorded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "refused").await?;
     let mut raw = "From: x@example.net\r\nMessage-ID: <deep@example.net>\r\n".to_owned();
     for depth in 0..30 {
@@ -137,8 +138,9 @@ async fn ac_p1_t5_refused_email_recorded(pool: PgPool) -> TestResult {
 
 /// Audit du 9 déc. 2026 (G1) : le décompte de boucle ne mêle pas les emails authentifiés (DMARC `pass` pour le domaine
 /// du `From`) et les autres. Des emails usurpés au nom d'un expéditeur ne font pas classer « boucle » ses vrais emails.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_loop_rate_counts_same_alignment_only(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_loop_rate_counts_same_alignment_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "loop-spoof").await?;
     let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
     for n in 0..max {
@@ -168,8 +170,9 @@ async fn ac_p1_t5_loop_rate_counts_same_alignment_only(pool: PgPool) -> TestResu
 
 /// F-MAIL-IN-5 : au-delà de `LOOP_MAX_PER_SENDER_PER_HOUR` emails du même expéditeur en une heure, les suivants sont
 /// une boucle, comptée sur les messages déjà reçus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_loop_rate_counted(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_loop_rate_counted() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "loop").await?;
     let max = domain::limits::LOOP_MAX_PER_SENDER_PER_HOUR;
     for n in 0..=max {
@@ -187,8 +190,9 @@ async fn ac_p1_t5_loop_rate_counted(pool: PgPool) -> TestResult {
 
 /// P1-T4 : une réponse du contact retrouvée dans les indésirables entre dans sa conversation, marquée `from_junk`,
 /// sans la passer en spam (le spam système ne vaut que pour une nouvelle conversation).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_junk_reply_enters_conversation_without_spam(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_junk_reply_enters_conversation_without_spam() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "junk-reply").await?;
     f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "L'écran est éteint.")).await?;
     let reply = email("nadia@example.net", "b@example.net", "In-Reply-To: <a@example.net>\r\n", "Toujours éteint.");
@@ -210,8 +214,9 @@ async fn ac_p1_t5_junk_reply_enters_conversation_without_spam(pool: PgPool) -> T
 
 /// AC-MAIL-IN-3 de bout en bout : une auto-réponse (RFC 3834) du contact rejoint sa conversation en attente sans la
 /// rouvrir.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_autoreply_on_pending_end_to_end(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_autoreply_on_pending_end_to_end() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "autoreply").await?;
     f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Question")).await?;
     sqlx::query("UPDATE conversations SET status = 'pending'").execute(&f.pool).await?;
@@ -227,8 +232,9 @@ async fn ac_p1_t5_autoreply_on_pending_end_to_end(pool: PgPool) -> TestResult {
 }
 
 /// Un brut illisible (ici disparu du stockage) : `PROCESS_MAX_ATTEMPTS` essais, puis `failed` ; le lot continue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_failed_after_attempts(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_failed_after_attempts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "failed").await?;
     f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "perdu").into_bytes())?;
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
@@ -273,8 +279,9 @@ impl domain::ports::BlobStore for PoisonedBlobs {
 
 /// P1-T18 : un email dont le traitement panique à chaque essai finit en `failed` après `PROCESS_MAX_ATTEMPTS` essais,
 /// et l'email suivant du lot est traité. Avant, la panique tuait la tâche et le même email bloquait la file à jamais.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_poison_email_fails_without_blocking_the_next(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_poison_email_fails_without_blocking_the_next() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "poison").await?;
     f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "poison").into_bytes())?;
     f.source.deliver(MailFolder::Inbox, email("b@example.net", "2@example.net", "", "sain").into_bytes())?;
@@ -365,8 +372,9 @@ async fn process_with(f: &Fixture, blobs: &WatchedBlobs) -> Result<Processed, jo
 
 /// P1-T18c : le début du traitement d'un email est inscrit en base AVANT que son brut soit lu. Si le processus est tué
 /// pendant le traitement (mémoire épuisée), la trace reste : `unless_panic` ne voit pas cette mort-là.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_start_is_recorded_before_the_email_is_read(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_start_is_recorded_before_the_email_is_read() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let f = two_stored(pool, "start-first").await?;
     let blobs = WatchedBlobs::new(&f, false);
     assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 2, ..Processed::default() });
@@ -378,8 +386,9 @@ async fn ac_p1_t18_start_is_recorded_before_the_email_is_read(pool: PgPool) -> T
 /// P1-T18c : un email dont le traitement a commencé `PROCESS_MAX_STARTS` fois sans jamais revenir finit en `failed`
 /// sans que son brut soit relu (c'est sa lecture qui tue), et l'email suivant est traité. Avant, il était repris à
 /// chaque redémarrage, sans fin, et bloquait toute la file.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_email_that_kills_the_process_fails_unread(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_email_that_kills_the_process_fails_unread() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let f = two_stored(pool, "killer").await?;
     killed_while_processing(&f.pool, 1, domain::limits::PROCESS_MAX_STARTS).await?;
     let blobs = WatchedBlobs::new(&f, false);
@@ -410,8 +419,9 @@ async fn ac_p1_t18_email_that_kills_the_process_fails_unread(pool: PgPool) -> Te
 
 /// P1-T18c : un email en échec ordinaire (brut disparu) est revenu de chaque essai : aucun début ne reste compté, et il
 /// peut être rejoué autant de fois qu'il faut sans jamais être pris pour un email qui tue le processus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_ordinary_failure_leaves_no_start(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_ordinary_failure_leaves_no_start() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "ordinary").await?;
     f.source.deliver(MailFolder::Inbox, email("a@example.net", "1@example.net", "", "perdu").into_bytes())?;
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
@@ -427,8 +437,9 @@ async fn ac_p1_t18_ordinary_failure_leaves_no_start(pool: PgPool) -> TestResult 
 }
 
 /// P1-T18c : juste sous le plafond, l'email a encore droit à un essai (un redémarrage pendant un traitement, cela arrive).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_email_below_the_start_limit_is_still_processed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_email_below_the_start_limit_is_still_processed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let f = two_stored(pool, "below").await?;
     killed_while_processing(&f.pool, 1, domain::limits::PROCESS_MAX_STARTS - 1).await?;
     let blobs = WatchedBlobs::new(&f, false);
@@ -438,8 +449,9 @@ async fn ac_p1_t18_email_below_the_start_limit_is_still_processed(pool: PgPool) 
 
 /// P1-T18c : une panne du stockage arrête le lot, mais le traitement est revenu : ce début ne compte pas. Sinon trois
 /// pannes de disque suffiraient à mettre en échec un email sain.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_outage_does_not_count_a_start(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_outage_does_not_count_a_start() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let f = two_stored(pool, "outage").await?;
     let blobs = WatchedBlobs::new(&f, true);
     for _ in 0..domain::limits::PROCESS_MAX_STARTS + 1 {
@@ -454,8 +466,9 @@ async fn ac_p1_t18_outage_does_not_count_a_start(pool: PgPool) -> TestResult {
 /// Audit du 9 déc. 2026 (M1, M9) : un email dont le traitement attend un verrou tenu ailleurs n'est ni mis en échec ni
 /// bloquant. L'attente est bornée par le délai de la base, l'email reste en attente sans essai compté, le suivant est
 /// traité, et il passe dès que le verrou tombe. Pool des tâches de fond, rôle de l'application.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_locked_email_deferred_not_failed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_locked_email_deferred_not_failed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
     let jobs = store::setup::jobs_pool_options().connect_lazy_with(options);
     let mut f = Fixture::new(pool.clone(), "deferred").await?;
@@ -487,8 +500,9 @@ impl jobs::reception::Pause for StopAtFirst {
 }
 
 /// La boucle traite ce qui attend, puis s'arrête dès que l'arrêt est demandé, après la pause d'un lot non plein.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_worker_runs_until_stop() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "run").await?;
     f.source.deliver(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour").into_bytes())?;
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
@@ -501,8 +515,9 @@ async fn ac_p1_t5_worker_runs_until_stop(pool: PgPool) -> TestResult {
 }
 
 /// P2-T19 : le passage qui traite un email écrit sa ligne, avec le nombre d'emails sortis de la file.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_processing_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_processing_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "ligne").await?;
     f.source.deliver(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour").into_bytes())?;
     ingest_once(&mut f.source, &f.blobs, &f.pool, f.id, MailFolder::Inbox).await?;
@@ -515,8 +530,9 @@ async fn ac_p2_t19_processing_pass_writes_its_line(pool: PgPool) -> TestResult {
 }
 
 /// P1-T6b : à la réception, le texte nouveau (citation retirée) et le HTML nettoyé sont gardés ; jamais le HTML brut.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_ingest_stores_new_text_and_clean_html(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t6_ingest_stores_new_text_and_clean_html() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "html").await?;
     let raw = "From: Nadia <nadia@example.net>\r\nTo: support@example.org\r\nSubject: Ecran\r\nMessage-ID: <h@example.net>\r\n\
                MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
@@ -533,8 +549,9 @@ async fn ac_p1_t6_ingest_stores_new_text_and_clean_html(pool: PgPool) -> TestRes
 }
 
 /// Une boîte désactivée qui garde plus d'un lot d'emails en attente, plus anciens, ne bloque pas les boîtes actives.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_disabled_mailbox_never_blocks_others(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_disabled_mailbox_never_blocks_others() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "disabled").await?;
     sqlx::query(
         "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled)
@@ -576,8 +593,9 @@ async fn signed_address(f: &Fixture, key: &str) -> Result<String, Error> {
 
 /// P1-T5c2 : une réponse à l'adresse signée, même d'une autre adresse, entre dans la conversation (marquée
 /// `sender_mismatch`) ; un MAC faux est seulement compté et l'email ouvre une nouvelle conversation.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_signed_reply_attaches_end_to_end(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_signed_reply_attaches_end_to_end() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "signed").await?;
     f.config.plus_addressing = true;
     f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
@@ -601,8 +619,9 @@ async fn ac_p1_t5_signed_reply_attaches_end_to_end(pool: PgPool) -> TestResult {
 
 /// Audit du 7 déc. (S1) : une réponse rattachée par `In-Reply-To` sans DMARC prouvé est marquée `attached_unverified` ;
 /// une réponse à l'adresse signée, un premier message et une nouvelle conversation ne le sont pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_unverified_attach_recorded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_unverified_attach_recorded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "unverified").await?;
     f.config.plus_addressing = true;
     f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
@@ -621,8 +640,9 @@ async fn ac_p1_t5_unverified_attach_recorded(pool: PgPool) -> TestResult {
 }
 
 /// Sans `plus_addressing` sur la boîte, ou sans clé, l'adresse signée n'est pas lue : nouvelle conversation.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_token_ignored_without_plus_addressing(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_token_ignored_without_plus_addressing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "no-plus").await?;
     f.keys = Some(ReplyKeys::new(ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?, None));
     f.receive(MailFolder::Inbox, email("nadia@example.net", "a@example.net", "", "Bonjour")).await?;
@@ -669,8 +689,9 @@ fn label_id(labels: &[(String, String)], label: &str) -> Option<String> {
 /// une base jetable, avec `plus_addressing` et une rotation de clés en cours. Chaque ligne d'`expected.txt` :
 /// `<fichier> <étiquette> [mismatch] [prev=<étiquette>]` (étiquette nouvelle : conversation nouvelle), ou
 /// `!close <étiquette>`. Juste à 100 %.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_corpus_threads(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_corpus_threads() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "corpus-threads").await?;
     f.config.plus_addressing = true;
     let current = ReplyKey::from_hex(KEY.as_bytes(), "reply_key")?;
@@ -733,8 +754,9 @@ async fn ac_p1_t5_corpus_threads(pool: PgPool) -> TestResult {
 
 /// Audit du 9 déc. 2026 (G7) : un brut qui n'entre dans aucune conversation (refusé, doublon, échec) garde l'empreinte
 /// de l'adresse de son expéditeur (minuscules), pour qu'un effacement le retrouve. Jamais l'adresse elle-même.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_unlinked_raw_keeps_sender_hash(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_unlinked_raw_keeps_sender_hash() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool.clone(), "sender-hash").await?;
     let mut deep = "From: Nadia <Nadia@Example.NET>\r\nMessage-ID: <deep@example.net>\r\n".to_owned();
     for depth in 0..30 {
@@ -777,8 +799,9 @@ fn probe_email(token: &domain::canary::ProbeToken, id: &str) -> String {
 
 /// P2-T17 : l'email d'une sonde envoyée par l'outil est reconnu à son sujet ; il marque la sonde vue et n'ouvre ni
 /// message ni conversation (rien dans la liste des agents). Il n'est pas retraité ensuite.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_probe_email_opens_no_conversation(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_probe_email_opens_no_conversation() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "probe").await?;
     let token = domain::canary::ProbeToken::from_bytes([7; domain::limits::CANARY_TOKEN_BYTES]);
     store::canary::record_sent(&f.pool, f.id, &token, now()?).await?;
@@ -796,8 +819,9 @@ async fn ac_p2_t17_probe_email_opens_no_conversation(pool: PgPool) -> TestResult
 
 /// P2-T17 : un sujet de sonde ne cache jamais un email aux agents. Avec un jeton que l'outil n'a pas envoyé (email
 /// forgé), ou déjà vu (email rejoué), l'email devient une demande ordinaire.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_forged_or_replayed_probe_becomes_a_request(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_forged_or_replayed_probe_becomes_a_request() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "probe-forged").await?;
     let forged = domain::canary::ProbeToken::from_bytes([8; domain::limits::CANARY_TOKEN_BYTES]);
     let done = f.receive(MailFolder::Inbox, probe_email(&forged, "faux-1@example.net")).await?;
@@ -838,8 +862,9 @@ fn ac_p2_t17_stuck_and_full_batches() {
 }
 
 /// P2-T17 : un serveur peut replier la ligne du sujet à son unique espace ; la sonde est reconnue quand même.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t17_folded_subject_is_still_a_probe(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t17_folded_subject_is_still_a_probe() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut f = Fixture::new(pool, "probe-folded").await?;
     let token = domain::canary::ProbeToken::from_bytes([10; domain::limits::CANARY_TOKEN_BYTES]);
     store::canary::record_sent(&f.pool, f.id, &token, now()?).await?;
