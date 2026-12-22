@@ -64,7 +64,9 @@ tâche `prévu` est encore ouverte dans le PLAN.
   une migration change (`ac_p2_t2c_migrate_macro_rebuilds_on_new_migration`). Nettoyage, à chaque appel, sous le même
   verrou : une copie `waqf_test_*` ou un modèle `waqf_tpl_*` d'une autre empreinte, sans session et créé depuis plus
   d'une heure (date du fichier `PG_VERSION` de la base), et toute construction `waqf_tpl_*_build` sont supprimés (bases
-  laissées par un processus tué : Ctrl-C, délai de nextest, mémoire épuisée) ; aucune autre base n'est touchée.
+  laissées par un processus tué : Ctrl-C, délai de nextest, mémoire épuisée) ; aucune autre base n'est touchée. Un modèle
+  retiré ainsi entre sa construction et sa copie (autre branche sur le même PostgreSQL) est reconstruit sous le verrou, et
+  la copie réessayée une seule fois (`ac_p2_t2c_template_removed_before_copy_is_rebuilt`).
 - Horloge et aléa toujours injectés (`FakeClock`, `SeededRng`) : **aucun test ne dépend de l'heure réelle ni du hasard non contrôlé**.
 - Aucune donnée réelle : les fixtures sont anonymisées par un script versionné (`tools/anonymize-eml`) qui remplace noms, emails, téléphones et IP.
 - Un bug trouvé = d'abord un test qui le reproduit (graine de simulation, cas de fuzzing ou `.eml`), ensuite le correctif.

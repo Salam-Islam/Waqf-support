@@ -308,3 +308,30 @@ async fn ac_p2_t2c_unused_database_dropped_never_a_connected_one() -> R {
     assert!(dropped_busy.is_err() && busy_left, "base en usage supprimée : {dropped_busy:?}");
     Ok(())
 }
+
+/// Le modèle d'une autre empreinte peut être retiré par le nettoyage d'un autre processus entre sa construction et sa
+/// copie (plusieurs branches sur le même PostgreSQL) : la copie reconstruit le modèle et réessaie une fois.
+#[tokio::test]
+async fn ac_p2_t2c_template_removed_before_copy_is_rebuilt() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let unique: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(&mut conn).await?;
+    let migrator =
+        Migrator::with_migrations(vec![migration(1, &format!("CREATE TABLE rebuilt (id int); -- {unique}"))]);
+    let template = db::ensure_template(&mut conn, &migrator).await?;
+    db::drop_unused_database(&mut conn, &template).await?;
+
+    let copied = db::copy_template_or_rebuild(&mut conn, &migrator, &template).await;
+
+    let copy = copied?;
+    let mut session = PgConnection::connect_with(&db::admin_options()?.database(copy.as_str())).await?;
+    let table: Option<String> =
+        sqlx::query_scalar("SELECT to_regclass('rebuilt')::text").fetch_one(&mut session).await?;
+    session.close().await?;
+    for name in [&copy, &template] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE \"{}\" WITH (FORCE)", name.as_str())))
+            .execute(&mut conn)
+            .await?;
+    }
+    assert_eq!(table.as_deref(), Some("rebuilt"), "copie sans les migrations du modèle reconstruit");
+    Ok(())
+}

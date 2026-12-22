@@ -34,6 +34,9 @@ const TEMPLATE_RECIPE_VERSION: &str = "1";
 /// processus tué (Ctrl-C, délai de nextest, mémoire épuisée) : aucun test ne dure une heure.
 pub const STALE_AFTER_SECS: i64 = 3600;
 
+/// Code PostgreSQL `invalid_catalog_name` : « template database … does not exist » de `CREATE DATABASE … TEMPLATE`.
+const TEMPLATE_MISSING: &str = "3D000";
+
 /// Connexions au plus par base de test, comme `#[sqlx::test]`.
 const TEST_POOL_MAX_CONNECTIONS: u32 = 5;
 
@@ -99,7 +102,7 @@ pub async fn fresh() -> Result<(PgPool, TestDb), sqlx::Error> {
     let admin = admin_options()?;
     let mut conn = PgConnection::connect_with(&admin).await?;
     let template = ensure_template(&mut conn, &MIGRATOR).await?;
-    let name = copy_template(&mut conn, &template).await?;
+    let name = copy_template_or_rebuild(&mut conn, &MIGRATOR, &template).await?;
     conn.close().await?;
     let db = TestDb { admin: admin.clone(), name };
     let pool = PgPoolOptions::new()
@@ -212,6 +215,22 @@ async fn build_template_if_missing(
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Copie du modèle ; s'il n'existe plus (`3D000`, retiré par le nettoyage d'un processus d'une autre empreinte entre
+/// sa construction et sa copie), le reconstruit sous le verrou et réessaie une seule fois.
+pub async fn copy_template_or_rebuild(
+    conn: &mut PgConnection,
+    migrator: &Migrator,
+    template: &DbName,
+) -> Result<DbName, sqlx::Error> {
+    match copy_template(conn, template).await {
+        Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some(TEMPLATE_MISSING) => {
+            let rebuilt = ensure_template(conn, migrator).await?;
+            copy_template(conn, &rebuilt).await
+        }
+        copied => copied,
+    }
 }
 
 /// Copie neuve du modèle, au nom unique (`waqf_test_` et 32 chiffres hexadécimaux aléatoires), avec les réglages et les
