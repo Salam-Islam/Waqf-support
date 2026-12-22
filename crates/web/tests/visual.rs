@@ -261,7 +261,7 @@ async fn ac_p1_t8d_marks_are_separate_badges() -> R<()> {
         .ok_or("encadré")?;
     // Expéditeur différent, DMARC, imitation, indésirables : quatre lignes.
     assert_eq!(group.matches("<p>").count(), 4, "{group}");
-    assert!(page.contains("<span class=\"badge-alerte pan\" id=\"address-alert\">adresse inconnue</span>"), "{page}");
+    assert!(page.contains("<span class=\"badge-alerte\" id=\"address-alert\">adresse inconnue</span>"), "{page}");
     assert!(page.contains("class=\"message message-inbound"), "{page}");
     Ok(())
 }
