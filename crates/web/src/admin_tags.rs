@@ -4,9 +4,9 @@
 
 use askama::Template;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::TagId;
 use domain::authz::{CanManageTags, can_manage_tags};
@@ -14,7 +14,7 @@ use domain::limits;
 use domain::tag::{TagColor, TagLabels, TagSlug};
 use store::tags::{self, CatalogueChange, CatalogueTag, TagCatalogueError, TagState};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
@@ -81,10 +81,6 @@ fn row(tag: CatalogueTag) -> Row {
     }
 }
 
-fn to_login() -> Response {
-    (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response()
-}
-
 /// Après une écriture réussie, htmx recharge la page du catalogue (comme les actions d'une conversation).
 fn to_list() -> Response {
     no_store([("HX-Redirect", "/admin/tags")].into_response())
@@ -95,14 +91,15 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// Capacité d'administration, ou la réponse à renvoyer : connexion si non connecté, 404 si pas admin.
-async fn admin(state: &AppState, headers: &HeaderMap) -> Result<CanManageTags, Box<Response>> {
-    match signed_in(state, headers).await {
-        Ok(Some((_, principal))) => {
-            can_manage_tags(&principal).map_err(|_| Box::new(StatusCode::NOT_FOUND.into_response()))
-        }
-        Ok(None) => Err(Box::new(to_login())),
-        Err(error) => Err(Box::new(internal(&error))),
+/// Droit de gérer le catalogue, extrait après la session (`Signed`, sans elle : son refus) ; 404 sans ce droit.
+pub(crate) struct Admin(CanManageTags);
+
+impl FromRequestParts<AppState> for Admin {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Signed { principal, .. } = Signed::from_request_parts(parts, state).await?;
+        can_manage_tags(&principal).map(Self).map_err(|_| StatusCode::NOT_FOUND.into_response())
     }
 }
 
@@ -126,11 +123,8 @@ async fn show(
     res
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    match admin(&state, &headers).await {
-        Ok(_) => show(&state, &headers, StatusCode::OK, None, Draft::empty()).await,
-        Err(res) => *res,
-    }
+pub(crate) async fn page(State(state): State<AppState>, _: Admin, headers: HeaderMap) -> Response {
+    show(&state, &headers, StatusCode::OK, None, Draft::empty()).await
 }
 
 /// Valeur du champ `name` (la première), vide s'il manque ; au plus `FORM_MAX_FIELDS` champs lus.
@@ -142,11 +136,12 @@ pub(crate) fn field(form: &[u8], name: &str) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, form: Bytes) -> Response {
-    let cap = match admin(&state, &headers).await {
-        Ok(cap) => cap,
-        Err(res) => return *res,
-    };
+pub(crate) async fn create(
+    State(state): State<AppState>,
+    Admin(cap): Admin,
+    headers: HeaderMap,
+    form: Bytes,
+) -> Response {
     let draft = Draft::read(&form);
     let parsed = (
         TagSlug::parse(&draft.slug),
@@ -179,25 +174,21 @@ pub(crate) async fn create(State(state): State<AppState>, headers: HeaderMap, fo
     }
 }
 
-pub(crate) async fn archive(state: State<AppState>, headers: HeaderMap, id: Path<String>, body: Bytes) -> Response {
-    set_state(state, headers, id, body, TagState::Archived).await
+pub(crate) async fn archive(state: State<AppState>, cap: Admin, id: Path<String>, body: Bytes) -> Response {
+    set_state(state, cap, id, body, TagState::Archived).await
 }
 
-pub(crate) async fn restore(state: State<AppState>, headers: HeaderMap, id: Path<String>, body: Bytes) -> Response {
-    set_state(state, headers, id, body, TagState::Active).await
+pub(crate) async fn restore(state: State<AppState>, cap: Admin, id: Path<String>, body: Bytes) -> Response {
+    set_state(state, cap, id, body, TagState::Active).await
 }
 
 async fn set_state(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Admin(cap): Admin,
     Path(id): Path<String>,
     _body: Bytes,
     wanted: TagState,
 ) -> Response {
-    let cap = match admin(&state, &headers).await {
-        Ok(cap) => cap,
-        Err(res) => return *res,
-    };
     let Ok(id) = TagId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(TagCatalogueError::from)?;

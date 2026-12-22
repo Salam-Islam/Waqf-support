@@ -93,6 +93,7 @@ impl Fixture {
             &prefix,
             self.keys.as_ref(),
             now()?,
+            || false,
         )
         .await?)
     }
@@ -292,7 +293,8 @@ async fn ac_p1_t18_poison_email_fails_without_blocking_the_next() -> TestResult 
         panics_left: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(attempts)),
     };
     let prefix = ConversationPrefix::parse("WS")?;
-    let done = process_batch(&f.pool, &poisoned, std::slice::from_ref(&f.config), &prefix, None, now()?).await?;
+    let done =
+        process_batch(&f.pool, &poisoned, std::slice::from_ref(&f.config), &prefix, None, now()?, || false).await?;
     assert_eq!(done, Processed { failed: 1, ingested: 1, ..Processed::default() });
     let outcomes: Vec<String> =
         sqlx::query_scalar("SELECT outcome FROM inbound_outcomes ORDER BY outcome").fetch_all(&f.pool).await?;
@@ -367,7 +369,7 @@ async fn two_stored(pool: PgPool, test: &str) -> Result<Fixture, Error> {
 async fn process_with(f: &Fixture, blobs: &WatchedBlobs) -> Result<Processed, jobs::processing::ProcessError> {
     let prefix = ConversationPrefix::parse("WS").map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
     let now = now().map_err(|_| jobs::processing::ProcessError::BlobMissing)?;
-    process_batch(&f.pool, blobs, std::slice::from_ref(&f.config), &prefix, None, now).await
+    process_batch(&f.pool, blobs, std::slice::from_ref(&f.config), &prefix, None, now, || false).await
 }
 
 /// P1-T18c : le début du traitement d'un email est inscrit en base AVANT que son brut soit lu. Si le processus est tué
@@ -487,6 +489,34 @@ async fn ac_p1_t5_locked_email_deferred_not_failed() -> TestResult {
     holder.rollback().await?;
     assert_eq!(f.process().await?, Processed { ingested: 1, ..Processed::default() }, "traité dès le verrou tombé");
     Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T3) : l'arrêt demandé pendant un email finit cet email, sans commencer le suivant (dont le
+/// début serait compté si le processus était coupé) ; le reste du lot est traité au redémarrage.
+#[tokio::test]
+async fn ac_p1_t18_stop_ends_the_processing_batch_between_two_emails() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let f = two_stored(pool, "arret").await?;
+    let blobs = WatchedBlobs::new(&f, false);
+    let (clock, prefix) = (testkit::FakeClock::new(now()?), ConversationPrefix::parse("WS")?);
+    let mut pause = StopOnceRead(blobs.clone());
+    jobs::processing::run(&f.pool, &blobs, &prefix, None, &clock, &mut pause).await;
+    assert_eq!(blobs.seen()?.len(), 1, "le second email n'a pas été commencé");
+    assert_eq!(f.threads().await?.len(), 1);
+    assert_eq!(process_with(&f, &blobs).await?, Processed { ingested: 1, ..Processed::default() });
+    Ok(())
+}
+
+/// Pause simulée : l'arrêt est demandé dès que le premier brut est lu.
+struct StopOnceRead(WatchedBlobs);
+
+impl jobs::reception::Pause for StopOnceRead {
+    fn pause(&mut self, _: std::time::Duration) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+    fn stopping(&self) -> bool {
+        self.0.seen().is_ok_and(|seen| !seen.is_empty())
+    }
 }
 
 /// Pause simulée : note les délais demandés et demande l'arrêt à la première pause.

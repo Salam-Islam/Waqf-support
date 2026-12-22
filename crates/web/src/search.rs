@@ -8,8 +8,7 @@
 
 use askama::Template;
 use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_assign;
 use domain::inbox::neutralize_bidi;
@@ -20,7 +19,7 @@ use store::tags::{CatalogueTag, TagState};
 
 use crate::conversation_page::{known_language, tag_label};
 use crate::inbox::status_key;
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 /// Une demande trouvée, prête pour l'affichage.
@@ -228,16 +227,13 @@ fn title(
     (tr.msg(key_text), None)
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     let Some((raw, by, period, report)) = parameters(&uri) else { return StatusCode::BAD_REQUEST.into_response() };
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "recherche : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     let parsed = SearchText::parse(&raw);
     let too_long = parsed.is_err();
     let text = parsed.clone().ok().flatten();

@@ -451,7 +451,7 @@ pub(crate) fn with_csrf(
 }
 
 async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let signed_in = match session::signed_in(&state, &headers).await {
+    let signed_in = match session::signed_in(&state, &headers, store::sessions::Activity::Agent).await {
         Ok(found) => found.is_some(),
         Err(error) => {
             tracing::error!(%error, "accueil : session illisible");

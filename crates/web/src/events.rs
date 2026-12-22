@@ -12,16 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use domain::{AgentId, limits};
 use store::realtime::Change;
-use store::sessions::Activity;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
-use crate::session::signed_in_for;
+use crate::session::{Background, Signed};
 use crate::{AppState, no_store};
 
 /// Flux ouverts, par agent. La carte a au plus une entrée par compte (nombre de comptes borné par l'équipe).
@@ -68,15 +67,10 @@ fn event(change: Change) -> Event {
     }
 }
 
-pub(crate) async fn stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match signed_in_for(&state, &headers, Activity::Background).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
-        Err(error) => {
-            tracing::error!(%error, "temps réel : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
+pub(crate) async fn stream(
+    State(state): State<AppState>,
+    Background(Signed { principal, .. }): Background,
+) -> Response {
     let Some(place) = Streams::take(&state.streams, principal.agent()) else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };

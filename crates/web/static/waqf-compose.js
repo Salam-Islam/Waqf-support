@@ -132,8 +132,8 @@
       }
     },
   };
-  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion, ni sur la page de
-  // connexion (session finie).
+  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion. Une session qui
+  // expire les garde, pour la reconnexion du même agent.
   const forget = () => {
     for (const key of store.keys()) store.set(key, "");
   };

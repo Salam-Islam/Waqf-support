@@ -4,14 +4,13 @@
 
 use askama::Template;
 use axum::extract::{Path, State};
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
 use domain::inbox::neutralize_bidi;
 use store::inbox::{self, AddressHistory, HistoryRow};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
@@ -57,6 +56,7 @@ fn row(r: HistoryRow, current: &str, prefix: &domain::ConversationPrefix) -> Opt
 
 pub(crate) async fn page(
     State(state): State<AppState>,
+    _: Signed,
     headers: HeaderMap,
     Path(number): Path<String>,
     uri: Uri,
@@ -72,14 +72,6 @@ pub(crate) async fn page(
         Some(Ok(before)) => Some(before),
         Some(Err(_)) => return StatusCode::NOT_FOUND.into_response(),
     };
-    match signed_in(&state, &headers).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "historique : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    }
     let found = async {
         let mut conn = state.pool.acquire().await?;
         inbox::address_history(&mut conn, number, before).await

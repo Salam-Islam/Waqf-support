@@ -9,11 +9,11 @@ use axum::response::{IntoResponse, Response};
 use domain::response::ResponseScope;
 use domain::response_actions::MacroActions;
 use domain::{AgentId, ResponseId, limits};
-use store::responses::{self, Editor, ResponseState, ResponsesError};
+use store::responses::{self, ResponseState, ResponsesError};
 
 use crate::admin_tags::field;
 use crate::response_edit::{Shown, show};
-use crate::responses_page::{internal, rights};
+use crate::responses_page::{Rights, internal};
 use crate::{AppState, no_store};
 
 enum Action {
@@ -55,24 +55,21 @@ fn action(form: &[u8]) -> Option<Action> {
 
 pub(crate) async fn manage(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path(id): Path<String>,
     form: Bytes,
 ) -> Response {
-    let (reply, kb) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let (Ok(id), Some(action)) = (ResponseId::parse(&id), action(&form)) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    let editor = rights.editor();
     let kb_only = matches!(action, Action::Owner(_) | Action::Scope(..));
     let is_actions = matches!(action, Action::Actions(_));
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let now = state.clock.now();
-        match (action, kb.as_ref()) {
+        match (action, rights.kb.as_ref()) {
             (Action::State(wanted), _) => responses::set_state(&mut conn, editor, id, wanted, now).await.map(|_| ()),
             (Action::Verify, _) => responses::mark_verified(&mut conn, editor, id, now).await,
             (Action::Owner(owner), Some(kb)) => responses::set_owner(&mut conn, kb, id, owner).await,
@@ -84,7 +81,7 @@ pub(crate) async fn manage(
             (Action::Actions(None), _) => Err(ResponsesError::UnknownTag),
         }
     };
-    let refuse = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    let refuse = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
     match done.await {
         Ok(()) => no_store([("HX-Redirect", format!("/responses/{}", id.as_uuid().hyphenated()))].into_response()),
         Err(ResponsesError::Denied) if kb_only => refuse(StatusCode::FORBIDDEN, "responses-error-manage-denied").await,
