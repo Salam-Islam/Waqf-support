@@ -69,8 +69,9 @@ async fn app_pool(pool: &PgPool) -> R<PgPool> {
 }
 
 /// Chaque agent a son brouillon par demande ; un nouvel enregistrement remplace le précédent ; `clear` l'efface.
-#[sqlx::test]
-async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_draft_saved_per_agent_and_conversation() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let aisha = agent(&pool, AISHA).await?;
     let bilal = agent(&pool, BILAL).await?;
     let first = conversation(&pool).await?;
@@ -119,8 +120,9 @@ async fn ac_p1_t12_draft_saved_per_agent_and_conversation(pool: PgPool) -> R {
 /// La réponse mise en file efface le brouillon de son auteur dans la même transaction, pas celui d'un collègue. Un
 /// enregistrement parti avant l'envoi et arrivé après (version vue plus ancienne) ne fait pas revenir le texte envoyé ;
 /// un nouveau brouillon, sur la page rechargée après l'envoi, s'enregistre.
-#[sqlx::test]
-async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_draft_cleared_when_reply_queued() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let aisha = agent(&pool, AISHA).await?;
     let bilal = agent(&pool, BILAL).await?;
     let id = conversation(&pool).await?;
@@ -159,8 +161,9 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
 }
 
 /// Un brouillon non touché depuis `DRAFT_KEEP` est oublié ; un plus récent reste.
-#[sqlx::test]
-async fn ac_p1_t12_draft_purged_after_keep(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_draft_purged_after_keep() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let aisha = agent(&pool, AISHA).await?;
     let bilal = agent(&pool, BILAL).await?;
     let id = conversation(&pool).await?;

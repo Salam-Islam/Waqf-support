@@ -174,8 +174,9 @@ async fn enable_mailbox(pool: &PgPool) -> sqlx::Result<()> {
 }
 
 /// Avant : la panique de la relève d'une boîte était avalée, et cette boîte n'était plus jamais relevée, sans témoin.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_mailbox_panic_fails_the_ingestion(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_mailbox_panic_fails_the_ingestion() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     enable_mailbox(&pool).await?;
     let (blobs, credentials) = dirs("panic")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
@@ -184,8 +185,9 @@ async fn ac_p1_t18_mailbox_panic_fails_the_ingestion(pool: PgPool) -> TestResult
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_ingestion_without_mailbox_is_disabled(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_ingestion_without_mailbox_is_disabled() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (blobs, credentials) = dirs("disabled")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);
     let exit = ingest_all(&pool, Some(blobs), Some(&credentials), connect, CountedPause::new(usize::MAX)).await;
@@ -195,8 +197,9 @@ async fn ac_p1_t18_ingestion_without_mailbox_is_disabled(pool: PgPool) -> TestRe
 
 /// Toutes les boîtes activées ont un secret refusé : rien n'est relevé. Ce n'est pas un arrêt demandé : la relève est
 /// réessayée, et un secret corrigé est repris sans redémarrage.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_ingestion_with_every_secret_refused_fails(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_ingestion_with_every_secret_refused_fails() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     enable_mailbox(&pool).await?;
     let (blobs, credentials) = dirs("refused")?;
     std::fs::remove_file(credentials.join("mailbox-support"))?;
@@ -208,8 +211,9 @@ async fn ac_p1_t18_ingestion_with_every_secret_refused_fails(pool: PgPool) -> Te
 
 /// Boîte activée mais dossier des bruts absent : erreur de configuration, réessayée (et journalisée) plutôt qu'un
 /// abandon définitif et silencieux.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t18_ingestion_without_blob_dir_fails(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t18_ingestion_without_blob_dir_fails() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     enable_mailbox(&pool).await?;
     let (_, credentials) = dirs("noblobs")?;
     let connect = |_: &MailboxConfig, _| Ok(PanickingSource);

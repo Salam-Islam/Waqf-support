@@ -98,8 +98,9 @@ async fn ac_p0_t9b_migrate_checks_collation_and_owner(pool: PgPool) -> TestResul
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t9b_app_refuses_superuser_or_owner(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t9b_app_refuses_superuser_or_owner() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = pool.acquire().await?;
     assert!(matches!(setup::check_app_role(&mut conn).await, Err(SetupError::AppIsSuperuser)));
     set_role(&mut conn, "migrator").await?;
@@ -112,8 +113,9 @@ async fn ac_p0_t9b_app_refuses_superuser_or_owner(pool: PgPool) -> TestResult {
 }
 
 /// Chaque nouvelle connexion du pool de l'application vérifie le rôle : superutilisateur ou propriétaire n'en obtient aucune.
-#[sqlx::test]
-async fn ac_p0_t9b_app_pool_refuses_wrong_role(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t9b_app_pool_refuses_wrong_role() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let options = pool.connect_options().as_ref().clone();
     for refused in [None, Some("migrator")] {
         let options = refused.map_or_else(|| options.clone(), |role| options.clone().options([("role", role)]));
@@ -128,8 +130,9 @@ async fn ac_p0_t9b_app_pool_refuses_wrong_role(pool: PgPool) -> TestResult {
 
 /// Audit du 9 déc. 2026 (M9) : toute connexion de l'application borne ses requêtes, ses attentes de verrou et ses
 /// transactions laissées ouvertes ; le web et les tâches de fond ont chacun leur groupe de connexions.
-#[sqlx::test]
-async fn ac_p0_t9b_app_pools_bound_statements_locks_and_idle_transactions(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t9b_app_pools_bound_statements_locks_and_idle_transactions() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let options = |role| pool.connect_options().as_ref().clone().options([("role", role)]);
     // Le rôle de lecture seule (journal d'audit, P2-T18) passe les mêmes contrôles et reçoit les mêmes bornes.
     let pools = [
@@ -152,8 +155,9 @@ async fn ac_p0_t9b_app_pools_bound_statements_locks_and_idle_transactions(pool: 
 }
 
 /// L'effet réel : une attente de verrou ne dure pas au-delà de `DB_LOCK_TIMEOUT`, elle échoue (SQLSTATE 55P03).
-#[sqlx::test]
-async fn ac_p0_t9b_lock_wait_is_bounded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t9b_lock_wait_is_bounded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let options = pool.connect_options().as_ref().clone().options([("role", "app_rw")]);
     let app = setup::app_pool_options().connect_lazy_with(options);
     let mut holder = app.begin().await?;

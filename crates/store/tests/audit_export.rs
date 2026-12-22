@@ -96,8 +96,9 @@ async fn export(pool: &PgPool, after_seq: i64, key: &AuditExportKey) -> TestResu
 
 const ZERO: [u8; 32] = [0; 32];
 
-#[sqlx::test]
-async fn ac_p0_t6_export_signed_and_chain_verifiable(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::test]
+async fn ac_p0_t6_export_signed_and_chain_verifiable() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let all = entries()?;
     let (day1, day2) = all.split_at(2);
     let seqs1 = append_all(&pool, day1).await?;
@@ -150,8 +151,9 @@ async fn ac_p0_t6_export_signed_and_chain_verifiable(pool: PgPool) -> Result<(),
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_export_tamper_detected(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::test]
+async fn ac_p0_t6_export_tamper_detected() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
     append_all(&pool, &entries()?).await?;
     let key = export_key(1)?;
     let file = export(&pool, 0, &key).await?.jsonl;
@@ -194,8 +196,9 @@ fn edited_body(file: &str) -> String {
     lines.iter().map(|l| format!("{l}\n")).collect()
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_export_anchored_to_previous(pool: PgPool) -> TestResult<()> {
+#[tokio::test]
+async fn ac_p0_t6_export_anchored_to_previous() -> TestResult<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // M1 : une fin de chaîne supprimée ou réécrite par un superutilisateur se voit à l'export suivant.
     let seqs = append_all(&pool, &entries()?).await?;
     let key = export_key(1)?;
@@ -231,8 +234,9 @@ async fn ac_p0_t6_export_anchored_to_previous(pool: PgPool) -> TestResult<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_export_bounded_in_bytes(pool: PgPool) -> TestResult<()> {
+#[tokio::test]
+async fn ac_p0_t6_export_bounded_in_bytes() -> TestResult<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // M2 : l'export s'arrête avant de dépasser la borne en octets, le dit (`complete`), et la suite reprend sans trou.
     append_all(&pool, &entries()?).await?;
     let key = export_key(1)?;

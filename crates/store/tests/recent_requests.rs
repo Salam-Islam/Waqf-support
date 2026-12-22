@@ -26,8 +26,9 @@ async fn conversation(pool: &PgPool, contact: &str, subject: &str) -> TestResult
     .await?)
 }
 
-#[sqlx::test]
-async fn ac_p1_t8d_recent_requests_same_contact_only(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t8d_recent_requests_same_contact_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = contact(&pool, "Nadia").await?;
     let omar = contact(&pool, "Omar").await?;
     let current = conversation(&pool, &nadia, "courante").await?;
@@ -72,8 +73,9 @@ fn subjects(found: &AddressRequests) -> Vec<String> {
     all
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_same_address_lists_other_requests_across_contacts(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_same_address_lists_other_requests_across_contacts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     let widget = provisional(&pool, "Nadia (widget)", "nadia@example.org").await?;
     let omar = with_email(&pool, "Omar", "omar@example.org").await?;
@@ -95,8 +97,9 @@ async fn ac_p1_t15_same_address_lists_other_requests_across_contacts(pool: PgPoo
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_address_match_is_case_insensitive_and_canonical(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_address_match_is_case_insensitive_and_canonical() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Les adresses sont rangées en ASCII (domaine IDN en punycode, `EmailAddress::parse`) ; la casse ne compte pas.
     let nadia = with_email(&pool, "Nadia", "nadia@xn--mosque-6ua.example").await?;
     let widget = provisional(&pool, "Nadia (widget)", "Nadia@XN--MOSQUE-6UA.Example").await?;
@@ -107,8 +110,9 @@ async fn ac_p1_t15_address_match_is_case_insensitive_and_canonical(pool: PgPool)
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_unverified_contact_sees_count_only(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_unverified_contact_sees_count_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     let widget = provisional(&pool, "Inconnu", "NADIA@example.org").await?;
     conversation(&pool, &nadia, "secret-de-la-fiche").await?;
@@ -123,8 +127,9 @@ async fn ac_p1_t15_unverified_contact_sees_count_only(pool: PgPool) -> TestResul
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_in_progress_requests_come_first_with_assignee(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_in_progress_requests_come_first_with_assignee() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     let current = conversation(&pool, &nadia, "courante").await?;
     let agent: String = sqlx::query_scalar(
@@ -163,8 +168,9 @@ async fn ac_p1_t15_in_progress_requests_come_first_with_assignee(pool: PgPool) -
 
 /// P1-T15c : chaque autre demande dit à qui elle est assignée (identifiant) et si une réponse y attend son envoi
 /// (`delivery = 'queued'` ; envoyée, annulée ou en échec ne compte pas).
-#[sqlx::test]
-async fn ac_p1_t15_other_requests_carry_assignee_id_and_queued_reply(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_other_requests_carry_assignee_id_and_queued_reply() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     let current = conversation(&pool, &nadia, "courante").await?;
     let agent: String = sqlx::query_scalar(

@@ -1,0 +1,227 @@
+//! Base de test modèle (P2-T2c) : les migrations de `crates/store/migrations` sont jouées une seule fois dans une base
+//! modèle, puis chaque test reçoit une copie neuve (`CREATE DATABASE … TEMPLATE`), à lui seul, supprimée à la fin.
+//! Avant, `#[sqlx::test]` créait chaque base vide et rejouait toutes les migrations (environ 0,3 s par test).
+//!
+//! Le nom du modèle porte l'empreinte des migrations (versions et sommes de contrôle de sqlx) : changer, ajouter ou retirer
+//! une migration donne un nouveau modèle. Plusieurs processus de test (nextest lance un processus par test) le créent au
+//! plus une fois : verrou consultatif PostgreSQL, construction sous un nom provisoire, renommage à la fin.
+//!
+//! Une copie ne reprend ni les réglages de base (`ALTER DATABASE … SET`, migration 0065) ni les droits sur la base
+//! (`REVOKE TEMPORARY … FROM PUBLIC`, migration 0003) : ils sont relus dans le catalogue du modèle et rejoués sur chaque
+//! copie. `ac_p2_t2c_copy_matches_database_migrated_from_scratch` vérifie que la copie égale une base migrée de zéro.
+//!
+//! Les noms de base, que `CREATE DATABASE` ne peut pas recevoir en paramètre, ne viennent jamais de l'extérieur : préfixe
+//! fixe et chiffres hexadécimaux calculés par PostgreSQL, vérifiés par `DbName` avant d'être écrits entre guillemets.
+//! Les autres instructions sont écrites par PostgreSQL lui-même (`format` avec `%I` et `%L`).
+
+use std::str::FromStr;
+
+use sqlx::migrate::Migrator;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+
+/// Les migrations de production, embarquées à la compilation (même dossier que les tests de `store`).
+pub static MIGRATOR: Migrator = sqlx::migrate!("../store/migrations");
+
+/// Clé du verrou consultatif qui sérialise la création du modèle entre processus (« waqftpl » en ASCII).
+const TEMPLATE_LOCK: i64 = 0x0077_6171_6674_706c;
+
+/// Connexions au plus par base de test, comme `#[sqlx::test]`.
+const TEST_POOL_MAX_CONNECTIONS: u32 = 5;
+
+/// Nom de base sûr à écrire entre guillemets : minuscules ASCII, chiffres et `_`, 63 octets au plus (limite PostgreSQL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbName(String);
+
+impl DbName {
+    /// Refuse tout autre caractère que `[a-z0-9_]`, un nom vide ou plus long que 63 octets.
+    pub fn parse(raw: &str) -> Result<Self, sqlx::Error> {
+        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+        if raw.is_empty() || raw.len() > 63 || !raw.chars().all(allowed) {
+            return Err(sqlx::Error::Configuration(format!("nom de base de test refusé : {raw:?}").into()));
+        }
+        Ok(Self(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Base de test copiée du modèle. Supprimée (`DROP DATABASE … WITH (FORCE)`) quand cette valeur est libérée, même si
+/// le test échoue : à garder en vie jusqu'à la fin du test (`let (pool, _db) = …`, jamais `let (pool, _) = …`).
+#[must_use = "la base est supprimée dès que cette valeur est libérée"]
+#[derive(Debug)]
+pub struct TestDb {
+    admin: PgConnectOptions,
+    name: DbName,
+}
+
+impl TestDb {
+    pub fn name(&self) -> &DbName {
+        &self.name
+    }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        let admin = self.admin.clone();
+        let name = self.name.clone();
+        // `Drop` ne peut pas attendre une tâche asynchrone : la suppression tourne dans un fil et un runtime à elle, qui
+        // ne dépendent pas du runtime du test (déjà en train de se terminer).
+        let outcome = std::thread::spawn(move || -> Result<(), sqlx::Error> {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            runtime.block_on(async move {
+                let mut conn = PgConnection::connect_with(&admin).await?;
+                drop_database(&mut conn, &name).await?;
+                conn.close().await
+            })
+        })
+        .join()
+        .unwrap_or(Err(sqlx::Error::WorkerCrashed));
+        // Un échec de suppression ne fait pas échouer le test : la base reste, signalée, jusqu'à `just db-reset`.
+        let _ = outcome.inspect_err(|e| {
+            eprintln!("base de test {} non supprimée ({e}) : `just db-reset` la retire", self.name.as_str())
+        });
+    }
+}
+
+/// Nouvelle base de test migrée, à elle seule : son pool (5 connexions au plus) et sa garde de suppression.
+pub async fn fresh() -> Result<(PgPool, TestDb), sqlx::Error> {
+    let admin = admin_options()?;
+    let mut conn = PgConnection::connect_with(&admin).await?;
+    let template = ensure_template(&mut conn, &MIGRATOR).await?;
+    let name = copy_template(&mut conn, &template).await?;
+    conn.close().await?;
+    let db = TestDb { admin: admin.clone(), name };
+    let pool = PgPoolOptions::new()
+        .max_connections(TEST_POOL_MAX_CONNECTIONS)
+        .connect_with(admin.database(db.name.as_str()))
+        .await?;
+    Ok((pool, db))
+}
+
+/// Connexion d'administration : `DATABASE_URL`, comme `#[sqlx::test]`.
+pub fn admin_options() -> Result<PgConnectOptions, sqlx::Error> {
+    let url = std::env::var("DATABASE_URL")
+        .map_err(|_| sqlx::Error::Configuration("DATABASE_URL absent : base de test introuvable".into()))?;
+    PgConnectOptions::from_str(&url)
+}
+
+/// Nom du modèle pour ces migrations : `waqf_tpl_` suivi de 32 chiffres hexadécimaux (empreinte MD5, calculée par
+/// PostgreSQL, des versions et sommes de contrôle). Une migration changée, ajoutée ou retirée change le nom.
+pub async fn template_name(conn: &mut PgConnection, migrator: &Migrator) -> Result<DbName, sqlx::Error> {
+    let mut fingerprint = String::new();
+    for migration in migrator.iter() {
+        fingerprint.push_str(&format!("{}:{}:", migration.version, migration.migration_type.label()));
+        for byte in migration.checksum.iter() {
+            fingerprint.push_str(&format!("{byte:02x}"));
+        }
+        fingerprint.push(';');
+    }
+    let raw: String =
+        sqlx::query_scalar("SELECT 'waqf_tpl_' || md5($1)").bind(fingerprint).fetch_one(&mut *conn).await?;
+    DbName::parse(&raw)
+}
+
+/// Crée le modèle s'il n'existe pas encore, sous verrou : construit sous `<modèle>_build` puis renommé, il n'existe sous
+/// son nom final que complet. Une construction interrompue (processus tué) est reprise de zéro au prochain appel.
+pub async fn ensure_template(conn: &mut PgConnection, migrator: &Migrator) -> Result<DbName, sqlx::Error> {
+    let template = template_name(conn, migrator).await?;
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
+    let built = build_template_if_missing(conn, migrator, &template).await;
+    // Libéré aussi en cas d'échec ; la fermeture de la connexion le libérerait de toute façon.
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(TEMPLATE_LOCK).execute(&mut *conn).await?;
+    built?;
+    Ok(template)
+}
+
+async fn build_template_if_missing(
+    conn: &mut PgConnection,
+    migrator: &Migrator,
+    template: &DbName,
+) -> Result<(), sqlx::Error> {
+    if database_exists(conn, template).await? {
+        return Ok(());
+    }
+    let build = DbName::parse(&format!("{}_build", template.as_str()))?;
+    drop_database(conn, &build).await?;
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{}\"", build.as_str()))).execute(&mut *conn).await?;
+    let mut build_conn = PgConnection::connect_with(&admin_options()?.database(build.as_str())).await?;
+    migrator.run_direct(None, &mut build_conn, false).await?;
+    build_conn.close().await?;
+    // Plus aucune connexion n'est admise sur le modèle : une connexion oubliée ferait échouer chaque copie.
+    sqlx::raw_sql(AssertSqlSafe(format!("ALTER DATABASE \"{}\" WITH ALLOW_CONNECTIONS false", build.as_str())))
+        .execute(&mut *conn)
+        .await?;
+    sqlx::raw_sql(AssertSqlSafe(format!("ALTER DATABASE \"{}\" RENAME TO \"{}\"", build.as_str(), template.as_str())))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Copie neuve du modèle, au nom unique (`waqf_test_` et 32 chiffres hexadécimaux aléatoires), avec les réglages et les
+/// droits de base du modèle rejoués.
+pub async fn copy_template(conn: &mut PgConnection, template: &DbName) -> Result<DbName, sqlx::Error> {
+    let raw: String = sqlx::query_scalar("SELECT 'waqf_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&mut *conn)
+        .await?;
+    let name = DbName::parse(&raw)?;
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{}\" TEMPLATE \"{}\"", name.as_str(), template.as_str())))
+        .execute(&mut *conn)
+        .await?;
+    for statement in database_level_statements(conn, template, &name).await? {
+        sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *conn).await?;
+    }
+    Ok(name)
+}
+
+/// Instructions qui donnent à `copy` les réglages (`pg_db_role_setting`) et les droits (`datacl`) de `template`,
+/// écrites par PostgreSQL (`%I`, `%L`). Droits : tout est retiré à PUBLIC et au propriétaire, puis chaque droit du
+/// modèle est redonné ; rien n'est fait si le modèle a les droits par défaut (`datacl` nul).
+async fn database_level_statements(
+    conn: &mut PgConnection,
+    template: &DbName,
+    copy: &DbName,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH t AS (SELECT oid, datdba, datacl FROM pg_database WHERE datname = $1),
+         settings AS (
+           SELECT s.setrole, split_part(c, '=', 1) AS name, substr(c, strpos(c, '=') + 1) AS value
+           FROM pg_db_role_setting s, t, unnest(s.setconfig) AS c WHERE s.setdatabase = t.oid
+         ),
+         grants AS (SELECT a.* FROM t, aclexplode(t.datacl) AS a)
+         SELECT stmt FROM (
+           SELECT 1 AS step, CASE WHEN setrole = 0
+               THEN format('ALTER DATABASE %I SET %I TO %L', $2, name, value)
+               ELSE format('ALTER ROLE %I IN DATABASE %I SET %I TO %L', pg_get_userbyid(setrole), $2, name, value)
+             END AS stmt FROM settings
+           UNION ALL
+           SELECT 2, format('REVOKE ALL ON DATABASE %I FROM PUBLIC, %I', $2, pg_get_userbyid(datdba))
+             FROM t WHERE datacl IS NOT NULL
+           UNION ALL
+           SELECT 3, format('GRANT %s ON DATABASE %I TO %s%s', privilege_type, $2,
+               CASE WHEN grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(grantee)) END,
+               CASE WHEN is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+             FROM grants
+         ) AS s ORDER BY step, stmt",
+    )
+    .bind(template.as_str())
+    .bind(copy.as_str())
+    .fetch_all(&mut *conn)
+    .await
+}
+
+async fn database_exists(conn: &mut PgConnection, name: &DbName) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+        .bind(name.as_str())
+        .fetch_one(&mut *conn)
+        .await
+}
+
+async fn drop_database(conn: &mut PgConnection, name: &DbName) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)", name.as_str())))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}

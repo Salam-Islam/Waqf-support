@@ -64,8 +64,9 @@ async fn count(pool: &PgPool) -> sqlx::Result<i64> {
     sqlx::query_scalar("SELECT count(*) FROM inbound_emails").fetch_one(pool).await
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_inbound_schema_checks(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_inbound_schema_checks() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let insert = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, reject_reason, raw_sha256, size_bytes)
                   VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)";
@@ -109,8 +110,9 @@ async fn ac_p1_t2_inbound_schema_checks(pool: PgPool) -> TestResult {
 }
 
 /// Le registre ne contient aucune donnée personnelle : liste blanche des colonnes et de leurs types.
-#[sqlx::test]
-async fn ac_p1_t2_inbound_has_no_personal_data(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_inbound_has_no_personal_data() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT column_name::text, data_type::text FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'inbound_emails' ORDER BY ordinal_position",
@@ -135,8 +137,9 @@ async fn ac_p1_t2_inbound_has_no_personal_data(pool: PgPool) -> TestResult {
 }
 
 /// `app_rw` inscrit et lit, sans rien modifier ni supprimer ; `app_ro` ne voit ni l'empreinte ni l'UID.
-#[sqlx::test]
-async fn ac_p1_t2_inbound_app_rw_privileges(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_inbound_app_rw_privileges() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let mut conn = pool.acquire().await?;
     let insert = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
@@ -166,8 +169,9 @@ async fn ac_p1_t2_inbound_app_rw_privileges(pool: PgPool) -> TestResult {
 }
 
 /// Panne avant le COMMIT (transaction abandonnée) : ni ligne, ni curseur.
-#[sqlx::test]
-async fn ac_p1_t2_record_batch_atomic(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_record_batch_atomic() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     {
         let mut tx = pool.begin().await?;
@@ -185,8 +189,9 @@ async fn ac_p1_t2_record_batch_atomic(pool: PgPool) -> TestResult {
 }
 
 /// Un même contenu (relu, ou reçu dans deux dossiers) n'est inscrit qu'une fois ; les rejetés sont inscrits aussi.
-#[sqlx::test]
-async fn ac_p1_t2_same_raw_recorded_once(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_same_raw_recorded_once() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     let rejected = Recorded {
         uid: ImapUid::new(3).ok_or("UID nul")?,
@@ -204,8 +209,9 @@ async fn ac_p1_t2_same_raw_recorded_once(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_uid_validity_change_resets_cursor(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_uid_validity_change_resets_cursor() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     record(&pool, id, MailFolder::Inbox, 7, &[stored(1, 1)?, stored(3, 3)?]).await?;
     assert_eq!(inbound::cursor(&pool, id, MailFolder::Inbox).await?, cursor(7, 3)?);
@@ -221,8 +227,9 @@ async fn ac_p1_t2_uid_validity_change_resets_cursor(pool: PgPool) -> TestResult 
 }
 
 /// Condition F de l'architecte : deux relèves concurrentes ne font jamais reculer le curseur.
-#[sqlx::test]
-async fn ac_p1_t2_cursor_never_moves_backwards(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t2_cursor_never_moves_backwards() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = mailbox(&pool).await?;
     record(&pool, id, MailFolder::Inbox, 7, &[stored(5, 5)?]).await?;
     record(&pool, id, MailFolder::Inbox, 7, &[stored(3, 3)?]).await?;

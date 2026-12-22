@@ -316,6 +316,7 @@ dependencies = [
  "domain",
  "sqlx",
  "store",
+ "testkit",
  "tokio",
  "tracing",
 ]

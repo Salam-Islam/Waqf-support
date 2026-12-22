@@ -184,11 +184,15 @@ fn production_sources() -> Result<Vec<(std::path::PathBuf, String)>, Box<dyn Err
 
 /// Règle « jamais de SQL interpolé » (CLAUDE.md) : depuis sqlx 0.9, une requête qui n'est pas une chaîne constante ne compile
 /// qu'enveloppée dans `AssertSqlSafe`. Le code de production n'en a jamais besoin ; seuls les tests peuvent l'employer.
+/// Une exception nommée : `testkit/src/db.rs` (base de test modèle, P2-T2c). Code de test, jamais dans le binaire
+/// (`testkit` n'est qu'une dépendance de test : `ac_p0_t5c_testkit_only_dev_dependency`), qui doit écrire des noms de
+/// base que `CREATE DATABASE` ne prend pas en paramètre (noms vérifiés par `DbName`).
 #[test]
 fn ac_p0_t5c_sql_never_built_at_runtime() -> TestResult {
     let sources = production_sources()?;
     assert!(sources.len() > 50, "sources de production introuvables ({} fichiers)", sources.len());
-    for (path, text) in &sources {
+    let test_db = std::path::Path::new("testkit").join("src").join("db.rs");
+    for (path, text) in sources.iter().filter(|(path, _)| !path.ends_with(&test_db)) {
         assert!(!text.contains("AssertSqlSafe"), "requête SQL construite à l'exécution : {}", path.display());
     }
     Ok(())

@@ -1,11 +1,12 @@
 //! La base utilise le fournisseur de collation intégré de PostgreSQL 18 (ADR 0013), jamais celui de la glibc.
 
-use sqlx::{PgPool, Row};
+use sqlx::Row;
 
 const HINT: &str = "base créée sans la collation intégrée : lancer `just db-reset` (ADR 0013)";
 
-#[sqlx::test]
-async fn ac_p0_t5_database_uses_builtin_collation(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5_database_uses_builtin_collation() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let db = sqlx::query(
         "SELECT datlocprovider::text AS provider, datlocale, pg_encoding_to_char(encoding) AS encoding
          FROM pg_database WHERE datname = current_database()",

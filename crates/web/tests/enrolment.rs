@@ -88,8 +88,9 @@ fn post_json(uri: &str, csrf: &(String, String), json: &str) -> R<Request<Body>>
         .body(Body::from(json.to_owned()))?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8a_invitation_page_hides_token_state(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_page_hides_token_state() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let app = app(&pool, &clock)?;
     let valid = invite(&pool, NOW).await?;
@@ -124,8 +125,9 @@ async fn ac_p0_t8a_invitation_page_hides_token_state(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8a_enrolment_options_need_valid_invitation_and_name(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_enrolment_options_need_valid_invitation_and_name() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let app = app(&pool, &clock)?;
     let token = invite(&pool, NOW).await?;
@@ -155,8 +157,9 @@ async fn ac_p0_t8a_enrolment_options_need_valid_invitation_and_name(pool: PgPool
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8a_enrolment_finish_needs_pending_options(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_enrolment_finish_needs_pending_options() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let app = app(&pool, &clock)?;
     let token = invite(&pool, NOW).await?;

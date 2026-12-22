@@ -102,8 +102,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
 }
 
 /// Les règles du slug, de la couleur et des libellés sont les mêmes en SQL (`CHECK`) et en Rust (types du domaine).
-#[sqlx::test]
-async fn ac_p1_t11_tag_schema_matches_domain(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_tag_schema_matches_domain() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let accepted = async |slug: &str, label_ar: &str, color: &str| -> TestResult<bool> {
         let label = serde_json::json!({ "fr": "x", "ar": label_ar, "en": "x" });
         let result = sqlx::query("INSERT INTO tags (slug, label, color) VALUES ($1, $2::jsonb, $3)")
@@ -152,8 +153,9 @@ async fn ac_p1_t11_tag_schema_matches_domain(pool: PgPool) -> TestResult {
 
 /// Poser un tag écrit la ligne et l'événement ; le poser deux fois ne change rien ; le retirer efface la ligne et
 /// journalise `Untagged` ; le retirer de nouveau ne change rien.
-#[sqlx::test]
-async fn ac_p1_t11_untag_removes_row_and_logs_event(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_untag_removes_row_and_logs_event() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let repo = PgRepo::new(app.clone());
@@ -179,8 +181,9 @@ async fn ac_p1_t11_untag_removes_row_and_logs_event(pool: PgPool) -> TestResult 
 }
 
 /// Un tag archivé ou inconnu ne s'ajoute pas (rien n'est écrit) ; un tag archivé reste sur les conversations qui l'ont.
-#[sqlx::test]
-async fn ac_p1_t11_archived_tag_not_assignable(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_archived_tag_not_assignable() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let repo = PgRepo::new(app.clone());
@@ -212,8 +215,9 @@ async fn ac_p1_t11_archived_tag_not_assignable(pool: PgPool) -> TestResult {
 }
 
 /// Au plus 20 tags par conversation : le 21ᵉ est refusé par le domaine, et le dépôt relit les 20 tags posés.
-#[sqlx::test]
-async fn ac_p1_t11_tag_limit_20(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_tag_limit_20() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let repo = PgRepo::new(app.clone());

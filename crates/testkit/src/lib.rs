@@ -1,4 +1,6 @@
-//! Outils de test partagés : horloge et aléa simulés (jamais utilisés en production).
+//! Outils de test partagés : horloge et aléa simulés, base de test modèle (jamais utilisés en production).
+
+pub mod db;
 
 mod fake_clock;
 mod principal;

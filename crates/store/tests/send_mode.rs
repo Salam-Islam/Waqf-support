@@ -113,8 +113,9 @@ fn queued() -> (String, bool, bool, bool, bool) {
     ("queued".to_owned(), false, false, false, false)
 }
 
-#[sqlx::test]
-async fn ac_p2_t10_mailboxes_start_live(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_mailboxes_start_live() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let modes: Vec<String> = sqlx::query_scalar("SELECT send_mode FROM mailboxes ORDER BY id").fetch_all(&pool).await?;
     assert_eq!(modes, ["live", "live"]);
@@ -123,8 +124,9 @@ async fn ac_p2_t10_mailboxes_start_live(pool: PgPool) -> R<()> {
 
 /// La réponse d'une boîte en marche parallèle n'est jamais réservée : elle est retenue, et aucune trace de remise
 /// n'est écrite (rien n'a été présenté au serveur de courrier).
-#[sqlx::test]
-async fn ac_p2_t10_parallel_mailbox_reply_is_held_not_claimed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_parallel_mailbox_reply_is_held_not_claimed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     parallel(&pool, BOX_A).await?;
@@ -138,8 +140,9 @@ async fn ac_p2_t10_parallel_mailbox_reply_is_held_not_claimed(pool: PgPool) -> R
 }
 
 /// Seule la boîte en marche parallèle est retenue : la réponse de l'autre boîte part comme avant.
-#[sqlx::test]
-async fn ac_p2_t10_only_the_parallel_mailbox_is_held(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_only_the_parallel_mailbox_is_held() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
@@ -151,8 +154,9 @@ async fn ac_p2_t10_only_the_parallel_mailbox_is_held(pool: PgPool) -> R<()> {
 }
 
 /// Pendant le délai d'annulation, la réponse n'est pas encore retenue : son auteur peut toujours l'annuler.
-#[sqlx::test]
-async fn ac_p2_t10_reply_in_cancel_window_is_not_held_yet(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_reply_in_cancel_window_is_not_held_yet() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
     parallel(&pool, BOX_A).await?;
@@ -166,8 +170,9 @@ async fn ac_p2_t10_reply_in_cancel_window_is_not_held_yet(pool: PgPool) -> R<()>
 
 /// La commande passe la boîte en marche parallèle (rôle de l'application), retient sur-le-champ ce qui attendait, et
 /// l'écrit au journal d'audit (acteur système, boîte visée, modes avant et après, nombre de réponses retenues).
-#[sqlx::test]
-async fn ac_p2_t10_switch_to_parallel_holds_waiting_replies_and_is_audited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_to_parallel_holds_waiting_replies_and_is_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
     queued_reply(&pool, BOX_B, REPLY_B, 0).await?;
@@ -200,8 +205,9 @@ async fn ac_p2_t10_switch_to_parallel_holds_waiting_replies_and_is_audited(pool:
 
 /// Rallumer l'envoi ne fait rien partir de ce qui a été écrit pendant la marche parallèle : ce qui attendait encore
 /// est retenu dans la même transaction, et seules les réponses écrites ensuite partent.
-#[sqlx::test]
-async fn ac_p2_t10_switch_back_to_live_sends_nothing_written_before(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_back_to_live_sends_nothing_written_before() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     parallel(&pool, BOX_A).await?;
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
@@ -218,8 +224,9 @@ async fn ac_p2_t10_switch_back_to_live_sends_nothing_written_before(pool: PgPool
 
 /// Une réponse déjà remise au travailleur d'envoi (bail en cours) n'est pas touchée par le basculement : elle finit son
 /// envoi, et son issue s'écrit comme d'habitude.
-#[sqlx::test]
-async fn ac_p2_t10_reply_already_claimed_is_left_to_finish(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_reply_already_claimed_is_left_to_finish() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     let app = app_pool(&pool).await?;
@@ -235,8 +242,9 @@ async fn ac_p2_t10_reply_already_claimed_is_left_to_finish(pool: PgPool) -> R<()
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p2_t10_switch_refuses_an_unknown_mailbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_refuses_an_unknown_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
@@ -246,8 +254,9 @@ async fn ac_p2_t10_switch_refuses_an_unknown_mailbox(pool: PgPool) -> R<()> {
 }
 
 /// Demander le mode déjà en place est refusé sans rien écrire : pas de ligne d'audit pour un geste sans effet.
-#[sqlx::test]
-async fn ac_p2_t10_switch_refuses_the_mode_already_set(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_refuses_the_mode_already_set() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
@@ -261,8 +270,9 @@ async fn ac_p2_t10_switch_refuses_the_mode_already_set(pool: PgPool) -> R<()> {
 
 /// La base refuse une ligne « retenue » qui ne serait pas aussi arrêtée sans envoi (même instant d'annulation) : aucun
 /// chemin ne peut la reprendre ni la dire partie.
-#[sqlx::test]
-async fn ac_p2_t10_held_row_is_stopped_without_sending(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_held_row_is_stopped_without_sending() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     let mut conn = pool.acquire().await?;
@@ -283,8 +293,9 @@ async fn ac_p2_t10_held_row_is_stopped_without_sending(pool: PgPool) -> R<()> {
 
 /// Le rôle de l'application ne change, d'une boîte, que son mode d'envoi (en plus des curseurs de relève) : ni ses
 /// serveurs ni son secret (migration 0020).
-#[sqlx::test]
-async fn ac_p2_t10_app_role_changes_only_the_send_mode(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_app_role_changes_only_the_send_mode() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(common::as_role(&mut conn, "app_rw", "UPDATE mailboxes SET send_mode = 'parallel'").await?, None);
@@ -297,8 +308,9 @@ async fn ac_p2_t10_app_role_changes_only_the_send_mode(pool: PgPool) -> R<()> {
 
 /// Couper l'envoi retiendrait pour toujours des réponses écrites en mode normal (délai d'annulation, relance après une
 /// panne) : sans accord explicite, la commande refuse, dit combien attendent, et n'écrit rien.
-#[sqlx::test]
-async fn ac_p2_t10_switch_to_parallel_refuses_waiting_replies_unless_asked(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_to_parallel_refuses_waiting_replies_unless_asked() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, T0 + 10_000_000).await?;
     let app = app_pool(&pool).await?;
@@ -316,8 +328,9 @@ async fn ac_p2_t10_switch_to_parallel_refuses_waiting_replies_unless_asked(pool:
 }
 
 /// Sans réponse en attente, couper l'envoi ne demande rien de plus.
-#[sqlx::test]
-async fn ac_p2_t10_switch_to_parallel_without_waiting_replies_needs_no_consent(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_to_parallel_without_waiting_replies_needs_no_consent() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
@@ -326,8 +339,9 @@ async fn ac_p2_t10_switch_to_parallel_without_waiting_replies_needs_no_consent(p
 }
 
 /// Plus de réponses en attente que la borne : refus sans rien écrire (une seule transaction, bornée).
-#[sqlx::test]
-async fn ac_p2_t10_switch_refuses_too_many_waiting_replies(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_refuses_too_many_waiting_replies() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     more_replies(&pool, i64::from(domain::limits::SEND_MODE_HOLD_MAX)).await?;
@@ -359,8 +373,9 @@ async fn more_replies(pool: &PgPool, n: i64) -> R<()> {
 }
 
 /// Exactement la borne de réponses en attente : le changement passe et les retient toutes.
-#[sqlx::test]
-async fn ac_p2_t10_switch_holds_up_to_the_limit(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_switch_holds_up_to_the_limit() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     let max = i64::from(domain::limits::SEND_MODE_HOLD_MAX);
@@ -377,8 +392,9 @@ async fn ac_p2_t10_switch_holds_up_to_the_limit(pool: PgPool) -> R<()> {
 /// Une réponse retenue ne peut pas être remise en file, même par le rôle de l'application (web compromis) : sa ligne
 /// reste arrêtée (`held_at` et `cancelled_at` figés) et son message reste `held`. La purge de la charge utile reste
 /// permise.
-#[sqlx::test]
-async fn ac_p2_t10_held_reply_cannot_be_put_back_in_the_queue(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_held_reply_cannot_be_put_back_in_the_queue() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     parallel(&pool, BOX_A).await?;
@@ -401,8 +417,9 @@ async fn ac_p2_t10_held_reply_cannot_be_put_back_in_the_queue(pool: PgPool) -> R
 }
 
 /// Une relance en attente après une panne (tentative déjà faite, sans bail) est retenue comme les autres.
-#[sqlx::test]
-async fn ac_p2_t10_retry_waiting_after_a_failure_is_held(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_retry_waiting_after_a_failure_is_held() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     sqlx::query(
@@ -421,8 +438,9 @@ async fn ac_p2_t10_retry_waiting_after_a_failure_is_held(pool: PgPool) -> R<()> 
 
 /// Chaque réponse retenue par le travailleur d'envoi est écrite au journal d'audit (acteur système, le message visé,
 /// sans contenu), comme une annulation.
-#[sqlx::test]
-async fn ac_p2_t10_claim_audits_each_held_reply(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_claim_audits_each_held_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     parallel(&pool, BOX_A).await?;
@@ -437,8 +455,9 @@ async fn ac_p2_t10_claim_audits_each_held_reply(pool: PgPool) -> R<()> {
 }
 
 /// Une réservation retient au plus `HOLD_BATCH_MAX` réponses ; les suivantes le sont à la réservation suivante.
-#[sqlx::test]
-async fn ac_p2_t10_claim_holds_a_bounded_batch(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_claim_holds_a_bounded_batch() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     sqlx::query(
@@ -467,8 +486,9 @@ async fn ac_p2_t10_claim_holds_a_bounded_batch(pool: PgPool) -> R<()> {
 
 /// Course entre la réservation et un changement de mode pas encore validé : la réservation attend la fin du changement,
 /// puis voit la marche parallèle et retient la réponse au lieu de l'envoyer.
-#[sqlx::test]
-async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_claim_waits_for_a_mode_change_in_progress() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
     let app = app_pool(&pool).await?;

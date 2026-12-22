@@ -190,8 +190,9 @@ async fn copy_of(pool: &PgPool, number: i64) -> R<Kept> {
 
 /// Le retour copie l'ancienne version à l'identique sous un nouveau numéro, déplace le pointeur sans arrêter ni relancer,
 /// garde les changements en attente (plan et auteurs) et signe l'audit et l'alerte ; le contrôle au chargement l'accepte.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_exact_copy(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_exact_copy() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     rename(&pool, 4, 3, "Divers").await?;
     sqlx::query("UPDATE bot_live SET state = 'running'").execute(&pool).await?;
@@ -240,8 +241,9 @@ async fn ac_p5_t3_rollback_exact_copy(pool: PgPool) -> R {
 }
 
 /// Un lien sorti de la liste du jour, ou une ancienne version réécrite en base : refusé, rien n'est écrit.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_with_delisted_link_refused(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_with_delisted_link_refused() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let other = AllowedLinks::parse(&["autre.example.org/page"])?;
     assert_eq!(rollback_with(&pool, 5, 1, digest_of(&pool, 1).await?, &other).await, Err(BotStoreError::LinkRefused));
@@ -277,8 +279,9 @@ async fn ac_p5_t3_rollback_with_delisted_link_refused(pool: PgPool) -> R {
 
 /// Les écarts entre la version quittée et la version remise sont marqués, et la mise en ligne suivante est refusée tant
 /// qu'il en reste. Un geste fait après la version quittée n'est pas un écart. Un second retour remplace les marques.
-#[sqlx::test]
-async fn ac_p5_t3_discarded_changes_block_next_publish(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_discarded_changes_block_next_publish() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     rename(&pool, 4, 3, "Divers").await?;
     assert_eq!(rollback(&pool, 5, 1).await?, 3);
@@ -313,8 +316,9 @@ async fn ac_p5_t3_discarded_changes_block_next_publish(pool: PgPool) -> R {
 
 /// Seule la version précédente se remet sans accord ; un numéro hors des versions d'avant n'est pas une version à
 /// remettre ; l'empreinte doit être celle montrée.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_only_to_previous_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_only_to_previous_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     for target in [0, 2, 3, u64::MAX] {
         assert_eq!(rollback(&pool, 5, target).await, Err(BotStoreError::NoVersion));
@@ -329,8 +333,9 @@ async fn ac_p5_t3_rollback_only_to_previous_version(pool: PgPool) -> R {
 }
 
 /// Sans version, rien à remettre.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_needs_a_version(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_needs_a_version() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     for (id, role) in [(KB, "agent")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $1 || '@example.org', 'A', $2::agent_role)")
             .bind(id)
@@ -343,8 +348,9 @@ async fn ac_p5_t3_rollback_needs_a_version(pool: PgPool) -> R {
 }
 
 /// Le même retour rejoué rend le même numéro sans second effet ; le même identifiant pour un autre contenu est refusé.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_replayed_once(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_replayed_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let seen = digest_of(&pool, 1).await?;
     assert_eq!(rollback_with(&pool, 5, 1, seen, &allowed()?).await, Ok(3));
@@ -356,8 +362,9 @@ async fn ac_p5_t3_rollback_replayed_once(pool: PgPool) -> R {
 }
 
 /// Un retour et une mise en ligne en même temps : l'un passe, l'autre voit les changements en attente changés et refuse.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_and_publish_one_wins(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_and_publish_one_wins() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     rename(&pool, 4, 3, "Divers").await?;
     let seen = digest_of(&pool, 1).await?;
@@ -378,8 +385,9 @@ async fn ac_p5_t3_rollback_and_publish_one_wins(pool: PgPool) -> R {
 
 /// Le retour arrière a son propre quota par compte sur 24 heures écoulées (relecture de sécurité du 17 déc. 2026, M3) :
 /// au-delà, refus sans rien écrire ; les retours de plus de 24 heures ne comptent plus.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_quota_per_account(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_quota_per_account() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let max = u32::try_from(limits::BOT_ROLLBACK_PER_DAY_MAX)?;
     for i in 0..max {
@@ -414,8 +422,9 @@ async fn blocked_on_audit(pool: &PgPool) -> R {
 }
 
 /// Une ligne d'audit écrite par une autre transaction pendant le retour : le retour est rejoué au lieu d'échouer.
-#[sqlx::test]
-async fn ac_p5_t3_rollback_survives_concurrent_audit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_rollback_survives_concurrent_audit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool).await?;
     let mut other = pool.begin().await?;
     sqlx::query("SELECT audit.audit_append('system', NULL, 'test.other', NULL, NULL, '{}'::jsonb)")

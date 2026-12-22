@@ -106,8 +106,9 @@ async fn options(app: &Router, session: &str, csrf: &(String, String)) -> R<Repl
     send(app, req).await
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_add_passkey_needs_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_needs_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let csrf_none = csrf(&app, "__Host-sid=").await?;
     let (status, headers, _) = page(&app, "__Host-sid=").await?;
@@ -188,8 +189,9 @@ const PURPOSE: &str = r#"{"purpose":"add_passkey"}"#;
 
 /// Ré-authentification (P0-T8b4c) : réservée à une session complète ; le défi est rangé sous l'empreinte de la session
 /// courante, si bien qu'une autre session (même du même agent) ne peut pas répondre à sa place.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_reauth_challenge_bound_to_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_challenge_bound_to_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     assert_eq!(
         reauth(&app, "/reauth/options", "__Host-sid=", PURPOSE).await?.0,
@@ -233,8 +235,9 @@ async fn ac_p0_t8b_reauth_challenge_bound_to_session(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte : l'ajout respecte `limits::PASSKEYS_PER_AGENT_MAX` dès les options (puis en base), en
 /// session complète.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_add_passkey_limit(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_limit() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "full").await?;
     // Session complète ré-authentifiée à l'instant (seul cas où elle peut ajouter une passkey).
@@ -251,8 +254,9 @@ async fn ac_p0_t8b_add_passkey_limit(pool: PgPool) -> R<()> {
 
 /// Audit du 9 déc. 2026 (relecture du lot 3) : un voleur qui remplit le compte de passkeys ne bloque pas la
 /// récupération. En session « recovery », les options sont données même au maximum (les autres seront retirées).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_recovery_add_passkey_with_full_account(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_add_passkey_with_full_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let session = agent_with_session(&pool, u8::try_from(limits::PASSKEYS_PER_AGENT_MAX)?, "recovery").await?;
     let (status, _, _) = options(&app, &session, &csrf(&app, &session).await?).await?;
@@ -262,8 +266,9 @@ async fn ac_p0_t8b_recovery_add_passkey_with_full_account(pool: PgPool) -> R<()>
 
 /// Nouveaux codes de récupération (P0-T8b4c2) : session complète ré-authentifiée seulement, une fois par
 /// ré-authentification ; les codes ne sont montrés qu'une fois (`no-store`).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_regenerate_codes_needs_reauth(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_regenerate_codes_needs_reauth() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (status, headers, _) =
         send(&app, Request::get("/recovery-codes").header(header::COOKIE, "__Host-sid=").body(Body::empty())?).await?;
@@ -295,8 +300,9 @@ async fn ac_p0_t8b_regenerate_codes_needs_reauth(pool: PgPool) -> R<()> {
 
 /// Relecture de sécurité de P0 (H1) : un cookie de session copié ne suffit pas à profiter d'une ré-authentification
 /// faite par la victime ; il faut le jeton à usage unique remis à la seule page qui l'a faite, pour cette action.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_reauth_not_usable_from_copied_cookie(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_not_usable_from_copied_cookie() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let session = agent_with_session(&pool, 1, "full").await?;
     sqlx::query("UPDATE sessions SET expires_at = created_at + interval '7 days'").execute(&pool).await?;
@@ -314,8 +320,9 @@ async fn ac_p0_t8b_reauth_not_usable_from_copied_cookie(pool: PgPool) -> R<()> {
 
 /// Relecture de sécurité de P0 (M3) : liste des passkeys, et retrait derrière une ré-authentification pour cette action ;
 /// jamais la dernière ; les autres sessions de l'agent tombent (un voleur de la passkey a pu en ouvrir).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let list = |session: String| Request::get("/passkeys").header(header::COOKIE, session).body(Body::empty());
     let (status, headers, _) = send(&app, list("__Host-sid=".to_owned())?).await?;

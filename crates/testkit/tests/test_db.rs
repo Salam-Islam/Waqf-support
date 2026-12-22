@@ -1,0 +1,238 @@
+//! P2-T2c : base de test modèle (`testkit::db`). Une copie du modèle égale une base migrée de zéro ; chaque test a sa
+//! base ; une migration changée donne un nouveau modèle ; la base est supprimée à la fin.
+
+use sqlx::migrate::{Migration, Migrator};
+use sqlx::{Connection, PgConnection, PgPool, SqlSafeStr};
+use testkit::db::{self, DbName};
+
+type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Description d'une base, ligne par ligne, triée : objets du schéma (définitions, propriétaires, droits), extensions,
+/// réglages et droits de la base, contenu de chaque table (sans les colonnes d'horodatage de `_sqlx_migrations`) et
+/// valeur des séquences. Lue par une connexion à la base décrite.
+async fn describe(pool: &PgPool) -> R<Vec<String>> {
+    let mut lines: Vec<String> = sqlx::query_scalar(
+        "SELECT 'db ' || pg_get_userbyid(datdba) || ' ' || pg_encoding_to_char(encoding) || ' ' || datcollate || ' '
+                || datctype || ' ' || datlocprovider::text || ' ' || datallowconn || ' ' || datconnlimit || ' ' || datistemplate
+           FROM pg_database WHERE datname = current_database()
+         UNION ALL
+         SELECT 'db acl ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END || ' ' || a.privilege_type || ' '
+                || a.is_grantable || ' ' || pg_get_userbyid(a.grantor)
+           FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = current_database()
+         UNION ALL
+         SELECT 'db acl null' FROM pg_database WHERE datname = current_database() AND datacl IS NULL
+         UNION ALL
+         SELECT 'db setting ' || CASE WHEN s.setrole = 0 THEN '' ELSE pg_get_userbyid(s.setrole) END || ' ' || array_to_string(s.setconfig, ',')
+           FROM pg_db_role_setting s WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())
+         UNION ALL
+         SELECT 'extension ' || extname || ' ' || extversion || ' ' || extnamespace::regnamespace FROM pg_extension
+         UNION ALL
+         SELECT 'schema ' || nspname || ' ' || pg_get_userbyid(nspowner) || ' ' || coalesce(nspacl::text, '')
+           FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema'
+         UNION ALL
+         SELECT 'relation ' || c.oid::regclass || ' ' || c.relkind::text || ' ' || pg_get_userbyid(c.relowner) || ' '
+                || coalesce(c.relacl::text, '') || ' ' || c.relrowsecurity || ' ' || coalesce(c.reloptions::text, '')
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+         UNION ALL
+         SELECT 'column ' || a.attrelid::regclass || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                || ' ' || a.attnotnull || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ' '
+                || coalesce(a.attacl::text, '')
+           FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+          WHERE a.attnum > 0 AND NOT a.attisdropped AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+         UNION ALL
+         SELECT 'constraint ' || conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+           FROM pg_constraint WHERE connamespace::regnamespace::text NOT LIKE 'pg\\_%'
+                AND connamespace::regnamespace::text <> 'information_schema'
+         UNION ALL
+         SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname NOT LIKE 'pg\\_%' AND schemaname <> 'information_schema'
+         UNION ALL
+         SELECT 'trigger ' || pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal
+         UNION ALL
+         SELECT 'function ' || p.oid::regprocedure || ' ' || pg_get_userbyid(p.proowner) || ' ' || coalesce(p.proacl::text, '')
+                || ' ' || CASE WHEN p.prokind IN ('f', 'p') THEN pg_get_functiondef(p.oid) ELSE '' END
+           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+            AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.objid = p.oid AND e.deptype = 'e')
+         UNION ALL
+         SELECT 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || cmd || ' '
+                || roles::text || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '')
+           FROM pg_policies
+         UNION ALL
+         SELECT 'type ' || t.oid::regtype || ' ' || pg_get_userbyid(t.typowner) || ' ' || t.typtype::text || ' '
+                || coalesce((SELECT string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum WHERE enumtypid = t.oid), '')
+           FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+          WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' AND t.typtype IN ('e', 'd', 'c')
+            AND NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind <> 'c')
+         UNION ALL
+         SELECT 'default acl ' || pg_get_userbyid(defaclrole) || ' ' || coalesce(defaclnamespace::regnamespace::text, '')
+                || ' ' || defaclobjtype::text || ' ' || defaclacl::text FROM pg_default_acl
+         UNION ALL
+         SELECT 'sequence ' || schemaname || '.' || sequencename || ' ' || coalesce(last_value::text, 'null')
+           FROM pg_sequences",
+    )
+    .fetch_all(pool)
+    .await?;
+    // Contenu de chaque table, requêtes écrites par PostgreSQL (`%I`, `%L`).
+    let content_queries: Vec<String> = sqlx::query_scalar(
+        "SELECT CASE WHEN c.oid = 'public._sqlx_migrations'::regclass
+             THEN 'SELECT ''rows _sqlx_migrations '' || string_agg(concat_ws('' '', version, description, success,
+                   encode(checksum, ''hex'')), '','' ORDER BY version) FROM public._sqlx_migrations'
+             ELSE format('SELECT %L || coalesce(md5(string_agg(t::text, '','' ORDER BY t::text)), '''') FROM %I.%I t',
+                   'rows ' || c.oid::regclass::text || ' ', n.nspname, c.relname)
+           END
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE c.relkind IN ('r', 'p') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for query in content_queries {
+        let line: String = sqlx::query_scalar(sqlx::AssertSqlSafe(query)).fetch_one(pool).await?;
+        lines.push(line);
+    }
+    lines.sort();
+    Ok(lines)
+}
+
+/// `pool` : base créée vide et migrée de zéro par `#[sqlx::test]`, comme avant P2-T2c.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t2c_copy_matches_database_migrated_from_scratch(pool: PgPool) -> R {
+    let (copy, _db) = db::fresh().await?;
+    let expected = describe(&pool).await?;
+    let actual = describe(&copy).await?;
+    assert!(
+        expected.iter().any(|l| l == "db setting  jit=off"),
+        "réglage de 0065 absent de la base migrée : {expected:#?}"
+    );
+    assert!(
+        expected.iter().any(|l| l.starts_with("db acl PUBLIC CONNECT"))
+            && !expected.iter().any(|l| l.starts_with("db acl PUBLIC TEMPORARY")),
+        "droits de base de 0003 inattendus : {expected:#?}"
+    );
+    let missing: Vec<&String> = expected.iter().filter(|l| !actual.contains(l)).collect();
+    let extra: Vec<&String> = actual.iter().filter(|l| !expected.contains(l)).collect();
+    assert!(missing.is_empty() && extra.is_empty(), "copie différente : absent {missing:#?}, en trop {extra:#?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t2c_parallel_tests_get_distinct_databases() -> R {
+    let ((first, first_db), (second, second_db)) = tokio::try_join!(db::fresh(), db::fresh())?;
+    assert_ne!(first_db.name(), second_db.name(), "deux tests partagent une base");
+    sqlx::query("CREATE TABLE only_in_first (id int)").execute(&first).await?;
+    let seen: Option<String> =
+        sqlx::query_scalar("SELECT to_regclass('only_in_first')::text").fetch_one(&second).await?;
+    assert_eq!(seen, None, "une table créée dans une base est visible dans l'autre");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ac_p2_t2c_database_dropped_when_guard_released() -> R {
+    let (pool, test_db) = db::fresh().await?;
+    let name = test_db.name().clone();
+    let mut admin = PgConnection::connect_with(&db::admin_options()?).await?;
+    let exists = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)";
+    let before: bool = sqlx::query_scalar(exists).bind(name.as_str()).fetch_one(&mut admin).await?;
+    assert!(before, "base de test absente : {}", name.as_str());
+    // Le pool du test est encore ouvert : la suppression ferme ses connexions.
+    sqlx::query("SELECT 1").execute(&pool).await?;
+    drop(test_db);
+    let after: bool = sqlx::query_scalar(exists).bind(name.as_str()).fetch_one(&mut admin).await?;
+    assert!(!after, "base de test non supprimée : {}", name.as_str());
+    Ok(())
+}
+
+fn migration(version: i64, sql: &str) -> Migration {
+    Migration::new(
+        version,
+        "essai".into(),
+        sqlx::migrate::MigrationType::Simple,
+        sqlx::AssertSqlSafe(sql.to_owned()).into_sql_str(),
+        false,
+    )
+}
+
+#[tokio::test]
+async fn ac_p2_t2c_changed_migration_gives_new_template() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let base = db::template_name(
+        &mut conn,
+        &Migrator::with_migrations(vec![migration(1, "SELECT 1"), migration(2, "SELECT 2")]),
+    )
+    .await?;
+    let same = db::template_name(
+        &mut conn,
+        &Migrator::with_migrations(vec![migration(1, "SELECT 1"), migration(2, "SELECT 2")]),
+    )
+    .await?;
+    let changed = db::template_name(
+        &mut conn,
+        &Migrator::with_migrations(vec![migration(1, "SELECT 1"), migration(2, "SELECT 3")]),
+    )
+    .await?;
+    let removed = db::template_name(&mut conn, &Migrator::with_migrations(vec![migration(1, "SELECT 1")])).await?;
+    let renumbered = db::template_name(
+        &mut conn,
+        &Migrator::with_migrations(vec![migration(1, "SELECT 1"), migration(3, "SELECT 2")]),
+    )
+    .await?;
+    assert_eq!(base, same, "mêmes migrations, modèle différent");
+    for other in [&changed, &removed, &renumbered] {
+        assert_ne!(&base, other, "migrations différentes, même modèle");
+    }
+    assert!(base.as_str().starts_with("waqf_tpl_") && base.as_str().len() == 41, "nom de modèle inattendu : {base:?}");
+    Ok(())
+}
+
+/// Un modèle à moitié construit (processus tué) est repris de zéro ; le modèle fini refuse les connexions.
+#[tokio::test]
+async fn ac_p2_t2c_interrupted_build_is_restarted() -> R {
+    let mut conn = PgConnection::connect_with(&db::admin_options()?).await?;
+    let unique: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(&mut conn).await?;
+    let migrator = Migrator::with_migrations(vec![migration(1, &format!("CREATE TABLE built (id int); -- {unique}"))]);
+    let template = db::template_name(&mut conn, &migrator).await?;
+    let build = format!("{}_build", template.as_str());
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{build}\""))).execute(&mut conn).await?;
+    let mut half_built = PgConnection::connect_with(&db::admin_options()?.database(&build)).await?;
+    sqlx::query("CREATE TABLE built (id int)").execute(&mut half_built).await?;
+    half_built.close().await?;
+
+    let ensured = db::ensure_template(&mut conn, &migrator).await?;
+    let copy = db::copy_template(&mut conn, &ensured).await?;
+    let mut copied = PgConnection::connect_with(&db::admin_options()?.database(copy.as_str())).await?;
+    let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations").fetch_all(&mut copied).await?;
+    copied.close().await?;
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT datname::text, datallowconn FROM pg_database WHERE datname IN ($1, $2) ORDER BY datname",
+    )
+    .bind(template.as_str())
+    .bind(&build)
+    .fetch_all(&mut conn)
+    .await?;
+    for name in [copy.as_str(), template.as_str()] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE \"{name}\" WITH (FORCE)"))).execute(&mut conn).await?;
+    }
+    assert_eq!(ensured, template);
+    assert_eq!(versions, vec![1], "le modèle repris n'a pas ses migrations");
+    assert_eq!(
+        rows,
+        vec![(template.as_str().to_owned(), false)],
+        "construction non reprise ou modèle ouvert aux connexions"
+    );
+    Ok(())
+}
+
+#[test]
+fn ac_p2_t2c_db_name_refuses_unsafe_characters() {
+    for bad in ["", "Majuscule", "a\"b", "a b", "a-b", "é", &"a".repeat(64)] {
+        assert!(DbName::parse(bad).is_err(), "nom accepté : {bad:?}");
+    }
+    for good in ["waqf_tpl_0123456789abcdef", &"a".repeat(63)] {
+        assert_eq!(
+            DbName::parse(good).map(|n| n.as_str().to_owned()).ok().as_deref(),
+            Some(good),
+            "nom refusé : {good:?}"
+        );
+    }
+}

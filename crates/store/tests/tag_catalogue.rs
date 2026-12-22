@@ -58,8 +58,9 @@ async fn create_tag(pool: &PgPool, admin: &CanManageTags, slug: &str) -> R<TagId
     Ok(tags::create(&mut conn, admin, &TagSlug::parse(slug)?, &labels()?, &color()?, now()?).await?)
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_create_audited(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_create_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let id = create_tag(&pool, &admin, "urgent").await?;
     let (slug, label, color, state): (String, String, String, bool) =
@@ -77,8 +78,9 @@ async fn ac_p1_t11_catalogue_create_audited(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_slug_taken(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_slug_taken() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     create_tag(&pool, &admin, "urgent").await?;
     let before = audit_count(&pool).await?;
@@ -91,8 +93,9 @@ async fn ac_p1_t11_catalogue_slug_taken(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_full_at_limit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_full_at_limit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     sqlx::query(
         "INSERT INTO tags (slug, label, color)
@@ -112,8 +115,9 @@ async fn ac_p1_t11_catalogue_full_at_limit(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_archive_restore_audited(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_archive_restore_audited() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let id = create_tag(&pool, &admin, "urgent").await?;
     let mut conn = pool.acquire().await?;
@@ -136,8 +140,9 @@ async fn ac_p1_t11_catalogue_archive_restore_audited(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_same_state_no_audit(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_same_state_no_audit() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let id = create_tag(&pool, &admin, "urgent").await?;
     let mut conn = pool.acquire().await?;
@@ -154,8 +159,9 @@ async fn ac_p1_t11_catalogue_same_state_no_audit(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_audit_failure_rolls_back(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_audit_failure_rolls_back() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Le verrou de la chaîne d'audit est tenu ailleurs : l'audit échoue après son délai, et le tag n'est pas écrit.
     let admin = admin(&pool).await?;
     let mut holder = pool.begin().await?;
@@ -170,8 +176,9 @@ async fn ac_p1_t11_catalogue_audit_failure_rolls_back(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_unknown_tag(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_unknown_tag() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let unknown = TagId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     let mut conn = pool.acquire().await?;
@@ -181,8 +188,9 @@ async fn ac_p1_t11_catalogue_unknown_tag(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_list_sorted_with_state(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_list_sorted_with_state() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let zebra = create_tag(&pool, &admin, "zebra").await?;
     let alpha = create_tag(&pool, &admin, "alpha").await?;
@@ -196,8 +204,9 @@ async fn ac_p1_t11_catalogue_list_sorted_with_state(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_catalogue_works_as_app_rw(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_catalogue_works_as_app_rw() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = admin(&pool).await?;
     let options = (*pool.connect_options()).clone();
     let app = PgPoolOptions::new()

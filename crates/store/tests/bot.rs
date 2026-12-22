@@ -63,8 +63,9 @@ fn rename(n: u32, text: &str) -> R<Edit> {
     Ok(Edit::SetLabel { id: TopicId::new(n)?, locale: fr()?, label: Label::parse(text)? })
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_single_pointer_initially_stopped(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_single_pointer_initially_stopped() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(bot::live(&mut conn).await?, Live::Stopped { version: None });
     assert_eq!(bot::draft(&mut conn).await?, None);
@@ -90,8 +91,9 @@ async fn ac_p5_t3_single_pointer_initially_stopped(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_version_append_only(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_version_append_only() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     let insert = "INSERT INTO bot_versions (number, origin, languages, plan, texts, content_digest, record_digest, author_id, created_at)
@@ -111,8 +113,9 @@ async fn ac_p5_t3_version_append_only(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_draft_saved_with_revision(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_draft_saved_with_revision() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     let started = bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
@@ -148,8 +151,9 @@ async fn ac_p5_t3_draft_saved_with_revision(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_replayed_operation_no_second_effect(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_replayed_operation_no_second_effect() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
@@ -175,8 +179,9 @@ async fn ac_p5_t3_replayed_operation_no_second_effect(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_gesture_log_bounded(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_gesture_log_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     bot::start(&mut conn, &kb, op(1)?, &plan()?, now()?).await?;
@@ -202,8 +207,9 @@ async fn ac_p5_t3_gesture_log_bounded(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_all_authors_kept(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_all_authors_kept() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let first = editor(&pool, KB).await?;
     let second = editor(&pool, KB2).await?;
     let mut conn = pool.acquire().await?;
@@ -229,8 +235,9 @@ async fn ac_p5_t3_all_authors_kept(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_draft_size_bounded(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_draft_size_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = editor(&pool, KB).await?;
     let mut conn = pool.acquire().await?;
     // Plan bien formé mais trop gros à écrire : 30 langues, textes au plus long, 9 thèmes de 9 sujets.

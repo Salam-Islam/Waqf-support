@@ -56,8 +56,9 @@ async fn append_all(pool: &PgPool, entries: &[AuditEntry]) -> TestResult<Vec<i64
     Ok(seqs)
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_append_typed_entries(pool: PgPool) -> TestResult<()> {
+#[tokio::test]
+async fn ac_p0_t6_append_typed_entries() -> TestResult<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Chaque genre d'acteur s'écrit tel quel, dans la transaction de l'application, et la chaîne reste intacte.
     let all = entries()?;
     let seqs = append_all(&pool, &all).await?;
@@ -87,8 +88,9 @@ async fn ac_p0_t6_append_typed_entries(pool: PgPool) -> TestResult<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_largest_rust_details_accepted_by_database(pool: PgPool) -> TestResult<()> {
+#[tokio::test]
+async fn ac_p0_t6_largest_rust_details_accepted_by_database() -> TestResult<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Les plus gros détails que les types Rust permettent passent `audit.details_ok` : relever une borne d'un seul côté
     // ferait échouer l'audit en production, donc la transaction métier qui le contient.
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
@@ -106,8 +108,9 @@ async fn ac_p0_t6_largest_rust_details_accepted_by_database(pool: PgPool) -> Tes
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t6_store_errors_keep_only_sqlstate(pool: PgPool) -> TestResult<()> {
+#[tokio::test]
+async fn ac_p0_t6_store_errors_keep_only_sqlstate() -> TestResult<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // app_ro ne peut pas écrire dans l'audit : l'erreur ne garde que le SQLSTATE, jamais le message ni le DETAIL de PostgreSQL.
     let mut tx = as_role(&pool, "app_ro").await?;
     let error = audit::append(&mut tx, &entries()?.remove(0)).await.err();

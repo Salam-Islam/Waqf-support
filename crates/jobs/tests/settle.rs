@@ -125,8 +125,9 @@ async fn audit_actions(pool: &PgPool) -> Result<Vec<(String, String)>, Error> {
 
 /// La copie est dans « Envoyés » : le message passe en « envoyé » sans intervention, la ligne d'outbox garde son
 /// `unknown_result` (historique), l'audit note le règlement sans contenu, et l'identifiant cherché est celui écrit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_settle_found_marks_sent_and_audits(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_settle_found_marks_sent_and_audits() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let folder = Folder::new(vec![Ok(true)]);
@@ -146,8 +147,9 @@ async fn ac_p1_t9c_settle_found_marks_sent_and_audits(pool: PgPool) -> TestResul
 
 /// Trois contrôles à 1, 5 et 15 minutes de la fin de la ligne, pas avant. Jamais trouvé : le message reste en échec,
 /// la ligne reste `unknown_result`, et RIEN n'est renvoyé (ni nouvelle ligne d'outbox) : c'est un humain qui décide.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_settle_absent_after_three_checks_stays_failed_without_resend(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_settle_absent_after_three_checks_stays_failed_without_resend() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let folder = Folder::new(vec![]);
@@ -170,8 +172,9 @@ async fn ac_p1_t9c_settle_absent_after_three_checks_stays_failed_without_resend(
 
 /// Dossier inconnu du serveur ou serveur injoignable : jamais « absent ». Rien ne change, le contrôle n'est pas
 /// consommé, et il est refait au passage suivant ; trouvé ensuite, le message passe en « envoyé ».
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_settle_folder_missing_or_network_error_changes_nothing(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_settle_folder_missing_or_network_error_changes_nothing() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let folder = Folder::new(vec![Err(SourceError::FolderMissing), Err(SourceError::Unavailable), Ok(true)]);
@@ -189,8 +192,9 @@ async fn ac_p1_t9c_settle_folder_missing_or_network_error_changes_nothing(pool: 
 /// Seules les réponses en échec `unknown_result` d'une boîte dont le serveur dépose la copie (`sent_copy = server`,
 /// dossier réglé) sont contrôlées : ni boîte `append`, ni dossier non réglé, ni message déjà remis en file par un
 /// humain, ni autre cause d'échec, ni ligne terminée depuis plus d'un jour.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_settle_only_unknown_results_of_server_copy_mailboxes(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_settle_only_unknown_results_of_server_copy_mailboxes() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let folder = Folder::new(vec![]);
@@ -217,8 +221,9 @@ async fn ac_p1_t9c_settle_only_unknown_results_of_server_copy_mailboxes(pool: Pg
 }
 
 /// Après un renvoi humain suivi d'un second résultat inconnu, seule la dernière ligne est contrôlée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t9c_settle_checks_only_the_latest_unknown_row(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t9c_settle_checks_only_the_latest_unknown_row() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at, attempts, send_error, dead_at, created_at)

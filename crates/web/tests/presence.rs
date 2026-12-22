@@ -100,8 +100,9 @@ async fn beat(app: &Router, n: i64, who: &Agent, form: &str) -> R<(StatusCode, S
 
 /// Chaque agent voit les autres (pas lui-même) : « consulte » ou « écrit une réponse », jusqu'à 30 s après leur
 /// dernier battement. Un nom est neutralisé (caractères de direction retirés) et isolé dans `<bdi>`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_presence_shows_colleagues_until_30s(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_presence_shows_colleagues_until_30s() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, clock) = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "Moi", "agent").await?;
     let amina = signed_in(&app, &pool, "amina@example.org", "Amina\u{202e}", "agent").await?;
@@ -127,8 +128,9 @@ async fn ac_p1_t11_presence_shows_colleagues_until_30s(pool: PgPool) -> R<()> {
 /// Un `viewer` signale qu'il consulte, jamais qu'il écrit (403). Champ inconnu, doublé ou valeur hors liste : 400.
 /// Demande inconnue : 404. Sans cookie de session : refus (403 de la protection CSRF). Compte désactivé après sa
 /// connexion, cookies valides : 401. Aucun refus n'écrit rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_presence_beat_is_checked() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, _) = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "Lecteur", "viewer").await?;
     let n = conversation(&pool).await?;
@@ -154,8 +156,9 @@ async fn ac_p1_t11_presence_beat_is_checked(pool: PgPool) -> R<()> {
 
 /// Le battement n'est pas une activité de l'agent : il ne repousse pas la fin de session après 12 h d'inactivité
 /// (SECURITY), alors qu'une page ouverte le fait.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_presence_beat_does_not_keep_session_alive(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_presence_beat_does_not_keep_session_alive() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (app, clock) = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "Moi", "agent").await?;
     let n = conversation(&pool).await?;
