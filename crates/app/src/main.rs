@@ -515,6 +515,9 @@ async fn process(
     });
     // Purge des pièces jointes expirées (P1-T7a), dans la même tâche : même stockage, même arrêt, son propre battement.
     let mut purge_pause = pause.named("purge_pieces_jointes");
+    // Suites de l'effacement d'un contact (P2-T8b) : liste hors base dans ce dossier, rejeu, contenus à supprimer.
+    let mut erasure_pause = pause.named("effacement");
+    let erasures = jobs::erasure::ErasureList::in_dir(&dir);
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {
@@ -525,6 +528,7 @@ async fn process(
     tokio::join!(
         jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
+        jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
         rendering,
     );
     Exit::Stopped
