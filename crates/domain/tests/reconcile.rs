@@ -232,8 +232,9 @@ fn ac_p2_t10_window_from_an_unknown_arrival_is_capped() -> R {
 }
 
 /// Le repère d'un dossier pas encore relevé au rapport précédent est gardé, même si ses emails ne sont plus listés
-/// (sortis de la recherche) : le plus grand UID et la plus ancienne arrivée des deux. Il tombe quand le dossier est
-/// renuméroté ; un dossier sauté (pas listé) le garde.
+/// (sortis de la recherche) : le plus grand UID et la plus ancienne arrivée des deux. Un dossier sauté (pas listé) le
+/// garde. Un dossier renuméroté ne le fait pas tomber : il passe à la nouvelle UIDVALIDITY avec son arrivée, et ne
+/// tombera que quand la relève l'aura adoptée et dépassé les emails listés (au moins l'UID 1).
 #[test]
 fn ac_p2_t10_pending_mark_is_carried() -> R {
     let at = |micros: i64| Timestamp::from_unix_micros(micros);
@@ -241,7 +242,8 @@ fn ac_p2_t10_pending_mark_is_carried() -> R {
     assert_eq!(carry(Some(validity(7)?), None, Some(held)), Some(held));
     assert_eq!(carry(Some(validity(7)?), Some(mark(7, 9, at(50)?)?), Some(held)), Some(mark(7, 9, at(10)?)?));
     assert_eq!(carry(Some(validity(7)?), Some(mark(7, 2, at(5)?)?), Some(held)), Some(mark(7, 3, at(5)?)?));
-    assert_eq!(carry(Some(validity(8)?), None, Some(held)), None);
+    assert_eq!(carry(Some(validity(8)?), None, Some(held)), Some(mark(8, 1, at(10)?)?));
+    assert_eq!(carry(Some(validity(8)?), Some(mark(8, 9, at(50)?)?), Some(held)), Some(mark(8, 9, at(10)?)?));
     assert_eq!(carry(None, None, Some(held)), Some(held));
     assert_eq!(carry(Some(validity(7)?), None, None), None);
     Ok(())
