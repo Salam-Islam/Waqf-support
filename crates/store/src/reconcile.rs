@@ -7,7 +7,7 @@ use domain::limits::{
     MAX_MAILBOXES, RECONCILE_KEEP, RECONCILE_MAX_GAPS, RECONCILE_OVERDUE, RECONCILE_PERIOD, RECONCILE_UNPROCESSED_GRACE,
 };
 use domain::mailbox::{ImapUid, MailCursor, MailFolder, UidValidity};
-use domain::reconcile::{Compared, Listing, Seen, compare};
+use domain::reconcile::{Compared, Listing, PendingMark, Seen, compare};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 
@@ -21,6 +21,14 @@ fn folder_name(folder: MailFolder) -> &'static str {
     match folder {
         MailFolder::Inbox => "inbox",
         MailFolder::Junk => "junk",
+    }
+}
+
+fn folder_of(name: &str) -> Result<MailFolder, RepoError> {
+    match name {
+        "inbox" => Ok(MailFolder::Inbox),
+        "junk" => Ok(MailFolder::Junk),
+        _ => Err(RepoError::Corrupt),
     }
 }
 
@@ -169,6 +177,8 @@ pub struct Found {
     /// Plus ancien instant pas encore vérifié : arrivée du plus ancien email pas encore relevé, ou début de la période
     /// si un dossier a été sauté. Le rapport suivant ne commence pas après.
     pub open_since: Option<Timestamp>,
+    /// Repère des emails pas encore relevés, par dossier (au plus un par dossier).
+    pub marks: Vec<(MailFolder, PendingMark)>,
     pub listed: u32,
     pub pending: u32,
     /// Emails de la boîte absents du registre : dossier, UIDVALIDITY et UID.
@@ -182,6 +192,7 @@ impl Default for Found {
             covered_from: Timestamp::EPOCH,
             partial: false,
             open_since: None,
+            marks: Vec::new(),
             listed: 0,
             pending: 0,
             missing: Vec::new(),
@@ -204,6 +215,33 @@ pub async fn start(pool: &PgPool, mailbox: MailboxId) -> Result<Option<Timestamp
     .fetch_one(pool)
     .await?;
     start.map(|micros| Timestamp::from_unix_micros(micros).map_err(|_| RepoError::Corrupt)).transpose()
+}
+
+/// Repères du dernier rapport abouti d'une boîte que la relève n'a pas encore dépassés : son curseur n'a pas la même
+/// UIDVALIDITY, ou s'arrête avant le plus grand UID du repère.
+pub async fn held(pool: &PgPool, mailbox: MailboxId) -> Result<Vec<(MailFolder, PendingMark)>, RepoError> {
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT p.folder, p.uid_validity, p.uid, (extract(epoch FROM p.arrived) * 1000000)::bigint
+         FROM reconcile_pending p JOIN mailboxes b ON b.id = $1::uuid
+         WHERE p.report_id = (SELECT id FROM reconcile_reports WHERE mailbox_id = $1::uuid AND outcome = 'done'
+                               ORDER BY ran_at DESC, id DESC LIMIT 1)
+           AND NOT COALESCE(CASE WHEN p.folder = 'inbox' THEN b.uid_validity = p.uid_validity AND b.last_uid >= p.uid
+                                 ELSE b.junk_uid_validity = p.uid_validity AND b.junk_last_uid >= p.uid END, false)
+         ORDER BY p.folder",
+    )
+    .bind(mailbox.to_string())
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|(folder, validity, uid, arrived)| {
+            let mark = PendingMark {
+                uid_validity: u32::try_from(validity).ok().and_then(UidValidity::new).ok_or(RepoError::Corrupt)?,
+                last_uid: u32::try_from(uid).ok().and_then(ImapUid::new).ok_or(RepoError::Corrupt)?,
+                since: Timestamp::from_unix_micros(arrived).map_err(|_| RepoError::Corrupt)?,
+            };
+            Ok((folder_of(&folder)?, mark))
+        })
+        .collect()
 }
 
 impl Found {
@@ -298,6 +336,19 @@ pub async fn record(
         .bind(&uids)
         .execute(&mut *tx)
         .await?;
+        let marks = &found.marks;
+        sqlx::query(
+            "INSERT INTO reconcile_pending (report_id, folder, uid_validity, uid, arrived)
+             SELECT $1::uuid, f, v, u, 'epoch'::timestamptz + a * interval '1 microsecond'
+             FROM unnest($2::text[], $3::bigint[], $4::bigint[], $5::bigint[]) AS m(f, v, u, a)",
+        )
+        .bind(&report)
+        .bind(marks.iter().map(|(folder, _)| folder_name(*folder)).collect::<Vec<_>>())
+        .bind(marks.iter().map(|(_, mark)| i64::from(mark.uid_validity.get())).collect::<Vec<_>>())
+        .bind(marks.iter().map(|(_, mark)| i64::from(mark.last_uid.get())).collect::<Vec<_>>())
+        .bind(marks.iter().map(|(_, mark)| mark.since.as_unix_micros()).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
         for (kind, ids) in [("unprocessed", &found.registry.unprocessed.1), ("refused", &found.registry.refused.1)] {
             sqlx::query(
                 "INSERT INTO reconcile_gaps (report_id, kind, inbound_id)
@@ -341,15 +392,17 @@ pub async fn latest(pool: &PgPool, now: Timestamp) -> Result<Latest, RepoError> 
     .bind(now.as_unix_micros())
     .fetch_one(pool)
     .await?;
-    // `waiting` : le dernier rapport abouti garde un email pas encore relevé arrivé avant le rapport abouti précédent.
+    // `waiting` : un repère du dernier rapport abouti (email pas encore relevé) est arrivé avant le rapport abouti
+    // précédent. Un dossier sauté ne compte pas ici (`partial`).
     // `overdue` : boîte activée (créée depuis plus de `RECONCILE_OVERDUE`, l'identifiant uuidv7 en porte la date) sans
     // rapport abouti depuis `RECONCILE_OVERDUE`.
     let (waiting, overdue): (i64, i64) = sqlx::query_as(
         "WITH n AS (SELECT 'epoch'::timestamptz + $1 * interval '1 microsecond' AS now)
          SELECT count(*) FILTER (WHERE (
-                  SELECT d.open_since <= (SELECT p.ran_at FROM reconcile_reports p
-                                           WHERE p.mailbox_id = b.id AND p.outcome = 'done' AND p.ran_at < d.ran_at
-                                           ORDER BY p.ran_at DESC, p.id DESC LIMIT 1)
+                  SELECT EXISTS (SELECT 1 FROM reconcile_pending k WHERE k.report_id = d.id
+                                   AND k.arrived <= (SELECT p.ran_at FROM reconcile_reports p
+                                                      WHERE p.mailbox_id = b.id AND p.outcome = 'done' AND p.ran_at < d.ran_at
+                                                      ORDER BY p.ran_at DESC, p.id DESC LIMIT 1))
                     FROM reconcile_reports d
                    WHERE d.mailbox_id = b.id AND d.outcome = 'done' AND d.ran_at <= n.now
                    ORDER BY d.ran_at DESC, d.id DESC LIMIT 1)),

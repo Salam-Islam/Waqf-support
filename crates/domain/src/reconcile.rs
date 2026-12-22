@@ -6,7 +6,7 @@ use crate::limits::{
     RECONCILE_FETCH_BATCH, RECONCILE_MAX_SPAN, RECONCILE_MAX_UIDS, RECONCILE_OVERLAP, RECONCILE_PERIOD,
 };
 use crate::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
-use crate::timestamp::{Timestamp, TimestampError};
+use crate::timestamp::Timestamp;
 
 /// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID, son `Message-ID`
 /// normalisé comme à la réception (sans `<>`, partie droite en minuscules) s'il en a un, et sa date d'arrivée dans la
@@ -34,8 +34,39 @@ pub struct Compared {
     pub missing: Vec<ImapUid>,
     /// Emails pas encore relevés (UID après le curseur, ou dossier renuméroté) : normal, pas un écart.
     pub pending: u32,
-    /// Arrivée du plus ancien email pas encore relevé : la période du rapport suivant ne commence pas après.
-    pub oldest_pending: Option<Timestamp>,
+    /// Repère des emails pas encore relevés : la période du rapport suivant ne commence pas après leur arrivée.
+    pub mark: Option<PendingMark>,
+}
+
+/// Repère des emails d'un dossier pas encore relevés : leur UIDVALIDITY, le plus grand de leurs UID (tant que la relève
+/// ne l'a pas dépassé, il en reste) et l'arrivée du plus ancien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingMark {
+    pub uid_validity: UidValidity,
+    pub last_uid: ImapUid,
+    pub since: Timestamp,
+}
+
+impl PendingMark {
+    fn join(self, other: PendingMark) -> PendingMark {
+        PendingMark { last_uid: self.last_uid.max(other.last_uid), since: self.since.min(other.since), ..self }
+    }
+}
+
+/// Repère d'un dossier pour ce rapport : celui de sa liste (`fresh`), joint à celui du rapport précédent que la relève
+/// n'a pas encore dépassé (`held`). `held` est gardé même si ses emails ne sont plus listés (sortis de la recherche),
+/// sauf si le dossier listé a été renuméroté depuis ; un dossier sauté (`listed` vide) le garde.
+pub fn carry(
+    listed: Option<UidValidity>,
+    fresh: Option<PendingMark>,
+    held: Option<PendingMark>,
+) -> Option<PendingMark> {
+    let held = held.filter(|held| listed.is_none_or(|validity| validity == held.uid_validity));
+    // `fresh` vient du dossier listé : même UIDVALIDITY que le `held` gardé.
+    match (fresh, held) {
+        (Some(fresh), Some(held)) => Some(fresh.join(held)),
+        (fresh, held) => fresh.or(held),
+    }
 }
 
 /// Un email de la boîte est un écart quand la relève l'a déjà dépassé (même UIDVALIDITY que le curseur, UID au plus le
@@ -48,7 +79,8 @@ pub fn compare(validity: UidValidity, cursor: Option<MailCursor>, seen: &[Seen])
     for email in seen {
         if !passed(email.uid) {
             compared.pending = compared.pending.saturating_add(1);
-            compared.oldest_pending = Some(compared.oldest_pending.map_or(email.arrived, |o| o.min(email.arrived)));
+            let mark = PendingMark { uid_validity: validity, last_uid: email.uid, since: email.arrived };
+            compared.mark = Some(compared.mark.map_or(mark, |held| held.join(mark)));
         } else if !email.registered && !email.known_message_id {
             compared.missing.push(email.uid);
         }
@@ -65,13 +97,17 @@ pub struct Window {
 
 /// La période du rapport fait à `now` : depuis `start` (dernier rapport abouti, ou premier rapport de la boîte) moins
 /// `RECONCILE_OVERLAP`, ou la dernière `RECONCILE_PERIOD` pour un premier rapport ; jamais avant `RECONCILE_MAX_SPAN`.
-pub fn window(now: Timestamp, start: Option<Timestamp>) -> Result<Window, TimestampError> {
+/// Ne peut pas échouer : un début inconnu (`EPOCH`, arrivée sans date) donne le plafond, partiel.
+pub fn window(now: Timestamp, start: Option<Timestamp>) -> Window {
     let since = match start {
-        Some(start) => start.checked_sub(RECONCILE_OVERLAP)?,
-        None => now.checked_sub(RECONCILE_PERIOD)?,
+        Some(start) => start.checked_sub(RECONCILE_OVERLAP),
+        None => now.checked_sub(RECONCILE_PERIOD),
     };
-    let floor = now.checked_sub(RECONCILE_MAX_SPAN)?;
-    if since < floor { Ok(Window { since: floor, partial: true }) } else { Ok(Window { since, partial: false }) }
+    let floor = now.checked_sub(RECONCILE_MAX_SPAN).unwrap_or(Timestamp::EPOCH);
+    match since {
+        Ok(since) if since >= floor => Window { since, partial: false },
+        _ => Window { since: floor, partial: true },
+    }
 }
 
 /// Date de la recherche `SINCE` pour une période qui commence à `since` : un jour plus tôt, car le serveur compte les

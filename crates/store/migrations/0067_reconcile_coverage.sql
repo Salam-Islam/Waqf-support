@@ -30,3 +30,20 @@ GRANT SELECT, INSERT ON public.inbound_copies TO app_rw;
 -- Lecture seule : les écarts sans UID ni ligne du registre, cachés à app_ro comme dans le registre (0013).
 REVOKE SELECT ON public.reconcile_gaps FROM app_ro;
 GRANT SELECT (id, report_id, kind, folder) ON public.reconcile_gaps TO app_ro;
+
+-- Repère, par dossier, des emails pas encore relevés au moment d'un rapport abouti : UIDVALIDITY, plus grand UID et
+-- arrivée du plus ancien. Le rapport suivant le garde tant que la relève ne l'a pas dépassé, même si ces emails sont
+-- sortis de sa recherche ; l'alerte `rapprochement_en_attente` en vient. Aucune donnée personnelle ; au plus une ligne
+-- par dossier et par rapport, supprimée avec son rapport.
+CREATE TABLE public.reconcile_pending (
+  report_id     uuid NOT NULL REFERENCES public.reconcile_reports(id) ON DELETE CASCADE,
+  folder        text NOT NULL CHECK (folder IN ('inbox', 'junk')),
+  uid_validity  bigint NOT NULL CHECK (uid_validity BETWEEN 1 AND 4294967295),
+  uid           bigint NOT NULL CHECK (uid BETWEEN 1 AND 4294967295),
+  arrived       timestamptz NOT NULL,
+  PRIMARY KEY (report_id, folder)
+);
+ALTER TABLE public.reconcile_pending OWNER TO migrator;
+GRANT SELECT, INSERT ON public.reconcile_pending TO app_rw;
+-- Lecture seule : sans les UID, comme les écarts.
+GRANT SELECT (report_id, folder, arrived) ON public.reconcile_pending TO app_ro;

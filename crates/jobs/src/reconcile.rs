@@ -106,8 +106,9 @@ where
     F: Fn(&MailboxConfig) -> Result<L, SourceError>,
 {
     let start = reconcile::start(pool, mailbox.id).await?;
-    let window = domain::reconcile::window(now, start).map_err(|_| RepoError::Corrupt)?;
+    let window = domain::reconcile::window(now, start);
     let since = window.since;
+    let held = reconcile::held(pool, mailbox.id).await?;
     let mut source = match connect(mailbox) {
         Ok(source) => source,
         Err(error) => return Ok(Err(error.code())),
@@ -118,26 +119,34 @@ where
     }
     let mut found = Found { covered_from: since, partial: window.partial, ..Found::default() };
     for folder in folders {
-        let listing = match source.list_since(folder, since).await {
-            Ok(listing) => listing,
+        let held = held.iter().find(|(of, _)| *of == folder).map(|(_, mark)| *mark);
+        let (open, mark) = match source.list_since(folder, since).await {
+            Ok(listing) => {
+                let compared = reconcile::compare_folder(pool, mailbox.id, folder, &listing).await?;
+                let listed = u32::try_from(listing.emails.len()).map_err(|_| RepoError::Corrupt)?;
+                found.listed = found.listed.saturating_add(listed);
+                let mark = domain::reconcile::carry(Some(listing.uid_validity), compared.mark, held);
+                // Un repère gardé dont les emails ne sont plus listés : il en reste au moins un.
+                let pending = compared.pending.max(u32::from(mark.is_some()));
+                found.pending = found.pending.saturating_add(pending);
+                found.missing.extend(compared.missing.into_iter().map(|uid| (folder, listing.uid_validity, uid)));
+                (None, mark)
+            }
             // Un dossier inondé (des indésirables, souvent) est sauté sans couper le rapport des autres ; le début de la
-            // période ne bouge pas tant qu'il n'est pas couvert (`open_since`).
+            // période ne bouge pas tant qu'il n'est pas couvert (`open_since`), et son repère reste.
             Err(SourceError::TooMany) => {
                 found.partial = true;
-                found.open_since = Some(since);
-                continue;
+                (Some(since), domain::reconcile::carry(None, None, held))
             }
             Err(error) => return Ok(Err(error.code())),
         };
-        let compared = reconcile::compare_folder(pool, mailbox.id, folder, &listing).await?;
-        let listed = u32::try_from(listing.emails.len()).map_err(|_| RepoError::Corrupt)?;
-        found.listed = found.listed.saturating_add(listed);
-        found.pending = found.pending.saturating_add(compared.pending);
-        found.open_since = match (found.open_since, compared.oldest_pending) {
-            (Some(open), Some(pending)) => Some(open.min(pending)),
-            (open, pending) => open.or(pending),
-        };
-        found.missing.extend(compared.missing.into_iter().map(|uid| (folder, listing.uid_validity, uid)));
+        if let Some(mark) = mark {
+            found.marks.push((folder, mark));
+        }
+        // Le plus ancien instant pas encore vérifié, tous dossiers confondus.
+        for at in open.into_iter().chain(mark.map(|mark| mark.since)) {
+            found.open_since = Some(found.open_since.map_or(at, |open| open.min(at)));
+        }
     }
     found.registry = reconcile::registry_gaps(pool, mailbox.id, since, now).await?;
     Ok(Ok(found))
