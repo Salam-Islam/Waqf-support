@@ -481,3 +481,20 @@ impl StdinText for Command {
         wrote && child.wait().is_ok_and(|s| s.success())
     }
 }
+
+/// cargo-deny ne regarde que les cibles où le code tourne, Linux x86_64 et arm64 (P2-T22f, choix du propriétaire du
+/// 22 déc. 2026) : un doublon propre à Windows (windows-sys) bloquait tokio et trybuild sans jamais être compilé chez nous.
+/// Les autres contrôles (`multiple-versions = "deny"`, licences, avis) restent tels quels.
+#[test]
+fn ac_p2_t22f_deny_checks_linux_targets_only() -> TestResult {
+    let deny = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deny.toml"))?;
+    let graph =
+        deny.split("\n[graph]\n").nth(1).and_then(|s| s.split("\n[").next()).ok_or("section [graph] absente")?;
+    let targets = graph
+        .lines()
+        .find(|l| l.trim_start().starts_with("targets"))
+        .ok_or("[graph] targets absent : toutes les plateformes sont contrôlées")?;
+    assert_eq!(targets.trim(), r#"targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]"#);
+    assert!(deny.contains("\nmultiple-versions = \"deny\"\n"), "les doublons restent refusés");
+    Ok(())
+}
