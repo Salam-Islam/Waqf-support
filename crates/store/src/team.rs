@@ -412,22 +412,59 @@ async fn set_disabled_in(
     .bind(at)
     .execute(&mut **tx)
     .await?;
+    // À la réactivation aussi : une session ouverte pendant la désactivation redeviendrait utilisable.
+    revoke_sessions(tx, target, now).await?;
     let (action, template, details) = if disabled {
-        sqlx::query(
-            "UPDATE sessions
-             SET revoked_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
-             WHERE agent_id = $1::uuid AND revoked_at IS NULL",
-        )
-        .bind(target.to_string())
-        .bind(now.as_unix_micros())
-        .execute(&mut **tx)
-        .await?;
         let gone = drop_grants(tx, target, &Extra::ALL).await?;
         ("team.account.disabled", "team_account_disabled", revoked(&gone)?)
     } else {
         ("team.account.enabled", "team_account_enabled", Vec::new())
     };
     announce(tx, cap, target, action, template, details, now).await?;
+    Ok(())
+}
+
+/// Révoque toutes les sessions encore ouvertes de ce compte ; leur nombre.
+async fn revoke_sessions(
+    tx: &mut Transaction<'_, Postgres>,
+    target: AgentId,
+    now: Timestamp,
+) -> Result<u64, sqlx::Error> {
+    let revoked = sqlx::query(
+        "UPDATE sessions
+         SET revoked_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
+         WHERE agent_id = $1::uuid AND revoked_at IS NULL",
+    )
+    .bind(target.to_string())
+    .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(revoked.rows_affected())
+}
+
+/// Ferme toutes les sessions d'un compte (F-AUTH-4), sans toucher à son rôle ni à ses droits en plus.
+pub async fn close_sessions(
+    conn: &mut PgConnection,
+    cap: &CanManageTeam,
+    target: AgentId,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let mut tx = conn.begin().await?;
+    let done = close_sessions_in(&mut tx, cap, target, now).await;
+    finish(tx, done).await
+}
+
+async fn close_sessions_in(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    now: Timestamp,
+) -> Result<(), TeamError> {
+    let (role, _) = lock(tx, cap, target).await?;
+    rights::may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role })?;
+    if revoke_sessions(tx, target, now).await? > 0 {
+        announce(tx, cap, target, "team.sessions.closed", "team_sessions_closed", Vec::new(), now).await?;
+    }
     Ok(())
 }
 

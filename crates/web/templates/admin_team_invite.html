@@ -6,7 +6,7 @@
 <h1>{{ tr.msg("team-invite-title") }}</h1>
 <p class="hint">{{ tr.msg("team-invite-help") }}</p>
 {% include "reauth_form.html" %}
-<form id="team-invite" data-after-reauth hidden data-error='{{ tr.msg("team-invite-error") }}'>
+<form id="team-invite" data-after-reauth hidden data-error='{{ tr.msg("team-invite-error") }}' data-conflict='{{ tr.msg("team-invite-taken") }}'>
 <label for="invite-email">{{ tr.msg("team-invite-email") }}</label>
 <input id="invite-email" name="email" type="email" required autocomplete="off" dir="ltr">
 <label for="invite-role">{{ tr.msg("team-invite-role") }}</label>

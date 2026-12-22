@@ -32,8 +32,25 @@ document.addEventListener("DOMContentLoaded", () => {
       },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(String(res.status));
+    if (!res.ok) throw new Error(res.headers.get("X-Waqf-Refused") ?? String(res.status));
     return res;
+  };
+  // Pourquoi un geste n'est pas fait (P2-T21b) : session finie, page périmée, panne et droit refusé ont leur texte, commun
+  // à toutes les pages (`#request-error`) ; le reste garde le message du geste (`own`). Une confirmation expirée ou
+  // déjà utilisée montre de nouveau son bouton, sans recharger ni perdre ce qui est rempli.
+  const explain = (error, own) => {
+    const why = String(error?.message);
+    if (why === "401" && reauth) {
+      reauthToken = null;
+      reauth.hidden = false;
+      for (const gated of document.querySelectorAll("[data-after-reauth], #enrol, #codes")) gated.hidden = true;
+      status.textContent = reauth.dataset.expired;
+      return;
+    }
+    const shared = document.querySelector("#request-error p")?.dataset ?? {};
+    const known = { session: "session", csrf: "stale", 403: "denied", 404: "missing" }[why];
+    const key = known ?? (/^5\d\d$/.test(why) ? "failed" : error instanceof TypeError ? "network" : null);
+    status.textContent = (why === "409" && own.conflict) || shared[key] || own.error;
   };
   reauth?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -61,8 +78,10 @@ document.addEventListener("DOMContentLoaded", () => {
       reauth.hidden = true;
       if (form ?? renew) (form ?? renew).hidden = false;
       for (const button of document.querySelectorAll("[data-after-reauth]")) button.hidden = false;
-    } catch {
-      status.textContent = reauth.dataset.error;
+      status.textContent = "";
+    } catch (error) {
+      // Ici, un 401 est la passkey refusée : son propre message.
+      explain(error?.message === "401" ? null : error, reauth.dataset);
     }
   });
   // Codes de récupération : montrés cette fois seulement, jamais gardés par la page.
@@ -76,8 +95,8 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       show((await (await post("/recovery-codes", {})).json()).recovery_codes);
       renew.hidden = true;
-    } catch {
-      status.textContent = renew.dataset.error;
+    } catch (error) {
+      explain(error, renew.dataset);
     }
   });
   // Mes passkeys (M3) : retrait d'une passkey après la ré-authentification ; la page est relue ensuite.
@@ -86,8 +105,8 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         await post("/passkeys/remove", { credential_id: button.dataset.remove });
         location.reload();
-      } catch {
-        status.textContent = owned.dataset.error;
+      } catch (error) {
+        explain(error, owned.dataset);
       }
     });
   }
@@ -98,11 +117,12 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         await post(`/admin/team/${member.dataset.id}/${path}`, body(event.target));
         location.reload();
-      } catch {
-        status.textContent = member.dataset.error;
+      } catch (error) {
+        explain(error, member.dataset);
       }
     });
   gesture("team-role", "role", (f) => ({ role: f.elements.role.value }));
+  gesture("team-sessions", "sessions", () => ({}));
   gesture("team-access", "access", (f) => ({ disabled: f.dataset.disabled === "true" }));
   // Droits en plus : on envoie ce qui change (cochés en plus, décochés) ; les raccourcis cochent deux cases.
   for (const button of document.querySelectorAll("#team-extras [data-shortcut]")) {
@@ -140,8 +160,8 @@ document.addEventListener("DOMContentLoaded", () => {
       shown.value = link;
       shown.focus();
       shown.select();
-    } catch {
-      status.textContent = invite.dataset.error;
+    } catch (error) {
+      explain(error, invite.dataset);
     } finally {
       send.disabled = false;
     }
@@ -154,8 +174,8 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         await post("/admin/team/invite/revoke", { email: button.dataset.email });
         location.reload();
-      } catch {
-        status.textContent = invited.dataset.error;
+      } catch (error) {
+        explain(error, invited.dataset);
         button.disabled = false;
       }
     });
@@ -190,8 +210,9 @@ document.addEventListener("DOMContentLoaded", () => {
         next.href = done.next;
         next.hidden = false;
       }
-    } catch {
-      status.textContent = form.dataset.error;
+    } catch (error) {
+      if (reauth) explain(error, form.dataset);
+      else status.textContent = form.dataset.error;
     }
   });
 });

@@ -445,3 +445,70 @@ async fn ac_p5_t14_open_invitations_revoked() -> R {
     assert!(invitations::peek(&mut conn, &hash(2), now()?).await?.is_none(), "ne revit pas");
     Ok(())
 }
+
+async fn open_sessions(pool: &PgPool, agent: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM sessions WHERE agent_id = $1::uuid AND revoked_at IS NULL")
+        .bind(agent)
+        .fetch_one(pool)
+        .await
+}
+
+async fn open_session(pool: &PgPool, agent: &str, key: &str) -> R {
+    sqlx::query(
+        "INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (sha256($2::bytea), $1::uuid, now() + interval '1 day')",
+    )
+    .bind(agent)
+    .bind(key.as_bytes())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (S12) : une session ouverte pendant la désactivation n'est pas utilisable, mais elle le
+/// redeviendrait à la réactivation : réactiver ferme aussi les sessions restées ouvertes.
+#[tokio::test]
+async fn ac_p2_t21b_reactivation_revives_no_session() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    team::set_disabled(&mut conn, &admin, id(AGENT)?, true, now()?).await?;
+    open_session(&pool, AGENT, "tardive").await?;
+    team::set_disabled(&mut conn, &admin, id(AGENT)?, false, now()?).await?;
+    assert_eq!(open_sessions(&pool, AGENT).await?, 0);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (S3, F-AUTH-4, D16) : fermer toutes les sessions d'un compte, sans toucher à ses droits en
+/// plus ni aux autres comptes ; écrit au journal et annoncé ; rien à fermer n'écrit rien ; mêmes règles que les autres
+/// gestes (G8, G10).
+#[tokio::test]
+async fn ac_p2_t21b_admin_closes_sessions() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
+    let admin = manager(ADMIN, Role::Admin)?;
+    let grants = grants_of(&pool, AGENT).await?;
+    let audited = || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit.audit_log WHERE action = 'team.sessions.closed'")
+            .fetch_one(&pool)
+    };
+    team::close_sessions(&mut conn, &admin, id(AGENT)?, now()?).await?;
+    assert_eq!(audited().await?, 0, "rien à fermer");
+    open_session(&pool, AGENT, "a").await?;
+    open_session(&pool, AGENT, "b").await?;
+    open_session(&pool, ADMIN2, "c").await?;
+    team::close_sessions(&mut conn, &admin, id(AGENT)?, now()?).await?;
+    assert_eq!((open_sessions(&pool, AGENT).await?, open_sessions(&pool, ADMIN2).await?), (0, 1));
+    assert_eq!(audited().await?, 1);
+    assert_eq!(announced(&pool, "team_sessions_closed").await?.len(), 4);
+    assert_eq!(grants_of(&pool, AGENT).await?, grants, "droits en plus gardés");
+    let not_allowed = TeamError::Refused(ManageError::NotAllowed);
+    assert!(is(team::close_sessions(&mut conn, &admin, id(ADMIN2)?, now()?).await, &not_allowed));
+    let own = team::close_sessions(&mut conn, &admin, id(ADMIN)?, now()?).await;
+    assert!(is(own, &TeamError::Refused(ManageError::OwnAccount)));
+    assert_eq!(open_sessions(&pool, ADMIN2).await?, 1);
+    Ok(())
+}
