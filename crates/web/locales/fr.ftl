@@ -135,6 +135,8 @@ presence-composing = écrit une réponse…
 reply-closed = Cette conversation est fermée ou classée en spam : rouvrez-la avant de répondre.
 reply-no-mailbox = Cette conversation n'a pas de boîte mail d'envoi.
 reply-no-recipient = Le contact n'a aucune adresse email utilisable.
+reply-files-changed = Les fichiers joints ont changé depuis l'affichage : relisez la liste sous le champ, puis envoyez à nouveau.
+reply-files-too-large = Les fichiers joints dépassent la limite (5 fichiers, 15 Mio en tout) : retirez-en avant d'envoyer.
 
 action-resolve = Résoudre
 action-reopen = Rouvrir

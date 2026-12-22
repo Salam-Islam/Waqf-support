@@ -409,12 +409,24 @@ fn fits_in_one_email(len: usize) -> bool {
 fn with_files(body: MultiPart, files: &[ReplyAttachment<'_>], message_id: &str) -> Result<MultiPart, ComposeError> {
     let mut mixed = MultiPart::mixed().boundary(format!("mixed-waqf-{}", message_id.replace('-', ""))).multipart(body);
     for file in files {
-        let kind = ContentType::parse(file.kind.mime()).map_err(|_| ComposeError::Build)?;
+        let kind = ContentType::parse(&format!("{}; name=\"{}\"", file.kind.mime(), ascii_name(file)))
+            .map_err(|_| ComposeError::Build)?;
         let content = Body::new_with_encoding(file.content.to_vec(), ContentTransferEncoding::Base64)
             .map_err(|_| ComposeError::Build)?;
         mixed = mixed.singlepart(Attachment::new(file.name.as_str().to_owned()).body(content, kind));
     }
     Ok(mixed)
+}
+
+/// Nom lisible par un ancien client (paramètre `name` du `Content-Type`, sans encodage) : le nom lui-même s'il est en
+/// ASCII (`FileName` n'admet ni guillemet ni barre oblique inverse), sinon `piece-jointe.<extension>`. Les clients
+/// récents lisent `filename*` (RFC 2231) de `Content-Disposition`, en UTF-8.
+fn ascii_name(file: &ReplyAttachment<'_>) -> String {
+    let name = file.name.as_str();
+    if name.is_ascii() {
+        return name.to_owned();
+    }
+    format!("piece-jointe.{}", file.kind.extensions().first().copied().unwrap_or("bin"))
 }
 
 /// Corps d'une sonde : pour un humain qui ouvrirait la boîte à la main.

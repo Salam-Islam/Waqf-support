@@ -1,10 +1,11 @@
 {#- Fichiers joints à la réponse (P1-T7d1) : relus par `waqf-compose.js` (événement `filesChanged`) après chaque envoi,
-et rendus par chaque retrait. Privés à l'agent qui écrit. `id` stables : la page se relit par morph (P1-T20). #}
+et rendus par chaque retrait. Privés à l'agent qui écrit. `id` stables : la page se relit par morph (P1-T20). Chaque
+fichier porte un champ `file` du formulaire de réponse : l'envoi dit quels fichiers l'agent a vus (P1-T7d2). #}
 <div id="reply-files" class="reply-files" hx-get="/c/{{ number }}/files" hx-trigger="filesChanged" hx-swap="outerHTML" hx-sync="this:replace">
 {%- if !reply_files.is_empty() %}
 <ul class="pj" aria-label="{{ tr.msg("reply-files-label") }}">
 {%- for f in reply_files %}
-<li id="reply-file-{{ f.id }}"><bdi>{{ f.name }}</bdi> <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span> <button type="button" class="button-link" hx-post="/c/{{ number }}/files/{{ f.id }}/remove" hx-target="#reply-files" hx-swap="outerHTML" hx-sync="this:drop" aria-label="{{ tr.msg("reply-file-remove") }} {{ f.name }}">{{ tr.msg("reply-file-remove") }}</button></li>
+<li id="reply-file-{{ f.id }}"><input type="hidden" name="file" value="{{ f.id }}"><bdi>{{ f.name }}</bdi> <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span> <button type="button" class="button-link" hx-post="/c/{{ number }}/files/{{ f.id }}/remove" hx-target="#reply-files" hx-swap="outerHTML" hx-sync="this:drop" aria-label="{{ tr.msg("reply-file-remove") }} {{ f.name }}">{{ tr.msg("reply-file-remove") }}</button></li>
 {%- endfor %}
 </ul>
 {%- endif %}

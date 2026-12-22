@@ -173,10 +173,15 @@ pub async fn finish_failed(
     .execute(&mut *tx)
     .await?;
     if delay.is_none() {
-        sqlx::query("UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'")
+        let failed = sqlx::query("UPDATE messages SET delivery = 'failed' WHERE id = $1::uuid AND delivery = 'queued'")
             .bind(&claimed.message_id)
             .execute(&mut *tx)
             .await?;
+        // Échec définitif (P1-T7d2) : les fichiers joints reviennent au brouillon de l'auteur. Pas après un résultat
+        // inconnu : un renvoi humain refait le même message, avec eux.
+        if failed.rows_affected() > 0 && code != "unknown_result" {
+            crate::reply_files::release(&mut tx, &claimed.message_id).await?;
+        }
     }
     Ok(tx.commit().await?)
 }

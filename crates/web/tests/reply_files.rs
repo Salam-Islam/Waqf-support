@@ -227,3 +227,60 @@ async fn ac_p1_t7_reply_file_refused(pool: PgPool) -> R<()> {
     assert_eq!(upload(&plain, n, &aisha, ok, PNG.to_vec()).await?, StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
+
+/// Envoi de la réponse comme le formulaire : version, texte, puis un champ `file` par fichier listé sous le champ.
+async fn send(app: &Router, n: i64, who: &Agent, files: &[String]) -> R<(StatusCode, String)> {
+    let mut form = "version=0&body=Voici+la+capture".to_owned();
+    for file in files {
+        form.push_str(&format!("&file={file}"));
+    }
+    let req = Request::post(format!("/c/WS-{n}/reply"))
+        .header(header::COOKIE, &who.cookies)
+        .header(header::ORIGIN, ORIGIN)
+        .header("HX-CSRF", &who.token)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded;charset=UTF-8")
+        .body(Body::from(form))?;
+    let res = app.clone().oneshot(req).await?;
+    let status = res.status();
+    Ok((status, String::from_utf8(to_bytes(res.into_body(), 1 << 22).await?.to_vec())?))
+}
+
+/// P1-T7d2 : chaque fichier listé sous le champ porte un champ caché `file` du formulaire ; la réponse part avec les
+/// fichiers que l'agent a vus. Une liste qui a changé depuis (fichier ajouté ailleurs, retiré, purgé) : 409, « relisez
+/// la liste », rien n'est mis en file ; trop de champs `file` : 400.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_sends_the_files_it_listed(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    assert_eq!(upload(&app, n, &aisha, Some(&named("a.png")), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let seen = ids(&list);
+    assert!(list.contains(&format!(r#"<input type="hidden" name="file" value="{}">"#, seen[0])), "{list}");
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &aisha).await?;
+    let form = page.split(&format!(r#"hx-post="/c/WS-{n}/reply""#)).nth(1).ok_or("pas de formulaire")?;
+    let form = form.split("</form>").next().ok_or("formulaire non fermé")?;
+    assert!(form.contains(&format!(r#"name="file" value="{}""#, seen[0])), "dans le formulaire : {form}");
+    // Un deuxième fichier joint dans un autre onglet : la page ouverte ne le montre pas.
+    let pdf = b"%PDF-1.4\n% synthetic\n".to_vec();
+    assert_eq!(upload(&app, n, &aisha, Some(&named("b.pdf")), pdf).await?, StatusCode::NO_CONTENT);
+    let (status, body) = send(&app, n, &aisha, &seen).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("Les fichiers joints ont changé"), "{body}");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE kind = 'public_reply'").fetch_one(&pool).await?;
+    assert_eq!(queued, 0);
+    let too_many: Vec<String> = std::iter::repeat_n(seen[0].clone(), domain::limits::REPLY_FILES_MAX + 1).collect();
+    assert_eq!(send(&app, n, &aisha, &too_many).await?.0, StatusCode::BAD_REQUEST);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let both = ids(&list);
+    assert_eq!(both.len(), 2);
+    assert_eq!(send(&app, n, &aisha, &both).await?.0, StatusCode::OK);
+    let sent: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM reply_files WHERE message_id IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(sent, 2);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    assert!(ids(&list).is_empty(), "partis avec la réponse");
+    Ok(())
+}

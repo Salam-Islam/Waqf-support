@@ -68,6 +68,7 @@ async fn queued(pool: &PgPool, id: ConversationId, actions: &MacroActions) -> Te
             now,
             cancel: domain::reply::CancelWindow::default(),
             actions,
+            files: &[],
         },
     )
     .await?;

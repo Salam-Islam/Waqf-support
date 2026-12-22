@@ -367,3 +367,51 @@ async fn ac_p1_t7_cascade_deleted_files_cleaned(admin: PgPool) -> R {
     assert_eq!(due, [8, 9]);
     Ok(())
 }
+
+/// P1-T7d2 : un fichier expiré que l'agent envoie pendant le passage de purge n'est pas effacé. La purge attend le
+/// verrou du rattachement, puis relit la ligne : elle porte un message, elle reste (la réponse part avec sa pièce).
+#[sqlx::test]
+async fn ac_p1_t7_draft_purge_spares_file_sent_meanwhile(admin: PgPool) -> R {
+    let aisha = agent(&admin, AISHA).await?;
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    let file = add_at(&pool, &aisha, c, 1, NOW - 8 * DAY).await?;
+    let mut sending = admin.begin().await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    VALUES ($1::uuid, 'public_reply', $2::uuid, 'x', 'queued') RETURNING id)
+         UPDATE reply_files SET message_id = (SELECT id FROM m) WHERE id = $3::uuid",
+    )
+    .bind(c.to_string())
+    .bind(AISHA)
+    .bind(&file)
+    .execute(&mut *sending)
+    .await?;
+    let purge = {
+        let (pool, now) = (pool.clone(), now()?);
+        tokio::spawn(async move { reply_files::expire_drafts(&pool, now).await })
+    };
+    // La purge est arrêtée sur le verrou de la ligne avant que l'envoi ne soit validé.
+    let mut waiting = false;
+    for _ in 0..200 {
+        let blocked: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM reply_files%'")
+                .fetch_one(&admin)
+                .await?;
+        if blocked > 0 {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(waiting, "la purge n'a pas attendu le verrou");
+    sending.commit().await?;
+    assert_eq!(purge.await??, 0);
+    let left: Option<String> = sqlx::query_scalar("SELECT message_id::text FROM reply_files WHERE id = $1::uuid")
+        .bind(&file)
+        .fetch_optional(&admin)
+        .await?
+        .flatten();
+    assert!(left.is_some(), "le fichier parti avec la réponse est gardé");
+    Ok(())
+}

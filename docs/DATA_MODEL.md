@@ -511,7 +511,8 @@ CREATE TABLE drafts (
 -- État : Existe (migration 0060, P1-T7d1). Fichiers qu'un agent joint à sa réponse, privés à lui jusqu'à l'envoi
 -- (`message_id` NULL) ; contenu dans le stockage des blobs, supprimé seulement si plus rien ne l'utilise (verrou de
 -- l'empreinte, comme `attachments`). Au plus REPLY_FILES_MAX (5) par agent et par demande, 15 Mio en tout, vérifiés sous
--- verrou. Rattachés au message à la mise en file de la réponse, dans sa transaction (migration 0061, P1-T7d2) ; un
+-- verrou. Rattachés au message à la mise en file de la réponse, dans sa transaction (migration 0061, P1-T7d2) ; rendus
+-- au brouillon (message_id NULL) par l'annulation ou un échec définitif, pas par un résultat inconnu ; un
 -- fichier jamais envoyé est effacé après REPLY_FILE_DRAFT_RETENTION (7 jours).
 CREATE TABLE reply_files (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),

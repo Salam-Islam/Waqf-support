@@ -48,6 +48,12 @@ pub enum RepoError {
     /// L'agent à assigner est inconnu, désactivé ou `viewer` au moment de l'écriture : rien n'est écrit.
     #[error("agent non assignable")]
     AssigneeUnavailable,
+    /// Réponse avec fichiers joints (P1-T7d2) : le lot trouvé sous le verrou n'est pas celui que l'agent a vu.
+    #[error("fichiers joints modifiés depuis l'affichage")]
+    FilesChanged,
+    /// Réponse avec fichiers joints (P1-T7d2) : le lot dépasse `REPLY_FILES_MAX` ou `REPLY_FILES_TOTAL_MAX_BYTES`.
+    #[error("fichiers joints au-delà des bornes")]
+    FilesTooLarge,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
     Database { sqlstate: Option<String> },

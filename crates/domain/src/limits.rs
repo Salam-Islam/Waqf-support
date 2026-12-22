@@ -448,6 +448,18 @@ pub const UNPROCESSED_EMAILS_PAGE_MAX: u16 = 200;
 pub const TEAM_PAGE_MAX: u16 = 500;
 /// Envoi SMTP : durée maximale d'une session entière (connexion, chiffrement, identification, message), en secondes.
 pub const SMTP_SESSION_TIMEOUT_SECS: u64 = 120;
+/// Envoi SMTP (P1-T7d2) : débit le plus faible admis pour le message ; chaque tranche ajoute une seconde à la session.
+pub const SMTP_MIN_BYTES_PER_SEC: usize = 256 * KIB;
+/// Envoi SMTP : durée maximale d'une session, message de 25 Mio compris ; une minute sous `OUTBOX_LEASE_SECS`, pour
+/// noter l'issue avant qu'un autre travailleur puisse reprendre la ligne.
+pub const SMTP_SESSION_MAX_SECS: u64 = 240;
+
+/// Durée maximale de la session SMTP pour un message de `raw_len` octets, en secondes (P1-T7d2).
+/// Base `SMTP_SESSION_TIMEOUT_SECS`, plus une seconde par `SMTP_MIN_BYTES_PER_SEC` octets, bornée à `SMTP_SESSION_MAX_SECS`.
+pub fn smtp_session_secs(raw_len: usize) -> u64 {
+    let extra = u64::try_from(raw_len / SMTP_MIN_BYTES_PER_SEC).unwrap_or(u64::MAX);
+    SMTP_SESSION_TIMEOUT_SECS.saturating_add(extra).min(SMTP_SESSION_MAX_SECS)
+}
 
 /// Détection de langue (P1-T13c) : lettres au moins, objet et texte nouveau réunis ; en dessous, langue inconnue.
 pub const LANGUAGE_MIN_LETTERS: usize = 20;
@@ -500,8 +512,8 @@ pub const RESPONSE_LANGUAGES_MAX: usize = 30;
 /// ne la baisser (comme `SNOOZE_CHOICES_SECS`) qu'avec une migration qui réécrit les actions stockées (DECISIONS).
 pub const RESPONSE_ACTION_TAGS_MAX: usize = 5;
 /// Formulaire de réponse (P1-T12e2) : `version`, `body`, `confirm`, puis les actions d'une macro (étiquettes,
-/// assignation, statut) ; au-delà, refusé.
-pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2;
+/// assignation, statut) et les fichiers joints vus (`file`, P1-T7d2) ; au-delà, refusé.
+pub const REPLY_FORM_MAX_FIELDS: usize = 3 + RESPONSE_ACTION_TAGS_MAX + 2 + REPLY_FILES_MAX;
 /// Écran « Réponses » : lignes montrées au plus (au-delà, la liste le dit ; la recherche viendra avec la palette).
 pub const RESPONSE_LIST_MAX: usize = 500;
 /// Formulaire d'une réponse : titre, texte et texte d'email encodés (un caractère peut prendre 12 octets).

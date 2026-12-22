@@ -378,7 +378,8 @@ droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une a
 l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
 en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
-À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2) ; `jobs::outbox` relit chaque
+À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
+formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif les rendent au brouillon ; `jobs::outbox` relit chaque
 contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Un contenu absent ou différent :
 rien ne part, échec `attachment_missing` ; stockage illisible : nouvel essai (`attachment_unavailable`). Les fichiers jamais
 envoyés sont effacés après 7 jours, et un contenu sans ligne (retrait, cascade, rangement sans ligne) est supprimé par la purge
@@ -871,7 +872,7 @@ Présent en partie seulement :
 - **Effacement d'un contact (RGPD)** : la colonne `contacts.erased_at`, la table `inbound_purges` et l'exception du déclencheur de l'outbox existent (migration `0027`), aucun code ne les utilise.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
-- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » ne les rend pas encore au brouillon (ils restent avec la réponse annulée) et la réponse envoyée ne les montre pas encore (P1-T7d3).
+- **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :

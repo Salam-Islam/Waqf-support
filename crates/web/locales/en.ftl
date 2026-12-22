@@ -135,6 +135,8 @@ presence-composing = is writing a reply…
 reply-closed = This conversation is closed or marked as spam: reopen it before replying.
 reply-no-mailbox = This conversation has no mailbox to send from.
 reply-no-recipient = The contact has no usable email address.
+reply-files-changed = The attached files have changed since this page was shown: check the list under the field, then send again.
+reply-files-too-large = The attached files exceed the limit (5 files, 15 MiB in total): remove some before sending.
 
 action-resolve = Resolve
 action-reopen = Reopen

@@ -548,3 +548,23 @@ proptest! {
         prop_assert_eq!(found, expected);
     }
 }
+
+/// P1-T7d2 : pour les logiciels qui ne lisent pas `filename*` (RFC 2231), `Content-Type` porte aussi un `name` ASCII :
+/// le nom lui-même s'il est tout en ASCII, sinon `piece-jointe.<extension du type>`. Les deux se relisent.
+#[test]
+fn ac_p1_t7_reply_file_has_ascii_fallback_name() -> R<()> {
+    let f = fixture("fr", "Voici.")?;
+    let accented = FileName::clean(Some("écran du téléphone.png"), FileKind::Png);
+    let ascii = FileName::clean(Some("plan-salle (2).pdf"), FileKind::Pdf);
+    let files = [
+        ReplyAttachment { name: &accented, kind: FileKind::Png, content: PNG },
+        ReplyAttachment { name: &ascii, kind: FileKind::Pdf, content: PDF },
+    ];
+    let raw = text(&build(&f, |r| r.files = &files)?)?.replace("\r\n ", " ");
+    assert!(raw.contains("Content-Type: image/png; name=\"piece-jointe.png\""), "{raw}");
+    assert!(raw.contains("Content-Type: application/pdf; name=\"plan-salle (2).pdf\""), "{raw}");
+    let parsed = MessageParser::default().parse(raw.as_bytes()).ok_or("illisible")?;
+    let names: Vec<Option<&str>> = parsed.attachments().map(|a| a.attachment_name()).collect();
+    assert_eq!(names, [Some(accented.as_str()), Some(ascii.as_str())], "filename* reste le nom lu");
+    Ok(())
+}

@@ -40,6 +40,8 @@ pub struct QueuedReply<'a> {
     pub actions: &'a MacroActions,
     /// Délai d'annulation de l'instance (configuration) : la ligne d'outbox ne part pas avant sa fin.
     pub cancel: CancelWindow,
+    /// Identifiants des fichiers joints que l'agent a vus sous le champ (P1-T7d2) : le lot doit être celui-là.
+    pub files: &'a [String],
 }
 
 /// Refusée sans boîte (`NoMailbox`) ou sans email utilisable du contact (`NoRecipient`), avant toute écriture.
@@ -114,7 +116,7 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
         .await?;
     }
     // Les fichiers joints par l'auteur partent avec elle (P1-T7d2).
-    crate::reply_files::attach(&mut tx, *author, reply.decided.conversation(), *message).await?;
+    crate::reply_files::attach(&mut tx, *author, reply.decided.conversation(), *message, reply.files).await?;
     // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
     crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
     tx.commit().await?;
@@ -233,6 +235,8 @@ pub async fn cancel_queued(
         .bind(message.to_string())
         .execute(&mut *tx)
         .await?;
+    // Les fichiers joints reviennent au brouillon de l'auteur, avec le texte (P1-T7d2).
+    crate::reply_files::release(&mut tx, &message.to_string()).await?;
     let entry = AuditEntry {
         actor: AuditActor::Agent(cap.agent()),
         action: AuditCode::from_static("reply.cancelled").map_err(|_| RepoError::Corrupt)?,

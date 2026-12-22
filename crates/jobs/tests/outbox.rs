@@ -828,3 +828,47 @@ async fn ac_p1_t7_worker_refuses_file_of_other_type(pool: PgPool) -> TestResult 
     assert_eq!(state(&pool).await?, (Some("attachment_missing".to_owned()), "failed".to_owned()));
     Ok(())
 }
+
+/// Stockage en panne : toute lecture rend `Unavailable`.
+#[derive(Clone)]
+struct DownBlobs;
+
+impl domain::ports::BlobStore for DownBlobs {
+    fn put(&self, _: &[u8]) -> Result<domain::ports::RawSha256, domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+    fn get(&self, _: domain::ports::RawSha256) -> Result<Option<Vec<u8>>, domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+    fn delete(&self, _: domain::ports::RawSha256) -> Result<(), domain::ports::BlobError> {
+        Err(domain::ports::BlobError::Unavailable)
+    }
+}
+
+/// P1-T7d2 : stockage des fichiers momentanément illisible : rien ne part, la ligne est reprise au barème du réseau
+/// (`attachment_unavailable`), le message reste en file ; au dernier essai, échec définitif sans aucun envoi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_worker_retries_when_store_unavailable(pool: PgPool) -> TestResult {
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    attach(&pool, None, "reçu.pdf", "application/pdf", PDF).await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    let mut at = T0;
+    let mut outcomes = Vec::new();
+    for _ in 0..domain::limits::OUTBOX_MAX_ATTEMPTS {
+        let now = Timestamp::from_unix_micros(at)?;
+        outcomes.push(run_once(&app, keys.signer(), &prefix, Some(&DownBlobs), open, now).await?);
+        if outcomes.len() == 1 {
+            assert_eq!(state(&pool).await?, (Some("attachment_unavailable".to_owned()), "queued".to_owned()));
+        }
+        at += 3_601_000_000;
+    }
+    let last = outcomes.pop();
+    assert!(outcomes.iter().all(|o| *o == Outcome::Retry), "{outcomes:?}");
+    assert_eq!(last, Some(Outcome::Failed));
+    assert!(fake.calls().is_empty(), "jamais d'envoi sans la pièce");
+    assert_eq!(state(&pool).await?, (Some("attachment_unavailable".to_owned()), "failed".to_owned()));
+    Ok(())
+}

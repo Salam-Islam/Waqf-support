@@ -37,7 +37,8 @@ pub(crate) fn fields(form: &[u8]) -> Option<(String, String, bool)> {
     if all.len() > limits::REPLY_FORM_MAX_FIELDS {
         return None;
     }
-    let pairs: Vec<_> = all.into_iter().filter(|(key, _)| !key.starts_with(MACRO_PREFIX)).collect();
+    let pairs: Vec<_> =
+        all.into_iter().filter(|(key, _)| !key.starts_with(MACRO_PREFIX) && key != FILE_FIELD).collect();
     let one = |name: &str| {
         let mut found = pairs.iter().filter(|(key, _)| key == name);
         match (found.next(), found.next()) {
@@ -77,6 +78,19 @@ fn macro_fields(form: &[u8]) -> Option<MacroActions> {
     }
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     MacroActions::parse(&tags, assign.as_deref(), status.as_deref()).ok()
+}
+
+/// Un fichier joint vu sous le champ (P1-T7d2, `reply_files.html`) : son identifiant, un champ par fichier.
+const FILE_FIELD: &str = "file";
+
+/// Les fichiers joints que l'agent a vus ; `None` au-delà de `REPLY_FILES_MAX` champs.
+fn file_fields(form: &[u8]) -> Option<Vec<String>> {
+    let files: Vec<String> = url::form_urlencoded::parse(form)
+        .take(limits::REPLY_FORM_MAX_FIELDS)
+        .filter(|(key, _)| key == FILE_FIELD)
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    (files.len() <= limits::REPLY_FILES_MAX).then_some(files)
 }
 
 /// Version renvoyée par le formulaire : chiffres seulement (ni signe ni espace).
@@ -190,6 +204,7 @@ pub(crate) async fn post(
     let Some(actions) = macro_fields(&form) else {
         return status(&state, &headers, StatusCode::UNPROCESSABLE_ENTITY, "reply-macro-invalid");
     };
+    let Some(files) = file_fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     let now = state.clock.now();
     let queued = async {
         let Some(id) = find(&state.pool, number).await? else {
@@ -222,7 +237,14 @@ pub(crate) async fn post(
         }
         queue_public_reply(
             &state.pool,
-            QueuedReply { decided: &decided, body: &body, now, cancel: state.settings.reply_cancel, actions: &actions },
+            QueuedReply {
+                decided: &decided,
+                body: &body,
+                now,
+                cancel: state.settings.reply_cancel,
+                actions: &actions,
+                files: &files,
+            },
         )
         .await?;
         Ok::<_, RepoError>(Outcome::Queued)
@@ -246,6 +268,9 @@ pub(crate) async fn post(
         }
         Err(RepoError::NoMailbox) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-mailbox"),
         Err(RepoError::NoRecipient) => refused(StatusCode::UNPROCESSABLE_ENTITY, "reply-no-recipient"),
+        // La liste sous le champ se relit (`waqf-compose.js`) : l'agent voit ce qui partirait avant de renvoyer.
+        Err(RepoError::FilesChanged) => refused(StatusCode::CONFLICT, "reply-files-changed"),
+        Err(RepoError::FilesTooLarge) => refused(StatusCode::CONFLICT, "reply-files-too-large"),
         Err(error) => {
             tracing::error!(%error, "réponse non mise en file");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

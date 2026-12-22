@@ -223,14 +223,38 @@ async fn needed(conn: &mut PgConnection, sha: RawSha256) -> Result<bool, RepoErr
 }
 
 /// À la mise en file d'une réponse (P1-T7d2), dans sa transaction : les fichiers que l'auteur a joints sur cette demande
-/// partent avec le message `message`. Sous le verrou du lot : un ajout simultané part avec elle ou reste au brouillon.
+/// partent avec le message `message`. Sous le verrou du lot, le lot trouvé doit être exactement `seen`, celui que
+/// l'agent a vu (`FilesChanged` sinon : ajout dans un autre onglet, retrait, purge) et tenir dans les bornes
+/// (`FilesTooLarge` : fichiers rendus par une annulation pendant que l'agent en joignait d'autres).
 pub(crate) async fn attach(
     conn: &mut PgConnection,
     author: AgentId,
     conversation: ConversationId,
     message: MessageId,
+    seen: &[String],
 ) -> Result<(), RepoError> {
     lock_batch(conn, author, conversation).await?;
+    let found: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT id::text, size_bytes FROM reply_files
+          WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND message_id IS NULL",
+    )
+    .bind(conversation.to_string())
+    .bind(author.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+    let mut seen: Vec<&str> = seen.iter().map(String::as_str).collect();
+    ids.sort_unstable();
+    seen.sort_unstable();
+    seen.dedup();
+    if ids != seen {
+        return Err(RepoError::FilesChanged);
+    }
+    let total = found.iter().map(|(_, size)| *size).sum::<i64>();
+    let max_total = i64::try_from(limits::REPLY_FILES_TOTAL_MAX_BYTES).map_err(|_| RepoError::Corrupt)?;
+    if found.len() > limits::REPLY_FILES_MAX || total > max_total {
+        return Err(RepoError::FilesTooLarge);
+    }
     sqlx::query(
         "UPDATE reply_files SET message_id = $3::uuid
           WHERE conversation_id = $1::uuid AND agent_id = $2::uuid AND message_id IS NULL",
@@ -240,6 +264,27 @@ pub(crate) async fn attach(
     .bind(message.to_string())
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Rend au brouillon de son auteur les fichiers du message `message` (annulation, échec définitif ; P1-T7d2), sous le
+/// verrou du lot, dans la transaction de l'appelant.
+pub(crate) async fn release(conn: &mut PgConnection, message: &str) -> Result<(), RepoError> {
+    let owner: Option<(String, String)> = sqlx::query_as(
+        "SELECT author_agent_id::text, conversation_id::text FROM messages
+          WHERE id = $1::uuid AND author_agent_id IS NOT NULL",
+    )
+    .bind(message)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((author, conversation)) = owner else { return Ok(()) };
+    let author = AgentId::parse(&author).map_err(|_| RepoError::Corrupt)?;
+    let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
+    lock_batch(conn, author, conversation).await?;
+    sqlx::query("UPDATE reply_files SET message_id = NULL WHERE message_id = $1::uuid")
+        .bind(message)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -255,10 +300,13 @@ pub struct Cleanup {
 pub async fn expire_drafts(pool: &PgPool, now: Timestamp) -> Result<u64, RepoError> {
     let before = now.checked_sub(limits::REPLY_FILE_DRAFT_RETENTION).map_err(|_| RepoError::Corrupt)?;
     let done = sqlx::query(
-        "DELETE FROM reply_files WHERE id IN (
-           SELECT id FROM reply_files
-            WHERE message_id IS NULL AND created_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
-            ORDER BY created_at, id LIMIT $2)",
+        // Condition répétée dehors : un fichier rattaché pendant le passage (la ligne est relue après le verrou de
+        // `attach`) n'est plus un brouillon et reste.
+        "DELETE FROM reply_files
+          WHERE message_id IS NULL AND created_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+            AND id IN (SELECT id FROM reply_files
+                        WHERE message_id IS NULL AND created_at < 'epoch'::timestamptz + $1 * interval '1 microsecond'
+                        ORDER BY created_at, id LIMIT $2)",
     )
     .bind(before.as_unix_micros())
     .bind(i64::from(limits::ATTACHMENT_PURGE_BATCH_MAX))

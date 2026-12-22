@@ -140,6 +140,7 @@ async fn ac_p1_t12_draft_cleared_when_reply_queued(pool: PgPool) -> R {
             now: at(10)?,
             cancel: domain::reply::CancelWindow::default(),
             actions: &MacroActions::none(),
+            files: &[],
         },
     )
     .await?;
