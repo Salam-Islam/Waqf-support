@@ -88,7 +88,10 @@ fn ac_p0_t2_limits_match_docs() {
         (256, 200, 8)
     ); // P1-T8c
     assert_eq!((limits::EVENTS_STREAM_MAX_SECS, limits::EVENTS_KEEPALIVE_SECS), (300, 25)); // P1-T8c
-    assert_eq!(limits::EVENTS_SESSION_RECHECK, Duration::from_secs(30)); // P2-T21b
+    assert_eq!(
+        (limits::EVENTS_SESSION_RECHECK, limits::EVENTS_SESSION_SPREAD),
+        (Duration::from_secs(30), Duration::from_millis(250))
+    ); // P2-T21b
 }
 
 /// P1-T7d1 : fichiers joints à une réponse. Une fois encodés en base64 (4 octets pour 3, lignes de 76 caractères et

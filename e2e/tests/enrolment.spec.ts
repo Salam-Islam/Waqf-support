@@ -3990,3 +3990,60 @@ test("ac_p1_t7_sent_files_shown_and_returned_e2e", async ({ browser }, info) => 
     await context.close();
   }
 });
+
+test("ac_p2_t21b_live_stream_retried_after_outage", async ({ browser }, info) => {
+  // P2-T21b : base en panne plusieurs minutes (500 à chaque ouverture du flux). Le temps réel ne s'éteint pas : la page
+  // continue d'essayer, au plus une fois par minute environ, et reprend seule.
+  const number = replyableConversation("Panne du temps réel");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.clock.install();
+  let tries = 0;
+  await tab.route("**/events", (route) => {
+    tries += 1;
+    return tries <= 9 ? route.fulfill({ status: 500, body: "" }) : route.continue();
+  });
+  const back = tab.waitForResponse((r) => r.url().endsWith("/events") && r.status() === 200);
+  await tab.goto(`/c/WS-${number}`);
+  await expect.poll(() => tries).toBeGreaterThan(0);
+  for (let minutes = 0; minutes < 14 && tries < 10; minutes += 1) {
+    await tab.clock.runFor(65000);
+    await tab.waitForTimeout(150); // la réponse du réseau, elle, prend un temps réel
+  }
+  expect(tries).toBe(10);
+  await back;
+  await context.close();
+});
+
+test("ac_p2_t21b_saved_draft_does_not_hold_the_page", async ({ browser }, info) => {
+  // P2-T21b : session finie. Un brouillon que le serveur vient d'enregistrer, ou l'autre texte d'une autre demande, ne
+  // retient pas la page ; l'autre texte de cette demande-ci, si : il n'existe que dans l'onglet.
+  const number = replyableConversation("Brouillon enregistré");
+  const here = `/c/WS-${number}`;
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const row = sql("SELECT encode(id_hash, 'hex') FROM sessions WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT 1");
+  const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${row}', 'hex')`);
+  const act = async (other: string) => {
+    await tab.evaluate((where) => {
+      const owner = document.querySelector<HTMLFormElement>("form.reply")?.dataset.owner ?? "";
+      window.sessionStorage.setItem(`waqf.others:${owner}:${where}`, JSON.stringify(["autre texte"]));
+    }, other);
+    revoke("now()");
+    await tab.locator("#fiche > summary").click();
+    await tab.locator("#triage-priority").selectOption("high");
+    await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button").first().click();
+  };
+  await tab.goto(here);
+  const drafted = tab.waitForResponse((r) => r.url().endsWith("/draft") && r.status() === 204, { timeout: 15000 });
+  await tab.locator("#reply-body").fill("Réponse enregistrée");
+  await drafted;
+  await act("/c/WS-1");
+  await tab.waitForURL("**/login?next=*");
+  revoke("NULL");
+  await tab.goto(here);
+  await expect(tab.locator("#reply-body")).toHaveValue("Réponse enregistrée");
+  await act(here);
+  await expect(tab.locator("#request-error p")).toContainText("Votre session est terminée");
+  expect(new URL(tab.url()).pathname).toBe(here);
+  revoke("NULL");
+  await context.close();
+});

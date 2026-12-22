@@ -17,12 +17,14 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use domain::ports::SecretRng;
 use domain::{AgentId, limits};
 use store::realtime::Change;
 use store::sessions::{Activity, SessionHash};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
+use crate::os_rng::OsSecretRng;
 use crate::session::{Background, Signed};
 use crate::{AppState, no_store};
 
@@ -70,6 +72,15 @@ fn event(change: Change) -> Event {
     }
 }
 
+/// Attente au hasard avant de relire la session, `EVENTS_SESSION_SPREAD` au plus. Sans aléa : aucune attente.
+fn spread(rng: &mut impl SecretRng) -> Duration {
+    let mut raw = [0; 2];
+    if rng.fill_secret(&mut raw).is_err() {
+        return Duration::ZERO;
+    }
+    limits::EVENTS_SESSION_SPREAD * u32::from(u16::from_be_bytes(raw)) / u32::from(u16::MAX)
+}
+
 /// La session vaut-elle encore ? Une lecture impossible ferme aussi le flux : la page le rouvre d'elle-même.
 async fn still_open(state: &AppState, session: &SessionHash) -> bool {
     let read = async {
@@ -114,8 +125,15 @@ pub(crate) async fn stream(
             let (state, session) = &*context;
             let now = state.clock.now();
             let fresh = now.duration_since(read_at).is_some_and(|age| age < limits::EVENTS_SESSION_RECHECK);
-            if !fresh && !still_open(state, session).await {
-                return None;
+            if !fresh {
+                let wait = spread(&mut OsSecretRng);
+                let usable = tokio::select! {
+                    usable = async { tokio::time::sleep(wait).await; still_open(state, session).await } => usable,
+                    _ = closing.wait_for(|closed| *closed) => return None,
+                };
+                if !usable {
+                    return None;
+                }
             }
             let read_at = if fresh { read_at } else { now };
             Some((Ok::<_, Infallible>(event(change)), (changes, closing, place, read_at)))
@@ -123,4 +141,29 @@ pub(crate) async fn stream(
     });
     let keep = KeepAlive::new().interval(Duration::from_secs(limits::EVENTS_KEEPALIVE_SECS));
     no_store(Sse::new(events).keep_alive(keep).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use domain::ports::SecretRngError;
+
+    use super::*;
+
+    struct Fixed(Option<u8>);
+
+    impl SecretRng for Fixed {
+        fn fill_secret(&mut self, buf: &mut [u8]) -> Result<(), SecretRngError> {
+            buf.fill(self.0.ok_or(SecretRngError::Unavailable)?);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ac_p2_t21b_stream_session_reads_are_spread() {
+        assert_eq!(spread(&mut Fixed(Some(0))), Duration::ZERO);
+        assert_eq!(spread(&mut Fixed(Some(u8::MAX))), limits::EVENTS_SESSION_SPREAD);
+        let half = spread(&mut Fixed(Some(0x80)));
+        assert!(half > limits::EVENTS_SESSION_SPREAD / 3 && half < limits::EVENTS_SESSION_SPREAD * 2 / 3, "{half:?}");
+        assert_eq!(spread(&mut Fixed(None)), Duration::ZERO, "sans aléa, pas d'attente");
+    }
 }

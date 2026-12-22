@@ -355,6 +355,9 @@
           lastVersion = version;
           conflict = false;
           setBase({ at, saved: true });
+          // Comme une page relue : ce brouillon est sur le serveur (lu par `losesText` de waqf-htmx.js).
+          const area = field();
+          if (area) Object.assign(area.dataset, { saved: value, savedAt: at, savedVersion: version });
         }
         // Un autre onglet ou un autre poste a enregistré depuis : rien n'est écrasé, l'agent choisit. Sauf si c'est notre
         // enregistrement précédent, dont la réponse s'était perdue : le suivant repart de lui.

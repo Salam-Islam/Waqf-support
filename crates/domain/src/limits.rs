@@ -419,6 +419,9 @@ pub const EVENTS_KEEPALIVE_SECS: u64 = 25;
 /// Session d'un flux `/events` : relue avant une annonce si la dernière lecture a au moins cet âge (P2-T21b). Une session
 /// révoquée ne reçoit donc plus rien au-delà.
 pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
+/// Attente au hasard, au plus, avant cette lecture : un changement réveille tous les flux au même instant. L'annonce
+/// reste sous les 2 s d'AC-INBOX-1.
+pub const EVENTS_SESSION_SPREAD: Duration = Duration::from_millis(250);
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).

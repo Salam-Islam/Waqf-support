@@ -23,7 +23,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-htmx.js",
-        integrity: "sha384-HbfJpVqcFAhoB3ISvnQ9i3DT8d9ZNQwxzs2x7O58d0cs+O6FQHm7NK7V1YYqI8km",
+        integrity: "sha384-6mjxE8Fz3R3jjlKZi4OqPG2Cgvy8tbbLW85j4rVvgAK2NWqEb3EsZCdcN1zfM6pP",
         body: include_bytes!("../static/waqf-htmx.js"),
     },
     Asset {
@@ -38,7 +38,7 @@ pub(crate) const SCRIPTS: [Asset; 9] = [
     },
     Asset {
         name: "waqf-compose.js",
-        integrity: "sha384-4nEs8vzkxrZRobInCWnNq2fDaPb236Cbe0eO+Ym4WvcUwce/4EDRGddBPq6XQkDo",
+        integrity: "sha384-4xnYBGXNnVOLwIWfVAqQQVmXsXa26zI3E+DVs9iDT4imRsYOv3ZpL+HUOvLgKZk/",
         body: include_bytes!("../static/waqf-compose.js"),
     },
     Asset {
