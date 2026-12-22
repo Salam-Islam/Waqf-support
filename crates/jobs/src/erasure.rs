@@ -6,7 +6,7 @@
 //! 2. **Rejeu** : tout identifiant de la liste dont le contact existe sans être effacé (base restaurée) est effacé de
 //!    nouveau, avec la ligne d'audit `contact.erasure.replayed`, dans l'ordre de la liste. Un refus passager (réponse en
 //!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
-//!    de suite, il lève une alerte.
+//!    de suite, il lève une alerte. Un échec durable sur un contact est sauté avec une alerte, sans arrêter le reste.
 //! 3. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
@@ -47,8 +47,6 @@ pub enum PassError {
     Store(#[from] RepoError),
     #[error(transparent)]
     Blob(#[from] BlobError),
-    #[error(transparent)]
-    Erasure(#[from] ErasureError),
 }
 
 /// La liste des contacts effacés, hors de la base.
@@ -64,16 +62,24 @@ impl ErasureList {
     }
 
     /// Ajoute ces identifiants en fin de fichier (créé en 0600, dans le dossier des bruts déjà vérifié au démarrage :
-    /// rien pour les « autres »), puis synchronise : au retour, ils sont sur le disque.
+    /// rien pour les « autres »), puis synchronise : au retour, ils sont sur le disque. À la création, le dossier l'est
+    /// aussi (comme `FsBlobStore::delete`) : le nom du fichier survit à une coupure.
     pub fn append(&self, ids: &[ContactId]) -> Result<(), ListError> {
         let text: String = ids.iter().map(|id| format!("{id}\n")).collect();
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&self.path)
-            .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
-            .map_err(|_| ListError::Io)
+        let (mut file, created) = match OpenOptions::new().append(true).open(&self.path) {
+            Ok(file) => (file, false),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let file = OpenOptions::new().append(true).create_new(true).mode(0o600).open(&self.path);
+                (file.map_err(|_| ListError::Io)?, true)
+            }
+            Err(_) => return Err(ListError::Io),
+        };
+        file.write_all(text.as_bytes()).and_then(|()| file.sync_all()).map_err(|_| ListError::Io)?;
+        if created {
+            let dir = self.path.parent().ok_or(ListError::Io)?;
+            File::open(dir).and_then(|dir| dir.sync_all()).map_err(|_| ListError::Io)?;
+        }
+        Ok(())
     }
 
     /// Les identifiants de la liste (vide si elle n'existe pas encore) et le nombre de lignes illisibles, ignorées.
@@ -111,8 +117,9 @@ pub struct Pass {
     pub cleaned: usize,
 }
 
-/// Un passage : liste, rejeu, puis stockage. Une base qui refuse ou une liste illisible l'arrête (refait au passage
-/// suivant) ; un contact retardé (réponse en file) ou un fichier qui résiste est journalisé et les suivants sont traités.
+/// Un passage : liste et rejeu, puis stockage. Un échec de la liste (illisible, trop grande, base) n'arrête pas la
+/// suppression des fichiers : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé (réponse
+/// en file) ou en échec durable, ou un fichier qui résiste, est journalisé et les suivants sont traités.
 pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -120,6 +127,22 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     now: Timestamp,
 ) -> Result<Pass, PassError> {
     let mut done = Pass::default();
+    let listing = replay(pool, list, now, &mut done).await;
+    for sha in erasure::due_blobs(pool).await? {
+        match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
+            Ok(()) => done.cleaned += 1,
+            // Un fichier qui résiste n'arrête pas les autres ; la base, si.
+            Err(PassError::Blob(error)) => {
+                tracing::warn!(%error, "contenu effacé non supprimé, nouvel essai au prochain passage")
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    listing.map(|()| done)
+}
+
+/// Copie dans la liste les effacés qui n'y sont pas, puis la rejoue, dans l'ordre de la liste.
+async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &mut Pass) -> Result<(), PassError> {
     let unlisted = erasure::unlisted(pool).await?;
     if !unlisted.is_empty() {
         list.append(&unlisted)?;
@@ -141,21 +164,13 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
             }
             // Sauté : les suivants passent (pas de famine), repris au passage suivant.
             Err(ErasureError::Busy) => done.busy += 1,
-            // Base, audit : le passage s'arrête (refait au suivant, ligne « passage » en échec).
-            Err(error) => return Err(error.into()),
-        }
-    }
-    for sha in erasure::due_blobs(pool).await? {
-        match erasure::clean_blob(pool, sha, async |sha| remove(blobs, sha).await.map_err(PassError::from)).await {
-            Ok(()) => done.cleaned += 1,
-            // Un fichier qui résiste n'arrête pas les autres ; la base, si.
-            Err(PassError::Blob(error)) => {
-                tracing::warn!(%error, "contenu effacé non supprimé, nouvel essai au prochain passage")
+            // Échec durable (base, audit) : ce contact est sauté avec une alerte, les suivants et le nettoyage passent.
+            Err(error) => {
+                tracing::error!(%error, "effacement à rejouer en échec : contact sauté, nouvel essai au prochain passage")
             }
-            Err(error) => return Err(error),
         }
     }
-    Ok(done)
+    Ok(())
 }
 
 async fn remove<B: BlobStore + Clone + Send + 'static>(blobs: &B, sha: RawSha256) -> Result<(), BlobError> {
