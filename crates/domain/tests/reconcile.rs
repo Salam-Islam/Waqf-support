@@ -5,7 +5,8 @@ use domain::limits::{
 };
 use domain::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
 use domain::reconcile::{
-    Compared, Listing, PendingMark, Seen, Window, carry, check_listed, compare, fetch_sets, imap_date, search_date, window,
+    Compared, Listing, PendingMark, Seen, Window, carry, check_listed, compare, fetch_sets, imap_date, search_date,
+    window,
 };
 use domain::timestamp::Timestamp;
 
@@ -248,7 +249,10 @@ fn ac_p2_t10_pending_mark_is_carried() -> R {
     assert_eq!(carry(&seven, None, None, None), None);
     // Renuméroté : le repère prend le plus grand UID du dossier (UIDNEXT − 1), ou à défaut le plus grand listé, ou 1.
     assert_eq!(carry(&folder(8, Some(400))?, None, None, Some(held)), Some(mark(8, 400, at(10)?)?));
-    assert_eq!(carry(&folder(8, Some(400))?, None, Some(mark(8, 9, at(50)?)?), Some(held)), Some(mark(8, 400, at(10)?)?));
+    assert_eq!(
+        carry(&folder(8, Some(400))?, None, Some(mark(8, 9, at(50)?)?), Some(held)),
+        Some(mark(8, 400, at(10)?)?)
+    );
     assert_eq!(carry(&folder(8, None)?, None, Some(mark(8, 9, at(50)?)?), Some(held)), Some(mark(8, 9, at(10)?)?));
     assert_eq!(carry(&folder(8, None)?, None, None, Some(held)), Some(mark(8, 1, at(10)?)?));
     // Une relève qui a adopté la nouvelle numérotation sans aller jusqu'au bout le garde ; jusqu'au bout, il tombe.

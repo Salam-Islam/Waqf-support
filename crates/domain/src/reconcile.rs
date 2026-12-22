@@ -10,10 +10,12 @@ use crate::timestamp::Timestamp;
 
 /// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID, son `Message-ID`
 /// normalisé comme à la réception (sans `<>`, partie droite en minuscules) s'il en a un, et sa date d'arrivée dans la
-/// boîte (`INTERNALDATE`) si le serveur la donne.
+/// boîte (`INTERNALDATE`) si le serveur la donne. `last_uid` : le plus grand UID du dossier entier (UIDNEXT − 1), même
+/// hors de la période, si le serveur le donne et que le dossier n'est pas vide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub uid_validity: UidValidity,
+    pub last_uid: Option<ImapUid>,
     pub emails: Vec<(ImapUid, Option<String>, Option<Timestamp>)>,
 }
 

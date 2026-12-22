@@ -384,7 +384,11 @@ impl MailboxListing for Racing {
         .execute(&self.0)
         .await
         .map_err(|_| SourceError::Protocol)?;
-        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, last_uid: None, emails: Vec::new() })
+        Ok(Listing {
+            uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?,
+            last_uid: None,
+            emails: Vec::new(),
+        })
     }
 }
 
@@ -565,7 +569,11 @@ struct Advancing(PgPool);
 impl MailboxListing for Advancing {
     async fn list_since(&mut self, _folder: MailFolder, _since: Timestamp) -> Result<Listing, SourceError> {
         sqlx::query("UPDATE mailboxes SET last_uid = 3").execute(&self.0).await.map_err(|_| SourceError::Protocol)?;
-        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, last_uid: None, emails: Vec::new() })
+        Ok(Listing {
+            uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?,
+            last_uid: None,
+            emails: Vec::new(),
+        })
     }
 }
 

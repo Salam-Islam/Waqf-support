@@ -330,8 +330,11 @@ async fn ac_p2_t10_renumbered_canary_probe_is_not_missing() -> R<()> {
         .execute(&pool)
         .await?;
     relève(&app, mailbox, MailFolder::Inbox, 8, 1, 1).await?;
-    let listed =
-        Listing { uid_validity: validity(8)?, last_uid: None, emails: vec![(uid(1)?, Some("probe@example.org".into()), None)] };
+    let listed = Listing {
+        uid_validity: validity(8)?,
+        last_uid: None,
+        emails: vec![(uid(1)?, Some("probe@example.org".into()), None)],
+    };
     let compared = reconcile::compare_folder(&app, mailbox, MailFolder::Inbox, &listed).await?;
     assert_eq!((compared.missing, compared.pending), (vec![], 0));
     Ok(())
