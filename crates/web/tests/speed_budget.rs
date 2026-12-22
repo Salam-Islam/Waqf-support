@@ -56,6 +56,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW_SECS * 1_000_000)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -114,10 +115,12 @@ const REQUEST_SQL: u32 = 16;
 /// Les écrans mesurés et leur budget de requêtes SQL. `{page2}` : la demande qui finit la première page de la vue
 /// *Résolues* triée par dernière activité, d'où part la page suivante. `{last}` et `{last_recent}` : la demande d'où
 /// part la dernière page de cette vue, dans chacun des deux tris (la page la plus loin du début).
-const SCREENS: [(&str, u32); 19] = [
+const SCREENS: [(&str, u32); 21] = [
     ("/inbox", LIST_SQL),
     ("/inbox?view=mentions", LIST_SQL),
     ("/inbox?view=open", LIST_SQL),
+    ("/inbox?view=late", LIST_SQL),
+    ("/inbox?view=soon", LIST_SQL),
     ("/inbox?view=mine", LIST_SQL),
     ("/inbox?view=pending", LIST_SQL),
     ("/inbox?view=resolved", LIST_SQL),

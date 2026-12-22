@@ -28,6 +28,7 @@ use domain::conversation::{ConversationStatus, Outcome, Priority, Trigger, trans
 use domain::decide::{Command, Conversation, Event, State, apply, decide};
 use domain::ports::Rng;
 use domain::role::Role;
+use domain::sla::AutoDelays;
 use domain::{AgentId, ConversationId, Locale, TagId, Timestamp, limits};
 use store::conversation::{Aging, Change, Committed, OutboxKind, RepoError, event_record};
 
@@ -492,7 +493,7 @@ impl World {
             self.system(due.id, Command::WakeSnoozed, false)?;
         }
         for due in self.db(self.repo.due_aged(Aging::Resolved, now, None, limits::WAKE_BATCH_MAX))? {
-            self.system(due.id, Command::AutoClose, true)?;
+            self.system(due.id, Command::AutoClose { delays: AutoDelays::default() }, true)?;
         }
         Ok(())
     }
