@@ -595,6 +595,55 @@ async fn batch(app: &PgPool, fake: &Fake, at: i64) -> Result<u64, Error> {
     Ok(handled)
 }
 
+/// Audit du 22 déc. 2026 (08, T5) : une boîte injoignable, ou qui coupe en plein envoi, coûte une attente par passage, pas
+/// une par réponse. Ses autres réponses attendent sans tentative comptée, celles des autres boîtes partent. Un refus qui
+/// vise un message n'écarte pas sa boîte.
+#[tokio::test]
+async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
+    let refused = SendFailure::Permanent { code: Some(550) };
+    let busy = SendFailure::Transient { code: Some(451) };
+    for (failure, calls, untouched) in [
+        (SendFailure::Network, 2, 2),
+        (SendFailure::Tls, 2, 2),
+        (SendFailure::Unknown, 2, 2),
+        (refused, 4, 0),
+        (busy, 4, 0),
+    ] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        // Trois réponses dans la boîte malade, puis une dans une autre boîte, la dernière de la file.
+        sqlx::raw_sql(
+            "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
+               VALUES ('0190a8f0-0000-7000-8000-0000000000b2', 'autre@example.org', 'reply.example.org', 'imap', 993,
+                       'smtp', 587, 'mailbox-autre');
+             INSERT INTO conversations (id, contact_id, mailbox_id, channel, subject, status, status_since)
+               VALUES ('0190a8f0-0000-7000-8000-0000000000c2', '0190a8f0-0000-7000-8000-0000000000d1',
+                       '0190a8f0-0000-7000-8000-0000000000b2', 'email', 'Autre', 'open', now());
+             WITH m AS (INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+               SELECT ('0190a8f0-0000-7000-8000-0000000000e' || n)::uuid,
+                      ('0190a8f0-0000-7000-8000-0000000000c' || CASE n WHEN 4 THEN 2 ELSE 1 END)::uuid, 'public_reply',
+                      '0190a8f0-0000-7000-8000-00000000000a', 'Suite', 'queued' FROM generate_series(2, 4) n RETURNING *)
+             INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+               SELECT 'send_email', 'send_email:' || id, jsonb_build_object('message_id', id), id, 'epoch',
+                      'epoch'::timestamptz + interval '1 second' * right(id::text, 1)::int FROM m",
+        )
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(failure.clone())]);
+        batch(&app, &fake, T0).await?;
+        let sent = fake.calls();
+        assert_eq!(sent.len(), calls, "{failure:?}");
+        assert_eq!(sent.last().map(|m| m.from.as_str().to_owned()).as_deref(), Some("autre@example.org"));
+        let waiting = "SELECT count(*) FROM outbox WHERE attempts = 0 AND lease_until IS NULL AND dead_at IS NULL";
+        assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, untouched, "{failure:?}");
+        // Écartée pour ce passage seulement.
+        batch(&app, &fake, T0).await?;
+        assert_eq!(sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await?, 0, "{failure:?}");
+    }
+    Ok(())
+}
+
 /// Relecture : les baux échus se classent une fois par passage. Une ligne que la base refuse de classer n'est tentée
 /// qu'une fois et n'empêche pas les autres réponses de partir.
 #[tokio::test]

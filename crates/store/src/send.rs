@@ -24,7 +24,18 @@ pub struct Claimed {
     pub attempts: u32,
 }
 
-pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
+pub async fn claim(pool: &PgPool, cap: &CanRecordSend, now: Timestamp) -> Result<Option<Claimed>, RepoError> {
+    claim_except(pool, cap, now, &[]).await
+}
+
+/// Comme `claim`, sans prendre de réponse des boîtes `aside` (leurs adresses) : celles que ce passage a trouvées
+/// injoignables. Leurs réponses restent en file, sans tentative comptée.
+pub async fn claim_except(
+    pool: &PgPool,
+    _cap: &CanRecordSend,
+    now: Timestamp,
+    aside: &[String],
+) -> Result<Option<Claimed>, RepoError> {
     let micros = now.as_unix_micros();
     let max = i32::try_from(limits::OUTBOX_MAX_ATTEMPTS).map_err(|_| RepoError::Corrupt)?;
     let lease = i64::try_from(limits::OUTBOX_LEASE_SECS).map_err(|_| RepoError::Corrupt)?;
@@ -37,6 +48,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
                        JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
                        WHERE b.send_mode = 'live' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
+                         AND b.address::text <> ALL($4::text[])
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'
          FROM next WHERE o.id = next.id RETURNING o.id::text, o.message_id::text, o.attempts"
@@ -44,6 +56,7 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(micros)
     .bind(max)
     .bind(lease)
+    .bind(aside)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;

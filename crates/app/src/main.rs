@@ -447,7 +447,8 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 }
 
 /// Envoi des réponses (P1-T9b2b) : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` par cycle, puis une pause.
-/// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, après les réponses (leur alerte est dans `jobs::notices`).
+/// Les annonces d'équipe (P5-T14e1b) partent dans la même boucle, avant les réponses : une alerte de
+/// sécurité n'attend pas une boîte lente (leur alerte est dans `jobs::notices`).
 /// Les fichiers joints (P1-T7d2) sont relus dans `blob_dir` ; sans lui, une réponse avec fichier ne part pas.
 async fn send_replies(
     pool: sqlx::PgPool,
@@ -470,6 +471,11 @@ async fn send_replies(
     let open = jobs::outbox::smtp_opener(&credentials_dir);
     let stop = pause.clone();
     jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
+        if let (_, Err(error)) =
+            jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
+        {
+            tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
+        }
         let timed = jobs::pass_log::start("envoi");
         match jobs::outbox::run_batch(&pool, keys.signer(), &prefix, blobs.as_ref(), &open, &web::SystemClock, || {
             stop.stopping()
@@ -481,11 +487,6 @@ async fn send_replies(
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
-        }
-        if let (_, Err(error)) =
-            jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
-        {
-            tracing::error!(%error, "envoi des annonces d'équipe : base illisible");
         }
     })
     .await;

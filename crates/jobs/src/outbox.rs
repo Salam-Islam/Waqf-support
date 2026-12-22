@@ -62,7 +62,8 @@ pub(crate) fn send_capability() -> CanRecordSend {
 /// Un passage d'envoi : les baux échus d'abord, une fois, puis une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
 /// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu). `stop`, lu avant chaque ligne :
-/// l'arrêt demandé laisse finir l'envoi en cours et n'en commence pas d'autre.
+/// l'arrêt demandé laisse finir l'envoi en cours et n'en commence pas d'autre. Une boîte injoignable est écartée jusqu'à
+/// la fin du passage : elle ne fait attendre les autres qu'une fois.
 pub async fn run_batch<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
@@ -81,12 +82,12 @@ where
     if let Err(error) = finish_lost(pool, clock.now()).await {
         return (0, Err(error.into()));
     }
-    let mut handled = 0;
+    let (mut handled, mut aside) = (0, Vec::new());
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         if stop() {
             break;
         }
-        match run_once(pool, signer, prefix, blobs, &open, clock.now()).await {
+        match attempt(pool, signer, prefix, blobs, &open, clock.now(), &mut aside).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -120,11 +121,29 @@ where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
+    attempt(pool, signer, prefix, blobs, open, now, &mut Vec::new()).await
+}
+
+/// `aside` : adresses des boîtes écartées de ce passage ; celle que cette tentative trouve injoignable s'y ajoute.
+async fn attempt<B, S, F>(
+    pool: &PgPool,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    blobs: Option<&B>,
+    open: F,
+    now: Timestamp,
+    aside: &mut Vec<String>,
+) -> Result<Outcome, OutboxError>
+where
+    B: BlobStore + Clone + Send + 'static,
+    S: OutboundMail,
+    F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
+{
     let cap = CanRecordSend::for_send_worker();
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
     }
-    let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
+    let Some(claimed) = send::claim_except(pool, &cap, now, aside).await? else { return Ok(Outcome::Idle) };
     let context = {
         let mut conn = pool.acquire().await?;
         send::context(&mut conn, &claimed).await?
@@ -190,6 +209,11 @@ where
         },
         Err(failure) => failure,
     };
+    // Une réponse du serveur sur ce message n'accuse pas la boîte ; tout autre échec (réseau, chiffrement, coupure) si :
+    // la réponse suivante attendrait autant.
+    if !matches!(failure, SendFailure::Permanent { .. } | SendFailure::Transient { .. }) {
+        aside.push(context.mailbox.address.clone());
+    }
     let retry = failure.retry_after(claimed.attempts);
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
