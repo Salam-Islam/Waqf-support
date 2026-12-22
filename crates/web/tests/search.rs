@@ -354,3 +354,18 @@ async fn ac_p2_t5_search_page_refuses_bad_filters(pool: PgPool) -> R<()> {
 fn url_encode(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t5_search_page_nothing_to_search(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
+    conv(&pool, "Omar", "Écran", None, Some("fr"), 60).await?;
+    for (lang, message) in [("fr", "Rien à chercher"), ("ar", "لا شيء للبحث عنه"), ("en", "Nothing to search")]
+    {
+        let (status, html) = get(&app, &format!("/search?q={}", url_encode("َ ـ")), Some(&agent), lang).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains(r#"role="alert""#) && html.contains(message), "{lang} : {html}");
+        assert!(groups(&html).is_empty(), "{html}");
+    }
+    Ok(())
+}

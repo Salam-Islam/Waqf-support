@@ -148,6 +148,7 @@ fn refusal(error: QueryError) -> &'static str {
         QueryError::Repeated(Filter::Tag) => "search-tag-repeated",
         QueryError::Repeated(Filter::Lang) => "search-lang-repeated",
         QueryError::Repeated(Filter::From) => "search-from-repeated",
+        QueryError::Empty => "search-nothing",
     }
 }
 

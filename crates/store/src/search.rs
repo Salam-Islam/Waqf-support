@@ -1,6 +1,6 @@
 //! Recherche de demandes (P1-T21e1, SPEC F-SEARCH-2), en lecture seule. Les mots, déjà normalisés par
-//! `domain::search::Query`, sont cherchés tels quels dans la forme normalisée (`search_normalize`, migration 0062,
-//! P2-T5a) de l'objet, le nom et les adresses du contact, et le texte
+//! `domain::search::Query`, sont cherchés tels quels dans la forme normalisée stockée (colonnes `*_search` calculées
+//! par `search_normalize` à l'écriture, migration 0062, P2-T5a) de l'objet, le nom et les adresses du contact, et le texte
 //! des messages échangés : reçus, et réponses publiques en file ou envoyées. Jamais une note interne, ni une réponse
 //! annulée ou en échec ; jamais une demande indésirable. `strpos` ne connaît pas de joker : `%` et `_` sont des
 //! caractères. Filtres `tag:` (slug), `lang:` (langue de la demande) et `from:` (une adresse du contact), F-SEARCH-1.
@@ -50,14 +50,14 @@ pub async fn find(conn: &mut PgConnection, query: &Query, since: Option<Timestam
            SELECT c.id FROM conversations c
            WHERE c.status <> 'spam'
              AND ($2::bigint IS NULL OR c.updated_at >= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond')
-             AND ($1::text IS NULL OR strpos(public.search_normalize(c.subject), $1) > 0
+             AND ($1::text IS NULL OR strpos(c.subject_search, $1) > 0
                   OR EXISTS (SELECT 1 FROM contacts ct WHERE ct.id = c.contact_id
-                             AND strpos(public.search_normalize(coalesce(ct.display_name, '')), $1) > 0)
+                             AND strpos(ct.name_search, $1) > 0)
                   OR EXISTS (SELECT 1 FROM contact_emails ce WHERE ce.contact_id = c.contact_id
-                             AND strpos(public.search_normalize(ce.email::text), $1) > 0)
+                             AND strpos(ce.email_search, $1) > 0)
                   OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
                              AND (m.kind = 'inbound' OR (m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent')))
-                             AND strpos(public.search_normalize(m.body_text), $1) > 0))
+                             AND strpos(m.body_search, $1) > 0))
              AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t JOIN tags g ON g.id = t.tag_id
                                               WHERE t.conversation_id = c.id AND g.slug = $6))
              AND ($7::text IS NULL OR c.language = $7)

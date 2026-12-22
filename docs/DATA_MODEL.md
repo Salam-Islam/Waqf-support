@@ -36,9 +36,15 @@ CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- Forme de recherche (P2-T5a, SPEC F-SEARCH-1). État : Existe (migration 0062). Même sortie que domain::search::normalize
--- (test de comparaison) ; IMMUTABLE pour l'index de P2-T5b ; EXECUTE pour app_rw et app_ro seulement.
+-- (test de comparaison) ; IMMUTABLE pour les colonnes générées et l'index de P2-T5b ; EXECUTE pour app_rw seulement.
 CREATE FUNCTION search_normalize(input text) RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
-RETURN translate(regexp_replace(lower(input COLLATE pg_unicode_fast), '<signes retirés>', '', 'g'), '<FOLD_FROM>', '<FOLD_TO>');
+RETURN regexp_replace(translate(regexp_replace(lower(input COLLATE pg_unicode_fast), '<signes et invisibles>', '', 'g'),
+                      '<FOLD_FROM>', '<FOLD_TO>'), '<blancs>+', ' ', 'g');
+-- Formes stockées (Existe, 0062) : colonnes générées, recalculées par la base à chaque écriture de la source.
+--   conversations.subject_search  text GENERATED ALWAYS AS (search_normalize(subject)) STORED
+--   contacts.name_search          text GENERATED ALWAYS AS (search_normalize(display_name)) STORED
+--   contact_emails.email_search   text GENERATED ALWAYS AS (search_normalize(email::text)) STORED
+--   messages.body_search          text GENERATED ALWAYS AS (search_normalize(body_text)) STORED
 
 -- ===== Agents et authentification =====
 CREATE TYPE agent_role AS ENUM ('admin','agent','kb_editor','viewer','owner');   -- 'owner' : migration 0048

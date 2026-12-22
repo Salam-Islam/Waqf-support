@@ -32,6 +32,22 @@ async fn same_as_code(pool: &PgPool, texts: &[String]) -> TestResult {
     Ok(())
 }
 
+/// Blancs et invisibles qu'un email contient souvent : retour à la ligne, espace insécable, marques de direction.
+fn blank_or_invisible() -> impl Strategy<Value = char> {
+    prop_oneof![
+        Just('\n'),
+        Just('\r'),
+        Just('\t'),
+        Just('\u{00A0}'),
+        Just('\u{2003}'),
+        Just('\u{200B}'),
+        Just('\u{200F}'),
+        Just('\u{061C}'),
+        Just('\u{FEFF}'),
+        Just('\u{202E}'),
+    ]
+}
+
 fn sample(strategy: impl Strategy<Value = String>, count: usize) -> TestResult<Vec<String>> {
     let mut runner = TestRunner::deterministic();
     (0..count).map(|_| Ok(strategy.new_tree(&mut runner).map_err(|e| e.to_string())?.current())).collect()
@@ -40,7 +56,7 @@ fn sample(strategy: impl Strategy<Value = String>, count: usize) -> TestResult<V
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p2_t5_sql_normalize_matches_code_on_samples(pool: PgPool) -> TestResult {
     let arabic = proptest::collection::vec(
-        prop_oneof![proptest::char::range('\u{0600}', '\u{06FF}'), Just(' '), Just('\u{0640}')],
+        prop_oneof![proptest::char::range('\u{0600}', '\u{06FF}'), Just(' '), Just('\u{0640}'), blank_or_invisible(),],
         0..48,
     );
     let french = proptest::collection::vec(
@@ -49,6 +65,7 @@ async fn ac_p2_t5_sql_normalize_matches_code_on_samples(pool: PgPool) -> TestRes
             proptest::char::range('\u{00A0}', '\u{017F}'),
             proptest::char::range('\u{0300}', '\u{036F}'),
             Just('İ'),
+            blank_or_invisible(),
         ],
         0..48,
     );
@@ -60,6 +77,7 @@ async fn ac_p2_t5_sql_normalize_matches_code_on_samples(pool: PgPool) -> TestRes
             proptest::char::range('\u{0370}', '\u{03FF}'),
             Just('Σ'),
             Just(' '),
+            blank_or_invisible(),
         ],
         0..48,
     );
@@ -72,11 +90,57 @@ async fn ac_p2_t5_sql_normalize_matches_code_on_samples(pool: PgPool) -> TestRes
     Ok(())
 }
 
-/// Chaque caractère, seul puis entre deux lettres (le sigma final dépend de ses voisins), de l'ASCII imprimable au
-/// bloc arabe, plus les chiffres persans et le grec.
+/// Points de code où le code et la base diffèrent, connus et acceptés (relevé du 22 déc. 2026 : Rust 1.100, Unicode 17 ;
+/// PostgreSQL 18.7, Unicode 16) : 48 lettres dont Unicode 17 a ajouté la minuscule (latin étendu D et E, Beria
+/// Erfe, latin étendu G), que `lower` de la base ne connaît pas encore. Aucune n'est arabe ni française.
+/// Une montée de version qui les rapproche fait échouer ce test : retirer alors le point de la liste.
+const KNOWN_GAPS: [(char, char); 23] = [
+    ('\u{A7CE}', '\u{A7CE}'),
+    ('\u{A7D2}', '\u{A7D2}'),
+    ('\u{A7D4}', '\u{A7D4}'),
+    ('\u{A7DD}', '\u{A7DD}'),
+    ('\u{A7E2}', '\u{A7E2}'),
+    ('\u{AB6C}', '\u{AB6D}'),
+    ('\u{16EA0}', '\u{16EB8}'),
+    ('\u{1DF40}', '\u{1DF40}'),
+    ('\u{1DF48}', '\u{1DF48}'),
+    ('\u{1DF4A}', '\u{1DF4A}'),
+    ('\u{1DF4D}', '\u{1DF4D}'),
+    ('\u{1DF51}', '\u{1DF51}'),
+    ('\u{1DF68}', '\u{1DF68}'),
+    ('\u{1DF6A}', '\u{1DF6A}'),
+    ('\u{1DF6C}', '\u{1DF6C}'),
+    ('\u{1DF6E}', '\u{1DF6E}'),
+    ('\u{1DF72}', '\u{1DF72}'),
+    ('\u{1DF74}', '\u{1DF74}'),
+    ('\u{1DF76}', '\u{1DF76}'),
+    ('\u{1DF78}', '\u{1DF78}'),
+    ('\u{1DF7A}', '\u{1DF7A}'),
+    ('\u{1DF7C}', '\u{1DF7C}'),
+    ('\u{1DF7E}', '\u{1DF7E}'),
+];
+
+fn known_gap(c: char) -> bool {
+    KNOWN_GAPS.iter().any(|(first, last)| (*first..=*last).contains(&c))
+}
+
+/// Tout Unicode (hors substituts), chaque caractère seul, entre deux lettres, et après Σ (le sigma final dépend de ses
+/// voisins) : même sortie, sauf les écarts de `KNOWN_GAPS`, qui doivent encore différer.
 #[sqlx::test(migrations = "../store/migrations")]
 async fn ac_p2_t5_sql_normalize_matches_code_per_char(pool: PgPool) -> TestResult {
-    let chars = (' '..='\u{06FF}').filter(|c| !c.is_control());
-    let texts: Vec<String> = chars.flat_map(|c| [c.to_string(), format!("a{c}b"), format!("Σ{c}")]).collect();
-    same_as_code(&pool, &texts).await
+    let all: Vec<char> = ('\u{1}'..=char::MAX).collect();
+    for chunk in all.chunks(65_536) {
+        let same: Vec<char> = chunk.iter().copied().filter(|c| !known_gap(*c)).collect();
+        let texts: Vec<String> = same.iter().flat_map(|c| [c.to_string(), format!("a{c}b"), format!("Σ{c}")]).collect();
+        same_as_code(&pool, &texts).await?;
+    }
+    for (first, last) in KNOWN_GAPS {
+        for c in first..=last {
+            let texts = [c.to_string(), format!("a{c}b"), format!("Σ{c}")].map(String::from);
+            let sql = in_sql(&pool, &texts).await?;
+            let differs = texts.iter().zip(&sql).any(|(text, sql)| normalize(text) != *sql);
+            assert!(differs, "U+{:04X} ne diffère plus : le retirer de KNOWN_GAPS", u32::from(c));
+        }
+    }
+    Ok(())
 }

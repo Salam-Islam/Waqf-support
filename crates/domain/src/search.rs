@@ -52,27 +52,59 @@ pub const FOLD_FROM: &str = "àáâãäåāăąçćĉċčďđèéêëēĕėęě�
 pub const FOLD_TO: &str = "aaaaaaaaacccccddeeeeeeeeegggghhiiiiiiiiijklllllnnnnooooooooorrrsssssttttuuuuuuuuuuwyyyzzz\
                            اااايهوي01234567890123456789σ";
 
-/// Signes retirés : accents combinants latins, signes coraniques, harakat (tashkil), alif suscrit et tatweel.
-fn is_removed_mark(c: char) -> bool {
+/// Signes retirés : accents combinants latins, signes coraniques, harakat (tashkil), alif suscrit et tatweel ; puis
+/// invisibles : largeur nulle, marques et contrôles de direction, marque arabe de lettre, BOM.
+fn is_removed(c: char) -> bool {
     matches!(c, '\u{0300}'..='\u{036F}'
         | '\u{0610}'..='\u{061A}'
+        | '\u{061C}'
         | '\u{0640}'
         | '\u{064B}'..='\u{065F}'
         | '\u{0670}'
         | '\u{06D6}'..='\u{06DC}'
         | '\u{06DF}'..='\u{06E8}'
-        | '\u{06EA}'..='\u{06ED}')
+        | '\u{06EA}'..='\u{06ED}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2066}'..='\u{2069}'
+        | '\u{FEFF}')
 }
 
-/// Forme de recherche d'un texte (SPEC F-SEARCH-1) : minuscules Unicode, signes de `is_removed_mark` retirés, puis
-/// lettres de `FOLD_FROM` remplacées. Idempotente ; ne fait jamais grandir le texte (en caractères).
+/// Blancs Unicode (propriété `White_Space`) : une suite de blancs devient une espace. Liste écrite ici, et la même
+/// dans `search_normalize`, plutôt que `char::is_whitespace`, pour ne pas dépendre de la version d'Unicode.
+fn is_blank(c: char) -> bool {
+    matches!(c, '\t'..='\r'
+        | ' '
+        | '\u{0085}'
+        | '\u{00A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{200A}'
+        | '\u{2028}'
+        | '\u{2029}'
+        | '\u{202F}'
+        | '\u{205F}'
+        | '\u{3000}')
+}
+
+/// Forme de recherche d'un texte (SPEC F-SEARCH-1) : minuscules Unicode, signes et invisibles de `is_removed` retirés,
+/// lettres de `FOLD_FROM` remplacées, puis chaque suite de blancs réduite à une espace. Idempotente ; ne fait jamais
+/// grandir le texte (en caractères).
 #[must_use]
 pub fn normalize(text: &str) -> String {
-    text.to_lowercase()
+    let mut out = String::with_capacity(text.len());
+    let lower = text.to_lowercase();
+    let folded = lower
         .chars()
-        .filter(|c| !is_removed_mark(*c))
-        .map(|c| FOLD_FROM.chars().zip(FOLD_TO.chars()).find(|(from, _)| *from == c).map_or(c, |(_, to)| to))
-        .collect()
+        .filter(|c| !is_removed(*c))
+        .map(|c| FOLD_FROM.chars().zip(FOLD_TO.chars()).find(|(from, _)| *from == c).map_or(c, |(_, to)| to));
+    for c in folded {
+        if !is_blank(c) {
+            out.push(c);
+        } else if !out.ends_with(' ') {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 /// Filtre de la syntaxe de recherche.
@@ -93,6 +125,9 @@ pub enum QueryError {
     Malformed(Filter),
     #[error("filtre répété")]
     Repeated(Filter),
+    /// Des mots, mais rien ne reste après normalisation (seulement des voyelles, un tatweel…).
+    #[error("rien à chercher")]
+    Empty,
 }
 
 /// Recherche analysée : mots normalisés (une suite, cherchée telle quelle) et au plus un filtre de chaque sorte.
@@ -124,9 +159,14 @@ impl Query {
                 words.push(word);
             }
         }
-        let words = normalize(&words.join(" "));
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        query.words = (!words.is_empty()).then_some(words);
+        if words.is_empty() {
+            return Ok(query);
+        }
+        let words = normalize(&words.join(" ")).trim_matches(' ').to_owned();
+        if words.is_empty() {
+            return Err(QueryError::Empty);
+        }
+        query.words = Some(words);
         Ok(query)
     }
 

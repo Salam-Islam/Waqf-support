@@ -54,6 +54,12 @@ Base (P0-T9b) :
   cette migration, les précédentes restent celles de `migrator`), puis `app migrate`. À prévoir à la première livraison qui contient 0041. Avant d'y écrire, l'amorçage vérifie que la table de suivi (à `migrator`) ne porte aucun code ajouté (déclencheur, règle,
   politique, valeur par défaut autre que `now()`, contrainte, index à expression, type maison) et refuse sinon (« table de suivi modifiée »).
   Sur une base neuve, les objets de 0002 appartiennent désormais à `migrator` ; sur le staging, ils restent au superutilisateur (sans effet).
+- Migration 0062 (P2-T5a, recherche) : elle ajoute quatre colonnes générées stockées (`conversations.subject_search`, `contacts.name_search`,
+  `contact_emails.email_search`, `messages.body_search`). Chaque ajout **réécrit la table** sous verrou exclusif et calcule la forme
+  normalisée de chaque ligne (environ 2 Mo de texte par seconde : 1,8 s pour 1 000 messages de 4 400 caractères en dev) : l'application
+  attend ou échoue sur ces tables pendant ce temps. Sur le staging (peu de messages), quelques secondes ; sur une grosse base, prévoir une
+  fenêtre annoncée et regarder `SELECT pg_size_pretty(sum(octet_length(body_text))) FROM messages` avant. Ensuite, chaque écriture d'un
+  message paie ce calcul (environ 2 ms pour 4 Kio, moins d'une demi-seconde pour le plus long message admis).
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
@@ -317,6 +323,12 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
 - **Mensuelle** : images de base, Postgres mineur, Caddy, ClamAV (quand il sera installé). Restauration de test. Relire l'inventaire en fin de chapitre, surtout les lignes « à la main ».
 
 - **Annuelle** : Postgres majeur (`pg_upgrade` testé d'abord sur une copie restaurée, puis `REINDEX` des index sur `lower()`, `casefold()` ou `citext` : ADR 0013), revue des ADR, rotation DKIM.
+- **Recherche après une montée de PostgreSQL ou de Rust** : `search_normalize` est déclarée `IMMUTABLE`, mais son `lower` suit la version
+  d'Unicode de PostgreSQL, et `domain::search::normalize` celle de Rust. Après une montée de l'un ou l'autre : lancer
+  `cargo test -p testkit --test search_normalize` (il dit quels caractères ont changé) ; si PostgreSQL a changé, recalculer les formes
+  stockées (`ALTER TABLE messages ALTER COLUMN body_search SET EXPRESSION AS (public.search_normalize(body_text))`, de même pour
+  `conversations.subject_search`, `contacts.name_search`, `contact_emails.email_search` ; chaque commande réécrit la table) puis
+  réindexer les index de recherche (P2-T5b).
 - Toujours : un changement = une PR = un déploiement réversible.
 
 ### Inventaire des actifs et moyen de savoir s'ils sont vulnérables

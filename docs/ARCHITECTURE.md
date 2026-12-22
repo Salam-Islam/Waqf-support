@@ -272,8 +272,9 @@ la sécurité contre les doubles réponses vient du **verrou optimiste** (`versi
 `search_normalize`, migration 0062, sans extension) ; un test compare les deux sorties. Minuscules Unicode ; retrait des accents
 combinants, des diacritiques arabes (tashkil) et du tatweel ; latin accentué → lettre de base ; `أ إ آ ٱ → ا` ; `ى → ي` ;
 `ة → ه` ; `ؤ → و` ; `ئ → ي` ; chiffres arabes-indiens et persans → `0-9` (liste exacte : SPEC F-SEARCH-1). Idempotente
-(propriété `prop_arabic_normalize_idempotent`), elle ne fait jamais grandir le texte. La page « Demandes » cherche les mots
-normalisés comme une suite (`strpos`) dans la forme normalisée de l'objet, du contact et des messages, avec les filtres
+(propriété `prop_arabic_normalize_idempotent`), elle ne fait jamais grandir le texte. La forme normalisée de l'objet, du nom et des
+adresses du contact et du texte des messages est **stockée** (colonnes générées `*_search`). La page « Demandes » cherche les mots
+normalisés comme une suite (`strpos`) dans ces colonnes, avec les filtres
 `tag:`, `lang:` et `from:` (`domain::search::Query`) ; sans index, bornée par la période et 200 résultats.
 
 **Prévu** (P2-T5b) — le reste du paragraphe. Aucune colonne `tsvector`, aucune extension `pg_trgm` n'existe dans les migrations.

@@ -534,6 +534,7 @@ search-from-malformed = المرشح from: غير صحيح: عنوان بريد 
 search-tag-repeated = المرشح tag: مكرر: مرشح واحد فقط في كل مرة.
 search-lang-repeated = المرشح lang: مكرر: مرشح واحد فقط في كل مرة.
 search-from-repeated = المرشح from: مكرر: مرشح واحد فقط في كل مرة.
+search-nothing = لا شيء للبحث عنه: هذه الكلمات لا تحتوي إلا على حركات أو علامات يتجاهلها البحث.
 search-by = التجميع حسب
 search-by-tag = الوسم
 search-by-person = الشخص

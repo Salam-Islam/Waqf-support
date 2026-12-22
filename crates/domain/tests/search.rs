@@ -50,8 +50,8 @@ fn ac_p2_t5_query_words_normalized() {
     let q = query("  Mosquée   أَذان ").unwrap().unwrap();
     assert_eq!(q.words(), Some("mosquee اذان"));
     assert_eq!((q.tag(), q.lang(), q.from()), (None, None, None));
-    // Seulement des voyelles : rien à chercher par les mots.
-    assert_eq!(query("َ ُ").unwrap().unwrap().words(), None);
+    // Un filtre seul : pas de mots.
+    assert_eq!(query("tag:panne").unwrap().unwrap().words(), None);
 }
 
 #[test]
@@ -136,4 +136,22 @@ fn ac_p2_t5_fold_table_pairs_each_letter_once() {
     assert_eq!(unique.len(), from.len(), "lettre en double dans {FOLD_FROM}");
     // Aucune cible n'est elle-même remplacée : c'est ce qui rend la normalisation idempotente.
     assert!(FOLD_TO.chars().all(|c| !from.contains(&c)), "{FOLD_TO}");
+}
+
+#[test]
+fn ac_p2_t5_invisibles_removed_and_blanks_collapsed() {
+    assert_eq!(normalize("شاشة\u{200F} سوداء"), "شاشه سوداء");
+    assert_eq!(normalize("écran\n\n\téteint\u{00A0}noir\r\n"), "ecran eteint noir ");
+    assert_eq!(normalize("a\u{FEFF}b\u{200B}c\u{061C}d\u{200C}e\u{200D}f\u{200E}g"), "abcdefg");
+    assert_eq!(normalize("a \u{200B} b\u{2003}\u{3000}c"), "a b c");
+    // Contrôles de direction : retirés aussi.
+    assert_eq!(normalize("\u{202E}abc\u{202C}\u{2066}d\u{2069}"), "abcd");
+}
+
+#[test]
+fn ac_p2_t5_nothing_to_search_refused() {
+    // Seulement des voyelles ou un tatweel : rien à chercher, la page le dit au lieu de tout montrer.
+    assert_eq!(query("َ ُ").unwrap().unwrap_err(), QueryError::Empty);
+    assert_eq!(query("tag:panne ـ").unwrap().unwrap_err(), QueryError::Empty);
+    assert_eq!(query("\u{200B}x").unwrap().unwrap().words(), Some("x"));
 }

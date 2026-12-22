@@ -534,6 +534,7 @@ search-from-malformed = from: filter malformed: a full email address, for exampl
 search-tag-repeated = tag: filter repeated: one at a time.
 search-lang-repeated = lang: filter repeated: one at a time.
 search-from-repeated = from: filter repeated: one at a time.
+search-nothing = Nothing to search: these words contain only vowel marks or signs that search ignores.
 search-by = Group by
 search-by-tag = tag
 search-by-person = person

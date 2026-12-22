@@ -228,3 +228,64 @@ async fn ac_p2_t5_search_filters_tag_lang_from(pool: PgPool) -> TestResult {
     assert!(found(&pool, "from:ines@example.org", None).await?.is_empty());
     Ok(())
 }
+
+#[sqlx::test]
+async fn ac_p2_t5_search_finds_across_invisibles_and_line_breaks(pool: PgPool) -> TestResult {
+    let (marked, _) = conv(&pool, "Bilal", "bilal@example.net", "شاشة\u{200F} سوداء", "open", 60).await?;
+    let (lines, id) = conv(&pool, "Omar", "omar@example.net", "Question", "open", 120).await?;
+    message(&pool, &id, "inbound", "none", "Bonjour,\r\nl'écran\n\néteint\u{00A0}depuis hier").await?;
+    assert_eq!(found(&pool, "شاشة سوداء", None).await?, [marked]);
+    assert_eq!(found(&pool, "ecran eteint depuis", None).await?, [lines]);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ac_p2_t5_search_spam_never_found_by_filters(pool: PgPool) -> TestResult {
+    let (_, id) = conv(&pool, "Spam", "spam@example.net", "Écran pas cher", "spam", 60).await?;
+    sqlx::query(
+        "WITH t AS (INSERT INTO tags (slug, label, color)
+                    VALUES ('promo', '{\"fr\": \"Promo\", \"ar\": \"عرض\", \"en\": \"Promo\"}', '#aa0000') RETURNING id)
+         INSERT INTO conversation_tags (conversation_id, tag_id) SELECT $1::uuid, id FROM t",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE conversations SET language = 'ar' WHERE id = $1::uuid").bind(&id).execute(&pool).await?;
+    assert!(found(&pool, "tag:promo", None).await?.is_empty());
+    assert!(found(&pool, "lang:ar", None).await?.is_empty());
+    assert!(found(&pool, "from:spam@example.net", None).await?.is_empty());
+    Ok(())
+}
+
+/// Mesure grossière : 1 000 demandes de 4 400 caractères chacune, un mot absent partout. La forme normalisée est
+/// stockée à l'écriture (colonnes générées, migration 0062) : la recherche ne la recalcule pas. Recalculée à la
+/// lecture, elle prend environ 1,8 s sur ces données, contre 3 ms stockée (mesure de la PR 274, PostgreSQL 18.7 de dev).
+#[sqlx::test]
+async fn ac_p2_t5_search_reads_stored_forms(pool: PgPool) -> TestResult {
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) SELECT 'Contact ' || n FROM generate_series(1, 1000) AS n RETURNING id),
+              v AS (INSERT INTO conversations (contact_id, channel, status, status_since, subject, updated_at)
+                    SELECT id, 'email', 'open', now(), 'Écran', to_timestamp($1) FROM c RETURNING id, contact_id)
+         INSERT INTO messages (conversation_id, kind, author_contact_id, body_text)
+         SELECT id, 'inbound', contact_id, repeat('المَسْجِدُ Mosquée écran ', 200) FROM v",
+    )
+    .bind(NOW)
+    .execute(&pool)
+    .await?;
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+         JOIN contacts ct ON ct.id = c.contact_id
+         WHERE m.body_search = public.search_normalize(m.body_text) AND c.subject_search = 'ecran'
+           AND ct.name_search = public.search_normalize(ct.display_name)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(stored, 1000);
+    let mut conn = pool.acquire().await?;
+    let start = std::time::Instant::now();
+    let page = search::find(&mut conn, &words("introuvable")?, None).await?;
+    let elapsed = start.elapsed();
+    assert!(page.rows.is_empty());
+    assert!(elapsed < std::time::Duration::from_secs(1), "recherche en {elapsed:?}");
+    Ok(())
+}
