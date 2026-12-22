@@ -14,6 +14,7 @@ pub mod bot_rollback;
 pub mod canary;
 pub mod conversation;
 pub mod drafts;
+pub mod erasure;
 pub mod inbound;
 pub mod inbox;
 pub mod ingest;

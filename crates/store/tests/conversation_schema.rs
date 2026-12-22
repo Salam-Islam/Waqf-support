@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 46] = [
+    let more_objects: [(&str, &str, &str); 48] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -192,7 +192,8 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "note_mentions", "INSERT SELECT"),
         ("app_ro", "note_mentions", "SELECT"),
         // Pièces jointes (P1-T7a, 0022) : rangées et lues ; seule la purge modifie une ligne (colonne `purged_at`).
-        ("app_rw", "attachments", "SELECT"),
+        // Effacement d'un contact (P2-T8b, 0091) : suppression limitée par `erasure_guard` aux pièces d'un contact effacé.
+        ("app_rw", "attachments", "DELETE SELECT"),
         // Fichiers joints à une réponse (P1-T7d1, 0060) : joints (colonnes listées), lus et retirés.
         ("app_rw", "reply_files", "DELETE SELECT"),
         // Contenus de fichiers joints à vérifier (P1-T7d2, 0061) : écrits à l'ajout ou par le déclencheur, lus et
@@ -218,8 +219,12 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "reconcile_pending", "INSERT SELECT"),
         // Copies déjà connues relevées sous un autre UID (P2-T10b, 0067) : inscrites et lues, jamais modifiées.
         ("app_rw", "inbound_copies", "INSERT SELECT"),
-        // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
-        ("app_rw", "inbound_purges", "SELECT"),
+        // Bruts purgés (G7, 0027) : écrits par l'effacement d'un contact ; pour `app_rw`, seulement un brut d'un contact
+        // effacé (0091, `erasure_guard`).
+        ("app_rw", "inbound_purges", "INSERT SELECT"),
+        // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
+        ("app_rw", "contact_erasures", "INSERT SELECT"),
+        ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
         ("app_rw", "conversation_events", "INSERT SELECT"),
         ("app_rw", "conversations", "SELECT"),
@@ -243,7 +248,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 35] = [
+    let columns: [(&str, &str, &str, String); 39] = [
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.
@@ -324,6 +329,16 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversations", "UPDATE", mutable.to_string()),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
+        // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.
+        (
+            "app_rw",
+            "email_meta",
+            "UPDATE",
+            "rfc_message_id in_reply_to references_ids from_address to_addresses auth_results".to_string(),
+        ),
+        ("app_rw", "outbound_emails", "UPDATE", "recipient".to_string()),
+        ("app_rw", "inbound_outcomes", "UPDATE", "sender_sha256".to_string()),
+        ("app_rw", "contact_erasures", "UPDATE", "listed_at".to_string()),
         ("app_rw", "sessions", "UPDATE", "last_seen_at reauth_at reauth_token_hash revoked_at".to_string()),
         ("app_rw", "agent_passkeys", "UPDATE", "last_used_at passkey_json".to_string()),
         ("app_rw", "agent_recovery_codes", "UPDATE", "used_at".to_string()),
