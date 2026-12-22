@@ -357,6 +357,7 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
+    O->>P: une fois par passage : classer en résultat inconnu les lignes au bail échu (travailleur disparu),<br/>avec PublicReplyFailed
     O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
     O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
@@ -365,19 +366,22 @@ sequenceDiagram
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
-      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend)
+      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
     else échec temporaire
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
+    else échec définitif
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
     else résultat inconnu
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
       O->>M: chercher le Message-ID dans « Envoyés » (IMAP)
-      O->>P: sent si trouvé, sinon échec visible de l'agent
+      O->>P: sent si trouvé (même règle que « accepté »), sinon l'échec reste
     end
   end
 ```
 
 L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
-qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
+qu'à l'envoi effectif, et jamais par-dessus un message du client arrivé depuis la mise en file (ordre d'écriture, pas les dates). La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
 envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
 prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
@@ -386,7 +390,8 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
 et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
@@ -410,15 +415,15 @@ stateDiagram-v2
   direction LR
   [*] --> Open: email reçu
   Open --> Pending: PublicReplySent
-  Pending --> Open: MessageReceived
+  Pending --> Open: MessageReceived, PublicReplyFailed
   Open --> Snoozed: Snooze
   Pending --> Snoozed: Snooze
-  Snoozed --> Open: Timer, Unsnooze, MessageReceived
+  Snoozed --> Open: Timer, Unsnooze, MessageReceived, PublicReplyFailed
   Snoozed --> Pending: PublicReplySent
   Open --> Resolved: Resolve
   Pending --> Resolved: Resolve, AutoResolve (168 h)
   Snoozed --> Resolved: Resolve
-  Resolved --> Open: Reopen, MessageReceived
+  Resolved --> Open: Reopen, MessageReceived, PublicReplyFailed
   Resolved --> Pending: PublicReplySent
   Resolved --> Closed: AutoClose (720 h)
   Open --> Spam: MarkSpam
@@ -429,6 +434,8 @@ stateDiagram-v2
 Précisions que le dessin ne porte pas, pour rester lisible :
 
 - `MarkSpam` vaut aussi depuis `Pending`, `Snoozed` et `Resolved` ; `Snooze` depuis `Snoozed` change seulement l'échéance ; `PublicReplySent` depuis `Pending` y reste.
+- `PublicReplySent` ne change pas le statut si un message du client, ou l'échec d'une autre réponse, est entré depuis la mise en file (audit du 22 déc. 2026).
+- Un message du client sur une demande déjà ouverte n'en change pas le statut, mais s'écrit (`MessageReceived`) et fait avancer la version.
 - `Snooze` exige une échéance dans le futur ; `Timer` est refusé avant l'échéance.
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 

@@ -2,6 +2,9 @@
 //! réponse (décision du propriétaire, 16 déc.) : étiquettes, assignation, puis statut ; une seule fois ; rien pour un
 //! compte désactivé ; une étiquette archivée est sautée. Données inventées, domaines example.*.
 
+#[path = "support/inbound.rs"]
+mod inbound;
+
 use domain::authz::can_reply;
 use domain::decide::{Command, State, decide};
 use domain::reply::ReplyBody;
@@ -179,5 +182,22 @@ async fn ac_p1_t12_macro_actions_snooze_from_execution() -> TestResult {
     .fetch_one(&pool)
     .await?;
     assert_eq!((status.as_str(), until), ("snoozed", Some(at + 3_600_000_000)));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (D-1) : le client a écrit depuis la mise en file. « Résoudre » et « reporter » sont sautés,
+/// l'assignation de la même macro s'applique quand même.
+#[tokio::test]
+async fn ac_p1_t12_macro_status_skipped_after_client_message() -> TestResult {
+    for status in ["resolve", "snooze:3600"] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let id = fixture(&pool).await?;
+        let actions = MacroActions::parse(&[], Some("me"), Some(status))?;
+        let message = queued(&pool, id, &actions).await?;
+        let app = app_pool(&pool).await?;
+        inbound::client_writes(&pool, &app, &id.to_string(), NOW + 5_000_000).await?;
+        jobs::macro_actions::apply(&app, &message.to_string(), Timestamp::from_unix_micros(NOW + 11_000_000)?).await?;
+        assert_eq!(state(&pool, id).await?, ("open".to_owned(), Some(AGENT.to_owned()), 0), "{status}");
+    }
     Ok(())
 }
