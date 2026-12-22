@@ -5,6 +5,7 @@
 
 use domain::conversation::Priority;
 use domain::inbox::{AssigneeFilter, InboxSort, InboxView, LanguageFilter, ReplyFilter};
+use domain::sla::SlaPolicy;
 use domain::{AgentId, ConversationNumber, TagId, Timestamp, limits};
 use sqlx::PgConnection;
 
@@ -38,6 +39,38 @@ pub struct InboxRow {
     pub reply_ready: bool,
     /// Une note de cette demande nomme l'agent qui lit la liste, et il ne l'a pas encore ouverte depuis (P1-T10c).
     pub mention_unseen: bool,
+    /// Échéance SLA (F-SLA-1, P2-T4c) d'une demande ouverte : `late` (passée) ou `soon` (dans `SLA_SOON_WITHIN`).
+    pub sla: Option<String>,
+}
+
+/// Lecture des échéances SLA (F-SLA-1, P2-T4c) : les objectifs de chaque priorité et l'instant de la lecture.
+///
+/// Seule une demande ouverte (au tour de l'équipe) a une échéance. Première réponse : l'ouverture plus l'objectif de sa
+/// priorité, tant qu'aucune réponse publique n'est partie (en file, envoyée ou retenue en marche parallèle).
+/// Résolution : l'ouverture plus l'objectif, tant que la demande n'a jamais été résolue (journal `StatusChanged`). La
+/// prochaine des deux est en retard dès qu'elle est atteinte, bientôt en retard dans les `SLA_SOON_WITHIN` qui précèdent.
+/// Calculées à la lecture (un réglage changé vaut tout de suite) : les colonnes `*_due_at` restent vides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlaClock {
+    pub policy: SlaPolicy,
+    pub now: Timestamp,
+}
+
+impl SlaClock {
+    /// Paramètres liés : priorités, objectifs de première réponse et de résolution (µs), maintenant et fin de
+    /// « bientôt » (µs UTC). Au-delà du plus grand instant représentable, la fin de « bientôt » y est ramenée.
+    fn binds(self) -> (Vec<&'static str>, Vec<i64>, Vec<i64>, i64, i64) {
+        let micros = |d: std::time::Duration| i64::try_from(d.as_micros()).unwrap_or(i64::MAX);
+        let targets = Priority::ALL.map(|p| (p.as_str(), self.policy.targets(p)));
+        let soon = self.now.checked_add(limits::SLA_SOON_WITHIN).unwrap_or(Timestamp::MAX);
+        (
+            targets.iter().map(|(p, _)| *p).collect(),
+            targets.iter().map(|(_, t)| micros(t.first_response())).collect(),
+            targets.iter().map(|(_, t)| micros(t.resolution())).collect(),
+            self.now.as_unix_micros(),
+            soon.as_unix_micros(),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +100,9 @@ pub async fn list(
     me: AgentId,
     after: Option<ConversationNumber>,
     filter: ListFilter,
+    sla: SlaClock,
 ) -> Result<InboxPage, RepoError> {
+    let (priorities, first, resolve, now, soon) = sla.binds();
     let after = after.map(|n| i64::try_from(n.get())).transpose().map_err(|_| RepoError::Corrupt)?;
     // `page` choisit d'abord les demandes de la page ; contact, aperçu et marques ne sont lus que pour elles, et non
     // pour toute la vue avant le tri (budget de vitesse, P2-T20). Tri « récentes » : le curseur est une comparaison de
@@ -75,8 +110,19 @@ pub async fn list(
     let mut rows: Vec<InboxRow> = sqlx::query_as(
         "WITH cursor AS (SELECT priority, updated_at, id FROM conversations WHERE number = $3),
          page AS (
-           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority
+           SELECT c.id, c.number, c.subject, c.contact_id, c.status, c.assignee_id, c.updated_at, c.priority, d.sla
            FROM conversations c
+           LEFT JOIN LATERAL (SELECT CASE WHEN due <= 'epoch'::timestamptz + $18 * interval '1 microsecond' THEN 'late'
+                                          WHEN due <= 'epoch'::timestamptz + $19 * interval '1 microsecond' THEN 'soon' END AS sla
+                              FROM (SELECT LEAST(
+                                CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+                                                      AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held'))
+                                     THEN c.created_at + s.first_us * interval '1 microsecond' END,
+                                CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id
+                                                      AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved')
+                                     THEN c.created_at + s.resolve_us * interval '1 microsecond' END) AS due
+                                    FROM unnest($15::text[], $16::bigint[], $17::bigint[]) AS s(priority, first_us, resolve_us)
+                                    WHERE c.status = 'open' AND s.priority = c.priority::text) n) d ON true
            WHERE CASE $1
                    WHEN 'unassigned' THEN c.status = 'open' AND c.assignee_id IS NULL
                    WHEN 'mine' THEN c.assignee_id = $2::uuid AND c.status IN ('open', 'pending', 'snoozed')
@@ -87,6 +133,8 @@ pub async fn list(
                    WHEN 'snoozed' THEN c.status = 'snoozed'
                    WHEN 'mentions' THEN EXISTS (SELECT 1 FROM note_mentions nm
                                                 WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid)
+                   WHEN 'late' THEN d.sla = 'late'
+                   WHEN 'soon' THEN d.sla = 'soon'
                    ELSE false
                  END
              AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM conversation_tags t WHERE t.conversation_id = c.id AND t.tag_id = $6::uuid))
@@ -123,7 +171,7 @@ pub async fn list(
                 EXISTS (SELECT 1 FROM drafts d WHERE d.conversation_id = c.id AND d.agent_id = $2::uuid
                         AND d.body IS NOT NULL) AS reply_ready,
                 EXISTS (SELECT 1 FROM note_mentions nm WHERE nm.conversation_id = c.id AND nm.agent_id = $2::uuid
-                        AND nm.seen_at IS NULL) AS mention_unseen
+                        AND nm.seen_at IS NULL) AS mention_unseen, c.sla
          FROM page c
          JOIN contacts ct ON ct.id = c.contact_id
          LEFT JOIN agents a ON a.id = c.assignee_id
@@ -159,6 +207,11 @@ pub async fn list(
         Some(LanguageFilter::Unknown) | None => None,
     })
     .bind(filter.language == Some(LanguageFilter::Unknown))
+    .bind(&priorities)
+    .bind(&first)
+    .bind(&resolve)
+    .bind(now)
+    .bind(soon)
     .fetch_all(conn)
     .await?;
     let full = rows.len() > usize::from(limits::INBOX_PAGE_MAX);
@@ -192,11 +245,15 @@ pub struct ViewCounts {
     pub mine_ready: i64,
     /// Demandes, de tout statut, où une mention de moi n'est pas encore lue (P1-T10c).
     pub mentions: i64,
+    /// Demandes en retard et bientôt en retard (P2-T4c, mêmes règles que `SlaClock`).
+    pub late: i64,
+    pub soon: i64,
 }
 
 /// Compteurs des vues en une seule requête, sur les conversations `open`, `pending` ou `snoozed` seulement, sauf
 /// `mentions` (tout statut, mentions non lues seulement). Mêmes conditions que `list` (un test les compare).
-pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, RepoError> {
+pub async fn counts(conn: &mut PgConnection, me: AgentId, sla: SlaClock) -> Result<ViewCounts, RepoError> {
+    let (priorities, first, resolve, now, soon) = sla.binds();
     let counts = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE c.status = 'open' AND c.assignee_id IS NULL) AS unassigned,
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid) AS mine,
@@ -207,11 +264,29 @@ pub async fn counts(conn: &mut PgConnection, me: AgentId) -> Result<ViewCounts, 
                 count(*) FILTER (WHERE c.assignee_id = $1::uuid AND EXISTS (SELECT 1 FROM drafts d
                     WHERE d.conversation_id = c.id AND d.agent_id = $1::uuid AND d.body IS NOT NULL)) AS mine_ready,
                 (SELECT count(DISTINCT nm.conversation_id) FROM note_mentions nm
-                 WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions
+                 WHERE nm.agent_id = $1::uuid AND nm.seen_at IS NULL) AS mentions,
+                count(*) FILTER (WHERE d.sla = 'late') AS late,
+                count(*) FILTER (WHERE d.sla = 'soon') AS soon
          FROM conversations c
+         LEFT JOIN LATERAL (SELECT CASE WHEN due <= 'epoch'::timestamptz + $5 * interval '1 microsecond' THEN 'late'
+                                        WHEN due <= 'epoch'::timestamptz + $6 * interval '1 microsecond' THEN 'soon' END AS sla
+                            FROM (SELECT LEAST(
+                              CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+                                                    AND m.kind = 'public_reply' AND m.delivery IN ('queued', 'sent', 'held'))
+                                   THEN c.created_at + s.first_us * interval '1 microsecond' END,
+                              CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id = c.id
+                                                    AND e.type = 'StatusChanged' AND e.payload->>'status' = 'resolved')
+                                   THEN c.created_at + s.resolve_us * interval '1 microsecond' END) AS due
+                                  FROM unnest($2::text[], $3::bigint[], $4::bigint[]) AS s(priority, first_us, resolve_us)
+                                  WHERE c.status = 'open' AND s.priority = c.priority::text) n) d ON true
          WHERE c.status IN ('open', 'pending', 'snoozed')",
     )
     .bind(me.to_string())
+    .bind(&priorities)
+    .bind(&first)
+    .bind(&resolve)
+    .bind(now)
+    .bind(soon)
     .fetch_one(conn)
     .await?;
     Ok(counts)

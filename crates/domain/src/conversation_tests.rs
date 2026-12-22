@@ -16,6 +16,7 @@ use crate::locale::Locale;
 use crate::reference::{Cell, Kind, TABLE, cell, execute, expected, trigger_of};
 use crate::reply::{ReplyBody, ReplyBodyError};
 use crate::role::Role;
+use crate::sla::AutoDelays;
 use crate::timestamp::Timestamp;
 use crate::version::Version;
 
@@ -198,22 +199,29 @@ fn ac_p2_t4_auto_resolve_at_168_hours() {
     let pending = with_status(ConversationStatus::Pending { since: t(HOUR) });
     let due = t(HOUR + 168 * HOUR);
     let resolved = ConversationStatus::Resolved { at: due, by: Actor::System };
-    assert_eq!(decide_events(&pending, Command::AutoResolve, due), Ok(vec![Event::StatusChanged { to: resolved }]));
-    assert_eq!(decide(&pending, Command::AutoResolve, due).map(|d| d.actor()), Ok(Actor::System));
+    assert_eq!(
+        decide_events(&pending, Command::AutoResolve { delays: AutoDelays::default() }, due),
+        Ok(vec![Event::StatusChanged { to: resolved }])
+    );
+    assert_eq!(
+        decide(&pending, Command::AutoResolve { delays: AutoDelays::default() }, due).map(|d| d.actor()),
+        Ok(Actor::System)
+    );
 }
 
 /// AC-CONV-2, juste avant : une microseconde avant les 168 h, rien ne change.
 #[test]
 fn ac_p2_t4_auto_resolve_refused_just_before_168_hours() {
     let pending = with_status(ConversationStatus::Pending { since: t(HOUR) });
-    let got = decide_events(&pending, Command::AutoResolve, t(HOUR + 168 * HOUR - 1));
+    let got = decide_events(&pending, Command::AutoResolve { delays: AutoDelays::default() }, t(HOUR + 168 * HOUR - 1));
     assert_eq!(got, Err(DomainError::InvalidTransition));
 }
 
 #[test]
 fn ac_p2_t4_auto_resolve_refused_when_not_pending() {
     for status in statuses().into_iter().filter(|s| !matches!(s, ConversationStatus::Pending { .. })) {
-        let got = decide_events(&with_status(status), Command::AutoResolve, Timestamp::MAX);
+        let got =
+            decide_events(&with_status(status), Command::AutoResolve { delays: AutoDelays::default() }, Timestamp::MAX);
         assert_eq!(got, Err(DomainError::InvalidTransition), "{status:?}");
     }
 }
@@ -225,24 +233,49 @@ fn ac_p2_t4_auto_close_at_720_hours() {
         let resolved = with_status(ConversationStatus::Resolved { at: t(HOUR), by });
         let due = t(HOUR + 720 * HOUR);
         let closed = Ok(vec![Event::StatusChanged { to: ConversationStatus::Closed { at: due } }]);
-        assert_eq!(decide_events(&resolved, Command::AutoClose, due), closed, "{by:?}");
-        assert_eq!(decide(&resolved, Command::AutoClose, due).map(|d| d.actor()), Ok(Actor::System));
+        assert_eq!(
+            decide_events(&resolved, Command::AutoClose { delays: AutoDelays::default() }, due),
+            closed,
+            "{by:?}"
+        );
+        assert_eq!(
+            decide(&resolved, Command::AutoClose { delays: AutoDelays::default() }, due).map(|d| d.actor()),
+            Ok(Actor::System)
+        );
     }
 }
 
 #[test]
 fn ac_p2_t4_auto_close_refused_just_before_720_hours() {
     let resolved = with_status(ConversationStatus::Resolved { at: t(HOUR), by: Actor::System });
-    let got = decide_events(&resolved, Command::AutoClose, t(HOUR + 720 * HOUR - 1));
+    let got = decide_events(&resolved, Command::AutoClose { delays: AutoDelays::default() }, t(HOUR + 720 * HOUR - 1));
     assert_eq!(got, Err(DomainError::InvalidTransition));
 }
 
 #[test]
 fn ac_p2_t4_auto_close_refused_when_not_resolved() {
     for status in statuses().into_iter().filter(|s| !matches!(s, ConversationStatus::Resolved { .. })) {
-        let got = decide_events(&with_status(status), Command::AutoClose, Timestamp::MAX);
+        let got =
+            decide_events(&with_status(status), Command::AutoClose { delays: AutoDelays::default() }, Timestamp::MAX);
         assert_eq!(got, Err(DomainError::InvalidTransition), "{status:?}");
     }
+}
+
+/// P2-T4c (F-CONV-4 « configurable ») : avec 48 h et 336 h réglées, les échéances suivent le réglage, pas les défauts.
+#[test]
+fn ac_p2_t4_auto_status_follows_configured_delays() {
+    let Ok(delays) = AutoDelays::from_hours(48, 336) else { panic!("48 h et 336 h sont permises") };
+    let pending = with_status(ConversationStatus::Pending { since: t(HOUR) });
+    let early = decide_events(&pending, Command::AutoResolve { delays }, t(HOUR + 48 * HOUR - 1));
+    assert_eq!(early, Err(DomainError::InvalidTransition));
+    let resolved = ConversationStatus::Resolved { at: t(HOUR + 48 * HOUR), by: Actor::System };
+    let due = decide_events(&pending, Command::AutoResolve { delays }, t(HOUR + 48 * HOUR));
+    assert_eq!(due, Ok(vec![Event::StatusChanged { to: resolved }]));
+    let resolved = with_status(ConversationStatus::Resolved { at: t(HOUR), by: Actor::System });
+    let early = decide_events(&resolved, Command::AutoClose { delays }, t(HOUR + 336 * HOUR - 1));
+    assert_eq!(early, Err(DomainError::InvalidTransition));
+    let closed = Ok(vec![Event::StatusChanged { to: ConversationStatus::Closed { at: t(HOUR + 336 * HOUR) } }]);
+    assert_eq!(decide_events(&resolved, Command::AutoClose { delays }, t(HOUR + 336 * HOUR)), closed);
 }
 
 /// K8 (cas limites ; la preuve est `kani_sla_no_overflow`) : l'échéance est le départ plus le délai.
@@ -260,9 +293,15 @@ fn ac_p2_t4_deadline_beyond_max_never_due() {
     assert_eq!(crate::sla::deadline(late, std::time::Duration::from_hours(168)), None);
     assert_eq!(crate::sla::deadline(late, std::time::Duration::MAX), None);
     let pending = with_status(ConversationStatus::Pending { since: late });
-    assert_eq!(decide_events(&pending, Command::AutoResolve, Timestamp::MAX), Err(DomainError::InvalidTransition));
+    assert_eq!(
+        decide_events(&pending, Command::AutoResolve { delays: AutoDelays::default() }, Timestamp::MAX),
+        Err(DomainError::InvalidTransition)
+    );
     let resolved = with_status(ConversationStatus::Resolved { at: late, by: Actor::System });
-    assert_eq!(decide_events(&resolved, Command::AutoClose, Timestamp::MAX), Err(DomainError::InvalidTransition));
+    assert_eq!(
+        decide_events(&resolved, Command::AutoClose { delays: AutoDelays::default() }, Timestamp::MAX),
+        Err(DomainError::InvalidTransition)
+    );
 }
 
 #[test]
@@ -402,8 +441,8 @@ impl Spec {
             Spec::Reopen => Command::Reopen { cap: handler(2) },
             Spec::Unsnooze => Command::Unsnooze { cap: handler(2) },
             Spec::Wake => Command::WakeSnoozed,
-            Spec::AutoResolve => Command::AutoResolve,
-            Spec::AutoClose => Command::AutoClose,
+            Spec::AutoResolve => Command::AutoResolve { delays: AutoDelays::default() },
+            Spec::AutoClose => Command::AutoClose { delays: AutoDelays::default() },
             Spec::MarkSpam(n) => Command::MarkSpam { cap: handler(n) },
             Spec::NotSpam(n) => Command::NotSpam { cap: admin(n) },
             Spec::SystemSpam => Command::MarkSpamBySystem { cap: CanIngest::for_reception_job() },

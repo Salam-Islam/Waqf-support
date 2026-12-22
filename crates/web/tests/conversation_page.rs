@@ -30,6 +30,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -273,6 +274,7 @@ async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive(pool: PgP
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     let app = web::router(settings, pool.clone(), clock.clone())?;

@@ -32,6 +32,7 @@ fn app(pool: &PgPool) -> R<(Router, Arc<FakeClock>)> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok((web::router(settings, pool.clone(), clock.clone())?, clock))

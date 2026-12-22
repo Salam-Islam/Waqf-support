@@ -85,6 +85,11 @@ impl Row {
             (row.suspicious || row.sender_mismatch).then_some(("warn", "mark-unverified-sender")),
             row.from_junk.then_some(("warn", "mark-from-junk")),
             row.mention_unseen.then_some(("mention", "mark-mention-unseen")),
+            match row.sla.as_deref() {
+                Some("late") => Some(("late", "mark-sla-late")),
+                Some("soon") => Some(("soon", "mark-sla-soon")),
+                _ => None,
+            },
         ];
         let name = neutralize_bidi(row.contact_name.as_deref().unwrap_or_default());
         let contact = if name.trim().is_empty() {
@@ -378,8 +383,9 @@ pub(crate) async fn load_screen(
             sort: filters.sort,
         };
         let agents = if current.is_none() { store::agents::assignable(&mut conn).await? } else { Vec::new() };
-        let page = inbox::list(&mut conn, view, principal.agent(), after, filter).await?;
-        let counts = inbox::counts(&mut conn, principal.agent()).await?;
+        let sla = inbox::SlaClock { policy: state.settings.sla, now };
+        let page = inbox::list(&mut conn, view, principal.agent(), after, filter, sla).await?;
+        let counts = inbox::counts(&mut conn, principal.agent(), sla).await?;
         let agent = store::agents::display_name(&mut conn, principal.agent()).await?;
         // Le choix du filtre n'est offert que sur la liste de l'inbox ; à côté d'une conversation, le catalogue ne sert
         // qu'à nommer l'étiquette de la pastille.
@@ -416,17 +422,23 @@ pub(crate) async fn load_screen(
         InboxView::Snoozed => Some(counts.snoozed),
         // Mentions non lues seulement : sans elles, pas de compteur.
         InboxView::Mentions => (counts.mentions > 0).then_some(counts.mentions),
+        // En retard : compteur seulement s'il y en a, comme les mentions.
+        InboxView::Late => (counts.late > 0).then_some(counts.late),
+        InboxView::Soon => Some(counts.soon),
         InboxView::Resolved | InboxView::Spam => None,
     };
     let group = |views: &[InboxView]| views.iter().map(|v| nav_view(*v, count(v))).collect::<Vec<_>>();
     // Seul qui peut écrire une note peut être nommé : un lecteur n'a pas de vue « Mentions ».
     let mentions = domain::authz::can_note(principal).is_ok().then_some(InboxView::Mentions);
-    let first: Vec<InboxView> = [Some(InboxView::Mine), mentions, Some(InboxView::Unassigned), Some(InboxView::Open)]
-        .into_iter()
-        .flatten()
-        .collect();
+    let late = Some(InboxView::Late);
+    let first: Vec<InboxView> =
+        [Some(InboxView::Mine), mentions, Some(InboxView::Unassigned), Some(InboxView::Open), late]
+            .into_iter()
+            .flatten()
+            .collect();
     let primary = group(&first);
-    let secondary_views = [InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
+    let secondary_views =
+        [InboxView::Soon, InboxView::Pending, InboxView::Snoozed, InboxView::Resolved, InboxView::Spam];
     let secondary = group(&secondary_views);
     let some = |n: i64| (n > 0).then(|| domain::inbox::count_label(n));
     let agent = neutralize_bidi(&agent.unwrap_or_default());

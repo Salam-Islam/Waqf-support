@@ -6,6 +6,7 @@ mod support;
 use domain::authz::can_assign;
 use domain::decide::{Command, State, decide};
 use domain::role::Role;
+use domain::sla::AutoDelays;
 use domain::{AgentId, ConversationId, Timestamp, limits};
 use jobs::timers::{Aged, AutoClose, Woken, auto_status_pass, wake_pass};
 use sqlx::PgPool;
@@ -348,14 +349,14 @@ async fn ac_p2_t4_pending_resolved_after_168_hours(pool: PgPool) -> TestResult {
     let id = aged(&pool, "pending", 0).await?;
 
     assert_eq!(
-        auto_status_pass(&repo, at(168 * HOUR_S - 1)?, 100, AutoClose::On).await?,
+        auto_status_pass(&repo, at(168 * HOUR_S - 1)?, 100, AutoClose::On, AutoDelays::default()).await?,
         Aged::default(),
         "juste avant"
     );
     assert_eq!(status(&pool, id).await?, "pending");
 
     assert_eq!(
-        auto_status_pass(&repo, at(168 * HOUR_S)?, 100, AutoClose::On).await?,
+        auto_status_pass(&repo, at(168 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?,
         Aged { resolved: 1, closed: 0, failed: 0 }
     );
     assert_eq!(status(&pool, id).await?, "resolved");
@@ -364,7 +365,7 @@ async fn ac_p2_t4_pending_resolved_after_168_hours(pool: PgPool) -> TestResult {
     assert_eq!(outbox, 0, "aucun email ne part à l'auto-résolution");
 
     assert_eq!(
-        auto_status_pass(&repo, at(169 * HOUR_S)?, 100, AutoClose::On).await?,
+        auto_status_pass(&repo, at(169 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?,
         Aged::default(),
         "rejoué : rien à refaire"
     );
@@ -378,14 +379,14 @@ async fn ac_p2_t4_resolved_closed_after_720_hours(pool: PgPool) -> TestResult {
     let id = aged(&pool, "resolved", 0).await?;
 
     assert_eq!(
-        auto_status_pass(&repo, at(720 * HOUR_S - 1)?, 100, AutoClose::On).await?,
+        auto_status_pass(&repo, at(720 * HOUR_S - 1)?, 100, AutoClose::On, AutoDelays::default()).await?,
         Aged::default(),
         "juste avant"
     );
     assert_eq!(status(&pool, id).await?, "resolved");
 
     assert_eq!(
-        auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On).await?,
+        auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?,
         Aged { resolved: 0, closed: 1, failed: 0 }
     );
     assert_eq!(status(&pool, id).await?, "closed");
@@ -401,7 +402,7 @@ async fn ac_p2_t4_auto_status_leaves_open_alone(pool: PgPool) -> TestResult {
     let resolved = aged(&pool, "resolved", 0).await?;
     let open = aged(&pool, "open", 0).await?;
 
-    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On).await?;
+    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?;
     assert_eq!(done, Aged { resolved: 1, closed: 1, failed: 0 });
     assert_eq!(
         (status(&pool, pending).await?, status(&pool, resolved).await?, status(&pool, open).await?),
@@ -422,7 +423,7 @@ async fn ac_p2_t4_auto_status_continues_after_one_refused_write(pool: PgPool) ->
         .bind(broken_resolved.to_string())
         .execute(&pool)
         .await?;
-    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On).await?;
+    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?;
     assert_eq!(done, Aged { resolved: 1, closed: 0, failed: 2 }, "un échec par phase, les deux comptés");
     assert_eq!((status(&pool, broken).await?, status(&pool, healthy).await?), ("pending".into(), "resolved".into()));
     assert_eq!(status(&pool, broken_resolved).await?, "resolved");
@@ -435,7 +436,7 @@ async fn ac_p2_t4_auto_status_stops_on_database_outage(pool: PgPool) -> TestResu
     let repo = app_repo(&pool).await?;
     let broken = aged(&pool, "resolved", 0).await?;
     break_updates(&pool, broken, "08006").await?;
-    let stopped = auto_status_pass(&repo, at(800 * HOUR_S)?, 100, AutoClose::On).await;
+    let stopped = auto_status_pass(&repo, at(800 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await;
     assert!(stopped.as_ref().is_err_and(store::conversation::RepoError::is_outage), "{stopped:?}");
     Ok(())
 }
@@ -453,7 +454,7 @@ async fn ac_p2_t4_auto_resolve_yields_to_contact_message(pool: PgPool) -> TestRe
         .await?;
     let resolver = {
         let (repo, now) = (repo.clone(), at(168 * HOUR_S)?);
-        tokio::spawn(async move { auto_status_pass(&repo, now, 100, AutoClose::On).await })
+        tokio::spawn(async move { auto_status_pass(&repo, now, 100, AutoClose::On, AutoDelays::default()).await })
     };
     let mut blocked = false;
     for _ in 0..500 {
@@ -487,12 +488,13 @@ async fn ac_p2_t4_auto_status_worker_runs_until_stop(pool: PgPool) -> TestResult
     let pending = aged(&pool, "pending", 0).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
     let early = testkit::FakeClock::new(at(168 * HOUR_S - 1)?);
-    jobs::timers::run_auto_status(&repo, &early, AutoClose::On, &mut StopAtFirst(Vec::new())).await;
+    jobs::timers::run_auto_status(&repo, &early, AutoClose::On, AutoDelays::default(), &mut StopAtFirst(Vec::new()))
+        .await;
     assert_eq!(status(&pool, pending).await?, "pending");
     let clock = testkit::FakeClock::new(at(720 * HOUR_S)?);
     let mut pause = StopAtFirst(Vec::new());
     let (capture, _guard) = support::Capture::install();
-    jobs::timers::run_auto_status(&repo, &clock, AutoClose::On, &mut pause).await;
+    jobs::timers::run_auto_status(&repo, &clock, AutoClose::On, AutoDelays::default(), &mut pause).await;
     assert_eq!((status(&pool, pending).await?, status(&pool, resolved).await?), ("resolved".into(), "closed".into()));
     assert_eq!(pause.0, [limits::WAKE_POLL_INTERVAL]);
     assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 2, "echeances")]);
@@ -535,7 +537,7 @@ async fn ac_p2_t4_auto_resolve_skips_when_inbound_since_pending(pool: PgPool) ->
     let resolved_junk = aged(&pool, "resolved", 0).await?;
     inbound(&pool, resolved_junk, 60, "spam").await?;
 
-    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On).await?;
+    let done = auto_status_pass(&repo, at(720 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?;
     assert_eq!(done, Aged { resolved: 1, closed: 0, failed: 0 });
     assert_eq!((status(&pool, junk).await?, status(&pool, bounced).await?), ("pending".into(), "pending".into()));
     assert_eq!(status(&pool, away).await?, "resolved", "auto-réponse et message ancien ne retiennent pas");
@@ -550,7 +552,7 @@ async fn ac_p2_t4_auto_close_off_keeps_resolved(pool: PgPool) -> TestResult {
     let repo = app_repo(&pool).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
     let pending = aged(&pool, "pending", 0).await?;
-    let done = auto_status_pass(&repo, at(721 * HOUR_S)?, 100, AutoClose::Off).await?;
+    let done = auto_status_pass(&repo, at(721 * HOUR_S)?, 100, AutoClose::Off, AutoDelays::default()).await?;
     assert_eq!(done, Aged { resolved: 1, closed: 0, failed: 0 });
     assert_eq!((status(&pool, resolved).await?, status(&pool, pending).await?), ("resolved".into(), "resolved".into()));
     Ok(())
@@ -562,12 +564,30 @@ async fn ac_p2_t4_auto_close_off_keeps_resolved(pool: PgPool) -> TestResult {
 async fn ac_p2_t4_contact_message_reopens_after_auto_resolve(pool: PgPool) -> TestResult {
     let repo = app_repo(&pool).await?;
     let id = aged(&pool, "pending", 0).await?;
-    auto_status_pass(&repo, at(168 * HOUR_S)?, 100, AutoClose::On).await?;
+    auto_status_pass(&repo, at(168 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?;
     assert_eq!(status(&pool, id).await?, "resolved");
     let state = State::Opened(Box::new(repo.load(id).await?.ok_or("conversation absente")?));
     let cap = domain::authz::CanIngest::for_reception_job();
     let decided = decide(&state, Command::ReceiveMessage { cap }, at(169 * HOUR_S)?)?;
     repo.commit(Change { decided: &decided, now: at(169 * HOUR_S)?, outbox: &[], audit: None }).await?;
     assert_eq!(status(&pool, id).await?, "open");
+    Ok(())
+}
+
+/// P2-T4c (F-CONV-4 « configurable ») : avec 48 h et 336 h réglées, la tâche suit le réglage et non les défauts.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_auto_status_uses_configured_delays(pool: PgPool) -> TestResult {
+    let repo = app_repo(&pool).await?;
+    let pending = aged(&pool, "pending", 0).await?;
+    let resolved = aged(&pool, "resolved", 0).await?;
+    let delays = AutoDelays::from_hours(48, 336)?;
+    let early = auto_status_pass(&repo, at(48 * HOUR_S - 1)?, 100, AutoClose::On, delays).await?;
+    assert_eq!(early, Aged::default(), "juste avant les 48 h réglées");
+    let done = auto_status_pass(&repo, at(48 * HOUR_S)?, 100, AutoClose::On, delays).await?;
+    assert_eq!(done, Aged { resolved: 1, closed: 0, failed: 0 });
+    assert_eq!(status(&pool, pending).await?, "resolved");
+    let done = auto_status_pass(&repo, at(336 * HOUR_S)?, 100, AutoClose::On, delays).await?;
+    assert_eq!(done, Aged { resolved: 0, closed: 1, failed: 0 }, "336 h réglées, bien avant les 720 h par défaut");
+    assert_eq!(status(&pool, resolved).await?, "closed");
     Ok(())
 }

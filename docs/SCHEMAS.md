@@ -241,7 +241,7 @@ flowchart TB
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
-| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
+| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
@@ -426,7 +426,7 @@ Précisions que le dessin ne porte pas, pour rester lisible :
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
 Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4), `AutoResolve`
-et `AutoClose` (si `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
+et `AutoClose` (si `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h par défaut, réglables, écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
 particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
 ## 8. Écriture d'une décision
@@ -875,7 +875,7 @@ flowchart TB
 
 Prévu par `ARCHITECTURE.md` et `PLAN.md`, **pas encore dans le code** : widget et centre d'aide, base de connaissances (`kb` n'a que le fichier d'échange du bot), adaptateur et brouillons de l'IA (`ai` n'a que son port, le masquage et le budget),
 simulation (`sim`), antivirus (`clamd`), stockage objet,
-échéances de première réponse et de résolution et vue « en retard » (F-SLA-1, P2-T4c), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
+rebond de notre réponse relié à sa demande (P2-T4c2), annonce « SLA proche » (P2-T12), alerte externe qui lit `/tasksz` (P2-T7), sauvegarde chiffrée hors serveur.
 
 Présent en partie seulement :
 

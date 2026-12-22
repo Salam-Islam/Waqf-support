@@ -25,9 +25,14 @@ async fn conv(pool: &PgPool, assignee: Option<&str>, age: i64) -> TestResult<i64
     .await?)
 }
 
+/// Échéances lues à `NOW`, objectifs par défaut.
+fn sla() -> TestResult<inbox::SlaClock> {
+    Ok(inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: Timestamp::from_unix_micros(NOW)? })
+}
+
 async fn numbers(pool: &PgPool, filter: ListFilter) -> TestResult<Vec<i64>> {
     let mut conn = pool.acquire().await?;
-    let page = inbox::list(&mut conn, InboxView::Open, AgentId::parse(ME)?, None, filter).await?;
+    let page = inbox::list(&mut conn, InboxView::Open, AgentId::parse(ME)?, None, filter, sla()?).await?;
     let mut numbers: Vec<i64> = page.rows.iter().map(|row| row.number).collect();
     numbers.sort_unstable();
     Ok(numbers)
@@ -146,11 +151,11 @@ async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent(pool: PgPool) -> TestR
     let recent = ListFilter { sort: Some(InboxSort::Recent), ..ListFilter::default() };
     // Chaque ordre complet, puis la suite après chacune de ses demandes : ni saut ni doublon, même entre égalités.
     for (filter, full) in [(ListFilter::default(), [c, a, b, d, later]), (recent, [later, d, c, b, a])] {
-        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter).await?;
+        let page = inbox::list(&mut conn, InboxView::Open, me, None, filter, sla()?).await?;
         assert_eq!(page.rows.iter().map(|row| row.number).collect::<Vec<_>>(), full, "{filter:?}");
         for (at, number) in full.iter().enumerate() {
             let after = Some(domain::ConversationNumber::new(u64::try_from(*number)?)?);
-            let page = inbox::list(&mut conn, InboxView::Open, me, after, filter).await?;
+            let page = inbox::list(&mut conn, InboxView::Open, me, after, filter, sla()?).await?;
             let rest = page.rows.iter().map(|row| row.number).collect::<Vec<_>>();
             assert_eq!(Some(rest.as_slice()), full.get(at + 1..), "après {number}, {filter:?}");
         }

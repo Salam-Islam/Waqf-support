@@ -30,6 +30,7 @@ fn app(pool: &PgPool) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     let clock = Arc::new(FakeClock::new(Timestamp::from_unix_micros(NOW)?));
     Ok(web::router(settings, pool.clone(), clock)?)
@@ -113,10 +114,8 @@ async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
             assert_eq!(shown, expected.contains(&subject), "vue {view}, sujet {subject}");
         }
     }
-    // « late » n'existe pas encore ; « sensitive » n'existe plus (une étiquette suffit, 9 déc. 2026).
-    for view in ["late", "sensitive"] {
-        assert_eq!(get(&app, &format!("/inbox?view={view}"), &cookie).await?.0, StatusCode::NOT_FOUND, "{view}");
-    }
+    // « sensitive » n'existe plus (une étiquette suffit, 9 déc. 2026).
+    assert_eq!(get(&app, "/inbox?view=sensitive", &cookie).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(get(&app, "/inbox?view=open&after=XX-1", &cookie).await?.0, StatusCode::NOT_FOUND);
     Ok(())
 }
@@ -295,5 +294,47 @@ async fn ac_p1_t20_snoozed_view_lists_and_counts(pool: PgPool) -> R<()> {
     assert_eq!(listed(&body), 2);
     assert!(body.contains(r#"href="/inbox?view=snoozed""#), "lien de la vue dans la zone des vues");
     assert_eq!(shown_count(&body, "snoozed")?.as_deref(), Some("2"));
+    Ok(())
+}
+
+/// Une demande ouverte de sujet `subject`, ouverte `age_h` heures avant l'horloge de l'application, sans réponse.
+async fn opened_hours_ago(pool: &PgPool, subject: &str, age_h: i64) -> R<()> {
+    sqlx::query(
+        "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia') RETURNING id)
+         INSERT INTO conversations (contact_id, channel, subject, status, status_since, created_at)
+         SELECT id, 'email', $1, 'open', now(), 'epoch'::timestamptz + ($2 - $3 * 3600000000) * interval '1 microsecond'
+         FROM c",
+    )
+    .bind(subject)
+    .bind(NOW)
+    .bind(age_h)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// P2-T4c (F-INBOX-1, F-SLA-1) : « En retard (SLA) » et « Bientôt en retard » listent leurs demandes avec un
+/// compteur, et la ligne porte la marque écrite en mots dans chaque vue.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t4_sla_views_list_count_and_mark(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    opened_hours_ago(&pool, "sujet-retard", 30).await?;
+    opened_hours_ago(&pool, "sujet-bientot", 22).await?;
+    opened_hours_ago(&pool, "sujet-neuf", 1).await?;
+    let (status, late) = get(&app, "/inbox?view=late", &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        late.contains("sujet-retard<") && !late.contains("sujet-bientot<") && !late.contains("sujet-neuf<"),
+        "{late}"
+    );
+    assert_eq!(shown_count(&late, "late")?.as_deref(), Some("1"));
+    let (status, soon) = get(&app, "/inbox?view=soon", &cookie).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(soon.contains("sujet-bientot<") && !soon.contains("sujet-retard<"), "{soon}");
+    assert_eq!(shown_count(&soon, "soon")?.as_deref(), Some("1"));
+    let (_, open) = get(&app, "/inbox?view=open", &cookie).await?;
+    assert_eq!(open.matches("class=\"mark mark-late\"").count(), 1, "une seule ligne en retard");
+    assert!(open.contains(">En retard</span>") && open.contains(">Bientôt en retard</span>"), "{open}");
     Ok(())
 }

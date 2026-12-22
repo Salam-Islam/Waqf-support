@@ -15,7 +15,7 @@ use crate::limits;
 use crate::reference::expected;
 use crate::reply_token::{CONV_CHARS, base32_into, decode_base32, same};
 use crate::role::Role;
-use crate::sla::deadline;
+use crate::sla::{AutoDelays, deadline};
 use crate::threading::{
     ConversationState, KnownConversation, SenderCheck, ThreadDecision, ThreadVia, TokenCheck, resolve,
 };
@@ -280,20 +280,22 @@ fn kani_sla_no_overflow() {
 }
 
 /// K3 et F-CONV-4 pour l'auto-résolution et l'auto-clôture : acceptées, la version avance d'exactement 1, et jamais
-/// avant que le délai se soit écoulé depuis le début du statut (168 h en attente, 720 h résolue).
+/// avant que le délai réglé se soit écoulé depuis le début du statut (168 h en attente, 720 h résolue par défaut).
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_auto_status_never_early() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let resolve = kani::any::<bool>();
-    let command = || if resolve { Command::AutoResolve } else { Command::AutoClose };
+    // Délais réglés quelconques dans leurs bornes (P2-T4c) : la garantie vaut pour tout réglage accepté.
+    let delays = assumed(AutoDelays::from_hours(kani::any(), kani::any()));
+    let command = || if resolve { Command::AutoResolve { delays } } else { Command::AutoClose { delays } };
     let now = any_time();
     let state = State::Opened(Box::new(before.clone()));
     if decide(&state, command(), now).is_ok() {
         let elapsed = |start: Timestamp, delay| now.duration_since(start).is_some_and(|d| d >= delay);
         match before.status {
-            ConversationStatus::Pending { since } => assert!(resolve && elapsed(since, limits::AUTO_RESOLVE_AFTER)),
-            ConversationStatus::Resolved { at, .. } => assert!(!resolve && elapsed(at, limits::AUTO_CLOSE_AFTER)),
+            ConversationStatus::Pending { since } => assert!(resolve && elapsed(since, delays.resolve_after())),
+            ConversationStatus::Resolved { at, .. } => assert!(!resolve && elapsed(at, delays.close_after())),
             _ => unreachable!(),
         }
     }

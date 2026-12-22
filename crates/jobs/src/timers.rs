@@ -6,6 +6,7 @@ use domain::ConversationId;
 use domain::decide::{Command, State, decide};
 use domain::limits;
 use domain::ports::Clock;
+use domain::sla::AutoDelays;
 use domain::timestamp::Timestamp;
 use store::conversation::{Aging, Change, Due, PgRepo, RepoError};
 
@@ -43,16 +44,16 @@ pub enum AutoClose {
 #[derive(Debug, Clone, Copy)]
 enum Deadline {
     Wake,
-    AutoResolve,
-    AutoClose,
+    AutoResolve(AutoDelays),
+    AutoClose(AutoDelays),
 }
 
 impl Deadline {
     fn command(self) -> Command {
         match self {
             Self::Wake => Command::WakeSnoozed,
-            Self::AutoResolve => Command::AutoResolve,
-            Self::AutoClose => Command::AutoClose,
+            Self::AutoResolve(delays) => Command::AutoResolve { delays },
+            Self::AutoClose(delays) => Command::AutoClose { delays },
         }
     }
 
@@ -66,8 +67,8 @@ impl Deadline {
     ) -> Result<Vec<Due>, RepoError> {
         let (status, delay) = match self {
             Self::Wake => return repo.due_snoozed(now, after, page).await,
-            Self::AutoResolve => (Aging::Pending, limits::AUTO_RESOLVE_AFTER),
-            Self::AutoClose => (Aging::Resolved, limits::AUTO_CLOSE_AFTER),
+            Self::AutoResolve(delays) => (Aging::Pending, delays.resolve_after()),
+            Self::AutoClose(delays) => (Aging::Resolved, delays.close_after()),
         };
         // Avant le premier instant représentable plus le délai, aucune demande ne peut être due.
         let Ok(cutoff) = now.checked_sub(delay) else { return Ok(Vec::new()) };
@@ -85,7 +86,9 @@ async fn apply_one(repo: &PgRepo, id: ConversationId, now: Timestamp, kind: Dead
     match kind {
         Deadline::Wake => repo.commit(change).await.map(|_| true),
         // Un message du contact entré sans rouvrir depuis le début du statut l'emporte (`PgRepo::commit_aged`).
-        Deadline::AutoResolve | Deadline::AutoClose => repo.commit_aged(change).await.map(|written| written.is_some()),
+        Deadline::AutoResolve(_) | Deadline::AutoClose(_) => {
+            repo.commit_aged(change).await.map(|written| written.is_some())
+        }
     }
 }
 
@@ -127,12 +130,18 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
     deadline_pass(repo, now, page, Deadline::Wake).await
 }
 
-/// Résout les demandes en attente du client depuis `AUTO_RESOLVE_AFTER`, puis, si `close` est allumée, ferme celles
-/// résolues depuis `AUTO_CLOSE_AFTER` (`deadline_pass`, pour chacune).
-pub async fn auto_status_pass(repo: &PgRepo, now: Timestamp, page: u16, close: AutoClose) -> Result<Aged, RepoError> {
-    let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve).await?;
+/// Résout les demandes en attente du client depuis `delays.resolve_after()`, puis, si `close` est allumée, ferme celles
+/// résolues depuis `delays.close_after()` (`deadline_pass`, pour chacune).
+pub async fn auto_status_pass(
+    repo: &PgRepo,
+    now: Timestamp,
+    page: u16,
+    close: AutoClose,
+    delays: AutoDelays,
+) -> Result<Aged, RepoError> {
+    let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve(delays)).await?;
     let closed = match close {
-        AutoClose::On => deadline_pass(repo, now, page, Deadline::AutoClose).await?,
+        AutoClose::On => deadline_pass(repo, now, page, Deadline::AutoClose(delays)).await?,
         AutoClose::Off => Woken::default(),
     };
     Ok(Aged { resolved: resolved.woken, closed: closed.woken, failed: resolved.failed + closed.failed })
@@ -156,10 +165,16 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
 
 /// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si `close` est allumée) par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt.
 /// Une panne de base est journalisée et le passage suivant réessaie.
-pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, close: AutoClose, pause: &mut P) {
+pub async fn run_auto_status<C: Clock, P: Pause>(
+    repo: &PgRepo,
+    clock: &C,
+    close: AutoClose,
+    delays: AutoDelays,
+    pause: &mut P,
+) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let timed = pass_log::start("echeances");
-        match auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close).await {
+        match auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays).await {
             Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
             Err(error) => {
                 tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");

@@ -34,6 +34,7 @@ fn app(pool: &PgPool, clock: &Arc<FakeClock>) -> R<Router> {
         conversation_prefix: domain::ConversationPrefix::parse("WS")?,
         allowed_links: domain::response::AllowedLinks::default(),
         reply_cancel: domain::reply::CancelWindow::default(),
+        sla: domain::sla::SlaPolicy::default(),
     };
     Ok(web::router(settings, pool.clone(), clock.clone())?)
 }

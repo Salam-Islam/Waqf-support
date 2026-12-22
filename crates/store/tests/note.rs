@@ -11,6 +11,11 @@ use sqlx::postgres::PgPoolOptions;
 use store::conversation::{Change, PgRepo, RepoError};
 use store::{note, send};
 
+/// Échéances SLA lues à l'epoch : aucune n'est atteinte, les mentions seules comptent ici.
+fn sla() -> store::inbox::SlaClock {
+    store::inbox::SlaClock { policy: domain::sla::SlaPolicy::default(), now: Timestamp::EPOCH }
+}
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
@@ -213,27 +218,27 @@ async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
             .await?;
     let mut conn = app.acquire().await?;
     let unseen = |rows: &store::inbox::InboxPage| rows.rows.iter().map(|r| r.mention_unseen).collect::<Vec<_>>();
-    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "deux notes dans une demande : une demande");
-    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
+    assert_eq!(counts(&mut conn, b, sla()).await?.mentions, 1, "deux notes dans une demande : une demande");
+    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default(), sla()).await?;
     assert_eq!(unseen(&page), [true]);
-    assert_eq!(counts(&mut conn, me).await?.mentions, 0, "l'auteur n'est pas nommé");
-    assert!(list(&mut conn, InboxView::Mentions, me, None, ListFilter::default()).await?.rows.is_empty());
+    assert_eq!(counts(&mut conn, me, sla()).await?.mentions, 0, "l'auteur n'est pas nommé");
+    assert!(list(&mut conn, InboxView::Mentions, me, None, ListFilter::default(), sla()).await?.rows.is_empty());
     let at = Timestamp::from_unix_micros(NOW + 2)?;
     // Seules les notes affichées deviennent lues : la seconde, hors de la page montrée, reste non lue.
     assert_eq!(note::mark_seen(&mut conn, b, id, &notes[..1], at).await?, 1);
-    assert_eq!(counts(&mut conn, b).await?.mentions, 1, "une note pas encore montrée");
+    assert_eq!(counts(&mut conn, b, sla()).await?.mentions, 1, "une note pas encore montrée");
     assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 1);
     assert_eq!(note::mark_seen(&mut conn, b, id, &notes, at).await?, 0, "déjà lue");
-    assert_eq!(counts(&mut conn, b).await?.mentions, 0);
-    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default()).await?;
+    assert_eq!(counts(&mut conn, b, sla()).await?.mentions, 0);
+    let page = list(&mut conn, InboxView::Mentions, b, None, ListFilter::default(), sla()).await?;
     assert_eq!(unseen(&page), [false], "la demande reste dans la vue");
-    assert_eq!(counts(&mut conn, c).await?.mentions, 1, "lue pour b seulement");
+    assert_eq!(counts(&mut conn, c, sla()).await?.mentions, 1, "lue pour b seulement");
     sqlx::query("UPDATE conversations SET status = 'resolved', status_since = now(), status_by_kind = 'system' WHERE id = $1::uuid")
         .bind(id.to_string())
         .execute(&pool)
         .await?;
-    assert_eq!(counts(&mut conn, c).await?.mentions, 1, "une demande résolue garde ses mentions");
-    let page = list(&mut conn, InboxView::Mentions, c, None, ListFilter::default()).await?;
+    assert_eq!(counts(&mut conn, c, sla()).await?.mentions, 1, "une demande résolue garde ses mentions");
+    let page = list(&mut conn, InboxView::Mentions, c, None, ListFilter::default(), sla()).await?;
     assert_eq!(unseen(&page), [true]);
     Ok(())
 }
