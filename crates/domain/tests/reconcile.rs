@@ -1,8 +1,10 @@
 //! P2-T10b : rapprochement d'une boîte avec le registre des emails reçus, la partie pure (`domain::reconcile`).
 
-use domain::limits::RECONCILE_MAX_UIDS;
+use domain::limits::{
+    RECONCILE_FETCH_BATCH, RECONCILE_MAX_SPAN, RECONCILE_MAX_UIDS, RECONCILE_OVERLAP, RECONCILE_PERIOD,
+};
 use domain::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
-use domain::reconcile::{Compared, Seen, check_listed, compare, imap_date};
+use domain::reconcile::{Compared, Seen, Window, check_listed, compare, fetch_sets, imap_date, search_date, window};
 use domain::timestamp::Timestamp;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -16,7 +18,7 @@ fn uid(value: u32) -> Result<ImapUid, &'static str> {
 }
 
 fn seen(value: u32, registered: bool, known_message_id: bool) -> Result<Seen, &'static str> {
-    Ok(Seen { uid: uid(value)?, registered, known_message_id })
+    Ok(Seen { uid: uid(value)?, registered, known_message_id, arrived: Timestamp::EPOCH })
 }
 
 fn cursor(validity_value: u32, last_uid: u32) -> Result<Option<MailCursor>, &'static str> {
@@ -26,7 +28,7 @@ fn cursor(validity_value: u32, last_uid: u32) -> Result<Option<MailCursor>, &'st
 #[test]
 fn ac_p2_t10_email_passed_by_the_releve_without_registry_is_missing() -> R {
     let compared = compare(validity(7)?, cursor(7, 2)?, &[seen(2, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![uid(2)?], pending: 0 });
+    assert_eq!(compared, Compared { missing: vec![uid(2)?], pending: 0, oldest_pending: None });
     Ok(())
 }
 
@@ -48,21 +50,21 @@ fn ac_p2_t10_moved_copy_with_known_message_id_is_not_a_gap() -> R {
 #[test]
 fn ac_p2_t10_email_after_the_cursor_is_pending() -> R {
     let compared = compare(validity(7)?, cursor(7, 2)?, &[seen(3, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1 });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
     Ok(())
 }
 
 #[test]
 fn ac_p2_t10_renumbered_folder_is_pending() -> R {
     let compared = compare(validity(8)?, cursor(7, 2)?, &[seen(1, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1 });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
     Ok(())
 }
 
 #[test]
 fn ac_p2_t10_folder_never_read_is_pending() -> R {
     let compared = compare(validity(7)?, None, &[seen(1, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1 });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
     Ok(())
 }
 
@@ -141,4 +143,74 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
         codes,
         ["unavailable", "auth_failed", "folder_missing", "protocol", "protocol", "secret_unavailable", "too_many"]
     );
+}
+
+const NOW: i64 = 1_798_675_200_000_000;
+
+fn hours(n: u64) -> std::time::Duration {
+    std::time::Duration::from_hours(n)
+}
+
+/// Premier rapport d'une boîte : la dernière période.
+#[test]
+fn ac_p2_t10_first_window_is_one_period() -> R {
+    let now = Timestamp::from_unix_micros(NOW)?;
+    assert_eq!(window(now, None), Ok(Window { since: now.checked_sub(RECONCILE_PERIOD)?, partial: false }));
+    Ok(())
+}
+
+/// Les rapports suivants repartent du précédent, moins une marge : un email arrivé juste avant un rapport (encore dans
+/// sa grâce) est revu par le suivant.
+#[test]
+fn ac_p2_t10_window_starts_before_the_last_report() -> R {
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let last = now.checked_sub(hours(30))?;
+    assert_eq!(window(now, Some(last)), Ok(Window { since: last.checked_sub(RECONCILE_OVERLAP)?, partial: false }));
+    Ok(())
+}
+
+/// Après une longue panne, la fenêtre est plafonnée et le rapport le dit (`partial`) ; au plafond juste, il est entier.
+#[test]
+fn ac_p2_t10_window_is_capped_and_says_so() -> R {
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let floor = now.checked_sub(RECONCILE_MAX_SPAN)?;
+    let long_ago = now.checked_sub(hours(24 * 10))?;
+    assert_eq!(window(now, Some(long_ago)), Ok(Window { since: floor, partial: true }));
+    let edge = floor.checked_add(RECONCILE_OVERLAP)?;
+    assert_eq!(window(now, Some(edge)), Ok(Window { since: floor, partial: false }));
+    Ok(())
+}
+
+/// La recherche IMAP `SINCE` compte en jours du fuseau du serveur : un jour de marge avant le début de la fenêtre.
+#[test]
+fn ac_p2_t10_search_date_has_a_day_of_margin() -> R {
+    let since = Timestamp::from_unix_micros(NOW)?;
+    assert_eq!(search_date(since).as_deref(), Some("30-Dec-2026"));
+    Ok(())
+}
+
+/// Les UID trouvés sont lus par paquets d'au plus `RECONCILE_FETCH_BATCH`, jamais par intervalle `premier:dernier`.
+#[test]
+fn ac_p2_t10_fetch_only_found_uids_in_batches() {
+    assert_eq!(fetch_sets(&[]), Vec::<String>::new());
+    assert_eq!(fetch_sets(&[3, 900, 4_000]), ["3,900,4000"]);
+    let many: Vec<u32> = (1..=u32::try_from(RECONCILE_FETCH_BATCH).unwrap_or(0) + 1).collect();
+    let sets = fetch_sets(&many);
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets.last().map(String::as_str), Some("201"));
+    assert_eq!(sets.first().map(|s| s.split(',').count()), Some(RECONCILE_FETCH_BATCH));
+}
+
+/// Le plus ancien email pas encore relevé, par sa date d'arrivée dans la boîte : le prochain rapport repart de là.
+#[test]
+fn ac_p2_t10_oldest_pending_arrival_is_kept() -> R {
+    let at = |micros: i64| Timestamp::from_unix_micros(micros);
+    let emails = [
+        Seen { uid: uid(1)?, registered: true, known_message_id: false, arrived: at(10)? },
+        Seen { uid: uid(3)?, registered: false, known_message_id: false, arrived: at(50)? },
+        Seen { uid: uid(4)?, registered: false, known_message_id: false, arrived: at(30)? },
+    ];
+    let compared = compare(validity(7)?, cursor(7, 2)?, &emails);
+    assert_eq!(compared, Compared { missing: vec![], pending: 2, oldest_pending: Some(at(30)?) });
+    Ok(())
 }

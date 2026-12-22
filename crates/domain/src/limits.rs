@@ -59,6 +59,21 @@ pub const RECONCILE_MAX_GAPS: u32 = 200;
 pub const RECONCILE_UNPROCESSED_GRACE: Duration = Duration::from_hours(1);
 /// Rapprochement : les rapports plus vieux (90 jours) sont supprimés, avec leurs écarts (table bornée).
 pub const RECONCILE_KEEP: Duration = Duration::from_hours(2_160);
+/// Rapprochement : chaque rapport repart du précédent abouti moins cette marge (plus longue que la grâce ci-dessus),
+/// pour qu'un email arrivé juste avant un rapport soit revu par le suivant.
+pub const RECONCILE_OVERLAP: Duration = Duration::from_hours(2);
+/// Rapprochement : un rapport ne remonte jamais plus loin (après une longue panne, il le dit : `partial`).
+pub const RECONCILE_MAX_SPAN: Duration = Duration::from_hours(72);
+/// Rapprochement : UID par commande `FETCH` (seulement ceux que `SEARCH` a rendus).
+pub const RECONCILE_FETCH_BATCH: usize = 200;
+/// Rapprochement : au-delà de ce temps, un passage ne commence plus de boîte (les autres attendent le suivant). Avec 50
+/// boîtes injoignables à 120 s chacune, il tient dans `TASK_STALL_GRACE`. Ce n'est pas une garantie : la boîte commencée
+/// juste avant le budget peut encore durer (connexion, `EXAMINE`, `SEARCH` et dix `FETCH` à 120 s chacun, par dossier) ;
+/// une boîte aussi lente fait dire la tâche muette, ce qui mérite d'être vu.
+pub const RECONCILE_PASS_BUDGET: Duration = Duration::from_mins(20);
+/// Rapprochement : une boîte activée sans rapport abouti depuis cette durée (une période et deux passages de marge)
+/// est en retard : alerte `rapprochement_en_retard`.
+pub const RECONCILE_OVERDUE: Duration = Duration::from_hours(26);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).
