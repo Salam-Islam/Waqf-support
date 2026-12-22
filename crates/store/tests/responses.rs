@@ -69,8 +69,9 @@ async fn create(pool: &PgPool, editor: Editor<'_>, scope: ResponseScope, officia
     Ok(responses::create(&mut conn, editor, &new, now()?).await?)
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_create_and_read(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_create_and_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, true).await?;
     let mut conn = pool.acquire().await?;
@@ -99,8 +100,9 @@ async fn ac_p1_t12_create_and_read(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_public_requires_kb_editor(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_public_requires_kb_editor() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let agent = agent(&pool, AGENT).await?;
     // Un agent ne crée ni réponse publique ni procédure officielle ; sa réponse réservée aux agents est à lui.
     assert!(create(&pool, Editor::Agent(&agent), ResponseScope::Public, false).await.is_err());
@@ -114,8 +116,9 @@ async fn ac_p1_t12_public_requires_kb_editor(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_revisions_immutable(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_revisions_immutable() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     let mut conn = pool.acquire().await?;
@@ -153,8 +156,9 @@ async fn ac_p1_t12_revisions_immutable(pool: PgPool) -> R {
 }
 
 /// Relecture de T12b1 : une ligne écrite à la main en base, mal formée, est illisible (`Corrupt`), jamais corrigée.
-#[sqlx::test]
-async fn ac_p1_t12_corrupt_rows_rejected_on_read(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_corrupt_rows_rejected_on_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     let mut conn = pool.acquire().await?;
@@ -179,8 +183,9 @@ async fn ac_p1_t12_corrupt_rows_rejected_on_read(pool: PgPool) -> R {
 }
 
 /// Lecture bornée : `RESPONSE_LANGUAGES_MAX` langues se lisent, une de plus rend la réponse illisible.
-#[sqlx::test]
-async fn ac_p1_t12_languages_bounded_on_read(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_languages_bounded_on_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     let mut conn = pool.acquire().await?;
@@ -215,8 +220,9 @@ async fn revise(
     responses::revise(&mut conn, editor, id, &change, now().map_err(|_| ResponsesError::Corrupt)?).await
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_revise_with_expected_revision(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_revise_with_expected_revision() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     assert_eq!(revise(&pool, Editor::Kb(&kb), id, "fr", Some(1), None).await?, 2);
@@ -238,8 +244,9 @@ async fn ac_p1_t12_revise_with_expected_revision(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_translation_records_fr_source(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_translation_records_fr_source() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     assert_eq!(revise(&pool, Editor::Kb(&kb), id, "ar", None, None).await, Err(ResponsesError::Source));
@@ -259,8 +266,9 @@ async fn ac_p1_t12_translation_records_fr_source(pool: PgPool) -> R {
 
 /// Relecture de T12c2 : une langue de plus que `RESPONSE_LANGUAGES_MAX` est refusée à l'écriture (sinon la réponse
 /// deviendrait illisible pour toujours) ; une langue déjà écrite se révise encore.
-#[sqlx::test]
-async fn ac_p1_t12_revise_bounds_languages(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_revise_bounds_languages() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     let codes: Vec<String> = ('a'..='z').flat_map(|a| ['x', 'y'].map(|b| format!("{a}{b}"))).collect();
@@ -276,8 +284,9 @@ async fn ac_p1_t12_revise_bounds_languages(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_revise_rights_and_archive(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_revise_rights_and_archive() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let other = agent(&pool, OTHER).await?;
     let agent = agent(&pool, AGENT).await?;
@@ -317,8 +326,9 @@ async fn ac_p1_t12_revise_rights_and_archive(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t12_owner_verification_and_scope(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_owner_verification_and_scope() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let other = agent(&pool, OTHER).await?;
     let agent = agent(&pool, AGENT).await?;
@@ -356,8 +366,9 @@ async fn ac_p1_t12_owner_verification_and_scope(pool: PgPool) -> R {
 }
 
 /// Relecture de T12b2 : responsable sans droit refusé, réponse archivée figée, audit qui dit ce qui a changé.
-#[sqlx::test]
-async fn ac_p1_t12_owner_must_be_active_and_archive_freezes(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_owner_must_be_active_and_archive_freezes() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let agent = agent(&pool, AGENT).await?;
     insert_agent(&pool, OTHER, "viewer").await?;
@@ -406,8 +417,9 @@ async fn ac_p1_t12_owner_must_be_active_and_archive_freezes(pool: PgPool) -> R {
 
 /// Erreurs de la base à l'écriture d'une révision : numéro pris entre-temps = `Conflict`, toute autre reste
 /// `Database` (un déclencheur de test lève le code voulu).
-#[sqlx::test]
-async fn ac_p1_t12_revise_maps_database_errors(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_revise_maps_database_errors() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     sqlx::query("CREATE TABLE test_code (code text)").execute(&pool).await?;
@@ -435,8 +447,9 @@ async fn ac_p1_t12_revise_maps_database_errors(pool: PgPool) -> R {
 
 /// Écran « Réponses » (T12c1) : les actives d'abord, par titre sans tenir compte de la casse, avec leurs langues ;
 /// au-delà de `RESPONSE_LIST_MAX`, la liste est coupée et le dit.
-#[sqlx::test]
-async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_list_orders_and_bounds() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let mut conn = pool.acquire().await?;
     let fr = translation("Texte", None)?;
@@ -493,8 +506,9 @@ async fn ac_p1_t12_list_orders_and_bounds(pool: PgPool) -> R {
 
 /// Insertion dans une demande (P1-T12d2) : nom du contact, langue de la demande et canal, lus par numéro ; `None` pour
 /// un numéro inconnu.
-#[sqlx::test]
-async fn ac_p1_t12_insert_context_read_by_number(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_insert_context_read_by_number() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let number: i64 = sqlx::query_scalar(
         "WITH c AS (INSERT INTO contacts (display_name) VALUES ('Nadia Benali') RETURNING id)
          INSERT INTO conversations (contact_id, channel, status, status_since, language)
@@ -517,8 +531,9 @@ async fn ac_p1_t12_insert_context_read_by_number(pool: PgPool) -> R {
 
 /// Actions d'une macro (P1-T12e) : enregistrées par qui peut modifier la réponse, relues avec elle ; étiquette
 /// archivée ou inconnue et agent inactif refusés, rien n'est écrit ; réponse archivée refusée ; chaque changement audité.
-#[sqlx::test]
-async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_saved_and_checked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::response_actions::{MacroActions, MacroAssign, MacroStatus};
     let other = agent(&pool, OTHER).await?;
     let author = agent(&pool, AGENT).await?;
@@ -607,8 +622,9 @@ async fn ac_p1_t12_macro_actions_saved_and_checked(pool: PgPool) -> R {
 
 /// ADR 0022 : l'original d'une réponse est dans sa langue d'origine, plus forcément le français. Une traduction cite
 /// la dernière révision de cet original ; l'original n'en cite aucune ; « à revoir » se mesure à lui.
-#[sqlx::test]
-async fn ac_p1_t21_origin_lang_per_response(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_origin_lang_per_response() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let mut conn = pool.acquire().await?;
     let en = translation("See the help.", None)?;
@@ -660,8 +676,9 @@ async fn ac_p1_t21_origin_lang_per_response(pool: PgPool) -> R {
 
 /// Migration « expand » de l'ADR 0022 : une traduction écrite par la version précédente (`source_fr_revision` seul) se
 /// lit comme une traduction de l'original français, et passe « à revoir » quand il change.
-#[sqlx::test]
-async fn ac_p1_t21_previous_translations_still_read(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_previous_translations_still_read() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     sqlx::query(
@@ -692,8 +709,9 @@ async fn ac_p1_t21_previous_translations_still_read(pool: PgPool) -> R {
 
 /// ADR 0022 : réglage de l'équipe (langue d'origine des nouvelles réponses), français au départ, journalisé, sans effet
 /// sur les réponses existantes.
-#[sqlx::test]
-async fn ac_p1_t21_team_source_lang(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_team_source_lang() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let id = create(&pool, Editor::Kb(&kb), ResponseScope::Public, false).await?;
     let mut conn = pool.acquire().await?;
@@ -720,8 +738,9 @@ async fn ac_p1_t21_team_source_lang(pool: PgPool) -> R {
 
 /// ADR 0022 (P1-T21f3) : une traduction est à revoir quand elle ne traduit pas le texte en vigueur de l'original ; un
 /// retour à l'ancien texte la remet à jour, partout (liste, réponse lue) ; ses passages disent lesquels revoir.
-#[sqlx::test]
-async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_late_follows_original_text() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::response_passage::PassageState::{ToReview, UpToDate};
     let kb = kb(&pool).await?;
     let mut conn = pool.acquire().await?;
@@ -840,8 +859,9 @@ async fn ac_p1_t21_late_follows_original_text(pool: PgPool) -> R {
 /// P1-T21f4 (ADR 0022 points 4 et 6) : un geste sur un passage écrit une révision qui garde la source de chaque passage ;
 /// l'état reste déduit (retour arrière compris), dans la liste comme dans la réponse lue ; sources mal alignées ou sur
 /// l'original refusées, sans rien écrire.
-#[sqlx::test]
-async fn ac_p1_t21_passage_sources_saved(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_passage_sources_saved() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::response_passage::PassageState::{ToReview, UpToDate};
     use store::responses::PassageSources;
     let kb = kb(&pool).await?;
@@ -939,8 +959,9 @@ async fn ac_p1_t21_passage_sources_saved(pool: PgPool) -> R {
 /// P1-T21f4b (ADR 0022 point 2) : une traduction entièrement à jour devient l'original ; l'ancien original et les
 /// traductions à jour le restent, les autres passent à revoir ; refus d'une traduction à revoir, d'une lecture périmée,
 /// de l'original lui-même, sans le droit ; journalisé ; app_rw ne change que la langue d'origine.
-#[sqlx::test]
-async fn ac_p1_t21_change_origin(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_change_origin() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let other = agent(&pool, AGENT).await?;
     let mut conn = pool.acquire().await?;
@@ -1046,8 +1067,9 @@ async fn ac_p1_t21_change_origin(pool: PgPool) -> R {
 
 /// P1-T21f4b, relecture : changer l'original demande une traduction validée passage par passage, texte d'email compris ;
 /// une traduction d'un autre découpage n'est pas gardée à jour (elle passe à revoir).
-#[sqlx::test]
-async fn ac_p1_t21_change_origin_needs_every_passage(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_change_origin_needs_every_passage() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let mut conn = pool.acquire().await?;
     let new = NewResponse {
@@ -1103,8 +1125,9 @@ async fn ac_p1_t21_change_origin_needs_every_passage(pool: PgPool) -> R {
 /// P1-T21f5 (ADR 0022 point 7) : une traduction peut avoir son titre, lu par la réponse et la liste ; l'original n'en a
 /// pas d'autre que celui de la réponse ; quand une traduction titrée devient l'original, son titre devient celui de la
 /// réponse et l'ancien original garde le sien ; la base refuse un titre mal formé.
-#[sqlx::test]
-async fn ac_p1_t21_title_per_language(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t21_title_per_language() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let kb = kb(&pool).await?;
     let mut conn = pool.acquire().await?;
     let new = NewResponse {

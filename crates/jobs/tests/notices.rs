@@ -105,8 +105,9 @@ fn parsed(mail: &OutgoingMail) -> Result<domain::parsed::ParsedEmail, Error> {
 /// Chaque annonce part de la boîte du support vers l'adresse du compte, dans sa langue, marquée automatique, avec
 /// le lien utile : la page de l'équipe pour qui gère, l'outil pour la personne concernée. Elle ne nomme personne et
 /// ne porte aucune autre adresse. La ligne est close.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_notice_emailed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p5_t14_team_notice_emailed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     change(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -152,8 +153,9 @@ async fn ac_p5_t14_team_notice_emailed(pool: PgPool) -> TestResult {
 
 /// Sans boîte activée, rien n'est réservé : les annonces attendent. Un refus temporaire est repris plus tard, un
 /// refus définitif clôt la ligne ; aucune autre annonce n'est perdue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_notice_failures(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p5_t14_team_notice_failures() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, false).await?;
     change(&pool).await?;
     let fake = Fake::new(Vec::new());
@@ -224,8 +226,9 @@ async fn ac_p5_t14_team_notice_failures(pool: PgPool) -> TestResult {
 }
 
 /// Résultat inconnu (coupure après le début du contenu) : l'annonce est close, jamais renvoyée ; les autres partent.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_notice_unknown_not_resent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p5_t14_team_notice_unknown_not_resent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     change(&pool).await?;
     let fake = Fake::new(vec![Err(SendFailure::Unknown)]);
@@ -246,8 +249,9 @@ async fn ac_p5_t14_team_notice_unknown_not_resent(pool: PgPool) -> TestResult {
 
 /// P5-T14e2 : une alerte de sécurité part à la personne concernée seule, dans sa langue, avec le lien vers ses
 /// passkeys ; une annonce du bot part à l'administration avec le lien vers l'outil, pas vers l'équipe.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_security_and_bot_notices_emailed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p5_t14_security_and_bot_notices_emailed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES
@@ -282,8 +286,9 @@ async fn ac_p5_t14_security_and_bot_notices_emailed(pool: PgPool) -> TestResult 
 
 /// P1-T10c2 : une mention et une assignation partent à l'agent nommé, dans sa langue, avec le lien de la demande et
 /// son numéro ; ni le texte de la note, ni le nom du contact, ni celui du collègue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_mention_and_assignment_emailed(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     // L'annonce d'une assignation ne part que si l'agent a toujours la demande.
     let assigned: i64 = sqlx::query_scalar(
@@ -348,8 +353,9 @@ async fn ac_p1_t10_mention_and_assignment_emailed(pool: PgPool) -> TestResult {
 
 /// P2-T10a : en marche parallèle, les annonces d'équipe partent quand même : elles vont aux comptes de l'équipe, jamais
 /// au public, et ce sont des alertes de sécurité (G5) qu'un essai ne doit pas faire taire.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool, true).await?;
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     change(&pool).await?;

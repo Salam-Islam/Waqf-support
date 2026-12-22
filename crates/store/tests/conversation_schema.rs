@@ -28,8 +28,9 @@ async fn insert_agent_and_contact(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5b_events_append_only(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_events_append_only() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     for table in TABLES {
         let owner: String =
             sqlx::query_scalar("SELECT tableowner::text FROM pg_tables WHERE schemaname = 'public' AND tablename = $1")
@@ -89,8 +90,9 @@ async fn ac_p0_t5b_events_append_only(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5b_status_author_constraints(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_status_author_constraints() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     insert_agent_and_contact(&pool).await?;
     let insert = "INSERT INTO conversations (contact_id, channel, status, status_since, snoozed_until, status_by_kind, status_by_agent)
                   SELECT c.id, 'email', $1::conv_status, now(), CASE WHEN $2 THEN now() + interval '1 day' END, $3,
@@ -131,8 +133,9 @@ async fn ac_p0_t5b_status_author_constraints(pool: PgPool) -> sqlx::Result<()> {
 
 /// Matrice exacte des droits du schéma `public` (hors propriétaire) : tout droit absent ou en trop fait échouer le test.
 /// Une migration qui ajoute un objet ou un droit met cette matrice à jour, donc la fait relire.
-#[sqlx::test]
-async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // (bénéficiaire, objet, privilèges) sur le schéma, les tables et les séquences.
     let objects: [(&str, &str, &str); 22] = [
         ("PUBLIC", "schema:public", "USAGE"),
@@ -363,8 +366,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
 /// Audit du 9 déc. 2026 (M10) : le lien file d'envoi → message est une colonne avec clé étrangère (vérifiée au COMMIT,
 /// car la ligne d'outbox s'écrit avant le message), jamais un champ du JSON. Une ligne `send_email` sans lien, ou vers
 /// un message inexistant, est refusée ; les autres genres n'en ont pas besoin.
-#[sqlx::test]
-async fn ac_p0_t5b_outbox_send_email_message_link(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_outbox_send_email_message_link() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     insert_agent_and_contact(&pool).await?;
     sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts")
         .execute(&pool)
@@ -409,8 +413,9 @@ async fn ac_p0_t5b_outbox_send_email_message_link(pool: PgPool) -> sqlx::Result<
 /// Audit du 9 déc. 2026 (G4) : `outbound_emails` est un registre en ajout seul de ce qui a été remis au serveur de courrier
 /// (une ligne par tentative, destinataire et empreinte du brut) ; `app_ro` ne lit pas le destinataire. Le destinataire
 /// figé de l'outbox a la forme d'une adresse.
-#[sqlx::test]
-async fn ac_p0_t5b_outbound_emails_append_only(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_outbound_emails_append_only() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     insert_agent_and_contact(&pool).await?;
     sqlx::raw_sql(
         "INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts;
@@ -487,8 +492,9 @@ async fn ac_p0_t5b_outbound_emails_append_only(pool: PgPool) -> sqlx::Result<()>
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5b_bounds_and_formats(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5b_bounds_and_formats() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     insert_agent_and_contact(&pool).await?;
     sqlx::query("INSERT INTO conversations (contact_id, channel, status, status_since) SELECT id, 'email', 'open', now() FROM contacts")
         .execute(&pool)

@@ -133,8 +133,9 @@ fn manage(action: &str) -> String {
     form(&[("action", action)])
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_response_manage_archive_restore_verify(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_response_manage_archive_restore_verify() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     create(&app, &owner, "Mot de passe oublié", "agents").await?;
@@ -188,8 +189,9 @@ async fn ac_p1_t12_response_manage_archive_restore_verify(pool: PgPool) -> R<()>
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_response_manage_owner_and_scope(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_response_manage_owner_and_scope() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
@@ -268,8 +270,9 @@ async fn ac_p1_t12_response_manage_owner_and_scope(pool: PgPool) -> R<()> {
 /// Actions d'une macro (P1-T12e) : la page offre à qui peut modifier la réponse les étiquettes actives, l'assignation
 /// (à soi ou à un agent) et le statut après l'envoi ; l'enregistrement est relu sur la page et audité ; une valeur hors
 /// liste est refusée sans rien écrire ; un autre agent ne voit pas le formulaire et son envoi est refusé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_macro_actions_edited_on_page(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_edited_on_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let owner = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     let other = signed_in(&app, &pool, "samir@example.org", "agent").await?;

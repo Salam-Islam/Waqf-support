@@ -104,8 +104,9 @@ fn ac_p2_t18_anchor_is_due_once_per_period() -> TestResult {
 
 /// Une fois par jour, la tête du journal part par la boîte du support vers l'adresse réglée, puis elle est inscrite au
 /// relevé. Le lendemain, la nouvelle tête part. Entre les deux, rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t18_head_is_sent_once_a_day_then_recorded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t18_head_is_sent_once_a_day_then_recorded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let to = EmailAddress::parse("garde@example.net")?;
@@ -138,8 +139,9 @@ async fn ac_p2_t18_head_is_sent_once_a_day_then_recorded(pool: PgPool) -> TestRe
 }
 
 /// Un envoi refusé n'inscrit rien : il est signalé et retenté au passage suivant. Sans boîte activée, pareil.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t18_failed_send_is_reported_and_retried(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t18_failed_send_is_reported_and_retried() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let to = EmailAddress::parse("garde@example.net")?;
     let seq = append(&rw).await?;
@@ -160,8 +162,9 @@ async fn ac_p2_t18_failed_send_is_reported_and_retried(pool: PgPool) -> TestResu
 }
 
 /// Une ligne du relevé sans ligne de journal identique est comptée à chaque passage, envoi dû ou non.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t18_anchor_without_matching_log_line_is_counted(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t18_anchor_without_matching_log_line_is_counted() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let to = EmailAddress::parse("garde@example.net")?;
@@ -193,8 +196,9 @@ impl jobs::reception::Pause for Scripted {
 
 /// P2-T19 : le passage qui envoie l'empreinte écrit sa ligne ; le suivant, qui n'a rien à envoyer, n'écrit rien ; un
 /// passage impossible écrit la sienne en avertissement.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_anchor_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_anchor_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let to = EmailAddress::parse("garde@example.net")?;
     append(&rw).await?;
@@ -215,8 +219,9 @@ async fn ac_p2_t19_anchor_pass_writes_its_line(pool: PgPool) -> TestResult {
 
 /// La tâche fait un passage par heure jusqu'à l'arrêt et publie son verdict : écart entre le relevé et le journal,
 /// envoi dû qui n'est pas parti, passage impossible. Un passage réussi efface la panne.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t18_task_publishes_its_verdict_until_stop(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t18_task_publishes_its_verdict_until_stop() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
     let to = EmailAddress::parse("garde@example.net")?;
     let seq = append(&rw).await?;
@@ -254,8 +259,9 @@ async fn ac_p2_t18_task_publishes_its_verdict_until_stop(pool: PgPool) -> TestRe
 
 /// P2-T10a : en marche parallèle, l'empreinte quotidienne de l'audit part quand même : elle va à l'adresse que règle
 /// le propriétaire, jamais à une mosquée ni à un fidèle, et la couper laisserait le journal sans témoin pendant l'essai.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_audit_anchor_still_sent_from_a_parallel_mailbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t10_audit_anchor_still_sent_from_a_parallel_mailbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     mailbox(&pool).await?;
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);

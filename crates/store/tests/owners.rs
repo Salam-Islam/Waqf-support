@@ -49,8 +49,9 @@ async fn notified(pool: &PgPool, template: &str) -> R<Vec<String>> {
     .await?)
 }
 
-#[sqlx::test]
-async fn ac_p5_t14_owner_only_by_server_command(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_owner_only_by_server_command() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert_eq!(owners::name(&mut conn, &email("agent")?, now()?).await?, AgentId::parse(AGENT)?);
@@ -77,8 +78,9 @@ async fn ac_p5_t14_owner_only_by_server_command(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t14_last_owner_kept(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_last_owner_kept() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     assert!(matches!(owners::remove(&mut conn, &email("owner")?, now()?).await, Err(OwnerError::LastOwner)));
@@ -97,8 +99,9 @@ async fn ac_p5_t14_last_owner_kept(pool: PgPool) -> R<()> {
 }
 
 /// Deux retraits simultanés des deux derniers propriétaires : un seul passe, il en reste toujours un.
-#[sqlx::test]
-async fn ac_p5_t14_concurrent_removals_keep_one_owner(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_concurrent_removals_keep_one_owner() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     owners::name(&mut *pool.acquire().await?, &email("admin")?, now()?).await?;
     let (mut a, mut b) = (pool.acquire().await?, pool.acquire().await?);
@@ -111,8 +114,9 @@ async fn ac_p5_t14_concurrent_removals_keep_one_owner(pool: PgPool) -> R<()> {
 }
 
 /// Un propriétaire désactivé ne compte pas ; il peut être retiré (sinon il redeviendrait propriétaire à sa réactivation).
-#[sqlx::test]
-async fn ac_p5_t14_disabled_owner_not_counted(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_disabled_owner_not_counted() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'owner' WHERE email = 'off@example.org'").execute(&pool).await?;
     let mut conn = pool.acquire().await?;
@@ -127,8 +131,9 @@ async fn ac_p5_t14_disabled_owner_not_counted(pool: PgPool) -> R<()> {
 }
 
 /// Une erreur de la base garde son code SQLSTATE (sans message ni valeur) : ici une transaction en lecture seule.
-#[sqlx::test]
-async fn ac_p5_t14_owner_database_error_keeps_code(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_owner_database_error_keeps_code() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET default_transaction_read_only = on").execute(&mut *conn).await?;

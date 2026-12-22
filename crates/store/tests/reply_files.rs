@@ -117,8 +117,9 @@ fn id_of(added: Added) -> R<String> {
 }
 
 /// Les fichiers sont rangés, listés dans l'ordre d'ajout pour leur seul auteur, puis retirés un par un.
-#[sqlx::test]
-async fn ac_p1_t7_reply_files_added_listed_removed(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_reply_files_added_listed_removed() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let (aisha, bilal) = (agent(&admin, AISHA).await?, agent(&admin, BILAL).await?);
     let (c, other) = (conversation(&admin).await?, conversation(&admin).await?);
     let pool = app_pool(&admin).await?;
@@ -154,8 +155,9 @@ async fn ac_p1_t7_reply_files_added_listed_removed(admin: PgPool) -> R {
 
 /// Au plus `REPLY_FILES_MAX` fichiers et `REPLY_FILES_TOTAL_MAX_BYTES` par réponse : au-delà, rien n'est rangé. Le
 /// collègue a ses propres bornes.
-#[sqlx::test]
-async fn ac_p1_t7_reply_files_bounded(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_reply_files_bounded() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let (aisha, bilal) = (agent(&admin, AISHA).await?, agent(&admin, BILAL).await?);
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -191,8 +193,9 @@ async fn ac_p1_t7_reply_files_bounded(admin: PgPool) -> R {
 
 /// Un contenu reste dans le stockage tant qu'un autre fichier de réponse ou une pièce jointe reçue l'utilise ; la purge
 /// des pièces reçues expirées ne supprime pas un contenu joint à une réponse.
-#[sqlx::test]
-async fn ac_p1_t7_reply_file_content_kept_while_used(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_reply_file_content_kept_while_used() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let (aisha, bilal) = (agent(&admin, AISHA).await?, agent(&admin, BILAL).await?);
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -256,8 +259,9 @@ async fn ac_p1_t7_reply_file_content_kept_while_used(admin: PgPool) -> R {
 
 /// Des ajouts simultanés du même agent sur la même demande (deux onglets, double dépôt) ne dépassent jamais la borne :
 /// ils passent un par un sous le verrou du lot.
-#[sqlx::test]
-async fn ac_p1_t7_reply_files_bounded_under_concurrency(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_reply_files_bounded_under_concurrency() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let aisha = agent(&admin, AISHA).await?;
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -302,8 +306,9 @@ const DAY: i64 = 24 * 3_600_000_000;
 
 /// P1-T7d2 : un fichier joint jamais envoyé est effacé après `REPLY_FILE_DRAFT_RETENTION` ; un fichier parti avec sa
 /// réponse ou plus récent reste. Son contenu devient à vérifier, tout de suite.
-#[sqlx::test]
-async fn ac_p1_t7_draft_files_expire_after_retention(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_draft_files_expire_after_retention() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let aisha = agent(&admin, AISHA).await?;
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -334,8 +339,9 @@ async fn ac_p1_t7_draft_files_expire_after_retention(admin: PgPool) -> R {
 /// P1-T7d2 : contenu rangé puis échec avant la ligne (ici `put` écrit puis échoue) : il est à vérifier une fois passé
 /// `REPLY_FILE_ORPHAN_GRACE`, jamais avant (un ajout peut encore être en cours). La vérification le supprime s'il ne
 /// sert à rien, le garde sinon, et se retire dans les deux cas.
-#[sqlx::test]
-async fn ac_p1_t7_orphan_content_cleaned_after_grace(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_orphan_content_cleaned_after_grace() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let (aisha, bilal) = (agent(&admin, AISHA).await?, agent(&admin, BILAL).await?);
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -366,8 +372,9 @@ async fn ac_p1_t7_orphan_content_cleaned_after_grace(admin: PgPool) -> R {
 }
 
 /// P1-T7d2 : fichiers effacés en cascade avec leur demande : leurs contenus sont à vérifier, tout de suite.
-#[sqlx::test]
-async fn ac_p1_t7_cascade_deleted_files_cleaned(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_cascade_deleted_files_cleaned() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let aisha = agent(&admin, AISHA).await?;
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;
@@ -382,8 +389,9 @@ async fn ac_p1_t7_cascade_deleted_files_cleaned(admin: PgPool) -> R {
 
 /// P1-T7d2 : un fichier expiré que l'agent envoie pendant le passage de purge n'est pas effacé. La purge attend le
 /// verrou du rattachement, puis relit la ligne : elle porte un message, elle reste (la réponse part avec sa pièce).
-#[sqlx::test]
-async fn ac_p1_t7_draft_purge_spares_file_sent_meanwhile(admin: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t7_draft_purge_spares_file_sent_meanwhile() -> R {
+    let (admin, _db) = testkit::db::fresh().await?;
     let aisha = agent(&admin, AISHA).await?;
     let c = conversation(&admin).await?;
     let pool = app_pool(&admin).await?;

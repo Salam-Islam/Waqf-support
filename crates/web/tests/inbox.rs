@@ -77,16 +77,18 @@ async fn conversation(pool: &PgPool, subject: &str, status: &str, assignee: Opti
     Ok(number)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_requires_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_requires_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let res = app(&pool)?.oneshot(Request::get("/inbox").body(Body::empty())?).await?;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
     assert_eq!(res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/login"));
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_views_match_status() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "admin").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
@@ -123,8 +125,9 @@ async fn ac_p1_t8a_views_match_status(pool: PgPool) -> R<()> {
 
 /// Toute l'équipe voit toutes les demandes (décision du propriétaire du 9 déc. 2026) : un `viewer` reçoit la même
 /// liste et les mêmes compteurs qu'un admin.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_every_role_sees_every_request(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_every_role_sees_every_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let (other, admin) = signed_in(&pool, "a@example.org", "admin").await?;
@@ -140,8 +143,9 @@ async fn ac_p1_t8a_every_role_sees_every_request(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_pagination_bounded_and_stable(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_pagination_bounded_and_stable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for n in 0..55 {
@@ -166,8 +170,9 @@ async fn ac_p1_t8a_pagination_bounded_and_stable(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_subject_escaped(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_subject_escaped() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     conversation(&pool, "<script>alert(1)</script><img src=x onerror=alert(2)>", "open", None).await?;
@@ -177,8 +182,9 @@ async fn ac_p1_t8a_subject_escaped(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_bidi_controls_neutralized(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_bidi_controls_neutralized() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let controls =
@@ -204,8 +210,9 @@ fn listed(body: &str) -> usize {
     body.matches("<li class=\"conversation\"").count()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_view_counts_match_lists(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_view_counts_match_lists() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;
@@ -249,8 +256,9 @@ fn ac_p1_t8d_count_capped() {
     }
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_shortcut_help_present() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -280,8 +288,9 @@ async fn ac_p1_t8d_shortcut_help_present(pool: PgPool) -> R<()> {
 
 /// P1-T20b : une demande reportée n'était dans aucune vue sauf « Ma boîte » de son agent ; la vue « En pause » les
 /// montre toutes, avec un compteur, et n'en montre pas d'autres.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_snoozed_view_lists_and_counts(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_snoozed_view_lists_and_counts() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     conversation(&pool, "sujet-reporte-libre", "snoozed", None).await?;

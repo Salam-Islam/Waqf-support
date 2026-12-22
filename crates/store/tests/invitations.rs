@@ -51,8 +51,9 @@ async fn admin(pool: &PgPool) -> R<AgentId> {
     Ok(AgentId::parse(&id)?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8a_invitation_single_use(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_single_use() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let created_by = admin(&pool).await?;
     let mut conn = app_rw(&pool).await?;
     let hash = TokenHash::of_token(&[7; 32]);
@@ -67,8 +68,9 @@ async fn ac_p0_t8a_invitation_single_use(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8a_invitation_expires_after_48h(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_expires_after_48h() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     assert_eq!(limits::INVITATION_VALIDITY.as_secs(), 48 * 3600);
     let created_by = admin(&pool).await?;
     let mut conn = app_rw(&pool).await?;
@@ -92,8 +94,9 @@ async fn ac_p0_t8a_invitation_expires_after_48h(pool: PgPool) -> R<()> {
 
 /// Déterministe : A accepte dans une transaction encore ouverte (ligne verrouillée) ; B doit attendre, puis échouer.
 /// Une version « lire puis écrire » non atomique laisserait B réussir aussi.
-#[sqlx::test]
-async fn ac_p0_t8a_invitation_concurrent_accepts_single_winner(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_concurrent_accepts_single_winner() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let created_by = admin(&pool).await?;
     let hash = TokenHash::of_token(&[3; 32]);
     let (mut a, mut b) = (app_rw(&pool).await?, app_rw(&pool).await?);
@@ -112,8 +115,9 @@ async fn ac_p0_t8a_invitation_concurrent_accepts_single_winner(pool: PgPool) -> 
 }
 
 /// Désactiver un admin (ou lui retirer son rôle) révoque ses invitations en attente.
-#[sqlx::test]
-async fn ac_p0_t8a_invitation_refused_when_creator_disabled(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_refused_when_creator_disabled() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let created_by = admin(&pool).await?;
     let mut conn = app_rw(&pool).await?;
     let (first, second) = (TokenHash::of_token(&[4; 32]), TokenHash::of_token(&[5; 32]));
@@ -130,8 +134,9 @@ async fn ac_p0_t8a_invitation_refused_when_creator_disabled(pool: PgPool) -> R<(
 }
 
 /// INV-9 : la base contient SHA-256 du jeton, et les erreurs ne citent jamais une valeur (seulement le SQLSTATE).
-#[sqlx::test]
-async fn ac_p0_t8a_invitation_hashed_and_errors_without_data(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_invitation_hashed_and_errors_without_data() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let created_by = admin(&pool).await?;
     let mut conn = app_rw(&pool).await?;
     let hash = TokenHash::of_token(&[6; 32]);
@@ -149,8 +154,9 @@ async fn ac_p0_t8a_invitation_hashed_and_errors_without_data(pool: PgPool) -> R<
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8a_roles_match_schema(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_roles_match_schema() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let in_schema: Vec<String> =
         sqlx::query_scalar("SELECT unnest(enum_range(NULL::agent_role))::text").fetch_all(&pool).await?;
     let in_domain: Vec<&str> = Role::ALL.iter().map(|r| r.as_str()).collect();
@@ -165,8 +171,9 @@ async fn ac_p0_t8a_roles_match_schema(pool: PgPool) -> R<()> {
 // ===== P0-T8c : invitation du premier admin, sans créateur =====
 
 /// Une seule chose est permise tant qu'aucun agent n'existe : inviter un admin. Dès qu'un agent existe, refus.
-#[sqlx::test]
-async fn ac_p0_t8c_bootstrap_only_when_empty(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8c_bootstrap_only_when_empty() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = app_rw(&pool).await?;
     invitations::create_bootstrap(&mut conn, &TokenHash::of_token(&[9; 32]), &invitee()?, at(NOW)?).await?;
     let stored: (String, Option<String>) =
@@ -192,8 +199,9 @@ async fn ac_p0_t8c_bootstrap_only_when_empty(pool: PgPool) -> R<()> {
 }
 
 /// L'invitation du premier admin est inscrite à l'audit, dans sa transaction, sans donnée personnelle ; un refus n'écrit rien.
-#[sqlx::test]
-async fn ac_p0_t8c_bootstrap_audited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8c_bootstrap_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = app_rw(&pool).await?;
     invitations::create_bootstrap(&mut conn, &TokenHash::of_token(&[11; 32]), &invitee()?, at(NOW)?).await?;
     let line: (String, Option<String>, String, Option<String>, String) =
@@ -216,8 +224,9 @@ async fn ac_p0_t8c_bootstrap_audited(pool: PgPool) -> R<()> {
 
 /// Règle d'acceptation, branche « sans créateur » : acceptée tant qu'aucun agent n'existe, révoquée ensuite.
 /// (Branche « créateur admin actif » : `ac_p0_t8a_invitation_single_use` et `ac_p0_t8a_invitation_refused_when_creator_disabled`.)
-#[sqlx::test]
-async fn ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = app_rw(&pool).await?;
     let (first, second) = (TokenHash::of_token(&[13; 32]), TokenHash::of_token(&[14; 32]));
     for hash in [&first, &second] {
@@ -233,8 +242,9 @@ async fn ac_p0_t8c_bootstrap_invitation_accepted_only_while_no_agent(pool: PgPoo
 
 /// Déterministe : A accepte une invitation sans créateur et crée l'agent dans une transaction encore ouverte ;
 /// B, qui accepte une autre invitation sans créateur, doit attendre, puis être refusée (jamais deux premiers admins).
-#[sqlx::test]
-async fn ac_p0_t8c_bootstrap_accepts_serialised(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8c_bootstrap_accepts_serialised() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (mut a, mut b) = (app_rw(&pool).await?, app_rw(&pool).await?);
     let (first, second) = (TokenHash::of_token(&[15; 32]), TokenHash::of_token(&[16; 32]));
     for hash in [&first, &second] {
@@ -262,8 +272,9 @@ async fn ac_p0_t8c_bootstrap_accepts_serialised(pool: PgPool) -> R<()> {
 
 /// Même scénario en REPEATABLE READ : l'instantané de B précède la création de l'agent par A, donc la règle seule
 /// laisserait passer B. L'index unique partiel de la migration 0005 l'en empêche, quelle que soit l'isolation.
-#[sqlx::test]
-async fn ac_p0_t8c_bootstrap_single_admin_under_repeatable_read(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8c_bootstrap_single_admin_under_repeatable_read() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (mut a, mut b) = (app_rw(&pool).await?, app_rw(&pool).await?);
     let (first, second) = (TokenHash::of_token(&[17; 32]), TokenHash::of_token(&[18; 32]));
     for hash in [&first, &second] {
@@ -292,8 +303,9 @@ async fn ac_p0_t8c_bootstrap_single_admin_under_repeatable_read(pool: PgPool) ->
 
 /// La règle d'acceptation est écrite une seule fois, dans une fonction SQL appelée par `accept` et `peek` :
 /// STABLE, `search_path` figé, exécutable par le seul `app_rw` (en plus de son propriétaire).
-#[sqlx::test]
-async fn ac_p0_t8a_acceptance_rule_in_one_sql_function(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_acceptance_rule_in_one_sql_function() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (volatility, config, grants): (String, Vec<String>, Vec<String>) = sqlx::query_as(
         "SELECT p.provolatile::text, coalesce(p.proconfig, '{}'),
                 ARRAY(SELECT CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ' ' || g.privilege_type
@@ -313,8 +325,9 @@ async fn ac_p0_t8a_acceptance_rule_in_one_sql_function(pool: PgPool) -> R<()> {
 
 /// Partie 2a-ii : l'agent et sa passkey sont créés dans la transaction qui accepte l'invitation, avec une ligne d'audit
 /// (sans adresse) ; une erreur fait tout annuler, et l'invitation reste alors utilisable.
-#[sqlx::test]
-async fn ac_p0_t8a_acceptance_creates_agent_and_audits(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8a_acceptance_creates_agent_and_audits() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let created_by = admin(&pool).await?;
     let mut conn = app_rw(&pool).await?;
     let hash = TokenHash::of_token(&[19; 32]);

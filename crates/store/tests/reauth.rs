@@ -110,8 +110,9 @@ async fn fresh(pool: &PgPool, session: &SessionHash, at: i64) -> R<bool> {
     Ok(found.ok_or("session introuvable")?.reauthenticated)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_reauth_bound_to_session_and_consumed_once(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_bound_to_session_and_consumed_once() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, old) = agent(&pool, 1).await?;
     let current = SessionHash::of_token(&[8; 32]);
     let other = SessionHash::of_token(&[9; 32]);
@@ -138,8 +139,9 @@ async fn ac_p0_t8b_reauth_bound_to_session_and_consumed_once(pool: PgPool) -> R<
 
 /// Relecture de sécurité de P0 (H1) : la ré-authentification révoque la session qui l'a demandée et en ouvre une neuve
 /// avec la même échéance ; le jeton ne vaut que pour l'action visée.
-#[sqlx::test]
-async fn ac_p0_t8b_reauth_rotates_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_rotates_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, old) = agent(&pool, 1).await?;
     let new = SessionHash::of_token(&[8; 32]);
     assert!(reauth(&pool, &old, &new, id, 1, NOW + 1).await?);
@@ -171,8 +173,9 @@ async fn ac_p0_t8b_reauth_rotates_session(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_reauth_expires(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_expires() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, session) = agent(&pool, 1).await?;
     let validity = i64::try_from(limits::REAUTH_VALIDITY.as_micros())?;
     let new = SessionHash::of_token(&[8; 32]);
@@ -184,8 +187,9 @@ async fn ac_p0_t8b_reauth_expires(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_reauth_needs_own_passkey_and_full_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_reauth_needs_own_passkey_and_full_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, session) = agent(&pool, 1).await?;
     let (other, _) = agent(&pool, 2).await?;
     let new = SessionHash::of_token(&[8; 32]);
