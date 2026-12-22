@@ -180,7 +180,7 @@ flowchart TD
 | `web` | Pages htmx, formulaires, CSRF, sessions, passkeys : demandes, réponses types, recherche, équipe et droits, barre de parole, présence | HTTP |
 | `jobs` | Relève, traitement, envoi, copie des images, purge, réveil, canari, empreinte d'audit, surveillance (§4) | via `mail` et `store` |
 | `render` | Décoder puis réencoder une image en PNG ; second binaire de l'image | fichiers du dossier d'échange |
-| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `bot-first-version`, `audit-check` | tout |
+| `app` | Binaire : configuration, démarrage, tâches, arrêt propre ; commandes `migrate`, `bootstrap-admin`, `owner-add`, `owner-remove`, `agent-reset`, `mailbox-send-mode`, `bot-first-version`, `audit-check`, `images-retry` | tout |
 | `ai` | Port du modèle d'IA (format compatible OpenAI, ADR 0018), masquage, budget, faux modèle, adaptateur HTTP ; pas encore branché | réseau (vers le modèle, quand l'IA sera activée) |
 | `testkit` | Horloge et aléa de test, règles du dépôt vérifiées par des tests | aucun |
 | `kb` | Fichier d'échange du bot (`bot_format`, JSON canonique) ; base de connaissances prévue (P4) | aucun |
@@ -248,8 +248,11 @@ flowchart TB
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `rapprochement` | si les secrets des boîtes sont lisibles (`$CREDENTIALS_DIRECTORY`) | une fois par jour et par boîte, compare la boîte IMAP (lecture seule) au registre des emails reçus ; alerte sur un écart ou un rapport impossible (EMAIL §4.7) |
-| `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
+| `temps_reel` | toujours | écoute `NOTIFY conv_changed` (demande écrite, email reçu, envoi en échec ou au résultat inconnu) et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
+
+À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
+`envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).
 
 Surveillance, en trois étages :
 
@@ -325,6 +328,10 @@ sequenceDiagram
   J->>P: copie rangée dans les blobs, scan = clean (sinon error, sans relance)
 ```
 
+Une requête jamais prise (service arrêté), un dossier d'échange plein ou un stockage en panne ne comptent aucun essai : le passage est en
+erreur et l'image attend. Une requête prise sans réponse, ou un contenu absent, compte un essai ; au troisième, `error`, que seule la commande
+`app images-retry` (rôle `migrator`) remet en attente.
+
 L'écran ne montre jamais l'image d'origine. Le service `render` est tenu pour hostile : sa réponse est revérifiée par `app`.
 
 ## 6. Réponse d'un agent
@@ -359,6 +366,7 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
+    O->>P: une fois par passage : classer en résultat inconnu les lignes au bail échu (travailleur disparu),<br/>avec PublicReplyFailed
     O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
     O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
@@ -367,19 +375,22 @@ sequenceDiagram
     O->>P: trace de la remise (outbound_emails) : empreinte, taille, tentative
     O->>M: SMTP chiffré, Message-ID fixé avant l'envoi, adresse de réponse signée
     alt accepté par le serveur
-      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend)
+      O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
     else échec temporaire
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
+    else échec définitif
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
     else résultat inconnu
+      O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
       O->>M: chercher le Message-ID dans « Envoyés » (IMAP)
-      O->>P: sent si trouvé, sinon échec visible de l'agent
+      O->>P: sent si trouvé (même règle que « accepté »), sinon l'échec reste
     end
   end
 ```
 
 L'outbox porte des identifiants et l'adresse du destinataire, figée au moment où l'agent écrit (celle qu'il a vue à l'écran) ; jamais
 le corps. Genre, message et destinataire d'une ligne ne se modifient plus (déclencheur SQL). La conversation ne passe « en attente »
-qu'à l'envoi effectif. La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
+qu'à l'envoi effectif, et jamais par-dessus un message du client arrivé depuis la mise en file (ordre d'écriture, pas les dates). La boucle `envoi` tourne toutes les 5 secondes ; `controle_envoyes` traite à part les résultats inconnus (§4).
 Marche parallèle (P2-T10a, EMAIL §4.6) : une boîte en `send_mode = 'parallel'` retient ses réponses au lieu de les envoyer (« retenue, non
 envoyée » sur la page, l'agent est prévenu près du bouton d'envoi, le renvoi est refusé) ; la commande du serveur `app mailbox-send-mode`
 prend la boîte `FOR UPDATE`, change le mode, retient ce qui attendait et écrit l'audit dans une transaction (couper l'envoi avec des réponses
@@ -388,9 +399,14 @@ en attente exige `--force`). Une réponse retenue ne part jamais, même au rallu
 Une réponse type insérée peut porter des actions (étiquettes, assignation, statut ; table `reply_actions`). Elles ne s'appliquent
 qu'une fois la réponse notée « envoyée », donc après le délai d'annulation, par `jobs::macro_actions` : au nom de l'auteur, avec ses
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
-l'email. Pendant l'écriture, le brouillon est enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+l'email ; le statut est sauté aussi si le client a écrit depuis la mise en file. Pendant l'écriture, le brouillon est
+enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
+L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
+et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.
 L'agent peut aussi joindre des fichiers (P1-T7d1, `web::reply_files`, table `reply_files`) : le script envoie chaque fichier
 en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son empreinte et la liste se relit sous le champ.
+Trois envois au plus en même temps ; un envoi sans un octet reçu pendant 30 s, ou de plus de 15 min, est coupé (408) et rend sa
+place. « Envoyer » pendant un envoi de fichier : la réponse attend dans la page, puis part avec ses fichiers.
 À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
 formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif (sauf résultat inconnu et fichier manquant) les rendent au
 brouillon ; au-delà de 5 fichiers, la liste en montre 5 et demande d'en retirer ; `jobs::outbox` relit chaque
@@ -408,15 +424,15 @@ stateDiagram-v2
   direction LR
   [*] --> Open: email reçu
   Open --> Pending: PublicReplySent
-  Pending --> Open: MessageReceived
+  Pending --> Open: MessageReceived, PublicReplyFailed
   Open --> Snoozed: Snooze
   Pending --> Snoozed: Snooze
-  Snoozed --> Open: Timer, Unsnooze, MessageReceived
+  Snoozed --> Open: Timer, Unsnooze, MessageReceived, PublicReplyFailed
   Snoozed --> Pending: PublicReplySent
   Open --> Resolved: Resolve
   Pending --> Resolved: Resolve, AutoResolve (168 h)
   Snoozed --> Resolved: Resolve
-  Resolved --> Open: Reopen, MessageReceived
+  Resolved --> Open: Reopen, MessageReceived, PublicReplyFailed
   Resolved --> Pending: PublicReplySent
   Resolved --> Closed: AutoClose (720 h)
   Open --> Spam: MarkSpam
@@ -427,6 +443,8 @@ stateDiagram-v2
 Précisions que le dessin ne porte pas, pour rester lisible :
 
 - `MarkSpam` vaut aussi depuis `Pending`, `Snoozed` et `Resolved` ; `Snooze` depuis `Snoozed` change seulement l'échéance ; `PublicReplySent` depuis `Pending` y reste.
+- `PublicReplySent` ne change pas le statut si un message du client, ou l'échec d'une autre réponse, est entré depuis la mise en file (audit du 22 déc. 2026).
+- Un message du client sur une demande déjà ouverte n'en change pas le statut, mais s'écrit (`MessageReceived`) et fait avancer la version.
 - `Snooze` exige une échéance dans le futur ; `Timer` est refusé avant l'échéance.
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
@@ -633,6 +651,7 @@ erDiagram
   reconcile_pending {
     uuid report_id PK
     text folder PK
+    bigint uid_validity
     bigint uid
     timestamptz arrived
   }
@@ -896,9 +915,9 @@ flowchart LR
 ```
 
 L'application ne peut ni modifier le schéma, ni écrire directement dans le journal d'audit, ni le réécrire. Pour l'effacement d'un contact
-(P2-T8b, migration 0090), elle reçoit quelques droits de plus (vider les métadonnées email, supprimer les pièces jointes, marquer un brut
+(P2-T8b, migration 0091), elle reçoit quelques droits de plus (vider les métadonnées email, supprimer les pièces jointes, marquer un brut
 purgé, remplacer un destinataire par `erased@invalid`) que des déclencheurs limitent aux lignes d'un contact déjà effacé, et aux seules
-valeurs vides ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
+valeurs vides, pour tout rôle sauf `migrator` et un superutilisateur ; `erase_contact` tourne avec ses droits (pas de `SECURITY DEFINER`). Un effacement ne se défait pas, ne se pose qu'avec sa ligne
 du registre `contact_erasures` (déclencheur vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un contact effacé. D'une boîte mail, elle n'écrit que
 les curseurs de relève et le mode d'envoi (`send_mode`, P2-T10a, changé par la seule commande du serveur `mailbox-send-mode`). Avec son rôle d'écriture
 elle ne peut pas non plus le lire : la tâche `empreinte_audit` ouvre pour cela une seconde connexion, en `app_ro`.
@@ -937,11 +956,12 @@ Présent en partie seulement :
 
 - **Notes internes** : écrites depuis la page d'une demande (`web::note`, `store::note`, P1-T10a), jamais envoyées (aucune ligne d'outbox ; la base refuse `delivery` autre que `none`) ; les mentions `@` (P1-T10b) et la vue « Mentions » avec ses mentions non lues (P1-T10c1, `store::note::mark_seen` à l'ouverture de la demande) existent ; l'annonce par email d'une mention ou d'une assignation (`notify_agent`, P1-T10c2) aussi.
 - **Recherche** : la page « Demandes » (`store::search`, P1-T21e1) cherche des mots normalisés (arabe sans tashkil ni tatweel, formes d'alif, de ya et de ta marbuta réunies, latin sans accents : `domain::search::normalize` et la fonction SQL `search_normalize`, P2-T5a) comme une suite dans la forme stockée à l'écriture (colonnes générées `*_search`), avec les filtres `tag:`, `lang:` et `from:`, bornée par la période et 200 résultats ; la liste se filtre par vue, étiquette, priorité, agent, ancienneté, réponse attendue et langue. Depuis P2-T5b, la suite est cherchée par `LIKE '%…%'` (motif échappé, même sens) que servent les index GIN de `pg_trgm` (migration 0065, ADR 0023) ; il n'y a ni lemmatisation par langue ni tolérance aux fautes de frappe. Ses gestes en lot (`/search/bulk`, P1-T21e2) passent par le même chemin que le tri d'une demande (`decide`, `PgRepo::commit`), une demande à la fois.
-- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0090), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; l'export d'un contact et la rétention non plus.
+- **Effacement d'un contact (RGPD)** : `store::erasure::erase` (capacité `CanErasePerson`, D3, et ré-authentification « clé » consommée dans la transaction) traite toute la liste d'effacement de DATA_MODEL dans une transaction (fonction SQL `erase_contact`, migration 0091), avec la ligne d'audit `contact.erased` ; la tâche `effacement` tient la liste hors base, la rejoue après une restauration et supprime les fichiers. Aucun écran ne l'appelle encore (lot suivant de P2-T8b) ; l'export d'un contact et la rétention non plus.
 - **Bot** : son graphe et ses règles (`domain::bot_flow`), son fichier d'échange (`kb`), sa mise en ligne, son retour arrière et son arrêt (`store`) existent ; aucun écran ne permet encore de le modifier, et aucun widget ne le montre aux visiteurs.
 - **Mise à jour en direct** : la file (volet) est relue dès qu'une demande change, par le flux SSE `/events` (P1-T8c) ; la demande ouverte ne l'est pas encore. La présence d'un collègue (« consulte » ou « écrit ») et la pastille d'une réponse en file sont relues par le navigateur à intervalle fixe (10 s pour la présence, `PRESENCE_BEAT_SECS`).
 - **Pièces jointes** : la page d'une demande liste celles de chaque message (nom, taille, état) et montre la copie reconstruite d'une image saine (`GET /c/{number}/a/{id}`, `web::attachment`, P1-T7c1), jamais à un observateur ; l'original, l'antivirus et la copie d'un PDF restent à faire (T7c2, T7b3). Un agent peut joindre des fichiers à sa réponse (liste sous le champ, retrait ; P1-T7d1) et ils partent avec l'email (P1-T7d2) ; « Annuler l'envoi » les rend au brouillon ; la réponse envoyée ne les montre pas encore (P1-T7d3).
 - **Marche parallèle** (P2-T10) : l'envoi coupé par boîte (P2-T10a : `mailboxes.send_mode`, réponses retenues, commande `app mailbox-send-mode`) et le rapprochement quotidien de chaque boîte avec le registre (P2-T10b : tâche `rapprochement`, tables `reconcile_reports`, `reconcile_gaps`, `reconcile_pending` et `inbound_copies`, alertes dans `/tasksz`) existent ; le tableau d'écarts pour l'administration (P2-T10c) non : les rapports se lisent en base.
+- **Chiffres de l'équipe** (F-REPORT) : le calcul de priorité 1 existe (`domain::report`, lecture `store::report` au rôle `app_ro`, P2-T6a) ; aucun écran, aucun export ni chiffre par agent (P2-T6b), ni priorité 2 (P2-T6c).
 - **Empreinte d'audit** : la tâche, la commande `audit-check` et l'option de la pile de staging existent (§4) ; elle n'est pas encore activée sur le staging (adresse de destination à choisir par le propriétaire).
 
 Quand mettre ce fichier à jour, dans la même PR que le changement :
@@ -998,4 +1018,4 @@ modifier (D11 sans D10 refusé), de même pour publier (D14 sans D13). L'ancien 
 
 Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. Aujourd'hui,
 seuls les gestes de l'écran Équipe (D16) existent dans l'interface, et ils la redemandent (`ReauthPurpose::ManageTeam`), comme
-l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).
+l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit ; le réactiver ne ranime aucune session. Fermer les sessions d'un compte (P2-T21b) garde ses droits. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).

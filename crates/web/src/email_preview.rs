@@ -8,8 +8,7 @@
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reply;
 use domain::reply::{ReplyBody, ReplyBodyError};
@@ -17,7 +16,7 @@ use domain::{ConversationNumber, Locale};
 use mail::compose::{DEFAULT_LOCALE, EmailPreview, preview_html};
 use store::conversation::RepoError;
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, frame, i18n, no_store, render, reply};
 
 /// Clé d'un aperçu en attente : empreinte de la session qui l'a demandé, numéro de la conversation.
@@ -44,20 +43,13 @@ fn refused(state: &AppState, headers: &HeaderMap, id: &str) -> Response {
 
 pub(crate) async fn post(
     State(state): State<AppState>,
+    Signed { session, principal }: Signed,
     headers: HeaderMap,
     Path(number): Path<String>,
     form: Bytes,
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    let (session, principal) = match signed_in(&state, &headers).await {
-        Ok(Some(found)) => found,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "aperçu : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     // Même droit que pour répondre ; le jeton ne sert à rien d'autre, l'aperçu n'agit pas.
     if can_reply(&principal).is_err() {
         return StatusCode::FORBIDDEN.into_response();
@@ -106,17 +98,14 @@ pub(crate) async fn post(
 }
 
 /// Le document chargé par l'iframe : l'aperçu demandé par cette session pour cette conversation, retiré en le servant.
-pub(crate) async fn frame(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
+pub(crate) async fn frame(
+    State(state): State<AppState>,
+    Signed { session, .. }: Signed,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    let session = match signed_in(&state, &headers).await {
-        Ok(Some((session, _))) => session,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "aperçu : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     match state.previews.take(&(*session.as_bytes(), number.get()), state.clock.now()) {
         // Seul ajout à l'email : un lien cliqué s'ouvre dans un autre onglet. Sans cela il remplacerait l'aperçu, ce
         // que la CSP de la page interdit (`frame-src 'self'`).

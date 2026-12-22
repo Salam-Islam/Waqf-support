@@ -104,6 +104,14 @@ pub const PROCESS_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// À l'arrêt d'`app` (P1-T1d) : délai laissé à la relève pour finir son cycle ; au-delà, elle est interrompue
 /// comme par une panne (l'ordre COMMIT puis `\Seen` le tolère).
 pub const INGEST_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+/// À l'arrêt d'`app` : délai laissé à la tâche d'envoi pour finir l'email en cours, soit la plus longue session SMTP plus
+/// le temps de noter l'issue. Coupé avant, l'envoi finirait « résultat inconnu » alors que l'email est peut-être parti.
+pub const SEND_SHUTDOWN_GRACE: Duration = Duration::from_secs(SMTP_SESSION_MAX_SECS + 10);
+/// À l'arrêt d'`app` : délai laissé aux requêtes web en cours (celui d'une requête SQL), pendant que les tâches finissent.
+pub const WEB_SHUTDOWN_GRACE: Duration = DB_STATEMENT_TIMEOUT;
+/// À la fin du processus : délai laissé aux travaux bloquants (disque, échange avec `render`) avant de quitter. L'arrêt
+/// complet dure donc au plus `SEND_SHUTDOWN_GRACE` plus ce délai : `stop_grace_period` de Docker doit le dépasser.
+pub const BLOCKING_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// Tâche de fond morte (panique, erreur) : attente avant sa relance (P1-T18). Fixe : une panne qui dure donne une
 /// ligne d'erreur par période, sans jamais saturer les journaux ni la base.
 pub const TASK_RESTART_DELAY: Duration = Duration::from_secs(30);
@@ -129,6 +137,11 @@ pub const IMAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 pub const IMAP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// UID demandés par commande de relève : jamais `n:*`, dont la réponse grandit avec la boîte (audit du 7 déc., S7).
 pub const IMAP_UID_WINDOW: u32 = 200;
+/// Email que le serveur n'arrive pas à rendre : la relève l'attend ce temps au moins avant de le dépasser en le signalant
+/// (audit du 22 déc. 2026, E3). Une panne plus courte ne fait donc sauter aucun email.
+pub const IMAP_UNREADABLE_PATIENCE: Duration = Duration::from_mins(30);
+/// Dossier dont la relève reste arrêtée : le journal le redit à ce rythme.
+pub const INGEST_STUCK_REMINDER: Duration = Duration::from_hours(24);
 /// Octets lus par commande au-delà de l'email lui-même (en-têtes de réponse IMAP).
 pub const IMAP_RESPONSE_SLACK_BYTES: usize = 64 * KIB;
 /// Nom d'un secret (`mailboxes.secret_ref`, même borne en SQL).
@@ -173,6 +186,8 @@ pub const RENDER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub const RENDER_BATCH_MAX: u16 = 20;
 /// Essais d'une image dont le service n'a pas répondu (déploiement, panne) avant `error` définitif.
 pub const RENDER_MAX_ATTEMPTS: i16 = 3;
+/// Images remises en attente par une commande `app images-retry`, au plus (la suite en relançant la commande).
+pub const RENDER_RETRY_MAX: u16 = 1_000;
 pub const RENDER_JOB_INTERVAL: Duration = Duration::from_secs(15);
 pub const RENDER_REQUEST_DEADLINE: Duration = Duration::from_secs(45);
 pub const RENDER_ANSWER_MAX_BYTES: usize = 24 * MIB;
@@ -189,7 +204,7 @@ pub const EMAIL_LOCAL_PART_MAX_BYTES: usize = 64;
 pub const EMAIL_DOMAIN_MAX_BYTES: usize = 253;
 pub const EMAIL_LABEL_MAX_BYTES: usize = 63;
 
-/// Événements produits par une seule commande (aujourd'hui une commande en produit un) : borne la boucle d'`apply`.
+/// Événements produits par une seule commande (un fait, puis le changement de statut) : borne la boucle d'`apply`.
 pub const MAX_EVENTS_PER_COMMAND: usize = 2;
 
 /// Tags posés sur une même conversation (borne de `Conversation::tags`).
@@ -367,6 +382,13 @@ pub const MOBILE_SIGNATURE_MAX_CHARS: usize = 80;
 pub const EMAIL_HTML_MAX_KIB: usize = 512;
 /// HTML d'un email : nombre de `<` au plus (compte bon marché avant l'analyse, qui borne aussi la profondeur).
 pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
+/// HTML d'un email (audit du 22 déc. 2026, E2) : mémoire au plus que l'analyse peut prendre en recopiant des balises de
+/// mise en forme restées ouvertes (`mail::html_copies` la majore avant l'analyse) ; au-delà, seul le texte s'affiche.
+pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
+/// HTML d'un email : attributs au plus par balise. L'analyse prend un temps au carré de leur nombre.
+pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
+/// Nettoyages en même temps au plus : chacun prend du calcul et jusqu'à `EMAIL_HTML_MAX_COPIED_KIB` de mémoire.
+pub const EMAIL_HTML_MAX_CLEANINGS: usize = 3;
 
 /// Jeton de réponse (P1-T5c2) : adresses lues au plus, dans l'ordre `Delivered-To`, `To`, `Cc`.
 pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;
@@ -384,6 +406,11 @@ pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
 /// Envois de fichiers traités en même temps par le serveur (chacun tient jusqu'à `REPLY_FILE_MAX_BYTES` en mémoire et
 /// une connexion à la base) ; au-delà, 429 : la file des autres agents n'attend jamais derrière.
 pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
+/// Un envoi de fichier figé (connexion perdue) rend sa place après ce délai sans un seul octet reçu (408) ; un envoi lent
+/// mais vivant continue, au plus `REPLY_FILE_UPLOAD_MAX` en tout (10 Mio à 12 Kio/s), sinon une place se garde goutte à
+/// goutte.
+pub const REPLY_FILE_STALL_MAX: Duration = Duration::from_secs(30);
+pub const REPLY_FILE_UPLOAD_MAX: Duration = Duration::from_mins(15);
 /// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
 pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
 /// Fichier joint jamais envoyé (P1-T7d2) : effacé, avec son contenu s'il ne sert plus, après ce délai.
@@ -421,6 +448,12 @@ pub const EVENTS_STREAMS_PER_AGENT_MAX: usize = 8;
 /// les délais d'inactivité habituels des relais.
 pub const EVENTS_STREAM_MAX_SECS: u64 = 300;
 pub const EVENTS_KEEPALIVE_SECS: u64 = 25;
+/// Session d'un flux `/events` : relue avant une annonce si la dernière lecture a au moins cet âge (P2-T21b). Une session
+/// révoquée ne reçoit donc plus rien au-delà.
+pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
+/// Attente au hasard, au plus, avant cette lecture : un changement réveille tous les flux au même instant. L'annonce
+/// reste sous les 2 s d'AC-INBOX-1.
+pub const EVENTS_SESSION_SPREAD: Duration = Duration::from_millis(250);
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).
@@ -692,3 +725,18 @@ pub const SEARCH_GROUP_SHOWN: usize = 3;
 pub const BULK_PICKS_MAX: usize = 50;
 pub const BULK_FORM_MAX_FIELDS: usize = BULK_PICKS_MAX + 8;
 pub const BULK_FORM_MAX_BYTES: usize = 16 * KIB;
+
+// Chiffres de l'équipe (P2-T6a, SPEC F-REPORT-1) : semaines UTC entières, au plus 13 à l'écran.
+pub const REPORT_WEEKS_MAX: u8 = 13;
+/// Tendance : écart à la moyenne de tant de semaines précédentes.
+pub const REPORT_TREND_WEEKS: u8 = 13;
+/// Stock par âge depuis l'ouverture : moins de 3 jours, de 3 à 7 jours (bornes comprises), plus de 7 jours.
+pub const REPORT_STOCK_YOUNG: Duration = Duration::from_hours(72);
+pub const REPORT_STOCK_OLD: Duration = Duration::from_hours(168);
+/// Réouverture : un retour au plus tant après la résolution (7 jours pile compris ; au 8ᵉ jour, plus rien).
+pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
+/// Faits de demandes lus au plus pour un calcul (demandes ouvertes dans la période ou qui ont pu y changer de statut) ;
+/// au-delà, le calcul est refusé plutôt que faux. Ordre de grandeur attendu : quelques centaines par semaine. La
+/// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
+/// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
+pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;

@@ -35,7 +35,7 @@
 {%- if action == "write" && p.kind == "review" %}
 <details class="passage-fix"><summary>{{ tr.msg("responses-passage-fix") }}</summary>
 {%- endif %}
-<form class="passage-form" method="post" action="/responses/{{ id }}/passage" hx-post="/responses/{{ id }}/passage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="passage-form" method="post" action="/responses/{{ id }}/passage" hx-post="/responses/{{ id }}/passage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 <input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
@@ -58,7 +58,7 @@
 </ol>
 {%- endif %}
 {%- if can_edit && b.may_lead %}
-<form class="response-actions" method="post" action="/responses/{{ id }}/origin" hx-post="/responses/{{ id }}/origin" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-actions" method="post" action="/responses/{{ id }}/origin" hx-post="/responses/{{ id }}/origin" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 <input type="hidden" name="source" value="{% if let Some(n) = origin_revision %}{{ n }}{% endif %}">
@@ -86,7 +86,7 @@
 {%- endif %}
 {%- endif %}
 {%- if can_edit %}
-<form class="response-form" method="post" action="/responses/{{ id }}/revise" hx-post="/responses/{{ id }}/revise" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-form" method="post" action="/responses/{{ id }}/revise" hx-post="/responses/{{ id }}/revise" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="lang" value="{{ b.code }}">
 <input type="hidden" name="expected" value="{% if let Some(n) = b.revision %}{{ n }}{% endif %}">
 {%- if !b.origin %}
@@ -120,19 +120,19 @@
 <section class="response-manage" aria-labelledby="manage">
 <h2 id="manage">{{ tr.msg("responses-manage") }}</h2>
 {%- if archived %}
-<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="restore"><button class="button-dark">{{ tr.msg("responses-restore") }}</button>
 </form>
 {%- else %}
-<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="verify"><button>{{ tr.msg("responses-verify") }}</button>
 </form>
-<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-actions" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="archive"><button>{{ tr.msg("responses-archive") }}</button>
 </form>
 {%- endif %}
 {%- if kb_manage %}
-<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="owner">
 <label>{{ tr.msg("responses-owner") }}
 <select name="owner" required>
@@ -145,7 +145,7 @@
 </select></label>
 <button>{{ tr.msg("responses-transfer") }}</button>
 </form>
-<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-form" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="scope">
 <fieldset>
 <legend>{{ tr.msg("responses-field-scope") }}</legend>
@@ -161,7 +161,7 @@
 <section class="response-manage" id="macro-actions" aria-labelledby="macro-actions-title">
 <h2 id="macro-actions-title">{{ tr.msg("macro-actions") }}</h2>
 <p class="hint" id="macro-actions-help">{{ tr.msg("macro-actions-help") }}</p>
-<form class="response-form" aria-describedby="macro-actions-help" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
+<form class="response-form" aria-describedby="macro-actions-help" method="post" action="/responses/{{ id }}/manage" hx-post="/responses/{{ id }}/manage" hx-sync="this:drop" hx-target="#main" hx-select="#main" hx-swap="outerHTML">
 <input type="hidden" name="action" value="actions">
 {%- if !m.tags.is_empty() %}
 <fieldset>

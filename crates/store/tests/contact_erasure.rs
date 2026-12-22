@@ -419,12 +419,15 @@ async fn ac_p2_t8b_nothing_new_for_erased_contact() -> TestResult {
         // Aucun message, de quelque genre, dans une demande effacée (relecture de sécurité de la PR 299).
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'inbound', '0190a8f0-0000-7000-8000-0000000000c2', 'x')",
         "INSERT INTO messages (conversation_id, kind, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'system', 'x')",
+        // Aucune pièce jointe sur le message d'un contact effacé (seconde relecture de sécurité de la PR 299).
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at) VALUES ('0190a8f0-0000-7000-8000-0000000002e1', decode(repeat('f3', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
     ] {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, refused, "app_rw : {sql}");
     }
     let allowed = [
         "INSERT INTO contact_emails (email, contact_id) VALUES ('nadia-perso@example.net', '0190a8f0-0000-7000-8000-0000000000c2')",
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d2', 'inbound', '0190a8f0-0000-7000-8000-0000000000c2', 'x')",
+        "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at) VALUES ('0190a8f0-0000-7000-8000-0000000002e4', decode(repeat('f3', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
     ];
     for sql in allowed {
         assert_eq!(as_role(&mut conn, "app_rw", sql).await?, None, "app_rw : {sql}");
@@ -707,6 +710,231 @@ fn ac_p2_t8b_erasure_list_key() -> TestResult {
     }
     for bad in ["5a".repeat(31), "zz".repeat(32), String::new()] {
         assert!(ListKey::derive_from_hex(&bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+/// Une demande effacée ne se rattache pas à un contact en service pour être réécrite ensuite, ni un message d'elle ou
+/// d'un contact effacé (seconde relecture de sécurité de la PR 299) : rattachement, puis sujet, brouillon, corps ; et
+/// un email qui la cite ouvre toujours une demande neuve.
+#[tokio::test]
+async fn ac_p2_t8b_erased_request_not_reattached() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    const REATTACH: &str = "UPDATE conversations SET contact_id = '0190a8f0-0000-7000-8000-0000000000c2' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'";
+    for attempt in [
+        vec![REATTACH],
+        vec![REATTACH, "UPDATE conversations SET subject = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000000d1'"],
+        vec![
+            REATTACH,
+            "INSERT INTO drafts (conversation_id, agent_id, body, base_version, updated_at) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', '0190a8f0-0000-7000-8000-0000000000a1', 'x', 0, now())",
+        ],
+    ] {
+        assert_eq!(in_tx(&pool, &attempt).await?.as_deref(), Some("55000"), "app_rw : {attempt:?}");
+    }
+    // L'application n'a pas le droit de déplacer un message ; le déclencheur vaut pour tout rôle, rejoué ici en
+    // propriétaire.
+    for attempt in [
+        [
+            "UPDATE messages SET author_contact_id = '0190a8f0-0000-7000-8000-0000000000c2' WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'",
+            "UPDATE messages SET body_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002e8'",
+        ],
+        [
+            "UPDATE messages SET conversation_id = '0190a8f0-0000-7000-8000-0000000000d2' WHERE id = '0190a8f0-0000-7000-8000-0000000002f2'",
+            "UPDATE messages SET body_text = 'x' WHERE id = '0190a8f0-0000-7000-8000-0000000002f2'",
+        ],
+    ] {
+        let mut tx = pool.begin().await?;
+        let mut refused = None;
+        for sql in attempt {
+            if let Err(error) = sqlx::query(sql).execute(&mut *tx).await {
+                refused = code(&error);
+                break;
+            }
+        }
+        assert_eq!(refused.as_deref(), Some("55000"), "{attempt:?}");
+    }
+    // Pas même pour un autre rôle : le rattachement reste refusé, et un email qui cite la demande en ouvre une neuve.
+    assert!(sqlx::query(REATTACH).execute(&pool).await.is_err());
+    let number: i64 = sqlx::query_scalar("SELECT number FROM conversations WHERE id = $1::uuid")
+        .bind(NADIA_CONV)
+        .fetch_one(&pool)
+        .await?;
+    let number = ConversationNumber::new(u64::try_from(number)?)?;
+    let mut conn = pool.acquire().await?;
+    let found = store::ingest::thread_index(
+        &mut conn,
+        TokenCheck::Valid(ConversationId::parse(NADIA_CONV)?),
+        &[],
+        Some(number),
+        None,
+    )
+    .await?;
+    assert_eq!(resolve_thread(&found.input, &found.known), ThreadDecision::New);
+    Ok(())
+}
+
+/// La garde des droits d'effacement vaut pour tout rôle sauf le propriétaire des migrations (et un superutilisateur,
+/// qui peut de toute façon couper un déclencheur) : un autre compte membre de `app_rw` ne la contourne pas.
+#[tokio::test]
+async fn ac_p2_t8b_guard_holds_for_app_rw_members() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    // Rôle de test sans connexion, commun au serveur de test (créé une fois).
+    sqlx::query(
+        "DO $$ BEGIN CREATE ROLE erasure_probe NOLOGIN IN ROLE app_rw;
+         EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$",
+    )
+    .execute(&pool)
+    .await?;
+    let mut conn = pool.acquire().await?;
+    for sql in [
+        "DELETE FROM attachments WHERE message_id = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "UPDATE email_meta SET from_address = '' WHERE message_id_pk = '0190a8f0-0000-7000-8000-0000000002e4'",
+        "INSERT INTO inbound_purges (inbound_id, reason) VALUES ('0190a8f0-0000-7000-8000-000000000104', 'erasure')",
+    ] {
+        assert_eq!(
+            as_role(&mut conn, "erasure_probe", sql).await?.as_deref(),
+            Some(INSUFFICIENT_PRIVILEGE),
+            "membre de app_rw : {sql}"
+        );
+    }
+    Ok(())
+}
+
+/// Un effacement pris dans un conflit de verrou passager (interblocage, sérialisation, attente trop longue) est
+/// « occupé » : rien n'a changé, la tâche ou l'agent réessaie.
+#[tokio::test]
+async fn ac_p2_t8b_lock_conflict_is_busy() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    let (session, token) = (admin_session(), erase_token());
+    let hold = "UPDATE contacts SET notes = 'tenu' WHERE id = '0190a8f0-0000-7000-8000-0000000000c1'";
+    // Attente trop longue (55P03).
+    let mut holder = pool.acquire().await?;
+    let mut held = holder.begin().await?;
+    sqlx::query(hold).execute(&mut *held).await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET lock_timeout = '50ms'").execute(&mut *conn).await?;
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
+    let busy = erasure::erase(&mut conn, &admin_cap()?, reauth, ContactId::parse(NADIA)?, at()?).await;
+    assert!(matches!(busy, Err(ErasureError::Busy)), "{busy:?}");
+    held.rollback().await?;
+    // Sérialisation (40001) : la fiche change après la photo de la transaction d'effacement.
+    reauthenticate_admin(&pool, NOW * 1_000_000).await?;
+    let mut held = holder.begin().await?;
+    sqlx::query(hold).execute(&mut *held).await?;
+    sqlx::query("SET lock_timeout = 0").execute(&mut *conn).await?;
+    sqlx::query("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *conn)
+        .await?;
+    let cap = admin_cap()?;
+    let waiting = async {
+        let reauth = Some(ErasureReauth { session: &session, token: &token });
+        erasure::erase(&mut conn, &cap, reauth, ContactId::parse(NADIA)?, at()?).await.map_err(Into::into)
+    };
+    let release = async {
+        wait_for_lock_waiters(&pool, 1).await?;
+        held.commit().await?;
+        TestResult::Ok(())
+    };
+    let (busy, released): (TestResult<Erased>, TestResult) = tokio::join!(waiting, release);
+    released?;
+    let busy = busy.err().ok_or("refus attendu")?;
+    assert!(matches!(busy.downcast_ref::<ErasureError>(), Some(ErasureError::Busy)), "{busy:?}");
+    let erased: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(erased, 0, "rien n'a changé");
+    // Une erreur durable de la base n'est pas « occupé » : elle garde son code.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    let durable = erase(&pool, NADIA).await?;
+    assert!(
+        matches!(&durable, Err(ErasureError::Store(RepoError::Database { sqlstate: Some(code) })) if code == "XX000"),
+        "{durable:?}"
+    );
+    Ok(())
+}
+
+/// Attend que `count` sessions de la base de test attendent un verrou (au plus quelques secondes).
+async fn wait_for_lock_waiters(pool: &PgPool, count: i64) -> TestResult {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await?;
+        if waiting >= count {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err("aucune session n'attend de verrou".into())
+}
+
+/// Interblocage rejoué à trois sessions (seconde relecture de sécurité de la PR 299) : l'effacement de Karim attend sa
+/// seconde demande, tenue ailleurs ; une demande neuve qui suit la première arrive entre-temps. Verrous dans le même
+/// ordre (demandes, puis contact) : l'effacement passe, la demande neuve est refusée.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_no_deadlock_with_follow_up() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO conversations (id, contact_id, channel, status, status_since)
+         VALUES ('0190a8f0-0000-7000-8000-0000000000d3', '0190a8f0-0000-7000-8000-0000000000c2', 'email', 'open', now())",
+    )
+    .execute(&pool)
+    .await?;
+    let mut holder = pool.acquire().await?;
+    let mut held = holder.begin().await?;
+    sqlx::query("SELECT 1 FROM conversations WHERE id = '0190a8f0-0000-7000-8000-0000000000d3' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    let erasing = erase(&pool, KARIM);
+    let follow_up = async {
+        wait_for_lock_waiters(&pool, 1).await?;
+        let refused = in_tx(
+            &pool,
+            &["INSERT INTO conversations (contact_id, channel, status, status_since, previous_conversation_id)
+               VALUES ('0190a8f0-0000-7000-8000-0000000000c2', 'email', 'open', now(), '0190a8f0-0000-7000-8000-0000000000d2')"],
+        );
+        let release = async {
+            wait_for_lock_waiters(&pool, 2).await?;
+            held.commit().await?;
+            TestResult::Ok(())
+        };
+        let (refused, released) = tokio::join!(refused, release);
+        released?;
+        refused
+    };
+    let (erased, refused) = tokio::join!(erasing, follow_up);
+    assert_eq!(erased?.map_err(|e| format!("{e:?}"))?, Erased::Now);
+    assert_eq!(refused?.as_deref(), Some("55000"));
+    Ok(())
+}
+
+/// La langue d'un contact, gardée après l'effacement, n'est qu'un code de langue : jamais un texte libre où une donnée
+/// personnelle survivrait (seconde relecture de sécurité de la PR 299).
+#[tokio::test]
+async fn ac_p2_t8b_contact_locale_is_a_code() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    let mut conn = pool.acquire().await?;
+    for (sql, refused) in [
+        (
+            "UPDATE contacts SET locale = 'karim-perso@example.net' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'",
+            true,
+        ),
+        ("UPDATE contacts SET locale = 'fr-FR' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", true),
+        ("UPDATE contacts SET locale = 'ckb' WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+        ("UPDATE contacts SET locale = NULL WHERE id = '0190a8f0-0000-7000-8000-0000000000c2'", false),
+    ] {
+        let expected = refused.then(|| CHECK_VIOLATION.to_owned());
+        assert_eq!(common::sqlstate(sqlx::query(sql).execute(&mut *conn).await)?, expected, "{sql}");
     }
     Ok(())
 }

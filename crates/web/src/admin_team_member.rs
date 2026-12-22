@@ -1,5 +1,5 @@
 //! Page d'un compte de l'équipe, `/admin/team/{id}` (P5-T14d2b1, SPEC F-RBAC-4 et 5, G8, G10) : changer son rôle,
-//! désactiver ou réactiver son compte, cocher ou retirer ses droits en plus (P5-T14d2b2, F-RBAC-3). La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
+//! désactiver ou réactiver son compte, fermer ses sessions (P2-T21b), cocher ou retirer ses droits en plus (P5-T14d2b2, F-RBAC-3). La page n'existe que pour qui peut gérer ce compte (`CanManageTeam`, D16, puis
 //! `rights::may_change`) : 404 sinon, sans dire si le compte existe. Chaque geste exige une ré-authentification par
 //! passkey faite pour la gestion de l'équipe (`X-Waqf-Reauth`), consommée par lui seul ; `store::team` relit ensuite
 //! les rôles sous verrou, applique G8 et G10, écrit le journal et l'annonce.
@@ -7,8 +7,7 @@
 use askama::Template;
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{AccountState, CanManageTeam, can_manage_team};
 use domain::rights::{Extra, GrantLength, TeamChange, active_extras, may_change};
@@ -23,7 +22,7 @@ use store::team::{self, TeamError};
 use crate::admin_team::{day, extra_key, role_key};
 use crate::login::refused;
 use crate::reauth::presented;
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Rôle proposé dans la liste : valeur envoyée et clé de traduction.
@@ -79,12 +78,12 @@ async fn manageable(
     Ok(agents::display_name(&mut conn, target).await?.map(|name| (name, role, account)))
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => return internal(&error),
-    };
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
     let (Ok(cap), Ok(target)) = (can_manage_team(&principal), AgentId::parse(&id)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -204,7 +203,7 @@ fn extras_wanted(req: &ExtrasRequest) -> Option<ExtrasWanted> {
 pub(crate) enum Refusal {
     /// Pas le droit de gérer l'équipe (D16) : 404, comme la page.
     NotFound,
-    /// Pas de session, ou pas de ré-authentification valable pour ce geste.
+    /// Pas de ré-authentification valable pour ce geste.
     Reauth,
     Internal(SessionError),
 }
@@ -223,11 +222,11 @@ impl Refusal {
 /// déjà consommée : le geste s'y fait, et seul un geste réussi la valide (un refus garde le jeton, comme `passkeys`).
 pub(crate) async fn authorized(
     state: &AppState,
+    Signed { session: hash, principal }: Signed,
     headers: &HeaderMap,
 ) -> Result<(CanManageTeam, Transaction<'static, Postgres>), Refusal> {
     let now = state.clock.now();
     let checked = async {
-        let Some((hash, principal)) = signed_in(state, headers).await? else { return Ok(Err(Refusal::Reauth)) };
         let Ok(cap) = can_manage_team(&principal) else { return Ok(Err(Refusal::NotFound)) };
         let Some(token) = presented(headers, ReauthPurpose::ManageTeam) else { return Ok(Err(Refusal::Reauth)) };
         let mut tx = state.pool.begin().await?;
@@ -267,11 +266,12 @@ pub(crate) async fn finish_with(
 
 pub(crate) async fn set_role(
     State(state): State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<RoleRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
@@ -286,11 +286,12 @@ pub(crate) async fn set_role(
 
 pub(crate) async fn set_access(
     State(state): State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<AccessRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
@@ -299,14 +300,31 @@ pub(crate) async fn set_access(
     finish(tx, done).await
 }
 
+/// Ferme toutes les sessions du compte (F-AUTH-4) : ordinateur partagé, appareil perdu. Rien d'autre ne change.
+pub(crate) async fn close_sessions(
+    State(state): State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
+        Ok(gate) => gate,
+        Err(refusal) => return refusal.response(&state, &headers),
+    };
+    let Ok(target) = AgentId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let done = team::close_sessions(&mut tx, &cap, target, state.clock.now()).await;
+    finish(tx, done).await
+}
+
 /// Retire puis coche des droits en plus (retirer D10 emporte D11) : tout ou rien, dans la transaction du geste.
 pub(crate) async fn set_extras(
     State(state): State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(req): Json<ExtrasRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };

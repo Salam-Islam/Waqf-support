@@ -292,6 +292,7 @@ fn build(
             "/admin/team/{id}/access",
             post(admin_team_member::set_access).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
         )
+        .route("/admin/team/{id}/sessions", post(admin_team_member::close_sessions))
         .route(
             "/admin/team/{id}/extras",
             post(admin_team_member::set_extras).layer(DefaultBodyLimit::max(limits::TEAM_FORM_MAX_BYTES)),
@@ -451,7 +452,7 @@ pub(crate) fn with_csrf(
 }
 
 async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let signed_in = match session::signed_in(&state, &headers).await {
+    let signed_in = match session::signed_in(&state, &headers, store::sessions::Activity::Agent).await {
         Ok(found) => found.is_some(),
         Err(error) => {
             tracing::error!(%error, "accueil : session illisible");

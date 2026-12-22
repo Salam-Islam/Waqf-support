@@ -145,7 +145,7 @@ async fn ac_p2_t17_probe_sent_then_received_keeps_the_canary_healthy() -> TestRe
     let boxes = store::mailboxes::enabled(&pool).await?;
     let prefix = ConversationPrefix::parse("WS")?;
     let minute = std::time::Duration::from_secs(60);
-    let done = jobs::processing::process_batch(&pool, &blobs, &boxes, &prefix, None, at(minute)?).await?;
+    let done = jobs::processing::process_batch(&pool, &blobs, &boxes, &prefix, None, at(minute)?, || false).await?;
     assert_eq!(done.probes, 1, "{done:?}");
     let conversations: i64 = sqlx::query_scalar("SELECT count(*) FROM conversations").fetch_one(&pool).await?;
     assert_eq!(conversations, 0);

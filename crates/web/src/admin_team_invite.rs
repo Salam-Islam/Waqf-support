@@ -7,8 +7,7 @@
 use askama::Template;
 use axum::Json;
 use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanManageTeam, can_manage_team};
 use domain::rights::{TeamChange, may_change};
@@ -19,7 +18,7 @@ use store::team::{self, TeamError};
 use crate::admin_team::{day, role_key};
 use crate::admin_team_member::{RoleChoice, authorized, finish_with, internal};
 use crate::invitation::new_invitation_token;
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 #[derive(Template)]
@@ -41,12 +40,11 @@ struct OpenRow {
     until: String,
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => return internal(&error),
-    };
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+) -> Response {
     let Ok(cap) = can_manage_team(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let roles = [Role::Viewer, Role::Agent, Role::Admin, Role::Owner]
         .into_iter()
@@ -80,10 +78,11 @@ pub(crate) struct InviteRequest {
 
 pub(crate) async fn invite(
     State(state): State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     Json(req): Json<InviteRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };
@@ -110,10 +109,11 @@ pub(crate) struct RevokeRequest {
 /// Retire le lien vivant d'une adresse (404 s'il n'y en a pas que l'auteur aurait pu créer).
 pub(crate) async fn revoke(
     State(state): State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     Json(req): Json<RevokeRequest>,
 ) -> Response {
-    let (cap, mut tx) = match authorized(&state, &headers).await {
+    let (cap, mut tx) = match authorized(&state, signed, &headers).await {
         Ok(gate) => gate,
         Err(refusal) => return refusal.response(&state, &headers),
     };

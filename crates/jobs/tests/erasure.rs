@@ -96,7 +96,10 @@ async fn ac_p2_t8b_erasure_raw_blobs() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
     let list = signed(&dir)?;
-    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 3, replayed: 0, busy: 0, cleaned: 6 });
+    assert_eq!(
+        pass(&pool, &blobs, &list, now()?).await?,
+        Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 6 }
+    );
     for (sha, kept) in
         [("01", false), ("02", false), ("a1", false), ("a2", false), ("f1", false), ("a3", true), ("04", true)]
     {
@@ -208,7 +211,7 @@ async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     let list = signed(&dir)?;
     let clock = testkit::FakeClock::new(now()?);
-    let alert = "effacement à rejouer bloqué : réponse en file ou email en cours";
+    let alert = "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou";
     let (capture, _guard) = support::Capture::install();
     jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
     assert!(capture.messages(alert).is_empty(), "rien à rejouer");
@@ -223,7 +226,7 @@ async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     .execute(&pool)
     .await?;
     let busy = pass(&pool, &blobs, &list, now()?).await?;
-    assert_eq!(busy, Pass { listed: 0, replayed: 0, busy: 1, cleaned: 0 });
+    assert_eq!(busy, Pass { listed: 0, replayed: 0, busy: 1, failed: 0, cleaned: 0 });
     jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES - 1)).await;
     assert!(capture.messages(alert).is_empty(), "pas encore");
     jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
@@ -296,7 +299,7 @@ async fn ac_p2_t8b_erasure_stubborn_file_kept_for_next_pass() -> TestResult {
     erase_by_admin(&pool).await?;
     let done = pass(&pool, &Stubborn, &signed(&dir)?, now()?).await?;
     // Seul le contenu partagé avec Karim n'a rien à supprimer.
-    assert_eq!(done, Pass { listed: 3, replayed: 0, busy: 0, cleaned: 1 });
+    assert_eq!(done, Pass { listed: 3, replayed: 0, busy: 0, failed: 0, cleaned: 1 });
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
     assert_eq!(queued, 5);
     Ok(())
@@ -350,5 +353,54 @@ async fn ac_p2_t8b_erasure_list_failure_keeps_cleaning() -> TestResult {
         .await?;
     assert_eq!(listed, 0);
     assert!(!dir.join(LIST_FILE).exists());
+    Ok(())
+}
+
+/// Un contact à rejouer en échec durable (ici, une base qui refuse sa fiche) est sauté avec une alerte : les suivants
+/// sont rejoués et les contenus nettoyés (seconde relecture de sécurité de la PR 299).
+#[tokio::test]
+async fn ac_p2_t8b_erasure_failed_replay_skipped() -> TestResult {
+    let dir = dir("failed_replay")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let third = "0190a8f0-0000-7000-8000-0000000000c3";
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id) VALUES ('0190a8f0-0000-7000-8000-0000000000c3');
+         CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = 'XX000'; END $$;
+         CREATE TRIGGER test_refuse BEFORE UPDATE ON contacts FOR EACH ROW
+           WHEN (OLD.id = '0190a8f0-0000-7000-8000-0000000000c3') EXECUTE FUNCTION test_refuse();",
+    )
+    .execute(&pool)
+    .await?;
+    let entries = [ListEntry::Contact(ContactId::parse(third)?), ListEntry::Contact(ContactId::parse(NADIA)?)];
+    let list = signed(&dir)?;
+    list.append(&entries)?;
+    let alert = "effacement à rejouer en échec : contact sauté, nouvel essai au prochain passage";
+    let (capture, _guard) = support::Capture::install();
+    let done = pass(&pool, &blobs, &list, now()?).await?;
+    assert_eq!(done, Pass { listed: 0, replayed: 1, busy: 0, failed: 1, cleaned: 6 });
+    assert_eq!(capture.messages(alert).len(), 1);
+    assert_eq!(personal_data_left(&pool, Some(&dir), "nadia").await?, Vec::<String>::new());
+    // La ligne « passage » de la boucle le dit aussi (les deux empreintes de Nadia y sont copiées dans la liste).
+    let clock = testkit::FakeClock::new(now()?);
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut StopAtFirst(Vec::new())).await;
+    assert_eq!(capture.passes(), [support::pass_line("WARN", "failed", 2, "effacement")]);
+    Ok(())
+}
+
+/// Une liste trop grande (ou illisible) fait échouer le passage, mais les contenus déjà mis de côté sont nettoyés.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_bad_list_still_cleans() -> TestResult {
+    let dir = dir("bad_list")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    erase_by_admin(&pool).await?;
+    std::fs::write(dir.join(LIST_FILE), "x".repeat(limits::ERASURE_LIST_MAX_BYTES + 1))?;
+    let failed = pass(&pool, &blobs, &signed(&dir)?, now()?).await;
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::TooLarge))));
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
+    assert_eq!(queued, 0);
+    for sha in ["01", "02", "a1", "a2", "f1"] {
+        assert!(!present(&dir, sha), "contenu {sha}");
+    }
     Ok(())
 }

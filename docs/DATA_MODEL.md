@@ -171,7 +171,7 @@ CREATE TABLE team_members (team_id uuid REFERENCES teams(id) ON DELETE CASCADE,
 CREATE TABLE contacts (
   id            uuid PRIMARY KEY DEFAULT uuidv7(),
   display_name  text,
-  locale        text,                             -- fr, ar, en, …
+  locale        text,                             -- fr, ar, en, … : code de langue seul (0091, `^[a-z]{2,3}$`), gardé à l'effacement
   mosque_ref    text,                             -- identifiant externe, facultatif
   notes         text,
   merged_into   uuid REFERENCES contacts(id),
@@ -355,10 +355,10 @@ CREATE TABLE inbound_purges (
   reason      text NOT NULL CHECK (reason IN ('erasure','retention')),
   purged_at   timestamptz NOT NULL DEFAULT now()
 );
--- app_ro : SELECT. app_rw : SELECT, et INSERT (P2-T8b, 0090) d'une raison `erasure` pour un brut d'un contact effacé
+-- app_ro : SELECT. app_rw : SELECT, et INSERT (P2-T8b, 0091) d'une raison `erasure` pour un brut d'un contact effacé
 -- seulement (déclencheur `erasure_guard`) ; `erase_mail_traces(contact)` (0027, sous `migrator`) reste pour l'exploitation.
 
--- Effacement d'un contact (P2-T8b). État : Existe (migration 0090).
+-- Effacement d'un contact (P2-T8b). État : Existe (migration 0091).
 -- Registre des contacts effacés, identifiants seulement ; `listed_at` : copié dans la liste hors base `<blob_dir>/erasures.list`
 -- (tâche `effacement`), rejouée après toute restauration. app_rw : SELECT, INSERT, UPDATE (listed_at).
 CREATE TABLE contact_erasures (
@@ -426,6 +426,9 @@ CREATE INDEX ON conversations (status, priority DESC, updated_at);
 CREATE INDEX ON conversations (status, updated_at DESC, id DESC);  -- 0032 : tri « récentes » de la liste (P2-T20)
 CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','snoozed');
 CREATE INDEX ON conversations (contact_id);
+CREATE INDEX ON conversations (created_at);       -- 0071 : chiffres de l'équipe (P2-T6a), sans relire toute l'histoire
+CREATE INDEX ON conversations (status_since);     -- 0071
+CREATE INDEX ON conversations (previous_conversation_id) WHERE previous_conversation_id IS NOT NULL;  -- 0071
 
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
 CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais ; [DB] déclencheur messages_held_is_final : un message held le reste
@@ -493,10 +496,11 @@ CREATE TABLE attachments (
   expires_at      timestamptz NOT NULL,                    -- réception + 90 jours (limits::ATTACHMENT_RETENTION)
   purged_at       timestamptz,                             -- contenu supprimé ; nom et taille restent (« pièce jointe expirée »)
   rendered_sha256 bytea CHECK (length(rendered_sha256) = 32),  -- copie PNG reconstruite d'une image (P1-T7b2b) ; NULL après la purge
-  render_attempts smallint NOT NULL DEFAULT 0                  -- essais sans réponse du service ; `error` à limits::RENDER_MAX_ATTEMPTS
+  render_attempts smallint NOT NULL DEFAULT 0                  -- requêtes prises sans réponse, ou contenu absent ou abîmé ; `error` à limits::RENDER_MAX_ATTEMPTS
 );
 -- Migrations 0022 (P1-T7a) et 0023 (P1-T7b2b : `rendered_sha256`). [DB] app_rw : SELECT, INSERT, UPDATE de `purged_at`,
 -- `rendered_sha256`, `render_attempts` et `scan` seulement (`scan` : `pending` → `clean` ou `error`, imposé par un déclencheur) ; app_ro : rien.
+-- 0070 : `migrator` seul peut aussi remettre `error` à `pending` (`app images-retry`).
 
 -- État : Existe (migration 0002).
 CREATE TABLE conversation_events (
@@ -579,7 +583,8 @@ CREATE TABLE response_revisions (
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
--- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
+-- arrivé après l'envoi est ignoré. `updated_at` sert aussi de repère : un enregistrement qui ne connaît pas le dernier
+-- (vieil onglet) est refusé et reçoit le plus récent. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -922,18 +927,26 @@ CREATE TABLE audit.audit_log (                    -- migration 0003 (P0-T6a), qu
 L'effacement d'un contact traite **exactement** les éléments suivants, dans une transaction, puis les blobs par un job. Toute nouvelle table ou tout nouveau blob
 qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test (`ac_p2_t8b_erasure_*`).
 
-**Existe (P2-T8b, lot 1, migration 0090)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
+**Existe (P2-T8b, lot 1, migration 0091)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
 `contact.erased` (auteur, identifiant du contact, aucun détail) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
 est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
 même transaction (`ReauthPurpose::ErasePerson`). Un effacement ne se défait pas et ne se pose qu'avec sa ligne de `contact_erasures` (vérifié à la
 validation). Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact effacé, tout message de quelque genre dans
-ses demandes, tout rattachement à lui (`contact_id`, `author_contact_id`), et toute réécriture de ses demandes (brouillon, fichier joint, sujet,
-attributs, corps) : erreur typée « demande effacée » (`RepoError::Erased`). Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
+ses demandes, tout rattachement à lui ou depuis lui (`contact_id`, `author_contact_id`, `conversation_id` : l'ancien contact compte aussi),
+toute pièce jointe sur un de ses messages, et toute réécriture de ses demandes (brouillon, fichier joint, sujet, attributs, corps) : erreur typée
+« demande effacée » (`RepoError::Erased`). Les droits d'effacement de l'application valent pour tout rôle sauf `migrator` et un superutilisateur
+(un autre membre de `app_rw` n'y échappe pas). Un conflit de verrou passager (interblocage, sérialisation, attente trop longue) rend « occupé »,
+comme une réponse en file : rien n'a changé. Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
 demande neuve ; un nouvel email de la même adresse ouvre un nouveau contact. La tâche `effacement`
 copie l'identifiant dans la liste hors base, rejoue cette liste après une restauration (audit `contact.erasure.replayed`) et supprime les fichiers.
 INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::personal_data_left`, tests `ac_p2_t8b_inv7_no_personal_data_left` et
 `ac_p2_t8b_erasure_raw_blobs`). Pas encore d'écran (lot suivant).
+
+Limites connues du lot 1 : les copies des emails restées dans la boîte IMAP du fournisseur ne sont pas supprimées (P2-T16) ; les contenus des pièces
+jointes sont rangés juste après l'enregistrement du message (`jobs::processing`, après `commit_inbound`) : un effacement qui passe entre les deux
+supprime les lignes avant que le contenu soit écrit, et ce contenu reste orphelin dans le stockage, cité par aucune ligne (ni lisible par
+l'application, ni repris par `erasure_blobs`) ; sa suppression attend un ramasse-miettes du stockage (suite de P2-T8b).
 
 | Élément | Traitement |
 |---|---|
@@ -945,11 +958,11 @@ INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::persona
 | `attachments` | lignes supprimées ; contenu et copie supprimés par la tâche `effacement` si plus aucune référence |
 | `drafts` | lignes des conversations du contact supprimées |
 | `reply_files` (ajout P2-T8b) | lignes des conversations du contact supprimées (nom de fichier) ; contenu supprimé s'il ne sert plus |
-| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0090 pour l'application)** : refus tant qu'une réponse au contact est en file ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
+| `outbox`, `outbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application)** : refus tant qu'une réponse au contact est en file ; puis `recipient` remplacé par `erased@invalid` (jamais NULL, qui veut dire « ligne ancienne » et ferait recalculer l'adresse) et `payload` de l'outbox vidé, pour les messages des conversations du contact et ceux qu'il a écrits ailleurs. Seul `migrator` peut écrire cette valeur dans une adresse figée |
 | `tracking_tokens` | révoqués |
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
-| `inbound_emails` | **Fait (0027 pour l'exploitation, 0090 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| `inbound_emails` | **Fait (0027 pour l'exploitation, 0091 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
 | Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0092)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte (relève reprise après une restauration d'avant son arrivée) est purgé dès son enregistrement et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`). Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3). Limite : après une restauration, une relève qui passe avant le premier passage de la tâche `effacement` traite l'email (réception à couper jusque-là, OPERATIONS §3) |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
 | Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Chaque ligne de la liste est signée (HMAC-SHA-256, sous-clé de `ip_hash_key`, hors du dossier de la liste) : une ligne modifiée ou ajoutée à la main est ignorée avec une alerte. Limite : un serveur perdu avec son disque perd aussi la liste, d'où sa copie hors serveur (OPERATIONS §3) |

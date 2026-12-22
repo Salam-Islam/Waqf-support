@@ -5,8 +5,7 @@
 
 use askama::Template;
 use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::{CanManageTeam, can_manage_team};
 use domain::inbox::utc_date;
@@ -15,7 +14,7 @@ use domain::rights::{Extra, TeamChange, may_change};
 use domain::{Role, Timestamp};
 use store::team::{self, Member};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 /// Un droit en plus prêt pour l'affichage : clé de traduction et date de fin (AAAA-MM-JJ), s'il en a une.
@@ -86,12 +85,11 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => return internal(&error),
-    };
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+) -> Response {
     let Ok(cap) = can_manage_team(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let max = limits::TEAM_PAGE_MAX;
     let listed = async { team::members(&mut *state.pool.acquire().await?, &cap, max, state.clock.now()).await };

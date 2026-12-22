@@ -1,5 +1,7 @@
 //! P0-T2a : les constantes de `domain::limits` valent ce que disent les docs.
 
+use std::time::Duration;
+
 use domain::limits;
 
 #[test]
@@ -28,6 +30,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);
     assert_eq!(limits::EMAIL_DOMAIN_MAX_BYTES, 253);
     assert_eq!(limits::EMAIL_LABEL_MAX_BYTES, 63);
+    assert_eq!(limits::EMAIL_HTML_MAX_COPIED_KIB, 65_536); // 64 Mio, EMAIL.md §6
     assert_eq!(limits::MAX_TAGS_PER_CONVERSATION, 20); // SPEC F-COLLAB-3
     assert_eq!(limits::MAX_EVENTS_PER_COMMAND, 2); // VERIFICATION §2 (K3)
     assert_eq!(limits::CONVERSATION_NUMBER_MAX, 9_223_372_036_854_775_807); // bigint
@@ -89,6 +92,10 @@ fn ac_p0_t2_limits_match_docs() {
         (256, 200, 8)
     ); // P1-T8c
     assert_eq!((limits::EVENTS_STREAM_MAX_SECS, limits::EVENTS_KEEPALIVE_SECS), (300, 25)); // P1-T8c
+    assert_eq!(
+        (limits::EVENTS_SESSION_RECHECK, limits::EVENTS_SESSION_SPREAD),
+        (Duration::from_secs(30), Duration::from_millis(250))
+    ); // P2-T21b
 }
 
 /// P1-T7d1 : fichiers joints à une réponse. Une fois encodés en base64 (4 octets pour 3, lignes de 76 caractères et
@@ -163,4 +170,24 @@ fn ac_p2_t10_reconcile_limits() {
 fn ac_p2_t4_auto_delays_match_spec() {
     assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
     assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
+}
+
+/// P2-T6a (F-REPORT-1, AC-REPORT-2) : 13 semaines au plus, tendance sur les 13 précédentes, stock par âge à 3 et 7 jours,
+/// réouverture comptée jusqu'à 7 jours pile, lecture bornée.
+#[test]
+fn ac_p2_t6a_report_limits_match_spec() {
+    assert_eq!(limits::REPORT_WEEKS_MAX, 13);
+    assert_eq!(limits::REPORT_TREND_WEEKS, 13);
+    assert_eq!(limits::REPORT_STOCK_YOUNG, std::time::Duration::from_hours(72));
+    assert_eq!(limits::REPORT_STOCK_OLD, std::time::Duration::from_hours(168));
+    assert_eq!(limits::REPORT_RETURN_WINDOW, std::time::Duration::from_hours(168));
+    assert_eq!(limits::REPORT_CONVERSATIONS_MAX, 250_000);
+}
+
+/// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
+/// sans atteindre la fin du bail.
+#[test]
+fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
+    assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
+    assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }

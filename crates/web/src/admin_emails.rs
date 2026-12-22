@@ -4,15 +4,14 @@
 
 use askama::Template;
 use axum::extract::State;
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_reception;
 use domain::limits;
 use domain::mailbox::MailFolder;
 use store::inbound::{self, Unprocessed, UnprocessedIssue};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, assets, i18n, render, with_csrf};
 
 /// Ligne du tableau, déjà prête pour l'affichage.
@@ -64,12 +63,11 @@ fn internal(error: &dyn std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-pub(crate) async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => return internal(&error),
-    };
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+) -> Response {
     let Ok(cap) = can_reception(&principal) else { return StatusCode::NOT_FOUND.into_response() };
     let max = limits::UNPROCESSED_EMAILS_PAGE_MAX;
     let rows = match inbound::unprocessed(&state.pool, &cap, max).await {

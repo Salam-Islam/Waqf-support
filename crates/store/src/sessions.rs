@@ -8,7 +8,7 @@ use domain::authz::{AccountState, Principal};
 use domain::rights::Grant;
 use domain::{AgentId, Role, Timestamp, TimestampError, limits};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Acquire, PgConnection, Postgres, Transaction};
 
 use crate::audit::{self, AuditStoreError};
 use crate::passkeys;
@@ -340,8 +340,23 @@ pub struct Reauth<'a> {
 /// Ré-authentification de la session complète `session` d'`agent` (compte actif), avec une passkey de cet agent :
 /// `session` est révoquée et remplacée par `new_session` (même échéance) qui porte `reauth_at` et le jeton ; puis
 /// usage de la passkey et audit `agent.reauth`. Un cookie copié meurt ainsi à la ré-authentification. `false` (rien
-/// d'écrit) sinon.
+/// d'écrit, même si la passkey disparaît entre-temps : point de sauvegarde) sinon.
 pub async fn reauthenticate(
+    tx: &mut Transaction<'_, Postgres>,
+    reauth: Reauth<'_>,
+    now: Timestamp,
+) -> Result<bool, SessionError> {
+    let mut step = tx.begin().await?;
+    let done = reauthenticate_in(&mut step, reauth, now).await?;
+    if done {
+        step.commit().await?
+    } else {
+        step.rollback().await?
+    }
+    Ok(done)
+}
+
+async fn reauthenticate_in(
     tx: &mut Transaction<'_, Postgres>,
     reauth: Reauth<'_>,
     now: Timestamp,

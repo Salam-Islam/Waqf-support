@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::attachments::{self, StoredFile};
-use crate::conversation::{Change, RepoError, insert_events, read, write_change};
+use crate::conversation::{Change, RepoError, insert_events, notify, read, write_change};
 use domain::audit::AuditActor;
 
 /// Un email stocké qui n'a pas encore d'issue (file durable du job de réception).
@@ -296,6 +296,11 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     let (conversation, mismatch) = match r.thread {
         ThreadDecision::Attach { conversation, sender, .. } => {
             let id = conversation.to_string();
+            // Verrou avant la lecture : un « Résoudre » en cours de validation est vu, et le message rouvre la demande.
+            sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
             let Some(current) = read(&mut tx, &id).await? else { return Err(RepoError::NotFound) };
             // Spam (D3 de P1-T4) et « inchangé » n'entrent qu'en message ; un fil fermé entre-temps fait recommencer.
             if status == StatusEffect::Reopen {
@@ -380,7 +385,7 @@ pub async fn commit_inbound(pool: &PgPool, r: Received<'_>, caps: ReceptionCaps)
     .bind(&message)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("SELECT pg_notify('conv_changed', $1)").bind(&id).execute(&mut *tx).await?;
+    notify(&mut tx, &id).await?;
     tx.commit().await?;
     Ok(Ingested::Message { conversation })
 }

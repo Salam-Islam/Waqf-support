@@ -7,7 +7,7 @@
 //! 2. **Rejeu** : tout identifiant de la liste dont le contact existe sans être effacé (base restaurée) est effacé de
 //!    nouveau, avec la ligne d'audit `contact.erasure.replayed`, dans l'ordre de la liste. Un refus passager (réponse en
 //!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
-//!    de suite, il lève une alerte.
+//!    de suite, il lève une alerte. Un échec durable sur un contact est sauté avec une alerte, sans arrêter le reste.
 //! 3. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
@@ -51,8 +51,6 @@ pub enum PassError {
     Store(#[from] RepoError),
     #[error(transparent)]
     Blob(#[from] BlobError),
-    #[error(transparent)]
-    Erasure(#[from] ErasureError),
 }
 
 impl From<std::io::Error> for ListError {
@@ -79,10 +77,12 @@ impl ErasureList {
     }
 
     /// Ajoute ces entrées en fin de fichier (créé en 0600, dans le dossier des bruts déjà vérifié au démarrage :
-    /// rien pour les « autres »), puis synchronise : au retour, elles sont sur le disque. Une dernière ligne coupée
+    /// rien pour les « autres »), puis synchronise le fichier et son dossier (comme `FsBlobStore::delete`) : au
+    /// retour, elles sont sur le disque, et le nom du fichier créé survit à une coupure. Une dernière ligne coupée
     /// (écriture interrompue) ne mange pas la première ajoutée : un saut de ligne la précède.
     pub fn append(&self, entries: &[ListEntry]) -> Result<(), ListError> {
         let key = self.key()?;
+        let dir = self.path.parent().ok_or(ListError::Io)?;
         let mut text: String = entries.iter().map(|entry| format!("{}\n", key.seal(*entry))).collect();
         let mut file = OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(&self.path)?;
         if file.metadata()?.len() > 0 {
@@ -95,6 +95,7 @@ impl ErasureList {
         }
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
+        File::open(dir)?.sync_all()?;
         Ok(())
     }
 
@@ -126,18 +127,20 @@ impl ErasureList {
 }
 
 /// Ce qu'un passage a fait : lignes copiées dans la liste, contacts effacés de nouveau et empreintes remises en base,
-/// contacts à rejouer refusés pour l'instant (réponse en file, email en cours, autre fiche liée), contenus vérifiés.
+/// contacts à rejouer refusés pour l'instant (réponse en file, email en cours, autre fiche liée, conflit de verrou) ou
+/// en échec durable, contenus vérifiés.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pass {
     pub listed: usize,
     pub replayed: usize,
     pub busy: usize,
+    pub failed: usize,
     pub cleaned: usize,
 }
 
 /// Un passage : liste et rejeu, puis stockage. Un échec de la liste (illisible, trop grande, sans clé, base) n'arrête
 /// pas la suppression des fichiers : il est rendu à la fin (passage en échec, refait au suivant). Un contact retardé ou
-/// un fichier qui résiste est journalisé et les suivants sont traités.
+/// en échec durable, ou un fichier qui résiste, est journalisé et les suivants sont traités.
 pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -196,8 +199,11 @@ async fn replay(pool: &sqlx::PgPool, list: &ErasureList, now: Timestamp, done: &
             }
             // Sauté : les suivants passent (pas de famine), repris au passage suivant.
             Err(ErasureError::Busy | ErasureError::Linked(_)) => done.busy += 1,
-            // Base, audit : le rejeu s'arrête (refait au suivant, ligne « passage » en échec).
-            Err(error) => return Err(error.into()),
+            // Échec durable (base, audit) : ce contact est sauté avec une alerte, les suivants et le nettoyage passent.
+            Err(error) => {
+                done.failed += 1;
+                tracing::error!(%error, "effacement à rejouer en échec : contact sauté, nouvel essai au prochain passage")
+            }
         }
     }
     Ok(())
@@ -225,10 +231,12 @@ where
                     tracing::error!(
                         passes = busy_passes,
                         contacts = done.busy,
-                        "effacement à rejouer bloqué : réponse en file ou email en cours"
+                        "effacement à rejouer bloqué : réponse en file, email en cours, autre fiche liée ou conflit de verrou"
                     );
                 }
-                timed.done(pass_log::count(done.listed.saturating_add(done.replayed).saturating_add(done.cleaned)))
+                let items = pass_log::count(done.listed.saturating_add(done.replayed).saturating_add(done.cleaned));
+                // Un contact en échec durable se voit aussi sur la ligne « passage ».
+                if done.failed > 0 { timed.failed(items) } else { timed.done(items) }
             }
             Err(error) => {
                 tracing::error!(%error, "effacement : passage interrompu, nouvel essai");

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use domain::ids::MailboxId;
 use domain::limits;
-use domain::mailbox::{FetchBatch, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
+use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SourceError, UidValidity};
 use domain::ports::{InboundMailSource, Rng};
 use jobs::reception::{Pause, ingest_all, ingest_once, run};
 use mail::MemorySource;
@@ -307,6 +307,71 @@ async fn ac_p1_t1_lost_lock_retaken() -> TestResult {
     let mut pause = KillLock { pool: pool.clone(), id, free: Vec::new() };
     run(&mut source, &blobs, &pool, &config(id, None)?, &mut pause).await;
     assert_eq!((pause.free, source.fetches), (vec![false, false], 2));
+    Ok(())
+}
+
+/// Une boîte dont la réception commence par un email que le serveur ne rend pas : une erreur tant que `passed` est faux,
+/// puis cet email dépassé et le suivant rendu. Les indésirables viennent de `inner`.
+struct Stuck {
+    inner: MemorySource,
+    passed: bool,
+    waits: usize,
+}
+
+impl InboundMailSource for Stuck {
+    async fn fetch(&mut self, folder: MailFolder, after: Option<MailCursor>) -> Result<FetchBatch, SourceError> {
+        if folder == MailFolder::Junk {
+            return self.inner.fetch(folder, after).await;
+        }
+        let mut batch = FetchBatch::new(UidValidity::new(7).ok_or(SourceError::Protocol)?);
+        if !self.passed {
+            return Err(SourceError::Unreadable);
+        }
+        if after.is_none() {
+            let (first, second) = (ImapUid::new(1), ImapUid::new(2));
+            let (first, second) = first.zip(second).ok_or(SourceError::Protocol)?;
+            for item in [Fetched::Unreadable { uid: first }, Fetched::Message { uid: second, raw: b"\r\nx".to_vec() }] {
+                batch.push(item).map_err(|_| SourceError::Protocol)?;
+            }
+        }
+        Ok(batch)
+    }
+    async fn mark_seen(&mut self, _: MailFolder, _: UidValidity, _: ImapUid) -> Result<(), SourceError> {
+        Ok(())
+    }
+    async fn wait_for_new(&mut self, _: MailFolder) -> Result<(), SourceError> {
+        self.waits += 1;
+        Ok(())
+    }
+}
+
+/// Audit du 22 déc. 2026 (E3) : un email que le serveur ne rend pas n'arrête que son dossier, et sans avancer. Dépassé
+/// plus tard, il compte comme écart au rapprochement quotidien.
+#[tokio::test]
+async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("unreadable")?;
+    let validity = UidValidity::new(7).ok_or("nulle")?;
+    let mut source = Stuck { inner: MemorySource::new(validity), passed: false, waits: 0 };
+    source.inner.deliver(MailFolder::Junk, b"Subject: spam\r\n\r\nx".to_vec())?;
+    let config = config(id, Some("Junk"))?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    run(&mut source, &blobs, &pool, &config, &mut pause).await;
+    assert_eq!(stored(&pool).await?.len(), 1, "indésirables relevés");
+    // Le serveur répond : la relève attend du nouveau (IDLE), sans l'attente croissante d'une panne.
+    assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
+    assert_eq!(store::inbound::cursor(&pool, id, MailFolder::Inbox).await?, None);
+
+    source.passed = true;
+    let progress = ingest_once(&mut source, &blobs, &pool, id, MailFolder::Inbox).await?;
+    assert_eq!((progress.fetched, progress.recorded, stored(&pool).await?.len()), (2, 1, 2));
+    let cursor = store::inbound::cursor(&pool, id, MailFolder::Inbox).await?;
+    assert_eq!(cursor, Some(MailCursor { uid_validity: validity, last_uid: 2 }));
+    let present = [1, 2].into_iter().filter_map(ImapUid::new).map(|uid| (uid, None, None)).collect();
+    let listing = domain::reconcile::Listing { uid_validity: validity, last_uid: None, emails: present };
+    let compared = store::reconcile::compare_folder(&pool, id, MailFolder::Inbox, &listing).await?;
+    assert_eq!(compared.missing, [ImapUid::new(1).ok_or("nul")?]);
     Ok(())
 }
 
