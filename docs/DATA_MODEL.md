@@ -372,6 +372,13 @@ CREATE TABLE erasure_blobs (
   blob_sha256 bytea PRIMARY KEY CHECK (octet_length(blob_sha256) = 32),
   queued_at   timestamptz NOT NULL
 );
+-- Empreintes des bruts purgés par un effacement (P2-T8b1-suite, migration 0091), copiées dans la liste hors base. Un brut de même
+-- empreinte enregistré ensuite (boîte IMAP relue après une restauration) est purgé dès son enregistrement ; une empreinte remise
+-- depuis la liste purge les bruts déjà là. app_rw : SELECT, INSERT, UPDATE (listed_at).
+CREATE TABLE erased_raws (
+  raw_sha256 bytea PRIMARY KEY CHECK (octet_length(raw_sha256) = 32),
+  listed_at  timestamptz
+);
 
 -- ===== Conversations et messages =====
 CREATE TYPE conv_status   AS ENUM ('open','pending','snoozed','resolved','closed','spam');
@@ -930,7 +937,7 @@ INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::persona
 
 | Élément | Traitement |
 |---|---|
-| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures` |
+| `contacts` | `display_name`, `notes`, `mosque_ref`, `unverified_email` à NULL ; `erased_at` rempli ; identifiant inscrit dans `contact_erasures`. **Fiches liées (P2-T8b1-suite, 0091)** : les fiches « ombres » de la même personne (sans adresse vérifiée, dont l'adresse non vérifiée ou l'expéditeur d'un message est une adresse du contact) sont effacées avec lui, chacune avec sa ligne d'audit ; une fiche liée qui a ses propres adresses vérifiées fait refuser l'effacement en la nommant (`ErasureError::Linked`), à effacer à part si c'est la même personne. Limite : le lien suit les adresses du contact effacé, pas celles des ombres (une ombre d'une ombre n'est pas trouvée) |
 | `contact_emails` | lignes supprimées (l'adresse non vérifiée y est d'abord ajoutée le temps de la transaction, pour retrouver ses bruts) |
 | `messages` (toutes celles de ses conversations, notes comprises, et celles qu'il a écrites ailleurs) | `body_text` remplacé par un texte fixe « [effacé] », `body_new_text` et `body_html_clean` à NULL |
 | `conversations` | `subject` vidé, `attributes` vidés (`{}` : aucune clé n'est sûre d'être non personnelle) |
@@ -943,6 +950,7 @@ INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::persona
 | `ai_runs`, `ai_feedback` | `output_redacted` et `comment` à NULL pour les conversations du contact |
 | `kb_feedback` | non concerné (anonyme) |
 | `inbound_emails` | **Fait (0027 pour l'exploitation, 0090 pour l'application ; `inbound_outcomes.sender_sha256` de ses adresses remis à NULL)** : ligne gardée (aucune donnée personnelle, elle empêche de ressusciter l'email à une relecture de la boîte) et marquée dans `inbound_purges`. Bruts retrouvés : ceux des conversations du contact, ceux des messages qu'il a écrits ailleurs, et ceux (refusés, doublons, en échec) dont l'expéditeur a l'une de ses adresses (`sender_sha256`). Lancée application arrêtée, refus tant qu'un brut attend son traitement. Limites : un brut dont le `From` ou le fichier était illisible au traitement, un brut mis en échec sans être relu (P1-T18c), ou venu d'une adresse retirée de la fiche, ne se retrouve pas par l'adresse |
+| Boîte IMAP (P2-T8b1-suite) | **Fait en partie (0091)** : l'empreinte de chaque brut purgé est gardée (`erased_raws`) et copiée dans la liste hors base ; un email de même empreinte relu dans la boîte (relève reprise après une restauration d'avant son arrivée) est purgé dès son enregistrement et jamais traité (`ac_p2_t8b_erasure_imap_mailbox`). Les emails restent **dans la boîte** : les supprimer à la main (OPERATIONS §3). Limite : après une restauration, une relève qui passe avant le premier passage de la tâche `effacement` traite l'email (réception à couper jusque-là, OPERATIONS §3) |
 | Blobs `.eml` bruts | **Fait (P2-T8b)** : supprimés par la tâche `effacement` (`erasure_blobs`) s'ils ne servent plus ; la procédure `erase_mail_traces` (0027) laisse encore la suppression à la main. **Cible** : supprimés, **y compris toutes leurs versions** (versioning du stockage objet) et la copie chez le second fournisseur |
-| Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Limite : un serveur perdu avec son disque perd aussi la liste ; un email du contact relu dans la boîte après une restauration ouvre un nouveau contact |
+| Sauvegardes | effacement au fil de la rotation (35 jours), mentionné dans la politique de confidentialité ; une base restaurée d'avant l'effacement est effacée de nouveau par la liste hors base `<blob_dir>/erasures.list` (tâche `effacement`, `ac_p2_t8b_erasure_replayed_after_restore`). Chaque ligne de la liste est signée (HMAC-SHA-256, sous-clé de `ip_hash_key`, hors du dossier de la liste) : une ligne modifiée ou ajoutée à la main est ignorée avec une alerte. Limite : un serveur perdu avec son disque perd aussi la liste, d'où sa copie hors serveur (OPERATIONS §3) |
 | `conversation_events`, `audit_log` | rien à faire : ne contiennent aucune donnée personnelle (INV-11) |

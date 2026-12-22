@@ -276,6 +276,15 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   avec une erreur au journal (« lignes illisibles ignorées ») ; une liste de plus de 4 Mio n'est pas rejouée (erreur au journal, à traiter).
   Un contact à rejouer refusé une heure de suite (réponse en file, email en cours dans sa boîte) lève l'erreur « effacement à rejouer
   bloqué » : laisser partir ou annuler la réponse. Un effacement fait ne se défait pas, même sous `migrator`.
+  **Liste signée et copiée hors serveur (P2-T8b1-suite)** : chaque ligne (`contact <uuid>` ou `raw <empreinte>`) est signée par une
+  sous-clé de `ip_hash_key` ; une ligne modifiée, ajoutée à la main ou d'une autre clé est ignorée (« lignes illisibles ignorées »).
+  **Changer `ip_hash_key` rend toute la liste illisible** : avant une rotation, copier la liste, et après, faire réécrire ses lignes
+  (remettre `listed_at` à NULL dans `contact_erasures` et `erased_raws`, sous `migrator`). Copier `erasures.list` **hors du serveur,
+  à part de `blob_dir`** (après chaque effacement, ou au moins avec chaque sauvegarde) : un serveur perdu avec son disque la perdrait.
+  **Après une restauration** : avant de démarrer, désactiver les boîtes (sous `migrator`, `UPDATE mailboxes SET enabled = false`,
+  en notant lesquelles l'étaient) ; démarrer, attendre la première ligne « passage » de la tâche `effacement`, puis les réactiver : les bruts effacés relus de la boîte
+  sont alors purgés à l'enregistrement. **Boîte IMAP** : l'application ne supprime rien dans la boîte ; à chaque effacement, supprimer
+  à la main les emails de la personne dans la boîte (et la corbeille du fournisseur).
   En attendant l'écran, la procédure ci-dessous reste celle de l'exploitation pour les traces email.
 - **Effacer les traces email d'un contact** (demande d'effacement ; procédure de l'exploitation d'avant P2-T8b1) :
   1. Annuler ou laisser partir toute réponse en file pour ce contact, laisser l'application traiter les emails reçus, puis **arrêter

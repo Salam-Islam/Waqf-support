@@ -11,6 +11,8 @@ use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget
 use domain::authz::{CanErasePerson, Eraser};
 use domain::ports::RawSha256;
 use domain::{ContactId, Timestamp, limits};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::attachments::{lock, sha_of};
@@ -29,6 +31,10 @@ pub enum ErasureError {
     /// D3 « clé » : la ré-authentification pour ce geste manque, a servi, a expiré ou ne correspond pas. Rien n'a changé.
     #[error("ré-authentification requise")]
     Reauth,
+    /// Une autre fiche, avec ses propres adresses vérifiées, porte une adresse de ce contact : rien n'a changé.
+    /// L'administrateur l'efface à part s'il s'agit de la même personne (P2-T8b1-suite).
+    #[error("autres fiches liées à ce contact")]
+    Linked(Vec<ContactId>),
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
@@ -78,29 +84,54 @@ pub async fn erase(
             return Err(ErasureError::Reauth);
         }
     }
-    let done: bool =
-        sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
-            .bind(contact.to_string())
-            .bind(now.as_unix_micros())
-            .fetch_one(&mut *tx)
-            .await?;
-    if !done {
-        return Ok(Erased::Already);
+    // Fiches « ombres » de la même personne (sans adresse vérifiée, P2-T8b1-suite) : effacées avec elle, dans l'ordre
+    // des identifiants (même ordre de verrous pour deux effacements).
+    let mut ids = vec![contact];
+    let mut others = Vec::new();
+    let linked: Vec<(String, bool)> = sqlx::query_as("SELECT id::text, shadow FROM linked_contacts($1::uuid)")
+        .bind(contact.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+    for (id, shadow) in linked {
+        let id = ContactId::parse(&id).map_err(|_| RepoError::Corrupt)?;
+        if shadow { ids.push(id) } else { others.push(id) }
     }
+    if !others.is_empty() {
+        return Err(ErasureError::Linked(others));
+    }
+    ids.sort();
     let (actor, action) = match cap.by() {
         Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
         Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
     };
-    let entry = AuditEntry {
-        actor,
-        action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
-        target: Some(AuditTarget::new("contact", contact.as_uuid()).map_err(|_| RepoError::Corrupt)?),
-        ip_hash: None,
-        details: AuditDetails::new(),
-    };
-    audit::append(&mut tx, &entry).await?;
+    let mut erased = Erased::Already;
+    for id in ids {
+        let done: bool =
+            sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
+                .bind(id.to_string())
+                .bind(now.as_unix_micros())
+                .fetch_one(&mut *tx)
+                .await?;
+        if !done {
+            continue;
+        }
+        if id == contact {
+            erased = Erased::Now;
+        }
+        let entry = AuditEntry {
+            actor,
+            action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
+            target: Some(AuditTarget::new("contact", id.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+            ip_hash: None,
+            details: AuditDetails::new(),
+        };
+        audit::append(&mut tx, &entry).await?;
+    }
+    if erased == Erased::Already {
+        return Ok(Erased::Already);
+    }
     tx.commit().await?;
-    Ok(Erased::Now)
+    Ok(erased)
 }
 
 fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
@@ -189,4 +220,130 @@ where
         .map_err(RepoError::from)?;
     tx.commit().await.map_err(RepoError::from)?;
     Ok(())
+}
+
+/// Empreintes des bruts effacés pas encore copiées dans la liste hors base, au plus `ERASURE_BATCH_MAX`.
+pub async fn unlisted_raws(pool: &PgPool) -> Result<Vec<RawSha256>, RepoError> {
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT raw_sha256 FROM erased_raws WHERE listed_at IS NULL ORDER BY raw_sha256 LIMIT $1")
+            .bind(i64::from(limits::ERASURE_BATCH_MAX))
+            .fetch_all(pool)
+            .await?;
+    rows.into_iter().map(sha_of).collect()
+}
+
+fn sha_bytes(shas: &[RawSha256]) -> Vec<Vec<u8>> {
+    shas.iter().map(|sha| sha.as_bytes().to_vec()).collect()
+}
+
+/// Note que ces empreintes sont écrites dans la liste hors base.
+pub async fn mark_raws_listed(pool: &PgPool, shas: &[RawSha256], now: Timestamp) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE erased_raws SET listed_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         WHERE raw_sha256 = ANY($1) AND listed_at IS NULL",
+    )
+    .bind(sha_bytes(shas))
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Après une restauration : remet les empreintes de la liste qui manquent en base (déjà listées). Chacune purge les
+/// bruts de même empreinte (déclencheur de 0091). Rend le nombre d'empreintes remises.
+pub async fn restore_raws(pool: &PgPool, shas: &[RawSha256], now: Timestamp) -> Result<usize, RepoError> {
+    let restored = sqlx::query(
+        "INSERT INTO erased_raws (raw_sha256, listed_at)
+         SELECT DISTINCT r, 'epoch'::timestamptz + $2 * interval '1 microsecond' FROM unnest($1::bytea[]) AS r
+         ON CONFLICT (raw_sha256) DO NOTHING",
+    )
+    .bind(sha_bytes(shas))
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    usize::try_from(restored).map_err(|_| RepoError::Corrupt)
+}
+
+/// Une ligne de la liste hors base : un contact effacé, ou l'empreinte d'un brut effacé (boîte IMAP relue après une
+/// restauration, P2-T8b1-suite).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListEntry {
+    Contact(ContactId),
+    Raw(RawSha256),
+}
+
+/// Clé qui signe chaque ligne de la liste hors base : sous-clé dérivée d'un secret de l'application (au moins 256
+/// bits), jamais du dossier où vit la liste. Une ligne sans signature valide est ignorée. Jamais affichée.
+#[derive(Clone)]
+pub struct ListKey(Hmac<Sha256>);
+
+#[derive(Debug, thiserror::Error)]
+#[error("clé de la liste des effacements illisible ou trop courte")]
+pub struct ListKeyError;
+
+/// Contexte de la dérivation : une autre utilisation du même secret ne donne jamais cette sous-clé.
+const LIST_KEY_CONTEXT: &[u8] = b"waqf:erasure-list:v1";
+const LIST_KEY_MIN_BYTES: usize = 32;
+
+impl ListKey {
+    /// Depuis le secret en hexadécimal (`ip_hash_key`).
+    pub fn derive_from_hex(hex: &str) -> Result<Self, ListKeyError> {
+        let secret = data_encoding::HEXLOWER_PERMISSIVE.decode(hex.trim().as_bytes()).map_err(|_| ListKeyError)?;
+        if secret.len() < LIST_KEY_MIN_BYTES {
+            return Err(ListKeyError);
+        }
+        let mut parent = <Hmac<Sha256> as KeyInit>::new_from_slice(&secret).map_err(|_| ListKeyError)?;
+        parent.update(LIST_KEY_CONTEXT);
+        let subkey = parent.finalize().into_bytes();
+        <Hmac<Sha256> as KeyInit>::new_from_slice(&subkey).map(Self).map_err(|_| ListKeyError)
+    }
+
+    /// La ligne signée d'une entrée : `contact <uuid> <signature>` ou `raw <empreinte> <signature>` (hexadécimal).
+    #[must_use]
+    pub fn seal(&self, entry: ListEntry) -> String {
+        let body = match entry {
+            ListEntry::Contact(id) => format!("contact {id}"),
+            ListEntry::Raw(sha) => format!("raw {}", sha.to_hex()),
+        };
+        let signature = self.sign(&body);
+        format!("{body} {signature}")
+    }
+
+    /// L'entrée d'une ligne, si sa signature est bonne et son contenu lisible ; sinon rien.
+    #[must_use]
+    pub fn open(&self, line: &str) -> Option<ListEntry> {
+        let (body, signature) = line.rsplit_once(' ')?;
+        if !self.verify(body, signature) {
+            return None;
+        }
+        match body.split_once(' ')? {
+            ("contact", id) => ContactId::parse(id).ok().map(ListEntry::Contact),
+            ("raw", hex) => {
+                let bytes = data_encoding::HEXLOWER.decode(hex.as_bytes()).ok()?;
+                <[u8; 32]>::try_from(bytes).ok().map(|bytes| ListEntry::Raw(RawSha256::from_bytes(bytes)))
+            }
+            _ => None,
+        }
+    }
+
+    fn sign(&self, line: &str) -> String {
+        let mut mac = self.0.clone();
+        mac.update(line.as_bytes());
+        data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes())
+    }
+
+    /// Signature vérifiée en temps constant.
+    fn verify(&self, line: &str, signature: &str) -> bool {
+        let Ok(bytes) = data_encoding::HEXLOWER.decode(signature.as_bytes()) else { return false };
+        let mut mac = self.0.clone();
+        mac.update(line.as_bytes());
+        mac.verify_slice(&bytes).is_ok()
+    }
+}
+
+impl std::fmt::Debug for ListKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ListKey(<masquée>)")
+    }
 }

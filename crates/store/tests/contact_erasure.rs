@@ -14,7 +14,7 @@ use domain::{AgentId, ContactId, Role, Timestamp};
 use domain::{ConversationId, ConversationNumber};
 use sqlx::{Connection, PgPool};
 use store::conversation::RepoError;
-use store::erasure::{self, Erased, ErasureError, ErasureReauth};
+use store::erasure::{self, Erased, ErasureError, ErasureReauth, ListEntry, ListKey};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{
     ADMIN, ADMIN_SESSION, ERASE_TOKEN, KARIM, KARIM_CONV, NADIA, NADIA_CONV, personal_data_left, reauthenticate_admin,
@@ -559,5 +559,154 @@ async fn ac_p2_t8b_erasure_job_queries() -> TestResult {
     assert!(matches!(failed, Err(RepoError::Corrupt)));
     assert_eq!(*deleted.lock().map_err(|_| "verrou")?, [sha(0xa1)]);
     assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x01), sha(0x02), sha(0xa2), sha(0xf1)]);
+    Ok(())
+}
+
+/// Deux fiches « ombres » de Nadia (emails dont DMARC a échoué : sans adresse vérifiée), l'une par son adresse non
+/// vérifiée, l'autre par l'expéditeur d'un de ses messages ; une fiche sans lien.
+const SHADOWS: &str = "
+INSERT INTO contacts (id, display_name, unverified_email) VALUES
+  ('0190a8f0-0000-7000-8000-0000000000c3', 'nadia-ombre', 'NADIA-PERSO@example.net'),
+  ('0190a8f0-0000-7000-8000-0000000000c4', 'nadia-ombre-2', NULL),
+  ('0190a8f0-0000-7000-8000-0000000000c6', 'sans-lien', 'autre@example.net');
+INSERT INTO conversations (id, contact_id, mailbox_id, channel, status, status_since, subject) VALUES
+  ('0190a8f0-0000-7000-8000-0000000000d4', '0190a8f0-0000-7000-8000-0000000000c4', '0190a8f0-0000-7000-8000-0000000000b1',
+   'email', 'open', now(), 'nadia-sujet-ombre');
+INSERT INTO messages (id, conversation_id, kind, author_contact_id, body_text) VALUES
+  ('0190a8f0-0000-7000-8000-0000000002e9', '0190a8f0-0000-7000-8000-0000000000d4', 'inbound',
+   '0190a8f0-0000-7000-8000-0000000000c4', 'nadia-texte-ombre');
+INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, to_addresses, auth_results, category) VALUES
+  ('0190a8f0-0000-7000-8000-0000000002e9', decode(repeat('e9', 32), 'hex'), decode(repeat('09', 32), 'hex'),
+   'nadia-pro@example.org', '{support@example.org}', '{}', 'human');
+";
+
+/// Fiches de la même personne (P2-T8b1-suite) : les ombres partent avec elle, chacune avec sa ligne d'audit ; une
+/// fiche sans lien reste.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_linked_shadow_contacts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(SHADOWS).execute(&pool).await?;
+    assert_eq!(erase(&pool, NADIA).await??, Erased::Now);
+    assert_eq!(personal_data_left(&pool, None, "nadia").await?, Vec::<String>::new());
+    let erased =
+        texts(&pool, "SELECT right(id::text, 2) FROM contacts WHERE erased_at IS NOT NULL ORDER BY id").await?;
+    assert_eq!(erased, ["c1", "c3", "c4"]);
+    let audit =
+        texts(&pool, "SELECT concat_ws('|', action, right(target, 2)) FROM audit.audit_log ORDER BY seq").await?;
+    assert_eq!(audit, ["contact.erased|c1", "contact.erased|c3", "contact.erased|c4"]);
+    let kept =
+        texts(&pool, "SELECT display_name FROM contacts WHERE id = '0190a8f0-0000-7000-8000-0000000000c6'").await?;
+    assert_eq!(kept, ["sans-lien"]);
+    Ok(())
+}
+
+/// Une autre fiche liée qui a ses propres adresses vérifiées : refus sans rien changer, en la nommant.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_refused_with_linked_verified_contact() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::raw_sql(
+        "INSERT INTO contacts (id, unverified_email) VALUES ('0190a8f0-0000-7000-8000-0000000000c5', 'nadia-pro@example.org');
+         INSERT INTO contact_emails (email, contact_id) VALUES ('v@example.org', '0190a8f0-0000-7000-8000-0000000000c5')",
+    )
+    .execute(&pool)
+    .await?;
+    let refused = erase(&pool, NADIA).await?;
+    let linked = ContactId::parse("0190a8f0-0000-7000-8000-0000000000c5")?;
+    assert!(matches!(refused, Err(ErasureError::Linked(ref ids)) if ids == &[linked]), "{refused:?}");
+    let erased: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM contacts WHERE erased_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(erased, 0);
+    Ok(())
+}
+
+/// Ligne « Boîte IMAP » : chaque brut purgé par l'effacement inscrit son empreinte ; un email de même empreinte
+/// enregistré ensuite (boîte relue après une restauration d'avant son arrivée) est purgé aussitôt, son fichier mis de
+/// côté ; une empreinte rejouée depuis la liste purge les bruts déjà là. Un autre brut n'est pas touché.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_imap_mailbox() -> TestResult {
+    let (pool, _db) = seeded_and_erased().await?;
+    let erased = texts(&pool, "SELECT encode(substr(raw_sha256, 1, 1), 'hex') FROM erased_raws ORDER BY 1").await?;
+    assert_eq!(erased, ["01", "02"]);
+    assert_eq!(erasure::unlisted_raws(&pool).await?, [sha(0x01), sha(0x02)]);
+    erasure::mark_raws_listed(&pool, &[sha(0x01)], at()?).await?;
+    assert_eq!(erasure::unlisted_raws(&pool).await?, [sha(0x02)]);
+    // Empreinte rejouée sans brut en base, puis le brut relu de la boîte, sous le rôle de l'application.
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x0b), sha(0x0b), sha(0x01)], at()?).await?, 1);
+    let refetch = "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes)
+                   VALUES ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 2, 1, 'stored', decode(repeat('0b', 32), 'hex'), 1),
+                          ('0190a8f0-0000-7000-8000-0000000000b1', 'inbox', 2, 2, 'stored', decode(repeat('0c', 32), 'hex'), 1)";
+    assert_eq!(in_tx(&pool, &[refetch]).await?, None);
+    let purged = texts(
+        &pool,
+        "SELECT encode(substr(i.raw_sha256, 1, 1), 'hex') || '|' || EXISTS (SELECT 1 FROM inbound_purges p
+                WHERE p.inbound_id = i.id AND p.reason = 'erasure') FROM inbound_emails i WHERE i.uid_validity = 2 ORDER BY 1",
+    )
+    .await?;
+    assert_eq!(purged, ["0b|true", "0c|false"]);
+    assert!(erasure::due_blobs(&pool).await?.contains(&sha(0x0b)));
+    Ok(())
+}
+
+/// Après une restauration, une empreinte de la liste purge le brut déjà en base (avant même le rejeu du contact).
+#[tokio::test]
+async fn ac_p2_t8b_erasure_restored_raw_purged() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x01)], at()?).await?, 1);
+    assert_eq!(erasure::restore_raws(&pool, &[sha(0x01)], at()?).await?, 0, "déjà là");
+    let purged =
+        texts(&pool, "SELECT right(inbound_id::text, 3) || '|' || reason FROM inbound_purges ORDER BY 1").await?;
+    assert_eq!(purged, ["101|erasure"]);
+    let listed = texts(&pool, "SELECT (listed_at IS NOT NULL)::text FROM erased_raws").await?;
+    assert_eq!(listed, ["true"], "déjà dans la liste");
+    assert_eq!(erasure::due_blobs(&pool).await?, [sha(0x01)]);
+    Ok(())
+}
+
+/// La clé de la liste : sous-clé HMAC-SHA-256 du secret (contexte `waqf:erasure-list:v1`), lignes `contact <uuid>` et
+/// `raw <empreinte>` suivies de leur signature ; une ligne modifiée, mal signée ou d'une autre clé ne s'ouvre pas.
+#[test]
+fn ac_p2_t8b_erasure_list_key() -> TestResult {
+    use hmac::{Hmac, KeyInit, Mac};
+    let secret = [0x5a_u8; 32];
+    let key = ListKey::derive_from_hex(&format!("{}\n", "5A".repeat(32)))?;
+    assert_eq!(format!("{key:?}"), "ListKey(<masquée>)");
+    let mut parent = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&secret)?;
+    parent.update(b"waqf:erasure-list:v1");
+    let subkey = parent.finalize().into_bytes();
+    let signature = |body: &str| -> TestResult<String> {
+        let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(&subkey)?;
+        mac.update(body.as_bytes());
+        Ok(data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes()))
+    };
+    let nadia = ListEntry::Contact(ContactId::parse(NADIA)?);
+    let raw = ListEntry::Raw(sha(0xab));
+    let contact_line = format!("contact {NADIA} {}", signature(&format!("contact {NADIA}"))?);
+    assert_eq!(key.seal(nadia), contact_line);
+    let raw_body = format!("raw {}", "ab".repeat(32));
+    assert_eq!(key.seal(raw), format!("{raw_body} {}", signature(&raw_body)?));
+    assert_eq!(key.open(&contact_line), Some(nadia));
+    assert_eq!(key.open(&key.seal(raw)), Some(raw));
+    let other = ListKey::derive_from_hex(&"a5".repeat(32))?;
+    let forged_kind = format!("autre {NADIA} {}", signature(&format!("autre {NADIA}"))?);
+    let short_raw = format!("raw abcd {}", signature("raw abcd")?);
+    let bad_id = format!("contact x {}", signature("contact x")?);
+    for line in [
+        other.seal(nadia),
+        contact_line.replace("c1 ", "c2 "),
+        format!("contact {NADIA}"),
+        format!("contact {NADIA} zz"),
+        forged_kind,
+        short_raw,
+        bad_id,
+        String::new(),
+    ] {
+        assert_eq!(key.open(&line), None, "{line}");
+    }
+    for bad in ["5a".repeat(31), "zz".repeat(32), String::new()] {
+        assert!(ListKey::derive_from_hex(&bad).is_err(), "{bad}");
+    }
     Ok(())
 }

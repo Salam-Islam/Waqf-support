@@ -429,7 +429,12 @@ async fn process(
     let mut purge_pause = pause.named("purge_pieces_jointes");
     // Suites de l'effacement d'un contact (P2-T8b) : liste hors base dans ce dossier, rejeu, contenus à supprimer.
     let mut erasure_pause = pause.named("effacement");
-    let erasures = jobs::erasure::ErasureList::in_dir(&dir);
+    // Ses lignes sont signées par une sous-clé de `ip_hash_key` (hors de ce dossier) ; sans elle, la liste attend.
+    let list_key = secret("ip_hash_key").ok().and_then(|hex| store::erasure::ListKey::derive_from_hex(&hex).ok());
+    if list_key.is_none() {
+        tracing::error!("liste des effacements : secret « ip_hash_key » illisible, liste ni écrite ni rejouée");
+    }
+    let erasures = jobs::erasure::ErasureList::in_dir(&dir, list_key);
     // Copie reconstruite des images (P1-T7b2) : seulement si le dossier d'échange du service `render` est configuré.
     let mut render_pause = render_dir.as_ref().map(|_| pause.named("copie_images"));
     let rendering = async {

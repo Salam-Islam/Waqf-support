@@ -14,6 +14,7 @@ use jobs::erasure::{ErasureList, LIST_FILE, Pass, pass};
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
 use store::erasure::ErasureReauth;
+use store::erasure::{ListEntry, ListKey};
 use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
 use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, personal_data_left, seed, store_files};
 
@@ -50,6 +51,30 @@ async fn erase_by_admin(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
+/// Clé de test de la liste (un secret inventé de 32 octets).
+fn key() -> Result<ListKey, Error> {
+    Ok(ListKey::derive_from_hex(&"5a".repeat(32))?)
+}
+
+fn signed(dir: &Path) -> Result<ErasureList, Error> {
+    Ok(ErasureList::in_dir(dir, Some(key()?)))
+}
+
+/// Les lignes signées de ces entrées, comme la tâche les écrit.
+fn sealed(entries: &[ListEntry]) -> Result<String, Error> {
+    let key = key()?;
+    Ok(entries.iter().map(|entry| format!("{}\n", key.seal(*entry))).collect())
+}
+
+/// Ce que la liste contient après l'effacement de Nadia : elle, puis les empreintes de ses deux bruts.
+fn nadia_lines() -> Result<String, Error> {
+    sealed(&[
+        ListEntry::Contact(ContactId::parse(NADIA)?),
+        ListEntry::Raw(RawSha256::from_bytes([0x01; 32])),
+        ListEntry::Raw(RawSha256::from_bytes([0x02; 32])),
+    ])
+}
+
 fn now() -> Result<Timestamp, Error> {
     Ok(Timestamp::from_unix_micros(NOW)?)
 }
@@ -70,8 +95,8 @@ async fn ac_p2_t8b_erasure_raw_blobs() -> TestResult {
     let dir = dir("raw_blobs")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
-    let list = ErasureList::in_dir(&dir);
-    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 1, replayed: 0, busy: 0, cleaned: 6 });
+    let list = signed(&dir)?;
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 3, replayed: 0, busy: 0, cleaned: 6 });
     for (sha, kept) in
         [("01", false), ("02", false), ("a1", false), ("a2", false), ("f1", false), ("a3", true), ("04", true)]
     {
@@ -93,11 +118,11 @@ async fn ac_p2_t8b_erasure_list_kept_outside_database() -> TestResult {
     let dir = dir("list")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
-    let list = ErasureList::in_dir(&dir);
+    let list = signed(&dir)?;
     pass(&pool, &blobs, &list, now()?).await?;
     pass(&pool, &blobs, &list, now()?).await?;
     let path = dir.join(LIST_FILE);
-    assert_eq!(std::fs::read_to_string(&path)?, format!("{NADIA}\n"));
+    assert_eq!(std::fs::read_to_string(&path)?, nadia_lines()?);
     let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path)?.permissions());
     assert_eq!(mode & 0o777, 0o600);
     let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM contact_erasures WHERE listed_at IS NOT NULL")
@@ -114,7 +139,7 @@ async fn ac_p2_t8b_erasure_replayed_after_restore() -> TestResult {
     let dir = dir("replay")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
-    let list = ErasureList::in_dir(&dir);
+    let list = signed(&dir)?;
     pass(&pool, &blobs, &list, now()?).await?;
     drop(pool);
 
@@ -123,7 +148,8 @@ async fn ac_p2_t8b_erasure_replayed_after_restore() -> TestResult {
     store_files(&dir)?;
     assert!(!personal_data_left(&restored, Some(&dir), "nadia").await?.is_empty(), "la restauration la ramène");
     let done = pass(&restored, &blobs, &list, now()?).await?;
-    assert_eq!((done.replayed, done.cleaned), (1, 6));
+    // Deux empreintes remises (leurs bruts purgés), puis Nadia.
+    assert_eq!((done.replayed, done.cleaned), (3, 6));
     assert_eq!(personal_data_left(&restored, Some(&dir), "nadia").await?, Vec::<String>::new());
     let audit: Vec<String> = sqlx::query_scalar(
         "SELECT concat_ws('|', actor_kind, action, target, details::text) FROM audit.audit_log ORDER BY seq",
@@ -133,7 +159,7 @@ async fn ac_p2_t8b_erasure_replayed_after_restore() -> TestResult {
     assert_eq!(audit, [format!("system|contact.erasure.replayed|contact:{NADIA}|{{}}")]);
     // L'identifiant déjà dans la liste n'y est pas recopié, et rien n'est rejoué deux fois.
     assert_eq!(pass(&restored, &blobs, &list, now()?).await?, Pass::default());
-    assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE))?, format!("{NADIA}\n"));
+    assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE))?, nadia_lines()?);
     Ok(())
 }
 
@@ -141,10 +167,10 @@ async fn ac_p2_t8b_erasure_replayed_after_restore() -> TestResult {
 #[tokio::test]
 async fn ac_p2_t8b_erasure_list_unreadable_lines_skipped() -> TestResult {
     let dir = dir("unreadable")?;
-    let list = ErasureList::in_dir(&dir);
-    std::fs::write(dir.join(LIST_FILE), format!("pas-un-identifiant\n{NADIA}\n"))?;
-    let (ids, unreadable) = list.read()?;
-    assert_eq!((ids, unreadable), (vec![ContactId::parse(NADIA)?], 1));
+    let list = signed(&dir)?;
+    let nadia = ListEntry::Contact(ContactId::parse(NADIA)?);
+    std::fs::write(dir.join(LIST_FILE), format!("pas-un-identifiant\n{}", sealed(&[nadia])?))?;
+    assert_eq!(list.read()?, (vec![nadia], 1));
     // Pile à la borne : lue (lignes vides ignorées) ; un octet de plus : refusée.
     std::fs::write(dir.join(LIST_FILE), "\n".repeat(limits::ERASURE_LIST_MAX_BYTES))?;
     assert_eq!(list.read()?, (Vec::new(), 0));
@@ -157,10 +183,10 @@ async fn ac_p2_t8b_erasure_list_unreadable_lines_skipped() -> TestResult {
 #[test]
 fn ac_p2_t8b_erasure_list_missing_or_unopenable() -> TestResult {
     let dir = dir("missing")?;
-    assert_eq!(ErasureList::in_dir(&dir).read()?, (Vec::new(), 0));
+    assert_eq!(signed(&dir)?.read()?, (Vec::new(), 0));
     let not_a_dir = dir.join("fichier");
     std::fs::write(&not_a_dir, "")?;
-    assert!(matches!(ErasureList::in_dir(&not_a_dir).read(), Err(jobs::erasure::ListError::Io)));
+    assert!(matches!(signed(&not_a_dir)?.read(), Err(jobs::erasure::ListError::Io)));
     Ok(())
 }
 
@@ -180,13 +206,13 @@ impl jobs::reception::Pause for Passes {
 async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
     let dir = dir("busy")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
-    let list = ErasureList::in_dir(&dir);
+    let list = signed(&dir)?;
     let clock = testkit::FakeClock::new(now()?);
     let alert = "effacement à rejouer bloqué : réponse en file ou email en cours";
     let (capture, _guard) = support::Capture::install();
     jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
     assert!(capture.messages(alert).is_empty(), "rien à rejouer");
-    std::fs::write(dir.join(LIST_FILE), format!("{NADIA}\n"))?;
+    std::fs::write(dir.join(LIST_FILE), sealed(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?)?;
     sqlx::raw_sql(
         "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery) VALUES
            ('0190a8f0-0000-7000-8000-0000000002f9', '0190a8f0-0000-7000-8000-0000000000d1', 'public_reply',
@@ -223,8 +249,8 @@ async fn ac_p2_t8b_erasure_pass_writes_its_line() -> TestResult {
     let clock = testkit::FakeClock::new(now()?);
     let (capture, _guard) = support::Capture::install();
     let mut pause = StopAtFirst(Vec::new());
-    jobs::erasure::run(&pool, &blobs, &ErasureList::in_dir(&dir), &clock, &mut pause).await;
-    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 7, "effacement")]);
+    jobs::erasure::run(&pool, &blobs, &signed(&dir)?, &clock, &mut pause).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 9, "effacement")]);
     assert_eq!(pause.0, [limits::ERASURE_POLL_INTERVAL]);
     Ok(())
 }
@@ -234,10 +260,10 @@ async fn ac_p2_t8b_erasure_pass_writes_its_line() -> TestResult {
 async fn ac_p2_t8b_erasure_unreadable_list_line_alerts() -> TestResult {
     let dir = dir("alert")?;
     let (pool, _db, blobs) = seeded(&dir).await?;
-    let list = ErasureList::in_dir(&dir);
+    let list = signed(&dir)?;
     let alert = "liste des effacements : lignes illisibles ignorées";
     let (capture, _guard) = support::Capture::install();
-    std::fs::write(dir.join(LIST_FILE), format!("{NADIA}\n"))?;
+    std::fs::write(dir.join(LIST_FILE), sealed(&[ListEntry::Contact(ContactId::parse(NADIA)?)])?)?;
     pass(&pool, &blobs, &list, now()?).await?;
     assert!(capture.messages(alert).is_empty());
     std::fs::write(dir.join(LIST_FILE), "pas-un-identifiant\n")?;
@@ -268,10 +294,61 @@ async fn ac_p2_t8b_erasure_stubborn_file_kept_for_next_pass() -> TestResult {
     let dir = dir("stubborn")?;
     let (pool, _db, _blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
-    let done = pass(&pool, &Stubborn, &ErasureList::in_dir(&dir), now()?).await?;
+    let done = pass(&pool, &Stubborn, &signed(&dir)?, now()?).await?;
     // Seul le contenu partagé avec Karim n'a rien à supprimer.
-    assert_eq!(done, Pass { listed: 1, replayed: 0, busy: 0, cleaned: 1 });
+    assert_eq!(done, Pass { listed: 3, replayed: 0, busy: 0, cleaned: 1 });
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
     assert_eq!(queued, 5);
+    Ok(())
+}
+
+/// Chaque ligne est signée par une sous-clé du secret de l'application : une ligne modifiée, ajoutée à la main ou
+/// signée par une autre clé est ignorée (alerte) ; les bonnes restent.
+#[test]
+fn ac_p2_t8b_erasure_list_lines_signed() -> TestResult {
+    let dir = dir("signed")?;
+    let list = signed(&dir)?;
+    let nadia = ListEntry::Contact(ContactId::parse(NADIA)?);
+    let raw = ListEntry::Raw(RawSha256::from_bytes([0x01; 32]));
+    list.append(&[nadia, raw])?;
+    let good = std::fs::read_to_string(dir.join(LIST_FILE))?;
+    let other = ListKey::derive_from_hex(&"a5".repeat(32))?.seal(nadia);
+    let forged =
+        good.replace("contact 0190a8f0-0000-7000-8000-0000000000c1", "contact 0190a8f0-0000-7000-8000-0000000000c2");
+    std::fs::write(dir.join(LIST_FILE), format!("{good}{other}\n{forged}{NADIA}\n"))?;
+    assert_eq!(list.read()?, (vec![nadia, raw, raw], 3));
+    Ok(())
+}
+
+/// Une dernière ligne coupée (écriture interrompue) ne mange pas la suivante : l'ajout commence par un saut de ligne.
+#[test]
+fn ac_p2_t8b_erasure_list_newline_before_append() -> TestResult {
+    let dir = dir("newline")?;
+    let list = signed(&dir)?;
+    std::fs::write(dir.join(LIST_FILE), "contact coupé")?;
+    let nadia = ListEntry::Contact(ContactId::parse(NADIA)?);
+    list.append(&[nadia])?;
+    assert_eq!(std::fs::read_to_string(dir.join(LIST_FILE))?, format!("contact coupé\n{}", sealed(&[nadia])?));
+    assert_eq!(list.read()?, (vec![nadia], 1));
+    list.append(&[nadia])?;
+    assert_eq!(list.read()?, (vec![nadia, nadia], 1), "fin de fichier saine : rien d'ajouté devant");
+    Ok(())
+}
+
+/// Liste sans clé (secret illisible) ou illisible : le passage échoue, mais les fichiers effacés partent quand même,
+/// et rien n'est noté « copié dans la liste ».
+#[tokio::test]
+async fn ac_p2_t8b_erasure_list_failure_keeps_cleaning() -> TestResult {
+    let dir = dir("nokey")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    erase_by_admin(&pool).await?;
+    let failed = pass(&pool, &blobs, &ErasureList::in_dir(&dir, None), now()?).await;
+    assert!(matches!(failed, Err(jobs::erasure::PassError::List(jobs::erasure::ListError::NoKey))));
+    assert!(!present(&dir, "01") && !present(&dir, "a1"), "fichiers supprimés malgré la liste");
+    let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM contact_erasures WHERE listed_at IS NOT NULL")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(listed, 0);
+    assert!(!dir.join(LIST_FILE).exists());
     Ok(())
 }
