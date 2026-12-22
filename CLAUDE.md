@@ -15,13 +15,13 @@ Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche f
 ## Stack (figée par ADR)
 Rust stable, édition 2024, workspace ; axum, tokio, sqlx (PostgreSQL 18), askama, htmx 4 (SSE prévu, P1-T8c).
 Widget : TypeScript strict, web component sans framework, esbuild, zéro dépendance runtime.
-Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage, pas encore branché) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot ; base de connaissances prévue) · `sim` (`MemoryRepo` de la simulation ; simulateur prévu, P2-T1b).
+Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, sessions) · `web` · `jobs` (tâches de fond) · `render` (copie sûre des images, processus isolé) · `ai` (port du modèle et masquage, pas encore branché) · `app` (binaire) · `testkit` · `kb` (fichier d'échange du bot ; base de connaissances prévue) · `sim` (simulation déterministe : `MemoryRepo`, simulateur à graine).
 
 ## Commandes (`just`)
 - `just check` : fmt + clippy `-D warnings` + nextest sur un vrai PostgreSQL (chaque requête SQL est exécutée par un test ; pas de `query!` : les requêtes SQL ne sont pas vérifiées à la compilation) + cargo-deny. **Vert avant de déclarer fini.**
 - `just test-crate <nom>` : une crate (plus rapide pendant le travail). `just db-up` / `just db-reset` : PostgreSQL de dev (Docker).
 - `just mail-up` : IMAP de test (Dovecot) ; `just mail-test` : contrat IMAP rejoué dessus. `just kani` : preuves (lent, plutôt CI) · `just e2e` : Playwright · `just mutants-diff` : mutation sur le diff (CI sur chaque PR).
-- Pas encore là : `just sim` (P2-T1), `just eval` (jeu doré IA, P6-T6).
+- `just sim SEED=…` : rejoue une graine de la simulation (P2-T1b). Pas encore là : `just eval` (jeu doré IA, P6-T6).
 - Hooks de `.claude/settings.json` : rustfmt après chaque modification d'un `.rs` ; en fin de tour, clippy `-D warnings` si la branche change du Rust par rapport à `origin/main` (une fois par état du code ; pas de seconde alerte dans le même tour). Silencieux quand tout va bien ; leur message d'erreur est à corriger. Ils ne remplacent pas `just check`.
 
 ## Méthode obligatoire

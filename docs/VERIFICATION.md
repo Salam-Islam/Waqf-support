@@ -45,7 +45,7 @@ Une preuve qui ne termine pas dans le délai est **reportée et signalée** (mod
   La base est un `MemoryRepo` **conforme**, vérifié par la même batterie de tests de contrat que `PgRepo` (ARCHITECTURE §3) ; chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL (une base par graine).
 - Un **ordonnanceur** choisit à chaque pas, selon la graine : un email arrive, un agent ouvre, écrit, envoie, annule, assigne ou résout, un job tourne, le temps avance, une panne survient.
 - Après **chaque pas**, on vérifie les invariants de DATA_MODEL.md déjà implémentés (ajoutés au fil des tâches : INV-7 en P2-T8b, INV-10 en P5-T1) et ceux de l'outbox (pas d'email envoyé deux fois avec la même clé, pas d'email perdu sans état `dead` et alerte).
-- `just sim SEED=12345` rejoue exactement un scénario. Toute graine qui a trouvé un bug est ajoutée à `sim/regressions.txt` et rejouée en CI à vie.
+- **Existe (P2-T1b), version légère** : `sim::world` (pas d'antivirus, de LLM ni de réponses publiques simulés pour l'instant ; réception et envoi modélisés). `just sim SEED=12345` rejoue exactement un scénario. Toute graine qui a trouvé un bug est ajoutée à `sim/regressions.txt` et rejouée en CI à vie.
 
 ## 5. Spécification TLA+ ou Quint — **retirée le 7 déc. 2026** (décision de Bello, revue des décisions : coût trop élevé pour 3 000 demandes par mois ; le protocole reste couvert par K4, les tests sur modèle et la simulation ciblée). Texte gardé pour mémoire.
 - Fichier `spec/Concurrency.qnt` (Quint, syntaxe proche du code, vérifiable avec Apalache ou TLC) modélisant : N agents, M emails entrants, le verrou optimiste `version`, le soft-lock, l'outbox avec relances et résultats inconnus.

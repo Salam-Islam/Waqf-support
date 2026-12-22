@@ -1,0 +1,640 @@
+//! Simulateur déterministe, version légère (P2-T1b, VERIFICATION §4). Un seul fil, aucune bibliothèque de simulation :
+//! `FakeClock`, `SeededRng` et `MemoryRepo`. À chaque pas, la graine choisit : un email arrive (parfois en double), la
+//! réception avance d'une phase, un agent fait un geste, les échéances passent, l'envoi avance d'une phase, le temps
+//! avance, ou le serveur s'arrête brutalement (tout ce qui est en cours en mémoire est perdu ; la base et la boîte
+//! mail restent). Après chaque pas, les invariants de DATA_MODEL qui se voient ici sont vérifiés ; à la fin, une
+//! vidange sans panne vérifie qu'aucune demande n'est perdue et qu'aucun email n'est parti deux fois.
+//!
+//! Hors du champ (dit dans la PR) : les réponses publiques et leur envoi (ils ne passent pas par `commit`), donc
+//! « en attente » et l'auto-résolution ; les jetons (INV-9 : aucun jeton n'existe en mémoire) ; le vrai code de
+//! `store::ingest` et de `jobs` (modélisés ici, pas appelés).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use domain::authz::{can_assign, can_note, can_reception};
+use domain::conversation::{ConversationStatus, Outcome, Priority, Trigger, transition};
+use domain::decide::{Command, Conversation, Event, State, apply, decide};
+use domain::ports::{Clock, Rng};
+use domain::role::Role;
+use domain::{AgentId, ConversationId, Locale, TagId, Timestamp, limits};
+use store::conversation::{Aging, Change, Committed, OutboxKind, RepoError, event_record};
+use testkit::{FakeClock, SeededRng, active_principal};
+
+use crate::memory::{AgentState, Attempt, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, TagState};
+use crate::repo::Repo;
+
+/// Pas d'un scénario en test normal.
+pub const SIM_STEPS: u32 = 300;
+/// Pas au plus, quelle que soit la demande : un scénario finit toujours.
+pub const SIM_MAX_STEPS: u32 = 10_000;
+/// Tours au plus de la vidange finale.
+pub const SIM_DRAIN_MAX: u32 = 5_000;
+
+/// Reprise après un arrêt brutal. `Sweep` est le comportement du produit (`jobs::notices`) ; `ResendUnfinished` est un
+/// défaut injecté exprès, pour montrer que la simulation attrape un double envoi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    Sweep,
+    ResendUnfinished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crashes {
+    Never,
+    Random,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    pub steps: u32,
+    pub crashes: Crashes,
+    pub recovery: Recovery,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { steps: SIM_STEPS, crashes: Crashes::Random, recovery: Recovery::Sweep }
+    }
+}
+
+/// Un invariant violé : la graine le rejoue exactement (`just sim SEED=…`). Aucune donnée personnelle : tout est simulé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    pub seed: u64,
+    pub step: u32,
+    pub rule: &'static str,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "graine {}, pas {} : {} ({})", self.seed, self.step, self.rule, self.detail)
+    }
+}
+
+/// Bilan d'un scénario sans violation. `trace` résume les choix faits : même graine, même trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub steps: u32,
+    pub crashes: u32,
+    pub conversations: usize,
+    pub emails: usize,
+    pub sent: usize,
+    pub unknown: usize,
+    pub trace: u64,
+}
+
+/// Graines de `regressions.txt` : une par ligne, `#` pour un commentaire.
+pub fn regressions(text: &str) -> Result<Vec<u64>, String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.parse::<u64>().map_err(|_| format!("graine illisible : {line}")))
+        .collect()
+}
+
+/// Joue la graine `seed`.
+pub fn run(seed: u64, config: Config) -> Result<Report, Violation> {
+    let mut world = World::new(seed, config).map_err(|detail| violation(seed, 0, "mise en place", detail))?;
+    let steps = config.steps.min(SIM_MAX_STEPS);
+    for step in 1..=steps {
+        world.step = step;
+        world.act()?;
+        world.check()?;
+    }
+    world.drain()
+}
+
+fn violation(seed: u64, step: u32, rule: &'static str, detail: impl ToString) -> Violation {
+    Violation { seed, step, rule, detail: detail.to_string() }
+}
+
+/// Les futurs de `MemoryRepo` sont prêts dès leur premier appel : aucun exécuteur, aucun fil.
+fn ready<T>(future: impl Future<Output = T>) -> Result<T, String> {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => Ok(value),
+        Poll::Pending => Err("futur en attente : le dépôt n'est pas en mémoire".into()),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Mail {
+    key: EmailKey,
+    to: Option<ConversationId>,
+    seen: bool,
+}
+
+/// Travail en cours, en mémoire seulement : perdu à l'arrêt brutal.
+#[derive(Debug, Clone)]
+enum Ingest {
+    Idle,
+    Fetched(usize),
+    Stored(usize),
+}
+
+#[derive(Debug, Clone)]
+enum Send {
+    Idle,
+    Claimed(Claim),
+    Tried(Claim, Attempt),
+}
+
+struct World {
+    seed: u64,
+    step: u32,
+    config: Config,
+    repo: MemoryRepo,
+    clock: FakeClock,
+    rng: SeededRng,
+    actors: Vec<(AgentId, Role)>,
+    assignees: Vec<AgentId>,
+    tags: Vec<TagId>,
+    /// Chaque demande ouverte, telle qu'à sa naissance (INV-1), et le nombre de décisions écrites (INV-3).
+    born: BTreeMap<ConversationId, (Conversation, u64)>,
+    touched: BTreeSet<ConversationId>,
+    stale: Option<(ConversationId, State)>,
+    mailbox: Vec<Mail>,
+    ingested: BTreeSet<EmailKey>,
+    ingest: Ingest,
+    send: Send,
+    /// Ce que le serveur SMTP simulé a réellement reçu, par clé d'idempotence.
+    delivered: BTreeMap<String, u32>,
+    alerts: u32,
+    next: u64,
+    crashes: u32,
+    trace: u64,
+}
+
+fn agent(n: u64) -> Result<AgentId, String> {
+    AgentId::parse(&format!("0190a8f0-0000-7000-8000-a{n:011x}")).map_err(|e| e.to_string())
+}
+
+impl World {
+    fn new(seed: u64, config: Config) -> Result<Self, String> {
+        let start = Timestamp::from_unix_micros(1_796_205_600_000_000).map_err(|e| e.to_string())?;
+        let repo = MemoryRepo::new();
+        // Trois agents agissent ; une assignation peut aussi viser un compte désactivé, un observateur ou un inconnu
+        // (le sixième, jamais créé) : la base les refuse.
+        let (active, disabled) = (AgentState::Active, AgentState::Disabled);
+        let team = [
+            (Role::Admin, active),
+            (Role::Agent, active),
+            (Role::Agent, active),
+            (Role::Agent, disabled),
+            (Role::Viewer, active),
+        ];
+        let (mut actors, mut assignees) = (Vec::new(), vec![agent(6)?]);
+        for (n, (role, state)) in (1..).zip(team) {
+            let id = agent(n)?;
+            repo.add_agent(id, role, state).map_err(|e| e.to_string())?;
+            assignees.push(id);
+            if n <= 3 {
+                actors.push((id, role));
+            }
+        }
+        let mut tags = Vec::new();
+        for (n, state) in (1..).zip([TagState::Active, TagState::Active, TagState::Archived]) {
+            let id = TagId::parse(&format!("0190a8f0-0000-7000-8000-b{n:011x}")).map_err(|e| e.to_string())?;
+            repo.add_tag(id, state).map_err(|e| e.to_string())?;
+            tags.push(id);
+        }
+        Ok(Self {
+            seed,
+            step: 0,
+            config,
+            repo,
+            clock: FakeClock::new(start),
+            rng: SeededRng::new(seed),
+            actors,
+            assignees,
+            tags,
+            born: BTreeMap::new(),
+            touched: BTreeSet::new(),
+            stale: None,
+            mailbox: Vec::new(),
+            ingested: BTreeSet::new(),
+            ingest: Ingest::Idle,
+            send: Send::Idle,
+            delivered: BTreeMap::new(),
+            alerts: 0,
+            next: 0,
+            crashes: 0,
+            trace: 0xcbf2_9ce4_8422_2325,
+        })
+    }
+
+    fn fail(&self, rule: &'static str, detail: impl ToString) -> Violation {
+        violation(self.seed, self.step, rule, detail)
+    }
+
+    /// Un appel au dépôt dont toute erreur est une violation.
+    fn db<T>(&self, call: impl Future<Output = Result<T, RepoError>>) -> Result<T, Violation> {
+        ready(call).map_err(|e| self.fail("dépôt", e))?.map_err(|e| self.fail("dépôt", e))
+    }
+
+    /// Un tirage dans `0..n` (n > 0), noté dans la trace.
+    fn pick(&mut self, n: usize) -> usize {
+        let n64 = u64::try_from(n.max(1)).unwrap_or(u64::MAX);
+        let value = self.rng.next_u64() % n64;
+        self.trace = (self.trace ^ value).wrapping_mul(0x0100_0000_01b3);
+        usize::try_from(value).unwrap_or(0)
+    }
+
+    fn one<T: Copy>(&mut self, items: &[T]) -> Option<T> {
+        let n = self.pick(items.len());
+        items.get(n).copied()
+    }
+
+    fn advance(&mut self, seconds: u64) -> Result<(), Violation> {
+        self.clock.advance(Duration::from_secs(seconds)).map(|_| ()).map_err(|e| self.fail("horloge", e))
+    }
+
+    fn act(&mut self) -> Result<(), Violation> {
+        match self.pick(100) {
+            0..15 => self.mail_arrives(),
+            15..32 => self.ingest_step(),
+            32..60 => self.agent_gesture(),
+            60..68 => self.timers(),
+            68..85 => self.send_step(),
+            85..98 => {
+                let seconds = if self.pick(20) == 0 { 4 * 24 * 3600 } else { 60 * (1 + self.pick(360) as u64) };
+                self.advance(seconds)
+            }
+            _ if self.config.crashes == Crashes::Random => {
+                self.crash();
+                Ok(())
+            }
+            _ => self.advance(60),
+        }
+    }
+
+    /// Arrêt brutal puis reprise : le travail en cours en mémoire est perdu.
+    fn crash(&mut self) {
+        self.crashes = self.crashes.saturating_add(1);
+        self.ingest = Ingest::Idle;
+        self.stale = None;
+        self.send = match (&self.send, self.config.recovery) {
+            // Défaut injecté : le travailleur repart de sa mémoire au lieu du balayage, et renvoie.
+            (Send::Tried(claim, _), Recovery::ResendUnfinished) => Send::Claimed(claim.clone()),
+            _ => Send::Idle,
+        };
+    }
+
+    fn mail_arrives(&mut self) -> Result<(), Violation> {
+        // Le serveur redonne parfois un email déjà donné (même empreinte) : il ne doit être stocké qu'une fois.
+        if !self.mailbox.is_empty() && self.pick(10) == 0 {
+            let again = self.pick(self.mailbox.len());
+            if let Some(mail) = self.mailbox.get(again).copied() {
+                self.mailbox.push(Mail { seen: false, ..mail });
+            }
+            return Ok(());
+        }
+        self.next = self.next.saturating_add(1);
+        let known: Vec<ConversationId> = self.born.keys().copied().collect();
+        let to = if self.pick(10) < 3 { self.one(&known) } else { None };
+        self.mailbox.push(Mail { key: EmailKey(self.next), to, seen: false });
+        Ok(())
+    }
+
+    fn ingest_step(&mut self) -> Result<(), Violation> {
+        match self.ingest.clone() {
+            Ingest::Idle => {
+                if let Some(index) = self.mailbox.iter().position(|m| !m.seen) {
+                    self.ingest = Ingest::Fetched(index);
+                }
+            }
+            Ingest::Fetched(index) => {
+                let mail = *self.mailbox.get(index).ok_or_else(|| self.fail("réception", "email disparu"))?;
+                self.next = self.next.saturating_add(1);
+                let new_id = ConversationId::parse(&format!("0190a8f0-0000-7000-8000-c{:011x}", self.next))
+                    .map_err(|e| self.fail("réception", e))?;
+                let ingested = self.repo.ingest(mail.key, mail.to, new_id, self.clock.now());
+                match ingested.map_err(|e| self.fail("réception", e))? {
+                    Ingested::Opened(id) => {
+                        let State::Opened(born) = self.load(id)? else { return Err(self.fail("réception", id)) };
+                        self.born.insert(id, (*born, 0));
+                        self.ingested.insert(mail.key);
+                    }
+                    Ingested::Added(_) => _ = self.ingested.insert(mail.key),
+                    Ingested::Duplicate => {}
+                }
+                self.ingest = Ingest::Stored(index);
+            }
+            // `\Seen` seulement après le COMMIT : un arrêt avant ce point fait relire l'email, que l'empreinte écarte.
+            Ingest::Stored(index) => {
+                if let Some(mail) = self.mailbox.get_mut(index) {
+                    mail.seen = true;
+                }
+                self.ingest = Ingest::Idle;
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&mut self, actor: AgentId, role: Role) -> Result<Option<Command>, Violation> {
+        let principal = active_principal(actor, role).map_err(|e| self.fail("capacité", e))?;
+        let Ok(cap) = can_assign(&principal) else { return Ok(None) };
+        let now = self.clock.now();
+        let command = match self.pick(14) {
+            0 | 12 | 13 => {
+                let assignees = self.assignees.clone();
+                self.one(&assignees).map(|agent| Command::Assign { cap, agent })
+            }
+            n @ (1 | 2) => {
+                let tags = self.tags.clone();
+                self.one(&tags).map(|tag| if n == 1 { Command::Tag { cap, tag } } else { Command::Untag { cap, tag } })
+            }
+            3 => self.one(&Priority::ALL).map(|priority| Command::SetPriority { cap, priority }),
+            4 => {
+                let code = self.one(&["fr", "ar", "en"]).unwrap_or("fr");
+                Locale::parse(code).ok().map(|language| Command::SetLanguage { cap, language })
+            }
+            5 => {
+                let until = now.checked_add(Duration::from_secs(3600 * (1 + self.pick(72) as u64))).ok();
+                until.map(|until| Command::Snooze { cap, until })
+            }
+            6 => Some(Command::Unsnooze { cap }),
+            7 => Some(Command::Resolve { cap }),
+            8 => Some(Command::Reopen { cap }),
+            9 => Some(Command::MarkSpam { cap }),
+            10 => can_reception(&principal).ok().map(|cap| Command::NotSpam { cap }),
+            _ => can_note(&principal).ok().map(|cap| Command::AddNote { cap }),
+        };
+        Ok(command)
+    }
+
+    fn agent_gesture(&mut self) -> Result<(), Violation> {
+        let known: Vec<ConversationId> = self.born.keys().copied().collect();
+        let (Some(id), Some((actor, role))) = (self.one(&known), self.one(&self.actors.clone())) else { return Ok(()) };
+        let Some(command) = self.command(actor, role)? else { return Ok(()) };
+        // Parfois, le geste est décidé sur un état lu plus tôt (un onglet resté ouvert) : la version le refuse.
+        let state = match self.stale.take() {
+            Some((stale_id, state)) if stale_id == id && self.pick(3) == 0 => state,
+            _ => self.load(id)?,
+        };
+        if self.pick(4) == 0 {
+            self.stale = Some((id, state.clone()));
+        }
+        let Ok(decided) = decide(&state, command, self.clock.now()) else { return Ok(()) };
+        let outbox_before = self.repo.outbox().len();
+        let result =
+            ready(self.repo.commit(Change { decided: &decided, now: self.clock.now(), outbox: &[], audit: None }))
+                .map_err(|e| self.fail("dépôt", e))?;
+        match result {
+            Ok(committed) => {
+                self.accepted(id, &committed)?;
+                let note = decided.events().iter().all(|e| matches!(e, Event::InternalNoteAdded { .. }));
+                if note && self.repo.outbox().len() != outbox_before {
+                    return Err(self.fail("INV-2", "une note interne a produit un effet externe"));
+                }
+                Ok(())
+            }
+            Err(RepoError::StaleVersion | RepoError::AssigneeUnavailable | RepoError::TagUnavailable) => Ok(()),
+            Err(other) => Err(self.fail("dépôt", other)),
+        }
+    }
+
+    fn load(&self, id: ConversationId) -> Result<State, Violation> {
+        let loaded = self.db(self.repo.load(id))?.ok_or_else(|| self.fail("dépôt", "demande perdue"))?;
+        Ok(State::Opened(Box::new(loaded)))
+    }
+
+    /// INV-3 : une décision écrite donne exactement la version suivante.
+    fn accepted(&mut self, id: ConversationId, committed: &Committed) -> Result<(), Violation> {
+        let count = self.born.get_mut(&id).map(|(_, count)| {
+            *count = count.saturating_add(1);
+            *count
+        });
+        if count != Some(committed.version.get()) {
+            return Err(self.fail("INV-3", format!("version {} après {count:?} décisions", committed.version.get())));
+        }
+        self.touched.insert(id);
+        Ok(())
+    }
+
+    /// Les échéances : réveil des reportées, clôture des résolues (le domaine juge l'échéance).
+    fn timers(&mut self) -> Result<(), Violation> {
+        let now = self.clock.now();
+        for due in self.db(self.repo.due_snoozed(now, None, limits::WAKE_BATCH_MAX))? {
+            self.system(due.id, Command::WakeSnoozed, false)?;
+        }
+        for due in self.db(self.repo.due_aged(Aging::Resolved, now, None, limits::WAKE_BATCH_MAX))? {
+            self.system(due.id, Command::AutoClose, true)?;
+        }
+        Ok(())
+    }
+
+    fn system(&mut self, id: ConversationId, command: Command, aged: bool) -> Result<(), Violation> {
+        let now = self.clock.now();
+        let Ok(decided) = decide(&self.load(id)?, command, now) else { return Ok(()) };
+        let change = Change { decided: &decided, now, outbox: &[], audit: None };
+        let written = if aged {
+            ready(self.repo.commit_aged(change)).map_err(|e| self.fail("dépôt", e))?
+        } else {
+            ready(self.repo.commit(change)).map_err(|e| self.fail("dépôt", e))?.map(Some)
+        };
+        match written {
+            Ok(Some(committed)) => self.accepted(id, &committed),
+            Ok(None) | Err(RepoError::StaleVersion) => Ok(()),
+            Err(other) => Err(self.fail("dépôt", other)),
+        }
+    }
+
+    fn send_step(&mut self) -> Result<(), Violation> {
+        let now = self.clock.now();
+        match self.send.clone() {
+            Send::Idle => {
+                // Chaque passage commence par le balayage, comme `jobs::notices`.
+                self.alerts = self.alerts.saturating_add(self.repo.sweep(now).map_err(|e| self.fail("envoi", e))?);
+                if let Some(claim) = self.repo.claim(now).map_err(|e| self.fail("envoi", e))? {
+                    self.send = Send::Claimed(claim);
+                }
+            }
+            Send::Claimed(claim) => {
+                let attempt = match self.pick(20) {
+                    0..17 => Attempt::Sent,
+                    17..19 => Attempt::Transient,
+                    _ => Attempt::Permanent,
+                };
+                if attempt == Attempt::Sent {
+                    let count = self.delivered.entry(claim.key.clone()).or_insert(0);
+                    *count = count.saturating_add(1);
+                }
+                self.send = Send::Tried(claim, attempt);
+            }
+            Send::Tried(claim, attempt) => {
+                self.repo.finish(&claim, attempt, now).map_err(|e| self.fail("envoi", e))?;
+                self.send = Send::Idle;
+            }
+        }
+        Ok(())
+    }
+
+    /// Les invariants visibles après chaque pas.
+    fn check(&mut self) -> Result<(), Violation> {
+        for id in std::mem::take(&mut self.touched) {
+            self.replay(id)?;
+        }
+        let outbox = self.repo.outbox();
+        if let Some(reply) = outbox.iter().find(|o| o.kind == OutboxKind::SendEmail) {
+            return Err(self.fail("INV-4", format!("réponse en file hors du chemin des réponses : {}", reply.key)));
+        }
+        if let Some((key, count)) = self.delivered.iter().find(|(_, count)| **count > 1) {
+            return Err(self.fail("envoi en double", format!("{key} envoyé {count} fois")));
+        }
+        let emails = self.repo.emails();
+        if emails.keys().copied().collect::<BTreeSet<_>>() != self.ingested {
+            return Err(self.fail("INV-6", "empreintes stockées différentes des emails reçus"));
+        }
+        if emails.values().collect::<BTreeSet<_>>().len() < self.born.len() {
+            return Err(self.fail("INV-6", "une demande sans email, ou un email qui en a ouvert deux"));
+        }
+        if !self.repo.has_active_admin() {
+            return Err(self.fail("INV-8", "plus aucun administrateur actif"));
+        }
+        Ok(())
+    }
+
+    /// INV-1 et INV-11 pour une demande : chaque changement de statut appartient à la table d'ARCHITECTURE §5, et la
+    /// relecture des événements depuis sa naissance redonne l'état écrit ; chaque événement est sans donnée personnelle.
+    fn replay(&self, id: ConversationId) -> Result<(), Violation> {
+        let Some((born, decisions)) = self.born.get(&id) else { return Ok(()) };
+        let mut state = State::Opened(Box::new(born.clone()));
+        for event in self.repo.events_of(id) {
+            if !payload_is_codes(&event) {
+                return Err(self.fail("INV-11", format!("{} porte une valeur libre", event_record(&event).0)));
+            }
+            if let (Event::StatusChanged { to }, State::Opened(current)) = (&event, &state)
+                && !legal(current.status(), *to, self.clock.now())
+            {
+                return Err(self.fail("INV-1", format!("{:?} vers {to:?}", current.status())));
+            }
+            state = apply(&state, std::slice::from_ref(&event)).map_err(|e| self.fail("INV-1", e))?;
+        }
+        let (State::Opened(replayed), State::Opened(stored)) = (state, self.load(id)?) else {
+            return Err(self.fail("INV-1", "demande non ouverte"));
+        };
+        let mut tags: Vec<TagId> = replayed.tags().collect();
+        tags.sort();
+        let expected = Conversation::restore(
+            id,
+            replayed.status(),
+            replayed.assignee(),
+            replayed.priority(),
+            &tags,
+            replayed.language().cloned(),
+            stored.version(),
+        )
+        .map_err(|e| self.fail("INV-1", e))?;
+        if expected != *stored {
+            return Err(self.fail("INV-1", "la relecture des événements diffère de l'état écrit"));
+        }
+        if stored.version().get() != *decisions {
+            return Err(self.fail("INV-3", format!("version {} pour {decisions} décisions", stored.version().get())));
+        }
+        Ok(())
+    }
+
+    /// Vidange sans panne : tout email est reçu, tout effet finit envoyé ou clos ; un « résultat inconnu » a son alerte.
+    fn drain(mut self) -> Result<Report, Violation> {
+        self.step = self.step.saturating_add(1);
+        self.crash_free_drain()?;
+        for id in self.born.keys().copied().collect::<Vec<_>>() {
+            self.replay(id)?;
+        }
+        self.check()?;
+        if let Some(lost) = self.mailbox.iter().find(|m| !m.seen || !self.ingested.contains(&m.key)) {
+            return Err(self.fail("demande perdue", format!("email {:?} jamais reçu", lost.key)));
+        }
+        let outbox = self.repo.outbox();
+        let mut unknown = 0_usize;
+        for item in &outbox {
+            let delivered = self.delivered.get(&item.key).copied().unwrap_or(0);
+            match item.delivery {
+                Delivery::Sent if delivered == 1 => {}
+                Delivery::Dead(DeadReason::Unknown) => unknown = unknown.saturating_add(1),
+                Delivery::Dead(_) if delivered == 0 => {}
+                other => {
+                    return Err(self.fail("outbox", format!("{} fini en {other:?}, envoyé {delivered} fois", item.key)));
+                }
+            }
+        }
+        if unknown > usize::try_from(self.alerts).unwrap_or(usize::MAX) {
+            return Err(self.fail("outbox", "un résultat inconnu sans alerte"));
+        }
+        Ok(Report {
+            steps: self.step.saturating_sub(1),
+            crashes: self.crashes,
+            conversations: self.born.len(),
+            emails: self.ingested.len(),
+            sent: self.delivered.len(),
+            unknown,
+            trace: self.trace,
+        })
+    }
+
+    fn crash_free_drain(&mut self) -> Result<(), Violation> {
+        for _ in 0..SIM_DRAIN_MAX {
+            let mail_left = self.mailbox.iter().any(|m| !m.seen) || !matches!(self.ingest, Ingest::Idle);
+            let send_left = !matches!(self.send, Send::Idle)
+                || self
+                    .repo
+                    .outbox()
+                    .iter()
+                    .any(|o| matches!(o.delivery, Delivery::Queued { .. } | Delivery::Claimed { .. }));
+            if !mail_left && !send_left {
+                return Ok(());
+            }
+            if mail_left {
+                self.ingest_step()?;
+            }
+            if send_left {
+                self.send_step()?;
+                if matches!(self.send, Send::Idle) {
+                    // Rien de prêt : attendre la prochaine relance ou la fin d'un bail.
+                    self.advance(limits::OUTBOX_LEASE_SECS)?;
+                }
+            }
+        }
+        Err(self.fail("vidange", "pas finie dans la borne"))
+    }
+}
+
+/// Valeurs de l'événement tel que la base l'écrit : codes, identifiants, nombres, rien d'autre (INV-11).
+fn payload_is_codes(event: &Event) -> bool {
+    let (_, payload) = event_record(event);
+    let code = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    let uuid = |s: &str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    payload.as_object().is_some_and(|fields| {
+        fields.iter().all(|(key, value)| {
+            code(key)
+                && (value.as_str().is_some_and(|s| code(s) || uuid(s))
+                    || value.is_number()
+                    || value.is_boolean()
+                    || value.is_null())
+        })
+    })
+}
+
+/// Un changement de statut `from` → `to` est-il dans la table (`domain::conversation::transition`) ?
+fn legal(from: ConversationStatus, to: ConversationStatus, now: Timestamp) -> bool {
+    let before = |t: Timestamp| t.checked_sub(Duration::from_micros(1)).unwrap_or(t);
+    let candidates: Vec<(Trigger, Timestamp)> = match to {
+        ConversationStatus::Open => {
+            [Trigger::MessageReceived, Trigger::NotSpam, Trigger::Reopen, Trigger::Unsnooze, Trigger::Timer]
+                .into_iter()
+                .map(|t| (t, now))
+                .collect()
+        }
+        ConversationStatus::Pending { since } => vec![(Trigger::PublicReplySent, since)],
+        ConversationStatus::Snoozed { until } => vec![(Trigger::Snooze { until }, before(until))],
+        ConversationStatus::Resolved { at, by } => vec![(Trigger::Resolve { by }, at), (Trigger::AutoResolve, at)],
+        ConversationStatus::Closed { at } => vec![(Trigger::AutoClose, at)],
+        ConversationStatus::Spam { at, by } => vec![(Trigger::MarkSpam { by }, at)],
+    };
+    candidates.iter().any(|(trigger, at)| transition(&from, trigger, *at) == Ok(Outcome::Status(to)))
+}
