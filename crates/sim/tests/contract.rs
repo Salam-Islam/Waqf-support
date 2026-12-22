@@ -6,7 +6,7 @@
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
 use domain::authz::{CanAssign, can_assign, can_note, can_reception, can_reply};
 use domain::conversation::{Actor, ConversationStatus, Priority};
-use domain::decide::{Command, Conversation, Decided, Event, State, apply, decide};
+use domain::decide::{Command, Conversation, Decided, Event, SinceQueued, State, apply, decide};
 use domain::role::Role;
 use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version};
 use serde_json::json;
@@ -287,7 +287,7 @@ async fn every_change_roundtrips<T: Target>(t: &T) -> TestResult {
         Command::Snooze { cap: handler(agent)?, until: now(135)? },
         Command::WakeSnoozed,
         Command::Resolve { cap: handler(agent)? },
-        Command::AutoClose,
+        Command::AutoClose { delays: domain::sla::AutoDelays::default() },
     ];
     // Instant de chaque pas : toutes les 10 s, le réveil après l'échéance, la clôture 720 h après la résolution.
     let offsets = |n: usize| -> TestResult<i64> {
@@ -556,10 +556,17 @@ async fn refused_before_writing<T: Target>(t: &T) -> TestResult {
     let message = MessageId::parse("0190a8f0-0000-7000-8000-0000000000cd")?;
     let cap = can_reply(&testkit::active_principal(agent, Role::Agent)?)?;
     let reply = decided(t, id, Command::SendPublicReply { cap, expected: Version::new(0)?, message }, now(0)?).await?;
-    let sent =
-        decided(t, id, Command::RecordPublicReplySent { cap: testkit::send_worker_capability(), message }, now(0)?)
+    let sent = decided(
+        t,
+        id,
+        Command::RecordPublicReplySent { cap: testkit::send_worker_capability(), message, since: SinceQueued::Nothing },
+        now(0)?,
+    )
+    .await?;
+    let failed =
+        decided(t, id, Command::RecordPublicReplyFailed { cap: testkit::send_worker_capability(), message }, now(0)?)
             .await?;
-    for decision in [reply, sent] {
+    for decision in [reply, sent, failed] {
         let result = t.repo().commit(change(&decision, now(0)?)).await;
         assert!(matches!(result, Err(RepoError::Unsupported)), "{result:?}");
         let result = t.repo().commit_aged(change(&decision, now(0)?)).await;
@@ -646,11 +653,11 @@ async fn commit_aged_refused_after_inbound<T: Target>(t: &T) -> TestResult {
     due.sort_by_key(|d| d.id);
     assert_eq!(t.repo().due_aged(Aging::Pending, now(0)?, None, 10).await?, due);
     let at = now(168 * 3600)?;
-    let decision = decided(t, wrote, Command::AutoResolve, at).await?;
+    let decision = decided(t, wrote, Command::AutoResolve { delays: domain::sla::AutoDelays::default() }, at).await?;
     assert!(t.repo().commit_aged(change(&decision, at)).await?.is_none(), "le message du contact l'emporte");
     assert_eq!((version(t, wrote).await?, t.events(wrote).await?), (0, 0));
     for id in [quiet, auto, before] {
-        let decision = decided(t, id, Command::AutoResolve, at).await?;
+        let decision = decided(t, id, Command::AutoResolve { delays: domain::sla::AutoDelays::default() }, at).await?;
         let done = t.repo().commit_aged(change(&decision, at)).await?.ok_or("échéance écrite")?;
         assert_eq!(done.version.get(), 1);
         let resolved = ConversationStatus::Resolved { at, by: Actor::System };
@@ -659,7 +666,7 @@ async fn commit_aged_refused_after_inbound<T: Target>(t: &T) -> TestResult {
     // Une décision prise avant une autre écriture est refusée par `commit_aged` comme par `commit`, sans rien écrire.
     let (_, agent) = (0, AgentId::parse(AGENT)?);
     let late = pending().await?;
-    let stale = decided(t, late, Command::AutoResolve, at).await?;
+    let stale = decided(t, late, Command::AutoResolve { delays: domain::sla::AutoDelays::default() }, at).await?;
     let raise =
         decided(t, late, Command::SetPriority { cap: handler(agent)?, priority: Priority::High }, now(1)?).await?;
     t.repo().commit(change(&raise, now(1)?)).await?;

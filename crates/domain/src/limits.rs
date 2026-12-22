@@ -191,7 +191,7 @@ pub const EMAIL_LOCAL_PART_MAX_BYTES: usize = 64;
 pub const EMAIL_DOMAIN_MAX_BYTES: usize = 253;
 pub const EMAIL_LABEL_MAX_BYTES: usize = 63;
 
-/// Événements produits par une seule commande (aujourd'hui une commande en produit un) : borne la boucle d'`apply`.
+/// Événements produits par une seule commande (un fait, puis le changement de statut) : borne la boucle d'`apply`.
 pub const MAX_EVENTS_PER_COMMAND: usize = 2;
 
 /// Tags posés sur une même conversation (borne de `Conversation::tags`).
