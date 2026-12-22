@@ -7,3 +7,16 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+# Crate de développement seulement (VERIFICATION §4) : jamais une dépendance de `app`. Aucune crate nouvelle.
+[dependencies]
+domain = { path = "../domain", version = "0.0.0" }
+# Types du dépôt de conversations (`Change`, `Committed`, `RepoError`) : `MemoryRepo` suit le contrat de `PgRepo`.
+store = { path = "../store", version = "0.0.0" }
+
+[dev-dependencies]
+# Capacités et base jetable (`testkit::db::fresh`) pour jouer la batterie de contrat sur `PgRepo` aussi.
+testkit = { path = "../testkit", version = "0.0.0" }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }
