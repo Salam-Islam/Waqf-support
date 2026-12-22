@@ -401,7 +401,10 @@ L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis 
 
 ```sql
 BEGIN;
-UPDATE agents SET disabled_at = now() WHERE email = '<adresse>' AND disabled_at IS NULL;
+SELECT id, role, disabled_at FROM agents WHERE email = '<adresse>'; -- une ligne, sinon l'adresse est fausse : ROLLBACK
+WITH ferme AS (
+  UPDATE agents SET disabled_at = now() WHERE email = '<adresse>' AND disabled_at IS NULL RETURNING id)
+SELECT audit.audit_append('system', NULL, 'team.account.disabled', 'agent:' || id, NULL, '{}') FROM ferme;
 SELECT encode(credential_id, 'base64'), label, created_at, last_used_at FROM agent_passkeys
   WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
 DELETE FROM agent_passkeys WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
@@ -411,11 +414,12 @@ DELETE FROM agent_grants WHERE agent_id = (SELECT id FROM agents WHERE email = '
 COMMIT;
 ```
 
-Ce bloc n'écrit pas dans l'audit : le consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de la personne par un autre canal : depuis l'écran Équipe, sauf pour un propriétaire, qu'aucun écran ne réactive. Pour lui, en base, en superutilisateur (la ligne `team.account.enabled` est écrite au journal, au nom du système ; aucun email ne part, prévenir les autres propriétaires) :
+Le journal garde la désactivation, au nom du système ; l'effacement des accès est à consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de la personne par un autre canal : depuis l'écran Équipe, sauf pour un propriétaire, qu'aucun écran ne réactive. Pour lui, en base, en superutilisateur (la ligne `team.account.enabled` est écrite au journal, au nom du système ; aucun email ne part, prévenir les autres propriétaires) :
 
 ```sql
 WITH reactive AS (
-  UPDATE agents SET disabled_at = NULL WHERE email = '<adresse>' AND disabled_at IS NOT NULL RETURNING id)
+  UPDATE agents SET disabled_at = NULL
+  WHERE email = '<adresse>' AND role = 'owner' AND disabled_at IS NOT NULL RETURNING id)
 SELECT audit.audit_append('system', NULL, 'team.account.enabled', 'agent:' || id, NULL, '{}') FROM reactive;
 ```
 

@@ -164,8 +164,12 @@ async fn ac_p0_t8b_compromised_account_runbook_closes_every_door() -> R<()> {
     }
     let disabled = "SELECT email::text FROM agents WHERE disabled_at IS NOT NULL";
     assert_eq!(strings(&pool, disabled).await?, Vec::<String>::new());
-    let line = "SELECT concat_ws(' ', actor_kind, target) FROM audit.audit_log WHERE action = 'team.account.enabled'";
-    assert_eq!(strings(&pool, line).await?, [format!("system agent:{LOST}")]);
+    let lines = "SELECT concat_ws(' ', action, actor_kind, target) FROM audit.audit_log ORDER BY seq";
+    let line = |action: &str| format!("team.account.{action} system agent:{LOST}");
+    assert_eq!(strings(&pool, lines).await?, [line("disabled"), line("enabled")]);
+    let broken: Option<i64> =
+        sqlx::query_scalar("SELECT audit.verify_chain()").fetch_one(&mut *superuser(&pool).await?).await?;
+    assert_eq!(broken, None, "chaîne du journal intacte après le SQL de la fiche");
     assert_eq!(open_doors(&pool, "lost", 1, NOW + 1).await?, Vec::<&str>::new());
     assert_eq!(open_doors(&pool, "other", 2, NOW + 1).await?, ["passkey", "session", "invitation", "code"]);
     reset(&pool, "lost", &LINK, NOW).await??;
