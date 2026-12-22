@@ -130,29 +130,76 @@ fn after(delay: std::time::Duration) -> R<i64> {
     Ok(at(NOW)?.checked_add(delay)?.as_unix_micros())
 }
 
-/// Le SQL de la fiche R1, tel qu'il est écrit dans `docs/OPERATIONS.md`.
-fn runbook_sql(address: &str) -> R<String> {
+/// Les blocs SQL de la fiche R1, dans l'ordre, tels qu'ils sont écrits dans `docs/OPERATIONS.md`.
+fn runbook_sql(address: &str) -> R<Vec<String>> {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/OPERATIONS.md"))?;
     let card = doc.split("**R1 — ").nth(1).and_then(|rest| rest.split("**R2 — ").next()).ok_or("fiche R1 absente")?;
-    let sql = card.split("```sql").nth(1).and_then(|rest| rest.split("```").next()).ok_or("SQL absent")?;
-    assert!(sql.contains("<adresse>"), "la fiche ne vise plus une adresse");
-    Ok(sql.replace("<adresse>", address))
+    let blocks: Vec<&str> = card.split("```sql").skip(1).filter_map(|rest| rest.split("```").next()).collect();
+    assert!(blocks.iter().all(|sql| sql.contains("<adresse>")), "la fiche ne vise plus une adresse");
+    Ok(blocks.iter().map(|sql| sql.replace("<adresse>", address)).collect())
 }
 
-/// Compte volé, désactivé puis réactivé après vérification : rien de ce que tenait le voleur ne rouvre.
+/// Propriétaire volé, désactivé puis réactivé par le SQL de la fiche (aucun écran ne touche un propriétaire) : rien de
+/// ce que tenait le voleur ne rouvre, la réactivation est journalisée, et `agent-reset` lui rend un accès.
 #[tokio::test]
 async fn ac_p0_t8b_compromised_account_runbook_closes_every_door() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
+    sqlx::query(
+        "INSERT INTO agent_grants SELECT a.id, 'bot_edit', b.id, now() FROM agents a, agents b WHERE a.id <> b.id",
+    )
+    .execute(&mut *superuser(&pool).await?)
+    .await?;
     let sql = runbook_sql("lost@example.org")?;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *superuser(&pool).await?).await?;
+    let [close, reopen] = sql.as_slice() else { return Err(format!("{} blocs SQL au lieu de 2", sql.len()).into()) };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(close.clone())).execute(&mut *superuser(&pool).await?).await?;
     assert_eq!(
         strings(&pool, "SELECT email::text FROM agents WHERE disabled_at IS NOT NULL").await?,
         ["lost@example.org"]
     );
-    sqlx::query("UPDATE agents SET disabled_at = NULL").execute(&mut *superuser(&pool).await?).await?;
+    assert_eq!(strings(&pool, "SELECT agent_id::text FROM agent_grants").await?, [OTHER], "droits en plus retirés");
+    // Rejouer la réactivation ne change ni n'écrit rien de plus.
+    for _ in 0..2 {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(reopen.clone())).execute(&mut *superuser(&pool).await?).await?;
+    }
+    let disabled = "SELECT email::text FROM agents WHERE disabled_at IS NOT NULL";
+    assert_eq!(strings(&pool, disabled).await?, Vec::<String>::new());
+    let line = "SELECT concat_ws(' ', actor_kind, target) FROM audit.audit_log WHERE action = 'team.account.enabled'";
+    assert_eq!(strings(&pool, line).await?, [format!("system agent:{LOST}")]);
     assert_eq!(open_doors(&pool, "lost", 1, NOW + 1).await?, Vec::<&str>::new());
     assert_eq!(open_doors(&pool, "other", 2, NOW + 1).await?, ["passkey", "session", "invitation", "code"]);
+    reset(&pool, "lost", &LINK, NOW).await??;
+    assert_eq!(consume(&pool, "lost", &LINK, 50, NOW + 1).await?, Some(AgentId::parse(LOST)?));
+    Ok(())
+}
+
+/// Un lien pas encore utilisé tombe avec la désactivation : réactivé dans l'heure, le compte ne se rouvre pas avec. Les
+/// codes de la feuille, eux, restent ceux de la personne.
+#[tokio::test]
+async fn ac_p5_t14_access_reset_link_dies_with_the_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool).await?;
+    sqlx::query("UPDATE agents SET role = 'agent' WHERE id = $1::uuid")
+        .bind(LOST)
+        .execute(&mut *superuser(&pool).await?)
+        .await?;
+    let owner =
+        domain::authz::can_manage_team(&testkit::active_principal(AgentId::parse(OTHER)?, domain::Role::Owner)?)?;
+    let switch = async |disabled: bool| -> R<()> {
+        let mut conn = app_rw(&pool).await?;
+        Ok(store::team::set_disabled(&mut conn, &owner, AgentId::parse(LOST)?, disabled, at(NOW)?).await?)
+    };
+    switch(true).await?;
+    switch(false).await?;
+    assert_eq!(
+        consume(&pool, "lost", &OLD_CODE, 50, NOW + 1).await?,
+        Some(AgentId::parse(LOST)?),
+        "code de la feuille"
+    );
+    reset(&pool, "lost", &LINK, NOW).await??;
+    switch(true).await?;
+    switch(false).await?;
+    assert_eq!(consume(&pool, "lost", &LINK, 51, NOW + 1).await?, None, "lien d'avant la désactivation");
     Ok(())
 }
 

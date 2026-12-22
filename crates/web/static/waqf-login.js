@@ -23,7 +23,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return res.json();
   };
   // Lien de remise à zéro d'un accès (`app agent-reset`) : le code est après `#`, que le navigateur n'envoie jamais au
-  // serveur. Il passe dans son champ et quitte aussitôt l'adresse et l'historique ; la personne saisit son adresse.
+  // serveur. Il passe dans son champ et quitte la barre d'adresse (l'historique du navigateur, lui, garde le lien, qui ne sert
+  // qu'une fois et une heure au plus) ; la personne saisit son adresse.
   const readLink = () => {
     const code = /^#recovery=([A-Z2-7-]{1,64})$/.exec(location.hash)?.[1];
     if (!code) return;

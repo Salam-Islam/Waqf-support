@@ -260,7 +260,7 @@ test("ac_p5_t14_access_reset_link_e2e", async ({ browser }, info) => {
   await tab.goto(link);
   await expect(tab.getByLabel("Code de récupération")).toHaveValue(code);
   await expect(tab.getByLabel("Adresse email du compte")).toBeFocused();
-  expect(new URL(tab.url()).hash).toBe(""); // le code quitte la barre d'adresse et l'historique
+  expect(new URL(tab.url()).hash).toBe(""); // le code quitte la barre d'adresse
   await tab.getByLabel("Adresse email du compte").fill(address);
   await tab.getByRole("button", { name: "Utiliser un code de récupération" }).click();
   await tab.waitForURL("**/passkeys/new");

@@ -391,9 +391,13 @@ Limites connues : la veille scanne l'image du dernier commit de main, pas celle 
 
 ## 6. Runbooks (procédures d'urgence)
 
-**R1 — Compte agent compromis** : un admin désactive le compte (toutes les sessions tombent), l'administrateur du serveur efface ce qui pourrait le rouvrir (passkeys, codes de récupération, invitations envoyées et pas encore acceptées : SQL plus bas) et l'équipe lit l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés). Annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
+**R1 — Compte agent compromis** : fermer le compte (ci-dessous, selon son état), lire l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés), annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
 
-L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Aucun écran ne retire les passkeys ni les codes d'une autre personne. Pour un compte volé, en base, en superutilisateur, dans une transaction (`<adresse>` est celle de l'agent ; les sessions tombent avec la désactivation ; sans les deux dernières suppressions, un code noté par le voleur ou une invitation envoyée par lui revaudrait à la réactivation) :
+L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Aucun écran ne retire les passkeys ni les codes d'une autre personne.
+
+**Compte volé encore actif, quel que soit son rôle : `agent-reset` seul** (« Accès perdu », plus bas). La commande ferme tout d'un coup, avec trace au journal et annonce par email. Ne transmettre le lien à personne tant que l'identité n'est pas vérifiée : il meurt au bout d'une heure, et personne n'entre plus. Une fois l'identité vérifiée, relancer la commande pour un lien neuf. Un écran déjà ouvert garde au plus 300 secondes son flux d'annonces en direct, qui ne porte que des identifiants de demandes ; toute autre requête est refusée aussitôt.
+
+**Compte volé désactivé, ou à désactiver.** Depuis l'écran Équipe, un administrateur désactive un agent ou un observateur, un propriétaire désactive aussi un administrateur, et aucun écran ne touche un propriétaire. L'écran ferme les sessions, mais laisse les passkeys, les codes et les invitations envoyées, qui revaudraient à la réactivation. Les effacer avant, en base, en superutilisateur (`<adresse>` est celle du compte ; le même bloc désactive le compte s'il ne l'est pas encore) :
 
 ```sql
 BEGIN;
@@ -403,15 +407,25 @@ SELECT encode(credential_id, 'base64'), label, created_at, last_used_at FROM age
 DELETE FROM agent_passkeys WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
 DELETE FROM agent_recovery_codes WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
 DELETE FROM agent_invitations WHERE used_at IS NULL AND created_by = (SELECT id FROM agents WHERE email = '<adresse>');
+DELETE FROM agent_grants WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
 COMMIT;
 ```
 
-Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de l'agent par un autre canal. Réactivé, il n'a plus aucun moyen d'entrer : lui en rendre un avec la commande ci-dessous.
+Ce bloc n'écrit pas dans l'audit : le consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de la personne par un autre canal : depuis l'écran Équipe, sauf pour un propriétaire, qu'aucun écran ne réactive. Pour lui, en base, en superutilisateur (la ligne `team.account.enabled` est écrite au journal, au nom du système ; aucun email ne part, prévenir les autres propriétaires) :
 
-**Accès perdu (passkeys et codes), ou à rendre après un compte volé** : vérifier l'identité de la personne par un autre canal, puis, sur le serveur, `./waqf-compose run --rm app agent-reset --email <adresse> /etc/waqf/config.toml`. Vaut pour tout rôle, propriétaire compris, et seulement pour un compte actif : la commande ne réactive rien (« compte désactivé » : le réactiver d'abord depuis l'écran Équipe).
-1. Dans une seule transaction, elle ferme tout ce qui ouvrait le compte (passkeys, codes de récupération, sessions) et retire les invitations qu'il a envoyées et que personne n'a acceptées, puis écrit `agent.access.reset` au journal d'audit (sans l'adresse) et prévient par email la personne, chaque administrateur et chaque propriétaire actifs.
-2. Elle affiche un lien, une seule fois. Il vaut 1 heure et ne sert qu'une fois ; le donner à la personne par un canal sûr, jamais dans un chat d'équipe ni un fichier. Lien perdu ou expiré : relancer la commande, le précédent ne vaut plus.
-3. La personne ouvre le lien sur son appareil, saisit l'adresse de son compte, puis crée sa passkey dans les 15 minutes. Elle crée ensuite de nouveaux codes (« Nouveaux codes de récupération ») et une 2ᵉ passkey : il ne lui reste aucun ancien code.
+```sql
+WITH reactive AS (
+  UPDATE agents SET disabled_at = NULL WHERE email = '<adresse>' AND disabled_at IS NOT NULL RETURNING id)
+SELECT audit.audit_append('system', NULL, 'team.account.enabled', 'agent:' || id, NULL, '{}') FROM reactive;
+```
+
+Réactivé, le compte n'a plus aucun moyen d'entrer : lui en rendre un avec `agent-reset`. Ses droits en plus sont à redonner depuis l'écran Équipe.
+
+**Accès perdu (passkeys et codes), ou à fermer et à rendre après un vol** : sur le serveur, `./waqf-compose run --rm app agent-reset --email <adresse> /etc/waqf/config.toml`. Vaut pour tout rôle, propriétaire compris s'il est resté actif : la commande refuse un compte désactivé et ne réactive rien (voir plus haut).
+1. Dans une seule transaction, elle ferme tout ce qui ouvrait le compte (passkeys, codes de récupération, sessions) et retire les invitations qu'il a envoyées et que personne n'a acceptées, puis écrit `agent.access.reset` au journal d'audit (sans l'adresse) et prévient par email la personne, chaque administrateur et chaque propriétaire actifs. Les droits en plus restent.
+2. Elle affiche un lien, une seule fois. Il vaut 1 heure et ne sert qu'une fois ; désactiver le compte l'efface. Vérifier l'identité de la personne par un autre canal, puis le lui donner par un canal sûr, jamais dans un chat d'équipe ni un fichier. Lien perdu ou expiré : relancer la commande, le précédent ne vaut plus.
+3. `--rm` est obligatoire : sans lui, le conteneur arrêté garde le lien dans ses journaux Docker. Vider ensuite le terminal et son défilement (`clear && printf '\033[3J'`).
+4. La personne ouvre le lien sur son appareil, saisit l'adresse de son compte, puis crée sa passkey dans les 15 minutes. Elle crée ensuite de nouveaux codes (« Nouveaux codes de récupération ») et une 2ᵉ passkey : il ne lui reste aucun ancien code. Le lien reste dans l'historique de son navigateur ; utilisé ou expiré, il n'ouvre plus rien.
 
 **R2 — Le domaine sert à envoyer du spam** : couper l'envoi (`send_replies = false` dans `config.toml` puis livraison, ou tout de suite `./waqf-compose run --rm app mailbox-send-mode --address <boîte> parallel --force /etc/waqf/config.toml`, qui retient aussi les réponses en attente), révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
 

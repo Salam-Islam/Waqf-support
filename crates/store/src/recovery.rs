@@ -14,8 +14,12 @@ use crate::agents::NewAgent;
 use crate::audit;
 use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
+/// Début de l'empreinte d'un lien de remise à zéro en base : le reconnaître pour l'effacer (`drop_reset`). Il reste 192
+/// bits d'empreinte, pour un code de 128 bits.
+const RESET_MARK: &[u8; 8] = b"reset\0\0\0";
+
 /// Empreintes SHA-256 d'un code, qu'on ne peut construire qu'en hachant un code : comme code de la feuille de l'agent,
-/// et comme code d'un lien de remise à zéro (`access_reset`). La seconde a un préfixe à elle : en base, un lien ne se
+/// et comme code d'un lien de remise à zéro (`access_reset`). La seconde a son préfixe et sa marque : en base, un lien ne se
 /// confond jamais avec un code de la feuille, qui n'expire pas.
 #[derive(PartialEq, Eq)]
 pub struct RecoveryCodeHash {
@@ -26,8 +30,11 @@ pub struct RecoveryCodeHash {
 impl RecoveryCodeHash {
     #[must_use]
     pub fn of_code(code: &[u8; limits::RECOVERY_CODE_BYTES]) -> Self {
-        let reset = Sha256::digest([b"waqf:access-reset:".as_slice(), code.as_slice()].concat());
-        Self { sheet: Sha256::digest(code).into(), reset: reset.into() }
+        let mut reset: [u8; 32] = Sha256::digest([b"waqf:access-reset:".as_slice(), code.as_slice()].concat()).into();
+        for (byte, mark) in reset.iter_mut().zip(RESET_MARK) {
+            *byte = *mark;
+        }
+        Self { sheet: Sha256::digest(code).into(), reset }
     }
 }
 
@@ -114,6 +121,19 @@ pub(crate) async fn open_reset(
     .bind(agent.to_string())
     .bind(code.reset.as_slice())
     .bind(now.as_unix_micros())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Efface le lien de remise à zéro de l'agent, s'il en a un : à la désactivation du compte, sinon il revaudrait à une
+/// réactivation dans l'heure. Les codes de la feuille restent.
+pub(crate) async fn drop_reset(tx: &mut Transaction<'_, Postgres>, agent: AgentId) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM agent_recovery_codes WHERE agent_id = $1::uuid AND substring(code_hash FROM 1 FOR 8) = $2",
+    )
+    .bind(agent.to_string())
+    .bind(RESET_MARK.as_slice())
     .execute(&mut **tx)
     .await?;
     Ok(())
