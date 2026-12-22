@@ -3281,6 +3281,14 @@ test("ac_p2_t21_refusals_said_and_text_kept", async ({ browser }, info) => {
     await tab.locator("form[data-save-when-changed]", { has: tab.locator("#triage-priority") }).locator("button").first().click();
     await tab.waitForURL("**/login?next=*");
     expect(new URL(tab.url()).searchParams.get("next")).toBe(`/c/WS-${number}`);
+    // Une recherche tapée ne retient pas la page : elle se retape.
+    const revoke = (at: string) => sql(`UPDATE sessions SET revoked_at = ${at} WHERE id_hash = decode('${row}', 'hex')`);
+    revoke("NULL");
+    await tab.goto("/search");
+    await tab.locator("#search-q").fill(`recherche ${language}`);
+    revoke("now()");
+    await tab.evaluate(() => void (window as unknown as { htmx: { ajax: (m: string, u: string, o: object) => unknown } }).htmx.ajax("GET", "/inbox", { target: "#main" }));
+    await tab.waitForURL("**/login?next=%2Fsearch*");
     sql(`UPDATE sessions SET revoked_at = NULL WHERE id_hash = decode('${row}', 'hex')`);
     sql(`UPDATE conversations SET priority = 'normal' WHERE number = ${number}`);
     expect(errors).toEqual([]);

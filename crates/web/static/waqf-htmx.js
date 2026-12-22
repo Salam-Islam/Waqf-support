@@ -62,7 +62,9 @@
     } catch {
       // Stockage refusé : rien n'est gardé.
     }
-    const fields = Array.from(document.querySelectorAll("#main textarea, #main input"));
+    // Une recherche se retape : elle ne retient pas la page.
+    const typed = '#main textarea, #main input:not([type="search"], [role="combobox"])';
+    const fields = Array.from(document.querySelectorAll(typed));
     return fields.some((field) => field.value !== field.defaultValue && !kept.includes(field.value));
   };
   const reading = (ctx) => (ctx.request?.method ?? "GET").toUpperCase() === "GET";
