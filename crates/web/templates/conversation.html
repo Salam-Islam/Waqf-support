@@ -5,7 +5,7 @@
 {% block main %}
 <section class="lettre" data-conversation="{{ conversation_id }}">
 <header class="conv-header">
-<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte pan" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
+<div class="conv-line"><h1><bdi>{{ contact }}</bdi></h1> <span class="conv-number" dir="ltr">{{ number }}</span>{% if !email_verified %} <span class="badge-alerte" id="address-alert">{{ tr.msg("contact-unknown-address") }}</span>{% endif %}</div>
 <p class="conv-sub"><bdi>{{ subject }}</bdi>{% for tg in tags %} <span class="etq"><bdi>{{ tg.label }}</bdi></span>{% endfor %}</p>
 </header>
 <p id="delivery-news" class="visually-hidden" role="status"></p>
@@ -308,7 +308,7 @@
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
 <button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
-</div><button type="button" class="button-link reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status" data-saved="{% if parallel %}{{ tr.msg("reply-accepted-parallel") }}{% else %}{{ tr.msg("reply-accepted") }}{% endif %}" data-cancelled="{{ tr.msg("reply-cancel-done") }}"></div><p class="gestes"><button class="btn pan">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}{% if parallel %} <small class="reply-parallel">{{ tr.msg("reply-parallel-note") }}</small>{% endif %}</p></div>
+</div><button type="button" class="button-link reply-preview" data-morph-keep="hidden" hx-post="/c/{{ number }}/preview" hx-target="#email-preview-body" hx-sync="this:drop" data-failed="{{ tr.msg("email-preview-failed") }}" hidden>{{ tr.msg("email-preview") }}</button><div id="reply-status" role="status" data-saved="{% if parallel %}{{ tr.msg("reply-accepted-parallel") }}{% else %}{{ tr.msg("reply-accepted") }}{% endif %}" data-cancelled="{{ tr.msg("reply-cancel-done") }}"></div><p class="gestes"><button class="btn">{{ tr.msg("reply-send-to") }} <bdi>{{ contact }}</bdi></button>{% if cancel_secs > 0 %} <small>{{ tr.msg("reply-cancel-note") }} {{ cancel_secs }} {{ tr.msg("unit-seconds") }}</small>{% endif %}{% if parallel %} <small class="reply-parallel">{{ tr.msg("reply-parallel-note") }}</small>{% endif %}</p></div>
 </form>
 <dialog id="email-preview" hx-morph-skip aria-labelledby="email-preview-title">
 <div class="email-preview-head">
@@ -336,7 +336,7 @@
 <div class="barre" id="barre">
 {#- Barre de parole (P1-T21d2, CIBLE §7 et §9) : un ordre tapé ; waqf-palette.js la montre et désigne l'élément déjà dans la page. Sans script, elle reste cachée. #}
 <form class="parole" id="parole" hx-morph-skip hidden data-url="/parole" data-understood='{{ tr.msg("parole-understood") }}' data-done='{{ tr.msg("parole-done") }}' data-prepared='{{ tr.msg("parole-prepared") }}' data-unknown='{{ tr.msg("parole-unknown") }}' data-absent='{{ tr.msg("parole-absent") }}' data-refused='{{ tr.msg("parole-refused") }}' data-failed='{{ tr.msg("parole-failed") }}'>
-<div class="parole-champ pan"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
+<div class="parole-champ"><label class="visually-hidden" for="parole-texte">{{ tr.msg("parole-label") }}</label><input id="parole-texte" name="texte" type="text" maxlength="{{ domain::limits::PAROLE_MAX_CHARS }}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{{ tr.msg("parole-placeholder") }}'></div>
 <p id="parole-etat" class="parole-etat" role="status"></p>
 <p id="parole-gestes" class="parole-gestes" hidden><button type="button" class="btn-2" id="parole-valider" aria-describedby="parole-etat">{{ tr.msg("parole-validate") }}</button> <button type="button" class="btn-2" id="parole-annuler">{{ tr.msg("parole-cancel") }}</button></p>
 </form>
