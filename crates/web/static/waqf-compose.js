@@ -595,7 +595,6 @@
     attach(Array.from(event.dataTransfer.files));
   });
   document.addEventListener("DOMContentLoaded", () => {
-    if (document.getElementById("login")) forget();
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;

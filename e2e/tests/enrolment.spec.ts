@@ -1981,7 +1981,8 @@ test("ac_p1_t12_other_texts_bounded_and_focus_kept_e2e", async ({ browser }, inf
 
 test("ac_p1_t20_logout_forgets_the_texts_of_the_tab_e2e", async ({ browser }, info) => {
   // Relecture du 22 déc. 2026 : sur un poste partagé, aucun texte de réponse ne reste dans l'onglet après « Se
-  // déconnecter », ni sur la page de connexion (session finie). Les réglages du poste (`localStorage`) restent.
+  // déconnecter ». Une session finie (page de connexion) ne perd pas ce qui n'est que dans l'onglet. Les réglages du
+  // poste (`localStorage`) restent.
   const number = replyableConversation("Poste partagé");
   const kept = (tab: Page) => tab.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("waqf.")));
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
@@ -1991,8 +1992,7 @@ test("ac_p1_t20_logout_forgets_the_texts_of_the_tab_e2e", async ({ browser }, in
   await tab.evaluate(() => localStorage.setItem("waqf.volet", "ouvert"));
   await tab.goto("/login");
   await expect(tab.locator("#login")).toBeVisible();
-  expect(await kept(tab)).toEqual([]);
-  expect(await tab.evaluate(() => localStorage.getItem("waqf.volet"))).toBe("ouvert");
+  expect(await kept(tab)).not.toEqual([]);
   await tab.goto(`/c/WS-${number}`);
   await tab.locator("#reply-body").fill("Texte privé, suite");
   expect(await kept(tab)).not.toEqual([]);
@@ -2002,6 +2002,7 @@ test("ac_p1_t20_logout_forgets_the_texts_of_the_tab_e2e", async ({ browser }, in
   await tab.getByRole("button", { name: "Se déconnecter" }).click();
   await expect(tab).toHaveURL(/healthz/);
   expect(await kept(tab)).toEqual([]);
+  expect(await tab.evaluate(() => localStorage.getItem("waqf.volet"))).toBe("ouvert");
   await context.close();
 });
 
