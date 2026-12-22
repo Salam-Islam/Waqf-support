@@ -272,10 +272,14 @@ async fn ac_p1_t16_turned_off_writes_nothing_and_stops_the_queue() -> R<()> {
     let fake = Fake::default();
     f.send(&fake, T0).await?;
 
-    f.receive(MailFolder::Inbox, email("omar@example.net", "b@example.net", "Écran", ""), AutoAcks::On).await?;
+    let raw = email("omar@example.net", "b@example.net", "Écran", "");
+    f.source.deliver(MailFolder::Inbox, raw.into_bytes())?;
+    ingest_once(&mut f.source, &f.blobs, &f.pool, f.config.id, MailFolder::Inbox).await?;
     let waiting = "SELECT count(*) FROM outbox WHERE kind = 'ack_email' AND cancelled_at IS NULL";
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    let (capture, _guard) = support::Capture::install();
     jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::On), &clock, &mut StopAtOnce).await;
+    assert_eq!(capture.passes(), [support::pass_line("INFO", "ok", 1, "traitement")]);
     assert_eq!(f.count(waiting).await?, 1, "allumé : l'accusé attend son départ");
     jobs::processing::run(&f.pool, &f.blobs, f.settings(AutoAcks::Off), &clock, &mut StopAtOnce).await;
     assert_eq!(f.count(waiting).await?, 0);

@@ -3,42 +3,108 @@
 //! accusés sont allumés (`auto_ack`). Une issue, quelle qu'elle soit, ne change rien à la demande. Ni l'adresse ni le
 //! contenu ne sont journalisés.
 
-use domain::ConversationPrefix;
-use domain::ports::{Clock, OutboundMail, SendFailure};
+use domain::limits;
+use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure};
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
+use domain::{ConversationId, ConversationNumber, ConversationPrefix, EmailAddress, Locale};
+use mail::ack::{OutgoingAck, compose};
+use mail::compose::{DEFAULT_LOCALE, ReplyAddress};
 use sqlx::PgPool;
+use store::ack::{self, ClaimedAck};
 use store::conversation::RepoError;
 use store::send::MailboxSmtp;
 
-use crate::outbox::Outcome;
+use crate::outbox::{Outcome, send_capability};
 
+/// Un passage : arrête ce qui ne partira plus (bail échu, trop vieux), puis un accusé à la fois, au plus
+/// `OUTBOX_BATCH_MAX`. Un échec temporaire arrête le passage : le serveur est sans doute gêné, et un accusé n'a rien
+/// d'urgent. `stop`, lu avant chaque accusé : l'arrêt demandé n'en commence pas d'autre.
 pub async fn run_batch<S, F, C>(
-    _pool: &PgPool,
-    _signer: &dyn ReplySigner,
-    _prefix: &ConversationPrefix,
-    _open: F,
-    _clock: &C,
-    _stop: impl Fn() -> bool,
+    pool: &PgPool,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    open: F,
+    clock: &C,
+    stop: impl Fn() -> bool,
 ) -> Result<(), RepoError>
 where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
     C: Clock,
 {
+    let ended = ack::sweep(pool, &send_capability(), limits::ACK_MAX_AGE, clock.now()).await?;
+    if ended > 0 {
+        tracing::warn!(ended, "accusés de réception qui ne partiront pas");
+    }
+    for _ in 0..limits::OUTBOX_BATCH_MAX {
+        if stop() || matches!(run_once(pool, signer, prefix, &open, clock.now()).await?, Outcome::Idle | Outcome::Retry)
+        {
+            break;
+        }
+    }
     Ok(())
 }
 
+/// Une tentative. `open` ouvre l'expéditeur de la boîte (il lit son secret à chaque fois). Une base gênée juste après
+/// l'envoi laisse la ligne finir en « résultat inconnu » au bail échu : jamais un second accusé.
 pub async fn run_once<S, F>(
-    _pool: &PgPool,
-    _signer: &dyn ReplySigner,
-    _prefix: &ConversationPrefix,
-    _open: F,
-    _now: Timestamp,
+    pool: &PgPool,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    open: F,
+    now: Timestamp,
 ) -> Result<Outcome, RepoError>
 where
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
-    Ok(Outcome::Idle)
+    let cap = send_capability();
+    let Some(claimed) = ack::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
+    let Some(mail) = prepare(&claimed, signer, prefix, now) else {
+        tracing::warn!("accusé de réception abandonné : composition impossible");
+        ack::finish(pool, &cap, &claimed, Some(("compose_failed", None)), now).await?;
+        return Ok(Outcome::Failed);
+    };
+    // Jamais d'envoi sans trace. Si elle échoue, le bail échu clora la ligne : rien n'est parti.
+    ack::handed(pool, &cap, &claimed, &store::blobs::sha256(&mail.raw), mail.raw.len(), now).await?;
+    let sent = match open(&claimed.mailbox) {
+        Ok(sender) => sender.send(&mail).await,
+        Err(failure) => Err(failure),
+    };
+    let Err(failure) = sent else {
+        ack::finish(pool, &cap, &claimed, None, now).await?;
+        return Ok(Outcome::Sent);
+    };
+    let (code, retry) = (failure.error_code(), failure.retry_after(claimed.claimed.attempts));
+    tracing::warn!(code = %code, attempts = claimed.claimed.attempts, "envoi d'un accusé de réception échoué");
+    ack::finish(pool, &cap, &claimed, Some((&code, retry)), now).await?;
+    Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
+}
+
+/// Le courriel à envoyer ; `None` si une donnée de la base ne se relit pas. Langue de la demande, sinon celle par défaut
+/// d'une réponse.
+fn prepare(
+    ack: &ClaimedAck,
+    signer: &dyn ReplySigner,
+    prefix: &ConversationPrefix,
+    now: Timestamp,
+) -> Option<OutgoingMail> {
+    let from = EmailAddress::parse(&ack.mailbox.address).ok()?;
+    let to = EmailAddress::parse(&ack.to).ok()?;
+    let outgoing = OutgoingAck {
+        mailbox: &from,
+        reply_domain: &ack.mailbox.reply_domain,
+        reply_address: if ack.mailbox.plus_addressing { ReplyAddress::Signed } else { ReplyAddress::Mailbox },
+        conversation: &ConversationId::parse(&ack.conversation_id).ok()?,
+        number: &ConversationNumber::new(ack.number).ok()?.to_text(prefix),
+        to: &to,
+        outbox_id: &ack.claimed.outbox_id,
+        in_reply_to: ack.in_reply_to.as_deref(),
+        references: &ack.references,
+        locale: &Locale::parse(ack.language.as_deref().unwrap_or(DEFAULT_LOCALE)).ok()?,
+        now,
+    };
+    let raw = compose(&outgoing, signer).ok()?.raw;
+    Some(OutgoingMail { from, to, raw })
 }
