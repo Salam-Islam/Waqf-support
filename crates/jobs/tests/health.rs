@@ -46,14 +46,20 @@ fn ac_p2_t18_health_names_audit_alarms() -> TestResult {
     Ok(())
 }
 
-/// P2-T10b : la sonde interne nomme l'écart du rapprochement et le rapprochement en panne.
+/// P2-T10b : la sonde interne nomme l'écart du rapprochement, le rapport incomplet et le rapprochement en panne.
 #[test]
 fn ac_p2_t10_health_names_reconcile_alarms() -> TestResult {
     let health = Health::default();
-    health.reconcile.set(store::reconcile::Latest { with_gaps: 1, failed: 0 });
+    health.reconcile.set(store::reconcile::Latest { with_gaps: 1, failed: 0, partial: 0, waiting: 0, overdue: 0 });
     assert_eq!(health.stalled(now()?), ["rapprochement_ecart"]);
-    health.reconcile.set(store::reconcile::Latest { with_gaps: 0, failed: 2 });
+    health.reconcile.set(store::reconcile::Latest { with_gaps: 0, failed: 2, partial: 0, waiting: 0, overdue: 0 });
     assert_eq!(health.stalled(now()?), ["rapprochement_en_panne"]);
+    health.reconcile.set(store::reconcile::Latest { with_gaps: 0, failed: 0, partial: 1, waiting: 0, overdue: 0 });
+    assert_eq!(health.stalled(now()?), ["rapprochement_incomplet"]);
+    health.reconcile.set(store::reconcile::Latest { waiting: 1, ..store::reconcile::Latest::default() });
+    assert_eq!(health.stalled(now()?), ["rapprochement_en_attente"]);
+    health.reconcile.set(store::reconcile::Latest { overdue: 1, ..store::reconcile::Latest::default() });
+    assert_eq!(health.stalled(now()?), ["rapprochement_en_retard"]);
     health.reconcile.set(store::reconcile::Latest::default());
     assert!(health.stalled(now()?).is_empty());
     health.reconcile.set_broken();
