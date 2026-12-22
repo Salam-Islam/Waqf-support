@@ -66,6 +66,11 @@ fn french(notice: Notice) -> Lines {
             "Votre compte de l'outil de support a été réactivé.",
             "Le compte d'un membre de l'équipe a été réactivé.",
         ),
+        Notice::SessionsClosed => (
+            "Sessions fermées par un administrateur",
+            "Un administrateur a fermé toutes vos sessions dans l'outil de support. Reconnectez-vous avec votre passkey.",
+            "Toutes les sessions d'un membre de l'équipe ont été fermées par un administrateur.",
+        ),
         Notice::MemberJoined => {
             let line = "Une personne invitée a créé son compte et rejoint l'équipe.";
             ("Nouvelle personne dans l'équipe", line, line)
@@ -136,6 +141,11 @@ fn arabic(notice: Notice) -> Lines {
         Notice::AccountEnabled => {
             ("إعادة تفعيل حساب", "أُعيد تفعيل حسابك في أداة الدعم.", "أُعيد تفعيل حساب أحد أعضاء الفريق.")
         }
+        Notice::SessionsClosed => (
+            "إغلاق الجلسات من قِبل مسؤول",
+            "أغلق أحد المسؤولين كل جلساتك في أداة الدعم. سجّل الدخول من جديد بمفتاح المرور.",
+            "أغلق أحد المسؤولين كل جلسات أحد أعضاء الفريق.",
+        ),
         Notice::MemberJoined => {
             let line = "أنشأ شخص مدعو حسابه وانضم إلى الفريق.";
             ("شخص جديد في الفريق", line, line)
@@ -199,6 +209,11 @@ fn english(notice: Notice) -> Lines {
             "Account re-enabled",
             "Your support tool account has been re-enabled.",
             "A team member's account has been re-enabled.",
+        ),
+        Notice::SessionsClosed => (
+            "Sessions closed by an administrator",
+            "An administrator closed all your sessions in the support tool. Sign in again with your passkey.",
+            "All sessions of a team member were closed by an administrator.",
         ),
         Notice::MemberJoined => {
             let line = "An invited person created their account and joined the team.";

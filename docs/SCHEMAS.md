@@ -995,4 +995,4 @@ modifier (D11 sans D10 refusé), de même pour publier (D14 sans D13). L'ancien 
 
 Huit droits sont marqués « clé » (D3, D11, D12, D16, D19 à D22) : la passkey doit être redemandée au moment du geste. Aujourd'hui,
 seuls les gestes de l'écran Équipe (D16) existent dans l'interface, et ils la redemandent (`ReauthPurpose::ManageTeam`), comme
-l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).
+l'ajout ou le retrait d'une passkey et le renouvellement des codes de secours. Un compte désactivé n'a aucun droit ; le réactiver ne ranime aucune session. Fermer les sessions d'un compte (P2-T21b) garde ses droits. Changer un rôle ou un droit en plus est audité et annoncé par email au membre concerné (§1, §4).
