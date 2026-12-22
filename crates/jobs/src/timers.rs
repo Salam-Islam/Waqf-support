@@ -65,14 +65,6 @@ impl Deadline {
         let Ok(cutoff) = now.checked_sub(delay) else { return Ok(Vec::new()) };
         repo.due_aged(status, cutoff, after, page).await
     }
-
-    fn done(self) -> &'static str {
-        match self {
-            Self::Wake => "demande reportée réveillée",
-            Self::AutoResolve => "demande en attente résolue à son échéance",
-            Self::AutoClose => "demande résolue fermée à son échéance",
-        }
-    }
 }
 
 /// Applique l'échéance à une demande. `false` : elle n'existe plus ou n'est plus due (réveillée à la main, client qui a
@@ -98,7 +90,7 @@ async fn deadline_pass(repo: &PgRepo, now: Timestamp, page: u16, kind: Deadline)
         for item in &due {
             match apply_one(repo, item.id, now, kind).await {
                 Ok(true) => {
-                    tracing::info!(conversation = %item.id, "{}", kind.done());
+                    tracing::info!(conversation = %item.id, ?kind, "échéance appliquée");
                     done.woken += 1;
                 }
                 Ok(false) => {}
