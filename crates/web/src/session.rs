@@ -161,7 +161,8 @@ pub(crate) fn unauthenticated(parts: &Parts, activity: Activity) -> Response {
         let next = path_and_query(parts.uri.path(), parts.uri.query());
         (StatusCode::SEE_OTHER, [(LOCATION, login_url(&next))]).into_response()
     } else {
-        StatusCode::UNAUTHORIZED.into_response()
+        // Dit au script de la page qu'il s'agit de la session, pas d'une ré-authentification refusée (401 aussi).
+        (StatusCode::UNAUTHORIZED, [("X-Waqf-Refused", "session")]).into_response()
     })
 }
 
