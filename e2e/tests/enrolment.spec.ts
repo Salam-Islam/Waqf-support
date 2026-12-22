@@ -1867,6 +1867,7 @@ const draftBody = (number: string) =>
   sql(`SELECT body FROM drafts d JOIN conversations c ON c.id = d.conversation_id WHERE c.number = ${number}`);
 
 test("ac_p1_t12_old_tab_keeps_the_newer_draft_e2e", async ({ browser }, info) => {
+  test.setTimeout(120_000); // chaque enregistrement attend 5 s, dans deux langues
   // Audit du 22 déc. 2026 (E2) : un agent commence une réponse au bureau, la termine ailleurs, puis revient au premier
   // onglet. Ni une frappe dans ce vieil onglet, ni son rechargement n'écrasent la version complète ; l'autre texte reste
   // à portée d'un bouton, dans les deux sens.
@@ -1923,6 +1924,7 @@ test("ac_p1_t12_old_tab_keeps_the_newer_draft_e2e", async ({ browser }, info) =>
 });
 
 test("ac_p1_t12_draft_resumed_after_a_change_warns_e2e", async ({ browser }, info) => {
+  test.setTimeout(120_000); // chaque enregistrement attend 5 s, dans deux langues
   // Audit du 22 déc. 2026 (E2) : brouillon repris alors que la demande a changé depuis : l'agent est averti, dans un
   // onglet neuf comme dans le même onglet rechargé, tant qu'il n'a pas retouché le texte.
   for (const [language, warning] of [["fr", "La demande a changé depuis ce brouillon"], ["ar", "تغيّر الطلب منذ هذه المسودة"]] as const) {
@@ -2717,6 +2719,8 @@ test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info
        FROM conversations c WHERE c.number = ${number}`);
   const { context, tab } = await signedInTab(browser, info, { language: "fr" });
   await tab.goto(`/c/WS-${number}`);
+  // Relecture de fond : elle ne prolonge pas la session et ne marque aucune mention lue (audit du 22 déc. 2026).
+  const reread = tab.waitForRequest((r) => r.url().endsWith(`/c/WS-${number}`) && r.headers()["hx-request"] === "true");
   const badge = tab.locator(".message-outbound .badge-delivery").last();
   await expect(badge).toHaveText("en file d'envoi");
   await tab.getByLabel("Répondre au contact").fill("brouillon gardé");
@@ -2724,6 +2728,7 @@ test("ac_p1_t20_delivery_badge_updates_without_reload", async ({ browser }, info
   sql(`UPDATE messages SET delivery = 'sent' FROM conversations c
        WHERE messages.conversation_id = c.id AND c.number = ${number} AND messages.kind = 'public_reply'`);
   await expect(badge).toHaveText("envoyée", { timeout: 15000 });
+  expect((await reread).headers()["x-waqf-background"]).toBe("1");
   await expect(tab.locator("#delivery-news[role=status]")).toHaveText("envoyée");
   expect(await tab.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
   await expect(tab.getByLabel("Répondre au contact")).toHaveValue("brouillon gardé");
