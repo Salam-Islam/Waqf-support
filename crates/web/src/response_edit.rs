@@ -16,12 +16,12 @@ use domain::response_actions::{MacroActions, MacroAssign};
 use domain::response_passage::{self, PassageEdit, PassageRow, PassageState};
 use domain::{Locale, ResponseId};
 use store::agents::Assignable;
-use store::responses::{self, Editor, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise};
+use store::responses::{self, NewOrigin, Response as Stored, ResponseState, ResponsesError, Revise};
 use store::tags::{CatalogueTag, TagState};
 
 use crate::admin_tags::field;
 use crate::conversation_page::{LANGUAGES, tag_label};
-use crate::responses_page::{internal, rights, translation};
+use crate::responses_page::{Rights, internal, translation};
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 /// Une langue de la page : son texte en vigueur, et la saisie refusée s'il y en a une.
@@ -187,6 +187,7 @@ pub(crate) enum Shown {
 pub(crate) async fn show(
     state: &AppState,
     headers: &HeaderMap,
+    rights: &Rights,
     id: ResponseId,
     status: StatusCode,
     shown: Shown,
@@ -201,17 +202,12 @@ pub(crate) async fn show(
         Shown::Refused(lang, refused) => (Some((lang, refused)), None),
         Shown::Alert(key) => (None, Some(key)),
     };
-    let (reply, kb) = match rights(state, headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let read = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         let response = responses::get(&mut conn, id).await?;
         let owner = store::agents::display_name(&mut conn, response.owner).await?.unwrap_or_default();
         // Noms des comptes : choix du responsable (rédacteur) et assignation d'une macro (qui peut la modifier).
-        let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
-        let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+        let can_manage = rights.editor().may_edit(response.scope, response.official, response.owner);
         let agents = if can_manage { store::agents::assignable(&mut conn).await? } else { Vec::new() };
         let catalogue = if can_manage {
             store::tags::list(&mut conn).await.map_err(|_| ResponsesError::Corrupt)?
@@ -225,7 +221,6 @@ pub(crate) async fn show(
         Err(ResponsesError::UnknownResponse) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return internal(&error),
     };
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let origin = response.source_lang;
     let origin_revision = response.revisions.iter().find(|r| r.lang == origin).map(|r| r.revision);
     let first: Vec<String> = LANGUAGES.iter().take(3).map(|(code, _)| (*code).to_owned()).collect();
@@ -269,7 +264,7 @@ pub(crate) async fn show(
             Block { code, name, revision, origin, body, email, title, stale, refused, passages, may_lead }
         })
         .collect();
-    let can_manage = editor.may_edit(response.scope, response.official, response.owner);
+    let can_manage = rights.editor().may_edit(response.scope, response.official, response.owner);
     let can_edit = response.state == ResponseState::Active && can_manage;
     let (year, month, day) = utc_date(response.verified_at.as_unix_micros());
     let mut res = with_csrf(state, headers, |tr, csrf_token| {
@@ -292,7 +287,7 @@ pub(crate) async fn show(
             addable,
             verified: format!("{year:04}-{month:02}-{day:02}"),
             can_manage,
-            kb_manage: kb.is_some() && response.state == ResponseState::Active,
+            kb_manage: rights.kb.is_some() && response.state == ResponseState::Active,
             agents,
             alert,
             macro_form,
@@ -308,6 +303,7 @@ pub(crate) async fn show(
 /// est ignoré.
 pub(crate) async fn page(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path(id): Path<String>,
     uri: Uri,
@@ -316,7 +312,7 @@ pub(crate) async fn page(
     let query = uri.query().unwrap_or_default().as_bytes();
     let adding = Some(field(query, "add")).filter(|code| !code.is_empty());
     let shown = adding.map_or(Shown::Plain, Shown::Adding);
-    show(&state, &headers, id, StatusCode::OK, shown).await
+    show(&state, &headers, &rights, id, StatusCode::OK, shown).await
 }
 
 /// Numéro de révision d'un champ caché : vide = aucun.
@@ -327,14 +323,11 @@ fn number(form: &[u8], name: &str) -> Result<Option<u32>, ()> {
 
 pub(crate) async fn revise(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path(id): Path<String>,
     form: Bytes,
 ) -> Response {
-    let (reply, kb) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     // Langues proposées par la page seulement (au plus `LANGUAGES`, sous `RESPONSE_LANGUAGES_MAX`).
     let code = field(&form, "lang");
@@ -347,7 +340,7 @@ pub(crate) async fn revise(
     let (body, email, title) = (field(&form, "body"), field(&form, "email"), field(&form, "title"));
     let refuse = |status, error| {
         let refused = Refused { error, body: body.clone(), email: email.clone(), title: title.clone() };
-        show(&state, &headers, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
+        show(&state, &headers, &rights, id, status, Shown::Refused(lang.as_str().to_owned(), refused))
     };
     let translation = match translation(&state, &body, &email) {
         Ok(translation) => translation,
@@ -368,10 +361,9 @@ pub(crate) async fn revise(
         },
     };
     let change = Revise { lang, expected, translation, source_revision: source, passage_sources: None, title };
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::revise(&mut conn, editor, id, &change, state.clock.now()).await
+        responses::revise(&mut conn, rights.editor(), id, &change, state.clock.now()).await
     };
     let conflict = |key| refuse(StatusCode::CONFLICT, ("responses-field-body", key));
     match done.await {
@@ -390,14 +382,11 @@ pub(crate) async fn revise(
 /// celle de ce passage change. Refusé si la langue ou l'original ont changé depuis la lecture (`expected`, `source`).
 pub(crate) async fn passage(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path(id): Path<String>,
     form: Bytes,
 ) -> Response {
-    let (reply, kb) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let code = field(&form, "lang");
     let known = LANGUAGES.iter().any(|(c, _)| *c == code);
@@ -418,7 +407,7 @@ pub(crate) async fn passage(
     ) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    let alert = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
     if let PassageEdit::Write(text) = &edit
         && response_passage::count(text) != 1
     {
@@ -465,10 +454,9 @@ pub(crate) async fn passage(
         passage_sources: Some(sources),
         title: current.title.clone(),
     };
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
-        responses::revise(&mut conn, editor, id, &change, state.clock.now()).await
+        responses::revise(&mut conn, rights.editor(), id, &change, state.clock.now()).await
     };
     match done.await {
         Ok(_) => {
@@ -490,14 +478,11 @@ pub(crate) async fn passage(
 /// lues de cette langue (`expected`) et de l'original (`source`).
 pub(crate) async fn origin(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path(id): Path<String>,
     form: Bytes,
 ) -> Response {
-    let (reply, kb) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let Ok(id) = ResponseId::parse(&id) else { return StatusCode::NOT_FOUND.into_response() };
     let code = field(&form, "lang");
     let known = LANGUAGES.iter().any(|(c, _)| *c == code);
@@ -506,17 +491,16 @@ pub(crate) async fn origin(
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let alert = |status, key| show(&state, &headers, id, status, Shown::Alert(key));
+    let alert = |status, key| show(&state, &headers, &rights, id, status, Shown::Alert(key));
     // Titre de la réponse dans sa nouvelle langue d'origine (P1-T21f5) : jamais un titre écrit dans une autre langue.
     let Ok(title) = ResponseTitle::parse(&field(&form, "title")) else {
         return alert(StatusCode::UNPROCESSABLE_ENTITY, "responses-error-origin-title").await;
     };
-    let editor = kb.as_ref().map_or(Editor::Agent(&reply), Editor::Kb);
     let done = async {
         let mut conn = state.pool.acquire().await.map_err(ResponsesError::from)?;
         responses::set_origin(
             &mut conn,
-            editor,
+            rights.editor(),
             id,
             &NewOrigin { lang, expected_origin: source, expected, title },
             state.clock.now(),

@@ -20,7 +20,7 @@ use store::tags::{CatalogueTag, TagState};
 use crate::conversation_page::{LANGUAGES, tag_label};
 use crate::i18n::Tr;
 
-use crate::responses_page::{internal, rights};
+use crate::responses_page::{Rights, internal};
 use crate::{AppState, no_store};
 
 /// Prénom d'un nom affiché : son premier mot, s'il ressemble à un prénom. Le nom d'un contact vient de l'en-tête
@@ -89,10 +89,12 @@ fn contact_language(context: &InsertContext) -> Option<Locale> {
     context.language.as_deref().and_then(|code| Locale::parse(code).ok())
 }
 
-pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
-    if let Err(res) = rights(&state, &headers).await {
-        return *res;
-    }
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    _: Rights,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
     let ui = state.i18n.negotiate(&headers).lang().to_owned();
     let Ok(number) = ConversationNumber::parse(&number, &state.settings.conversation_prefix) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -155,14 +157,11 @@ fn chosen(uri: &Uri) -> Result<Option<String>, ()> {
 
 pub(crate) async fn insert(
     State(state): State<AppState>,
+    rights: Rights,
     headers: HeaderMap,
     Path((number, id)): Path<(String, String)>,
     uri: Uri,
 ) -> Response {
-    let (reply, _) = match rights(&state, &headers).await {
-        Ok(rights) => rights,
-        Err(res) => return *res,
-    };
     let prefix = &state.settings.conversation_prefix;
     let (Ok(number), Ok(id)) = (ConversationNumber::parse(&number, prefix), ResponseId::parse(&id)) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -173,7 +172,7 @@ pub(crate) async fn insert(
             return Err(ResponsesError::UnknownResponse);
         };
         let response = responses::get(&mut conn, id).await?;
-        let agent = store::agents::display_name(&mut conn, reply.agent()).await?;
+        let agent = store::agents::display_name(&mut conn, rights.agent()).await?;
         let catalogue = store::tags::list(&mut conn).await.map_err(|error| {
             tracing::error!(%error, "réponse : catalogue des étiquettes illisible");
             ResponsesError::Corrupt

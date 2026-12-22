@@ -6,7 +6,6 @@
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::authz::can_assign;
@@ -17,7 +16,7 @@ use domain::{AgentId, TagId, Timestamp, limits};
 use store::conversation::{Change, PgRepo, RepoError};
 use store::tags::TagState;
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, no_store};
 
 /// Le geste demandé, et sa cible.
@@ -144,15 +143,12 @@ async fn one(
     }
 }
 
-pub(crate) async fn post(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "lot : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
+pub(crate) async fn post(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if can_assign(&principal).is_err() {
         return StatusCode::FORBIDDEN.into_response();
     }

@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::{CanAssign, CanReception, can_assign, can_reception};
@@ -20,7 +19,7 @@ use store::reply::find;
 
 use crate::conversation_page::known_language;
 use crate::inbox::{conversation_location, conversation_refresh};
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, no_store};
 
 #[derive(Clone, Copy)]
@@ -81,43 +80,64 @@ fn status(state: &AppState, headers: &HeaderMap, code: StatusCode, id: &str) -> 
     no_store((code, state.i18n.negotiate(headers).msg(id)).into_response())
 }
 
-pub(crate) async fn assign(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
-    run(Kind::Assign, state, headers, number, form).await
+pub(crate) async fn assign(
+    state: State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Assign, state, signed, headers, number, form).await
 }
 
 pub(crate) async fn set_status(
     state: State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     number: Path<String>,
     form: Bytes,
 ) -> Response {
-    run(Kind::Status, state, headers, number, form).await
+    run(Kind::Status, state, signed, headers, number, form).await
 }
 
 pub(crate) async fn set_priority(
     state: State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     number: Path<String>,
     form: Bytes,
 ) -> Response {
-    run(Kind::Priority, state, headers, number, form).await
+    run(Kind::Priority, state, signed, headers, number, form).await
 }
 
 pub(crate) async fn set_language(
     state: State<AppState>,
+    signed: Signed,
     headers: HeaderMap,
     number: Path<String>,
     form: Bytes,
 ) -> Response {
-    run(Kind::Language, state, headers, number, form).await
+    run(Kind::Language, state, signed, headers, number, form).await
 }
 
-pub(crate) async fn tag(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
-    run(Kind::Tag, state, headers, number, form).await
+pub(crate) async fn tag(
+    state: State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Tag, state, signed, headers, number, form).await
 }
 
-pub(crate) async fn untag(state: State<AppState>, headers: HeaderMap, number: Path<String>, form: Bytes) -> Response {
-    run(Kind::Untag, state, headers, number, form).await
+pub(crate) async fn untag(
+    state: State<AppState>,
+    signed: Signed,
+    headers: HeaderMap,
+    number: Path<String>,
+    form: Bytes,
+) -> Response {
+    run(Kind::Untag, state, signed, headers, number, form).await
 }
 
 /// Ligne d'audit de « pas un spam » (sans détail) ou de la langue corrigée (son code) : l'agent et la conversation.
@@ -150,20 +170,13 @@ enum Outcome {
 async fn run(
     kind: Kind,
     State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
     headers: HeaderMap,
     Path(number): Path<String>,
     form: Bytes,
 ) -> Response {
     let prefix = &state.settings.conversation_prefix;
     let Ok(number) = ConversationNumber::parse(&number, prefix) else { return StatusCode::NOT_FOUND.into_response() };
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "tri : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
     let Ok(cap) = can_assign(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let Some((expected, value, next)) = fields(&form) else { return StatusCode::BAD_REQUEST.into_response() };
     // Demande suivante : seulement après résoudre, reporter ou spam (la demande quitte d'ordinaire la vue ; « Mes
