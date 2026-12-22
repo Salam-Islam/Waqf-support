@@ -53,9 +53,7 @@ impl Capture {
     /// Les lignes « passage » écrites depuis le dernier appel : chaque ligne est la liste de ses champs, dans l'ordre
     /// alphabétique. La durée dépend de la machine : un nombre entier de millisecondes y est remplacé par `ms`.
     pub fn passes(&self) -> Vec<Vec<(String, String)>> {
-        let Ok(mut lines) = self.0.lock() else { return Vec::new() };
-        let taken = std::mem::take(&mut *lines);
-        let passes = taken.into_iter().filter(|line| line.get("message").is_some_and(|m| m == "passage"));
+        let passes = self.messages("passage").into_iter();
         let whole = |name: &str, value: String| match value.parse::<u64>() {
             Ok(_) if name == "duration_ms" => "ms".to_owned(),
             _ => value,
@@ -70,6 +68,13 @@ impl Capture {
                     .collect()
             })
             .collect()
+    }
+
+    /// Toutes les lignes écrites depuis le dernier appel ; celles de message `message` sont rendues, les autres oubliées.
+    pub fn messages(&self, message: &str) -> Vec<Line> {
+        let Ok(mut lines) = self.0.lock() else { return Vec::new() };
+        let taken = std::mem::take(&mut *lines);
+        taken.into_iter().filter(|line| line.get("message").is_some_and(|m| m == message)).collect()
     }
 }
 

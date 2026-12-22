@@ -24,6 +24,7 @@ pub mod passkeys;
 pub mod presence;
 pub mod realtime;
 pub mod recipient;
+pub mod reconcile;
 pub mod recovery;
 pub mod reply;
 pub mod reply_files;

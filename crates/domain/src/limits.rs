@@ -46,6 +46,19 @@ pub const CANARY_POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const CANARY_VERDICT_WINDOW: Duration = Duration::from_hours(2);
 /// Email canari : les sondes plus vieilles (7 jours) sont supprimées (table bornée : une sonde par heure et par boîte).
 pub const CANARY_KEEP: Duration = Duration::from_hours(168);
+/// Rapprochement de chaque boîte avec le registre des emails reçus (P2-T10b) : un rapport par boîte et par période, sur
+/// les emails arrivés dans la boîte depuis le début de la veille (la recherche IMAP `SINCE` compte en jours).
+pub const RECONCILE_PERIOD: Duration = Duration::from_hours(24);
+/// Rapprochement : pause entre deux passages de la tâche (un rapport impossible est retenté au passage suivant).
+pub const RECONCILE_POLL_INTERVAL: Duration = Duration::from_hours(1);
+/// Rapprochement : UID lus au plus par dossier et par rapport ; au-delà, le rapport est impossible (et le dit).
+pub const RECONCILE_MAX_UIDS: usize = 2_000;
+/// Rapprochement : écarts gardés au plus par sorte et par rapport (les nombres, eux, sont exacts jusqu'à cette borne).
+pub const RECONCILE_MAX_GAPS: u32 = 200;
+/// Rapprochement : un email stocké sans issue depuis moins longtemps que cela est en cours de traitement, pas en écart.
+pub const RECONCILE_UNPROCESSED_GRACE: Duration = Duration::from_hours(1);
+/// Rapprochement : les rapports plus vieux (90 jours) sont supprimés, avec leurs écarts (table bornée).
+pub const RECONCILE_KEEP: Duration = Duration::from_hours(2_160);
 /// Brouillon d'une réponse (P1-T12f) : oublié 30 jours après son dernier enregistrement.
 pub const DRAFT_KEEP: Duration = Duration::from_hours(720);
 /// Brouillons oubliés par passage de purge, au plus (la suite au passage suivant).

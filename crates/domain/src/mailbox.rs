@@ -171,6 +171,23 @@ pub enum SourceError {
     /// Le secret de la boîte est illisible (fichier, droits, encodage) : jamais sa valeur.
     #[error("secret de la boîte illisible")]
     SecretUnavailable,
+    /// Rapprochement (P2-T10b) : plus d'emails sur la période que `RECONCILE_MAX_UIDS`.
+    #[error("trop d'emails dans le dossier pour un rapprochement")]
+    TooMany,
+}
+
+impl SourceError {
+    /// Code court sans donnée personnelle, écrit dans un rapport de rapprochement impossible (P2-T10b).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::AuthFailed => "auth_failed",
+            Self::FolderMissing => "folder_missing",
+            Self::Protocol | Self::UidValidityMismatch => "protocol",
+            Self::SecretUnavailable => "secret_unavailable",
+            Self::TooMany => "too_many",
+        }
+    }
 }
 
 /// Pourquoi un email est rejeté avant d'être stocké (EMAIL §2, étape 1) : inscrit au registre, jamais traité.
