@@ -163,6 +163,87 @@ async fn ac_p1_t9_settle_after_client_message_keeps_request_open() -> TestResult
     Ok(())
 }
 
+/// `n` autres réponses au résultat inconnu dans une boîte à elles, `mailbox`, finies à `dead_at` (µs).
+async fn more_unknown(pool: &PgPool, mailbox: &str, n: i32, dead_at: i64) -> TestResult {
+    sqlx::query(
+        "WITH b AS (INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, sent_copy, sent_folder)
+                    VALUES ($1 || '@example.org', $1 || '.example.org', 'imap.example.org', 993, 'smtp.example.org', 587,
+                            'mailbox-' || $1, 'server', 'Sent') RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+                    SELECT '0190a8f0-0000-7000-8000-0000000000d1', b.id, 'email', 'open', now() FROM b RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT c.id, 'public_reply', '0190a8f0-0000-7000-8000-00000000000a', 'Salam', 'failed'
+                    FROM c, generate_series(1, $2) RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at, attempts, send_error, dead_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'epoch', 'epoch', 1, 'unknown_result',
+                'epoch'::timestamptz + $3 * interval '1 microsecond' FROM m",
+    )
+    .bind(mailbox)
+    .bind(n)
+    .bind(dead_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T8) : une boîte injoignable, avec plus de résultats inconnus qu'un passage n'en contrôle, tous
+/// plus anciens, ne prend pas la place des autres boîtes.
+#[tokio::test]
+async fn ac_p1_t9c_settle_unreachable_mailbox_does_not_starve_others() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    more_unknown(&pool, "autre", 25, T0 - 600 * SECOND).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Ok(true)]);
+    let connect = |mailbox: &MailboxConfig| {
+        if mailbox.reply_domain.starts_with("autre") { Err(SourceError::Unavailable) } else { Ok(Shared(&folder)) }
+    };
+    let settled = settle_unknown(&app, connect, Timestamp::from_unix_micros(T0 + 61 * SECOND)?).await?;
+    assert_eq!(settled, Settled { found: 1, absent: 0, deferred: 19 });
+    let sent: String = sqlx::query_scalar("SELECT delivery::text FROM messages WHERE id = $1::uuid")
+        .bind(MESSAGE)
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(sent, "sent");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T8) : une ligne que la base refuse d'écrire est reportée et les suivantes sont contrôlées ; une
+/// panne de la base arrête le passage.
+#[tokio::test]
+async fn ac_p1_t9c_settle_continues_after_a_refused_write() -> TestResult {
+    for (sqlstate, outage) in [("55P03", false), ("23514", false), ("57P01", true)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool).await?;
+        more_unknown(&pool, "autre", 2, T0 + SECOND).await?;
+        // Le message de la première boîte, le plus ancien, ne s'écrit ni « envoyé » ni « absent ».
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'refus de test' USING ERRCODE = '{sqlstate}'; END $$;
+             CREATE TRIGGER refuse_sent BEFORE UPDATE ON messages FOR EACH ROW WHEN (OLD.id = '{MESSAGE}') EXECUTE FUNCTION refuse();
+             CREATE TRIGGER refuse_absent BEFORE UPDATE ON outbox FOR EACH ROW WHEN (OLD.message_id = '{MESSAGE}') EXECUTE FUNCTION refuse();"
+        )))
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        let connect = |folder| move |_: &MailboxConfig| Ok::<_, SourceError>(Shared(folder));
+        let now = Timestamp::from_unix_micros(T0 + 62 * SECOND)?;
+        // Un « trouvé » refusé par la base, puis (« absent » refusé) au second passage.
+        let first = Folder::new(vec![Ok(true), Ok(true), Ok(false)]);
+        let result = settle_unknown(&app, connect(&first), now).await;
+        if outage {
+            assert!(result.is_err(), "{sqlstate}");
+            assert_eq!(first.searched().len(), 1, "le passage s'arrête");
+            continue;
+        }
+        assert_eq!(result?, Settled { found: 1, absent: 1, deferred: 1 }, "{sqlstate}");
+        let second = Folder::new(vec![Ok(false)]);
+        let settled = settle_unknown(&app, connect(&second), now).await?;
+        assert_eq!(settled, Settled { found: 0, absent: 0, deferred: 1 }, "{sqlstate}");
+    }
+    Ok(())
+}
+
 const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
 
 /// Actions d'une macro jointes à la réponse : « m'assigner » et « résoudre ».

@@ -541,7 +541,8 @@ pub struct Unsettled {
 /// Les contrôles dus (P1-T9c4b, EMAIL §4.4) : la DERNIÈRE ligne d'outbox du message est terminée en `unknown_result`, le
 /// message est toujours en échec (un renvoi humain l'a sinon remis en file), la boîte dépose elle-même la copie
 /// (`sent_copy = server`, dossier réglé), et le prochain contrôle est échu : 1, 5 puis 15 min après la fin de la ligne
-/// (`SETTLE_CHECK_DELAYS_SECS`), pas plus d'un jour après (`SETTLE_GIVE_UP_SECS`).
+/// (`SETTLE_CHECK_DELAYS_SECS`), pas plus d'un jour après (`SETTLE_GIVE_UP_SECS`). Les boîtes sont servies tour à tour : une
+/// boîte injoignable ne prend pas toutes les places.
 pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Unsettled>, RepoError> {
     let delays: Vec<i64> = limits::SETTLE_CHECK_DELAYS_SECS
         .iter()
@@ -561,7 +562,7 @@ pub async fn unsettled(pool: &PgPool, now: Timestamp, max: u32) -> Result<Vec<Un
            AND b.enabled AND b.sent_copy = 'server' AND b.sent_folder IS NOT NULL
            AND o.dead_at + ($4::bigint[])[o.settle_checks + 1] * interval '1 second' <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
            AND o.dead_at + $5::bigint * interval '1 second' > ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
-         ORDER BY o.dead_at, o.id LIMIT $2",
+         ORDER BY row_number() OVER (PARTITION BY b.id ORDER BY o.dead_at, o.id), o.dead_at, o.id LIMIT $2",
     )
     .bind(now.as_unix_micros())
     .bind(i64::from(max))

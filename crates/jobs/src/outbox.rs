@@ -24,7 +24,7 @@ use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::mailboxes::{MailboxConfig, MailboxError};
-use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile};
+use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile, Unsettled};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
@@ -351,7 +351,8 @@ pub struct Settled {
     pub found: u32,
     /// Contrôle fait, copie absente : compté, le message reste en échec.
     pub absent: u32,
-    /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) : rien n'a changé.
+    /// Contrôle impossible (dossier inconnu, serveur injoignable, boîte ou identifiant illisible) ou que la base n'a pas
+    /// pu noter : rien n'a changé.
     pub deferred: u32,
 }
 
@@ -367,10 +368,20 @@ impl Settled {
     }
 }
 
+/// Note l'issue d'un contrôle mené au bout. `false` : le message n'était plus à régler.
+async fn record_check(pool: &PgPool, item: &Unsettled, present: bool, now: Timestamp) -> Result<bool, RepoError> {
+    if present {
+        return send::settle_sent(pool, CanRecordSend::for_send_worker(), item, now).await;
+    }
+    send::record_absent(pool, item).await?;
+    Ok(true)
+}
+
 /// Règle les résultats d'envoi inconnus d'après « Envoyés » (T9c4b, EMAIL §4.4), au plus `SETTLE_BATCH_MAX` par passage.
 /// La tâche ne conclut « envoyé » que sur un « trouvé » : une erreur (dossier inconnu, réseau) laisse tout inchangé et le
 /// contrôle est refait au passage suivant ; une copie absente après les trois contrôles laisse le message en échec, et
-/// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage.
+/// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage ;
+/// seule une panne de la base l'arrête.
 /// `connect` ouvre la source IMAP d'une boîte (elle lit son secret) ; l'identifiant cherché est celui que l'application
 /// a écrit (`<message>@domaine-de-réponse`), reparsé avant d'entrer dans la commande IMAP.
 /// Puis les actions de macro des réponses parties, pas encore exécutées, sont reprises (`macro_actions::catch_up`) :
@@ -417,15 +428,17 @@ where
             continue;
         };
         match source.has_message_id(&id).await {
-            Ok(true) => {
-                if send::settle_sent(pool, CanRecordSend::for_send_worker(), &item, now).await? {
-                    report.found += 1;
+            Ok(present) => match record_check(pool, &item, present, now).await {
+                Ok(true) if present => report.found += 1,
+                Ok(true) => report.absent += 1,
+                Ok(false) => {}
+                Err(error) if error.is_outage() => return Err(error.into()),
+                Err(error) => {
+                    // Cette ligne seule attend le passage suivant : elle ne prive pas les autres de leur contrôle.
+                    tracing::warn!(%error, "contrôle d'Envoyés non noté, nouvel essai au passage suivant");
+                    report.deferred += 1;
                 }
-            }
-            Ok(false) => {
-                send::record_absent(pool, &item).await?;
-                report.absent += 1;
-            }
+            },
             Err(error) => {
                 // Sans identifiant ni adresse : seule la cause. Cette boîte n'est plus sollicitée à ce passage.
                 tracing::warn!(%error, "contrôle d'Envoyés impossible");
