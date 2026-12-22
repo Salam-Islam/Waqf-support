@@ -165,8 +165,9 @@ fn ws(n: i64) -> String {
     format!("WS-{n}")
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_search_requires_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_search_requires_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (status, _) = get(&app, "/search", None, "fr").await?;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -178,8 +179,9 @@ async fn ac_p1_t21_search_requires_session(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_search_rejects_bad_parameters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_search_rejects_bad_parameters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     for uri in ["/search?by=mosque", "/search?by=", "/search?period=7d", "/search?by=tag&by=person"] {
@@ -204,8 +206,9 @@ async fn ac_p1_t21_search_rejects_bad_parameters(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_search_groups_one_way_at_a_time(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_search_groups_one_way_at_a_time() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "salma@example.org", "agent").await?;
     let other = signed_in(&app, &pool, "yanis@example.org", "agent").await?;
@@ -283,8 +286,9 @@ async fn ac_p1_t21_search_groups_one_way_at_a_time(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_search_reachable_from_queue_and_palette(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_search_reachable_from_queue_and_palette() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     let (_, html) = get(&app, "/inbox?view=mine", Some(&agent), "fr").await?;
@@ -304,8 +308,9 @@ fn shown(html: &str) -> Vec<String> {
     out
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t5_search_page_normalizes_and_filters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t5_search_page_normalizes_and_filters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     let arabic = conv(&pool, "Bilal", "وقت الأَذان في المَسْجِد", None, Some("ar"), 60).await?;
@@ -326,8 +331,9 @@ async fn ac_p2_t5_search_page_normalizes_and_filters(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t5_search_page_refuses_bad_filters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t5_search_page_refuses_bad_filters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     conv(&pool, "Omar", "Écran", None, Some("fr"), 60).await?;
@@ -355,8 +361,9 @@ fn url_encode(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t5_search_page_nothing_to_search(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t5_search_page_nothing_to_search() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     conv(&pool, "Omar", "Écran", None, Some("fr"), 60).await?;

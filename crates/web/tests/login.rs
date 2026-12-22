@@ -109,8 +109,9 @@ fn junk_assertion(login_id: &str, cred_id: &str) -> String {
     )
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_login_unknown_email_indistinguishable(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_unknown_email_indistinguishable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent_with_passkey(&pool, "aicha@example.org").await?;
     let app = app(&pool)?;
     let csrf = login_page(&app, "/login").await?;
@@ -153,8 +154,9 @@ async fn ac_p0_t8b_login_unknown_email_indistinguishable(pool: PgPool) -> R<()> 
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_login_rate_limited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_rate_limited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent_with_passkey(&pool, "aicha@example.org").await?;
     let app = app(&pool)?;
     let csrf = login_page(&app, "/login").await?;
@@ -183,8 +185,9 @@ async fn ac_p0_t8b_login_rate_limited(pool: PgPool) -> R<()> {
 
 /// Relecture de sécurité de P0 (M1) : un /48 IPv6 (ou un /24 IPv4) ne dépasse pas `LOGIN_MAX_ATTEMPTS_PER_PREFIX`
 /// tentatives par fenêtre, même réparties sur ses /64 ; un autre réseau n'est pas touché.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_login_rate_limited_per_prefix(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_rate_limited_per_prefix() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let csrf = login_page(&app, "/login").await?;
     let options = |ip: &str| post("/login/options", &csrf, ip, r#"{"email":"inconnu@example.org"}"#);
@@ -219,8 +222,9 @@ fn ac_p0_t8b_login_returns_to_relative_path_only() {
     }
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_login_page_keeps_only_relative_next(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_page_keeps_only_relative_next() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, _, html) = login_page(&app, "/login?next=%2Fconversations%2F42").await?;
     assert!(html.contains(r#"data-next="/conversations/42""#), "{html}");
@@ -231,8 +235,9 @@ async fn ac_p0_t8b_login_page_keeps_only_relative_next(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte : les refus de la connexion (401, 429) sont traduits (Fluent), dans la langue du visiteur,
 /// sans rien révéler de plus (même texte que l'adresse existe ou non, vérifié plus haut).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_login_errors_translated(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_errors_translated() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let csrf = login_page(&app, "/login").await?;
     let finish = |lang: &str| -> R<Request<Body>> {

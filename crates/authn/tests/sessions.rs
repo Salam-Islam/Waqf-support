@@ -54,8 +54,9 @@ async fn usable(conn: &mut PgConnection, hash: &SessionHash, now: Timestamp) -> 
     Ok(authn::authenticate(conn, hash, now).await?.is_some())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_session_expires_after_idle(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_session_expires_after_idle() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     let start = at(NOW)?;
@@ -73,8 +74,9 @@ async fn ac_p0_t8b_session_expires_after_idle(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_session_expires_after_7_days(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_session_expires_after_7_days() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     let start = at(NOW)?;
@@ -102,8 +104,9 @@ async fn ac_p0_t8b_session_expires_after_7_days(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_disabled_agent_loses_sessions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_disabled_agent_loses_sessions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, other) = (agent(&pool, "a@example.org").await?, agent(&pool, "b@example.org").await?);
     let mut conn = app_rw(&pool).await?;
     let hash = open(&mut conn, 1, id, at(NOW)?).await?;
@@ -126,8 +129,9 @@ async fn ac_p0_t8b_disabled_agent_loses_sessions(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_sessions_per_agent_bounded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_sessions_per_agent_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     let max = u8::try_from(limits::SESSIONS_PER_AGENT_MAX)?;
@@ -148,8 +152,9 @@ async fn ac_p0_t8b_sessions_per_agent_bounded(pool: PgPool) -> R<()> {
 }
 
 /// Demande de l'architecte (relecture de #39) : une session d'un compte désactivé n'enregistre plus d'activité.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_disabled_agent_session_not_touched(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_disabled_agent_session_not_touched() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid")
@@ -171,8 +176,9 @@ async fn ac_p0_t8b_disabled_agent_session_not_touched(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte (T8b3) : la session ouverte par un code de récupération ne sert qu'à ajouter une passkey.
 /// `authenticate` la refuse, donc toute route qui exige un agent authentifié ; seule `can_add_passkey` l'accepte.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_recovery_session_restricted(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_session_restricted() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     sqlx::query("INSERT INTO agent_recovery_codes (agent_id, code_hash) VALUES ($1::uuid, sha256($2))")
@@ -225,8 +231,9 @@ async fn ac_p0_t8b_recovery_session_restricted(pool: PgPool) -> R<()> {
 
 /// P1-T12e3 : droits de l'auteur d'actions de macro en file, relus sur son compte : actif, droit de tri selon le rôle ;
 /// observateur, pas de droit de tri ; désactivé ou inconnu, rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_queued_actor_read_from_account(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_queued_actor_read_from_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org").await?;
     let mut conn = app_rw(&pool).await?;
     let actor = authn::for_queued_actions(&mut conn, id).await?.ok_or("compte actif")?;
@@ -246,8 +253,9 @@ async fn ac_p1_t12_queued_actor_read_from_account(pool: PgPool) -> R<()> {
 
 /// P5-T14c1 : le `Principal` d'une session porte les droits en plus actifs à `now`, relus à chaque requête : un droit
 /// arrivé à sa fin ne donne plus rien ; une combinaison incohérente en base (D11 sans D10) ne donne aucun `Principal`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_session_carries_active_grants(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_session_carries_active_grants() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::rights::Right;
     let id = agent(&pool, "a@example.org").await?;
     let admin = agent(&pool, "b@example.org").await?;

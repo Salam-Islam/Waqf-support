@@ -98,8 +98,9 @@ async fn inbound(pool: &PgPool, number: i64, body: &str, mismatch: bool, suspici
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8b_body_is_text_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8b_body_is_text_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;
@@ -113,8 +114,9 @@ async fn ac_p1_t8b_body_is_text_only(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8b_arabic_body_dir_auto(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8b_arabic_body_dir_auto() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "مواقيت الصلاة", "open", None).await?;
@@ -127,8 +129,9 @@ async fn ac_p1_t8b_arabic_body_dir_auto(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8b_warnings_shown(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8b_warnings_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Compte", "open", None).await?;
@@ -143,8 +146,9 @@ async fn ac_p1_t8b_warnings_shown(pool: PgPool) -> R<()> {
 }
 
 /// Audit du 7 déc. (S1) : le message rattaché sans expéditeur prouvé porte son propre avertissement, une seule fois.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_unverified_attach_warning_shown(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t5_unverified_attach_warning_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;
@@ -157,8 +161,9 @@ async fn ac_p1_t5_unverified_attach_warning_shown(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8b_unknown_number_404(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8b_unknown_number_404() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
@@ -174,8 +179,9 @@ async fn ac_p1_t8b_unknown_number_404(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8b_message_bounded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8b_message_bounded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Long", "open", None).await?;
@@ -195,8 +201,9 @@ async fn ac_p1_t8b_message_bounded(pool: PgPool) -> R<()> {
 }
 
 /// AC-RBAC-1-1, côté page : un `viewer` ne voit aucune action sur la page entière.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8_viewer_cannot_see_reply_button() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;
@@ -243,8 +250,9 @@ async fn ac_p1_t8_viewer_cannot_see_reply_button(pool: PgPool) -> R<()> {
 
 /// P1-T8c : la page d'une demande dit laquelle elle montre (le flux `/events` ne donne que cet identifiant), chaque
 /// message porte un `id` stable pour la fusion, et une zone annonce ce qui arrive pendant la lecture.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_open_request_names_itself_for_live_reads(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_open_request_names_itself_for_live_reads() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Écran", "open", None).await?;
@@ -262,8 +270,9 @@ async fn ac_p1_t8c_open_request_names_itself_for_live_reads(pool: PgPool) -> R<(
 
 /// P1-T8c : la relecture de fond de la demande ouverte (`X-Waqf-Background`) ne repousse pas la fin de session ;
 /// l'ouvrir soi-même, si.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,
         client_ip: ClientIpSource::parse("proxy", &PublicOrigin::parse(ORIGIN)?)?,
@@ -295,8 +304,9 @@ async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive(pool: PgP
 
 /// P2-T10a : une réponse retenue par la marche parallèle le dit, sans fond rouge (ce n'est pas un échec), en français
 /// et en arabe ; elle n'offre ni annulation ni renvoi.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_held_reply_says_it_was_not_sent(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_held_reply_says_it_was_not_sent() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (agent, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;
@@ -337,8 +347,9 @@ async fn in_mailbox(pool: &PgPool, number: i64, mode: &str) -> R<()> {
 
 /// P2-T10a : boîte en marche parallèle, l'agent est prévenu avant d'écrire, près du bouton d'envoi, et le message
 /// qui suit l'envoi le redit ; en français et en arabe. Boîte ordinaire : rien de tel.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_agent_warned_before_writing_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_agent_warned_before_writing_in_a_parallel_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;
@@ -357,8 +368,9 @@ async fn ac_p2_t10_agent_warned_before_writing_in_a_parallel_mailbox(pool: PgPoo
 
 /// P2-T10a : boîte en marche parallèle, un résultat d'envoi inconnu n'offre pas de renvoi (il serait refusé) ; boîte
 /// ordinaire, si.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t10_resend_button_hidden_in_a_parallel_mailbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t10_resend_button_hidden_in_a_parallel_mailbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (agent, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let n = conversation(&pool, "Horaires", "open", None).await?;

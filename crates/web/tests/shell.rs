@@ -108,8 +108,9 @@ fn row<'a>(html: &'a str, subject: &str) -> Result<&'a str, String> {
 
 /// Le volet porte le compte de ma file en grand, puis les trois onglets À moi, Libres, Toutes, dans cet ordre ; les
 /// autres vues sont derrière « + » ; la liste est dans le volet ; un bouton le replie (touche `[`).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_volet_count_and_three_tabs(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_volet_count_and_three_tabs() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     for subject in ["un", "deux", "trois"] {
@@ -150,8 +151,9 @@ async fn ac_p1_t21_volet_count_and_three_tabs(pool: PgPool) -> R<()> {
 
 /// Deux signes seulement dans la file : prioritaire (carré tourné plein) et réponse prête (carré en pointillé), chacun
 /// avec son texte pour les lecteurs d'écran ; le volet compte les miens de chaque sorte, et rien quand il n'y en a pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_row_signs_priority_and_ready(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_row_signs_priority_and_ready() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (me, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let (other, _) = signed_in(&pool, "b@example.org", "agent").await?;

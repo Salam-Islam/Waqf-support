@@ -137,8 +137,9 @@ fn errors(review: &Review) -> Vec<(Code, Place)> {
     review.findings.iter().filter(|f| f.level == Level::Error).map(|f: &Finding| (f.code, f.place)).collect()
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_review_reads_library_state(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_review_reads_library_state() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(R2, "Connexion")?).await?;
     let topic = |n| Ok::<_, Box<dyn std::error::Error>>(Place::Line(TopicId::new(n)?));
     let ok = review(&pool, &["fr", "en"], &allowed()?).await?;
@@ -186,8 +187,9 @@ async fn ac_p5_t3_review_reads_library_state(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_review_unknown_response_not_ready(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_review_unknown_response_not_ready() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(GHOST, "Connexion")?).await?;
     let ghost = review(&pool, &["fr", "en"], &allowed()?).await?;
     assert_eq!(errors(&ghost), [(Code::ResponseMissing, Place::Line(TopicId::new(3)?))]);
@@ -195,8 +197,9 @@ async fn ac_p5_t3_review_unknown_response_not_ready(pool: PgPool) -> R {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p5_t3_review_digest_follows_content(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t3_review_digest_follows_content() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     setup(&pool, &plan(R2, "Connexion")?).await?;
     let first = review(&pool, &["fr", "en"], &allowed()?).await?.digest;
     assert!(first.is_some());

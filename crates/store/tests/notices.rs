@@ -77,8 +77,9 @@ async fn templates_to(pool: &PgPool, template: &str) -> R<Vec<String>> {
 
 /// Une annonce se réserve pour celui qui la lit : son adresse, sa langue, et si elle parle de lui. Une annonce d'un
 /// autre lot (connexion) reste en file sans être touchée. Une réservation en cours n'est pas reprise.
-#[sqlx::test]
-async fn ac_p5_t14_notice_claimed_for_its_reader(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_notice_claimed_for_its_reader() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
@@ -119,8 +120,9 @@ async fn ac_p5_t14_notice_claimed_for_its_reader(pool: PgPool) -> R {
 }
 
 /// La boîte d'envoi des annonces est la première boîte activée (comme l'empreinte d'audit) ; aucune : rien ne part.
-#[sqlx::test]
-async fn ac_p5_t14_notice_sender_is_first_enabled_mailbox(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_notice_sender_is_first_enabled_mailbox() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     assert!(notices::sender(&pool).await?.is_none());
     sqlx::raw_sql(
         "INSERT INTO mailboxes (id, address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref, enabled) VALUES
@@ -140,8 +142,9 @@ async fn ac_p5_t14_notice_sender_is_first_enabled_mailbox(pool: PgPool) -> R {
 
 /// G5 et demande du propriétaire (19 déc.) : nommer un administrateur a son annonce à part ; une personne invitée qui
 /// crée son compte est annoncée aux administrateurs et propriétaires actifs (pas à elle-même), sans son adresse.
-#[sqlx::test]
-async fn ac_p5_t14_admin_named_and_member_joined_announced(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_admin_named_and_member_joined_announced() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(VIEWER).execute(&pool).await?;
     let owner = can_manage_team(&testkit::active_principal(id(OWNER)?, Role::Owner)?)?;
@@ -176,8 +179,9 @@ async fn ac_p5_t14_admin_named_and_member_joined_announced(pool: PgPool) -> R {
 
 /// Une annonce trop ancienne est abandonnée sans partir ; une annonce dont le travailleur a perdu l'issue (bail échu)
 /// finit en résultat inconnu, jamais renvoyée ; un échec temporaire est repris plus tard, un échec définitif clôt.
-#[sqlx::test]
-async fn ac_p5_t14_notice_stale_or_lost_not_resent(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_notice_stale_or_lost_not_resent() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let manager = can_manage_team(&testkit::active_principal(id(ADMIN)?, Role::Admin)?)?;
     team::set_role(&mut *app(&pool).await?, &manager, id(VIEWER)?, Role::Agent, at(NOW)?).await?;
@@ -241,8 +245,9 @@ async fn ac_p5_t14_notice_stale_or_lost_not_resent(pool: PgPool) -> R {
 /// l'équipe (la personne concernée, elle, reste prévenue même désactivée) ; une ligne aux tentatives épuisées est
 /// close ; sans `at_us`, l'âge se compte depuis la mise en file ; une annonce pour un compte inconnu est annulée ;
 /// une annonce rendue sans envoi ne compte pas de tentative.
-#[sqlx::test]
-async fn ac_p5_t14_notice_reader_rechecked(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_notice_reader_rechecked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let owner = can_manage_team(&testkit::active_principal(id(OWNER)?, Role::Owner)?)?;
     team::set_disabled(&mut *app(&pool).await?, &owner, id(AGENT)?, true, at(NOW)?).await?;
@@ -284,8 +289,9 @@ async fn ac_p5_t14_notice_reader_rechecked(pool: PgPool) -> R {
 
 /// P5-T14e2 : les alertes de sécurité d'un compte (connexion, clés d'accès, codes de secours, sessions) vont au compte
 /// lui-même, même simple agent ; les annonces du bot vont aux administrateurs et propriétaires actifs seulement.
-#[sqlx::test]
-async fn ac_p5_t14_security_and_bot_notices_claimed(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_security_and_bot_notices_claimed() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload) VALUES

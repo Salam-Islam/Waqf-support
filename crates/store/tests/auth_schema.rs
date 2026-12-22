@@ -1,5 +1,5 @@
 //! Schéma des agents et de l'authentification (P0-T5a) : rôles SQL et jetons hachés.
-//! Chaque test reçoit une base jetable (`#[sqlx::test]`) où les migrations de `crates/store/migrations` sont appliquées.
+//! Chaque test reçoit une base jetable (`testkit::db::fresh`, copie de la base modèle) où les migrations de `crates/store/migrations` sont appliquées.
 
 mod common;
 
@@ -25,8 +25,9 @@ async fn insert_agent(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5a_roles_least_privilege(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5a_roles_least_privilege() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Les quatre rôles existent, sans aucun pouvoir d'administration du serveur.
     let roles = sqlx::query(
         "SELECT rolname, rolcanlogin FROM pg_roles
@@ -86,8 +87,9 @@ async fn ac_p0_t5a_roles_least_privilege(pool: PgPool) -> sqlx::Result<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5a_tokens_stored_hashed(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p0_t5a_tokens_stored_hashed() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     // INV-9 : les colonnes qui identifient un secret sont des empreintes SHA-256 (bytea de 32 octets).
     let hashed = [
         ("sessions", "id_hash"),
