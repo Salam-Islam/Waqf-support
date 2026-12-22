@@ -4,6 +4,10 @@
 
 [graph]
 all-features = true
+# Seules les cibles où le code tourne : le serveur (Linux, x86_64 ou arm64) et la CI. Décision du propriétaire (22 déc. 2026,
+# revue DevOps) : une dépendance propre à Windows ou macOS (windows-sys…) n'est jamais compilée chez nous, donc ni ses
+# doublons ni ses licences ne bloquent une mise à jour. Les autres contrôles restent ceux de toutes les crates compilées.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 # Toute vulnérabilité connue (RustSec) fait échouer la vérification ; une crate retirée de crates.io aussi.
