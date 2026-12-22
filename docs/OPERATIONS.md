@@ -391,9 +391,9 @@ Limites connues : la veille scanne l'image du dernier commit de main, pas celle 
 
 ## 6. Runbooks (procédures d'urgence)
 
-**R1 — Compte agent compromis** : un admin désactive le compte (toutes les sessions tombent), révoque les passkeys et lit l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés). Annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
+**R1 — Compte agent compromis** : un admin désactive le compte (toutes les sessions tombent), l'administrateur du serveur efface ce qui pourrait le rouvrir (passkeys, codes de récupération, invitations envoyées et pas encore acceptées : SQL plus bas) et l'équipe lit l'audit des 30 derniers jours (envois, exports, changements de rôle, articles publiés). Annuler les modifications, prévenir les contacts touchés si des réponses frauduleuses sont parties. Post-mortem.
 
-L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Sinon, en base, en superutilisateur, dans une transaction (`<adresse>` est celle de l'agent ; les sessions tombent avec la désactivation) :
+L'agent qui garde l'accès retire lui-même une passkey perdue ou volée depuis « Mes passkeys » (`/passkeys`, après confirmation par une autre passkey), ou les retire toutes sauf la nouvelle après un code de récupération. Aucun écran ne retire les passkeys ni les codes d'une autre personne. Pour un compte volé, en base, en superutilisateur, dans une transaction (`<adresse>` est celle de l'agent ; les sessions tombent avec la désactivation ; sans les deux dernières suppressions, un code noté par le voleur ou une invitation envoyée par lui revaudrait à la réactivation) :
 
 ```sql
 BEGIN;
@@ -401,10 +401,17 @@ UPDATE agents SET disabled_at = now() WHERE email = '<adresse>' AND disabled_at 
 SELECT encode(credential_id, 'base64'), label, created_at, last_used_at FROM agent_passkeys
   WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
 DELETE FROM agent_passkeys WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
+DELETE FROM agent_recovery_codes WHERE agent_id = (SELECT id FROM agents WHERE email = '<adresse>');
+DELETE FROM agent_invitations WHERE used_at IS NULL AND created_by = (SELECT id FROM agents WHERE email = '<adresse>');
 COMMIT;
 ```
 
-Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de l'agent par un autre canal.
+Ces commandes manuelles n'écrivent pas dans l'audit : les consigner dans le post-mortem. Ne réactiver le compte qu'après avoir vérifié l'identité de l'agent par un autre canal. Réactivé, il n'a plus aucun moyen d'entrer : lui en rendre un avec la commande ci-dessous.
+
+**Accès perdu (passkeys et codes), ou à rendre après un compte volé** : vérifier l'identité de la personne par un autre canal, puis, sur le serveur, `./waqf-compose run --rm app agent-reset --email <adresse> /etc/waqf/config.toml`. Vaut pour tout rôle, propriétaire compris, et seulement pour un compte actif : la commande ne réactive rien (« compte désactivé » : le réactiver d'abord depuis l'écran Équipe).
+1. Dans une seule transaction, elle ferme tout ce qui ouvrait le compte (passkeys, codes de récupération, sessions) et retire les invitations qu'il a envoyées et que personne n'a acceptées, puis écrit `agent.access.reset` au journal d'audit (sans l'adresse) et prévient par email la personne, chaque administrateur et chaque propriétaire actifs.
+2. Elle affiche un lien, une seule fois. Il vaut 1 heure et ne sert qu'une fois ; le donner à la personne par un canal sûr, jamais dans un chat d'équipe ni un fichier. Lien perdu ou expiré : relancer la commande, le précédent ne vaut plus.
+3. La personne ouvre le lien sur son appareil, saisit l'adresse de son compte, puis crée sa passkey dans les 15 minutes. Elle crée ensuite de nouveaux codes (« Nouveaux codes de récupération ») et une 2ᵉ passkey : il ne lui reste aucun ancien code.
 
 **R2 — Le domaine sert à envoyer du spam** : couper l'envoi (`send_replies = false` dans `config.toml` puis livraison, ou tout de suite `./waqf-compose run --rm app mailbox-send-mode --address <boîte> parallel --force /etc/waqf/config.toml`, qui retient aussi les réponses en attente), révoquer les identifiants SMTP, analyser l'origine, remettre en service progressivement.
 

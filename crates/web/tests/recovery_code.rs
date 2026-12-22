@@ -6,7 +6,7 @@ use std::error::Error;
 
 use domain::limits;
 use store::recovery::RecoveryCodeHash;
-use web::recovery_code::{RecoveryCodes, format_code, parse_code};
+use web::recovery_code::{AccessResetLink, RecoveryCodes, format_code, parse_code};
 
 type R<T> = Result<T, Box<dyn Error>>;
 
@@ -58,5 +58,19 @@ fn ac_p0_t8b_recovery_codes_shown_once_and_hashed() -> R<()> {
     }
     let debug = format!("{codes:?}");
     assert!(codes.shown().iter().all(|code| !debug.contains(code.as_str())), "{debug}");
+    Ok(())
+}
+
+/// Lien de remise à zéro (`app agent-reset`) : le code est après `#`, que le navigateur n'envoie jamais (ni journal, ni
+/// `Referer`) ; relu comme un code saisi, c'est celui dont l'empreinte est enregistrée ; masqué dans `Debug`.
+#[test]
+fn ac_p5_t14_access_reset_code_read_back() -> R<()> {
+    let origin = web::PublicOrigin::parse("https://support.example.org")?;
+    let (link, hash) = AccessResetLink::generate(&origin).ok_or("aléa indisponible")?;
+    let code = link.as_str().strip_prefix("https://support.example.org/login#recovery=").ok_or("lien inattendu")?;
+    assert_eq!(RecoveryCodeHash::of_code(&parse_code(code).ok_or("code illisible")?), hash);
+    assert!(!format!("{link:?}").contains(code));
+    let (other, _) = AccessResetLink::generate(&origin).ok_or("aléa indisponible")?;
+    assert_ne!(other.as_str(), link.as_str(), "un code neuf à chaque lien");
     Ok(())
 }
