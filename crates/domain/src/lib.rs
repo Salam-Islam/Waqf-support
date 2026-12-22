@@ -31,6 +31,7 @@ pub mod quote;
 pub mod reconcile;
 pub mod reply;
 pub mod reply_token;
+pub mod report;
 pub mod response;
 pub mod response_actions;
 pub mod response_passage;
