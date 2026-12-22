@@ -3,6 +3,9 @@
 # tourne dans exactement un des deux profils.
 [profile.default]
 default-filter = "not binary_id(testkit::image) and not binary_id(mail::imap_dovecot)"
+# Un test bloqué est arrêté au bout de 5 min (5 périodes de 60 s) et compte comme un échec, au lieu de tenir le job de CI
+# jusqu'à sa limite de 30 min (P2-T22g, audit M5). Le plus lent des tests mesurés prend quelques secondes.
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.image]
 default-filter = "binary_id(testkit::image)"
