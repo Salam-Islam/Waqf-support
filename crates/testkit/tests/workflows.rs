@@ -371,7 +371,7 @@ fn ac_p2_t2a_mutants_on_pr_diff() -> TestResult {
         "mutants : exécute du code tiers, aucun jeton dans .git/config"
     );
     assert!(job.contains("fetch-depth: 0"), "mutants : il faut l'historique pour calculer le diff");
-    assert!(job.contains("just mutants-diff \"origin/${{ github.base_ref }}\" --in-place"));
+    assert!(job.contains("just mutants-diff \"origin/$BASE_REF\" --in-place"));
     assert!(job.contains("uses: actions/cache/restore@"), "mutants : le cache Cargo de `check` est relu, jamais écrit");
     assert!(!job.contains("permissions:"), "mutants : aucun droit en plus de `contents: read`");
 
@@ -480,4 +480,57 @@ impl StdinText for Command {
         let wrote = child.stdin.take().is_some_and(|mut s| s.write_all(format!("{text}\n").as_bytes()).is_ok());
         wrote && child.wait().is_ok_and(|s| s.success())
     }
+/// Revue DevOps (P2-T22b) : `publish` construit l'image deux fois (l'archive scannée par Trivy, puis l'image poussée
+/// avec sa provenance). Avant toute signature, les couches de l'image poussée doivent être celles de l'archive scannée
+/// (`rootfs.diff_ids`) : une image signée est toujours une image scannée.
+#[test]
+fn ac_p2_t22b_publish_signs_only_the_scanned_layers() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let publish = job(&ci, "publish").ok_or("job publish absent de ci.yml")?;
+    let scanned = publish.find("scan/image.tar manifest.json").ok_or("couches de l'archive scannée non lues")?;
+    let pushed = publish.find("imagetools inspect \"$REF\"").ok_or("couches de l'image poussée non lues")?;
+    let compare = publish.find("[ \"$scanned\" = \"$pushed\" ]").ok_or("comparaison des couches absente")?;
+    let push = publish.find("docker buildx build --push").ok_or("poussée absente")?;
+    let sign = publish.find("cosign sign --yes").ok_or("signature absente")?;
+    assert!(scanned < compare && push < pushed && pushed < compare, "couches lues puis comparées après la poussée");
+    assert!(compare < sign, "la comparaison précède la signature");
+    Ok(())
+}
+
+/// La veille relit le cache d'outils écrit par `check` (même clé) : sinon elle recompile cargo-deny chaque matin (P2-T22b).
+#[test]
+fn ac_p2_t22b_watch_reads_check_tools_cache() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let watch = fs::read_to_string(root.join(".github/workflows/veille.yml"))?;
+    let check = job(&ci, "check").ok_or("job check absent de ci.yml")?;
+    let key = |text: &str| -> Option<String> {
+        let start = text.find("path: /home/runner/.tools")?;
+        text.get(start..)?.lines().find_map(|l| l.trim().strip_prefix("key: ").map(str::to_owned))
+    };
+    let written = key(&check).ok_or("clé du cache d'outils absente de check")?;
+    let crates = job(&watch, "crates").ok_or("job crates absent de veille.yml")?;
+    assert_eq!(key(&crates), Some(written), "la veille doit relire le cache d'outils de check");
+    Ok(())
+}
+
+/// Aucune donnée de l'événement (branches, titre, corps…) n'est collée dans un script `run:` par `${{ }}` : elle passe
+/// par une variable d'environnement (P2-T22b ; motif d'injection relevé par les linters de workflows).
+#[test]
+fn ac_p2_t22b_no_event_data_in_run_scripts() -> TestResult {
+    for (path, text) in workflows()? {
+        for line in text
+            .lines()
+            .filter(|l| ["github.base_ref", "github.head_ref", "github.event."].iter().any(|w| l.contains(w)))
+        {
+            let t = line.trim_start().trim_start_matches("- ");
+            let key = t.split_once(": ").map(|(k, _)| k).unwrap_or("");
+            let allowed = key == "group"
+                || key == "if"
+                || (!key.is_empty() && key.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'));
+            assert!(allowed, "{} : donnée d'événement hors de `env:`/`if:` : {line}", path.display());
+        }
+    }
+    Ok(())
 }
