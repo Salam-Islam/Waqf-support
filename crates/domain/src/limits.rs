@@ -179,7 +179,7 @@ pub const EMAIL_LOCAL_PART_MAX_BYTES: usize = 64;
 pub const EMAIL_DOMAIN_MAX_BYTES: usize = 253;
 pub const EMAIL_LABEL_MAX_BYTES: usize = 63;
 
-/// Événements produits par une seule commande (aujourd'hui une commande en produit un) : borne la boucle d'`apply`.
+/// Événements produits par une seule commande (un fait, puis le changement de statut) : borne la boucle d'`apply`.
 pub const MAX_EVENTS_PER_COMMAND: usize = 2;
 
 /// Tags posés sur une même conversation (borne de `Conversation::tags`).
@@ -265,6 +265,9 @@ pub const RECOVERY_CODE_INPUT_MAX_BYTES: usize = 64;
 pub const RECOVERY_MAX_ATTEMPTS_PER_IP_AND_ACCOUNT: u32 = 5;
 pub const RECOVERY_ATTEMPT_WINDOW: Duration = Duration::from_hours(1);
 pub const RECOVERY_SESSION_VALIDITY: Duration = Duration::from_mins(15);
+/// Lien de remise à zéro d'un accès (`app agent-reset`), à compter de la commande : le temps de le transmettre de vive
+/// voix ou par un canal déjà sûr, pas plus.
+pub const ACCESS_RESET_VALIDITY: Duration = Duration::from_hours(1);
 
 /// Ré-authentification (P0-T8b4c) : une signature de passkey faite pour la session courante ouvre une seule action
 /// sensible (ajout de passkey, nouveaux codes de récupération) pendant au plus `REAUTH_VALIDITY`.
@@ -371,6 +374,11 @@ pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
 /// Envois de fichiers traités en même temps par le serveur (chacun tient jusqu'à `REPLY_FILE_MAX_BYTES` en mémoire et
 /// une connexion à la base) ; au-delà, 429 : la file des autres agents n'attend jamais derrière.
 pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
+/// Un envoi de fichier figé (connexion perdue) rend sa place après ce délai sans un seul octet reçu (408) ; un envoi lent
+/// mais vivant continue, au plus `REPLY_FILE_UPLOAD_MAX` en tout (10 Mio à 12 Kio/s), sinon une place se garde goutte à
+/// goutte.
+pub const REPLY_FILE_STALL_MAX: Duration = Duration::from_secs(30);
+pub const REPLY_FILE_UPLOAD_MAX: Duration = Duration::from_mins(15);
 /// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
 pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
 /// Fichier joint jamais envoyé (P1-T7d2) : effacé, avec son contenu s'il ne sert plus, après ce délai.

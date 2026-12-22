@@ -9,7 +9,7 @@ use crate::authz::{
 use crate::bot::TopicId;
 use crate::bot_flow::{Button, Node, NodeKind, Origin, Screen, offers, step};
 use crate::conversation::{Actor, ConversationStatus, Priority, Trigger, transition};
-use crate::decide::{Command, Conversation, State, apply, decide};
+use crate::decide::{Command, Conversation, SinceQueued, State, apply, decide};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::reference::expected;
@@ -92,8 +92,9 @@ fn any_status() -> ConversationStatus {
 }
 
 fn any_trigger() -> Trigger {
-    match kani::any::<u8>() % 11 {
+    match kani::any::<u8>() % 12 {
         0 => Trigger::MessageReceived,
+        11 => Trigger::PublicReplyFailed,
         1 => Trigger::PublicReplySent,
         2 => Trigger::Snooze { until: any_time() },
         3 => Trigger::Timer,
@@ -144,12 +145,30 @@ fn check_step(before: Conversation, command: Command) {
 // K3 par récurrence (VERIFICATION §2), découpée par famille de commandes. Hors du harnais des tags, ils sont vides :
 // seuls `Command::Tag` et `Event::Tagged` les lisent (`tag_event`), les autres chemins les recopient tels quels.
 
+fn any_message() -> MessageId {
+    assumed(MessageId::from_uuid(any_uuid()))
+}
+
+fn any_since() -> SinceQueued {
+    if kani::any() { SinceQueued::Nothing } else { SinceQueued::NeedsTeam }
+}
+
+fn any_sent(since: SinceQueued) -> Command {
+    Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: any_message(), since }
+}
+
+fn any_failed() -> Command {
+    Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: any_message() }
+}
+
 /// K3, commandes de statut : mettre en attente, résoudre, rouvrir, réveiller (agent ou échéance), spam (agent ou système),
-/// « pas un spam » (admin), message reçu.
+/// « pas un spam » (admin), message reçu, réponse notée partie (rien reçu depuis, ou quelque chose) ou en échec.
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_version_monotonic_status() {
-    let command = match kani::any::<u8>() % 9 {
+    let command = match kani::any::<u8>() % 11 {
+        9 => any_sent(any_since()),
+        10 => any_failed(),
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
         8 => Command::WakeSnoozed,
         7 => Command::NotSpam { cap: any_admin() },
@@ -221,15 +240,16 @@ fn kani_single_reply_per_version() {
 }
 
 /// F-MAIL-OUT-5 : « en attente » n'est atteint que par `RecordPublicReplySent`. Aucune autre commande (réponse mise en
-/// file, note interne, statut, assignation, spam, message reçu) ne fait passer une conversation qui n'était pas en
-/// attente à « en attente » ; et `RecordPublicReplySent` y mène toujours, sauf spam ou fermé (statut inchangé).
+/// file, note interne, statut, assignation, spam, message reçu, échec d'envoi) ne fait passer une conversation qui
+/// n'était pas en attente à « en attente ».
 #[kani::proof]
 #[kani::unwind(21)]
 fn kani_pending_only_after_send() {
     let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
     let state = State::Opened(Box::new(before.clone()));
     let was_pending = matches!(before.status, ConversationStatus::Pending { .. });
-    let other = match kani::any::<u8>() % 13 {
+    let other = match kani::any::<u8>() % 14 {
+        13 => any_failed(),
         12 => Command::WakeSnoozed,
         11 => Command::NotSpam { cap: any_admin() },
         0 => Command::Snooze { cap: any_handler(), until: any_time() },
@@ -254,15 +274,30 @@ fn kani_pending_only_after_send() {
     {
         assert!(was_pending);
     }
-    let sent = Command::RecordPublicReplySent {
-        cap: CanRecordSend::for_send_worker(),
-        message: assumed(MessageId::from_uuid(any_uuid())),
-    };
-    if let Ok(decided) = decide(&state, sent, any_time())
+}
+
+/// F-MAIL-OUT-5, suite de `kani_pending_only_after_send` : `RecordPublicReplySent` mène toujours à « en attente » si rien
+/// n'est entré depuis la mise en file, sauf spam ou fermé, et ne change jamais le statut sinon. Un échec laisse toujours
+/// la demande ouverte, sauf spam ou fermé. Preuve à part : réunies, elles approchaient la limite de temps du job de CI.
+#[kani::proof]
+#[kani::unwind(21)]
+fn kani_send_outcome_status() {
+    let before = any_conversation([None; limits::MAX_TAGS_PER_CONVERSATION]);
+    let state = State::Opened(Box::new(before.clone()));
+    let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
+    let since = any_since();
+    if let Ok(decided) = decide(&state, any_sent(since), any_time())
         && let Ok(State::Opened(after)) = apply(&state, decided.events())
     {
-        let closed = matches!(before.status, ConversationStatus::Spam { .. } | ConversationStatus::Closed { .. });
-        assert!(closed || matches!(after.status, ConversationStatus::Pending { .. }));
+        match since {
+            SinceQueued::Nothing => assert!(closed || matches!(after.status, ConversationStatus::Pending { .. })),
+            SinceQueued::NeedsTeam => assert!(after.status == before.status),
+        }
+    }
+    if let Ok(decided) = decide(&state, any_failed(), any_time())
+        && let Ok(State::Opened(after)) = apply(&state, decided.events())
+    {
+        assert!(if closed { after.status == before.status } else { after.status == ConversationStatus::Open });
     }
 }
 

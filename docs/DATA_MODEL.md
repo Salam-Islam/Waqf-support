@@ -135,6 +135,9 @@ CREATE TABLE agent_recovery_codes (
   PRIMARY KEY (agent_id, code_hash)
 );
 -- Migration 0009 (P0-T8b3a) : app_rw ne modifie que used_at ; régénérer supprime puis réinsère toute la série.
+-- Un lien de remise à zéro (`app agent-reset`, `store::access_reset`) est une ligne de cette table, seule après la commande : empreinte
+-- calculée avec un préfixe à elle et marquée (8 premiers octets `reset\0\0\0`), refusée 1 h après created_at
+-- (`limits::ACCESS_RESET_VALIDITY`), effacée quand le compte est désactivé. Un code de la série n'expire pas.
 
 -- État : Existe (migration 0001, modifiée par 0007, 0009 à 0011).
 CREATE TABLE sessions (
@@ -554,7 +557,8 @@ CREATE TABLE response_revisions (
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
--- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
+-- arrivé après l'envoi est ignoré. `updated_at` sert aussi de repère : un enregistrement qui ne connaît pas le dernier
+-- (vieil onglet) est refusé et reçoit le plus récent. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -584,6 +588,8 @@ CREATE TABLE reply_files (
   created_at      timestamptz NOT NULL
 );
 -- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
+-- Index : reply_files_draft (conversation_id, agent_id) WHERE message_id IS NULL ; reply_files_blob (blob_sha256) ;
+-- reply_files_message (message_id) WHERE message_id IS NOT NULL (0068, P1-T7d3 : fichiers envoyés lus sous leur réponse).
 -- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
 -- (déclencheur `reply_files_deleted`).
 

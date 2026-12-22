@@ -43,5 +43,6 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 serde_json = "1.0.157"
 testkit = { path = "../testkit", version = "0.0.0" }
 insta = { version = "1.49.0", default-features = false }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+# `test-util` : heure simulée (envoi de fichier figé, P1-T7).
+tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

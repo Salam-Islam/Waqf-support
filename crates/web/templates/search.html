@@ -64,7 +64,7 @@
 <section class="lot" aria-labelledby="lot-titre">
 <h2 id="lot-titre" class="apercu-titre">{{ tr.msg("search-bulk-title") }} <span id="lot-compte"></span></h2>
 {%- if !bulk_tags.is_empty() %}
-<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-include="input[name=pick]" hx-target="#lot-erreur">
+<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-sync="this:drop" hx-include="input[name=pick]" hx-target="#lot-erreur">
 <input type="hidden" name="q" value="{{ text }}"><input type="hidden" name="by" value="{{ by }}"><input type="hidden" name="period" value="{{ period }}"><input type="hidden" name="do" value="tag">
 <label class="visually-hidden" for="lot-tag">{{ tr.msg("search-bulk-tag-label") }}</label>
 <select id="lot-tag" name="tag">
@@ -73,7 +73,7 @@
 <button type="submit" class="btn-2">{{ tr.msg("search-bulk-tag") }}</button>
 </form>
 {%- endif %}
-<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-include="input[name=pick]" hx-target="#lot-erreur">
+<form class="lot-geste" method="post" action="/search/bulk" hx-post="/search/bulk" hx-sync="this:drop" hx-include="input[name=pick]" hx-target="#lot-erreur">
 <input type="hidden" name="q" value="{{ text }}"><input type="hidden" name="by" value="{{ by }}"><input type="hidden" name="period" value="{{ period }}"><input type="hidden" name="do" value="assign">
 <label class="visually-hidden" for="lot-agent">{{ tr.msg("search-bulk-person-label") }}</label>
 <select id="lot-agent" name="agent">
