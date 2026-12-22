@@ -330,7 +330,19 @@ async fn ac_p2_t10_switch_to_parallel_without_waiting_replies_needs_no_consent(p
 async fn ac_p2_t10_switch_refuses_too_many_waiting_replies(pool: PgPool) -> R<()> {
     seed(&pool).await?;
     queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
-    let max = i64::from(domain::limits::SEND_MODE_HOLD_MAX);
+    more_replies(&pool, i64::from(domain::limits::SEND_MODE_HOLD_MAX)).await?;
+    let app = app_pool(&pool).await?;
+    let mut conn = app.acquire().await?;
+    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await;
+    assert!(matches!(refused, Err(SendModeError::TooMany)), "{refused:?}");
+    let held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE held_at IS NOT NULL").fetch_one(&pool).await?;
+    assert_eq!(held, 0);
+    Ok(())
+}
+
+/// Ajoute `n` réponses en attente dans la conversation de `REPLY_A`.
+async fn more_replies(pool: &PgPool, n: i64) -> R<()> {
     sqlx::query(
         "WITH c AS (SELECT conversation_id FROM messages WHERE id = $1::uuid),
               m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
@@ -340,16 +352,25 @@ async fn ac_p2_t10_switch_refuses_too_many_waiting_replies(pool: PgPool) -> R<()
          SELECT 'send_email', 'send_email:' || id, '{}', id FROM m",
     )
     .bind(REPLY_A)
-    .bind(max)
-    .execute(&pool)
+    .bind(n)
+    .execute(pool)
     .await?;
+    Ok(())
+}
+
+/// Exactement la borne de réponses en attente : le changement passe et les retient toutes.
+#[sqlx::test]
+async fn ac_p2_t10_switch_holds_up_to_the_limit(pool: PgPool) -> R<()> {
+    seed(&pool).await?;
+    queued_reply(&pool, BOX_A, REPLY_A, 0).await?;
+    let max = i64::from(domain::limits::SEND_MODE_HOLD_MAX);
+    more_replies(&pool, max - 1).await?;
     let app = app_pool(&pool).await?;
     let mut conn = app.acquire().await?;
-    let refused = send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await;
-    assert!(matches!(refused, Err(SendModeError::TooMany)), "{refused:?}");
+    send_mode::set(&mut conn, &address("a")?, SendMode::Parallel, Waiting::Hold, at(T0)?).await?;
     let held: i64 =
         sqlx::query_scalar("SELECT count(*) FROM outbox WHERE held_at IS NOT NULL").fetch_one(&pool).await?;
-    assert_eq!(held, 0);
+    assert_eq!(held, max);
     Ok(())
 }
 
