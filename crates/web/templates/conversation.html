@@ -159,6 +159,9 @@
 {%- if t.assignee.is_none() %}
 <option value="" disabled selected>—</option>
 {%- else %}
+{%- if let Some(name) = t.gone %}
+<option value="" disabled selected>{{ name }}</option>
+{%- endif %}
 <option value="none">{{ tr.msg("details-unassigned") }}</option>
 {%- endif %}
 {%- for (id, name) in t.agents %}

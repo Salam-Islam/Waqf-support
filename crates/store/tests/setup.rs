@@ -109,6 +109,8 @@ async fn ac_p0_t9b_app_refuses_superuser_or_owner() -> TestResult {
     setup::check_app_role(&mut conn).await?;
     let role = sqlx::query("SELECT current_user::text AS r").fetch_one(&mut *conn).await?;
     assert_eq!(role.get::<String, _>("r"), "app_rw");
+    set_role(&mut conn, "app_ro").await?;
+    setup::check_app_role(&mut conn).await?;
     Ok(())
 }
 

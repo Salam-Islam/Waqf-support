@@ -241,6 +241,28 @@ async fn ac_p1_t11_unassign_from_the_page() -> R<()> {
     Ok(())
 }
 
+/// L'assigné parti (demande déjà résolue, qui garde son nom) reste affiché : le choix ne dit pas « Non assignée ».
+#[tokio::test]
+async fn ac_p1_t11_gone_assignee_stays_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    let other = other_agent(&pool, "b@example.org", "Bilal", "agent", false).await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid, status = 'resolved' WHERE number = $2")
+        .bind(&other)
+        .bind(n)
+        .execute(&pool)
+        .await?;
+    let gone = r#"<option value="" disabled selected>Bilal</option>"#;
+    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
+    assert!(!page.contains(gone) && page.contains(r#" selected>Bilal</option>"#), "encore dans la liste");
+    sqlx::query("UPDATE agents SET disabled_at = now() WHERE id = $1::uuid").bind(&other).execute(&pool).await?;
+    let page = get(&app, &format!("/c/WS-{n}"), &agent).await?.1;
+    assert!(page.contains(gone) && page.contains(r#"<option value="none">Non assignée</option>"#));
+    Ok(())
+}
+
 /// Les actions de statut suivent la table d'états du domaine.
 #[tokio::test]
 async fn ac_p1_t11_status_actions_follow_domain_table() -> R<()> {
