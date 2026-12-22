@@ -345,6 +345,10 @@ pub const EMAIL_HTML_MAX_TAGS: usize = 20_000;
 /// HTML d'un email (audit du 22 déc. 2026, E2) : mémoire au plus que l'analyse peut prendre en recopiant des balises de
 /// mise en forme restées ouvertes (`mail::html_copies` la majore avant l'analyse) ; au-delà, seul le texte s'affiche.
 pub const EMAIL_HTML_MAX_COPIED_KIB: usize = 64 * 1024;
+/// HTML d'un email : attributs au plus par balise, et éléments ouverts les uns dans les autres au plus (`<p>`, `<li>` et
+/// parties de tableau non comptés). L'analyse prend un temps au carré de l'un et de l'autre.
+pub const EMAIL_HTML_MAX_ATTRIBUTES: usize = 256;
+pub const EMAIL_HTML_MAX_DEPTH: usize = 3_000;
 
 /// Jeton de réponse (P1-T5c2) : adresses lues au plus, dans l'ordre `Delivered-To`, `To`, `Cc`.
 pub const REPLY_TOKEN_MAX_ADDRESSES: usize = 50;

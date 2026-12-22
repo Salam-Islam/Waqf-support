@@ -52,7 +52,15 @@ pub(crate) async fn html(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Sanitized::Clean { html, .. } = sanitize(&html) else { return StatusCode::NOT_FOUND.into_response() };
+    // Nettoyer coûte du calcul : hors de la boucle asynchrone, pour ne pas ralentir les autres écrans.
+    let html = match tokio::task::spawn_blocking(move || sanitize(&html)).await {
+        Ok(Sanitized::Clean { html, .. }) => html,
+        Ok(Sanitized::TooLarge) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "html d'un message non nettoyé");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"></head>\
          <body dir=\"auto\">{}</body></html>",

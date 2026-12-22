@@ -242,9 +242,14 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
         language: CanIngest::for_reception_job(),
     };
     // HTML nettoyé (P1-T6b) ; trop grand, il n'est pas gardé et seul le texte s'affiche.
-    let html = match email.html.as_deref().map(mail::html::sanitize) {
-        Some(Sanitized::Clean { html, .. }) => Some(html.into_string()),
-        Some(Sanitized::TooLarge) | None => None,
+    let received_html = email.html.clone();
+    let html = match tokio::task::spawn_blocking(move || received_html.map(|html| mail::html::sanitize(&html))).await {
+        Ok(Some(Sanitized::Clean { html, .. })) => Some(html.into_string()),
+        Ok(Some(Sanitized::TooLarge) | None) => None,
+        Err(error) => {
+            tracing::error!(%error, inbound = pending.id(), "HTML non nettoyé : texte seul");
+            None
+        }
     };
     // Pièces jointes : empreintes inscrites dans la transaction, contenus rangés APRÈS le COMMIT (donc jamais pour un
     // doublon ni après un échec). La purge tient le verrou de chaque contenu : voir `store::attachments`.

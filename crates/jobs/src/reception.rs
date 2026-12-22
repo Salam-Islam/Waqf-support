@@ -122,29 +122,42 @@ impl Backoff {
 
 /// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
 /// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier : l'autre est relevé, et
-/// le cycle finit en échec (nouvel essai après une attente croissante).
-async fn cycle<S, B>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig) -> Result<(), IngestError>
+/// ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés et pourquoi : une ligne au journal quand
+/// cela change, pas à chaque cycle.
+async fn cycle<S, B>(
+    source: &mut S,
+    blobs: &B,
+    pool: &PgPool,
+    mailbox: &MailboxConfig,
+    stuck: &mut Vec<(MailFolder, SourceError)>,
+) -> Result<(), IngestError>
 where
     S: InboundMailSource,
     B: BlobStore + Clone + Send + 'static,
 {
     let junk = mailbox.junk_folder.as_ref().map(|_| MailFolder::Junk);
-    let mut unreadable = false;
     for folder in [Some(MailFolder::Inbox), junk].into_iter().flatten() {
+        let mut now = None;
         for _ in 0..limits::INGEST_MAX_BATCHES_PER_CYCLE {
             match ingest_once(source, blobs, pool, mailbox.id, folder).await {
                 Ok(progress) if progress.fetched == 0 => break,
                 Ok(_) => {}
-                Err(IngestError::Source(SourceError::Unreadable)) => {
-                    unreadable = true;
+                Err(IngestError::Source(error @ (SourceError::Unreadable | SourceError::Blocked))) => {
+                    now = Some((folder, error));
                     break;
                 }
                 Err(error) => return Err(error),
             }
         }
-    }
-    if unreadable {
-        return Err(SourceError::Unreadable.into());
+        let known = now.as_ref().is_some_and(|now| stuck.contains(now));
+        stuck.retain(|(other, _)| *other != folder);
+        let Some((_, error)) = &now else { continue };
+        if !known && *error == SourceError::Blocked {
+            tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
+        } else if !known {
+            tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email");
+        }
+        stuck.extend(now);
     }
     Ok(source.wait_for_new(MailFolder::Inbox).await?)
 }
@@ -160,6 +173,7 @@ where
 {
     let mut backoff = Backoff { next_failure: limits::INGEST_MIN_POLL_INTERVAL };
     let mut lock: Option<inbound::IngestLock> = None;
+    let mut stuck = Vec::new();
     loop {
         // Verrou perdu sans qu'on le lâche (connexion coupée) : une autre instance a pu le prendre, on le redemande.
         if let Some(held) = lock.as_mut()
@@ -175,7 +189,7 @@ where
             });
         }
         let result = match lock {
-            Some(_) => cycle(source, blobs, pool, mailbox).await,
+            Some(_) => cycle(source, blobs, pool, mailbox, &mut stuck).await,
             None => Ok(()),
         };
         if let Err(error) = &result {

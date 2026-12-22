@@ -201,14 +201,18 @@ pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String])
 }
 
 /// Le texte de toutes ces parties, dans l'ordre du message, séparées par une ligne vide : un téléphone coupe le texte
-/// autour de chaque photo. Une partie sans texte (une photo « en ligne ») ou vide n'ajoute rien ; `None` si aucune
-/// partie n'a de texte.
+/// autour de chaque photo. N'ajoutent rien : une partie sans texte (une photo « en ligne ») ou vide, et une partie
+/// identique à la précédente (deux versions du même texte). `None` si aucune partie n'a de texte.
 fn joined<'m>(parts: impl Iterator<Item = mail_parser::MessagePart<'m>>) -> Option<String> {
     let mut whole: Option<String> = None;
+    let mut last = String::new();
     for part in parts.take(limits::MAX_MIME_PARTS) {
         let Some(text) = part.text() else { continue };
+        if whole.is_some() && (text.trim().is_empty() || text.trim() == last) {
+            continue;
+        }
+        text.trim().clone_into(&mut last);
         match &mut whole {
-            Some(_) if text.trim().is_empty() => {}
             Some(before) if !before.trim().is_empty() => {
                 before.push_str("\n\n");
                 before.push_str(&text);

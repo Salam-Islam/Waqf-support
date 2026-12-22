@@ -173,6 +173,10 @@ pub enum SourceError {
     /// Un email présent dans la boîte n'est ni décrit ni rendu : rien n'est relevé après lui, nouvel essai plus tard.
     #[error("email présent dans la boîte mais non rendu par le serveur de messagerie")]
     Unreadable,
+    /// Comme `Unreadable`, depuis plus de `IMAP_UNREADABLE_PATIENCE`, et aucun email plus récent n'est rendu non plus :
+    /// le dossier est bloqué, une personne doit regarder la boîte.
+    #[error("dossier bloqué : aucun email rendu par le serveur de messagerie depuis trop longtemps")]
+    Blocked,
     /// L'UIDVALIDITY a changé depuis la relève : l'UID ne désigne plus le même email, rien n'est marqué.
     #[error("UIDVALIDITY changée depuis la relève")]
     UidValidityMismatch,
@@ -191,7 +195,7 @@ impl SourceError {
             Self::Unavailable => "unavailable",
             Self::AuthFailed => "auth_failed",
             Self::FolderMissing => "folder_missing",
-            Self::Protocol | Self::Unreadable | Self::UidValidityMismatch => "protocol",
+            Self::Protocol | Self::Unreadable | Self::Blocked | Self::UidValidityMismatch => "protocol",
             Self::SecretUnavailable => "secret_unavailable",
             Self::TooMany => "too_many",
         }

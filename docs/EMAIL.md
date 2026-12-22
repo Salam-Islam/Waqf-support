@@ -63,12 +63,12 @@ d'unicité de `message_id_hash` le rend sans effet. **Aucune perte, aucun doublo
 **Email que le serveur IMAP ne rend pas** (audit du 22 déc. 2026, E3). Un `FETCH` qui finit par `NO` est lu comme un succès par async-imap :
 l'email manque dans la réponse, sans erreur. La relève compare donc chaque fenêtre à une recherche (`UID SEARCH`), qui dit quels emails existent.
 Un email trouvé mais non rendu, ni avec sa taille ni avec son contenu, suit cette règle :
-1. le lot s'arrête **avant** lui ; premier du lot, il met la relève de ce dossier en erreur (jamais « rien de neuf ») ; l'autre dossier est relevé quand même. Nouvel essai toutes les 5 min au plus ;
-2. après `IMAP_UNREADABLE_PATIENCE` (30 min), et **seulement si un email plus récent du même lot est rendu**, il est dépassé, pour ne pas bloquer la boîte. Si aucun autre n'est rendu, c'est le serveur qui est en panne : la relève continue d'attendre ;
+1. le lot s'arrête **avant** lui ; premier du lot, il arrête la relève de ce dossier (jamais « rien de neuf », un avertissement au journal) ; l'autre dossier est relevé quand même. Nouvel essai à chaque cycle, toutes les minutes environ ;
+2. après `IMAP_UNREADABLE_PATIENCE` (30 min), et **seulement si un email plus récent de la même fenêtre (200 UID) est rendu**, il est dépassé, pour ne pas bloquer la boîte ; de même un lot entier d'emails non rendus. Un email trop gros pour la garde de taille compte comme rendu : le serveur l'envoyait. Si aucun autre n'est rendu, c'est le serveur qui est en panne : la relève continue d'attendre, et une ligne `ERROR` « relève bloquée » le dit une fois ;
 3. dépassé, il laisse deux traces : une ligne `ERROR` au journal (boîte, dossier, UIDVALIDITY, UID, aucun contenu), et un écart « absent du registre » au rapprochement du jour (§4.7), donc une alerte. Il n'a pas de ligne au registre : rien n'a été reçu. Il reste non lu dans la boîte, où une personne peut l'ouvrir.
-L'attente est gardée en mémoire : un redémarrage la recommence. Limite dite : 20 emails de suite non rendus (un lot entier) ne sont jamais dépassés.
+L'attente est gardée en mémoire : un redémarrage la recommence. Limite dite : une fenêtre entière (200 UID) sans aucun email rendu n'est jamais dépassée ; la ligne « relève bloquée » le signale.
 
-**Texte en plusieurs parties** (audit du 22 déc. 2026, E1) : un téléphone coupe le texte autour de chaque photo. Toutes les parties texte sont jointes dans l'ordre, séparées par une ligne vide, et de même les parties HTML ; une photo placée avant le texte ne le cache plus. La limite de longueur vaut pour l'ensemble.
+**Texte en plusieurs parties** (audit du 22 déc. 2026, E1) : un téléphone coupe le texte autour de chaque photo. Toutes les parties texte sont jointes dans l'ordre, séparées par une ligne vide, et de même les parties HTML ; une photo placée avant le texte ne le cache plus. Une partie identique à la précédente (deux versions du même texte) n'est pas répétée. La limite de longueur vaut pour l'ensemble.
 
 ## 2bis. Adresses email : deux usages à ne jamais mélanger
 
@@ -259,7 +259,9 @@ demandes ouvertes avant cette version gardent une langue vide. Limites connues :
 - Nettoyage (P1-T6b, `mail::html::sanitize`) à la réception (`body_html_clean`) puis de nouveau à l'affichage ; au-delà de 512 Kio ou
   20 000 balises, à l'entrée comme à la sortie, seul le texte s'affiche. Contrôles bidirectionnels retirés. Images `cid:` retirées jusqu'à P1-T7 (analyse antivirus).
 
-- **Recopies bornées** (audit du 22 déc. 2026, E2) : l'analyse HTML5 recopie dans chaque nouveau paragraphe les balises de mise en forme restées ouvertes ; `n` balises puis `n` paragraphes donnent `n²` éléments, et 30 Kio pouvaient épuiser la mémoire de l'application. Avant l'analyse, `mail::html_copies` majore cette mémoire ; au-delà de `EMAIL_HTML_MAX_COPIED_KIB` (64 Mio), seul le texte s'affiche. Une balise y est comptée ouverte jusqu'à la fin, sauf si tout ce qui la sépare de sa fermeture est exactement équilibré : compter « ouvertes moins fermées » se contourne (fermeture dans un commentaire, un script, une cellule, après 8 blocs). Une grande infolettre ou un long fil cité restent sous 20 % de la borne.
+- **Recopies bornées** (audit du 22 déc. 2026, E2) : l'analyse HTML5 recopie dans chaque nouveau paragraphe les balises de mise en forme restées ouvertes ; `n` balises puis `n` paragraphes donnent `n²` éléments, et 30 Kio pouvaient épuiser la mémoire de l'application. Avant l'analyse, `mail::html_copies` majore cette mémoire ; au-delà de `EMAIL_HTML_MAX_COPIED_KIB` (64 Mio), seul le texte s'affiche. Une balise y est comptée ouverte jusqu'à la fin, sauf si tout ce qui la sépare de sa fermeture est exactement équilibré : compter « ouvertes moins fermées » se contourne (fermeture dans un commentaire, un script, une cellule, après 8 blocs). Une grande infolettre ou un long fil cité restent sous 20 % de la borne (`ac_p1_t6_real_layouts_stay_accepted`).
+- **Temps borné** : au plus 256 attributs par balise et 3 000 éléments ouverts les uns dans les autres (sans compter `<p>`, `<li>` et les parties de tableau, qui se ferment d'eux-mêmes), sinon texte seul ; le nettoyage se fait hors de la boucle asynchrone.
+- **Résultat stable** : le nettoyage est refait jusqu'à ne plus rien changer (deux fois pour un email ordinaire, cinq au plus, sinon texte seul). Ce qui est gardé est donc accepté tel quel par le nettoyage de l'affichage.
 
 ## 7. Corpus de tests (`fixtures/mail/`)
 

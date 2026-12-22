@@ -1,7 +1,8 @@
 //! Majorant de ce que l'analyse HTML5 recopie (audit du 22 déc. 2026, E2). La norme fait rouvrir dans chaque nouveau
 //! bloc les balises de mise en forme (`<b>`, `<a>`, `<font>`…) restées ouvertes : `n` balises puis `n` paragraphes
 //! donnent `n²` éléments, donc quelques Kio de HTML peuvent épuiser la mémoire. Ce module lit le HTML une fois, sans
-//! construire d'arbre, et rend un nombre d'octets jamais inférieur à la mémoire prise par ces copies.
+//! construire d'arbre, et rend un nombre d'octets jamais inférieur à la mémoire prise par ces copies. Il majore aussi
+//! ce qui coûte un temps au carré : attributs d'une balise, éléments ouverts les uns dans les autres.
 //!
 //! Compter « ouvertes moins fermées » ne suffit pas : un `</b>` dans un commentaire, un attribut, un script ou une
 //! cellule de tableau, ou après 8 blocs, ne ferme rien. La règle est inversée : une balise de mise en forme est supposée
@@ -42,6 +43,34 @@ const RAW: [&str; 9] = ["script", "style", "title", "textarea", "xmp", "iframe",
 /// balise fermante ; dans `svg` et `math`, d'autres règles s'appliquent.
 const OPAQUE: [&str; 8] = ["applet", "marquee", "object", "template", "select", "plaintext", "svg", "math"];
 
+/// Un `<p>` ferme le `<p>` précédent, et ainsi de suite : entre deux éléments d'une même sorte ouverts l'un dans l'autre,
+/// il y en a toujours un d'une autre sorte que celles-ci (`dd` et `dt` n'en sont pas : `<li><dd><li><dd>` s'imbrique).
+/// Non comptées dans la profondeur, elles la multiplient donc par une petite constante au plus.
+const SELF_CLOSING: [&str; 9] = ["p", "li", "td", "th", "tr", "tbody", "thead", "tfoot", "colgroup"];
+/// Leur fermeture ferme aussi les `SELF_CLOSING` ouverts en elles. Celle d'un `<span>`, non : `<span><li></span>` le laisse
+/// ouvert.
+const BLOCKS: [&str; 17] = [
+    "div",
+    "table",
+    "ul",
+    "ol",
+    "dl",
+    "dd",
+    "dt",
+    "blockquote",
+    "center",
+    "address",
+    "pre",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+];
+/// Quand on ne sait plus où commencent les balises : attributs au plus dans toute la suite.
+const UNSURE_ATTRIBUTES: usize = 8_192;
+
 /// Où se trouve un élément par rapport au tableau ouvert le plus proche.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -76,8 +105,9 @@ fn is_space(byte: u8) -> bool {
 }
 
 /// Lit la balise au début de `html` (`<` puis une lettre, ou `</` puis une lettre), comme la norme : un `>` entre
-/// guillemets n'en est pas la fin. `None` si elle n'est jamais fermée : l'analyse l'ignore, avec tout ce qui suit.
-fn read_tag(html: &str) -> Option<Tag<'_>> {
+/// guillemets n'en est pas la fin. `None` si elle n'est jamais fermée : l'analyse l'ignore, avec tout ce qui suit, mais
+/// lit quand même ses attributs, dont le nombre est rendu dans tous les cas.
+fn read_tag(html: &str) -> (Option<Tag<'_>>, usize) {
     #[derive(Clone, Copy)]
     enum At {
         Name,
@@ -106,8 +136,15 @@ fn read_tag(html: &str) -> Option<Tag<'_>> {
                 let cost = ELEMENT_BYTES
                     .saturating_add(attributes.saturating_mul(ATTRIBUTE_BYTES))
                     .saturating_add(i.saturating_add(escaped.saturating_mul(ESCAPED_BYTES)));
-                let (whole, rest) = html.split_at_checked(i + 1)?;
-                return Some(Tag { name: html.get(start..name_end?)?, closing, cost, whole, rest });
+                let name = name_end.and_then(|end| html.get(start..end));
+                let tag = html.split_at_checked(i + 1).zip(name).map(|((whole, rest), name)| Tag {
+                    name,
+                    closing,
+                    cost,
+                    whole,
+                    rest,
+                });
+                return (tag, attributes);
             }
             (At::BeforeValue, b'"' | b'\'') => At::Quoted(byte),
             (At::BeforeValue, b) if is_space(b) => At::BeforeValue,
@@ -124,7 +161,7 @@ fn read_tag(html: &str) -> Option<Tag<'_>> {
             }
         };
     }
-    None
+    (None, attributes)
 }
 
 /// Ce qui suit le commentaire, le doctype ou l'instruction au début de `html` (`<!`, `<?`, ou `</` sans nom).
@@ -141,7 +178,7 @@ fn skip_markup(html: &str) -> Option<&str> {
     comment.get(comment.match_indices('>').map(|(at, _)| at).find(closes)? + 1..)
 }
 
-/// Ce qui suit la balise fermante du contenu brut `name` ; `None` si elle manque. `Err` : un `<script` à l'intérieur
+/// La balise fermante du contenu brut `name`, et ce qui la suit ; `None` si elle manque. `Err` : un `<script` à l'intérieur
 /// d'un script peut déplacer cette fin, la suite n'est plus sûre.
 fn skip_raw<'a>(html: &'a str, name: &str) -> Result<Option<&'a str>, ()> {
     let starts = |text: &str| text.get(..name.len()).is_some_and(|t| t.eq_ignore_ascii_case(name));
@@ -152,7 +189,7 @@ fn skip_raw<'a>(html: &'a str, name: &str) -> Result<Option<&'a str>, ()> {
         }
         let Some(end) = after.strip_prefix('/').filter(|end| starts(end)) else { continue };
         if end.as_bytes().get(name.len()).is_some_and(|b| is_space(*b) || matches!(b, b'/' | b'>')) {
-            return Ok(html.get(at..).and_then(read_tag).map(|tag| tag.rest));
+            return Ok(html.get(at..));
         }
     }
     Ok(None)
@@ -174,6 +211,14 @@ struct Copies<'a> {
     doubts: u32,
     opaque: bool,
     total: usize,
+    /// Éléments ouverts : seule la fermeture certaine du dernier en retire un, toute autre est ignorée. Il n'en manque
+    /// donc jamais, et une balise oubliée compte jusqu'à ce que son bloc se ferme, ou jusqu'à la fin.
+    nest: Vec<&'a str>,
+    /// Rang, dans `nest`, de ceux qui comptent dans la profondeur (sans `SELF_CLOSING`).
+    counted: Vec<usize>,
+    depth: usize,
+    /// Le plus grand nombre d'attributs d'une balise.
+    attributes: usize,
 }
 
 impl<'a> Copies<'a> {
@@ -194,6 +239,13 @@ impl<'a> Copies<'a> {
         if is(&OPAQUE) {
             self.opaque = true;
             self.unbalanced();
+        }
+        if self.opaque || !(is(&VOID) || is(&IGNORED)) {
+            if self.opaque || !is(&SELF_CLOSING) {
+                self.counted.push(self.nest.len());
+                self.depth = self.depth.max(self.counted.len());
+            }
+            self.nest.push(tag.name);
         }
         let parent = self.open.last();
         let place = parent.map_or(Place::Flow, |p| p.place);
@@ -264,6 +316,7 @@ impl<'a> Copies<'a> {
         if is(&VOID) || is(&IGNORED) {
             return;
         }
+        self.leave(tag.name);
         let formatting = is(&FORMATTING);
         let Some(closed) = self.open.pop_if(|open| open.name.eq_ignore_ascii_case(tag.name)) else {
             if formatting {
@@ -287,12 +340,39 @@ impl<'a> Copies<'a> {
             }
         }
     }
-}
 
-impl Copies<'_> {
+    /// Une balise fermante, pour la profondeur seulement.
+    fn leave(&mut self, name: &str) {
+        let is = |other: &str| other.eq_ignore_ascii_case(name);
+        let from = self.counted.last().map_or(0, |at| at + 1);
+        if self.opaque {
+            return;
+        }
+        if self.nest.len() > from {
+            // Des `SELF_CLOSING` sont ouverts dans le dernier élément compté.
+            let last = self.nest.last().is_some_and(|open| is(open));
+            if last {
+                self.nest.pop();
+            }
+            if last || !BLOCKS.iter().any(|block| is(block)) {
+                return;
+            }
+        }
+        if self.counted.pop_if(|at| self.nest.get(*at).is_some_and(|open| is(open))).is_some() {
+            self.nest.truncate(from.saturating_sub(1));
+        }
+    }
+
+    /// Lit la balise au début de `html`.
+    fn read(&mut self, html: &'a str) -> Option<Tag<'a>> {
+        let (tag, attributes) = read_tag(html);
+        self.attributes = self.attributes.max(attributes);
+        tag
+    }
+
     /// Fin du calcul quand on ne sait plus où commencent les balises de `rest` : chaque `<` y est supposé ouvrir une
     /// mise en forme jamais fermée, et déclencher la recopie la plus chère.
-    fn give_up(mut self, rest: &str) -> usize {
+    fn give_up(&mut self, rest: &str) {
         let tags = rest.matches('<').count();
         // Un attribut suit toujours une espace, une barre ou un guillemet fermant.
         let attributes = rest.bytes().filter(|b| is_space(*b) || matches!(b, b'/' | b'"' | b'\'')).count();
@@ -302,58 +382,75 @@ impl Copies<'_> {
             .saturating_add(attributes.saturating_mul(ATTRIBUTE_BYTES))
             .saturating_add(rest.len().saturating_mul(1 + ESCAPED_BYTES));
         self.charge(tags.saturating_mul(ADOPTION_ROUNDS + 3).saturating_add(1));
-        self.total
+        self.depth = self.depth.max(self.counted.len().saturating_add(tags));
+        if attributes > UNSURE_ATTRIBUTES {
+            self.attributes = self.attributes.max(attributes);
+        }
+    }
+
+    fn read_all(&mut self, html: &'a str) {
+        let mut rest = html;
+        while let Some(at) = rest.find('<') {
+            let (text, markup) = rest.split_at_checked(at).unwrap_or((rest, ""));
+            if !text.is_empty() {
+                self.charge(1);
+            }
+            let mut next = markup.bytes().skip(1);
+            let (first, second) = (next.next().unwrap_or(0), next.next().unwrap_or(0));
+            let named = first.is_ascii_alphabetic() || (first == b'/' && second.is_ascii_alphabetic());
+            if !named {
+                // `<![CDATA[` ne se lit pas pareil dans `svg` et `math`.
+                if self.opaque && markup.starts_with("<![") {
+                    return self.give_up(rest);
+                }
+                let skipped = if matches!(first, b'!' | b'?' | b'/') { skip_markup(markup) } else { markup.get(1..) };
+                let Some(after) = skipped else { return };
+                rest = after;
+                self.charge(1);
+                continue;
+            }
+            let Some(tag) = self.read(markup) else { return };
+            rest = tag.rest;
+            if tag.closing {
+                self.end(&tag);
+            } else if RAW.iter().any(|name| name.eq_ignore_ascii_case(tag.name)) {
+                self.charge(1);
+                // Dans `svg`, un `<title>` est une balise comme une autre.
+                if self.opaque {
+                    return self.give_up(rest);
+                }
+                match skip_raw(rest, tag.name) {
+                    Err(()) => return self.give_up(rest),
+                    Ok(end) => match end.and_then(|end| self.read(end)) {
+                        Some(end) => rest = end.rest,
+                        None => return,
+                    },
+                }
+            } else {
+                self.start(&tag);
+            }
+        }
+        if !rest.is_empty() {
+            self.charge(1);
+        }
     }
 }
 
-/// Mémoire au plus, en octets, que l'analyse de `html` prendra en recopiant des balises de mise en forme. Lit `html` une
-/// seule fois.
+/// Ce que l'analyse de `html` coûtera au plus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cost {
+    /// Mémoire, en octets, prise par les balises de mise en forme recopiées.
+    pub copied_bytes: usize,
+    /// Éléments ouverts les uns dans les autres, sans ceux qui se ferment d'eux-mêmes (`<p>`, `<li>`, cellules…).
+    pub depth: usize,
+    /// Attributs d'une même balise.
+    pub attributes: usize,
+}
+
+/// Lit `html` une seule fois.
 #[must_use]
-pub fn copied_bytes(html: &str) -> usize {
+pub fn cost(html: &str) -> Cost {
     let mut copies = Copies::default();
-    let mut rest = html;
-    while let Some(at) = rest.find('<') {
-        let (text, markup) = rest.split_at_checked(at).unwrap_or((rest, ""));
-        if !text.is_empty() {
-            copies.charge(1);
-        }
-        let mut next = markup.bytes().skip(1);
-        let (first, second) = (next.next().unwrap_or(0), next.next().unwrap_or(0));
-        let named = first.is_ascii_alphabetic() || (first == b'/' && second.is_ascii_alphabetic());
-        if !named {
-            // `<![CDATA[` ne se lit pas pareil dans `svg` et `math`.
-            if copies.opaque && markup.starts_with("<![") {
-                return copies.give_up(rest);
-            }
-            let skipped = if matches!(first, b'!' | b'?' | b'/') { skip_markup(markup) } else { markup.get(1..) };
-            match skipped {
-                Some(after) => rest = after,
-                None => return copies.total,
-            }
-            copies.charge(1);
-            continue;
-        }
-        let Some(tag) = read_tag(markup) else { return copies.total };
-        rest = tag.rest;
-        if tag.closing {
-            copies.end(&tag);
-        } else if RAW.iter().any(|name| name.eq_ignore_ascii_case(tag.name)) {
-            copies.charge(1);
-            // Dans `svg`, un `<title>` est une balise comme une autre.
-            if copies.opaque {
-                return copies.give_up(rest);
-            }
-            match skip_raw(rest, tag.name) {
-                Err(()) => return copies.give_up(rest),
-                Ok(Some(after)) => rest = after,
-                Ok(None) => return copies.total,
-            }
-        } else {
-            copies.start(&tag);
-        }
-    }
-    if !rest.is_empty() {
-        copies.charge(1);
-    }
-    copies.total
+    copies.read_all(html);
+    Cost { copied_bytes: copies.total, depth: copies.depth, attributes: copies.attributes }
 }

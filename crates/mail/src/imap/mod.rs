@@ -168,24 +168,28 @@ impl ImapIdleSource {
 
     /// Une fenêtre d'UID. async-imap lit le `NO` final d'un `FETCH` comme un succès : un email que le serveur n'arrive
     /// pas à décrire manque dans la réponse, sans erreur. La recherche, qui ne lit que l'index, dit lesquels existent ;
-    /// ceux-là sortent sans taille. Faite après le `FETCH`, elle en rend au moins autant, sinon la réponse est fausse.
+    /// ceux-là sortent sans taille. Faite après le `FETCH`, elle en rend au moins autant, sauf suppression entre les deux
+    /// (rare : un second essai suffit) ; sinon la réponse est fausse.
     async fn window(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, Option<u64>)>, SourceError> {
         let (first, last) = uid_window(first);
-        session.get_mut().reset();
-        let fetches = bounded(session.uid_fetch(format!("{first}:{last}"), "(UID RFC822.SIZE)")).await?;
-        let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
-        let sizes: BTreeMap<u32, u64> = fetches
-            .iter()
-            .filter_map(|f| Some((f.uid?, u64::from(f.size?))))
-            .filter(|(uid, _)| (first..=last).contains(uid))
-            .collect();
-        session.get_mut().reset();
-        let present = bounded(session.uid_search(format!("UID {first}:{last}"))).await?;
-        if sizes.keys().any(|uid| !present.contains(uid)) {
-            return Err(SourceError::Protocol);
+        for _ in 0..2 {
+            session.get_mut().reset();
+            let fetches = bounded(session.uid_fetch(format!("{first}:{last}"), "(UID RFC822.SIZE)")).await?;
+            let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
+            let sizes: BTreeMap<u32, u64> = fetches
+                .iter()
+                .filter_map(|f| Some((f.uid?, u64::from(f.size?))))
+                .filter(|(uid, _)| (first..=last).contains(uid))
+                .collect();
+            session.get_mut().reset();
+            let present = bounded(session.uid_search(format!("UID {first}:{last}"))).await?;
+            if sizes.keys().all(|uid| present.contains(uid)) {
+                let present: BTreeSet<u32> = present.into_iter().filter(|uid| (first..=last).contains(uid)).collect();
+                let sized = present.into_iter().filter_map(|uid| Some((ImapUid::new(uid)?, sizes.get(&uid).copied())));
+                return Ok(sized.collect());
+            }
         }
-        let present: BTreeSet<u32> = present.into_iter().filter(|uid| (first..=last).contains(uid)).collect();
-        Ok(present.into_iter().filter_map(|uid| Some((ImapUid::new(uid)?, sizes.get(&uid).copied()))).collect())
+        Err(SourceError::Protocol)
     }
 
     /// Le contenu d'un email, sans le marquer lu ; `None` si le serveur ne le rend pas.
@@ -216,34 +220,47 @@ impl ImapIdleSource {
         // Emails non rendus depuis trop longtemps, et ce qui les suit : dépassés seulement si un email plus récent, lui,
         // est rendu. Sinon c'est le serveur entier qui est en panne, et rien n'est dépassé.
         let mut held = Vec::new();
-        let mut dropped = false;
-        for (uid, size) in listed.iter().copied().take(limits::INGEST_BATCH_MAX_MESSAGES) {
+        // Faux après un email qui doit encore attendre : ce qui suit n'entre pas dans le lot, mais peut servir de preuve.
+        let mut passing = true;
+        for (uid, size) in listed.iter().copied() {
+            if batch.items().len() >= limits::INGEST_BATCH_MAX_MESSAGES {
+                break;
+            }
             let item = match size.filter(|size| *size > max) {
                 Some(size) => Fetched::TooLarge { uid, size },
                 None => match Self::body(&mut session, uid).await {
                     Ok(Some(raw)) => Fetched::Message { uid, raw },
-                    Ok(None) if self.waited(folder, validity, uid) => Fetched::Unreadable { uid },
-                    Ok(None) => break,
-                    // Serveur qui ment : la garde a coupé, la connexion est jetée, le lot s'arrête là.
-                    Err(_) if session.get_ref().tripped() => {
-                        dropped = true;
-                        Fetched::TooLarge { uid, size: max.saturating_add(1) }
+                    Ok(None) => {
+                        passing &= self.waited(folder, validity, uid);
+                        Fetched::Unreadable { uid }
                     }
+                    // Serveur qui ment : la garde a coupé, la connexion est jetée, le lot s'arrête là.
+                    Err(_) if session.get_ref().tripped() => Fetched::TooLarge { uid, size: max.saturating_add(1) },
                     Err(e) => return Err(e),
                 },
             };
-            let rendered = matches!(item, Fetched::Message { .. });
+            let dropped = session.get_ref().tripped();
+            let rendered = dropped || matches!(item, Fetched::Message { .. });
             let unsure = !held.is_empty() || matches!(item, Fetched::Unreadable { .. });
-            held.push(item);
-            if (rendered || !unsure) && held.drain(..).any(|item| batch.push(item).is_err()) || dropped {
+            if passing {
+                held.push(item);
+            } else if held.is_empty() {
+                break;
+            }
+            let full = (rendered || !unsure) && held.drain(..).any(|item| batch.push(item).is_err());
+            if full || dropped || (rendered && !passing) {
                 break;
             }
         }
-        if !dropped {
+        if !session.get_ref().tripped() {
             self.session = Some(session);
         }
         // Des emails existent et aucun ne sort : une erreur, jamais « rien de neuf ».
-        if batch.items().is_empty() && !listed.is_empty() { Err(SourceError::Unreadable) } else { Ok(batch) }
+        match (batch.items().is_empty() && !listed.is_empty(), held.is_empty()) {
+            (false, _) => Ok(batch),
+            (true, true) => Err(SourceError::Unreadable),
+            (true, false) => Err(SourceError::Blocked),
+        }
     }
 
     /// Cet email n'est pas rendu : l'est-il depuis au moins `patience` ? Le premier constat est noté.

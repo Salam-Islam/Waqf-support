@@ -123,7 +123,7 @@ fn ac_p1_t6_links_noopener_noreferrer() -> R<()> {
     )?;
     assert_eq!(
         out,
-        "<a href=\"https://example.org/aide\" rel=\"noopener noreferrer\" target=\"_blank\">aide</a>\
+        "<a href=\"https://example.org/aide\" target=\"_blank\" rel=\"noopener noreferrer\">aide</a>\
          <a href=\"mailto:support@example.org\" target=\"_blank\" rel=\"noopener noreferrer\">m</a>\
          <a target=\"_blank\" rel=\"noopener noreferrer\">f</a><a target=\"_blank\" rel=\"noopener noreferrer\">d</a>"
     );
@@ -136,8 +136,8 @@ fn ac_p1_t6_html_bounds_fall_back_to_text() {
     assert!(matches!(sanitize(&"a".repeat(max)), Sanitized::Clean { .. }));
     assert_eq!(sanitize(&"a".repeat(max + 1)), Sanitized::TooLarge);
     let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
-    assert!(matches!(sanitize(&"<b>".repeat(tags)), Sanitized::Clean { .. }));
-    assert_eq!(sanitize(&"<b>".repeat(tags + 1)), Sanitized::TooLarge);
+    assert!(matches!(sanitize(&"<br>".repeat(tags)), Sanitized::Clean { .. }));
+    assert_eq!(sanitize(&"<br>".repeat(tags + 1)), Sanitized::TooLarge);
 }
 
 /// Audit du 22 déc. 2026 (E2) : 900 balises de mise en forme laissées ouvertes, puis 900 paragraphes. La norme HTML5
@@ -168,10 +168,71 @@ fn ac_p1_t6_clean_html_stays_within_the_limit() {
     assert!(sanitize(&swollen) == Sanitized::TooLarge);
 }
 
+/// Tout HTML accepté l'est encore à l'affichage, où il est nettoyé de nouveau, et n'y change plus : sinon l'agent verrait
+/// un cadre vide à la place du message. Le nettoyage peut multiplier les balises (`<p>x` devient `<p>x</p>`).
+#[test]
+fn ac_p1_t6_accepted_html_is_accepted_again() {
+    let opened: String = (0..300).map(|n| format!("<b a{n}>")).collect();
+    // Balises retirées par le nettoyage : ce qu'elles séparaient se relit autrement, plusieurs fois de suite.
+    let buttons: String = (0..40).map(|n| format!("<p><b title={n}><button>")).collect();
+    for html in [
+        "<p>Salam".repeat(15_000),
+        format!("<p>{opened}{}", "<p>y".repeat(30)),
+        format!("{buttons}x"),
+        "<p>Salam".repeat(9_000),
+    ] {
+        if let Sanitized::Clean { html: once, .. } = sanitize(&html) {
+            let again = sanitize(once.as_str());
+            assert!(
+                matches!(&again, Sanitized::Clean { html, .. } if *html == once),
+                "{}",
+                html.get(..40).unwrap_or("")
+            );
+        }
+    }
+    assert!(matches!(sanitize(&"<p>Salam".repeat(9_000)), Sanitized::Clean { .. }));
+}
+
+/// Une balise à très nombreux attributs, ou une imbrication très profonde, coûte un temps au carré : texte seul.
+#[test]
+fn ac_p1_t6_attributes_and_depth_bounded() {
+    let max = domain::limits::EMAIL_HTML_MAX_ATTRIBUTES;
+    let attributes = |n: usize| (0..n).map(|i| format!(" a{i}")).collect::<String>();
+    for (before, after) in [("<div", ">x"), ("<br", ">x"), ("</p", ">x"), ("<div", ""), ("<style></style", ">x")] {
+        assert!(
+            matches!(sanitize(&format!("{before}{}{after}", attributes(max))), Sanitized::Clean { .. }),
+            "{before}"
+        );
+        assert!(sanitize(&format!("{before}{}{after}", attributes(max + 1))) == Sanitized::TooLarge, "{before}{after}");
+    }
+    let hidden = format!("<svg><style></style><p {}>", "一 ".repeat(77_000));
+    assert!(sanitize(&hidden) == Sanitized::TooLarge);
+    let depth = domain::limits::EMAIL_HTML_MAX_DEPTH;
+    for (name, piece) in [
+        ("blocs", "<div>"),
+        ("fausse fermeture", "<div><i></div>"),
+        ("fermeture en commentaire", "<div><!-- </div> -->"),
+        ("cellules", "<table><tr><td>"),
+        ("fermeture hors du tableau", "<div><table></div>"),
+        ("liste de définitions", "<li><dd>"),
+        ("élément laissé ouvert par un <li>", "<span><li></span>"),
+        ("dessin", "<svg><td></td>"),
+        ("dans un dessin", "<svg></svg><p><li></li>"),
+    ] {
+        assert!(sanitize(&piece.repeat(depth + 1)) == Sanitized::TooLarge, "{name}");
+    }
+    // Fermetures facultatives : elles n'imbriquent rien.
+    for piece in ["<p>x", "<li>x", "<p>x<br>"] {
+        assert!(matches!(sanitize(&piece.repeat(depth + 1)), Sanitized::Clean { .. }), "{piece}");
+    }
+    let rows = format!("<table>{}", "<tr><td>x<td>y".repeat(depth));
+    assert!(matches!(sanitize(&rows), Sanitized::Clean { .. }));
+}
+
 #[test]
 fn ac_p1_t6_deep_nesting_no_stack_overflow() -> R<()> {
-    let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
-    let deep = format!("{}x{}", "<div>".repeat(tags / 2), "</div>".repeat(tags / 2));
+    let depth = domain::limits::EMAIL_HTML_MAX_DEPTH;
+    let deep = format!("{}x{}", "<table><tr><td><li><p>".repeat(depth / 2), "</table>".repeat(depth / 2));
     // Pile de 2 Mio, celle d'un thread de travail de tokio.
     let ok = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)

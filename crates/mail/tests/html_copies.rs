@@ -6,11 +6,15 @@ use std::collections::{HashMap, HashSet};
 use ammonia::Builder;
 use domain::limits;
 use mail::html::{Sanitized, sanitize};
-use mail::html_copies::copied_bytes;
+use mail::html_copies::cost;
 use proptest::prelude::*;
 
 const FORMATTING: [&str; 14] =
     ["a", "nobr", "b", "big", "code", "em", "font", "i", "s", "small", "strike", "strong", "tt", "u"];
+
+fn copied_bytes(html: &str) -> usize {
+    cost(html).copied_bytes
+}
 
 /// Éléments recopiés par l'analyse réelle. Chaque balise de mise en forme de `html` porte une classe `kN`, sans
 /// guillemets : la sortie l'écrit `class="kN"` une fois par élément ; ce qui dépasse les balises écrites est recopié.
@@ -31,6 +35,62 @@ fn real_copies(html: &str) -> usize {
     };
     let written = count(html, " class=k");
     count(&out, " class=\"k").iter().map(|(k, n)| n.saturating_sub(written.get(k).copied().unwrap_or(0))).sum()
+}
+
+/// Profondeur de l'arbre réellement construit, balises que l'application retire comprises.
+fn real_depth(html: &str) -> usize {
+    let elements = [
+        "a",
+        "address",
+        "b",
+        "big",
+        "blockquote",
+        "button",
+        "caption",
+        "center",
+        "code",
+        "dd",
+        "div",
+        "em",
+        "font",
+        "form",
+        "h1",
+        "h2",
+        "i",
+        "li",
+        "marquee",
+        "math",
+        "mi",
+        "nobr",
+        "o:p",
+        "object",
+        "option",
+        "p",
+        "pre",
+        "rt",
+        "ruby",
+        "s",
+        "small",
+        "span",
+        "strike",
+        "strong",
+        "svg",
+        "table",
+        "tbody",
+        "td",
+        "th",
+        "tr",
+        "tt",
+        "u",
+        "ul",
+    ];
+    let out = Builder::empty().tags(HashSet::from(elements)).link_rel(None).clean(html).to_string();
+    let (mut depth, mut deepest) = (0_usize, 0);
+    for tag in out.split('<').skip(1) {
+        depth = if tag.starts_with('/') { depth.saturating_sub(1) } else { depth + 1 };
+        deepest = deepest.max(depth);
+    }
+    deepest
 }
 
 /// Le majorant couvre les éléments réellement recopiés, à 384 octets au moins chacun.
@@ -142,7 +202,7 @@ fn ac_p1_t6_real_layouts_stay_accepted() {
         assert_eq!(covered(&html).map_err(|_| name), Ok(()));
         let share = copied_bytes(&html) / 1024 * 100 / limits::EMAIL_HTML_MAX_COPIED_KIB;
         eprintln!("{name} : {} Kio, {} balises, {share} % de la borne", html.len() / 1024, html.matches('<').count());
-        assert!(share < 60 && html.matches('<').count() > 9_000, "{name} : {share} %");
+        assert!(share < 20 && html.matches('<').count() > 9_000, "{name} : {share} %");
         assert!(matches!(sanitize(&html), Sanitized::Clean { .. }), "{name}");
     }
 }
@@ -295,5 +355,23 @@ proptest! {
         let still_open = real_copies(&after).saturating_sub(real_copies(&before));
         let counted = copied_bytes(&after).saturating_sub(copied_bytes(&before));
         prop_assert!(still_open * 384 * 2 <= counted, "{} ouvertes, {} comptés : {}", still_open, counted, html);
+    }
+
+    /// La profondeur annoncée ne manque aucun élément, même répétée vingt fois (un oubli par répétition se verrait). Entre
+    /// deux éléments comptés, au plus cinq qui ne le sont pas : partie de tableau, ligne, cellule, `<li>`, `<p>`.
+    #[test]
+    fn prop_p1_t6_depth_never_underestimated(html in document()) {
+        let html = html.repeat(20);
+        let (real, counted) = (real_depth(&html), cost(&html).depth);
+        prop_assert!(real <= 6 * (counted + 1), "{} imbriqués, {} comptés : {}", real, counted, html);
+    }
+
+    /// Ce que `sanitize` accepte, il l'accepte encore à l'affichage, sans rien y changer.
+    #[test]
+    fn prop_p1_t6_clean_html_is_stable(html in document(), times in 1_usize..40) {
+        if let Sanitized::Clean { html: once, .. } = sanitize(&html.repeat(times)) {
+            let again = sanitize(once.as_str());
+            prop_assert!(matches!(&again, Sanitized::Clean { html, .. } if *html == once), "{}", html);
+        }
     }
 }

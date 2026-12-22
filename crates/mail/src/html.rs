@@ -33,7 +33,7 @@ impl CleanHtml {
 pub enum Sanitized {
     /// `remote_images` : images distantes retirées ; `inline_images` : images `cid:` retirées en attendant P1-T7.
     Clean { html: CleanHtml, remote_images: u32, inline_images: u32 },
-    /// Au-delà de `EMAIL_HTML_MAX_KIB`, `EMAIL_HTML_MAX_TAGS` ou `EMAIL_HTML_MAX_COPIED_KIB` : afficher le texte.
+    /// Au-delà d'une limite `EMAIL_HTML_*` de `domain::limits`, à l'entrée ou à la sortie : afficher le texte.
     TooLarge,
 }
 
@@ -114,19 +114,48 @@ const STYLE_PROPERTIES: [&str; 16] = [
     "max-width",
 ];
 
+/// Nettoyages au plus avant de trouver un résultat qui ne change plus.
+const MAX_PASSES: usize = 5;
+
+/// Assez petit pour être analysé. La taille de l'entrée ne borne pas ce que coûte l'analyse HTML5, qui recopie dans chaque
+/// paragraphe la mise en forme restée ouverte : voir `html_copies`.
+fn admissible(html: &str) -> bool {
+    if html.len() > limits::EMAIL_HTML_MAX_KIB * 1024 || html.matches('<').count() > limits::EMAIL_HTML_MAX_TAGS {
+        return false;
+    }
+    let cost = html_copies::cost(html);
+    cost.copied_bytes <= limits::EMAIL_HTML_MAX_COPIED_KIB * 1024
+        && cost.attributes <= limits::EMAIL_HTML_MAX_ATTRIBUTES
+        && cost.depth <= limits::EMAIL_HTML_MAX_DEPTH
+}
+
+/// Coûte du calcul (jusqu'à une seconde environ pour un email hostile) : à appeler hors de la boucle asynchrone.
+///
+/// Le HTML rendu est stable : nettoyé de nouveau à l'affichage, il est accepté et ne change pas. Une balise retirée peut
+/// changer la lecture de ce qui l'entourait (`<p><button><p>`) : le nettoyage est donc refait jusqu'à ne plus rien
+/// changer, deux fois pour un email ordinaire.
 #[must_use]
 pub fn sanitize(html: &str) -> Sanitized {
-    if html.len() > limits::EMAIL_HTML_MAX_KIB * 1024 || html.matches('<').count() > limits::EMAIL_HTML_MAX_TAGS {
-        return Sanitized::TooLarge;
-    }
     // Contrôles bidirectionnels retirés partout (texte, liens) : ils retourneraient l'affichage d'une adresse ou d'un
     // nom de fichier. L'arabe n'en a pas besoin (ordre implicite).
     let html: String =
         html.chars().filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect();
-    // La taille de l'entrée ne borne pas celle du résultat : l'analyse HTML5 recopie dans chaque paragraphe la mise en
-    // forme restée ouverte. Après le retrait ci-dessus : le majorant lit le texte même que l'analyse lira.
-    if html_copies::copied_bytes(&html) > limits::EMAIL_HTML_MAX_COPIED_KIB * 1024 {
-        return Sanitized::TooLarge;
+    // Les images retirées se comptent au premier passage : il n'en reste aucune au suivant.
+    let Some((mut clean, remote_images, inline_images)) = pass(&html) else { return Sanitized::TooLarge };
+    for _ in 1..MAX_PASSES {
+        let Some((again, ..)) = pass(&clean) else { return Sanitized::TooLarge };
+        if again == clean {
+            return Sanitized::Clean { html: CleanHtml(clean), remote_images, inline_images };
+        }
+        clean = again;
+    }
+    Sanitized::TooLarge
+}
+
+/// Un nettoyage : le HTML, les images distantes retirées et les images `cid:` retirées. `None` : trop grand.
+fn pass(html: &str) -> Option<(String, u32, u32)> {
+    if !admissible(html) {
+        return None;
     }
     let remote = Arc::new(AtomicU32::new(0));
     let inline = Arc::new(AtomicU32::new(0));
@@ -171,15 +200,7 @@ pub fn sanitize(html: &str) -> Sanitized {
                 _ => Some(Cow::Borrowed(value)),
             }
         })
-        .clean(&html)
+        .clean(html)
         .to_string();
-    // Même limite pour la sortie : elle est nettoyée de nouveau à l'affichage, qui la refuserait.
-    if clean.len() > limits::EMAIL_HTML_MAX_KIB * 1024 {
-        return Sanitized::TooLarge;
-    }
-    Sanitized::Clean {
-        html: CleanHtml(clean),
-        remote_images: remote.load(Ordering::Relaxed),
-        inline_images: inline.load(Ordering::Relaxed),
-    }
+    Some((clean, remote.load(Ordering::Relaxed), inline.load(Ordering::Relaxed)))
 }

@@ -315,6 +315,7 @@ async fn ac_p1_t1_lost_lock_retaken() -> TestResult {
 struct Stuck {
     inner: MemorySource,
     passed: bool,
+    waits: usize,
 }
 
 impl InboundMailSource for Stuck {
@@ -339,6 +340,7 @@ impl InboundMailSource for Stuck {
         Ok(())
     }
     async fn wait_for_new(&mut self, _: MailFolder) -> Result<(), SourceError> {
+        self.waits += 1;
         Ok(())
     }
 }
@@ -351,13 +353,14 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     let id = mailbox(&pool).await?;
     let (_, blobs) = blob_dir("unreadable")?;
     let validity = UidValidity::new(7).ok_or("nulle")?;
-    let mut source = Stuck { inner: MemorySource::new(validity), passed: false };
+    let mut source = Stuck { inner: MemorySource::new(validity), passed: false, waits: 0 };
     source.inner.deliver(MailFolder::Junk, b"Subject: spam\r\n\r\nx".to_vec())?;
     let config = config(id, Some("Junk"))?;
     let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
     run(&mut source, &blobs, &pool, &config, &mut pause).await;
-    let doubled = [5, 10, 20].map(Duration::from_secs);
-    assert_eq!((pause.delays.as_slice(), stored(&pool).await?.len()), (doubled.as_slice(), 1), "indésirables relevés");
+    assert_eq!(stored(&pool).await?.len(), 1, "indésirables relevés");
+    // Le serveur répond : la relève attend du nouveau (IDLE), sans l'attente croissante d'une panne.
+    assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
     assert_eq!(store::inbound::cursor(&pool, id, MailFolder::Inbox).await?, None);
 
     source.passed = true;
