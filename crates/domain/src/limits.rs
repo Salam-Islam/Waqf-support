@@ -674,6 +674,8 @@ pub const REPORT_STOCK_YOUNG: Duration = Duration::from_hours(72);
 pub const REPORT_STOCK_OLD: Duration = Duration::from_hours(168);
 /// Réouverture : un retour au plus tant après la résolution (7 jours pile compris ; au 8ᵉ jour, plus rien).
 pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
-/// Demandes lues au plus pour un calcul (période, 13 semaines de tendance, stock) ; au-delà, le calcul est refusé
-/// plutôt que faux. Ordre de grandeur attendu : quelques centaines par semaine.
+/// Faits de demandes lus au plus pour un calcul (demandes ouvertes dans la période ou qui ont pu y changer de statut) ;
+/// au-delà, le calcul est refusé plutôt que faux. Ordre de grandeur attendu : quelques centaines par semaine. La
+/// tendance et le stock ne sont pas bornés par elle : la base les compte et rend au plus 13 lignes pour l'une,
+/// 13 × 3 × 3 pour l'autre ; leur travail suit le nombre de demandes de la période (index de la migration 0071).
 pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;

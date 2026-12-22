@@ -358,6 +358,9 @@ async fn ac_p2_t6a_thirteen_weeks_under_2s() -> R {
     eprintln!("13 semaines : {times:?}");
     assert!(received == 25_000, "un huitième des demandes tombe dans les 13 semaines : {received}");
     let median = times.get(2).copied().unwrap_or_default();
-    assert!(median < Duration::from_secs(2), "13 semaines en {median:?} (essais : {times:?})");
+    assert!(
+        median < Duration::from_secs(2),
+        "13 semaines : médiane {median:?} pour une borne de 2 s (5 essais triés : {times:?})"
+    );
     Ok(())
 }
