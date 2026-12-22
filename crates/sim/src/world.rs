@@ -29,6 +29,9 @@ use store::conversation::{Aging, Change, Committed, OutboxKind, RepoError, event
 use crate::memory::{AgentState, Attempt, Claim, DeadReason, Delivery, EmailKey, Ingested, MemoryRepo, TagState};
 use crate::repo::Repo;
 
+/// Début de chaque scénario (2 déc. 2026, 10 h UTC).
+const SIM_START_MICROS: i64 = 1_796_205_600_000_000;
+
 /// Pas d'un scénario en test normal.
 pub const SIM_STEPS: u32 = 300;
 /// Pas au plus, quelle que soit la demande : un scénario finit toujours.
@@ -91,6 +94,8 @@ pub struct Report {
     pub alerts: u32,
     /// Décisions écrites, toutes demandes confondues.
     pub decisions: u64,
+    /// Temps simulé écoulé, en secondes.
+    pub elapsed_secs: u64,
     pub trace: u64,
 }
 
@@ -198,7 +203,7 @@ fn agent(n: u64) -> Result<AgentId, String> {
 
 impl World {
     fn new(seed: u64, config: Config, grant: Grant) -> Result<Self, String> {
-        let start = Timestamp::from_unix_micros(1_796_205_600_000_000).map_err(|e| e.to_string())?;
+        let start = Timestamp::from_unix_micros(SIM_START_MICROS).map_err(|e| e.to_string())?;
         let repo = MemoryRepo::new();
         // Trois agents agissent ; une assignation peut aussi viser un compte désactivé, un observateur ou un inconnu
         // (le sixième, jamais créé) : la base les refuse.
@@ -599,6 +604,10 @@ impl World {
             unknown,
             alerts: self.alerts,
             decisions: self.born.values().map(|(_, n)| *n).sum(),
+            elapsed_secs: Timestamp::from_unix_micros(SIM_START_MICROS)
+                .ok()
+                .and_then(|start| self.now.duration_since(start))
+                .map_or(0, |d| d.as_secs()),
             trace: self.trace,
         })
     }
@@ -716,6 +725,7 @@ mod tests {
             unknown: 3,
             alerts: 3,
             decisions: 39,
+            elapsed_secs: 328_560,
             trace: 11_012_517_925_032_311_911,
         };
         let forty_two = Report {
@@ -727,6 +737,7 @@ mod tests {
             unknown: 1,
             alerts: 1,
             decisions: 35,
+            elapsed_secs: 1_187_340,
             trace: 12_479_613_423_949_307_175,
         };
         assert_eq!(report(1)?, one);
