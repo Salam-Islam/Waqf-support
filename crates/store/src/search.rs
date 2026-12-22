@@ -5,7 +5,7 @@
 //! réponse annulée ou en échec ; jamais une demande indésirable. Filtres `tag:` (slug), `lang:` (langue de la demande) et
 //! `from:` (une adresse du contact), F-SEARCH-1.
 //! P2-T5b (ADR 0023) : `LIKE '%…%'` avec `\`, `%` et `_` échappés (même sens que `strpos`, test d'équivalence), que les
-//! index GIN de `pg_trgm` (migration 0065) servent à partir de 3 caractères ; le planificateur choisit entre l'index et
+//! index GIN de `pg_trgm` (migration 0065) servent dès que les mots contiennent un trigramme de lettres ou de chiffres ; le planificateur choisit entre l'index et
 //! la lecture des seules demandes de la période. La période et `limits::SEARCH_RESULTS_MAX` bornent le résultat, les plus
 //! récentes d'abord.
 

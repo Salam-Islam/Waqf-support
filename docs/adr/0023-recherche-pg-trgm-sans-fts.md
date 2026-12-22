@@ -1,6 +1,6 @@
 # ADR 0023 — Recherche des demandes : `pg_trgm` gardé, normalisation maison au lieu d'`unaccent`, pas de `tsvector`
 
-- Statut : accepté (22 décembre 2026). Amende l'ADR 0002 sur un seul point, la recherche (« FTS + `pg_trgm` + `unaccent` ») ;
+- Statut : accepté par délégation (22 décembre 2026), à confirmer par le propriétaire. Amende l'ADR 0002 sur un seul point, la recherche (« FTS + `pg_trgm` + `unaccent` ») ;
   le reste de l'ADR 0002 ne change pas. Décision de l'orchestrateur sur relecture indépendante (Fable) de la PR 278 ; le
   propriétaire a autorisé cette nuit la modification de tout fichier pour avancer la V1.
 - Contexte : la page « Demandes » cherche une suite de mots **n'importe où** dans l'objet, le nom, les adresses et les messages
@@ -34,7 +34,7 @@
 
 - Place : l'index des messages occupe de 1,6 à 3,6 fois le texte normalisé selon la variété du vocabulaire.
 - Un mot présent dans presque tous les messages coûte une lecture de tous ses messages candidats (85 ms pour 100 000 ;
-  linéaire au-delà) ; sous 3 caractères, l'index ne sert pas. La période (30 jours par défaut) borne ce coût quand elle est
+  linéaire au-delà) ; l'index ne sert que si les mots contiennent des lettres ou des chiffres formant au moins un trigramme (`pg_trgm` ignore le reste : deux lettres, `@@@`, emoji seuls font lire toutes les demandes de la période, comme avant). La période (30 jours par défaut) borne ce coût quand elle est
   courte.
 - Index construits dans la transaction de migration (écritures bloquées pendant la construction, OPERATIONS §2) ; à
   reconstruire après une montée de PostgreSQL (comme les autres index sur du texte, ADR 0013).

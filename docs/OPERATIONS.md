@@ -78,7 +78,7 @@ Base (P0-T9b) :
   19 s). Sur le staging (peu de messages), quelques secondes ; sur une grosse base, regarder d'abord
   `SELECT pg_size_pretty(sum(octet_length(body_search))) FROM messages` et prévoir une fenêtre annoncée. Place : l'index des
   messages occupe de 1,6 fois (vocabulaire répétitif) à environ 3,6 fois (vocabulaire varié, mesure de la relecture) la taille du texte normalisé. Ensuite,
-  chaque message écrit met l'index à jour (environ 0,1 ms pour 200 caractères en dev).
+  chaque message écrit met l'index à jour (environ 1 ms pour un message de 750 caractères variés, 0,8 s pour le plus long admis, 200 000 caractères, mesuré en dev). Si `pg_trgm` existe déjà dans un autre schéma que `public`, la migration 0065 s'arrête proprement (`gin_trgm_ops` introuvable) : déplacer l'extension (`ALTER EXTENSION pg_trgm SET SCHEMA public`) puis relancer `app migrate`.
   Restauration : le réglage `jit = off` de la base n'est rendu que par `pg_dump --create` ; dans une base créée à la main, le
   refaire (`ALTER DATABASE <base> SET jit = off`, en `migrator`).
   **Recherche lente** (plusieurs centaines de ms) : vérifier que les index sont valides,
