@@ -411,6 +411,9 @@ pub const EVENTS_STREAMS_PER_AGENT_MAX: usize = 8;
 /// les délais d'inactivité habituels des relais.
 pub const EVENTS_STREAM_MAX_SECS: u64 = 300;
 pub const EVENTS_KEEPALIVE_SECS: u64 = 25;
+/// Session d'un flux `/events` : relue avant une annonce si la dernière lecture a au moins cet âge (P2-T21b). Une session
+/// révoquée ne reçoit donc plus rien au-delà.
+pub const EVENTS_SESSION_RECHECK: Duration = Duration::from_secs(30);
 
 /// Délai pendant lequel l'agent peut annuler une réponse mise en file (F-MAIL-OUT-4), en secondes ; la ligne d'outbox ne
 /// part pas avant. Valeur sans réglage : la configuration (`reply_cancel_secs`) peut le changer (P1-T9c5).

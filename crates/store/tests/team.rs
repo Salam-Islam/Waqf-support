@@ -481,7 +481,8 @@ async fn ac_p2_t21b_reactivation_revives_no_session() -> R {
 }
 
 /// Audit du 22 déc. 2026 (S3, F-AUTH-4, D16) : fermer toutes les sessions d'un compte, sans toucher à ses droits en
-/// plus ni aux autres comptes ; écrit au journal et annoncé ; rien à fermer n'écrit rien ; mêmes règles que les autres
+/// plus ni aux autres comptes. Le geste est toujours écrit au journal ; l'email ne part que si une session encore
+/// utilisable a été fermée (ni expirée, ni inactive depuis 12 h). Mêmes règles que les autres
 /// gestes (G8, G10).
 #[tokio::test]
 async fn ac_p2_t21b_admin_closes_sessions() -> R {
@@ -496,13 +497,23 @@ async fn ac_p2_t21b_admin_closes_sessions() -> R {
             .fetch_one(&pool)
     };
     team::close_sessions(&mut conn, &admin, id(AGENT)?, now()?).await?;
-    assert_eq!(audited().await?, 0, "rien à fermer");
+    open_session(&pool, AGENT, "finie").await?;
+    sqlx::query(
+        "UPDATE sessions SET last_seen_at = to_timestamp($1 / 1000000) - interval '13 hours' WHERE agent_id = $2::uuid",
+    )
+    .bind(NOW)
+    .bind(AGENT)
+    .execute(&pool)
+    .await?;
+    team::close_sessions(&mut conn, &admin, id(AGENT)?, now()?).await?;
+    assert_eq!((audited().await?, open_sessions(&pool, AGENT).await?), (2, 0), "journal, même sans session utilisable");
+    assert!(announced(&pool, "team_sessions_closed").await?.is_empty());
     open_session(&pool, AGENT, "a").await?;
     open_session(&pool, AGENT, "b").await?;
     open_session(&pool, ADMIN2, "c").await?;
     team::close_sessions(&mut conn, &admin, id(AGENT)?, now()?).await?;
     assert_eq!((open_sessions(&pool, AGENT).await?, open_sessions(&pool, ADMIN2).await?), (0, 1));
-    assert_eq!(audited().await?, 1);
+    assert_eq!(audited().await?, 3);
     assert_eq!(announced(&pool, "team_sessions_closed").await?.len(), 4);
     assert_eq!(grants_of(&pool, AGENT).await?, grants, "droits en plus gardés");
     let not_allowed = TeamError::Refused(ManageError::NotAllowed);

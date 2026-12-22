@@ -3303,8 +3303,8 @@ test("ac_p2_t21b_team_gestures_explained", async ({}, info) => {
   const agent = sql(`INSERT INTO agents (email, display_name, role) VALUES ('sessions@example.org', 'Salma', 'agent') RETURNING id`);
   const open = () => sql(`SELECT count(*) FROM sessions WHERE agent_id = '${agent}' AND revoked_at IS NULL`);
   const words = {
-    fr: { expired: "La confirmation a expiré", session: "Votre session est terminée" },
-    ar: { expired: "انتهت صلاحية التأكيد", session: "انتهت جلستك" },
+    fr: { expired: "La confirmation a expiré", session: "Votre session est terminée", network: "Pas de réponse du serveur" },
+    ar: { expired: "انتهت صلاحية التأكيد", session: "انتهت جلستك", network: "لا رد من الخادم" },
   };
   for (const language of ["fr", "ar"] as const) {
     // Langue du profil : la locale de la page partagée l'emporte sur un en-tête ajouté.
@@ -3335,6 +3335,11 @@ test("ac_p2_t21b_team_gestures_explained", async ({}, info) => {
     await confirm.click();
     await expect(status).toContainText(words[language].session);
     revoke("NULL");
+    // Réseau coupé : ni la confirmation ni le geste ne sont en cause.
+    await page.route("**/reauth/options", (route) => route.abort("failed"));
+    await confirm.click();
+    await expect(status).toContainText(words[language].network);
+    await page.unroute("**/reauth/options");
     await confirm.click();
     await expect(status).toHaveText("");
     const closed = page.waitForResponse((r) => r.url().endsWith("/sessions"));
@@ -3342,7 +3347,7 @@ test("ac_p2_t21b_team_gestures_explained", async ({}, info) => {
     expect((await closed).status()).toBe(200);
     await expect(confirm).toBeVisible(); // page relue
     expect(open()).toBe("0");
-    expect(problems.filter((text) => !text.includes("401 (Unauthorized)"))).toEqual([]);
+    expect(problems.filter((text) => !/401 \(Unauthorized\)|net::ERR_FAILED/.test(text))).toEqual([]);
   }
   await page.context().clearCookies({ name: "__Host-waqf-lang" });
   problems.length = 0;

@@ -4,6 +4,8 @@
 //!
 //! Bornes : `EVENTS_STREAMS_MAX` flux en tout, `EVENTS_STREAMS_PER_AGENT_MAX` par agent (429 au-delà). Un flux dure
 //! `EVENTS_STREAM_MAX_SECS` puis se ferme ; le navigateur le rouvre seul et la session est alors vérifiée de nouveau.
+//! Entre-temps, elle est relue avant une annonce, toutes les `EVENTS_SESSION_RECHECK` au plus : une session finie ne
+//! reçoit plus rien (P2-T21b).
 //! Ouvrir le flux n'est pas une activité de l'agent : la fin de session pour inactivité n'est pas repoussée.
 
 use std::collections::HashMap;
@@ -17,6 +19,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use domain::{AgentId, limits};
 use store::realtime::Change;
+use store::sessions::{Activity, SessionHash};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
@@ -67,30 +70,56 @@ fn event(change: Change) -> Event {
     }
 }
 
+/// La session vaut-elle encore ? Une lecture impossible ferme aussi le flux : la page le rouvre d'elle-même.
+async fn still_open(state: &AppState, session: &SessionHash) -> bool {
+    let read = async {
+        let mut conn = state.pool.acquire().await?;
+        authn::authenticate_for(&mut conn, session, state.clock.now(), Activity::Background).await
+    };
+    match read.await {
+        Ok(principal) => principal.is_some(),
+        Err(error) => {
+            tracing::error!(%error, "temps réel : session illisible, flux fermé");
+            false
+        }
+    }
+}
+
 pub(crate) async fn stream(
     State(state): State<AppState>,
-    Background(Signed { principal, .. }): Background,
+    Background(Signed { session, principal }): Background,
 ) -> Response {
     let Some(place) = Streams::take(&state.streams, principal.agent()) else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     // Abonné avant de répondre : aucun changement fait après cette réponse n'est perdu.
-    let open = (state.changes.subscribe(), state.changes.closing(), place);
+    let open = (state.changes.subscribe(), state.changes.closing(), place, state.clock.now());
     let end = deadline(Instant::now());
-    let events = futures_util::stream::unfold(open, move |(mut changes, mut closing, place)| async move {
-        let next = tokio::select! {
-            next = tokio::time::timeout_at(end, changes.recv()) => next,
-            // Arrêt du serveur : le flux se ferme tout de suite, l'arrêt n'attend pas son échéance.
-            _ = closing.wait_for(|closed| *closed) => return None,
-        };
-        let change = match next {
-            Ok(Ok(change)) => change,
-            // En retard : des changements sont perdus, la page relit tout.
-            Ok(Err(RecvError::Lagged(_))) => Change::Resync,
-            // Diffusion arrêtée ou échéance : le flux se ferme, la place est rendue.
-            Ok(Err(RecvError::Closed)) | Err(_) => return None,
-        };
-        Some((Ok::<_, Infallible>(event(change)), (changes, closing, place)))
+    let context = Arc::new((state, session));
+    let events = futures_util::stream::unfold(open, move |(mut changes, mut closing, place, read_at)| {
+        let context = context.clone();
+        async move {
+            let next = tokio::select! {
+                next = tokio::time::timeout_at(end, changes.recv()) => next,
+                // Arrêt du serveur : le flux se ferme tout de suite, l'arrêt n'attend pas son échéance.
+                _ = closing.wait_for(|closed| *closed) => return None,
+            };
+            let change = match next {
+                Ok(Ok(change)) => change,
+                // En retard : des changements sont perdus, la page relit tout.
+                Ok(Err(RecvError::Lagged(_))) => Change::Resync,
+                // Diffusion arrêtée ou échéance : le flux se ferme, la place est rendue.
+                Ok(Err(RecvError::Closed)) | Err(_) => return None,
+            };
+            let (state, session) = &*context;
+            let now = state.clock.now();
+            let fresh = now.duration_since(read_at).is_some_and(|age| age < limits::EVENTS_SESSION_RECHECK);
+            if !fresh && !still_open(state, session).await {
+                return None;
+            }
+            let read_at = if fresh { read_at } else { now };
+            Some((Ok::<_, Infallible>(event(change)), (changes, closing, place, read_at)))
+        }
     });
     let keep = KeepAlive::new().interval(Duration::from_secs(limits::EVENTS_KEEPALIVE_SECS));
     no_store(Sse::new(events).keep_alive(keep).into_response())

@@ -31,6 +31,8 @@ document.addEventListener("DOMContentLoaded", () => {
         ...(reauthToken ? { "X-Waqf-Reauth": reauthToken } : {}),
       },
       body: JSON.stringify(body),
+    }).catch(() => {
+      throw new Error("network");
     });
     if (!res.ok) throw new Error(res.headers.get("X-Waqf-Refused") ?? String(res.status));
     return res;
@@ -48,8 +50,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const shared = document.querySelector("#request-error p")?.dataset ?? {};
-    const known = { session: "session", csrf: "stale", 403: "denied", 404: "missing" }[why];
-    const key = known ?? (/^5\d\d$/.test(why) ? "failed" : error instanceof TypeError ? "network" : null);
+    const known = { session: "session", csrf: "stale", 403: "denied", 404: "missing", network: "network" }[why];
+    const key = known ?? (/^5\d\d$/.test(why) ? "failed" : null);
     status.textContent = (why === "409" && own.conflict) || shared[key] || own.error;
   };
   reauth?.addEventListener("submit", async (event) => {

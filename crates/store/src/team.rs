@@ -5,7 +5,7 @@
 //! propriétaires ; aucun propriétaire n'est nommé ni touché ici, G9). Un changement de rôle et une désactivation
 //! retirent les droits en plus ; retirer un droit retire ceux qui en dépendent. Chaque changement est écrit au journal
 //! (sans adresse) et annoncé à la personne, à chaque administrateur et à chaque propriétaire actifs, dans la même
-//! transaction (G5). Un geste qui ne change rien n'écrit rien.
+//! transaction (G5). Un geste qui ne change rien n'écrit rien (sauf la fermeture des sessions, toujours au journal).
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget, AuditValue};
 use domain::authz::CanManageTeam;
@@ -425,13 +425,13 @@ async fn set_disabled_in(
     Ok(())
 }
 
-/// Révoque toutes les sessions encore ouvertes de ce compte ; leur nombre.
+/// Révoque toutes les sessions non révoquées de ce compte.
 async fn revoke_sessions(
     tx: &mut Transaction<'_, Postgres>,
     target: AgentId,
     now: Timestamp,
-) -> Result<u64, sqlx::Error> {
-    let revoked = sqlx::query(
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
         "UPDATE sessions
          SET revoked_at = to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'
          WHERE agent_id = $1::uuid AND revoked_at IS NULL",
@@ -440,10 +440,11 @@ async fn revoke_sessions(
     .bind(now.as_unix_micros())
     .execute(&mut **tx)
     .await?;
-    Ok(revoked.rows_affected())
+    Ok(())
 }
 
-/// Ferme toutes les sessions d'un compte (F-AUTH-4), sans toucher à son rôle ni à ses droits en plus.
+/// Ferme toutes les sessions d'un compte (F-AUTH-4), sans toucher à son rôle ni à ses droits en plus. Toujours écrit au
+/// journal ; annoncé seulement si une session encore utilisable a été fermée.
 pub async fn close_sessions(
     conn: &mut PgConnection,
     cap: &CanManageTeam,
@@ -463,8 +464,18 @@ async fn close_sessions_in(
 ) -> Result<(), TeamError> {
     let (role, _) = lock(tx, cap, target).await?;
     rights::may_change(cap.agent(), cap.role(), &TeamChange::Account { target, role })?;
-    if revoke_sessions(tx, target, now).await? > 0 {
-        announce(tx, cap, target, "team.sessions.closed", "team_sessions_closed", Vec::new(), now).await?;
+    let usable: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = $1::uuid
+           AND session_usable(s, to_timestamp(0) + ($2 / 1000000) * interval '1 second' + ($2 % 1000000) * interval '1 microsecond'))",
+    )
+    .bind(target.to_string())
+    .bind(now.as_unix_micros())
+    .fetch_one(&mut **tx)
+    .await?;
+    revoke_sessions(tx, target, now).await?;
+    let seq = journal(tx, cap, target, "team.sessions.closed", Vec::new()).await?;
+    if usable {
+        notify(tx, target, "team_sessions_closed", seq, now).await?;
     }
     Ok(())
 }
@@ -553,6 +564,18 @@ async fn announce(
     values: Vec<(&'static str, AuditValue)>,
     now: Timestamp,
 ) -> Result<(), TeamError> {
+    let seq = journal(tx, cap, target, action, values).await?;
+    notify(tx, target, template, seq, now).await
+}
+
+/// Ligne du journal ; son numéro.
+async fn journal(
+    tx: &mut Transaction<'_, Postgres>,
+    cap: &CanManageTeam,
+    target: AgentId,
+    action: &'static str,
+    values: Vec<(&'static str, AuditValue)>,
+) -> Result<i64, TeamError> {
     let corrupt = |_| TeamError::Corrupt;
     let mut details = AuditDetails::new();
     for (key, value) in values {
@@ -565,7 +588,17 @@ async fn announce(
         ip_hash: None,
         details,
     };
-    let seq = audit::append(tx, &entry).await?;
+    Ok(audit::append(tx, &entry).await?)
+}
+
+/// Annonce, liée à la ligne `seq` du journal : à la personne, aux administrateurs et aux propriétaires actifs.
+async fn notify(
+    tx: &mut Transaction<'_, Postgres>,
+    target: AgentId,
+    template: &str,
+    seq: i64,
+    now: Timestamp,
+) -> Result<(), TeamError> {
     sqlx::query(
         "INSERT INTO outbox (kind, idempotency_key, payload)
          SELECT 'notify_agent', $1 || ':' || $2 || ':' || id,
