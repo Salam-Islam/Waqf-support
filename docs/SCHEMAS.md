@@ -248,7 +248,7 @@ flowchart TB
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
 
-À l'arrêt, chaque lot (`envoi`, `traitement`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
+À l'arrêt, chaque lot (`envoi`, `traitement`, `copie_images`) finit l'élément en cours sans commencer le suivant. Les délais courent ensemble : 250 s pour
 `envoi`, 10 s pour les autres tâches, 30 s pour les requêtes web (OPERATIONS, « Arrêt de `app` »).
 
 Surveillance, en trois étages :

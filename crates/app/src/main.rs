@@ -850,8 +850,8 @@ fn shutdown_grace(name: &str) -> Duration {
     if name == SEND_TASK { limits::SEND_SHUTDOWN_GRACE } else { limits::INGEST_SHUTDOWN_GRACE }
 }
 
-/// Attend la fin des tâches de fond et rend le nom de celles qui sont coupées. Leurs délais courent ensemble, depuis
-/// l'appel : l'attente totale est le plus long, pas leur somme. Une tâche coupée l'est à la fin du processus, comme par
+/// Attend la fin des tâches de fond et rend le nom de celles qui tournent encore. Leurs délais courent ensemble, depuis
+/// l'appel : l'attente totale est le plus long, pas leur somme. Une tâche qu'on n'attend plus est coupée à la fin du processus, comme par
 /// une panne (chaque tâche est écrite pour reprendre après une coupure).
 async fn finish_tasks(
     tasks: Vec<(&'static str, tokio::task::JoinHandle<()>)>,
@@ -860,7 +860,10 @@ async fn finish_tasks(
     let (start, mut cut) = (tokio::time::Instant::now(), Vec::new());
     for (name, task) in tasks {
         if tokio::time::timeout_at(start + grace(name), task).await.is_err() {
-            tracing::warn!(task = name, "tâche de fond interrompue à l'arrêt");
+            tracing::warn!(
+                task = name,
+                "tâche de fond encore en cours à l'arrêt, plus attendue : coupée à la fin du processus"
+            );
             cut.push(name);
         }
     }
@@ -880,7 +883,7 @@ async fn serve_until_stopped(
     tokio::select! {
         served = server => served.context("arrêt sur erreur"),
         () = overdue => {
-            tracing::warn!("requêtes web interrompues à l'arrêt");
+            tracing::warn!("requêtes web encore en cours à l'arrêt, plus attendues : coupées à la fin du processus");
             Ok(())
         }
     }
@@ -890,13 +893,14 @@ async fn serve_until_stopped(
 const SEND_TASK: &str = "envoi";
 
 fn main() -> Result<ExitCode> {
-    run_then_quit(run(), limits::BLOCKING_SHUTDOWN_GRACE)
-}
-
-async fn run() -> Result<ExitCode> {
     // `args_os` : un argument qui n'est pas en UTF-8 donne une erreur, jamais une panique.
     let args = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>();
     let args = args.map_err(|_| anyhow::anyhow!("argument illisible (UTF-8 attendu)"))?;
+    run_then_quit(run(args), limits::BLOCKING_SHUTDOWN_GRACE)
+}
+
+/// Le programme, avec ses arguments (sans son nom).
+async fn run(args: Vec<String>) -> Result<ExitCode> {
     let (command, path) = parse_args(&args)?;
     log_panics_without_payload();
     let text = std::fs::read_to_string(&path).with_context(|| format!("configuration {} illisible", path.display()))?;
@@ -1481,12 +1485,20 @@ mod tests {
         let stuck = |name| (name, tokio::spawn(std::future::pending::<()>()));
         let late = tokio::spawn(tokio::time::sleep(Duration::from_millis(600)));
         let quick = tokio::spawn(tokio::time::sleep(Duration::from_millis(100)));
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let logs = tracing_subscriber::fmt().json().with_writer(move || writer.clone()).finish();
+        let _guard = tracing::subscriber::set_default(logs);
         let started = std::time::Instant::now();
         let tasks = vec![stuck("a"), stuck("b"), stuck("c"), stuck("d"), ("envoi", late), ("e", quick)];
         let grace = |name: &str| Duration::from_millis(if name == "envoi" { 5_000 } else { 400 });
         assert_eq!(finish_tasks(tasks, grace).await, ["a", "b", "c", "d"]);
         let elapsed = started.elapsed();
         assert!(elapsed >= Duration::from_millis(600) && elapsed < Duration::from_millis(1_400), "{elapsed:?}");
+        // La tâche tourne encore quand la ligne s'écrit : le journal ne dit pas qu'elle est déjà interrompue.
+        let lines = String::from_utf8(captured.0.lock().map(|b| b.clone()).unwrap_or_default()).unwrap_or_default();
+        assert_eq!(lines.matches("encore en cours à l'arrêt").count(), 4, "{lines}");
+        assert!(!lines.contains("interrompue"), "{lines}");
     }
 
     /// Audit du 22 déc. 2026 (T3) : la tâche d'envoi a le temps de la plus longue session SMTP et de noter l'issue, sans
@@ -1568,11 +1580,12 @@ mod tests {
         Ok(())
     }
 
-    /// Le corps du programme rend ses erreurs : lancé avec les arguments du banc de test, qui ne sont pas les siens, il
-    /// refuse au lieu de finir en succès.
+    /// Le corps du programme rend ses erreurs, au lieu de finir en succès.
     #[tokio::test]
     async fn ac_p1_t18_program_reports_unusable_arguments() {
-        assert!(run().await.is_err());
+        for refused in [&["--inconnu"][..], &["owner-add"], &["/dossier/absent/config.toml"]] {
+            assert!(run(refused.iter().map(|a| (*a).to_owned()).collect()).await.is_err(), "{refused:?}");
+        }
     }
 
     /// L'heure réelle dans `delay` (le battement du binaire lit l'horloge du système).

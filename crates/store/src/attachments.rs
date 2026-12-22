@@ -98,16 +98,23 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
 }
 
 /// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
-/// `limit`, les plus anciennes d'abord.
-pub async fn pending_images(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<PendingImage>, RepoError> {
+/// `limit`, les plus anciennes d'abord ; avec `after`, seulement celles qui suivent cette pièce.
+pub async fn pending_images(
+    pool: &PgPool,
+    now: Timestamp,
+    after: Option<&str>,
+    limit: u16,
+) -> Result<Vec<PendingImage>, RepoError> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT id::text, blob_sha256 FROM attachments
          WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
            AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'
+           AND ($3::uuid IS NULL OR id > $3::uuid)
          ORDER BY id LIMIT $1",
     )
     .bind(i64::from(limit))
     .bind(now.as_unix_micros())
+    .bind(after)
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()

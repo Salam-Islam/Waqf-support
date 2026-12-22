@@ -174,20 +174,28 @@ async fn render_one<B: BlobStore + Clone + Send + 'static>(
 /// Traite au plus `RENDER_BATCH_MAX` images en attente, une à la fois, et renvoie leur nombre. Service arrêté : le passage
 /// s'arrête là. Stockage en panne : l'image reste en attente sans essai compté, la suivante est tentée, et le passage
 /// finit en erreur.
+/// `after` : dernière image vue par le passage précédent. Le passage prend les suivantes, puis revient au début une fois la
+/// fin de la file atteinte : des images que le stockage ne sait pas lire, jamais comptées, ne retiennent pas les autres.
+/// `stop`, lu avant chaque image : l'arrêt demandé laisse finir la copie en cours et n'en demande pas d'autre.
 pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
     dir: &Path,
     now: Timestamp,
     deadline: Duration,
+    after: &mut Option<String>,
+    stop: impl Fn() -> bool,
 ) -> Result<usize, RenderJobError> {
     // Avant tout : rien n'est en cours, les réponses arrivées trop tard (ou laissées par un plantage) sont retirées.
     let swept = dir.to_path_buf();
     blocking(move || sweep(&swept)).await;
-    let images = attachments::pending_images(pool, now, limits::RENDER_BATCH_MAX).await?;
+    let images = attachments::pending_images(pool, now, after.as_deref(), limits::RENDER_BATCH_MAX).await?;
     let mut handled = 0;
     let mut outage = None;
     for image in &images {
+        if stop() {
+            break;
+        }
         match render_one(pool, blobs, dir, image, now, deadline).await {
             Ok(true) => handled += 1,
             Ok(false) => {}
@@ -205,6 +213,9 @@ pub async fn render_batch<B: BlobStore + Clone + Send + 'static>(
             }
         }
     }
+    // Lot plein : il en reste peut-être après. Sinon, la file est finie : retour au début.
+    let full = images.len() >= usize::from(limits::RENDER_BATCH_MAX);
+    *after = images.last().filter(|_| full).map(|image| image.id.clone());
     outage.map_or(Ok(handled), Err)
 }
 
@@ -215,9 +226,11 @@ where
     C: Clock,
     P: Pause,
 {
+    let mut after = None;
     loop {
         let timed = pass_log::start("copie_images");
-        let full = match render_batch(pool, blobs, dir, clock.now(), limits::RENDER_REQUEST_DEADLINE).await {
+        let (now, deadline) = (clock.now(), limits::RENDER_REQUEST_DEADLINE);
+        let full = match render_batch(pool, blobs, dir, now, deadline, &mut after, || pause.stopping()).await {
             Ok(count) => {
                 timed.done(pass_log::count(count));
                 count >= usize::from(limits::RENDER_BATCH_MAX)
