@@ -127,9 +127,20 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 - En-têtes ajoutés : `X-Waqf-Loop: <hash court>` (anti-boucle), `Auto-Submitted: auto-replied` pour les accusés automatiques uniquement.
 
 ### 4.2 Accusé de réception automatique
-- Envoyé uniquement pour une **nouvelle** conversation, au plus 1 par adresse et par 24 h, jamais en réponse à une auto-réponse, un bounce, un expéditeur suspect, un `sender_mismatch` ou une adresse `noreply`.
-- Contenu fixe et traduit, **sans aucune chaîne fournie par l'expéditeur** (pas même le sujet), plus le numéro WS et le lien vers le centre d'aide.
-- Boîte en marche parallèle (§4.6) : l'accusé n'est pas envoyé, il est retenu comme une réponse (il irait au public).
+État : existe (P1-T16a), **éteint par défaut** (`auto_ack = true` pour l'allumer, OPERATIONS §2). Éteint, rien n'est écrit : l'allumer plus tard n'envoie donc rien pour les anciennes demandes.
+- **Quand** (`domain::ack::ack_to`, pur ; dans le doute, rien) : seulement pour une **nouvelle** demande née d'un email, y compris la suite d'une demande fermée écrite par son contact. Il faut tout ceci à la fois :
+  - email classé « humain » (donc jamais une auto-réponse, même reconnue à son seul sujet, un avis de non-remise, une liste, un indésirable, une boucle) ; ni `Return-Path` vide, ni en-tête `X-Auto-Response-Suppress` ;
+  - expéditeur ni suspect ni `sender_mismatch`, et **DMARC `pass` aligné**, lu dans l'en-tête du serveur de la boîte (§5). Absent, `none`, ou SPF seul : aucun accusé. Sans cette preuve, l'accusé irait à une adresse peut-être usurpée, donc à quelqu'un qui n'a rien écrit. Une boîte sans `authserv_id` n'envoie donc **aucun** accusé ;
+  - adresse lue par quelqu'un : ni `noreply` et ses variantes (en plusieurs langues), ni adresse de service (`postmaster`, `bounces`…), ni une de nos boîtes (même coupée, même avec une étiquette `+…`), ni un compte de l'équipe ;
+  - email daté de moins de 24 h (`limits::ACK_MAX_AGE`) : une boîte relevée pour la première fois ou après une longue panne n'écrit pas pour de vieux emails.
+- **Au plus un par adresse et par 24 h**, tenu par la base même en concurrence (déclencheur `outbox_one_ack_per_day`, migration 0094). Une ligne retenue ou en échec compte : au plus un essai par jour.
+- **Au plus `limits::ACK_MAX_PER_HOUR` (60) par heure** pour tout l'outil. Au-delà, la demande est créée sans accusé et une ligne `ERROR` le dit, sans adresse ni contenu.
+- **Contenu** (`mail::ack`) fixe et traduit, **sans aucune chaîne venue de l'expéditeur** (pas même le sujet) : seulement le numéro WS. Ni lien, ni délai promis. Texte brut. Langue détectée de la demande : français, arabe ou anglais ; langue inconnue : français ; autre langue : anglais (comme une réponse).
+- **En-têtes** : `Auto-Submitted: auto-replied`, `X-Auto-Response-Suppress: All`, `X-Waqf-Loop`, `In-Reply-To` et `References` (seulement des identifiants au format vérifié), `Reply-To` signé comme une réponse (§4.1), `Message-ID: <ack-<ligne d'outbox>@reply_domain>` (le même à chaque essai). `From` et enveloppe : l'adresse de la boîte.
+- **Écriture** : une ligne d'outbox `ack_email` (clé `ack:<email reçu>`, charge vide, destinataire figé) dans la transaction qui crée la demande. **Envoi** par une tâche à part, `accuses` (`jobs::ack`) : bail, essais et délais des réponses ; il ne part que si la demande est encore « ouverte » et l'accusé en file depuis moins de 24 h. Un bail échu finit en `unknown_result`, jamais renvoyé.
+- **Sans effet sur la demande** : ni message, ni événement, ni statut ; le délai SLA et l'auto-résolution n'en tiennent pas compte ; un échec ne la rouvre pas. Trace : `outbox`, `outbound_emails` et `ack.handed` au journal d'audit (acteur système, l'email reçu seulement), écrits avant l'envoi. Aucun écran.
+- **Limite** : l'avis de non-remise d'un accusé n'est pas encore relié à sa demande ; il ouvre une demande à part, comme tout avis inconnu (§4.4). Il ne reçoit lui-même jamais d'accusé.
+- Boîte en marche parallèle (§4.6) : l'accusé est retenu dès son écriture, jamais envoyé, même au rallumage.
 
 ### 4.3 Délivrabilité (production)
 - SPF incluant l'émetteur ; DKIM 2048 bits, rotation annuelle ; DMARC `p=none` (rapports) → `quarantine` → `reject` sur 6 semaines ; alignement sur le domaine `From`.
@@ -176,7 +187,7 @@ On signe toujours avec `reply_key` ; `reply_key_previous` ne sert qu'à vérifie
 | Email canari (P2-T17) | part | de la boîte à la boîte, il ne touche personne ; c'est lui qui prouve, pendant l'essai, que la réception tient | `ac_p2_t10_canary_still_probes_a_parallel_mailbox` |
 | Empreinte d'audit (P2-T18) | part | elle va à l'adresse réglée par le propriétaire ; la couper laisserait le journal sans témoin pendant l'essai | `ac_p2_t10_audit_anchor_still_sent_from_a_parallel_mailbox` |
 | Annonces à l'équipe (§4.5, dont mentions et assignations) | partent | elles vont aux comptes de l'équipe, jamais au public, et les alertes G5 ne doivent pas se taire | `ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox` |
-| Accusé de réception (§4.2, P1-T16) | pas encore codé ; sera **retenu** | il irait au public | à écrire avec P1-T16 |
+| Accusé de réception (§4.2, P1-T16) | retenu dès son écriture | il irait au public | `ac_p1_t16_no_ack_from_a_parallel_mailbox` |
 | Résumé et notifications par email aux agents (P2-T12) | pas encore codés ; partiront | comme les annonces : vers l'équipe | à écrire avec P2-T12 |
 
 ### 4.7 Rapprochement permanent de la boîte et du registre (P2-T10b)

@@ -216,6 +216,7 @@ flowchart TB
         direction TB
         envoi["envoi"]
         controle_envoyes["controle_envoyes"]
+        accuses["accuses"]
       end
       subgraph inbound["Courrier reçu"]
         direction TB
@@ -244,6 +245,7 @@ flowchart TB
 | `purge_brouillons` | toujours, avec `reveil` | oublie les brouillons de réponse non enregistrés depuis 30 jours |
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6) ou retient celles des boîtes en marche parallèle, puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
+| `accuses` | si `auto_ack = true` (exige `send_replies`) | envoie les accusés de réception en file (EMAIL §4.2) ; ne touche pas à la demande |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
 | `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h (`auto_resolve_hours`) ; si `auto_close = true`, ferme les résolues depuis 720 h (`auto_close_hours`) (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
@@ -296,7 +298,7 @@ sequenceDiagram
   T->>D: classer, rattacher, décider (capacité CanIngest)
   D-->>T: événements à écrire
   T->>F: ranger les pièces jointes admises
-  T->>P: une transaction : contact, conversation, message, email_meta,<br/>attachments, événement, issue (inbound_outcomes), NOTIFY
+  T->>P: une transaction : contact, conversation, message, email_meta,<br/>attachments, événement, issue (inbound_outcomes), NOTIFY,<br/>accusé en file si allumé et mérité (outbox ack_email)
   P-->>T: COMMIT
 ```
 
