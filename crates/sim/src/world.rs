@@ -87,6 +87,10 @@ pub struct Report {
     pub emails: usize,
     pub sent: usize,
     pub unknown: usize,
+    /// Alertes levées par le balayage (une par ligne passée en « résultat inconnu »).
+    pub alerts: u32,
+    /// Décisions écrites, toutes demandes confondues.
+    pub decisions: u64,
     pub trace: u64,
 }
 
@@ -525,7 +529,7 @@ impl World {
         let Some((born, decisions)) = self.born.get(&id) else { return Ok(()) };
         let mut state = State::Opened(Box::new(born.clone()));
         for event in self.repo.events_of(id) {
-            if !payload_is_codes(&event) {
+            if !codes_only(&event_record(&event).1) {
                 return Err(self.fail("INV-11", format!("{} porte une valeur libre", event_record(&event).0)));
             }
             if let (Event::StatusChanged { to }, State::Opened(current)) = (&event, &state)
@@ -593,6 +597,8 @@ impl World {
             emails: self.ingested.len(),
             sent: self.delivered.len(),
             unknown,
+            alerts: self.alerts,
+            decisions: self.born.values().map(|(_, n)| *n).sum(),
             trace: self.trace,
         })
     }
@@ -624,9 +630,8 @@ impl World {
     }
 }
 
-/// Valeurs de l'événement tel que la base l'écrit : codes, identifiants, nombres, rien d'autre (INV-11).
-fn payload_is_codes(event: &Event) -> bool {
-    let (_, payload) = event_record(event);
+/// Valeurs d'un événement tel que la base l'écrit : codes, identifiants, nombres, rien d'autre (INV-11).
+fn codes_only(payload: &serde_json::Value) -> bool {
     let code = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
     let uuid = |s: &str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
     payload.as_object().is_some_and(|fields| {
@@ -657,4 +662,164 @@ fn legal(from: ConversationStatus, to: ConversationStatus, now: Timestamp) -> bo
         ConversationStatus::Spam { at, by } => vec![(Trigger::MarkSpam { by }, at)],
     };
     candidates.iter().any(|(trigger, at)| transition(&from, trigger, *at) == Ok(Outcome::Status(to)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::conversation::Actor;
+    use serde_json::json;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// Un monde joué `steps` pas, sans vidange.
+    fn played(seed: u64, steps: u32) -> TestResult<World> {
+        let mut world = World::new(seed, Config::default(), testkit::active_principal)?;
+        for step in 1..=steps {
+            world.step = step;
+            world.act().map_err(|v| v.to_string())?;
+            world.check().map_err(|v| v.to_string())?;
+        }
+        Ok(world)
+    }
+
+    /// Un monde joué puis vidé sans panne, prêt pour les contrôles finaux, dont l'outbox a une ligne qui vérifie `pred`.
+    fn drained_with(pred: impl Fn(&World, &crate::memory::Outboxed) -> bool) -> TestResult<(World, String)> {
+        for seed in 1..=200 {
+            let mut world = played(seed, SIM_STEPS)?;
+            world.crash_free_drain().map_err(|v| v.to_string())?;
+            if let Some(item) = world.repo.outbox().iter().find(|o| pred(&world, o)) {
+                let key = item.key.clone();
+                return Ok((world, key));
+            }
+        }
+        Err("aucune graine ne donne ce cas".into())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_violation_names_seed() {
+        let v = Violation { seed: 9, step: 4, rule: "INV-6", detail: "x".to_owned() };
+        assert_eq!(v.to_string(), "graine 9, pas 4 : INV-6 (x)");
+    }
+
+    /// Une graine rejoue le même scénario d'une version à l'autre (`regressions.txt` n'aurait sinon aucun sens). Si le
+    /// générateur change exprès, ces valeurs changent avec lui, dans la même PR.
+    #[test]
+    fn ac_p2_t1_sim_scenario_pinned() -> TestResult {
+        let report = |seed| run(seed, Config::default(), testkit::active_principal).map_err(|v| v.to_string());
+        let one = Report {
+            steps: 300,
+            crashes: 7,
+            conversations: 33,
+            emails: 42,
+            sent: 5,
+            unknown: 3,
+            alerts: 3,
+            decisions: 39,
+            trace: 11_012_517_925_032_311_911,
+        };
+        let forty_two = Report {
+            steps: 300,
+            crashes: 4,
+            conversations: 44,
+            emails: 57,
+            sent: 6,
+            unknown: 1,
+            alerts: 1,
+            decisions: 35,
+            trace: 12_479_613_423_949_307_175,
+        };
+        assert_eq!(report(1)?, one);
+        assert_eq!(report(42)?, forty_two);
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_legal_follows_table() -> TestResult {
+        let now = Timestamp::from_unix_micros(1_796_205_600_000_000)?;
+        let by = Actor::Agent(agent(1)?);
+        assert!(legal(ConversationStatus::Open, ConversationStatus::Resolved { at: now, by }, now));
+        assert!(!legal(ConversationStatus::Open, ConversationStatus::Closed { at: now }, now));
+        assert!(!legal(ConversationStatus::Closed { at: now }, ConversationStatus::Resolved { at: now, by }, now));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_codes_only() {
+        let uuid = "0190a8f0-0000-7000-8000-0000000000aa";
+        assert!(codes_only(&json!({ "status": "open", "agent_id": uuid, "n": 3, "b": true, "z": null })));
+        assert!(codes_only(&json!({})));
+        for free in [
+            json!({ "status": "Texte libre" }),
+            json!({ "status": "" }),
+            json!({ "status": "a".repeat(33) }),
+            json!({ "Status": "open" }),
+            json!({ "": "open" }),
+            json!({ "id": "zzzzzzzz-0000-7000-8000-0000000000aa" }),
+            json!({ "id": format!("{uuid}0") }),
+            json!({ "list": ["open"] }),
+            json!(["open"]),
+            json!("open"),
+        ] {
+            assert!(!codes_only(&free), "{free}");
+        }
+        assert!(codes_only(&json!({ "s": "a".repeat(32) })));
+    }
+
+    /// Les contrôles ont des dents : un état falsifié à la main est vu.
+    #[test]
+    fn ac_p2_t1_sim_replay_catches_tampering() -> TestResult {
+        let mut world = played(3, SIM_STEPS)?;
+        let id = world.born.iter().find(|(_, (_, n))| *n > 0).map(|(id, _)| *id).ok_or("aucune décision")?;
+        world.replay(id).map_err(|v| v.to_string())?;
+        if let Some((_, n)) = world.born.get_mut(&id) {
+            *n += 1;
+        }
+        assert_eq!(world.replay(id).map_err(|v| v.rule), Err("INV-3"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_check_catches_tampering() -> TestResult {
+        let mut world = played(3, SIM_STEPS)?;
+        let (_, (born, _)) = world.born.iter().next().ok_or("aucune demande")?;
+        let ghost = ConversationId::parse("0190a8f0-0000-7000-8000-ffffffffffff")?;
+        let copy = Conversation::restore(ghost, born.status(), None, born.priority(), &[], None, born.version())?;
+        world.born.insert(ghost, (copy, 0));
+        assert_eq!(world.check().map_err(|v| v.rule), Err("INV-6"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_drain_catches_lost_mail() -> TestResult {
+        let mut world = played(3, SIM_STEPS)?;
+        world.mailbox.push(Mail { key: EmailKey(u64::MAX), to: None, seen: true });
+        assert_eq!(world.drain().map(|_| ()).map_err(|v| v.rule), Err("demande perdue"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_drain_catches_unsent() -> TestResult {
+        let (mut world, key) = drained_with(|_, o| o.delivery == Delivery::Sent)?;
+        world.delivered.remove(&key);
+        assert_eq!(world.drain().map(|_| ()).map_err(|v| v.rule), Err("outbox"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_drain_catches_sent_dead() -> TestResult {
+        let (mut world, key) =
+            drained_with(|_, o| matches!(o.delivery, Delivery::Dead(DeadReason::Permanent | DeadReason::Exhausted)))?;
+        world.delivered.insert(key, 1);
+        assert_eq!(world.drain().map(|_| ()).map_err(|v| v.rule), Err("outbox"));
+        Ok(())
+    }
+
+    #[test]
+    fn ac_p2_t1_sim_drain_catches_silent_unknown() -> TestResult {
+        let (mut world, _) = drained_with(|_, o| o.delivery == Delivery::Dead(DeadReason::Unknown))?;
+        world.alerts = 0;
+        assert_eq!(world.drain().map(|_| ()).map_err(|v| v.rule), Err("outbox"));
+        Ok(())
+    }
 }
