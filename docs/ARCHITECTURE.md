@@ -201,7 +201,8 @@ pub enum ConversationStatus {
   **Exception** (audit du 22 déc. 2026) : si un message du client (`MessageReceived`), ou l'échec d'une autre réponse toujours pas partie, est entré dans la
   demande depuis la mise en file de cette réponse, le fait s'écrit et **le statut ne change pas** (`SinceQueued::NeedsTeam`) : la demande n'est jamais mise « en attente du client »
   par-dessus un message que personne n'a lu. C'est l'ordre d'écriture qui compte (`uuidv7()` de la base, sous le verrou de la demande : `store::conversation::since_queued`), pas les dates :
-  tout un lot de réception porte l'heure de son début. Le « résoudre » ou le « reporter » d'une macro suit la même règle (`PgRepo::commit_after_reply`).
+  tout un lot de réception porte l'heure de son début. Limite acceptée : `uuidv7()` lit l'horloge du serveur de base ; si elle recule entre la mise en file et l'arrivée du message,
+  l'ordre peut s'inverser et ce message ne plus retenir la demande. Le « résoudre » ou le « reporter » d'une macro suit la même règle (`PgRepo::commit_after_reply`).
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
 - `PublicReplyFailed` (audit du 22 déc. 2026) : réponse définitivement refusée, ou au résultat inconnu (coupure, travailleur disparu). Commande `RecordPublicReplyFailed`, même capacité, dans la
   même transaction que `delivery = 'failed'`. Une demande en attente, reportée ou résolue revient à Ouverte ; elle n'est donc plus résolue toute seule. Un échec temporaire, repris plus tard, n'écrit rien.

@@ -59,7 +59,7 @@ pub(crate) fn send_capability() -> CanRecordSend {
     CanRecordSend::for_send_worker()
 }
 
-/// Un passage d'envoi : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
+/// Un passage d'envoi : les baux échus d'abord, une fois, puis une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
 /// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu).
 pub async fn run_batch<B, S, F, C>(
@@ -76,6 +76,9 @@ where
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
     C: Clock,
 {
+    if let Err(error) = finish_lost(pool, clock.now()).await {
+        return (0, Err(error.into()));
+    }
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
         match run_once(pool, signer, prefix, blobs, &open, clock.now()).await {
@@ -85,6 +88,17 @@ where
         }
     }
     (handled, Ok(()))
+}
+
+/// Un travailleur disparu laisse un bail échu : résultat inconnu, la demande revient devant l'équipe. Une ligne gênée est
+/// reprise au passage suivant et n'empêche ni les autres ni les envois : elle ne peut plus être réservée.
+async fn finish_lost(pool: &PgPool, now: Timestamp) -> Result<(), RepoError> {
+    for lost in send::lost(pool, &CanRecordSend::for_send_worker(), now).await? {
+        if let Err(error) = send::finish_lost(pool, CanRecordSend::for_send_worker(), &lost, now).await {
+            tracing::warn!(%error, "envoi au résultat inconnu non classé, nouvel essai au passage suivant");
+        }
+    }
+    Ok(())
 }
 
 /// Une tentative d'envoi. `open` ouvre l'expéditeur de la boîte (lit son secret à chaque fois : rotation sans redémarrage).
@@ -104,13 +118,6 @@ where
     let cap = CanRecordSend::for_send_worker();
     if let Err(error) = send::hold(pool, &cap, now).await {
         tracing::warn!(%error, "retenue de la marche parallèle remise au passage suivant");
-    }
-    // Un travailleur disparu laisse un bail échu : résultat inconnu, la demande revient devant l'équipe. Une ligne gênée est
-    // reprise au passage suivant et n'empêche ni les autres ni les envois : elle ne peut plus être réservée.
-    for lost in send::lost(pool, &cap, now).await? {
-        if let Err(error) = send::finish_lost(pool, CanRecordSend::for_send_worker(), &lost, now).await {
-            tracing::warn!(%error, "envoi au résultat inconnu non classé, nouvel essai au passage suivant");
-        }
     }
     let Some(claimed) = send::claim(pool, &cap, now).await? else { return Ok(Outcome::Idle) };
     let context = {

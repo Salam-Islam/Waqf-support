@@ -356,9 +356,9 @@ sequenceDiagram
     W-->>A: page relue sans rechargement, texte annulé remis dans le champ
   end
   loop toutes les 5 secondes
+    O->>P: une fois par passage : classer en résultat inconnu les lignes au bail échu (travailleur disparu),<br/>avec PublicReplyFailed
     O->>P: boîtes en partage (FOR KEY SHARE) : un changement de mode en cours se termine d'abord
     O->>P: retenir (held, 50 au plus, audit reply.held) les réponses des boîtes en marche parallèle<br/>arrivées à leur heure : arrêtées sans envoi, jamais reprises
-    O->>P: classer en résultat inconnu les lignes au bail échu (travailleur disparu),<br/>avec PublicReplyFailed
     O->>P: réserver une ligne d'une boîte en envoi (FOR UPDATE SKIP LOCKED, bail de 5 min)
     O->>P: lire le destinataire figé à la mise en file :<br/>un email du contact, jamais le From reçu
     O->>P: fichiers joints : contenus relus du stockage, empreinte et type vérifiés<br/>(absent ou différent : rien ne part, attachment_missing)

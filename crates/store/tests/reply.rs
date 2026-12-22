@@ -480,6 +480,76 @@ async fn ac_p1_t8c_every_delivery_change_signals_open_pages() -> TestResult {
     Ok(())
 }
 
+/// Relecture : un ajout de fichier et un échec définitif au même moment. L'échec prend la demande puis le lot de fichiers ;
+/// l'ajout suit le même ordre, donc aucun n'est tué par un interblocage et les deux s'écrivent.
+#[tokio::test]
+async fn ac_p1_t7_file_added_during_a_final_failure_never_deadlocks() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (id, _) = queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    let name = domain::attachment::FileName::clean(Some("plan.png"), domain::attachment::FileKind::Png);
+    let file = store::reply_files::NewFile {
+        sha: domain::ports::RawSha256::from_bytes([7; 32]),
+        name: &name,
+        kind: domain::attachment::FileKind::Png,
+        size: 1,
+    };
+    let mut failing = None;
+    // Pendant le rangement, l'ajout tient son lot : l'échec arrive et attend, puis l'ajout écrit sa ligne.
+    let added = store::reply_files::add(&app, &cap, id, file, at_us(T0)?, async || {
+        let (app, now) = (app.clone(), Timestamp::from_unix_micros(T0).map_err(|_| RepoError::Corrupt)?);
+        failing = Some(tokio::spawn(async move {
+            let cap = testkit::send_worker_capability();
+            send::finish_failed(&app, cap, &claimed, "smtp_permanent:550", None, now).await
+        }));
+        for _ in 0..150 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await?;
+            if waiting == 1 {
+                return Ok::<(), RepoError>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Err(RepoError::Corrupt)
+    })
+    .await;
+    assert!(matches!(added, Ok(store::reply_files::Added::Added { .. })), "{added:?}");
+    failing.ok_or("échec non lancé")?.await??;
+    assert_eq!(outcome(&pool).await?.1, "failed");
+    Ok(())
+}
+
+/// Le statut demandé avec une réponse (macro) s'écrit si rien n'est entré depuis sa mise en file, et est sauté sinon.
+#[tokio::test]
+async fn ac_p1_t12_status_after_reply_only_when_nothing_came_since() -> TestResult {
+    for crossed in [false, true] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let (id, message) = queued_reply(&pool).await?;
+        if crossed {
+            sqlx::query(
+                "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind) SELECT id, 'MessageReceived', '{}', 'system' FROM conversations",
+            )
+            .execute(&pool)
+            .await?;
+        }
+        let repo = PgRepo::new(app_pool(&pool).await?);
+        let conversation = repo.load(id).await?.ok_or("absente")?;
+        let now = at_us(T0)?;
+        let cap = domain::authz::can_assign(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+        let decided = decide(&State::Opened(Box::new(conversation)), Command::Resolve { cap }, now)?;
+        let change = Change { decided: &decided, now, outbox: &[], audit: None };
+        assert_eq!(repo.commit_after_reply(change, &message).await?.is_some(), !crossed);
+        let status: String = sqlx::query_scalar("SELECT status::text FROM conversations").fetch_one(&pool).await?;
+        assert_eq!(status, if crossed { "open" } else { "resolved" });
+    }
+    Ok(())
+}
+
 /// Un message annulé (ou déjà parti) ne se réserve plus.
 #[tokio::test]
 async fn ac_p1_t9b_claim_skips_message_no_longer_queued() -> TestResult {

@@ -16,6 +16,17 @@ const FROM: &str = "nadia@example.net";
 /// Le contact écrit dans la demande `conversation`. `at` : l'heure que la réception donne au message (µs), celle du
 /// début de son lot. `pool` pose l'email relevé, `app` (rôle `app_rw`) le fait entrer. Un seul appel par test (même `UID`).
 pub async fn client_writes(pool: &PgPool, app: &PgPool, conversation: &str, at: i64) -> Result<(), Error> {
+    email_enters(pool, app, conversation, at, Category::Human).await
+}
+
+/// Comme `client_writes`, pour un email que la réception a classé `category`.
+pub async fn email_enters(
+    pool: &PgPool,
+    app: &PgPool,
+    conversation: &str,
+    at: i64,
+    category: Category,
+) -> Result<(), Error> {
     let mailbox: String = sqlx::query_scalar("SELECT id::text FROM mailboxes").fetch_one(pool).await?;
     sqlx::query(
         "INSERT INTO inbound_emails (mailbox_id, folder, uid_validity, uid, status, raw_sha256, size_bytes, received_at)
@@ -49,7 +60,7 @@ pub async fn client_writes(pool: &PgPool, app: &PgPool, conversation: &str, at: 
     let received = Received {
         pending: waiting.first().ok_or("email stocké")?,
         email: &email,
-        category: Category::Human,
+        category,
         thread: ThreadDecision::Attach { conversation, via: ThreadVia::Headers, sender: SenderCheck::Contact },
         now: Timestamp::from_unix_micros(at)?,
         html_clean: None,

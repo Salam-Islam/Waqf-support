@@ -10,7 +10,7 @@ use domain::ConversationPrefix;
 use domain::ports::{OutboundMail, OutgoingMail, SendFailure};
 use domain::reply_token::reply_conversation;
 use domain::timestamp::Timestamp;
-use inbound::client_writes;
+use inbound::{client_writes, email_enters};
 use jobs::outbox::{Outcome, run_once};
 use mail::reply::{ReplyKey, ReplyKeys};
 use sha2::{Digest, Sha256};
@@ -489,6 +489,97 @@ async fn ac_p1_t9_client_message_from_an_earlier_batch_keeps_request_open() -> T
     Ok(())
 }
 
+/// Une réponse automatique ou un rebond entré pendant l'envoi n'est pas un message du client : la demande passe « en
+/// attente » comme d'habitude (AC-MAIL-IN-3).
+#[tokio::test]
+async fn ac_p1_t9_automatic_email_before_send_does_not_hold_pending() -> TestResult {
+    use domain::classify::{AutoReplySignal, Category};
+    for category in [Category::AutoReply(AutoReplySignal::Header), Category::Bounce] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        let app = app_pool(&pool).await?;
+        email_enters(&pool, &app, CONVERSATION, T0, category).await?;
+        assert_eq!(run(&app, &Fake::new(vec![]), T0 + 15_000_000).await?, Outcome::Sent);
+        let (status, _, events) = conversation(&pool).await?;
+        assert_eq!(status, "pending", "{category:?}");
+        assert_eq!(events, ["PublicReplySent", "StatusChanged"], "{category:?}");
+    }
+    Ok(())
+}
+
+/// La base refuse d'écrire l'issue d'un envoi, avec le code `sqlstate` ; `essais` compte les tentatives (une séquence
+/// garde son compte malgré l'annulation de la transaction).
+async fn refuse_failures(pool: &PgPool, sqlstate: &str) -> Result<(), Error> {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SEQUENCE essais; GRANT USAGE ON SEQUENCE essais TO app_rw;
+         CREATE FUNCTION refus() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.delivery = 'failed' AND NEW.id = '{MESSAGE}' THEN
+             PERFORM nextval('essais'); RAISE EXCEPTION 'refus injecté' USING ERRCODE = '{sqlstate}';
+         END IF; RETURN NEW; END $$;
+         CREATE TRIGGER refus BEFORE UPDATE ON messages FOR EACH ROW EXECUTE FUNCTION refus()"
+    )))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn attempts(pool: &PgPool) -> Result<i64, Error> {
+    Ok(sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM essais").fetch_one(pool).await?)
+}
+
+/// Un échec connu que la base, gênée, refuse un instant d'écrire est réessayé un nombre borné de fois ; une erreur qui ne
+/// passera pas seule ne l'est pas.
+#[tokio::test]
+async fn ac_p1_t9_known_failure_write_retried_only_when_transient() -> TestResult {
+    for (sqlstate, tries) in [("40001", i64::from(domain::limits::SEND_RECORD_ATTEMPTS)), ("23514", 1)] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+        refuse_failures(&pool, sqlstate).await?;
+        let app = app_pool(&pool).await?;
+        let fake = Fake::new(vec![Err(SendFailure::Permanent { code: Some(550) })]);
+        assert!(run(&app, &fake, T0).await.is_err(), "{sqlstate}");
+        assert_eq!(attempts(&pool).await?, tries, "{sqlstate}");
+    }
+    Ok(())
+}
+
+/// Un passage d'envoi complet ; rend le nombre de lignes prises en main.
+async fn batch(app: &PgPool, fake: &Fake, at: i64) -> Result<u64, Error> {
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
+    let (handled, end) = jobs::outbox::run_batch(app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
+    end?;
+    Ok(handled)
+}
+
+/// Relecture : les baux échus se classent une fois par passage. Une ligne que la base refuse de classer n'est tentée
+/// qu'une fois et n'empêche pas les autres réponses de partir.
+#[tokio::test]
+async fn ac_p1_t9_lost_sends_handled_once_per_batch() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::query("UPDATE outbox SET attempts = 1, lease_until = 'epoch'::timestamptz + $1 * interval '1 microsecond'")
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT conversation_id, kind, author_agent_id, 'Autre chose.', 'queued' FROM messages, generate_series(1, 3)
+                    WHERE id = $1::uuid RETURNING id)
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+         SELECT 'send_email', 'send_email:' || id, '{}', id, 'epoch', 'epoch' FROM m",
+    )
+    .bind(MESSAGE)
+    .execute(&pool)
+    .await?;
+    refuse_failures(&pool, "23514").await?;
+    let app = app_pool(&pool).await?;
+    assert_eq!(batch(&app, &Fake::new(vec![]), T0).await?, 3);
+    assert_eq!(attempts(&pool).await?, 1);
+    Ok(())
+}
+
 /// Un message entré avant la réponse (celui auquel elle répond) ne retient rien : la demande passe « en attente ».
 #[tokio::test]
 async fn ac_p1_t9_client_message_before_reply_does_not_hold_pending() -> TestResult {
@@ -559,7 +650,7 @@ async fn ac_p1_t9_lost_send_brings_request_back() -> TestResult {
     let app = app_pool(&pool).await?;
     let fake = Fake::new(vec![]);
     for _ in 0..2 {
-        assert_eq!(run(&app, &fake, T0).await?, Outcome::Idle);
+        assert_eq!(batch(&app, &fake, T0).await?, 0);
         assert_eq!(state(&pool).await?, (Some("unknown_result".to_owned()), "failed".to_owned()));
         let (status, version, events) = conversation(&pool).await?;
         assert_eq!((status.as_str(), version), ("open", 1));

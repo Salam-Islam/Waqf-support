@@ -308,17 +308,129 @@ async fn ac_p1_t11_client_message_makes_open_page_stale() -> TestResult {
     let sql = "SELECT count(*) FROM conversation_events WHERE type = 'MessageReceived' AND actor_kind = 'system'
                  AND payload = '{}'";
     assert_eq!(count(&pool, sql).await?, 1);
-    // L'agent envoie depuis sa page d'avant.
-    let agent = domain::AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
+    Ok(())
+}
+
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+
+/// Une réponse d'Aïcha décidée sur l'état lu maintenant, comme sa page ouverte.
+async fn decided_reply(
+    pool: &PgPool,
+    app: &PgPool,
+    id: ConversationId,
+) -> TestResult<(domain::decide::Decided, domain::MessageId)> {
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'a@example.org', 'Aïcha', 'agent')",
+    )
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    let agent = domain::AgentId::parse(AGENT)?;
     let cap = domain::authz::can_reply(&testkit::active_principal(agent, domain::role::Role::Agent)?)?;
-    let conversation = store::conversation::PgRepo::new(app).load(id).await?.ok_or("absente")?;
-    let command = domain::decide::Command::SendPublicReply {
-        cap,
-        expected: domain::Version::new(u64::try_from(page)?)?,
-        message: domain::MessageId::parse("0190a8f0-0000-7000-8000-0000000000e1")?,
+    let conversation = store::conversation::PgRepo::new(app.clone()).load(id).await?.ok_or("absente")?;
+    let message = store::reply::new_message_id(app).await?;
+    let command = domain::decide::Command::SendPublicReply { cap, expected: conversation.version(), message };
+    let state = domain::decide::State::Opened(Box::new(conversation));
+    Ok((domain::decide::decide(&state, command, at(0)?)?, message))
+}
+
+async fn queue(app: &PgPool, decided: &domain::decide::Decided) -> Result<(), RepoError> {
+    let body = domain::reply::ReplyBody::parse("Salam").map_err(|_| RepoError::Corrupt)?;
+    let reply = store::reply::QueuedReply {
+        decided,
+        body: &body,
+        now: Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?,
+        actions: &domain::response_actions::MacroActions::none(),
+        cancel: domain::reply::CancelWindow::default(),
+        files: &[],
     };
-    let refused = domain::decide::decide(&domain::decide::State::Opened(Box::new(conversation)), command, at(60)?);
-    assert_eq!(refused, Err(domain::conversation::DomainError::StaleVersion));
+    store::reply::queue_public_reply(app, reply).await.map(|_| ())
+}
+
+/// F-COLLAB-4, au bout de la chaîne : la réponse est décidée, un vrai message entre, la mise en file la refuse sous le
+/// verrou de la demande et n'écrit rien.
+#[tokio::test]
+async fn ac_p1_t11_received_message_refuses_reply_already_decided() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let id = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let (decided, _) = decided_reply(&pool, &app, id).await?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    opened(ingest(&app, b, &email("2@example.net", FROM), Category::Human, attach).await?)?;
+    let refused = queue(&app, &decided).await;
+    assert!(matches!(refused, Err(RepoError::StaleVersion)), "{refused:?}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM outbox").await?, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE kind = 'public_reply'").await?, 0);
+    Ok(())
+}
+
+/// Attend que `n` connexions de cette base attendent un verrou.
+async fn blocked(pool: &PgPool, n: i64) -> TestResult {
+    let waiting =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for _ in 0..150 {
+        if count(pool, waiting).await? == n {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    Err(format!("{n} connexions devaient attendre un verrou").into())
+}
+
+/// Réception et « envoyé » en même temps, dans les deux ordres : la demande finit toujours « ouverte ». Les deux
+/// attendent la même ligne, tenue ailleurs ; PostgreSQL les sert dans l'ordre d'arrivée, que le journal confirme.
+#[tokio::test]
+async fn ac_p1_t9_concurrent_send_and_message_end_open() -> TestResult {
+    for message_first in [true, false] {
+        let (pool, _db) = testkit::db::fresh().await?;
+        let app = app_pool(&pool).await?;
+        let inbound = stored(&pool, "inbox", 2).await?;
+        let (Some(a), Some(b)) = (inbound.first().cloned(), inbound.get(1).cloned()) else {
+            return Err("deux emails".into());
+        };
+        let id = opened(ingest(&app, &a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+        let (decided, _) = decided_reply(&pool, &app, id).await?;
+        queue(&app, &decided).await?;
+        let claimed = store::send::claim(&app, &testkit::send_worker_capability(), at(20)?).await?.ok_or("en file")?;
+        let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+        let receive = {
+            let app = app.clone();
+            async move { ingest(&app, &b, &email("2@example.net", FROM), Category::Human, attach).await.map(|_| ()) }
+        };
+        let send = {
+            let (app, now) = (app.clone(), at(20)?);
+            async move { store::send::finish_sent(&app, testkit::send_worker_capability(), &claimed, now).await.map(|_| ()) }
+        };
+        let mut holder = pool.begin().await?;
+        sqlx::query("SELECT 1 FROM conversations FOR UPDATE").execute(&mut *holder).await?;
+        let (first, second) = if message_first {
+            let first = tokio::spawn(receive);
+            blocked(&pool, 1).await?;
+            (first, tokio::spawn(send))
+        } else {
+            let first = tokio::spawn(send);
+            blocked(&pool, 1).await?;
+            (first, tokio::spawn(receive))
+        };
+        blocked(&pool, 2).await?;
+        holder.commit().await?;
+        first.await??;
+        second.await??;
+        let events: Vec<String> = sqlx::query_scalar(
+            "SELECT type FROM conversation_events WHERE type NOT IN ('ConversationOpened', 'PublicReplyQueued') ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let want: &[&str] = if message_first {
+            &["MessageReceived", "PublicReplySent"]
+        } else {
+            &["PublicReplySent", "StatusChanged", "MessageReceived", "StatusChanged"]
+        };
+        assert_eq!(events, want);
+        assert_eq!(status(&pool, id).await?, "open", "message d'abord : {message_first}");
+    }
     Ok(())
 }
 
@@ -343,17 +455,7 @@ async fn ac_p1_t11_client_message_reopens_request_resolved_meanwhile() -> TestRe
         async move { ingest(&app, &b, &email("2@example.net", FROM), Category::Human, attach).await }
     });
     // La réception est bien arrivée au verrou de la ligne avant que « Résoudre » soit validé.
-    let waiting =
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
-    let mut seen = false;
-    for _ in 0..150 {
-        if count(&pool, waiting).await? > 0 {
-            seen = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(seen, "la réception devait attendre le verrou");
+    blocked(&pool, 1).await?;
     resolving.commit().await?;
     opened(reception.await??)?;
     assert_eq!(status(&pool, id).await?, "open");
