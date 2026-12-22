@@ -208,5 +208,6 @@ mutants-diff BASE="origin/main" *ARGS="":
         *) echo "mutants : échec (code $status), voir target/mutants.out" >&2; exit "$status" ;;
     esac
 
+# Rejoue exactement le scénario de simulation d'une graine (P2-T1b, VERIFICATION §4) ; échoue si un invariant est violé.
 sim SEED="1":
-    @echo "sim (graine {{SEED}}) arrive avec P2-T1" >&2; exit 1
+    cargo run -q -p sim --example sim -- {{SEED}}
