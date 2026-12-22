@@ -389,6 +389,42 @@ async fn ac_p2_t4_due_aged_pages_oldest_first(pool: PgPool) -> TestResult {
     Ok(())
 }
 
+/// Revue de la PR 275 : la décision d'échéance a été prise, puis un message du contact entre sans rouvrir (rangé en
+/// indésirable) avant l'écriture : `commit_aged` n'écrit rien. Sans message, elle écrit.
+#[sqlx::test]
+async fn ac_p2_t4_commit_aged_refused_after_inbound(pool: PgPool) -> TestResult {
+    fixture(&pool).await?;
+    let repo = app_repo(&pool).await?;
+    let quiet = aged(&pool, "pending", 0).await?;
+    let wrote = aged(&pool, "pending", 0).await?;
+    let due = now(168 * 3600)?;
+    let decided_quiet = decided(&repo, quiet, Command::AutoResolve, due).await?;
+    let decided_wrote = decided(&repo, wrote, Command::AutoResolve, due).await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+                    SELECT id, 'inbound', contact_id, 'x', status_since + interval '1 second'
+                    FROM conversations WHERE id = $1::uuid RETURNING id)
+         INSERT INTO email_meta (message_id_pk, message_id_hash, raw_sha256, from_address, auth_results, category, from_junk)
+         SELECT id, sha256(convert_to(id::text, 'UTF8')), sha256(convert_to(id::text || 'brut', 'UTF8')),
+                'contact@example.org', '{}', 'spam', true
+         FROM m",
+    )
+    .bind(wrote.to_string())
+    .execute(&pool)
+    .await?;
+    let listed = repo.due_aged(Aging::Pending, now(0)?, None, 10).await?;
+    assert_eq!(listed, [Due { id: quiet, until: now(0)? }], "présélection : sans la demande où le contact a écrit");
+    assert!(repo.commit_aged(change(&decided_wrote, due)).await?.is_none(), "le message du contact l'emporte");
+    assert!(repo.commit_aged(change(&decided_quiet, due)).await?.is_some());
+    let status = |id: ConversationId| {
+        sqlx::query_scalar::<_, String>("SELECT status::text FROM conversations WHERE id = $1::uuid")
+            .bind(id.to_string())
+            .fetch_one(&pool)
+    };
+    assert_eq!((status(wrote).await?, status(quiet).await?), ("pending".into(), "resolved".into()));
+    Ok(())
+}
+
 /// P2-T4a : seules les demandes reportées dont l'échéance est passée sont rendues, la plus ancienne d'abord, par pages
 /// bornées qui repartent après un repère. Une demande réveillée à la main entre-temps n'y figure plus.
 #[sqlx::test]

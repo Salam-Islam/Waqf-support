@@ -31,6 +31,14 @@ pub struct Aged {
     pub failed: usize,
 }
 
+/// Auto-clôture (irréversible : une demande fermée ne se rouvre jamais) : éteinte tant que la configuration ne
+/// l'allume pas (`auto_close = true`, revue de la PR 275).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoClose {
+    Off,
+    On,
+}
+
 /// Une sorte d'échéance : la commande qui l'applique et les demandes candidates.
 #[derive(Debug, Clone, Copy)]
 enum Deadline {
@@ -68,13 +76,17 @@ impl Deadline {
 }
 
 /// Applique l'échéance à une demande. `false` : elle n'existe plus ou n'est plus due (réveillée à la main, client qui a
-/// répondu, rouverte, reportée plus loin).
+/// répondu, rouverte, reportée plus loin, message du contact entré sans rouvrir).
 async fn apply_one(repo: &PgRepo, id: ConversationId, now: Timestamp, kind: Deadline) -> Result<bool, RepoError> {
     let Some(conversation) = repo.load(id).await? else { return Ok(false) };
     let state = State::Opened(Box::new(conversation));
     let Ok(decided) = decide(&state, kind.command(), now) else { return Ok(false) };
-    repo.commit(Change { decided: &decided, now, outbox: &[], audit: None }).await?;
-    Ok(true)
+    let change = Change { decided: &decided, now, outbox: &[], audit: None };
+    match kind {
+        Deadline::Wake => repo.commit(change).await.map(|_| true),
+        // Un message du contact entré sans rouvrir depuis le début du statut l'emporte (`PgRepo::commit_aged`).
+        Deadline::AutoResolve | Deadline::AutoClose => repo.commit_aged(change).await.map(|written| written.is_some()),
+    }
 }
 
 /// Applique les échéances passées à `now`, par pages de `page` au plus, la plus ancienne d'abord. Chaque page repart
@@ -115,11 +127,14 @@ pub async fn wake_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Woken
     deadline_pass(repo, now, page, Deadline::Wake).await
 }
 
-/// Résout les demandes en attente du client depuis `AUTO_RESOLVE_AFTER`, puis ferme celles résolues depuis
-/// `AUTO_CLOSE_AFTER` (`deadline_pass`, pour chacune).
-pub async fn auto_status_pass(repo: &PgRepo, now: Timestamp, page: u16) -> Result<Aged, RepoError> {
+/// Résout les demandes en attente du client depuis `AUTO_RESOLVE_AFTER`, puis, si `close` est allumée, ferme celles
+/// résolues depuis `AUTO_CLOSE_AFTER` (`deadline_pass`, pour chacune).
+pub async fn auto_status_pass(repo: &PgRepo, now: Timestamp, page: u16, close: AutoClose) -> Result<Aged, RepoError> {
     let resolved = deadline_pass(repo, now, page, Deadline::AutoResolve).await?;
-    let closed = deadline_pass(repo, now, page, Deadline::AutoClose).await?;
+    let closed = match close {
+        AutoClose::On => deadline_pass(repo, now, page, Deadline::AutoClose).await?,
+        AutoClose::Off => Woken::default(),
+    };
     Ok(Aged { resolved: resolved.woken, closed: closed.woken, failed: resolved.failed + closed.failed })
 }
 
@@ -139,12 +154,12 @@ pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     .await;
 }
 
-/// Tâche `echeances` : un passage d'auto-résolution et d'auto-clôture par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt.
+/// Tâche `echeances` : un passage d'auto-résolution (et d'auto-clôture si `close` est allumée) par `WAKE_POLL_INTERVAL`, jusqu'à l'arrêt.
 /// Une panne de base est journalisée et le passage suivant réessaie.
-pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
+pub async fn run_auto_status<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, close: AutoClose, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
         let timed = pass_log::start("echeances");
-        match auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX).await {
+        match auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close).await {
             Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
             Err(error) => {
                 tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");

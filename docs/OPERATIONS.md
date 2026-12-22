@@ -107,6 +107,9 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   noter dans le calendrier de l'équipe au moment de la rotation). En cas de fuite, ne pas garder de `reply_key_previous` : les réponses aux anciens
   emails se rattacheront alors par leurs `Message-ID`.
 
+- **Allumer l'auto-clôture** (`auto_close = true`, P2-T4b) : éteinte par défaut, car une demande fermée ne se rouvre jamais (un nouveau message ouvre une autre demande, liée). L'auto-résolution à 168 h tourne toujours, elle (réversible : un message du contact rouvre). Au premier passage après l'allumage, **toutes** les demandes résolues depuis plus de 720 h sont fermées d'un coup. Avant d'allumer, les compter sur le serveur (en lecture seule) :
+  `SELECT count(*) FROM conversations WHERE status = 'resolved' AND status_since <= now() - interval '720 hours';`
+  puis allumer, relancer `app`, et lire la ligne « passage » de `echeances` (`items` = demandes résolues ou fermées). Éteindre : `auto_close = false` et relancer (les demandes déjà fermées le restent).
 - **Activer l'email canari** (`canary = true`, P2-T17) : une fois l'envoi d'une boîte vérifié (étapes ci-dessous). Chaque boîte activée s'envoie alors un email par heure, de la boîte à la boîte, avec les mêmes réglages `smtp_host`/`smtp_port` et le même secret `mailbox-…` que les réponses.
   1. Passer `canary = true`, relancer. Dans l'heure, le journal ne doit porter aucune ligne « sonde du canari non envoyée ».
   2. Vingt minutes après, lire `/tasksz` (§4) : `ok`. Dans la boîte, l'email de sujet `waqf-canari …` est arrivé ; aucune demande n'apparaît dans l'outil.

@@ -167,8 +167,9 @@ ni `Display`, ni `Serialize`. Limite connue : il n'est pas effacé de la mémoir
   `WakeSnoozed` (acteur système) ; en marche normale la demande revient à Ouverte dans la minute qui suit l'heure dite. Plus tard si la base est en panne, si la tâche vient d'être relancée, ou au-delà de 10 000 réveils dans le même passage. Une demande que la base refuse de lire ou d'écrire reste reportée et laisse une ligne `ERROR` à chaque passage. « Réveiller » (`Unsnooze`) à la main reste possible avant.
 - **Existe** (P2-T4b) — `AutoResolve` et `AutoClose` : la tâche de fond `echeances` (`jobs::timers`, lancée avec `reveil`) cherche chaque minute les demandes en attente du client depuis 168 h
   (`AUTO_RESOLVE_AFTER`, depuis la dernière réponse envoyée) et les demandes résolues depuis 720 h (`AUTO_CLOSE_AFTER`, depuis la résolution), et leur applique les commandes `AutoResolve`
-  et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version). Rien n'est envoyé.
-  Les délais sont des constantes (`domain::limits`), pas encore un réglage (P2-T4c).
+  et `AutoClose` (acteur système, sans capacité, refusées par `decide` avant l'échéance : `domain::sla`). Un message du client arrivé entre-temps l'emporte (version) ; un message du contact
+  entré sans rouvrir depuis le début du statut (indésirable, rebond de notre réponse ; pas une auto-réponse reconnue à ses en-têtes) l'empêche aussi, contrôlé sous le verrou de la ligne (`PgRepo::commit_aged`).
+  L'auto-clôture ne tourne que si `auto_close = true` (configuration, éteinte par défaut). Rien n'est envoyé. Les délais sont des constantes (`domain::limits`), pas encore un réglage (P2-T4c).
 - **Existe** — les autres colonnes passent par une route (`/c/{number}/status`, `/reply`) ou par la réception (`MessageReceived`).
 
 ```rust

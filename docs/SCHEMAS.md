@@ -241,7 +241,7 @@ flowchart TB
 | `envoi` | si `send_replies = true` | envoie les réponses en file (§6), puis les annonces d'équipe aux membres (EMAIL §4.5) |
 | `controle_envoyes` | si `send_replies = true` | tranche les envois au résultat inconnu en lisant « Envoyés » (§6) |
 | `reveil` | toujours | rouvre les demandes reportées dont l'échéance est passée (§7) |
-| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h, ferme les résolues depuis 720 h (§7) ; n'envoie rien |
+| `echeances` | toujours, avec `reveil` | résout les demandes en attente du client depuis 168 h ; si `auto_close = true`, ferme les résolues depuis 720 h (§7) ; jamais si le contact a écrit depuis ; n'envoie rien |
 | `canari` | si `canary = true` | chaque boîte s'envoie une sonde ; alerte si elle ne revient pas en 15 min |
 | `temps_reel` | toujours | écoute `NOTIFY conv_changed` et le diffuse aux flux `/events` des navigateurs (identifiant seul ; « tout relire » après une coupure) |
 | `empreinte_audit` | si `audit_anchor_to` est renseigné (secret `db_ro_password` exigé) | envoie hors du serveur le numéro et l'empreinte de la dernière ligne d'audit |
@@ -413,7 +413,7 @@ Précisions que le dessin ne porte pas, pour rester lisible :
 - `Closed` est définitif : un nouveau message ouvre une conversation liée. Dans `Spam`, un message reçu ne change rien.
 
 Toute autre transition est refusée (`InvalidTransition`). État réel : `Timer` est déclenché par la tâche `reveil` (§4), `AutoResolve`
-et `AutoClose` par la tâche `echeances` (§4), chaque minute, au nom du système et jamais avant l'échéance (168 h ou 720 h écoulées depuis le début du statut). Il n'y a plus de traitement
+et `AutoClose` (si `auto_close = true`) par la tâche `echeances` (§4), chaque minute, au nom du système, jamais avant l'échéance (168 h ou 720 h écoulées depuis le début du statut) ni si un message du contact est entré depuis. Il n'y a plus de traitement
 particulier des demandes « sensibles » : une étiquette ordinaire suffit (migration `0028`).
 
 ## 8. Écriture d'une décision

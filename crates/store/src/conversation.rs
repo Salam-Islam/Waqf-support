@@ -319,7 +319,8 @@ impl PgRepo {
     }
 
     /// Demandes dans le statut `status` depuis `cutoff` au plus tard (P2-T4), la plus ancienne d'abord, au plus `limit`,
-    /// strictement après `after` s'il est donné. Une simple présélection : c'est `decide` qui juge l'échéance.
+    /// strictement après `after` s'il est donné, sans celles où un message du contact est entré depuis (comme
+    /// `commit_aged`, qui le revérifie sous verrou). Une simple présélection : c'est `decide` qui juge l'échéance.
     pub async fn due_aged(
         &self,
         status: Aging,
@@ -334,6 +335,11 @@ impl PgRepo {
         let rows: Vec<(String, Option<i64>)> = sqlx::query_as(
             "SELECT id::text, (extract(epoch FROM status_since) * 1000000)::bigint FROM conversations
              WHERE status = $1::conv_status AND status_since <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
+               AND NOT EXISTS (SELECT 1 FROM messages m LEFT JOIN email_meta e ON e.message_id_pk = m.id
+                               WHERE m.conversation_id = conversations.id AND m.kind = 'inbound'
+                                 AND m.created_at > conversations.status_since
+                                 AND e.category IS DISTINCT FROM 'auto_reply_header'
+                                 AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')
                AND ($3::bigint IS NULL OR (status_since, id) > ('epoch'::timestamptz + $3 * interval '1 microsecond', $4::uuid))
              ORDER BY status_since, id LIMIT $5",
         )
@@ -352,27 +358,59 @@ impl PgRepo {
 
     /// Écrit une décision. Tout est écrit ou rien : une erreur, même après l'état, annule la transaction.
     pub async fn commit(&self, change: Change<'_>) -> Result<Committed, RepoError> {
-        let decided = change.decided;
-        // Une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
-        let tagged = decided
-            .events()
-            .iter()
-            .any(|e| matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. }));
-        let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
-            return Err(RepoError::Unsupported);
-        };
-        let actor = match decided.actor() {
-            Actor::Agent(agent) => AuditActor::Agent(agent),
-            Actor::System => AuditActor::System,
-        };
-        if change.audit.is_some_and(|entry| entry.actor != actor) {
-            return Err(RepoError::ActorMismatch);
-        }
+        let (actor, expected) = writable(&change)?;
         let mut tx = self.pool.begin().await?;
         let committed = write_change(&mut tx, change, actor, expected).await?;
         tx.commit().await?;
         Ok(committed)
     }
+
+    /// Écrit une échéance automatique (P2-T4b, `AutoResolve`, `AutoClose`) comme `commit`, sauf si un message du
+    /// contact est entré dans la demande depuis le début de son statut sans la rouvrir (rangé en indésirable, rebond
+    /// de notre réponse) : `None`, rien n'est écrit, un agent doit le voir. Une auto-réponse reconnue à ses en-têtes,
+    /// un accusé de lecture ou une boucle ne comptent pas (ils ne changent pas le statut, AC-MAIL-IN-3). Contrôlé sous
+    /// le verrou de la ligne, dans la transaction d'écriture.
+    pub async fn commit_aged(&self, change: Change<'_>) -> Result<Option<Committed>, RepoError> {
+        let (actor, expected) = writable(&change)?;
+        let id = change.decided.conversation().to_string();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
+        let wrote: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                            LEFT JOIN email_meta e ON e.message_id_pk = m.id
+                            WHERE c.id = $1::uuid AND m.kind = 'inbound' AND m.created_at > c.status_since
+                              AND e.category IS DISTINCT FROM 'auto_reply_header'
+                              AND e.category IS DISTINCT FROM 'read_receipt' AND e.category IS DISTINCT FROM 'loop')",
+        )
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if wrote {
+            return Ok(None);
+        }
+        let committed = write_change(&mut tx, change, actor, expected).await?;
+        tx.commit().await?;
+        Ok(Some(committed))
+    }
+}
+
+/// Ce que `PgRepo::commit` exige d'une décision avant d'ouvrir la transaction : l'auteur et la version attendue.
+fn writable(change: &Change<'_>) -> Result<(AuditActor, Version), RepoError> {
+    let decided = change.decided;
+    // Une réponse passe par `reply::queue_public_reply` (son message) et son envoi par `send` (même transaction que `delivery`).
+    let tagged =
+        decided.events().iter().any(|e| matches!(e, Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. }));
+    let Some(expected) = decided.expected_version().filter(|_| !tagged) else {
+        return Err(RepoError::Unsupported);
+    };
+    let actor = match decided.actor() {
+        Actor::Agent(agent) => AuditActor::Agent(agent),
+        Actor::System => AuditActor::System,
+    };
+    if change.audit.is_some_and(|entry| entry.actor != actor) {
+        return Err(RepoError::ActorMismatch);
+    }
+    Ok((actor, expected))
 }
 
 /// Le corps de `PgRepo::commit`, dans une transaction déjà ouverte (réception d'un email, P1-T5b) : rien n'est validé ici.
