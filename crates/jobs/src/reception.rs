@@ -140,8 +140,8 @@ fn news(stuck: &mut Vec<Stuck>, folder: MailFolder, error: Option<SourceError>, 
 }
 
 /// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
-/// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier : l'autre est relevé, et
-/// ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés : une ligne au journal quand cela
+/// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier, un dossier
+/// des indésirables introuvable aussi : l'autre est relevé, et ce dossier est réessayé au cycle suivant. `stuck` garde les dossiers arrêtés : une ligne au journal quand cela
 /// change, puis une fois par jour, pas à chaque cycle.
 async fn cycle<S, B>(
     source: &mut S,
@@ -165,12 +165,20 @@ where
                     now = Some(error);
                     break;
                 }
+                // Renommé, ou refusé un instant (tout refus du serveur a ce nom) : la réception garde son attente IDLE.
+                Err(IngestError::Source(error @ SourceError::FolderMissing)) if folder == MailFolder::Junk => {
+                    now = Some(error);
+                    break;
+                }
                 Err(error) => return Err(error),
             }
         }
         match news(stuck, folder, now, Instant::now()) {
             Some(error @ SourceError::Blocked) => {
                 tracing::error!(%error, mailbox = %mailbox.id, ?folder, "relève bloquée : à lire dans la messagerie, et prévenir l'hébergeur");
+            }
+            Some(error @ SourceError::FolderMissing) => {
+                tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "dossier non relevé : vérifier son nom chez l'hébergeur");
             }
             Some(error) => tracing::warn!(%error, mailbox = %mailbox.id, ?folder, "relève en attente d'un email"),
             None => {}

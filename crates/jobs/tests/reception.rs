@@ -375,6 +375,44 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     Ok(())
 }
 
+/// Une boîte dont le dossier des indésirables n'existe plus chez le fournisseur ; la réception vient de `inner`.
+struct NoJunk {
+    inner: MemorySource,
+    waits: usize,
+}
+
+impl InboundMailSource for NoJunk {
+    async fn fetch(&mut self, folder: MailFolder, after: Option<MailCursor>) -> Result<FetchBatch, SourceError> {
+        match folder {
+            MailFolder::Junk => Err(SourceError::FolderMissing),
+            MailFolder::Inbox => self.inner.fetch(folder, after).await,
+        }
+    }
+    async fn mark_seen(&mut self, folder: MailFolder, v: UidValidity, uid: ImapUid) -> Result<(), SourceError> {
+        self.inner.mark_seen(folder, v, uid).await
+    }
+    async fn wait_for_new(&mut self, _: MailFolder) -> Result<(), SourceError> {
+        self.waits += 1;
+        Ok(())
+    }
+}
+
+/// Audit du 22 déc. 2026 (07, E7) : le dossier des indésirables renommé ne ralentit pas la réception. Elle attend
+/// toujours le nouveau (IDLE), sans l'attente croissante d'une panne.
+#[tokio::test]
+async fn ac_p1_t2_missing_junk_never_slows_the_inbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = mailbox(&pool).await?;
+    let (_, blobs) = blob_dir("no-junk")?;
+    let mut source = NoJunk { inner: MemorySource::new(UidValidity::new(7).ok_or("nulle")?), waits: 0 };
+    source.inner.deliver(MailFolder::Inbox, b"Subject: a\r\n\r\nx".to_vec())?;
+    let mut pause = FakePause { delays: Vec::new(), stop_after: 3 };
+    run(&mut source, &blobs, &pool, &config(id, Some("Junk"))?, &mut pause).await;
+    assert_eq!(stored(&pool).await?.len(), 1);
+    assert_eq!((pause.delays, source.waits), (vec![Duration::from_secs(5); 3], 3));
+    Ok(())
+}
+
 /// En panne, l'attente double à partir du délai minimal, sans dépasser `INGEST_MAX_BACKOFF`.
 #[tokio::test]
 async fn ac_p1_t2_backoff_bounded() -> TestResult {

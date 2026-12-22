@@ -24,6 +24,7 @@ L'adaptateur IMAP DOIT supporter `LOGIN`/`PLAIN` sur TLS **et** `XOAUTH2` (pour 
 ```
 IMAP IDLE (UIDVALIDITY + dernier UID), sur le dossier de réception ET le dossier des indésirables ──► récupérer le brut (FETCH BODY.PEEK[])
   ·  Email présent dans la boîte (la recherche IMAP le trouve) mais que le serveur ne rend pas : le lot s'arrête avant lui, voir plus bas
+  ·  Dossier des indésirables introuvable (renommé) ou refusé : journalisé avec son nom, la réception continue à son rythme habituel
   1. Bornes (domain::limits) : taille ≤ 25 Mio, en-têtes ≤ 1 Mio  → sinon ligne `rejected` du registre `inbound_emails`
   2. Stocker le brut (BlobStore, clé SHA-256) ; si le SHA-256 existe déjà → fin (idempotent)
   ·  Avant l'étape 3, le traitement (tâche séparée de la relève) inscrit un début en base (`inbound_starts`, P1-T18c) : un email

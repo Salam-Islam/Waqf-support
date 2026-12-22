@@ -264,7 +264,7 @@ CREATE TABLE inbound_outcomes (
 -- OPERATIONS §3). Le registre reste la vérité ; la file évite de le relire en entier toutes les 5 s. Aucune donnée personnelle.
 -- État : Existe (migration 0200).
 CREATE TABLE inbound_queue (
-  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id),
+  inbound_id   uuid PRIMARY KEY REFERENCES inbound_emails(id) ON DELETE CASCADE,
   mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
   received_at  timestamptz NOT NULL            -- copies du registre, immuable
 );

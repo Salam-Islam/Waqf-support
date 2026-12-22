@@ -7,7 +7,7 @@
 -- les gestes à la main (rejeu d'OPERATIONS §3) la gardent juste sans la connaître. Ils tournent avec les droits de
 -- l'appelant (pas de `SECURITY DEFINER`). Aucune donnée personnelle : un identifiant, une boîte, une date.
 CREATE TABLE public.inbound_queue (
-  inbound_id   uuid PRIMARY KEY REFERENCES public.inbound_emails(id),
+  inbound_id   uuid PRIMARY KEY REFERENCES public.inbound_emails(id) ON DELETE CASCADE,
   -- Copies du registre, qui ne change jamais : la file se lit sans lui, dans l'ordre d'arrivée.
   mailbox_id   uuid NOT NULL REFERENCES public.mailboxes(id),
   received_at  timestamptz NOT NULL
