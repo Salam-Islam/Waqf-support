@@ -287,6 +287,79 @@ async fn ac_p1_t5_effects_applied_by_decide() -> TestResult {
     Ok(())
 }
 
+async fn version(pool: &PgPool, id: ConversationId) -> TestResult<i64> {
+    let sql = "SELECT version FROM conversations WHERE id = $1::uuid";
+    Ok(sqlx::query_scalar(sql).bind(id.to_string()).fetch_one(pool).await?)
+}
+
+/// Audit du 22 déc. 2026 (D-2, B1 ; F-COLLAB-4) : un nouveau message du client sur une demande déjà ouverte change la
+/// version. La réponse préparée avant lui est donc refusée, au lieu de partir sans que l'agent l'ait lu.
+#[tokio::test]
+async fn ac_p1_t11_client_message_makes_open_page_stale() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
+    let id = opened(ingest(&app, a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let page = version(&pool, id).await?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    opened(ingest(&app, b, &email("2@example.net", FROM), Category::Human, attach).await?)?;
+    assert_eq!((status(&pool, id).await?.as_str(), version(&pool, id).await?), ("open", page + 1));
+    let sql = "SELECT count(*) FROM conversation_events WHERE type = 'MessageReceived' AND actor_kind = 'system'
+                 AND payload = '{}'";
+    assert_eq!(count(&pool, sql).await?, 1);
+    // L'agent envoie depuis sa page d'avant.
+    let agent = domain::AgentId::parse("0190a8f0-0000-7000-8000-00000000000a")?;
+    let cap = domain::authz::can_reply(&testkit::active_principal(agent, domain::role::Role::Agent)?)?;
+    let conversation = store::conversation::PgRepo::new(app).load(id).await?.ok_or("absente")?;
+    let command = domain::decide::Command::SendPublicReply {
+        cap,
+        expected: domain::Version::new(u64::try_from(page)?)?,
+        message: domain::MessageId::parse("0190a8f0-0000-7000-8000-0000000000e1")?,
+    };
+    let refused = domain::decide::decide(&domain::decide::State::Opened(Box::new(conversation)), command, at(60)?);
+    assert_eq!(refused, Err(domain::conversation::DomainError::StaleVersion));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (B4) : « Résoudre » est validé pendant que la réception attend la ligne. Le message rouvre la
+/// demande au lieu d'entrer dans une demande résolue que personne ne regarde.
+#[tokio::test]
+async fn ac_p1_t11_client_message_reopens_request_resolved_meanwhile() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app_pool(&pool).await?;
+    let inbound = stored(&pool, "inbox", 2).await?;
+    let (Some(a), Some(b)) = (inbound.first().cloned(), inbound.get(1).cloned()) else {
+        return Err("deux emails".into());
+    };
+    let id = opened(ingest(&app, &a, &email("1@example.net", FROM), Category::Human, ThreadDecision::New).await?)?;
+    let attach = ThreadDecision::Attach { conversation: id, via: ThreadVia::Headers, sender: SenderCheck::Contact };
+    let mut resolving = pool.begin().await?;
+    sqlx::query("UPDATE conversations SET status = 'resolved', status_by_kind = 'system', version = version + 1")
+        .execute(&mut *resolving)
+        .await?;
+    let reception = tokio::spawn({
+        let app = app.clone();
+        async move { ingest(&app, &b, &email("2@example.net", FROM), Category::Human, attach).await }
+    });
+    // La réception est bien arrivée au verrou de la ligne avant que « Résoudre » soit validé.
+    let waiting =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    let mut seen = false;
+    for _ in 0..150 {
+        if count(&pool, waiting).await? > 0 {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(seen, "la réception devait attendre le verrou");
+    resolving.commit().await?;
+    opened(reception.await??)?;
+    assert_eq!(status(&pool, id).await?, "open");
+    Ok(())
+}
+
 /// EMAIL §3, étape 2 : le `Message-ID` d'une réponse que nous avons envoyée (`<id du message>@<reply_domain>`)
 /// rattache la réponse du contact, même sans adresse signée ni numéro dans le sujet. Un autre domaine, un identifiant
 /// inconnu ou mal formé ne rattachent rien et ne font pas échouer la lecture.
