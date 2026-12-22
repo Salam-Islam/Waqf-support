@@ -612,6 +612,8 @@ Choix du propriétaire (14 déc. 2026) : un email quotidien envoyé par l'outil,
 ---
 
 **[ ] P2-T21 — Inventaire des routes publiques** (ajoutée le 17 déc. 2026, idée reprise d'answel) : un fichier versionné liste les routes servies sans session ; un test compare cette liste à celle découverte dans le routeur et échoue si une route publique apparaît sans y être déclarée. Tests : `ac_p2_t21_public_routes_declared`.
+**[~] P2-T22 — Revue DevOps** (ajoutée le 22 déc. 2026, demande du propriétaire : CI, image, scripts, Renovate ; rapport par partie dans le dossier d'audit du projet). Une PR par lot :
+**[x] P2-T22a — Scripts du serveur** : pare-feu posé par `waqf-firewall.sh` (si WireGuard est configuré, son port UDP ouvert et SSH par `wg0` seulement ; sinon 22/tcp ; fichier illisible = arrêt avant toute règle), car relancer `setup-server.sh` rouvrait SSH à Internet et fermait WireGuard ; une seule livraison à la fois (`flock`) ; sauvegarde avant migration de la base en service, sans la recréer sur une nouvelle image (`--no-recreate`). Tests : `ac_p2_t22a_firewall_keeps_wireguard`, `ac_p2_t22a_firewall_without_wireguard_opens_ssh`, `ac_p2_t22a_firewall_refuses_unreadable_wireguard`, `ac_p2_t22a_deploy_refuses_concurrent_run`, `ac_p2_t22a_deploy_backs_up_running_base_without_recreating`.
 
 ## P3 — Widget (≈ 8 sessions)
 
