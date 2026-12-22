@@ -14,11 +14,12 @@ use axum::response::{IntoResponse, Response};
 use domain::limits;
 use serde_json::{Value, json};
 use store::passkeys::{self, PasskeyCap};
-use store::sessions::{self, Activity, ReauthPurpose, SessionError, SessionHash, SessionKind};
+use store::sessions::{self, ReauthPurpose, SessionError, SessionHash, SessionKind};
 use webauthn_rs::prelude::{CredentialID, Passkey, RegisterPublicKeyCredential};
 
+use crate::login::refused;
 use crate::reauth::presented;
-use crate::session::{Signed, new_session_token, session_cookie, session_hash, unauthenticated};
+use crate::session::{Signed, new_session_token, session_cookie, session_hash};
 use crate::{AppState, assets, i18n, no_store, render, with_csrf};
 
 #[derive(Template)]
@@ -42,7 +43,7 @@ async fn allowed(state: &AppState, headers: &HeaderMap) -> Result<Option<Adding>
     Ok(can.map(|can| Adding { can, session: hash }))
 }
 
-/// Ce droit, exigé par les deux temps de l'ajout ; sans lui, même refus que sans session.
+/// Ce droit, exigé par les deux temps de l'ajout ; sans lui, la page redemande la confirmation, ou la connexion.
 pub(crate) struct Adding {
     can: authn::CanAddPasskey,
     session: SessionHash,
@@ -53,7 +54,12 @@ impl FromRequestParts<AppState> for Adding {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         match allowed(state, &parts.headers).await {
-            Ok(can) => can.ok_or_else(|| unauthenticated(parts, Activity::Agent)),
+            Ok(Some(can)) => Ok(can),
+            // Session valable, mais confirmation absente ou expirée : ce n'est pas la session qui est en cause.
+            Ok(None) => Err(match Signed::from_request_parts(parts, state).await {
+                Ok(_) => refused(state, &parts.headers),
+                Err(unsigned) => unsigned,
+            }),
             Err(error) => Err(failure(&error)),
         }
     }

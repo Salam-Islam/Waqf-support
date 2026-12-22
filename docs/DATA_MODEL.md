@@ -419,6 +419,9 @@ CREATE INDEX ON conversations (status, priority DESC, updated_at);
 CREATE INDEX ON conversations (status, updated_at DESC, id DESC);  -- 0032 : tri « récentes » de la liste (P2-T20)
 CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','snoozed');
 CREATE INDEX ON conversations (contact_id);
+CREATE INDEX ON conversations (created_at);       -- 0071 : chiffres de l'équipe (P2-T6a), sans relire toute l'histoire
+CREATE INDEX ON conversations (status_since);     -- 0071
+CREATE INDEX ON conversations (previous_conversation_id) WHERE previous_conversation_id IS NOT NULL;  -- 0071
 
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
 CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais ; [DB] déclencheur messages_held_is_final : un message held le reste
