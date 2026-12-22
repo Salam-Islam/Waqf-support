@@ -79,8 +79,9 @@ async fn get_full(app: &Router, uri: &str, cookie: &str) -> R<(StatusCode, heade
 }
 
 /// En-têtes exacts de la route ; le HTML stocké est nettoyé de nouveau (ici, un HTML piégé écrit sans nettoyage).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_html_route_strict_csp(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t6_html_route_strict_csp() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let trap = "<p onclick=\"x()\">Salam</p><script>alert(1)</script><a href=\"javascript:y()\">l</a><img src=\"https://t.example/p\">";
@@ -111,8 +112,9 @@ async fn ac_p1_t6_html_route_strict_csp(pool: PgPool) -> R<()> {
 
 /// Ajout 1 de l'architecte : la route exige une session ; tout agent connecté, `viewer` compris, lit le message
 /// (toute l'équipe voit toutes les demandes, décision du propriétaire du 9 déc. 2026).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_frame_route_requires_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t6_frame_route_requires_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let (n, id) = with_message(&pool, "texte", None, "<p>contenu</p>").await?;
@@ -125,8 +127,9 @@ async fn ac_p1_t6_frame_route_requires_session(pool: PgPool) -> R<()> {
 }
 
 /// Ajout 4 : l'URL porte l'id du message, qui doit appartenir à la conversation ; un id mal formé est un 404.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_html_route_message_must_belong(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t6_html_route_message_must_belong() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let (n, _) = with_message(&pool, "a", None, "<p>a</p>").await?;
@@ -138,8 +141,9 @@ async fn ac_p1_t6_html_route_message_must_belong(pool: PgPool) -> R<()> {
 }
 
 /// La page montre le texte nouveau, le corps complet sous « Afficher tout », et l'iframe isolée (sans scripts).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let full = "Merci.\n\nLe 4 déc. 2026, Support <support@example.org> a écrit :\n> Bonjour";
@@ -158,8 +162,9 @@ async fn ac_p1_t6_page_shows_new_text_and_sandboxed_frame(pool: PgPool) -> R<()>
 
 /// P1-T19b : la signature et le message cité (le texte d'origine moins le texte nouveau) et la version HTML sont
 /// réunis sous un seul bouton ; le texte cité n'est jamais mis en forme.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t19_signature_and_quote_under_one_button(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t19_signature_and_quote_under_one_button() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     let full = "Merci.\n\nLe 4 déc. 2026, Support a écrit :\n> Voir https://example.org/x";

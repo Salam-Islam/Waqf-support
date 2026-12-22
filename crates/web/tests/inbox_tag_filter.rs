@@ -118,8 +118,9 @@ fn ws(n: i64) -> String {
     format!("WS-{n}")
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_lists_only_tagged(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_lists_only_tagged() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let (a, b, c) = (conv(&pool, "un").await?, conv(&pool, "deux").await?, conv(&pool, "trois").await?);
@@ -143,8 +144,9 @@ async fn ac_p1_t11_filter_lists_only_tagged(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_unknown_or_malformed_slug_is_404(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_unknown_or_malformed_slug_is_404() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     conv(&pool, "un").await?;
@@ -156,8 +158,9 @@ async fn ac_p1_t11_filter_unknown_or_malformed_slug_is_404(pool: PgPool) -> R<()
 }
 
 /// Une étiquette archivée reste filtrable : les demandes qui la portent encore doivent pouvoir être retrouvées.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_archived_tag_still_filters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_archived_tag_still_filters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let a = conv(&pool, "un").await?;
@@ -174,8 +177,9 @@ async fn ac_p1_t11_filter_archived_tag_still_filters(pool: PgPool) -> R<()> {
 
 /// Toute l'équipe voit les mêmes demandes : l'étiquette « sensible » est une étiquette ordinaire (décision du
 /// propriétaire du 9 déc. 2026), un `viewer` et un admin reçoivent la même liste filtrée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_same_for_every_role(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_same_for_every_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let admin = signed_in(&app, &pool, "ad@example.org", "admin").await?;
@@ -191,8 +195,9 @@ async fn ac_p1_t11_filter_same_for_every_role(pool: PgPool) -> R<()> {
 }
 
 /// La page suivante garde le filtre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_survives_pagination(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_survives_pagination() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let t = tag(&pool, "billing", "Facturation", false).await?;
@@ -216,8 +221,9 @@ async fn ac_p1_t11_filter_survives_pagination(pool: PgPool) -> R<()> {
 }
 
 /// La barre de filtre : libellés dans la langue de l'agent, choix actuel, lien pour retirer le filtre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_bar_localised() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     conv(&pool, "un").await?;
@@ -242,8 +248,9 @@ async fn ac_p1_t11_filter_bar_localised(pool: PgPool) -> R<()> {
 }
 
 /// Pas d'étiquette au catalogue : pas de champ de filtre par étiquette (les autres filtres restent, P1-T14).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_filter_bar_hidden_without_tags(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_filter_bar_hidden_without_tags() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let (_, html) = get(&app, "/inbox?view=open", &agent, "fr").await?;
@@ -258,8 +265,9 @@ fn palette_has_tag(html: &str) -> bool {
 }
 
 /// La commande « Étiquette » (touche T) n'existe que si le sélecteur d'ajout est dans la page.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_palette_tag_command(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_palette_tag_command() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;

@@ -127,8 +127,9 @@ async fn seed(pool: &PgPool) -> R<String> {
     Ok(failed)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_admin_emails_admin_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t2_admin_emails_admin_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     seed(&pool).await?;
     for (n, role) in ["agent", "viewer", "kb_editor"].into_iter().enumerate() {
@@ -148,8 +149,9 @@ async fn ac_p1_t2_admin_emails_admin_only(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t2_admin_emails_no_personal_data(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t2_admin_emails_no_personal_data() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let failed = seed(&pool).await?;
     let admin = signed_in(&app, &pool, "a@example.org", "admin").await?;

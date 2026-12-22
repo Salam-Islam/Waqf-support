@@ -59,8 +59,9 @@ async fn outcome(pool: &PgPool, id: &str, outcome: &str, reason: Option<&str>) -
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t2_unprocessed_lists_only_unprocessed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t2_unprocessed_lists_only_unprocessed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mb = mailbox(&pool).await?;
     let admin = admin().await?;
     let rejected = email(&pool, &mb, 1, "2026-12-01 10:00:00+00", "inbox", Some("too_large")).await?;

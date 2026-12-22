@@ -161,8 +161,9 @@ fn json(body: &str) -> R<serde_json::Value> {
     Ok(serde_json::from_str(body)?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_insert_in_contact_language(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_insert_in_contact_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     create(&app, &editor, "Horaires", "public").await?;
@@ -222,8 +223,9 @@ async fn ac_p1_t12_insert_in_contact_language(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_insert_list_and_refusals(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_insert_list_and_refusals() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     create(&app, &agent, "Zakat", "agents").await?;
@@ -266,8 +268,9 @@ async fn ac_p1_t12_insert_list_and_refusals(pool: PgPool) -> R<()> {
 
 /// La palette d'une demande propose les réponses à qui peut répondre (P1-T12d3) : la page porte l'adresse de la liste,
 /// ses libellés traduits et la zone qui avertit après une insertion ; un observateur n'a ni l'une ni l'autre.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_palette_offers_responses(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_palette_offers_responses() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     let number = conversation(&pool, Some("Nadia"), Some("ar")).await?;
@@ -291,8 +294,9 @@ async fn ac_p1_t12_palette_offers_responses(pool: PgPool) -> R<()> {
 /// Actions d'une macro (P1-T12e4) : l'insertion les renvoie, libellées dans la langue de l'agent, pour les montrer
 /// sous le champ de réponse ; une étiquette archivée ou un compte qui n'est plus assignable sont omis (l'envoi les
 /// refuserait), une réponse sans action renvoie une liste vide.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_insert_returns_macro_actions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_insert_returns_macro_actions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     signed_in(&app, &pool, "omar@example.org", "agent").await?;
@@ -370,8 +374,9 @@ async fn ac_p1_t12_insert_returns_macro_actions(pool: PgPool) -> R<()> {
 /// P1-T21d (CIBLE §7) : une réponse type insérée est une proposition ; ses gestes « Modifier » et « Écarter » sont juste
 /// sous le champ, cachés tant que rien n'est proposé (le navigateur les montre, test `ac_p1_t21_inserted_response_is_proposed`).
 /// Ce sont des boutons à trait : le seul bouton plein reste « Envoyer à ». Un observateur n'en a pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_proposal_gestures_under_field() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "aicha@example.org", "agent").await?;
     let number = conversation(&pool, Some("Nadia"), Some("ar")).await?;
@@ -392,8 +397,9 @@ async fn ac_p1_t21_proposal_gestures_under_field(pool: PgPool) -> R<()> {
 
 /// Écran 08 (P1-T21f1, CIBLE §8) : la liste de la palette donne, pour chaque réponse, ses langues dans l'ordre de l'outil,
 /// celles dont la traduction est à revoir (l'original a changé depuis), et la langue choisie d'office pour ce contact.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_insert_list_offers_languages(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_insert_list_offers_languages() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     create(&app, &editor, "Horaires", "public").await?;
@@ -442,8 +448,9 @@ async fn ac_p1_t21_insert_list_offers_languages(pool: PgPool) -> R<()> {
 
 /// L'agent prend une autre langue que celle choisie d'office (`?lang=`) : pas de repli annoncé, mais une traduction à
 /// revoir est signalée (`late`). Une langue que la réponse n'a pas, ou mal écrite, est refusée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_insert_in_chosen_language(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_insert_in_chosen_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     create(&app, &editor, "Horaires", "public").await?;
@@ -488,8 +495,9 @@ async fn ac_p1_t21_insert_in_chosen_language(pool: PgPool) -> R<()> {
 }
 
 /// ADR 0022 : le dernier repli est la langue d'origine de la réponse, et « à revoir » se mesure à l'original.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_insert_falls_back_to_origin(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_insert_falls_back_to_origin() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     let id = arabic_original(&pool).await?;
@@ -511,8 +519,9 @@ async fn ac_p1_t21_insert_falls_back_to_origin(pool: PgPool) -> R<()> {
 /// P1-T21f5 (ADR 0022 point 7) : le titre d'une traduction s'écrit sur la page de la réponse ; la liste d'insertion
 /// donne le titre de la langue de l'interface s'il existe (sinon celui de l'original, avec sa langue) et tous les
 /// titres, pour chercher dans chacun ; un titre mal formé est refusé et la saisie reste à l'écran.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_titles_per_language_in_list(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_titles_per_language_in_list() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     create(&app, &editor, "Horaires", "public").await?;

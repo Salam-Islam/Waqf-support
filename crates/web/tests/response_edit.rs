@@ -141,8 +141,9 @@ fn revise(lang: &str, expected: &str, source: &str, body: &str) -> String {
     form(&[("lang", lang), ("expected", expected), ("source", source), ("body", body), ("email", "")])
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_response_page_shows_languages(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_response_page_shows_languages() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;
@@ -185,8 +186,9 @@ async fn ac_p1_t12_response_page_shows_languages(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_response_revise_and_translate(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_response_revise_and_translate() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;
@@ -229,8 +231,9 @@ async fn ac_p1_t12_response_revise_and_translate(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_response_edit_rights(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_response_edit_rights() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
@@ -266,8 +269,9 @@ async fn ac_p1_t12_response_edit_rights(pool: PgPool) -> R<()> {
 
 /// ADR 0022 : la page suit la langue d'origine de la réponse. L'original n'envoie aucune source ; une traduction, même
 /// française, cite la dernière révision de l'original et est « à revoir » quand il a changé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_edit_page_follows_origin(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_edit_page_follows_origin() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let editor = signed_in(&app, &pool, "karim@example.org", "kb_editor").await?;
     let id = arabic_original(&pool).await?;
@@ -328,8 +332,9 @@ fn gesture(lang: &str, expected: &str, source: &str, part: &str, at: &str, actio
 /// P1-T21f4 (écran 10, ADR 0022 point 6) : la fiche montre chaque passage d'une traduction face à l'original avec son
 /// état ; valider ou écrire un passage ne change que lui ; refus d'une lecture périmée, d'un passage de deux paragraphes,
 /// d'un geste mal formé ; seul qui peut modifier la réponse voit et fait les gestes.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_passage_gestures_on_response_page(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_passage_gestures_on_response_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;
@@ -433,8 +438,9 @@ async fn ac_p1_t21_passage_gestures_on_response_page(pool: PgPool) -> R<()> {
 
 /// P1-T21f4a, suite : un passage du texte d'email se traduit comme les autres ; « l'original disait » ne paraît ni pour
 /// un passage seulement déplacé ni pour une source inconnue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_passage_email_and_known_sources(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_passage_email_and_known_sources() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;
@@ -481,8 +487,9 @@ async fn ac_p1_t21_passage_email_and_known_sources(pool: PgPool) -> R<()> {
 /// P1-T21f4b (ADR 0022 point 2) : « Faire de cette langue l'original » n'est offert qu'à une traduction à jour et à qui
 /// peut modifier la réponse ; le geste change l'original ; refus d'une traduction à revoir ou d'une lecture périmée ;
 /// « Ajouter une langue » ouvre la section d'une langue de la liste de l'outil seulement.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_change_origin_and_add_language(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_change_origin_and_add_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     create(&app, &agent, "Changer l'heure", "agents").await?;

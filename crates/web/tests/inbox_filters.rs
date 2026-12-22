@@ -145,8 +145,9 @@ fn sorted(mut numbers: Vec<String>) -> Vec<String> {
     numbers
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_by_priority(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_by_priority() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let mut by = Vec::new();
@@ -169,8 +170,9 @@ async fn ac_p1_t14_filter_by_priority(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_by_assignee_me_and_unassigned(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_by_assignee_me_and_unassigned() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let other = signed_in(&app, &pool, "autre@example.org", "agent").await?;
@@ -186,8 +188,9 @@ async fn ac_p1_t14_filter_by_assignee_me_and_unassigned(pool: PgPool) -> R<()> {
 }
 
 /// Chaque filtre retire des demandes ; ensemble, seules restent celles qui passent les trois (et la vue).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filters_combine_with_and(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filters_combine_with_and() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     signed_in(&app, &pool, "autre@example.org", "agent").await?;
@@ -226,8 +229,9 @@ async fn ac_p1_t14_filters_combine_with_and(pool: PgPool) -> R<()> {
 }
 
 /// Une valeur de filtre inconnue est refusée (400) : l'ignorer montrerait une liste non filtrée qu'on croirait filtrée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_invalid_value_is_400_not_ignored(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_invalid_value_is_400_not_ignored() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     conv(&pool, "un").await?;
@@ -255,8 +259,9 @@ async fn ac_p1_t14_invalid_value_is_400_not_ignored(pool: PgPool) -> R<()> {
 }
 
 /// La page suivante garde tous les filtres.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filters_survive_pagination(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filters_survive_pagination() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     for i in 0..52 {
@@ -285,8 +290,9 @@ async fn ac_p1_t14_filters_survive_pagination(pool: PgPool) -> R<()> {
 
 /// La barre de filtres existe même sans étiquette au catalogue ; elle montre les choix en cours dans la langue de
 /// l'agent, et le lien pour tout retirer seulement quand un filtre est posé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_bar_shows_current_choices() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conv(&pool, "un").await?;
@@ -333,8 +339,9 @@ async fn ac_p1_t14_filter_bar_shows_current_choices(pool: PgPool) -> R<()> {
 }
 
 /// Toute l'équipe filtre de la même façon : un `viewer`, à qui rien n'est assigné, obtient une liste vide, pas un refus.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filters_same_for_every_role(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filters_same_for_every_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let admin = signed_in(&app, &pool, "ad@example.org", "admin").await?;
@@ -383,8 +390,9 @@ async fn seeded(pool: &PgPool, cases: &[(&str, &str, Option<&str>, bool)]) -> R<
 }
 
 /// Une pastille par filtre posé ; chacune retire son filtre et garde les autres. Sans filtre, aucune pastille.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_chips_remove_one_filter_each(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_chips_remove_one_filter_each() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     seeded(&pool, &[("un", "high", Some("moi@example.org"), true)]).await?;
@@ -415,8 +423,9 @@ async fn ac_p1_t14_chips_remove_one_filter_each(pool: PgPool) -> R<()> {
 }
 
 /// Ouvrir une demande depuis une liste filtrée garde la liste filtrée à côté d'elle, avec ses pastilles.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_open_request_keeps_filters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_open_request_keeps_filters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let numbers = seeded(
@@ -470,8 +479,9 @@ async fn ac_p1_t14_open_request_keeps_filters(pool: PgPool) -> R<()> {
 
 /// À côté d'une demande, un filtre illisible ou une étiquette inconnue n'empêchent pas de lire la demande : la liste
 /// n'est pas filtrée, et aucune pastille ne prétend le contraire.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_unreadable_filter_beside_request_is_dropped(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_unreadable_filter_beside_request_is_dropped() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let numbers = seeded(&pool, &[("un", "high", None, true), ("deux", "low", None, false)]).await?;
@@ -512,8 +522,9 @@ async fn colleague(pool: &PgPool, email: &str, name: &str, role: &str) -> R<Stri
 
 /// « Reçue il y a plus de » : la date de création comparée à l'horloge de l'application (durée écoulée, UTC), jamais
 /// à celle de la base. Le seuil exact n'est pas « plus de ».
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_older_than_threshold(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_older_than_threshold() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     const DAY: i64 = 24 * 3600;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -576,8 +587,9 @@ fn agent_option(id: &str, selected: &str, name: &str) -> String {
 }
 
 /// Filtre par un agent précis : `?assignee=<identifiant>`, choisi par son nom dans la liste des agents assignables.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_by_named_agent(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_by_named_agent() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let bilal = colleague(&pool, "bilal@example.org", "Bilal <b>", "agent").await?;
@@ -640,8 +652,9 @@ async fn ac_p1_t14_filter_by_named_agent(pool: PgPool) -> R<()> {
 
 /// Un paramètre répété suit une seule règle, pour la vue comme pour chaque filtre : une valeur illisible parmi les
 /// répétitions suffit à tout refuser, quelle que soit sa place ; sinon la dernière valeur l'emporte.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_repeated_parameter_one_rule(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_repeated_parameter_one_rule() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let numbers = seeded(&pool, &[("un", "high", None, true), ("deux", "low", None, false)]).await?;
@@ -701,8 +714,9 @@ async fn message(pool: &PgPool, n: i64, inbound: bool) -> R<()> {
 }
 
 /// « Attend notre réponse » : demande ouverte dont le dernier message vient du contact (la pastille bleue de la liste).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_awaiting_reply(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_awaiting_reply() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let (awaited, answered, silent, pending) = (
@@ -740,8 +754,9 @@ async fn ac_p1_t14_filter_awaiting_reply(pool: PgPool) -> R<()> {
 }
 
 /// Tri « plus récentes d'abord » : la dernière activité en tête, sans regarder la priorité ; la page suivante le garde.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_sort_recent_first(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_sort_recent_first() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let mut numbers = Vec::new();
@@ -799,8 +814,9 @@ fn palette_actions(html: &str) -> Vec<(String, String)> {
 
 /// Commandes « Filtrer par… » de la palette : une par champ du panneau de filtres, qui le désigne ; « Retirer les
 /// filtres » seulement quand un filtre est posé ; aucune à côté d'une demande (le panneau n'y est pas).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_palette_filter_commands(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_palette_filter_commands() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let n = conv(&pool, "un").await?;
@@ -838,8 +854,9 @@ async fn language(pool: &PgPool, n: i64, code: Option<&str>) -> R<()> {
 /// Filtre par langue (`?language=`) : les langues que l'agent peut donner, nommées dans leur propre langue, plus
 /// « Inconnue » (`und`) ; une langue reçue hors de cette liste reste filtrable par son code. Valeur qui n'est pas un
 /// code en minuscules : 400 sur la liste, abandonnée à côté d'une demande. Pastille, liens et palette comme les autres.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t14_filter_by_language(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t14_filter_by_language() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let me = signed_in(&app, &pool, "moi@example.org", "agent").await?;
     let (french, arabic, unknown, russian) =

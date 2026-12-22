@@ -21,8 +21,9 @@ async fn message(pool: &PgPool, html: Option<&str>) -> TestResult<(ConversationN
     Ok((ConversationNumber::new(u64::try_from(number)?)?, id))
 }
 
-#[sqlx::test]
-async fn ac_p1_t6c_message_html_only_from_its_conversation(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t6c_message_html_only_from_its_conversation() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (first, with_html) = message(&pool, Some("<p>Salam</p>")).await?;
     let (second, without_html) = message(&pool, None).await?;
     let mut conn = pool.acquire().await?;

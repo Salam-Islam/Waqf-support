@@ -94,8 +94,9 @@ async fn break_updates(pool: &PgPool, id: ConversationId, sqlstate: &str) -> Tes
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_snoozed_conversation_reopens_when_due() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 3600).await?;
@@ -119,8 +120,9 @@ async fn ac_p2_t4_snoozed_conversation_reopens_when_due(pool: PgPool) -> TestRes
 
 /// Une demande reportée puis réveillée à la main, ou dont l'échéance n'est pas passée, n'est pas touchée
 /// (l'ordre et les pages de la lecture sont testés dans `store`, `ac_p2_t4_due_snoozed_pages_oldest_first`).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_leaves_undue_and_unsnoozed_alone(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_leaves_undue_and_unsnoozed_alone() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     snoozed(&pool, &repo, agent, 200).await?;
@@ -138,8 +140,9 @@ async fn ac_p2_t4_wake_leaves_undue_and_unsnoozed_alone(pool: PgPool) -> TestRes
 }
 
 /// Une conversation que la base refuse d'écrire ne bloque pas le réveil des suivantes.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_continues_after_one_refused_write(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_continues_after_one_refused_write() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let broken = snoozed(&pool, &repo, agent, 100).await?;
@@ -151,8 +154,9 @@ async fn ac_p2_t4_wake_continues_after_one_refused_write(pool: PgPool) -> TestRe
 }
 
 /// Base en panne au milieu du lot (classe 08, connexion) : le lot s'arrête au lieu d'attendre un délai par conversation.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_stops_on_database_outage(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_stops_on_database_outage() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let broken = snoozed(&pool, &repo, agent, 100).await?;
@@ -175,8 +179,9 @@ impl jobs::reception::Pause for StopAtFirst {
 }
 
 /// La boucle lit l'heure de l'horloge injectée, réveille, puis attend `WAKE_POLL_INTERVAL` et s'arrête sur demande.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_worker_runs_until_stop(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_worker_runs_until_stop() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 3600).await?;
@@ -194,8 +199,9 @@ async fn ac_p2_t4_wake_worker_runs_until_stop(pool: PgPool) -> TestResult {
 
 /// P2-T19 : le passage qui réveille une demande écrit sa ligne, avec le nombre de demandes réveillées ; le passage
 /// d'après, qui n'a plus rien à réveiller, n'écrit rien.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_wake_pass_writes_its_line(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t19_wake_pass_writes_its_line() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     snoozed(&pool, &repo, agent, 3600).await?;
@@ -217,8 +223,9 @@ impl jobs::reception::Pause for StopAtSecond {
 }
 
 /// Une panne de base ne tue pas la boucle : elle attend, puis refait un passage.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_worker_survives_database_outage(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_worker_survives_database_outage() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 100).await?;
@@ -231,8 +238,9 @@ async fn ac_p2_t4_wake_worker_survives_database_outage(pool: PgPool) -> TestResu
 
 /// Une ligne que l'application ne sait plus lire (ici : plus d'étiquettes que la limite) est comptée en échec et ne
 /// retient pas les suivantes, même quand les demandes en échec remplissent toute une page en tête de liste.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_unreadable_or_refused_never_starve_the_next(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_unreadable_or_refused_never_starve_the_next() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let unreadable = snoozed(&pool, &repo, agent, 100).await?;
@@ -258,8 +266,9 @@ async fn ac_p2_t4_wake_unreadable_or_refused_never_starve_the_next(pool: PgPool)
 }
 
 /// Verrou occupé (55P03) : ce n'est pas un échec, la demande sera revue au passage suivant.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_skips_busy_conversation_without_failure(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_skips_busy_conversation_without_failure() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let busy = snoozed(&pool, &repo, agent, 100).await?;
@@ -271,8 +280,9 @@ async fn ac_p2_t4_wake_skips_busy_conversation_without_failure(pool: PgPool) -> 
 }
 
 /// Un agent écrit sur la demande entre la lecture et l'écriture du réveil : sa décision l'emporte, sans échec compté.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_wake_yields_to_concurrent_agent_write(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_wake_yields_to_concurrent_agent_write() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let agent = agent(&pool).await?;
     let id = snoozed(&pool, &repo, agent, 100).await?;
@@ -343,8 +353,9 @@ async fn last_event(pool: &PgPool) -> TestResult<(String, String, i64)> {
 
 /// AC-CONV-2 : avec une horloge simulée, une seconde avant les 168 h rien ne change ; à 168 h la demande en attente
 /// passe à Résolue au nom du système, sans rien envoyer ; le passage suivant n'a plus rien à faire.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_pending_resolved_after_168_hours(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_pending_resolved_after_168_hours() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let id = aged(&pool, "pending", 0).await?;
 
@@ -373,8 +384,9 @@ async fn ac_p2_t4_pending_resolved_after_168_hours(pool: PgPool) -> TestResult {
 }
 
 /// F-CONV-4 : une demande résolue passe à Fermée à 720 h, pas une seconde avant.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_resolved_closed_after_720_hours(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_resolved_closed_after_720_hours() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let id = aged(&pool, "resolved", 0).await?;
 
@@ -395,8 +407,9 @@ async fn ac_p2_t4_resolved_closed_after_720_hours(pool: PgPool) -> TestResult {
 }
 
 /// Une demande en attente et une résolue, toutes deux dues, dans le même passage ; une demande ouverte n'est pas touchée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_status_leaves_open_alone(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_status_leaves_open_alone() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let pending = aged(&pool, "pending", 0).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
@@ -412,8 +425,9 @@ async fn ac_p2_t4_auto_status_leaves_open_alone(pool: PgPool) -> TestResult {
 }
 
 /// Une demande que la base refuse d'écrire est comptée en échec et ne retient pas les suivantes.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_status_continues_after_one_refused_write(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_status_continues_after_one_refused_write() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let broken = aged(&pool, "pending", 0).await?;
     let healthy = aged(&pool, "pending", 10).await?;
@@ -431,8 +445,9 @@ async fn ac_p2_t4_auto_status_continues_after_one_refused_write(pool: PgPool) ->
 }
 
 /// Base en panne : le passage s'arrête et le dit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_status_stops_on_database_outage(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_status_stops_on_database_outage() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let broken = aged(&pool, "resolved", 0).await?;
     break_updates(&pool, broken, "08006").await?;
@@ -443,8 +458,9 @@ async fn ac_p2_t4_auto_status_stops_on_database_outage(pool: PgPool) -> TestResu
 
 /// Le contact répond entre la lecture et l'écriture de l'auto-résolution : son message (nouvelle version, demande
 /// rouverte) l'emporte, sans échec compté.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_resolve_yields_to_contact_message(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_resolve_yields_to_contact_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let id = aged(&pool, "pending", 0).await?;
     let mut held = pool.begin().await?;
@@ -482,8 +498,9 @@ async fn ac_p2_t4_auto_resolve_yields_to_contact_message(pool: PgPool) -> TestRe
 
 /// La boucle `echeances` lit l'heure de l'horloge injectée, applique les échéances, écrit sa ligne de passage (une
 /// demande résolue et une fermée : 2), puis attend `WAKE_POLL_INTERVAL` et s'arrête sur demande.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_status_worker_runs_until_stop(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_status_worker_runs_until_stop() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let pending = aged(&pool, "pending", 0).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
@@ -524,8 +541,9 @@ async fn inbound(pool: &PgPool, id: ConversationId, at_s: i64, category: &str) -
 /// Revue de la PR 275 : un message du contact entré sans rouvrir (vrai retour rangé en indésirable, rebond de notre
 /// réponse) après le début de « en attente » ou de « résolue » empêche l'échéance : un agent doit le voir. Une
 /// auto-réponse reconnue à ses en-têtes ne compte pas (AC-MAIL-IN-3), ni un message plus ancien que le statut.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_resolve_skips_when_inbound_since_pending(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_resolve_skips_when_inbound_since_pending() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let junk = aged(&pool, "pending", 0).await?;
     inbound(&pool, junk, 3600, "spam").await?;
@@ -547,8 +565,9 @@ async fn ac_p2_t4_auto_resolve_skips_when_inbound_since_pending(pool: PgPool) ->
 
 /// Revue de la PR 275 : l'auto-clôture (irréversible) est éteinte tant que la configuration ne l'allume pas ; une
 /// demande résolue depuis 721 h reste résolue, l'auto-résolution marche toujours.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_close_off_keeps_resolved(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_close_off_keeps_resolved() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let resolved = aged(&pool, "resolved", 0).await?;
     let pending = aged(&pool, "pending", 0).await?;
@@ -560,8 +579,9 @@ async fn ac_p2_t4_auto_close_off_keeps_resolved(pool: PgPool) -> TestResult {
 
 /// Sens inverse de la course : l'auto-résolution passe d'abord, puis la réception rattache un message du contact à la
 /// demande résolue, qui redevient Ouverte.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_contact_message_reopens_after_auto_resolve(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_contact_message_reopens_after_auto_resolve() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let id = aged(&pool, "pending", 0).await?;
     auto_status_pass(&repo, at(168 * HOUR_S)?, 100, AutoClose::On, AutoDelays::default()).await?;

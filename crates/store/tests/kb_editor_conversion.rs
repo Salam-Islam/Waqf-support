@@ -5,7 +5,6 @@
 
 use domain::rights::{Access, Extras, active_extras};
 use domain::{AgentId, Role, Timestamp};
-use sqlx::PgPool;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -13,8 +12,9 @@ const EDITOR: &str = "0190a8f0-0000-7000-8000-00000000000a";
 const RETIRED: &str = "0190a8f0-0000-7000-8000-00000000000b";
 const CONVERSION: &str = include_str!("../migrations/0050_kb_editor_conversion.sql");
 
-#[sqlx::test]
-async fn ac_p5_t14_kb_editor_converted(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_kb_editor_converted() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     // État d'avant la migration : la contrainte qu'elle pose est levée le temps de créer les anciens comptes.
     sqlx::raw_sql(
         "ALTER TABLE agents DROP CONSTRAINT agents_no_kb_editor;

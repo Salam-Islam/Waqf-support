@@ -181,8 +181,9 @@ fn select_of(html: &str) -> &str {
     html.split(r#"<select id="triage-tag""#).nth(1).and_then(|s| s.split("</select>").next()).unwrap_or_default()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_shown_in_details(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_shown_in_details() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -200,8 +201,9 @@ async fn ac_p1_t11_tags_shown_in_details(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_add_then_listed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_add_then_listed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -227,8 +229,9 @@ async fn ac_p1_t11_tags_add_then_listed(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_remove(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_remove() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -254,8 +257,9 @@ async fn ac_p1_t11_tags_remove(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_archived_not_offered_and_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_archived_not_offered_and_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -279,8 +283,9 @@ async fn ac_p1_t11_tags_archived_not_offered_and_refused(pool: PgPool) -> R<()> 
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_viewer_read_only(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_viewer_read_only() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let n = conversation(&pool).await?;
@@ -300,8 +305,9 @@ async fn ac_p1_t11_tags_viewer_read_only(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_stale_version_conflict(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_stale_version_conflict() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -319,8 +325,9 @@ async fn ac_p1_t11_tags_stale_version_conflict(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_require_csrf(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_require_csrf() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -334,8 +341,9 @@ async fn ac_p1_t11_tags_require_csrf(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_bad_value_400(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_bad_value_400() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -350,8 +358,9 @@ async fn ac_p1_t11_tags_bad_value_400(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_tags_limit_20(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_tags_limit_20() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -370,8 +379,9 @@ async fn ac_p1_t11_tags_limit_20(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_home_links_to_inbox(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_home_links_to_inbox() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let (_, html) = get(&app, "/", &agent).await?;

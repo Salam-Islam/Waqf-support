@@ -84,8 +84,9 @@ fn cap() -> TestResult<CanOpenAttachment> {
 
 /// Chaque pièce des messages affichés, dans l'ordre d'arrivée, avec son état : visible seulement avec une copie saine et
 /// encore gardée ; nom et taille restent après la purge.
-#[sqlx::test]
-async fn ac_p1_t7_page_lists_files_with_their_state(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_page_lists_files_with_their_state() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (_, m1) = message(&pool).await?;
     let (_, m2) = message(&pool).await?;
     let (_, other) = message(&pool).await?;
@@ -117,8 +118,9 @@ async fn ac_p1_t7_page_lists_files_with_their_state(pool: PgPool) -> TestResult 
 }
 
 /// Une page lit au plus `ATTACHMENTS_SHOWN_MAX` pièces : celles des messages les plus récents, et dit qu'il en manque.
-#[sqlx::test]
-async fn ac_p1_t7_page_files_are_bounded(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_page_files_are_bounded() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (_, old) = message(&pool).await?;
     let (_, new) = message(&pool).await?;
     let max = i32::try_from(limits::ATTACHMENTS_SHOWN_MAX)?;
@@ -147,8 +149,9 @@ async fn ac_p1_t7_page_files_are_bounded(pool: PgPool) -> TestResult {
 }
 
 /// La copie n'est rendue que pour une pièce de CETTE demande, saine, avec une copie, ni purgée ni expirée.
-#[sqlx::test]
-async fn ac_p1_t7_rendered_copy_only_when_visible(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t7_rendered_copy_only_when_visible() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (number, m) = message(&pool).await?;
     let (other_number, _) = message(&pool).await?;
     let ok = file(&pool, &m, "ok.png", "clean", Some(1), 30, false).await?;

@@ -138,8 +138,9 @@ async fn status_form(app: &Router, pool: &PgPool, who: &Agent, n: i64, value: &s
 
 /// Tout agent qui traite les demandes classe en spam, sans audit ; « classer en spam » n'est plus réservé à l'admin
 /// pour aucune demande (décision du propriétaire du 9 déc. 2026).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     let n = open(&pool, None).await?;
@@ -151,8 +152,9 @@ async fn ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited(poo
 }
 
 /// Un agent réassigne la demande d'un collègue, sans audit ; l'ancien assigné la voit toujours.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_agent_reassigns_any_request(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_agent_reassigns_any_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let owner = signed_in(&app, &pool, "owner@example.org", "agent").await?;
     let colleague = signed_in(&app, &pool, "colleague@example.org", "agent").await?;
@@ -171,8 +173,9 @@ async fn ac_p1_t8a_agent_reassigns_any_request(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_not_spam_admin_only_and_audited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_not_spam_admin_only_and_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "owner@example.org", "agent").await?;
     let admin = signed_in(&app, &pool, "admin@example.org", "admin").await?;
@@ -190,8 +193,9 @@ async fn ac_p1_t8a_not_spam_admin_only_and_audited(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8a_page_offers_spam_actions_by_role(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8a_page_offers_spam_actions_by_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
     let admin = signed_in(&app, &pool, "admin@example.org", "admin").await?;

@@ -114,8 +114,9 @@ async fn understood(app: &Router, who: &Agent, text: &str) -> R<serde_json::Valu
 }
 
 /// La barre rend ce que l'interpréteur a compris : aller (tout de suite), agir (après Valider), préparer, refuser.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_parole_answers_what_was_understood(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_parole_answers_what_was_understood() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let cases = [
@@ -137,8 +138,9 @@ async fn ac_p1_t21_parole_answers_what_was_understood(pool: PgPool) -> R<()> {
 }
 
 /// Le jeton CSRF et la session sont exigés ; un seul champ `texte` ; le corps est borné.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_parole_is_guarded(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_parole_is_guarded() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     assert_eq!(say(&app, &agent, &texte("résoudre"), false).await?.0, StatusCode::FORBIDDEN);
@@ -153,8 +155,9 @@ async fn ac_p1_t21_parole_is_guarded(pool: PgPool) -> R<()> {
 
 /// Dans une demande, la barre est en bas de notre moitié, cachée sans script ; chaque geste qu'elle peut nommer y
 /// désigne une commande de la palette présente dans la page.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_parole_bar_points_at_palette_commands(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_parole_bar_points_at_palette_commands() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;

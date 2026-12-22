@@ -103,8 +103,9 @@ fn form(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_responses_page_lists_library(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_responses_page_lists_library() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let created = form(&[("title", "Changer l'heure"), ("scope", "agents"), ("body", "Allez dans les réglages.")]);
@@ -130,8 +131,9 @@ async fn ac_p1_t12_responses_page_lists_library(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_responses_create_rights(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_responses_create_rights() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let public = form(&[("title", "Publique"), ("scope", "public"), ("body", "Texte")]);
@@ -171,8 +173,9 @@ async fn ac_p1_t12_responses_create_rights(pool: PgPool) -> R<()> {
 }
 
 /// Un refus dit quel champ et pourquoi, et réaffiche toute la saisie (échappée) ; rien n'est enregistré.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_responses_refusal_keeps_input(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t12_responses_refusal_keeps_input() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let cases = [
@@ -207,8 +210,9 @@ async fn team_origin(pool: &PgPool) -> R<String> {
 
 /// ADR 0022 : la langue d'origine de l'équipe se règle sur la page (qui gère les réponses partagées), s'applique aux
 /// nouvelles réponses seulement, et se journalise ; une langue hors de la liste de l'outil est refusée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_team_origin_setting(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_team_origin_setting() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
@@ -252,8 +256,9 @@ async fn ac_p1_t21_team_origin_setting(pool: PgPool) -> R<()> {
 
 /// ADR 0022 : la personne qui crée une réponse choisit la langue de l'original (par défaut celle de l'équipe) ; les
 /// réponses déjà là ne changent pas quand le réglage change.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_create_with_origin(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_create_with_origin() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let editor = signed_in(&app, &pool, "k@example.org", "kb_editor").await?;
@@ -285,8 +290,9 @@ async fn ac_p1_t21_create_with_origin(pool: PgPool) -> R<()> {
 }
 
 /// ADR 0022 : un texte de plus de `RESPONSE_PASSAGES_MAX` paragraphes est refusé, en le disant ; rien n'est créé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_create_refuses_too_many_paragraphs(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_create_refuses_too_many_paragraphs() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "b@example.org", "agent").await?;
     let body = (1..=21).map(|i| format!("Paragraphe {i}.")).collect::<Vec<_>>().join("\n\n");

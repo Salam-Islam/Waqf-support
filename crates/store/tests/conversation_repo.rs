@@ -82,8 +82,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
     Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t5c_stale_version_rejected() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
 
@@ -125,8 +126,9 @@ async fn ac_p0_t5c_stale_version_rejected(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t5c_atomic_state_event_outbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t5c_atomic_state_event_outbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let mut listener = PgListener::connect_with(&pool).await?;
@@ -220,8 +222,9 @@ async fn fixture_second(pool: &PgPool) -> TestResult<ConversationId> {
     Ok(ConversationId::parse(&id)?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t5c_every_status_roundtrips(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p0_t5c_every_status_roundtrips() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     // Chaque statut écrit puis relu redonne exactement l'état du domaine (colonnes status_*, snoozed_until).
     let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
@@ -292,8 +295,9 @@ fn ac_p0_t5c_events_have_no_personal_data() -> TestResult {
 
 /// Audit du 7 déc. (S6) : l'assigné est vérifié dans la transaction qui écrit, pas avant sur une autre connexion.
 /// Un agent désactivé, un `viewer` ou un inconnu n'est jamais assigné, et rien n'est écrit ; un agent actif l'est.
-#[sqlx::test]
-async fn ac_p1_t11_assignee_checked_in_write_transaction(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t11_assignee_checked_in_write_transaction() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (id, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let insert = "INSERT INTO agents (id, email, display_name, role, disabled_at) VALUES ($1::uuid, $2, 'X', $3::agent_role, CASE WHEN $4 THEN now() END)";
@@ -367,8 +371,9 @@ async fn aged(pool: &PgPool, status: &str, since_s: i64) -> TestResult<Conversat
 
 /// P2-T4 : seules les demandes du statut demandé, entrées dans ce statut au plus tard au seuil, sont rendues, la plus
 /// ancienne d'abord, par pages bornées qui repartent après un repère.
-#[sqlx::test]
-async fn ac_p2_t4_due_aged_pages_oldest_first(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_due_aged_pages_oldest_first() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (open, _) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let later = aged(&pool, "pending", 200).await?;
@@ -391,8 +396,9 @@ async fn ac_p2_t4_due_aged_pages_oldest_first(pool: PgPool) -> TestResult {
 
 /// Revue de la PR 275 : la décision d'échéance a été prise, puis un message du contact entre sans rouvrir (rangé en
 /// indésirable) avant l'écriture : `commit_aged` n'écrit rien. Sans message, elle écrit.
-#[sqlx::test]
-async fn ac_p2_t4_commit_aged_refused_after_inbound(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_commit_aged_refused_after_inbound() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let quiet = aged(&pool, "pending", 0).await?;
@@ -429,8 +435,9 @@ async fn ac_p2_t4_commit_aged_refused_after_inbound(pool: PgPool) -> TestResult 
 
 /// P2-T4a : seules les demandes reportées dont l'échéance est passée sont rendues, la plus ancienne d'abord, par pages
 /// bornées qui repartent après un repère. Une demande réveillée à la main entre-temps n'y figure plus.
-#[sqlx::test]
-async fn ac_p2_t4_due_snoozed_pages_oldest_first(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_due_snoozed_pages_oldest_first() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (open, agent) = fixture(&pool).await?;
     let repo = app_repo(&pool).await?;
     let later = snoozed(&pool, &repo, agent, 200).await?;

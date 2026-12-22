@@ -106,8 +106,9 @@ async fn seed(pool: &PgPool, granted_by: &str) -> R<()> {
 /// AC-RBAC-5-4 (G12) : chaque compte actif avec son rôle, ses droits en plus et leur date de fin, et sa dernière
 /// connexion ; un compte désactivé n'y est pas. Réservée à qui gère l'équipe (D16) : 404 pour un agent ou un
 /// observateur, renvoi à la connexion sans session ; le lien du menu suit le même droit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_who_can_what_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "Amina Admin", "admin").await?;
     let agent = signed_in(&app, &pool, "b@example.org", "Bilal Agent", "agent").await?;
@@ -152,8 +153,9 @@ async fn ac_p5_t14_who_can_what_page(pool: PgPool) -> R<()> {
 /// AC-RBAC-5-4 (G13) : avec un seul propriétaire actif, l'avertissement s'affiche aux administrateurs et aux
 /// propriétaires (un propriétaire désactivé ne compte pas) ; il disparaît dès qu'un deuxième propriétaire est actif, et
 /// change de texte quand il n'en reste aucun.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_single_owner_warning(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_single_owner_warning() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let admin = signed_in(&app, &pool, "a@example.org", "Amina Admin", "admin").await?;
     let owner = signed_in(&app, &pool, "o@example.org", "Omar Proprio", "owner").await?;

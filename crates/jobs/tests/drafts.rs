@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use domain::limits;
 use domain::timestamp::Timestamp;
-use sqlx::PgPool;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -22,8 +21,9 @@ impl jobs::reception::Pause for StopAtFirst {
     }
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_draft_purge_pass(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_draft_purge_pass() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let keep = i64::try_from(limits::DRAFT_KEEP.as_secs())?;
     // Deux brouillons : l'un enregistré il y a plus de `DRAFT_KEEP`, l'autre juste à la limite.
     sqlx::query(

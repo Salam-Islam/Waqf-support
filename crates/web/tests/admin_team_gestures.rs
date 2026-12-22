@@ -134,8 +134,9 @@ async fn audited(pool: &PgPool, action: &str) -> R<i64> {
 
 /// F-RBAC-4 : un geste sur l'équipe exige une ré-authentification faite pour lui, et ne la consomme qu'une fois ;
 /// sans elle, rien ne change. Avec elle, le rôle change (audité) et un compte se désactive puis se réactive.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_gestures_need_reauth(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_gestures_need_reauth() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
@@ -169,8 +170,9 @@ async fn ac_p5_t14_team_gestures_need_reauth(pool: PgPool) -> R<()> {
 /// G8, G9, G10 : la page d'un compte n'existe que pour qui peut le gérer ; un administrateur ne touche ni à lui-même,
 /// ni à un administrateur, ni à un propriétaire, et ne nomme ni administrateur ni propriétaire ; un propriétaire nomme
 /// un administrateur ; un rôle inconnu ou l'ancien `kb_editor` est refusé avant tout. La liste mène à chaque compte.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_gestures_follow_rules(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_gestures_follow_rules() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (admin_id, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (owner_id, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;
@@ -237,8 +239,9 @@ async fn ac_p5_t14_team_gestures_follow_rules(pool: PgPool) -> R<()> {
 
 /// Compte désactivé : son rôle ne change pas (409), mais il se réactive ; une session de secours n'ouvre ni la page
 /// ni un geste.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_gestures_disabled_account(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_gestures_disabled_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
@@ -278,8 +281,9 @@ async fn extras_of(pool: &PgPool, id: &str) -> R<Vec<(String, Option<i64>)>> {
 
 /// F-RBAC-3 et AC-RBAC-3-1 depuis l'écran Équipe : cocher des droits en plus (date de fin sur D11 seulement), puis
 /// les retirer, en un geste chacun avec sa ré-authentification ; retirer D10 emporte D11.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_extras_from_page(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_extras_from_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (target, _) = account(&pool, "b@example.org", "agent", None).await?;
@@ -313,8 +317,9 @@ async fn ac_p5_t14_team_extras_from_page(pool: PgPool) -> R<()> {
 /// AC-RBAC-3-1, G8, G10 : une demande fausse (dépendance, durée, droit inconnu, demande vide) répond 422 sans rien
 /// écrire et garde le jeton ; un compte qui n'est pas agent (403, `may_change`), désactivé (409), à soi ou hors de portée
 /// est refusé.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_extras_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_extras_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (owner, _) = account(&pool, "o@example.org", "owner", None).await?;
     let (me, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
@@ -381,8 +386,9 @@ async fn ac_p5_t14_team_extras_refused(pool: PgPool) -> R<()> {
 
 /// F-AUTH-2 et G10 depuis l'écran Équipe : la page d'invitation propose les rôles que l'auteur peut donner ; le geste
 /// exige la ré-authentification, crée une invitation à usage unique et rend son lien une seule fois.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_invitation(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_invitation() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (admin_id, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     assert!(get(&app, "/admin/team", &admin).await?.1.contains(r#"href="/admin/team/invite""#));
@@ -415,8 +421,9 @@ async fn ac_p5_t14_team_invitation(pool: PgPool) -> R<()> {
 
 /// Une invitation fausse (adresse, rôle inconnu ou retiré) répond 422, un rôle que l'auteur ne peut pas donner 403,
 /// une adresse déjà dans l'équipe 409 : rien n'est créé et le jeton reste ; sans D16, 404.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_invitation_refused(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_invitation_refused() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let anonymous = app.clone().oneshot(Request::get("/admin/team/invite").body(Body::empty())?).await?;
     assert_eq!(anonymous.status(), StatusCode::SEE_OTHER, "sans session : connexion");
@@ -454,8 +461,9 @@ async fn ac_p5_t14_team_invitation_refused(pool: PgPool) -> R<()> {
 
 /// P5-T14d2b4 : la page d'invitation liste les liens vivants que l'auteur aurait pu créer (G10), avec leur fin ;
 /// en retirer un exige la ré-authentification, l'écrit au journal et le rend inutilisable.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p5_t14_team_open_invitations(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_team_open_invitations() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, admin) = account(&pool, "a@example.org", "admin", Some(1)).await?;
     let (_, owner) = account(&pool, "o@example.org", "owner", Some(2)).await?;

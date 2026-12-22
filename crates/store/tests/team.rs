@@ -76,8 +76,9 @@ async fn announced(pool: &PgPool, template: &str) -> R<Vec<String>> {
 
 /// G5 : un changement de rôle est écrit au journal (auteur, cible, rôles, sans adresse) et annoncé à la personne, à
 /// chaque administrateur et à chaque propriétaire actifs, dans la même transaction ; ses droits en plus tombent.
-#[sqlx::test]
-async fn ac_p5_t14_change_audited_and_announced(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_change_audited_and_announced() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     sqlx::query("SET ROLE app_rw").execute(&mut *conn).await?;
@@ -138,8 +139,9 @@ async fn ac_p5_t14_change_audited_and_announced(pool: PgPool) -> R {
 /// G8, G10 : la base relit le rôle de la cible et celui de l'auteur ; personne ne change son propre compte ; un
 /// administrateur ne touche ni à un administrateur ni à un propriétaire ; un propriétaire n'est jamais nommé ici ; un
 /// droit en plus ne va qu'à un agent, et ses dépendances sont exigées. Un refus n'écrit rien.
-#[sqlx::test]
-async fn ac_p5_t14_store_refuses_forbidden_change(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_store_refuses_forbidden_change() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     let admin = manager(ADMIN, Role::Admin)?;
@@ -205,8 +207,9 @@ async fn ac_p5_t14_store_refuses_forbidden_change(pool: PgPool) -> R {
 
 /// Désactiver ferme les sessions de la personne et retire ses droits en plus ; réactiver ne les rend pas. Le dernier
 /// propriétaire n'est jamais touché ici (G9).
-#[sqlx::test]
-async fn ac_p5_t14_disable_closes_sessions(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_disable_closes_sessions() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query(
         "INSERT INTO sessions (id_hash, agent_id, expires_at) VALUES (sha256('s'), $1::uuid, now() + interval '1 day')",
@@ -261,8 +264,9 @@ async fn ac_p5_t14_disable_closes_sessions(pool: PgPool) -> R {
 }
 
 /// Une erreur de la base garde son code (SQLSTATE), sans message qui pourrait répéter une ligne ; rien n'est écrit.
-#[sqlx::test]
-async fn ac_p5_t14_team_database_error_keeps_code(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_team_database_error_keeps_code() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query("CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'échec'; END $$")
         .execute(&pool)
@@ -279,8 +283,9 @@ async fn ac_p5_t14_team_database_error_keeps_code(pool: PgPool) -> R {
 
 /// AC-RBAC-5-4 (G12) : la page « Qui peut quoi » liste les comptes actifs par nom, dans l'ordre d'une personne
 /// (« émile » entre « Agent » et « Owner », pas après « Viewer »), au plus `max`, et dit quand la liste est coupée.
-#[sqlx::test]
-async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_who_can_what_page_bounded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query("INSERT INTO agents (email, display_name, role) VALUES ('e@example.org', 'émile', 'agent')")
         .execute(&pool)
@@ -316,8 +321,9 @@ async fn ac_p5_t14_who_can_what_page_bounded(pool: PgPool) -> R {
 
 /// Un geste de l'écran Équipe sur les droits en plus : retraits puis ajouts, tout ou rien, au plus une annonce de
 /// retrait et une d'ajout (G5 sans bruit) ; retirer D10 emporte D11 ; une demande refusée ne retire rien.
-#[sqlx::test]
-async fn ac_p5_t14_team_extras_changed_at_once(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_team_extras_changed_at_once() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let admin = manager(ADMIN, Role::Admin)?;
     let mut conn = pool.acquire().await?;
@@ -346,8 +352,9 @@ async fn invitations_of(pool: &PgPool) -> R<Vec<(String, String)>> {
 /// G10 pour l'invitation : on n'invite qu'avec un rôle qu'on peut donner (jamais propriétaire ni l'ancien rôle
 /// `kb_editor`), avec son rôle de session encore vrai ; une adresse déjà dans l'équipe est refusée ; l'invitation
 /// est écrite au journal avec son rôle, sans l'adresse.
-#[sqlx::test]
-async fn ac_p5_t14_invite_follows_rules(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_invite_follows_rules() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let admin = manager(ADMIN, Role::Admin)?;
     let owner = manager(OWNER, Role::Owner)?;
@@ -392,8 +399,9 @@ async fn ac_p5_t14_invite_follows_rules(pool: PgPool) -> R {
 
 /// Invitations ouvertes (P5-T14d2b4) : chacun ne voit et ne retire que celles qu'il aurait pu créer (G10) ; un
 /// retrait efface le lien vivant, s'écrit au journal avec le rôle seul, et rend l'adresse invitable de nouveau.
-#[sqlx::test]
-async fn ac_p5_t14_open_invitations_revoked(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p5_t14_open_invitations_revoked() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let admin = manager(ADMIN, Role::Admin)?;
     let owner = manager(OWNER, Role::Owner)?;

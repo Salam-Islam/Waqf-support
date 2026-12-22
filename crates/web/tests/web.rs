@@ -319,8 +319,9 @@ async fn readyz(pool: sqlx::PgPool) -> R<(StatusCode, Vec<u8>)> {
 }
 
 /// Prêt seulement si la base répond **et** que le rôle connecté n'est ni superutilisateur ni propriétaire (ARCHITECTE §8).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t9b_readyz_ok_only_for_app_role(pool: sqlx::PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t9b_readyz_ok_only_for_app_role() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let options = pool.connect_options().as_ref().clone();
     let app_rw = store::setup::app_pool_options().connect_lazy_with(options.clone().options([("role", "app_rw")]));
     assert_eq!(readyz(app_rw).await?, (StatusCode::OK, b"ready".to_vec()));

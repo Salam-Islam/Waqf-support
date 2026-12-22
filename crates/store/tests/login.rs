@@ -70,8 +70,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> R<i64> {
     Ok(sqlx::query_scalar(sql).fetch_one(&mut *owner(pool).await?).await?)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_login_rotates_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_rotates_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let (first, second) = (SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]));
     run(&pool, login(id, &[1; 16], &first, None)).await?.ok_or("connexion refusée")?;
@@ -84,8 +85,9 @@ async fn ac_p0_t8b_login_rotates_session(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_login_audited_without_personal_data(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_audited_without_personal_data() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let new = SessionHash::of_token(&[1; 32]);
     let mut request = login(id, &[1; 16], &new, None);
@@ -116,8 +118,9 @@ async fn ac_p0_t8b_login_audited_without_personal_data(pool: PgPool) -> R<()> {
 }
 
 /// L'acteur est celui de la passkey vérifiée : une passkey d'un autre agent, ou un compte désactivé, n'ouvre rien.
-#[sqlx::test]
-async fn ac_p0_t8b_audit_actor_from_verified_passkey(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_audit_actor_from_verified_passkey() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let other = agent(&pool, "autre@example.org", &[2]).await?;
     let new = SessionHash::of_token(&[1; 32]);
@@ -133,8 +136,9 @@ async fn ac_p0_t8b_audit_actor_from_verified_passkey(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_second_passkey_reminder(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_second_passkey_reminder() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let one = agent(&pool, "une@example.org", &[1]).await?;
     let two = agent(&pool, "deux@example.org", &[2, 3]).await?;
     for n in 1..=2u8 {
@@ -150,8 +154,9 @@ async fn ac_p0_t8b_second_passkey_reminder(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte : une signature valide dont le compteur recule (passkey peut-être copiée) est refusée par
 /// webauthn-rs, et le refus est inscrit à l'audit, au nom du système, avec l'agent visé et l'empreinte de l'IP.
-#[sqlx::test]
-async fn ac_p0_t8b_counter_regression_audited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_counter_regression_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let mut conn = app_rw(&pool).await?;
     sessions::counter_regression(&mut conn, id, IpHash::from_bytes([7; 32])).await?;
@@ -170,8 +175,9 @@ async fn ac_p0_t8b_counter_regression_audited(pool: PgPool) -> R<()> {
 /// d'une passkey la tient (`FOR UPDATE`). Le verrou vient de la clé étrangère de la nouvelle session (`FOR KEY SHARE`,
 /// incompatible avec `FOR UPDATE`) : une récupération en cours (qui retire les passkeys et ferme toutes les sessions)
 /// passe avant ou après, jamais au milieu. Ce test garde cette propriété si le code change.
-#[sqlx::test]
-async fn ac_p0_t8b_login_waits_for_account_lock(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_login_waits_for_account_lock() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "a@example.org", &[1]).await?;
     let mut holder = pool.begin().await?;
     sqlx::query("SELECT 1 FROM agents WHERE id = $1::uuid FOR UPDATE")
@@ -196,8 +202,9 @@ async fn ac_p0_t8b_login_waits_for_account_lock(pool: PgPool) -> R<()> {
 
 /// P5-T14e2 : « fermer mes autres sessions » rend le nombre fermé et prévient le compte lui-même (`about`), une fois ;
 /// sans autre session, rien n'est écrit.
-#[sqlx::test]
-async fn ac_p5_t14_sessions_revoked_alert_for_the_account(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_sessions_revoked_alert_for_the_account() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org", &[1]).await?;
     let hashes = [SessionHash::of_token(&[1; 32]), SessionHash::of_token(&[2; 32]), SessionHash::of_token(&[3; 32])];
     for hash in &hashes {

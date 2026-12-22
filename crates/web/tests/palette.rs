@@ -123,8 +123,9 @@ fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// L'agent sur une conversation ouverte : les actions permises, puis les sept vues, chacune avec une cible présente dans la page.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_palette_lists_views_and_actions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
@@ -218,8 +219,9 @@ async fn ac_p1_t8d_palette_lists_views_and_actions(pool: PgPool) -> R<()> {
 }
 
 /// Un `viewer` : aucune action de tri ni de réponse ; seule l'aide des raccourcis reste.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_palette_hides_forbidden_actions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, viewer) = signed_in(&pool, "v@example.org", "viewer").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;
@@ -254,8 +256,9 @@ async fn ac_p1_t8d_palette_hides_forbidden_actions(pool: PgPool) -> R<()> {
 
 /// Sur la liste de l'inbox, la palette propose de naviguer entre les vues et de régler les filtres de la liste
 /// (P1-T14) ; aucune action sur une demande, et chaque commande désigne un élément présent.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let (_, html) = get(&app, "/inbox?view=open", &agent).await?;
@@ -286,8 +289,9 @@ async fn ac_p1_t8d_palette_on_inbox_has_navigation_and_filters(pool: PgPool) -> 
 
 /// P1-T21d (CIBLE §7 et §11) : la palette refondue montre chaque touche comme une touche, gauche à droite même en arabe
 /// (sinon `[` s'affiche `]`), et dit en pied comment s'en servir au clavier.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t21_palette_keys_read_left_to_right(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t21_palette_keys_read_left_to_right() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, agent) = signed_in(&pool, "a@example.org", "agent").await?;
     let c = new_contact(&pool, "Nadia", "nadia@example.net", true).await?;

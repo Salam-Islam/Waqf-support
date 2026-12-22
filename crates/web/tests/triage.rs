@@ -160,8 +160,9 @@ async fn events(pool: &PgPool, kind: &str) -> R<Vec<serde_json::Value>> {
 }
 
 /// Deux agents agissent sur la même version : le premier réussit, le second reçoit 409 (page périmée) et rien n'est écrit.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_assign_stale_version_conflict(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_assign_stale_version_conflict() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -188,8 +189,9 @@ async fn ac_p1_t11_assign_stale_version_conflict(pool: PgPool) -> R<()> {
 }
 
 /// Seuls les agents actifs dont le rôle traite les conversations peuvent recevoir une conversation.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_assign_only_to_active_handlers() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -216,8 +218,9 @@ async fn ac_p1_t11_assign_only_to_active_handlers(pool: PgPool) -> R<()> {
 }
 
 /// Les actions de statut suivent la table d'états du domaine.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_status_actions_follow_domain_table() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -253,8 +256,9 @@ async fn ac_p1_t11_status_actions_follow_domain_table(pool: PgPool) -> R<()> {
 }
 
 /// La priorité : quatre valeurs exactes ; l'événement ne contient que la valeur ; la même valeur est refusée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_priority_event_without_personal_data(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_priority_event_without_personal_data() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -281,8 +285,9 @@ async fn ac_p1_t11_priority_event_without_personal_data(pool: PgPool) -> R<()> {
 }
 
 /// Un `viewer` ne voit pas le tri et reçoit 403 ; sans jeton CSRF, 403 aussi ; formulaire mal formé : 400.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t11_viewer_cannot_change_status(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t11_viewer_cannot_change_status() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
@@ -339,8 +344,9 @@ async fn post_from(
 }
 
 /// P1-T8d : une action faite depuis `/c/WS-n?view=pending` revient sur la même vue (statut, assignation, priorité).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_action_keeps_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_action_keeps_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -356,8 +362,9 @@ async fn ac_p1_t8d_action_keeps_view(pool: PgPool) -> R<()> {
 }
 
 /// Une vue inconnue, ou réservée à un rôle qui ne la lit pas, n'est jamais recopiée : pas de `view`, rien dans la réponse.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t8d_action_ignores_unknown_view() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -386,8 +393,9 @@ async fn ac_p1_t8d_action_ignores_unknown_view(pool: PgPool) -> R<()> {
 /// P1-T13c3 : la langue de la demande se lit dans « Détails » (inconnue tant que rien ne l'a fixée) et l'agent la
 /// corrige : un code de la liste seulement, événement `LanguageChanged` à son nom et ligne d'audit, sans autre donnée.
 /// Même langue : 409 sans rien écrire. Un `viewer` la lit sans pouvoir la changer.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t13c_agent_can_correct_language_audited(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t13c_agent_can_correct_language_audited() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -446,8 +454,9 @@ async fn ac_p1_t13c_agent_can_correct_language_audited(pool: PgPool) -> R<()> {
 
 /// P1-T20b : « Reporter » propose plusieurs délais (durées écoulées, F-CONV-4) ; « snooze » seul reste 24 h (touche z).
 /// Un délai qui n'est pas dans la liste est refusé sans effet. La page dit jusqu'à quand la demande est reportée.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_snooze_for_a_chosen_duration(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_snooze_for_a_chosen_duration() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -495,8 +504,9 @@ async fn ac_p1_t20_snooze_for_a_chosen_duration(pool: PgPool) -> R<()> {
 /// Intercom, résoudre, reporter ou classer en spam ouvre la demande suivante de la même vue (filtres gardés) ; sans
 /// suivante, on reste sur la demande. Le numéro suivant vient de la liste affichée et passe par le même contrôle que
 /// l'adresse de la page (`ConversationNumber`).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_resolve_opens_the_next_request(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_resolve_opens_the_next_request() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -587,8 +597,9 @@ async fn post_raw(
 /// ouverte à l'écran relit la page sans la recharger : `HX-Location` vers la même adresse (vue gardée), fusionnée dans
 /// `#main` (morph : champ de réponse, défilement et panneau ouvert intacts), adresse remplacée et non empilée. Jamais
 /// de `HX-Redirect`, qui recharge tout.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_panel_change_saved_without_reload(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_panel_change_saved_without_reload() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -613,8 +624,9 @@ async fn ac_p1_t20_panel_change_saved_without_reload(pool: PgPool) -> R<()> {
 }
 
 /// P1-T20c : une action qui ouvre la demande suivante (`next`) change de page : elle garde `HX-Redirect`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_next_request_still_changes_page(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_next_request_still_changes_page() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;

@@ -137,8 +137,9 @@ async fn inbound(pool: &PgPool, n: i64, text: &str) -> R<()> {
 
 /// Un agent écrit une note : elle s'ajoute au fil, marquée « Note interne », avec son auteur et la mise en forme
 /// limitée (gras) ; rien ne part (aucune ligne d'outbox) et la page se recharge sur la demande.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t10_note_posted_and_shown_apart() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -169,8 +170,9 @@ async fn ac_p1_t10_note_posted_and_shown_apart(pool: PgPool) -> R<()> {
 
 /// Refus : un lecteur (403, sans champ de note), sans jeton CSRF (403), texte vide ou trop long (422, rien d'écrit),
 /// champ en trop ou absent (400), demande inconnue (404).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_note_refusals(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t10_note_refusals() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let viewer = signed_in(&app, &pool, "v@example.org", "viewer").await?;
@@ -195,8 +197,9 @@ async fn ac_p1_t10_note_refusals(pool: PgPool) -> R<()> {
 
 /// Une note n'apparaît jamais là où le contact ou un aperçu de la file pourrait la lire : ni l'aperçu de la file, ni la
 /// recherche. (La page de suivi du contact, F-WIDGET-5, viendra avec P3 : son test portera le même nom de tâche.)
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_note_absent_from_contact_views(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t10_note_absent_from_contact_views() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;
@@ -214,8 +217,9 @@ async fn ac_p1_t10_note_absent_from_contact_views(pool: PgPool) -> R<()> {
 
 /// P1-T10b : un collègue nommé `@nom` (casse libre) est gardé avec la note et affiché sous elle (« Pour : ») ; l'auteur
 /// qui se nomme lui-même, un nom inconnu ou un lecteur ne le sont pas.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_note_mentions_shown(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t10_note_mentions_shown() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     sqlx::query(
@@ -258,8 +262,9 @@ async fn ac_p1_t10_note_mentions_shown(pool: PgPool) -> R<()> {
 /// P1-T10c : la personne nommée voit la demande dans sa vue « Mentions », avec le nombre de mentions non lues et une
 /// marque sur la ligne ; l'auteur qui rouvre la demande ne la marque pas lue pour elle ; l'ouvrir elle-même la marque
 /// lue (le compteur disparaît, la ligne reste, sans la marque).
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t10_mention_notified_in_tool(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t10_mention_notified_in_tool() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let author = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let named = signed_in(&app, &pool, "y@example.org", "agent").await?;
@@ -287,8 +292,9 @@ async fn ac_p1_t10_mention_notified_in_tool(pool: PgPool) -> R<()> {
 
 /// P1-T20c : une note ajoutée relit la page sans la recharger (`HX-Location` fusionné dans `#main`, vue gardée) : le
 /// brouillon de réponse en cours reste dans son champ. Jamais de `HX-Redirect`.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t20_note_added_without_reload(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p1_t20_note_added_without_reload() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let agent = signed_in(&app, &pool, "a@example.org", "agent").await?;
     let n = conversation(&pool).await?;

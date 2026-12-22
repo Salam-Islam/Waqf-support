@@ -38,8 +38,9 @@ async fn numbers(pool: &PgPool, filter: ListFilter) -> TestResult<Vec<i64>> {
     Ok(numbers)
 }
 
-#[sqlx::test]
-async fn ac_p1_t14_list_filters_by_agent_and_age(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t14_list_filters_by_agent_and_age() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     for (id, email) in [(ME, "moi@example.org"), (OTHER, "autre@example.org")] {
         sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, $2, 'Agent', 'agent')")
             .bind(id)
@@ -107,8 +108,9 @@ async fn message(pool: &PgPool, number: i64, inbound: bool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
     )
@@ -165,8 +167,9 @@ async fn ac_p1_t14_list_filters_awaiting_and_sorts_recent(pool: PgPool) -> TestR
 
 /// Langue : une demande dont la langue est ce code exact ; « inconnue » : une demande sans langue, jamais une demande
 /// d'une autre langue. Le filtre se cumule avec les autres.
-#[sqlx::test]
-async fn ac_p1_t14_list_filters_by_language(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t14_list_filters_by_language() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(
         "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'moi@example.org', 'Agent', 'agent')",
     )

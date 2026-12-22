@@ -66,8 +66,9 @@ async fn open(pool: &PgPool, agent: AgentId) -> R<String> {
     Ok(token.as_str().to_owned())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_session_token_random_and_stored_hashed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_session_token_random_and_stored_hashed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool).await?;
     let (first, second) = (open(&pool, id).await?, open(&pool, id).await?);
     assert_ne!(first, second, "un jeton neuf à chaque session");
@@ -90,8 +91,9 @@ fn ac_p0_t8b_session_cookie_flags() -> R<()> {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_logout_revokes_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_logout_revokes_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let id = agent(&pool).await?;
     let token = open(&pool, id).await?;
@@ -149,8 +151,9 @@ async fn ac_p0_t8b_logout_revokes_session(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte (relecture de #45) : la déconnexion révoque aussi une session « recovery » (poste partagé),
 /// avec l'agent de la session pour acteur.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_logout_revokes_recovery_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_logout_revokes_recovery_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let id = agent(&pool).await?;
     sqlx::query("INSERT INTO agent_recovery_codes (agent_id, code_hash) VALUES ($1::uuid, sha256($2))")
@@ -196,8 +199,9 @@ async fn ac_p0_t8b_logout_revokes_recovery_session(pool: PgPool) -> R<()> {
 
 /// « Déconnecter mes autres sessions » (SPEC F-AUTH-4) : toutes les autres sessions de l'agent sont révoquées, la
 /// session courante et celles des autres agents gardées ; l'action est inscrite à l'audit avec l'agent de la session.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p0_t8b_logout_other_sessions(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_logout_other_sessions() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let id = agent(&pool).await?;
     let other: String = sqlx::query_scalar(

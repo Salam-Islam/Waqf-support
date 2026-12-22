@@ -225,8 +225,9 @@ async fn ac_p2_t19_abandoned_request_still_writes_its_line() -> R<()> {
 
 /// T19c : la ligne nomme le rôle de l'agent connecté et le travail fait en base pour cette requête (nombre de
 /// requêtes SQL, temps passé). Sans session, le rôle est `aucun`. Ni l'agent ni le texte des requêtes n'y entrent.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t19_request_line_names_the_role_and_the_database_work(pool: sqlx::PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t19_request_line_names_the_role_and_the_database_work() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let now = domain::timestamp::Timestamp::from_unix_micros(1_796_000_000_000_000)?;
     let settings = Settings {
         public_origin: PublicOrigin::parse(ORIGIN)?,

@@ -77,8 +77,9 @@ async fn count(pool: &PgPool, sql: &'static str) -> TestResult<i64> {
 /// AC-MAIL-OUT-3 côté base : la note est un message `internal_note` sans envoi (`delivery = 'none'`), écrit avec son
 /// événement ; aucune ligne d'outbox, et le travailleur d'envoi n'a rien à prendre. Une note sur une version qui a
 /// changé entre-temps s'écrit quand même (une note ne se heurte à rien).
-#[sqlx::test]
-async fn ac_p1_t10_note_written_without_outbox(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_note_written_without_outbox() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     // Une note n'est pas une activité pour le contact : la demande garde sa place dans la file (`updated_at`).
@@ -120,8 +121,9 @@ async fn ac_p1_t10_note_written_without_outbox(pool: PgPool) -> TestResult {
 }
 
 /// Une conversation inconnue : rien n'est écrit.
-#[sqlx::test]
-async fn ac_p1_t10_note_on_unknown_conversation(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_note_on_unknown_conversation() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let unknown = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
@@ -132,8 +134,9 @@ async fn ac_p1_t10_note_on_unknown_conversation(pool: PgPool) -> TestResult {
 
 /// P1-T10b : les collègues nommés sont gardés avec la note, dans l'ordre du texte : seulement les comptes actifs qui
 /// traitent les demandes, jamais l'auteur, au plus `NOTE_MENTIONS_MAX`.
-#[sqlx::test]
-async fn ac_p1_t10_mentions_kept_with_note(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_mentions_kept_with_note() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
     let mut agents = Vec::new();
@@ -189,8 +192,9 @@ async fn ac_p1_t10_mentions_kept_with_note(pool: PgPool) -> TestResult {
 /// P1-T10c : une mention non lue compte dans la vue « Mentions » de la personne nommée, et seulement d'elle ; ouvrir la
 /// demande (`mark_seen`, en `app_rw`) la marque lue pour elle seule, et la demande reste dans la vue, sans la marque.
 /// Une demande résolue garde ses mentions.
-#[sqlx::test]
-async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_mentions_listed_then_seen() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::inbox::InboxView;
     use store::inbox::{ListFilter, counts, list};
     let id = fixture(&pool).await?;
@@ -247,8 +251,9 @@ async fn ac_p1_t10_mentions_listed_then_seen(pool: PgPool) -> TestResult {
 /// autre en met une pour l'agent assigné ; jamais pour soi-même. La charge utile ne porte que le nom de l'annonce, le
 /// lecteur, l'instant et le numéro de la demande : aucun texte. Elle se réserve pour son lecteur avec ce numéro ; un
 /// compte désactivé ne la reçoit plus.
-#[sqlx::test]
-async fn ac_p1_t10_mention_and_assignment_notices_queued(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t10_mention_and_assignment_notices_queued() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     use domain::notice::{Notice, Reader};
     let id = fixture(&pool).await?;
     let app = app_pool(&pool).await?;
