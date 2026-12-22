@@ -245,7 +245,8 @@ L'œil repère tout de suite ce qui diffère du reste (Treisman et Gelade, 1980)
   plus récent (audit du 22 déc. 2026) : son enregistrement est refusé, son texte reste dans le champ et le message le
   dit ; rechargé, il montre le plus récent. « Afficher l'autre texte » passe de l'un à l'autre (une phrase le
   dit), et celui que l'agent laisse dans le champ s'enregistre. Les refus suivants ne répètent pas l'annonce, et le texte
-  propre à l'onglet y reste gardé jusqu'à l'envoi, même après une frappe et un rechargement. Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
+  propre à l'onglet y reste gardé jusqu'à l'envoi, même après une frappe et un rechargement
+  (5 textes au plus). « Se déconnecter » et la page de connexion effacent tous ces textes de l'onglet (poste partagé). Si la demande a changé depuis le brouillon repris, un avertissement le dit tant que
   le texte n'est pas retouché. Un champ vidé moins de 5 s avant un rechargement peut laisser revenir l'ancien brouillon. Après un refus de session ou de jeton, l'enregistrement s'arrête jusqu'au rechargement.
 - Reporter (P1-T20) : le bouton-icône ouvre un petit menu (`<details>` ; Échap ou un clic à côté le ferme) « Reporter de » 1 heure,
   4 heures, 1 jour, 3 jours, 1 semaine ; `z` reporte d'un jour. L'heure de reprise s'écrit sur la ligne d'état de

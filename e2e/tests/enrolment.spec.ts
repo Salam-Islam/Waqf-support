@@ -1940,6 +1940,71 @@ test("ac_p1_t12_old_tab_keeps_the_newer_draft_e2e", async ({ browser }, info) =>
   }
 });
 
+/** Textes propres à l'onglet, posés dans son stockage comme `waqf-compose.js` les y garde. */
+const keepTexts = (tab: Page, texts: string[]) =>
+  tab.evaluate((list) => {
+    const owner = document.querySelector<HTMLElement>("form.reply")?.dataset.owner ?? "";
+    sessionStorage.setItem(`waqf.others:${owner}:${location.pathname}`, JSON.stringify(list));
+  }, texts);
+
+test("ac_p1_t12_other_texts_bounded_and_focus_kept_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : cinq textes gardés par l'onglet n'évincent jamais celui du serveur ; quand il n'y a plus
+  // d'autre texte à afficher, le bouton disparaît et le focus va dans le champ.
+  const number = replyableConversation("Textes gardés");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const field = tab.locator("#reply-body");
+  const swap = tab.locator("#reply-status").getByRole("button", { name: "Afficher l'autre texte" });
+  await tab.goto(`/c/WS-${number}`);
+  await keepTexts(tab, ["gardé seul"]);
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  await swap.focus();
+  await tab.keyboard.press("Enter");
+  await expect(field).toHaveValue("gardé seul");
+  await expect(swap).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await expect.poll(() => draftBody(number), { timeout: 15_000 }).toBe("gardé seul");
+  await keepTexts(tab, ["un", "deux", "trois", "quatre", "cinq"]);
+  await tab.reload();
+  await expect(swap).toBeVisible();
+  sql(`UPDATE drafts SET body = 'écrit ailleurs', updated_at = updated_at + interval '1 second'
+       WHERE conversation_id = (SELECT id FROM conversations WHERE number = ${number})`);
+  const refusedSave = tab.waitForResponse((r) => r.url().endsWith("/draft") && r.status() === 409);
+  await field.fill("en cours");
+  await refusedSave;
+  await expect(tab.locator("#reply-status")).toContainText("ce texte n'est plus enregistré");
+  await swap.click();
+  await expect(field).toHaveValue("écrit ailleurs");
+  await expect(swap).toBeFocused();
+  await context.close();
+});
+
+test("ac_p1_t20_logout_forgets_the_texts_of_the_tab_e2e", async ({ browser }, info) => {
+  // Relecture du 22 déc. 2026 : sur un poste partagé, aucun texte de réponse ne reste dans l'onglet après « Se
+  // déconnecter », ni sur la page de connexion (session finie). Les réglages du poste (`localStorage`) restent.
+  const number = replyableConversation("Poste partagé");
+  const kept = (tab: Page) => tab.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("waqf.")));
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-body").fill("Texte privé");
+  expect(await kept(tab)).not.toEqual([]);
+  await tab.evaluate(() => localStorage.setItem("waqf.volet", "ouvert"));
+  await tab.goto("/login");
+  await expect(tab.locator("#login")).toBeVisible();
+  expect(await kept(tab)).toEqual([]);
+  expect(await tab.evaluate(() => localStorage.getItem("waqf.volet"))).toBe("ouvert");
+  await tab.goto(`/c/WS-${number}`);
+  await tab.locator("#reply-body").fill("Texte privé, suite");
+  expect(await kept(tab)).not.toEqual([]);
+  // Session propre à cet onglet : la déconnexion ne ferme pas celle des autres tests.
+  await tab.route("**/logout", (route) => route.fulfill({ status: 200, headers: { "HX-Redirect": "/healthz" } }));
+  await tab.locator(".profile-menu > summary").click();
+  await tab.getByRole("button", { name: "Se déconnecter" }).click();
+  await expect(tab).toHaveURL(/healthz/);
+  expect(await kept(tab)).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t12_draft_resumed_after_a_change_warns_e2e", async ({ browser }, info) => {
   test.setTimeout(120_000); // chaque enregistrement attend 5 s, dans deux langues
   // Audit du 22 déc. 2026 (E2) : brouillon repris alors que la demande a changé depuis : l'agent est averti, dans un

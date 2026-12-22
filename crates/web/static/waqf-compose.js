@@ -104,6 +104,8 @@
   // autre agent sont effacées au chargement. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
   const owner = () => field()?.form?.dataset.owner ?? "";
   const keyOf = (kind, extra = "") => `waqf.${kind}:${owner()}:${location.pathname}${extra}`;
+  // Vrai après « Se déconnecter » : plus rien ne s'écrit pendant que la page part.
+  let closed = false;
   const store = {
     get: (key) => {
       try {
@@ -113,6 +115,7 @@
       }
     },
     set: (key, value) => {
+      if (closed) return false;
       try {
         if (value) window.sessionStorage.setItem(key, value);
         else window.sessionStorage.removeItem(key);
@@ -129,6 +132,18 @@
       }
     },
   };
+  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion, ni sur la page de
+  // connexion (session finie).
+  const forget = () => {
+    for (const key of store.keys()) store.set(key, "");
+  };
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;
+    if (!form || !ctx.response || ctx.response.status >= 300) return;
+    forget();
+    closed = true;
+  });
   // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
   // connu ; `version`, celle de la demande quand le texte a été écrit ; `sent`, le dernier texte parti, et `saved` s'il a
   // été accepté. Gardé avec le texte de l'onglet : un vieil onglet se sait dépassé, un brouillon repris sait que la
@@ -141,11 +156,14 @@
   const formVersion = () => field()?.form?.querySelector('input[name="version"]')?.value ?? "";
   const same = (one, two) => (one ?? "").trim() === (two ?? "").trim();
   // Les autres textes de l'agent, que le bouton met dans le champ tour à tour : celui du serveur (avec `at`) et ceux de
-  // cet onglet, qui n'existent nulle part ailleurs. Ces derniers sont gardés avec le brouillon, jusqu'à l'envoi.
+  // cet onglet, qui n'existent nulle part ailleurs. Ces derniers sont gardés avec le brouillon, jusqu'à l'envoi, dans la
+  // limite de `OTHERS_MAX` (les plus anciens partent) ; celui du serveur reste toujours.
   const OTHERS_MAX = 5;
   let others = [];
   const setOthers = (list) => {
-    others = list.filter((item, i) => item.text.trim() && list.findIndex((o) => same(o.text, item.text)) === i).slice(-OTHERS_MAX);
+    const unique = list.filter((item, i) => item.text.trim() && list.findIndex((o) => same(o.text, item.text)) === i);
+    let extra = unique.filter((item) => item.at === undefined).length - OTHERS_MAX;
+    others = unique.filter((item) => item.at !== undefined || extra-- <= 0);
     const local = others.filter((item) => item.at === undefined).map((item) => item.text);
     store.set(keyOf("others"), local.length > 0 ? JSON.stringify(local) : "");
   };
@@ -175,7 +193,7 @@
     area.dispatchEvent(new Event("input", { bubbles: true }));
     const resumed = waited ? document.getElementById("reply-attach")?.dataset.resumed : "";
     tell(`${area.form?.dataset.draftSwapped ?? ""} ${resumed ?? ""}`.trim());
-    document.querySelector("#reply-status [data-swap-draft]")?.focus();
+    (document.querySelector("#reply-status [data-swap-draft]") ?? area).focus();
   });
   document.addEventListener("input", (event) => {
     if (event.target !== field()) return;
@@ -503,6 +521,7 @@
     if (attaching) return;
     attaching = true;
     let joined = false;
+    let ended = false;
     try {
       while (queue.length > 0) {
         const file = queue.shift();
@@ -511,10 +530,21 @@
         if (said === "done") joined = true;
         else refusals.push([file.name, words[said]]);
         if (last) refusals.push(...queue.splice(0).map((left) => [left.name, words[said]]));
-        if (queue.length === 0) await relist();
+        if (queue.length > 0) continue;
+        // Envoi fini : plus rien à annuler pendant que la liste se relit.
+        tellFiles(said === "done" ? [[file.name, words.sending], ...refusals] : refusals);
+        await relist();
       }
+      ended = true;
     } finally {
       attaching = false;
+      // Panne du script : rien ne reste annoncé comme en cours, la décision revient à l'agent.
+      if (!ended) {
+        queue = [];
+        tellFiles(refusals);
+        if (held !== null) tell(words.notSent);
+        held = null;
+      }
     }
     tellFiles(refusals.length === 0 && joined ? [["", words.done]] : refusals);
     if (held === null) return;
@@ -565,6 +595,7 @@
     attach(Array.from(event.dataTransfer.files));
   });
   document.addEventListener("DOMContentLoaded", () => {
+    if (document.getElementById("login")) forget();
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;
