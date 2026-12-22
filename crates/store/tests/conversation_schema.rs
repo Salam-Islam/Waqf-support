@@ -258,8 +258,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
-        // Une réponse emporte les fichiers de son auteur (P1-T7d2, 0061) : seul `message_id` se modifie.
-        ("app_rw", "reply_files", "UPDATE", "message_id".to_string()),
+        // Une réponse emporte les fichiers de son auteur (P1-T7d2, 0061) ; une restitution les rend au brouillon et remet
+        // leur date à l'instant : seuls `message_id` et `created_at` se modifient.
+        ("app_rw", "reply_files", "UPDATE", "created_at message_id".to_string()),
         (
             "app_rw",
             "reply_files",

@@ -221,9 +221,10 @@ pub async fn finish_failed(
             .execute(&mut *tx)
             .await?;
         // Échec définitif (P1-T7d2) : les fichiers joints reviennent au brouillon de l'auteur. Pas après un résultat
-        // inconnu : un renvoi humain refait le même message, avec eux.
-        if failed.rows_affected() > 0 && code != "unknown_result" {
-            crate::reply_files::release(&mut tx, &claimed.message_id).await?;
+        // inconnu (un renvoi humain refait le même message, avec eux), ni un fichier absent ou altéré (il repartirait
+        // cassé : les fichiers restent avec la réponse en échec, l'agent les joint de nouveau).
+        if failed.rows_affected() > 0 && code != "unknown_result" && code != "attachment_missing" {
+            crate::reply_files::release(&mut tx, &claimed.message_id, now).await?;
         }
     }
     Ok(tx.commit().await?)

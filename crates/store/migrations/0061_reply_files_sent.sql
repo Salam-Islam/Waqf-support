@@ -1,6 +1,6 @@
 -- P1-T7d2 — Les fichiers joints partent avec la réponse (SPEC F-MAIL-OUT-7).
 -- 1. À la mise en file, les fichiers du brouillon de l'auteur sont rattachés au message, dans la même transaction.
-GRANT UPDATE (message_id) ON public.reply_files TO app_rw;
+GRANT UPDATE (message_id, created_at) ON public.reply_files TO app_rw;
 
 -- 2. Contenus à vérifier : un contenu rangé peut rester sans ligne (rangement réussi puis échec ou arrêt avant
 -- l'écriture de la ligne), ou perdre sa dernière ligne (retrait, purge des brouillons, effacement en cascade avec la

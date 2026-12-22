@@ -51,12 +51,20 @@ impl ReplyFileChip {
     }
 }
 
+/// Les fichiers montrés sous le champ, au plus `REPLY_FILES_MAX`, et s'il y en a d'autres (P1-T7d2 : l'agent doit en
+/// retirer avant d'envoyer).
+pub(crate) fn chips(files: Vec<reply_files::ReplyFile>) -> (Vec<ReplyFileChip>, bool) {
+    let more = files.len() > limits::REPLY_FILES_MAX;
+    (files.into_iter().take(limits::REPLY_FILES_MAX).map(ReplyFileChip::of).collect(), more)
+}
+
 #[derive(Template)]
 #[template(path = "reply_files.html")]
 struct ReplyFilesFragment<'a> {
     tr: i18n::Tr<'a>,
     number: String,
     reply_files: Vec<ReplyFileChip>,
+    reply_files_more: bool,
 }
 
 /// Panne du stockage ou de la base pendant un ajout ou un retrait.
@@ -119,11 +127,15 @@ async fn listed(
         reply_files::list(&mut conn, cap, id).await
     };
     match files.await {
-        Ok(files) => no_store(render(&ReplyFilesFragment {
-            tr: state.i18n.negotiate(headers),
-            number: number.to_text(&state.settings.conversation_prefix),
-            reply_files: files.into_iter().map(ReplyFileChip::of).collect(),
-        })),
+        Ok(files) => {
+            let (reply_files, reply_files_more) = chips(files);
+            no_store(render(&ReplyFilesFragment {
+                tr: state.i18n.negotiate(headers),
+                number: number.to_text(&state.settings.conversation_prefix),
+                reply_files,
+                reply_files_more,
+            }))
+        }
         Err(error) => {
             tracing::error!(%error, "fichiers joints : liste illisible");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

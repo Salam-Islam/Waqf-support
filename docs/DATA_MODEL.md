@@ -514,7 +514,8 @@ CREATE TABLE drafts (
 -- (`message_id` NULL) ; contenu dans le stockage des blobs, supprimé seulement si plus rien ne l'utilise (verrou de
 -- l'empreinte, comme `attachments`). Au plus REPLY_FILES_MAX (5) par agent et par demande, 15 Mio en tout, vérifiés sous
 -- verrou. Rattachés au message à la mise en file de la réponse, dans sa transaction (migration 0061, P1-T7d2) ; rendus
--- au brouillon (message_id NULL) par l'annulation ou un échec définitif, pas par un résultat inconnu ; un
+-- au brouillon (message_id NULL, created_at remis à l'instant) par l'annulation ou un échec définitif, pas par un
+-- résultat inconnu, `attachment_missing` ni une réponse retenue (held) ; un
 -- fichier jamais envoyé est effacé après REPLY_FILE_DRAFT_RETENTION (7 jours).
 CREATE TABLE reply_files (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -527,7 +528,7 @@ CREATE TABLE reply_files (
   size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
   created_at      timestamptz NOT NULL
 );
--- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id (0061).
+-- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
 -- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
 -- (déclencheur `reply_files_deleted`).
 

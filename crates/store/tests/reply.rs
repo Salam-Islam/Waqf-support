@@ -866,6 +866,10 @@ async fn ac_p1_t7_reply_refused_when_too_many_files(pool: PgPool) -> TestResult 
     let app = app_pool(&pool).await?;
     let (decided, _) = reply(&app, id).await?;
     assert!(matches!(queue_with(&app, &decided, "Salam", &files).await, Err(RepoError::FilesTooLarge)));
+    // La page n'en montre que `REPLY_FILES_MAX` : la borne passe avant la comparaison (« retirez-en », pas une boucle
+    // « fichiers changés »).
+    let shown = &files[..domain::limits::REPLY_FILES_MAX];
+    assert!(matches!(queue_with(&app, &decided, "Salam", shown).await, Err(RepoError::FilesTooLarge)));
     sqlx::query("DELETE FROM reply_files WHERE id = $1::uuid").bind(&files[0]).execute(&pool).await?;
     queue_with(&app, &decided, "Salam", &files[1..]).await?;
     Ok(())
@@ -880,8 +884,50 @@ async fn ac_p1_t7_cancel_returns_files_to_draft(pool: PgPool) -> TestResult {
     queue_with(&app, &decided, "Salam", &files).await?;
     assert_eq!(attached(&pool).await?, [Some(message.to_string()), Some(message.to_string())]);
     let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    // Fichiers joints il y a longtemps : rendus, ils repartent pour un délai de conservation entier.
+    sqlx::query("UPDATE reply_files SET created_at = 'epoch'").execute(&pool).await?;
     store::reply::cancel_queued(&app, &cap, &id, &message, Timestamp::from_unix_micros(NOW)?).await?;
     assert_eq!(attached(&pool).await?, [None, None]);
+    let ages: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM reply_files ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(ages, [NOW, NOW], "rendus à l'instant de l'annulation");
+    let later = Timestamp::from_unix_micros(NOW + 3_600 * SECOND)?;
+    assert_eq!(store::reply_files::expire_drafts(&app, later).await?, 0, "pas purgés aussitôt");
+    Ok(())
+}
+
+/// P1-T7d2 : une réponse retenue (marche parallèle, P2-T10a) garde ses fichiers : rien ne revient au brouillon.
+#[sqlx::test]
+async fn ac_p1_t7_held_reply_keeps_its_files(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    assert!(claim_at(&app, T0).await?.is_none(), "retenue, pas envoyée");
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'held'").await?, 1);
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())]);
+    Ok(())
+}
+
+/// P1-T7d2 : échec `attachment_missing` (un contenu absent ou altéré) : les fichiers restent avec la réponse en échec,
+/// jamais rendus au brouillon où le fichier cassé repartirait.
+#[sqlx::test]
+async fn ac_p1_t7_missing_file_failure_keeps_files(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let cap = testkit::send_worker_capability();
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "attachment_missing", None, Timestamp::from_unix_micros(T0)?).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'failed'").await?, 1);
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())]);
     Ok(())
 }
 

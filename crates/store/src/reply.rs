@@ -246,7 +246,7 @@ pub async fn cancel_queued(
         .execute(&mut *tx)
         .await?;
     // Les fichiers joints reviennent au brouillon de l'auteur, avec le texte (P1-T7d2).
-    crate::reply_files::release(&mut tx, &message.to_string()).await?;
+    crate::reply_files::release(&mut tx, &message.to_string(), now).await?;
     let entry = AuditEntry {
         actor: AuditActor::Agent(cap.agent()),
         action: AuditCode::from_static("reply.cancelled").map_err(|_| RepoError::Corrupt)?,

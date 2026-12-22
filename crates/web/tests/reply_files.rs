@@ -284,3 +284,42 @@ async fn ac_p1_t7_reply_sends_the_files_it_listed(pool: PgPool) -> R<()> {
     assert!(ids(&list).is_empty(), "partis avec la réponse");
     Ok(())
 }
+
+/// P1-T7d2 : un brouillon de plus de `REPLY_FILES_MAX` fichiers (fichiers rendus par une annulation pendant que l'agent
+/// en joignait d'autres) : la liste en montre `REPLY_FILES_MAX` et dit d'en retirer ; l'envoi de ceux-là est refusé
+/// pour la borne (« retirez-en »), pas en boucle « fichiers changés » ; un retrait, puis l'envoi passe.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_with_too_many_draft_files_asks_to_remove(pool: PgPool) -> R<()> {
+    let blobs = Arc::new(Blobs::default());
+    let app = app(&pool, Some(blobs.clone()))?;
+    let aisha = signed_in(&app, &pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool).await?;
+    assert_eq!(upload(&app, n, &aisha, Some(&named("a.png")), PNG.to_vec()).await?, StatusCode::NO_CONTENT);
+    // Le brouillon dépasse la borne (comme après une restitution) : copies de la ligne en base.
+    for k in 0..domain::limits::REPLY_FILES_MAX {
+        sqlx::query(
+            "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+             SELECT conversation_id, agent_id, blob_sha256, $1, sniffed_mime, size_bytes, created_at + interval '1 second' * $2
+               FROM reply_files ORDER BY created_at LIMIT 1",
+        )
+        .bind(format!("copie-{k}.png"))
+        .bind(f64::from(u32::try_from(k)? + 1))
+        .execute(&pool)
+        .await?;
+    }
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    let shown = ids(&list);
+    assert_eq!(shown.len(), domain::limits::REPLY_FILES_MAX, "{list}");
+    assert!(list.contains("Plus de 5 fichiers joints"), "{list}");
+    let (_, page) = get(&app, &format!("/c/WS-{n}"), &aisha).await?;
+    assert!(page.contains("Plus de 5 fichiers joints"), "la page le dit aussi");
+    let (status, body) = send(&app, n, &aisha, &shown).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("retirez-en"), "{body}");
+    let first = shown.first().ok_or("aucun fichier")?;
+    assert_eq!(remove(&app, n, &aisha, first).await?.0, StatusCode::OK);
+    let (_, list) = get(&app, &format!("/c/WS-{n}/files"), &aisha).await?;
+    assert!(!list.contains("Plus de 5 fichiers joints"), "{list}");
+    assert_eq!(send(&app, n, &aisha, &ids(&list)).await?.0, StatusCode::OK);
+    Ok(())
+}

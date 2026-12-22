@@ -146,7 +146,8 @@ where
     Ok(Added::Added { id })
 }
 
-/// Les fichiers que l'agent a joints à sa réponse sur cette demande, dans l'ordre d'ajout.
+/// Les fichiers que l'agent a joints à sa réponse sur cette demande, dans l'ordre d'ajout : au plus
+/// `REPLY_FILES_MAX + 1`, pour dire qu'il y en a trop (fichiers rendus par une annulation pendant un nouvel ajout).
 pub async fn list(
     conn: &mut PgConnection,
     cap: &CanReply,
@@ -159,7 +160,7 @@ pub async fn list(
     )
     .bind(conversation.to_string())
     .bind(cap.agent().to_string())
-    .bind(i64::try_from(limits::REPLY_FILES_MAX).map_err(|_| RepoError::Corrupt)?)
+    .bind(i64::try_from(limits::REPLY_FILES_MAX + 1).map_err(|_| RepoError::Corrupt)?)
     .fetch_all(conn)
     .await?;
     rows.into_iter()
@@ -242,6 +243,12 @@ pub(crate) async fn attach(
     .bind(author.to_string())
     .fetch_all(&mut *conn)
     .await?;
+    // Les bornes d'abord : au-delà, la page ne montre pas tout le lot, et la comparaison refuserait en boucle.
+    let total = found.iter().map(|(_, size)| *size).sum::<i64>();
+    let max_total = i64::try_from(limits::REPLY_FILES_TOTAL_MAX_BYTES).map_err(|_| RepoError::Corrupt)?;
+    if found.len() > limits::REPLY_FILES_MAX || total > max_total {
+        return Err(RepoError::FilesTooLarge);
+    }
     let mut ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
     let mut seen: Vec<&str> = seen.iter().map(String::as_str).collect();
     ids.sort_unstable();
@@ -249,11 +256,6 @@ pub(crate) async fn attach(
     seen.dedup();
     if ids != seen {
         return Err(RepoError::FilesChanged);
-    }
-    let total = found.iter().map(|(_, size)| *size).sum::<i64>();
-    let max_total = i64::try_from(limits::REPLY_FILES_TOTAL_MAX_BYTES).map_err(|_| RepoError::Corrupt)?;
-    if found.len() > limits::REPLY_FILES_MAX || total > max_total {
-        return Err(RepoError::FilesTooLarge);
     }
     sqlx::query(
         "UPDATE reply_files SET message_id = $3::uuid
@@ -268,8 +270,8 @@ pub(crate) async fn attach(
 }
 
 /// Rend au brouillon de son auteur les fichiers du message `message` (annulation, échec définitif ; P1-T7d2), sous le
-/// verrou du lot, dans la transaction de l'appelant.
-pub(crate) async fn release(conn: &mut PgConnection, message: &str) -> Result<(), RepoError> {
+/// verrou du lot, dans la transaction de l'appelant. Rendus à `now` : le délai de conservation d'un brouillon repart.
+pub(crate) async fn release(conn: &mut PgConnection, message: &str, now: Timestamp) -> Result<(), RepoError> {
     let owner: Option<(String, String)> = sqlx::query_as(
         "SELECT author_agent_id::text, conversation_id::text FROM messages
           WHERE id = $1::uuid AND author_agent_id IS NOT NULL",
@@ -281,10 +283,14 @@ pub(crate) async fn release(conn: &mut PgConnection, message: &str) -> Result<()
     let author = AgentId::parse(&author).map_err(|_| RepoError::Corrupt)?;
     let conversation = ConversationId::parse(&conversation).map_err(|_| RepoError::Corrupt)?;
     lock_batch(conn, author, conversation).await?;
-    sqlx::query("UPDATE reply_files SET message_id = NULL WHERE message_id = $1::uuid")
-        .bind(message)
-        .execute(conn)
-        .await?;
+    sqlx::query(
+        "UPDATE reply_files SET message_id = NULL, created_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+          WHERE message_id = $1::uuid",
+    )
+    .bind(message)
+    .bind(now.as_unix_micros())
+    .execute(conn)
+    .await?;
     Ok(())
 }
 

@@ -140,6 +140,7 @@ reply-no-mailbox = Cette conversation n'a pas de boîte mail d'envoi.
 reply-no-recipient = Le contact n'a aucune adresse email utilisable.
 reply-files-changed = Les fichiers joints ont changé depuis l'affichage : relisez la liste sous le champ, puis envoyez à nouveau.
 reply-files-too-large = Les fichiers joints dépassent la limite (5 fichiers, 15 Mio en tout) : retirez-en avant d'envoyer.
+reply-files-more = Plus de 5 fichiers joints : retirez-en avant d'envoyer (les suivants apparaîtront ici).
 
 action-resolve = Résoudre
 action-reopen = Rouvrir

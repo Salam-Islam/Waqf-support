@@ -9,4 +9,7 @@ fichier porte un champ `file` du formulaire de réponse : l'envoi dit quels fich
 {%- endfor %}
 </ul>
 {%- endif %}
+{%- if reply_files_more %}
+<p class="reply-files-more" role="status">{{ tr.msg("reply-files-more") }}</p>
+{%- endif %}
 </div>

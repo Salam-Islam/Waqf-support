@@ -395,7 +395,7 @@ async fn ac_p1_t7_draft_purge_spares_file_sent_meanwhile(admin: PgPool) -> R {
     let mut waiting = false;
     for _ in 0..200 {
         let blocked: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM reply_files%'")
+            sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM reply_files%'")
                 .fetch_one(&admin)
                 .await?;
         if blocked > 0 {
