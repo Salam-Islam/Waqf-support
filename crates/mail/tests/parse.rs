@@ -93,6 +93,62 @@ fn ac_p1_t7_attachment_files_typed_by_content() -> Result<(), Error> {
     Ok(())
 }
 
+/// Un message `multipart/mixed` fait de ces parties (en-têtes et contenu de chacune).
+fn mixed(parts: &[&str]) -> Vec<u8> {
+    let mut email = String::from(
+        "From: a@example.net\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n",
+    );
+    for part in parts {
+        email.push_str(&format!("--b\r\n{part}\r\n"));
+    }
+    email.push_str("--b--\r\n");
+    email.into_bytes()
+}
+
+const PHOTO: &str = "Content-Type: image/jpeg\r\nContent-Disposition: inline; filename=\"image0.jpeg\"\r\n\
+                     Content-Transfer-Encoding: base64\r\n\r\n/9j/4AAQSkZJRg==";
+
+/// Audit du 22 déc. 2026 (E1) : une photo « en ligne » placée avant le texte faisait perdre tout le texte.
+#[test]
+fn ac_p1_t3_text_after_inline_photo_kept() -> TestResult {
+    let email = parsed(&mixed(&[PHOTO, "Content-Type: text/plain\r\n\r\nSalam, l'ecran est noir"]))?;
+    assert_eq!(email.text.as_deref(), Some("Salam, l'ecran est noir"));
+    assert_eq!((email.html, email.attachments.len()), (None, 1));
+    // Une photo seule : aucun texte, pas un texte vide.
+    assert_eq!(parsed(&mixed(&[PHOTO]))?.text, None);
+    Ok(())
+}
+
+/// E1 : le texte en plusieurs morceaux sort en entier et dans l'ordre ; un morceau vide n'ajoute rien.
+#[test]
+fn ac_p1_t3_every_text_part_kept_in_order() -> TestResult {
+    let text = |t: &str| format!("Content-Type: text/plain\r\n\r\n{t}");
+    let email = parsed(&mixed(&[&text("Avant"), PHOTO, &text(" "), PHOTO, &text("Apres")]))?;
+    assert_eq!((email.text.as_deref(), email.attachments.len()), (Some("Avant\n\nApres"), 2));
+    // Un premier morceau vide disparaît, sans ligne vide à sa place.
+    let email = parsed(&mixed(&[&text(" "), PHOTO, &text("Salam")]))?;
+    assert_eq!(email.text.as_deref(), Some("Salam"));
+    // Deux versions identiques du même texte ne s'affichent qu'une fois.
+    let both = String::from_utf8(mixed(&[&text("Salam"), &text("Salam ")]))?.replace("/mixed", "/alternative");
+    assert_eq!(parsed(both.as_bytes())?.text.as_deref(), Some("Salam"));
+    // Répété de part et d'autre d'une photo, il a été écrit deux fois.
+    let email = parsed(&mixed(&[&text("Oui"), PHOTO, &text("Oui")]))?;
+    assert_eq!(email.text.as_deref(), Some("Oui\n\nOui"));
+    // La limite de taille vaut pour l'ensemble.
+    let long = "a".repeat(limits::PARSED_MAX_BODY_CHARS - 3);
+    let email = parsed(&mixed(&[&text(&long), PHOTO, &text("Apres")]))?;
+    assert_eq!(email.text, Some(format!("{long}\n\nA")));
+    Ok(())
+}
+
+#[test]
+fn ac_p1_t3_every_html_part_kept_in_order() -> TestResult {
+    let html = |t: &str| format!("Content-Type: text/html\r\n\r\n<p>{t}</p>");
+    let email = parsed(&mixed(&[PHOTO, &html("Avant"), PHOTO, &html("Apres")]))?;
+    assert_eq!((email.html.as_deref(), email.text), (Some("<p>Avant</p>\n\n<p>Apres</p>"), None));
+    Ok(())
+}
+
 /// `n` conteneurs multipart imbriqués sous le message.
 fn nested(n: usize) -> Vec<u8> {
     let mut email = String::from("From: a@example.net\r\nMessage-ID: <deep@example.net>\r\n");

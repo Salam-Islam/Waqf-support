@@ -5,8 +5,10 @@
 
 mod guard;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_imap::error::Error as ImapError;
 use async_imap::{Client, Session};
@@ -46,6 +48,17 @@ pub struct ImapIdleSource {
     secret: SecretRef,
     tls: Arc<ClientConfig>,
     session: Option<ImapSession>,
+    /// Emails présents que le serveur n'a pas rendus, au plus une fenêtre d'UID par dossier. En mémoire seulement : un
+    /// redémarrage recommence l'attente.
+    waiting: Vec<Waiting>,
+    patience: Duration,
+}
+
+struct Waiting {
+    folder: MailFolder,
+    validity: UidValidity,
+    uid: ImapUid,
+    since: Instant,
 }
 
 /// Autorités de certification du système (`/etc/ssl/certs`), seule configuration TLS de production.
@@ -72,12 +85,12 @@ pub fn tls_with_roots(roots: rustls::RootCertStore) -> Result<Arc<ClientConfig>,
     Ok(Arc::new(config))
 }
 
-/// Toute commande a un délai : un serveur muet ne bloque jamais la relève.
 /// Fenêtre d'UID d'une commande de relève : `first` et le dernier UID demandé, au plus `IMAP_UID_WINDOW` numéros.
 pub fn uid_window(first: u32) -> (u32, u32) {
     (first, first.saturating_add(limits::IMAP_UID_WINDOW - 1))
 }
 
+/// Toute commande a un délai : un serveur muet ne bloque jamais la relève.
 async fn bounded<T>(future: impl Future<Output = Result<T, ImapError>>) -> Result<T, SourceError> {
     match timeout(limits::IMAP_COMMAND_TIMEOUT, future).await {
         Ok(Ok(value)) => Ok(value),
@@ -89,7 +102,13 @@ async fn bounded<T>(future: impl Future<Output = Result<T, ImapError>>) -> Resul
 
 impl ImapIdleSource {
     pub fn new(settings: ImapSettings, secret: SecretRef, tls: Arc<ClientConfig>) -> Self {
-        Self { settings, secret, tls, session: None }
+        Self { settings, secret, tls, session: None, waiting: Vec::new(), patience: limits::IMAP_UNREADABLE_PATIENCE }
+    }
+
+    /// Autre attente que `IMAP_UNREADABLE_PATIENCE` avant de dépasser un email que le serveur ne rend pas (tests).
+    #[must_use]
+    pub fn with_patience(self, patience: Duration) -> Self {
+        Self { patience, ..self }
     }
 
     fn folder_name(&self, folder: MailFolder) -> Result<&str, SourceError> {
@@ -129,12 +148,12 @@ impl ImapIdleSource {
         mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)
     }
 
-    /// UID et tailles annoncées des emails à partir de `first`, par UID croissant, au plus un lot : une fenêtre d'UID,
-    /// puis, si elle est vide (rien de neuf, ou un trou laissé par des suppressions), une recherche qui désigne le
-    /// prochain email. La recherche ne rend que des numéros (environ 8 octets par email restant après le trou) ; comme
-    /// toute commande, sa réponse est coupée par la garde de taille : au-delà, la relève échoue sans rien perdre.
-    async fn sizes(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, u64)>, SourceError> {
-        let found = Self::window_sizes(session, first).await?;
+    /// UID et taille annoncée des emails à partir de `first`, par UID croissant, dans une fenêtre d'UID, puis, si elle
+    /// est vide (rien de neuf, ou un trou laissé par des suppressions), dans celle du prochain email. La recherche de
+    /// ce dernier ne rend que des numéros (environ 8 octets par email restant après le trou) ; comme toute commande, sa
+    /// réponse est coupée par la garde de taille : au-delà, la relève échoue sans rien perdre.
+    async fn listed(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, Option<u64>)>, SourceError> {
+        let found = Self::window(session, first).await?;
         if !found.is_empty() {
             return Ok(found);
         }
@@ -142,24 +161,43 @@ impl ImapIdleSource {
         let later = bounded(session.uid_search(format!("UID {first}:*"))).await?;
         // `n:*` désigne toujours le dernier email, même d'UID inférieur à n.
         match later.into_iter().filter(|uid| *uid >= first).min() {
-            Some(next) => Self::window_sizes(session, next).await,
+            Some(next) => Self::window(session, next).await,
             None => Ok(Vec::new()),
         }
     }
 
-    async fn window_sizes(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, u64)>, SourceError> {
+    /// Une fenêtre d'UID. async-imap lit le `NO` final d'un `FETCH` comme un succès : un email que le serveur n'arrive
+    /// pas à décrire manque dans la réponse, sans erreur. La recherche, qui ne lit que l'index, dit lesquels existent ;
+    /// ceux-là sortent sans taille. Faite après le `FETCH`, elle en rend au moins autant, sauf suppression entre les deux
+    /// (rare : un second essai suffit) ; sinon la réponse est fausse.
+    async fn window(session: &mut ImapSession, first: u32) -> Result<Vec<(ImapUid, Option<u64>)>, SourceError> {
         let (first, last) = uid_window(first);
+        for _ in 0..2 {
+            session.get_mut().reset();
+            let fetches = bounded(session.uid_fetch(format!("{first}:{last}"), "(UID RFC822.SIZE)")).await?;
+            let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
+            let sizes: BTreeMap<u32, u64> = fetches
+                .iter()
+                .filter_map(|f| Some((f.uid?, u64::from(f.size?))))
+                .filter(|(uid, _)| (first..=last).contains(uid))
+                .collect();
+            session.get_mut().reset();
+            let present = bounded(session.uid_search(format!("UID {first}:{last}"))).await?;
+            if sizes.keys().all(|uid| present.contains(uid)) {
+                let present: BTreeSet<u32> = present.into_iter().filter(|uid| (first..=last).contains(uid)).collect();
+                let sized = present.into_iter().filter_map(|uid| Some((ImapUid::new(uid)?, sizes.get(&uid).copied())));
+                return Ok(sized.collect());
+            }
+        }
+        Err(SourceError::Protocol)
+    }
+
+    /// Le contenu d'un email, sans le marquer lu ; `None` si le serveur ne le rend pas.
+    async fn body(session: &mut ImapSession, uid: ImapUid) -> Result<Option<Vec<u8>>, SourceError> {
         session.get_mut().reset();
-        let fetches = bounded(session.uid_fetch(format!("{first}:{last}"), "(UID RFC822.SIZE)")).await?;
-        let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
-        let mut found: Vec<(ImapUid, u64)> = fetches
-            .iter()
-            .filter_map(|f| Some((ImapUid::new(f.uid?)?, u64::from(f.size?))))
-            .filter(|(uid, _)| (first..=last).contains(&uid.get()))
-            .collect();
-        found.sort_by_key(|(uid, _)| *uid);
-        found.truncate(limits::INGEST_BATCH_MAX_MESSAGES);
-        Ok(found)
+        let stream = bounded(session.uid_fetch(uid.get().to_string(), "BODY.PEEK[]")).await?;
+        let fetches = bounded(stream.try_collect::<Vec<_>>()).await?;
+        Ok(fetches.iter().find_map(|f| f.body()).map(<[u8]>::to_vec))
     }
 
     async fn fetch_now(&mut self, folder: MailFolder, after: Option<MailCursor>) -> Result<FetchBatch, SourceError> {
@@ -171,35 +209,69 @@ impl ImapIdleSource {
             _ => Some(1),
         };
         let Some(first) = first else { return Ok(batch) };
+        let listed = Self::listed(&mut session, first).await?;
+        self.waiting
+            .retain(|w| w.folder != folder || (w.validity == validity && listed.iter().any(|(uid, _)| *uid == w.uid)));
+        // L'attente de tous les emails sans taille court dès maintenant : dix emails illisibles n'attendent pas dix fois.
+        for (uid, _) in listed.iter().filter(|(_, size)| size.is_none()) {
+            self.waited(folder, validity, *uid);
+        }
         let max = u64::try_from(limits::MAX_RAW_EMAIL_BYTES).unwrap_or(u64::MAX);
-        for (uid, size) in Self::sizes(&mut session, first).await? {
-            let item = if size > max {
-                Fetched::TooLarge { uid, size }
-            } else {
-                session.get_mut().reset();
-                let body = match session.uid_fetch(uid.get().to_string(), "BODY.PEEK[]").await {
-                    Ok(stream) => bounded(stream.try_collect::<Vec<_>>()).await,
-                    Err(e) => bounded(std::future::ready(Err(e))).await,
-                };
-                match body {
+        // Emails non rendus depuis trop longtemps, et ce qui les suit : dépassés seulement si un email plus récent, lui,
+        // est rendu. Sinon c'est le serveur entier qui est en panne, et rien n'est dépassé.
+        let mut held = Vec::new();
+        // Faux après un email qui doit encore attendre : ce qui suit n'entre pas dans le lot, mais peut servir de preuve.
+        let mut passing = true;
+        for (uid, size) in listed.iter().copied() {
+            if batch.items().len() >= limits::INGEST_BATCH_MAX_MESSAGES {
+                break;
+            }
+            let item = match size.filter(|size| *size > max) {
+                Some(size) => Fetched::TooLarge { uid, size },
+                None => match Self::body(&mut session, uid).await {
+                    Ok(Some(raw)) => Fetched::Message { uid, raw },
+                    Ok(None) => {
+                        passing &= self.waited(folder, validity, uid);
+                        Fetched::Unreadable { uid }
+                    }
                     // Serveur qui ment : la garde a coupé, la connexion est jetée, le lot s'arrête là.
-                    Err(_) if session.get_ref().tripped() => {
-                        let _ = batch.push(Fetched::TooLarge { uid, size: max.saturating_add(1) });
-                        return Ok(batch);
-                    }
+                    Err(_) if session.get_ref().tripped() => Fetched::TooLarge { uid, size: max.saturating_add(1) },
                     Err(e) => return Err(e),
-                    Ok(fetches) => {
-                        let raw = fetches.iter().find_map(|f| f.body()).ok_or(SourceError::Protocol)?;
-                        Fetched::Message { uid, raw: raw.to_vec() }
-                    }
-                }
+                },
             };
-            if batch.push(item).is_err() {
+            let dropped = session.get_ref().tripped();
+            let rendered = dropped || matches!(item, Fetched::Message { .. });
+            let unsure = !held.is_empty() || matches!(item, Fetched::Unreadable { .. });
+            if passing {
+                held.push(item);
+            } else if held.is_empty() {
+                break;
+            }
+            let full = (rendered || !unsure) && held.drain(..).any(|item| batch.push(item).is_err());
+            if full || dropped || (rendered && !passing) {
                 break;
             }
         }
-        self.session = Some(session);
-        Ok(batch)
+        if !session.get_ref().tripped() {
+            self.session = Some(session);
+        }
+        // Des emails existent et aucun ne sort : une erreur, jamais « rien de neuf ».
+        match (batch.items().is_empty() && !listed.is_empty(), held.is_empty()) {
+            (false, _) => Ok(batch),
+            (true, true) => Err(SourceError::Unreadable),
+            (true, false) => Err(SourceError::Blocked),
+        }
+    }
+
+    /// Cet email n'est pas rendu : l'est-il depuis au moins `patience` ? Le premier constat est noté.
+    fn waited(&mut self, folder: MailFolder, validity: UidValidity, uid: ImapUid) -> bool {
+        let known = self.waiting.iter().find(|w| w.folder == folder && w.uid == uid).map(|w| w.since);
+        let since = known.unwrap_or_else(|| {
+            let since = Instant::now();
+            self.waiting.push(Waiting { folder, validity, uid, since });
+            since
+        });
+        since.elapsed() >= self.patience
     }
 
     /// Recherche du `Message-ID` dans « Envoyés », en lecture seule (`EXAMINE`). L'identifiant est un `SentMessageId` :
@@ -251,6 +323,11 @@ impl ImapIdleSource {
                     fetch.internal_date().and_then(|at| Timestamp::from_unix_micros(at.timestamp_micros()).ok());
                 emails.push((uid, fetch.header().and_then(crate::parse::message_id_of_headers), arrived));
             }
+            // Un email trouvé mais non rendu (`NO` final avalé, voir `window`) reste dans la liste, sans identifiant :
+            // si la relève l'a dépassé, c'est un écart.
+            let rendered: BTreeSet<u32> = emails.iter().map(|(uid, _, _)| uid.get()).collect();
+            let hidden = uids.iter().filter(|uid| !rendered.contains(uid)).copied();
+            emails.extend(hidden.filter_map(ImapUid::new).map(|uid| (uid, None, None)));
         }
         self.session = Some(session);
         emails.sort_by_key(|(uid, _, _)| *uid);
