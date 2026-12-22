@@ -63,6 +63,28 @@ Base (P0-T9b) :
   Place : `body_search` occupe à peu près autant que le texte des messages, en permanence, et la réécriture demande une copie
   entière de chaque table le temps de la migration. Restauration : `pg_dump` ne sauvegarde pas les colonnes générées, `pg_restore` les
   recalcule ligne par ligne au même débit ; l'exercice de restauration le compte dans sa durée.
+- Migration 0065 (P2-T5b, recherche, ADR 0023) : **rien à faire de plus que `app migrate`** à la livraison. Elle crée
+  l'extension `pg_trgm` : extension « de confiance » de contrib (présente dans l'image `postgres:18.7-trixie` du dev et du
+  staging, même empreinte, vérifié par `pg_available_extension_versions`), que `migrator` crée lui-même parce qu'il possède la
+  base (`app migrate` le vérifie déjà) ; ni amorçage ni superutilisateur. Elle coupe aussi le JIT pour la base
+  (`ALTER DATABASE … SET jit = off`, pour les connexions suivantes : redémarrer l'application après la migration pour que ses
+  connexions le prennent ; sans cela, chaque recherche peut payer 0,6 s de compilation).
+  Puis elle construit quatre index GIN (`conversations`, `contacts`, `contact_emails`, `messages`) dans la transaction de la
+  migration : `CREATE INDEX CONCURRENTLY` ne peut pas tourner dans une transaction, et PostgreSQL exécute en une transaction un
+  fichier de plusieurs commandes même marqué `-- no-transaction` (vérifié) ; il faudrait un fichier par index, et un échec
+  laisserait un index invalide à retirer à la main : écarté au volume actuel. Pendant la construction, les **écritures** de la
+  table (réception, réponses, changements de demande) attendent (verrou `SHARE`) ; les lectures continuent. Durée mesurée en
+  dev : de l'ordre de 3 à 4 Mo de texte normalisé par seconde (100 000 messages de 200 caractères : 7 s ; de 720 caractères, mesure de la relecture :
+  19 s). Sur le staging (peu de messages), quelques secondes ; sur une grosse base, regarder d'abord
+  `SELECT pg_size_pretty(sum(octet_length(body_search))) FROM messages` et prévoir une fenêtre annoncée. Place : l'index des
+  messages occupe de 1,6 fois (vocabulaire répétitif) à environ 3,6 fois (vocabulaire varié, mesure de la relecture) la taille du texte normalisé. Ensuite,
+  chaque message écrit met l'index à jour (environ 1 ms pour un message de 750 caractères variés, 0,8 s pour le plus long admis, 200 000 caractères, mesuré en dev). Si `pg_trgm` existe déjà dans un autre schéma que `public`, la migration 0065 s'arrête proprement (`gin_trgm_ops` introuvable) : déplacer l'extension (`ALTER EXTENSION pg_trgm SET SCHEMA public`) puis relancer `app migrate`.
+  Restauration : le réglage `jit = off` de la base n'est rendu que par `pg_dump --create` ; dans une base créée à la main, le
+  refaire (`ALTER DATABASE <base> SET jit = off`, en `migrator`).
+  **Recherche lente** (plusieurs centaines de ms) : vérifier que les index sont valides,
+  `SELECT indexrelid::regclass, indisvalid FROM pg_index WHERE indexrelid::regclass::text LIKE '%trgm_idx'` (quatre lignes à
+  `t`), et que `SHOW jit` répond `off` sur une connexion de l'application ; un index invalide se reconstruit par
+  `REINDEX INDEX CONCURRENTLY <nom>`.
 - L'application se connecte en `app_rw` ; elle refuse de démarrer en superutilisateur ou en propriétaire, chaque nouvelle connexion revérifie le rôle, et `/readyz` répond 503 dans ce cas.
 - Aucune connexion en clair sur un réseau : socket Unix (`database_url = "postgres:///waqf?host=/run/waqf-pg&user=app_rw"` en staging), jamais une adresse TCP distante. En développement et en tests bout en bout seulement, la base locale en TCP est acceptée avec `?sslmode=disable` explicite ; sans lui, l'application refuse de démarrer.
 
@@ -339,7 +361,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   `cargo test -p testkit --test search_normalize` (il dit quels caractères ont changé) ; si PostgreSQL a changé, recalculer les formes
   stockées (`ALTER TABLE messages ALTER COLUMN body_search SET EXPRESSION AS (public.search_normalize(body_text))`, de même pour
   `conversations.subject_search`, `contacts.name_search`, `contact_emails.email_search` ; chaque commande réécrit la table) puis
-  réindexer les index de recherche (P2-T5b).
+  réindexer les index de recherche (`REINDEX INDEX CONCURRENTLY` sur `messages_body_trgm_idx`,
+  `conversations_subject_trgm_idx`, `contacts_name_trgm_idx`, `contact_emails_email_trgm_idx`, P2-T5b).
 - Toujours : un changement = une PR = un déploiement réversible.
 
 ### Inventaire des actifs et moyen de savoir s'ils sont vulnérables
