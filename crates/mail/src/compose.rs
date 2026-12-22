@@ -86,7 +86,7 @@ pub struct ComposedEmail {
 }
 
 #[derive(Clone)]
-struct WaqfLoop(String);
+pub(crate) struct WaqfLoop(String);
 
 impl Header for WaqfLoop {
     fn name() -> HeaderName {
@@ -152,12 +152,12 @@ fn texts(locale: &Locale) -> Texts {
 }
 
 /// Une ligne : contrôles et marques bidirectionnelles retirés, espaces réduits, au plus `max` caractères.
-fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     neutralize_bidi(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
 /// `<…@…>` sans espace ni contrôle, sinon rien : un identifiant reçu ne devient jamais un en-tête brut.
-fn message_id_of(text: &str) -> Option<&str> {
+pub(crate) fn message_id_of(text: &str) -> Option<&str> {
     let inner = text.strip_prefix('<')?.strip_suffix('>')?;
     let ok = !inner.is_empty()
         && inner.len() <= 200
@@ -167,7 +167,7 @@ fn message_id_of(text: &str) -> Option<&str> {
 }
 
 /// `References` : la chaîne, puis le message du client ; au plus `REPLY_REFERENCES_MAX`, le premier et les derniers.
-fn references_of(chain: &[String], in_reply_to: Option<&str>) -> Vec<String> {
+pub(crate) fn references_of(chain: &[String], in_reply_to: Option<&str>) -> Vec<String> {
     let mut ids: Vec<&str> = chain.iter().filter_map(|r| message_id_of(r)).collect();
     if let Some(last) = in_reply_to.filter(|last| ids.last() != Some(last)) {
         ids.push(last);
@@ -329,28 +329,51 @@ pub fn preview_html(preview: &EmailPreview<'_>) -> String {
     html_of(&texts(preview.locale), &agent, &number, preview.body.as_str(), quote.as_deref())
 }
 
+/// Identifiant d'une ligne d'outbox, qui fait un `Message-ID` : il vient de la base, mais seul un UUID entre dans l'en-tête.
+pub(crate) fn row_id(id: &str) -> Result<&str, ComposeError> {
+    let uuid = !id.is_empty() && id.len() <= 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if uuid { Ok(id) } else { Err(ComposeError::Build) }
+}
+
+/// Marque anti-boucle, propre au message `id`.
+pub(crate) fn loop_tag(id: &str, signer: &dyn ReplySigner) -> WaqfLoop {
+    let mac = signer.mac(format!("loop:{id}").as_bytes());
+    WaqfLoop(mac.iter().take(8).map(|b| format!("{b:02x}")).collect())
+}
+
+/// `Reply-To` d'un email envoyé au contact (`ReplyAddress`).
+pub(crate) fn reply_to_of(
+    mailbox: &EmailAddress,
+    reply_domain: &str,
+    reply_address: ReplyAddress,
+    conversation: &ConversationId,
+    signer: &dyn ReplySigner,
+) -> Result<Option<Mailbox>, ComposeError> {
+    let (local, _) = mailbox.as_str().split_once('@').ok_or(ComposeError::Address)?;
+    let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
+    match reply_address {
+        ReplyAddress::Signed => {
+            let tag = format_reply_tag(conversation, signer);
+            Ok(Some(Mailbox::new(None, address(&format!("{local}+{tag}@{reply_domain}"))?)))
+        }
+        ReplyAddress::Mailbox => {
+            // Le domaine sert encore au `Message-ID` : un domaine invalide reste refusé, comme avec l'adresse signée.
+            address(&format!("{local}@{reply_domain}"))?;
+            Ok(None)
+        }
+    }
+}
+
 pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<ComposedEmail, ComposeError> {
     let t = texts(reply.locale);
     let agent = one_line(reply.agent_name, limits::AGENT_DISPLAY_NAME_MAX_CHARS);
     let number = one_line(reply.number, limits::REPLY_NUMBER_MAX_CHARS);
-    let (local, _) = reply.mailbox.as_str().split_once('@').ok_or(ComposeError::Address)?;
     let address = |text: &str| text.parse().map_err(|_| ComposeError::Address);
     let from = Mailbox::new(Some(format!("{agent} — {BRAND}")), address(reply.mailbox.as_str())?);
-    let reply_to = match reply.reply_address {
-        ReplyAddress::Signed => {
-            let tag = format_reply_tag(reply.conversation, signer);
-            Some(Mailbox::new(None, address(&format!("{local}+{tag}@{}", reply.reply_domain))?))
-        }
-        ReplyAddress::Mailbox => {
-            // Le domaine sert encore au `Message-ID` : un domaine invalide reste refusé, comme avec l'adresse signée.
-            address(&format!("{local}@{}", reply.reply_domain))?;
-            None
-        }
-    };
+    let reply_to = reply_to_of(reply.mailbox, reply.reply_domain, reply.reply_address, reply.conversation, signer)?;
     let to = Mailbox::new(None, address(reply.to.as_str())?);
     let message_id = reply.message_id.to_string();
-    let mac = signer.mac(format!("loop:{message_id}").as_bytes());
-    let loop_tag: String = mac.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let loop_tag = loop_tag(&message_id, signer);
     let micros = u64::try_from(reply.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
     let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
 
@@ -377,7 +400,7 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         .to(to)
         .subject(subject_of(reply.subject, &number))
         .message_id(Some(format!("<{message_id}@{}>", reply.reply_domain)))
-        .header(WaqfLoop(loop_tag));
+        .header(loop_tag);
     if let Some(id) = reply.in_reply_to.and_then(message_id_of) {
         builder = builder.in_reply_to(id.to_owned());
     }

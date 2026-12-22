@@ -1,0 +1,177 @@
+//! P1-T16a : l'accusé de réception automatique composé (EMAIL §4.2). Données inventées, domaines `example.*`.
+
+use domain::parsed::{ParseOutcome, ParsedEmail};
+use domain::reply_token::{ReplySigner, reply_conversation};
+use domain::{ConversationId, EmailAddress, Locale, Timestamp};
+use mail::ack::{OutgoingAck, compose};
+use mail::compose::ReplyAddress;
+use proptest::prelude::*;
+
+type R<T> = Result<T, Box<dyn std::error::Error>>;
+
+const ROW: &str = "0190a8f0-0000-7000-8000-0000000000f1";
+const CONVERSATION: &str = "0190a8f0-0000-7000-8000-0000000000c1";
+
+struct FixedSigner;
+
+impl ReplySigner for FixedSigner {
+    fn mac(&self, message: &[u8]) -> [u8; 32] {
+        let mut out = [7_u8; 32];
+        for (i, b) in message.iter().enumerate() {
+            if let Some(slot) = out.get_mut(i % 32) {
+                *slot = slot.rotate_left(1) ^ b;
+            }
+        }
+        out
+    }
+}
+
+struct Sent {
+    raw: String,
+    email: ParsedEmail,
+}
+
+/// L'accusé de `locale`, à `to`, en réponse à l'email `id` (avec `<>`), tel qu'il part puis tel qu'il se lit.
+fn sent(locale: &str, to: &str, id: Option<&str>, references: &[String], address: ReplyAddress) -> R<Sent> {
+    let ack = OutgoingAck {
+        mailbox: &EmailAddress::parse("support@example.org")?,
+        reply_domain: "reply.example.org",
+        reply_address: address,
+        conversation: &ConversationId::parse(CONVERSATION)?,
+        number: "WS-12",
+        to: &EmailAddress::parse(to)?,
+        outbox_id: ROW,
+        in_reply_to: id,
+        references,
+        locale: &Locale::parse(locale)?,
+        now: Timestamp::from_unix_micros(1_796_205_600_000_000)?,
+    };
+    let raw = compose(&ack, &FixedSigner)?.raw;
+    match mail::parse::parse(&raw, None, &[]) {
+        ParseOutcome::Parsed(email) => Ok(Sent { raw: String::from_utf8(raw)?, email: *email }),
+        ParseOutcome::Refused(refusal) => Err(format!("{refusal:?}").into()),
+    }
+}
+
+fn signed(locale: &str) -> R<Sent> {
+    sent(locale, "nadia@example.net", Some("<a@example.net>"), &[], ReplyAddress::Signed)
+}
+
+/// Le texte exact, dans les trois langues ; une autre langue reçoit l'anglais, comme une réponse. Aucun délai promis,
+/// aucun lien.
+#[test]
+fn ac_p1_t16_ack_texts_fr_ar_en() -> R<()> {
+    let expected = [
+        (
+            "fr",
+            "Nous avons bien reçu votre message [WS-12]",
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro WS-12.\r\n\r\n\
+             Pour ajouter une précision, répondez simplement à cet email.\r\n\r\n\
+             Ceci est un message automatique.\r\nWaqf Support",
+        ),
+        (
+            "ar",
+            "لقد وصلتنا رسالتكم [WS-12]",
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: WS-12.\r\n\r\n\
+             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nهذه رسالة آلية.\r\nWaqf Support",
+        ),
+        (
+            "en",
+            "We have received your message [WS-12]",
+            "Hello,\r\n\r\nWe have received your message. Your request number is WS-12.\r\n\r\n\
+             To add anything, simply reply to this email.\r\n\r\n\
+             This is an automatic message.\r\nWaqf Support",
+        ),
+    ];
+    for (locale, subject, body) in expected {
+        let Sent { email, .. } = signed(locale)?;
+        assert_eq!(email.subject, subject);
+        assert_eq!(email.text.unwrap_or_default().trim_end(), body);
+        assert_eq!(email.html, None);
+    }
+    assert_eq!(signed("it")?.email.subject, "We have received your message [WS-12]");
+    Ok(())
+}
+
+/// Aucun répondeur ne doit répondre à l'accusé, et notre propre réception doit le reconnaître comme automatique.
+#[test]
+fn ac_p1_t16_ack_headers() -> R<()> {
+    let Sent { raw, email } = signed("fr")?;
+    for line in ["Auto-Submitted: auto-replied\r\n", "X-Auto-Response-Suppress: All\r\n", "X-Waqf-Loop: "] {
+        assert!(raw.contains(line), "{line} absent : {raw}");
+    }
+    assert_eq!(email.from.raw.as_deref(), Some("support@example.org"));
+    assert_eq!(email.recipients, ["nadia@example.net"]);
+    assert_eq!(email.message_id, Some(format!("ack-{ROW}@reply.example.org")));
+    assert_eq!((email.in_reply_to, email.references), (vec!["a@example.net".into()], vec!["a@example.net".into()]));
+    Ok(())
+}
+
+/// Le contact qui répond à l'accusé revient à sa demande : `Reply-To` signé, si la boîte accepte les adresses « + ».
+#[test]
+fn ac_p1_t16_reply_to_the_ack_reaches_the_request() -> R<()> {
+    let Sent { raw, .. } = signed("fr")?;
+    let line = raw.lines().find_map(|l| l.strip_prefix("Reply-To: ")).ok_or("Reply-To absent")?;
+    assert_eq!(
+        reply_conversation(line.trim(), "reply.example.org", &[&FixedSigner]),
+        Some(ConversationId::parse(CONVERSATION)?)
+    );
+    let plain = sent("fr", "nadia@example.net", None, &[], ReplyAddress::Mailbox)?;
+    assert!(!plain.raw.contains("Reply-To:"));
+    assert!(!plain.raw.contains("In-Reply-To:") && !plain.raw.contains("References:"));
+    Ok(())
+}
+
+/// Un identifiant de ligne qui n'est pas un UUID n'entre pas dans un en-tête.
+#[test]
+fn ac_p1_t16_ack_refuses_a_row_id_that_is_not_a_uuid() -> R<()> {
+    let (mailbox, to) = (EmailAddress::parse("support@example.org")?, EmailAddress::parse("nadia@example.net")?);
+    let (conversation, locale) = (ConversationId::parse(CONVERSATION)?, Locale::parse("fr")?);
+    let ack = OutgoingAck {
+        mailbox: &mailbox,
+        reply_domain: "reply.example.org",
+        reply_address: ReplyAddress::Signed,
+        conversation: &conversation,
+        number: "WS-12",
+        to: &to,
+        outbox_id: "x>\r\nBcc: b@example.org",
+        in_reply_to: None,
+        references: &[],
+        locale: &locale,
+        now: Timestamp::EPOCH,
+    };
+    assert!(compose(&ack, &FixedSigner).is_err());
+    Ok(())
+}
+
+proptest! {
+    /// Quoi que l'expéditeur choisisse (adresse, identifiants de son email), le sujet et le corps de l'accusé restent
+    /// exactement les textes fixes, et aucun en-tête ne s'ajoute.
+    #[test]
+    fn prop_ack_never_echoes_input(
+        local in "[a-z][a-z0-9_+-]{0,20}[a-z0-9]",
+        id in ".{0,80}",
+        references in prop::collection::vec("(<[a-z]{1,9}@[a-z]{1,9}>)|(.{0,40})|(<x\r\nBcc: [a-z]{1,5}@y>)", 0..5),
+        locale in prop::sample::select(vec!["fr", "ar", "en", "tr"]),
+    ) {
+        let fixed = signed(locale).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let hostile = sent(locale, &format!("{local}@example.net"), Some(&id), &references, ReplyAddress::Signed)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(&hostile.email.subject, &fixed.email.subject);
+        prop_assert_eq!(&hostile.email.text, &fixed.email.text);
+        prop_assert!(fixed.email.text.is_some_and(|t| t.contains("WS-12")));
+        prop_assert_eq!(hostile.email.recipients.len(), 1);
+        prop_assert!(!hostile.raw.contains("\nBcc:"));
+    }
+}
+
+/// L'analyse garde les en-têtes par lesquels un email refuse une réponse automatique (`domain::ack`).
+#[test]
+fn ac_p1_t16_headers_that_refuse_an_ack_are_read() -> R<()> {
+    let raw = b"Return-Path: <>\r\nX-Auto-Response-Suppress: All\r\nFrom: nadia@example.net\r\n\r\nBonjour\r\n";
+    let ParseOutcome::Parsed(email) = mail::parse::parse(raw, None, &[]) else { return Err("refusé".into()) };
+    let expected =
+        [("return-path".to_owned(), "<>".to_owned()), ("x-auto-response-suppress".to_owned(), "All".to_owned())];
+    assert_eq!(email.classification_headers, expected);
+    Ok(())
+}

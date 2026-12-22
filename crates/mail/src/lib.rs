@@ -1,5 +1,6 @@
 //! Lecture, analyse et envoi des emails.
 
+pub mod ack;
 pub mod compose;
 pub mod html;
 pub mod html_copies;

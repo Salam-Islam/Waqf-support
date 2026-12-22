@@ -1,0 +1,94 @@
+//! Accusé de réception automatique (P1-T16a, F-WIDGET-4, EMAIL §4.2) : un texte fixe par langue et le numéro de la demande.
+//! Ni sujet, ni nom, ni texte de l'expéditeur n'entrent ici : `OutgoingAck` n'a pas de champ pour eux. De lui ne viennent que
+//! son adresse (`To`) et les identifiants de son email (`In-Reply-To`, `References`), si leur format est valide.
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use domain::reply_token::ReplySigner;
+use domain::{ConversationId, EmailAddress, Locale, Timestamp, limits};
+use lettre::Message;
+use lettre::message::header::{HeaderName, HeaderValue};
+use lettre::message::{Mailbox, SinglePart};
+
+use crate::compose::{
+    BRAND, ComposeError, ComposedEmail, ReplyAddress, loop_tag, message_id_of, one_line, references_of, reply_to_of,
+    row_id,
+};
+
+pub struct OutgoingAck<'a> {
+    /// Adresse de la boîte : `From`, et partie locale de l'adresse de réponse.
+    pub mailbox: &'a EmailAddress,
+    pub reply_domain: &'a str,
+    pub reply_address: ReplyAddress,
+    pub conversation: &'a ConversationId,
+    /// Numéro affiché, par exemple `WS-1234`.
+    pub number: &'a str,
+    pub to: &'a EmailAddress,
+    /// Identifiant de la ligne d'outbox (UUID) : fait le `Message-ID`, le même à chaque tentative.
+    pub outbox_id: &'a str,
+    /// `Message-ID` de l'email reçu, avec `<>`.
+    pub in_reply_to: Option<&'a str>,
+    pub references: &'a [String],
+    pub locale: &'a Locale,
+    pub now: Timestamp,
+}
+
+/// Sujet et corps fixes, où `{n}` est le numéro de la demande. Une langue sans traduction reçoit l'anglais, comme une réponse
+/// (`compose`). Aucun délai n'est promis, et aucun lien n'est donné (pas encore de centre d'aide).
+fn texts(locale: &Locale) -> (&'static str, &'static str) {
+    match locale.as_str() {
+        "fr" => (
+            "Nous avons bien reçu votre message [{n}]",
+            "Bonjour,\r\n\r\nNous avons bien reçu votre message. Votre demande porte le numéro {n}.\r\n\r\n\
+             Pour ajouter une précision, répondez simplement à cet email.\r\n\r\nCeci est un message automatique.",
+        ),
+        "ar" => (
+            "لقد وصلتنا رسالتكم [{n}]",
+            "السلام عليكم،\r\n\r\nلقد وصلتنا رسالتكم. رقم طلبكم: {n}.\r\n\r\n\
+             لإضافة أي توضيح، يكفي الرد على هذه الرسالة.\r\n\r\nهذه رسالة آلية.",
+        ),
+        _ => (
+            "We have received your message [{n}]",
+            "Hello,\r\n\r\nWe have received your message. Your request number is {n}.\r\n\r\n\
+             To add anything, simply reply to this email.\r\n\r\nThis is an automatic message.",
+        ),
+    }
+}
+
+fn header(name: HeaderName, value: &str) -> HeaderValue {
+    HeaderValue::new(name, value.to_owned())
+}
+
+/// L'accusé prêt à remettre. `Auto-Submitted` (RFC 3834) et `X-Auto-Response-Suppress` (Exchange) demandent qu'aucun
+/// répondeur n'y réponde ; la marque anti-boucle est celle d'une réponse.
+pub fn compose(ack: &OutgoingAck<'_>, signer: &dyn ReplySigner) -> Result<ComposedEmail, ComposeError> {
+    let id = format!("ack-{}", row_id(ack.outbox_id)?);
+    let number = one_line(ack.number, limits::REPLY_NUMBER_MAX_CHARS);
+    let (subject, body) = texts(ack.locale);
+    let address = |a: &EmailAddress| a.as_str().parse().map_err(|_| ComposeError::Address);
+    let micros = u64::try_from(ack.now.as_unix_micros()).map_err(|_| ComposeError::Time)?;
+    let date = UNIX_EPOCH.checked_add(Duration::from_micros(micros)).ok_or(ComposeError::Time)?;
+    let mut builder = Message::builder()
+        .date(date)
+        .from(Mailbox::new(Some(BRAND.to_owned()), address(ack.mailbox)?))
+        .to(Mailbox::new(None, address(ack.to)?))
+        .subject(subject.replace("{n}", &number))
+        .message_id(Some(format!("<{id}@{}>", ack.reply_domain)))
+        .header(loop_tag(&id, signer))
+        .raw_header(header(HeaderName::new_from_ascii_str("Auto-Submitted"), "auto-replied"))
+        .raw_header(header(HeaderName::new_from_ascii_str("X-Auto-Response-Suppress"), "All"));
+    if let Some(to) = reply_to_of(ack.mailbox, ack.reply_domain, ack.reply_address, ack.conversation, signer)? {
+        builder = builder.reply_to(to);
+    }
+    let in_reply_to = ack.in_reply_to.and_then(message_id_of);
+    if let Some(received) = in_reply_to {
+        builder = builder.in_reply_to(received.to_owned());
+    }
+    let references = references_of(ack.references, in_reply_to);
+    if !references.is_empty() {
+        builder = builder.references(references.join(" "));
+    }
+    let body = format!("{}\r\n{BRAND}\r\n", body.replace("{n}", &number));
+    let message = builder.singlepart(SinglePart::plain(body)).map_err(|_| ComposeError::Build)?;
+    Ok(ComposedEmail { raw: message.formatted() })
+}
