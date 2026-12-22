@@ -89,8 +89,9 @@ async fn issue(pool: &PgPool, agent: AgentId, serie: u8) -> R<()> {
 
 /// Régénérer les codes exige une ré-authentification récente de la session et la consomme (P0-T8b4c2) ; l'agent est
 /// prévenu par email.
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_regeneration_needs_reauth(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_regeneration_needs_reauth() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     issue(&pool, id, 1).await?;
     assert!(!regenerate(&pool, id, 2, false).await?, "sans ré-authentification");
@@ -132,8 +133,9 @@ async fn consume_from(
     Ok(found)
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_codes_stored_hashed(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_codes_stored_hashed() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     issue(&pool, id, 1).await?;
     let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT code_hash FROM agent_recovery_codes ORDER BY code_hash")
@@ -150,8 +152,9 @@ async fn ac_p0_t8b_recovery_codes_stored_hashed(pool: PgPool) -> R<()> {
 }
 
 /// AC-AUTH-4 : un code ne fonctionne qu'une fois, même pour deux usages simultanés.
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_code_single_use(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_code_single_use() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     issue(&pool, id, 1).await?;
     let code = [16u8; 16];
@@ -173,8 +176,9 @@ async fn ac_p0_t8b_recovery_code_single_use(pool: PgPool) -> R<()> {
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_regeneration_invalidates_old(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_regeneration_invalidates_old() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     issue(&pool, id, 1).await?;
     issue(&pool, id, 2).await?;
@@ -194,8 +198,9 @@ async fn ac_p0_t8b_recovery_regeneration_invalidates_old(pool: PgPool) -> R<()> 
 
 /// Un code ouvre une session « recovery » de 15 min, révoque les autres sessions de l'agent (appareil perdu ou code
 /// volé), prévient l'agent par l'outbox et s'inscrit à l'audit, sans donnée personnelle.
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_code_revokes_sessions_audited_and_notified(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_code_revokes_sessions_audited_and_notified() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     let other = agent(&pool, "autre@example.org").await?;
     issue(&pool, id, 1).await?;
@@ -245,8 +250,9 @@ async fn ac_p0_t8b_recovery_code_revokes_sessions_audited_and_notified(pool: PgP
 /// Demande de l'architecte (relecture de #45) : les codes émis en fin d'enrôlement vont à l'agent que crée
 /// l'invitation acceptée (`NewAgent`, preuve rendue par `agents::create_with_passkey`), jamais à un agent désigné par la
 /// requête. Qu'on ne puisse ni fabriquer ni copier cette preuve : `ac_p0_t8b_recovery_codes_owner_from_proof` (testkit).
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_codes_issued_at_enrolment(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_codes_issued_at_enrolment() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let admin = agent(&pool, "admin@example.org").await?;
     sqlx::query("UPDATE agents SET role = 'admin'").execute(&mut *owner(&pool).await?).await?;
     let invited = EmailAddress::parse("invitee@example.org")?;
@@ -271,8 +277,9 @@ async fn ac_p0_t8b_recovery_codes_issued_at_enrolment(pool: PgPool) -> R<()> {
 
 /// Demande de l'architecte (relecture de #47) : comme la connexion par passkey, la connexion par code révoque la session
 /// déjà présente dans ce navigateur, même celle d'un autre agent (poste partagé), dans la même transaction.
-#[sqlx::test]
-async fn ac_p0_t8b_recovery_login_revokes_browser_session(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p0_t8b_recovery_login_revokes_browser_session() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = agent(&pool, "aicha@example.org").await?;
     let other = agent(&pool, "autre@example.org").await?;
     issue(&pool, id, 1).await?;

@@ -104,8 +104,9 @@ async fn state(pool: &PgPool, id: ConversationId) -> TestResult<(String, Option<
     .await?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_macro_actions_applied_once_for_the_author(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_applied_once_for_the_author() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let (active, archived) = (tag(&pool, "ecran", false).await?, tag(&pool, "ancien", true).await?);
     let actions = MacroActions::parse(&[&active, &archived], Some("me"), Some("resolve"))?;
@@ -133,8 +134,9 @@ async fn ac_p1_t12_macro_actions_applied_once_for_the_author(pool: PgPool) -> Te
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_macro_actions_skipped_for_a_disabled_author(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_skipped_for_a_disabled_author() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let actions = MacroActions::parse(&[], Some(OTHER), Some("resolve"))?;
     let message = queued(&pool, id, &actions).await?;
@@ -147,8 +149,9 @@ async fn ac_p1_t12_macro_actions_skipped_for_a_disabled_author(pool: PgPool) -> 
 }
 
 /// Auteur passé observateur avant l'exécution : aucun droit de tri, rien n'est fait.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_macro_actions_skipped_for_a_viewer_author(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_skipped_for_a_viewer_author() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let actions = MacroActions::parse(&[], Some("me"), Some("resolve"))?;
     let message = queued(&pool, id, &actions).await?;
@@ -160,8 +163,9 @@ async fn ac_p1_t12_macro_actions_skipped_for_a_viewer_author(pool: PgPool) -> Te
 }
 
 /// Report : la demande est reportée de la durée choisie, à partir de l'exécution.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t12_macro_actions_snooze_from_execution(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_snooze_from_execution() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let id = fixture(&pool).await?;
     let actions = MacroActions::parse(&[], None, Some("snooze:3600"))?;
     let message = queued(&pool, id, &actions).await?;

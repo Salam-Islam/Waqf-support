@@ -41,8 +41,9 @@ async fn session(pool: &PgPool, disabled: bool) -> R<(sqlx::pool::PoolConnection
     Ok((conn, hash))
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_background_request_never_records_activity(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_background_request_never_records_activity() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (mut conn, hash) = session(&pool, false).await?;
     let interval = limits::SESSION_TOUCH_INTERVAL;
     let at = later(interval * 2)?;
@@ -58,8 +59,9 @@ async fn ac_p1_t11_background_request_never_records_activity(pool: PgPool) -> R 
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t11_disabled_agent_activity_never_recorded(pool: PgPool) -> R {
+#[tokio::test]
+async fn ac_p1_t11_disabled_agent_activity_never_recorded() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
     let (mut conn, hash) = session(&pool, true).await?;
     let at = later(limits::SESSION_TOUCH_INTERVAL * 2)?;
     let found = sessions::find_for(&mut conn, &hash, at, Activity::Agent).await?;

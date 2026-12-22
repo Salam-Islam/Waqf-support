@@ -56,8 +56,9 @@ fn listed(found: Option<AddressHistory>) -> TestResult<Page> {
     }
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_history_is_bounded_and_paginated() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let page = usize::from(limits::HISTORY_PAGE_MAX);
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     let widget = provisional(&pool, "Inconnu", "NADIA@example.org").await?;
@@ -110,8 +111,9 @@ async fn ac_p1_t15_history_is_bounded_and_paginated(pool: PgPool) -> TestResult 
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_history_of_unverified_contact_is_count_only(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_history_of_unverified_contact_is_count_only() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     conversation(&pool, &nadia, "secret-de-la-fiche", 2).await?;
     conversation(&pool, &nadia, "autre-secret", 3).await?;
@@ -123,8 +125,9 @@ async fn ac_p1_t15_history_of_unverified_contact_is_count_only(pool: PgPool) -> 
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t15_history_cursor_is_stable_on_ties_and_new_arrivals(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t15_history_cursor_is_stable_on_ties_and_new_arrivals() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let page = usize::from(limits::HISTORY_PAGE_MAX);
     let nadia = with_email(&pool, "Nadia", "nadia@example.org").await?;
     // `page + 5` demandes reçues au même instant : seul l'identifiant les départage.

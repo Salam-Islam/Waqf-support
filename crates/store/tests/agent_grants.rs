@@ -26,8 +26,9 @@ async fn seed(pool: &PgPool) -> sqlx::Result<()> {
 }
 
 /// Les droits relus en base donnent, par `domain::rights`, les droits attendus ; un droit échu ne compte plus.
-#[sqlx::test]
-async fn ac_p5_t14_grants_read_back(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_grants_read_back() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     let inserted = as_role(
@@ -55,8 +56,9 @@ async fn ac_p5_t14_grants_read_back(pool: PgPool) -> R<()> {
 }
 
 /// La base refuse un droit qu'on se donne, une date de fin sur un autre droit, et une durée hors de 1 à 90 jours.
-#[sqlx::test]
-async fn ac_p5_t14_grants_schema_constraints(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_grants_schema_constraints() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     let refused: [&'static str; 5] = [
@@ -91,8 +93,9 @@ async fn ac_p5_t14_grants_schema_constraints(pool: PgPool) -> R<()> {
 }
 
 /// G9 : une invitation au rôle propriétaire n'existe que sans créateur (commande du serveur), jamais créée par un compte.
-#[sqlx::test]
-async fn ac_p5_t14_owner_invitation_only_without_creator(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_owner_invitation_only_without_creator() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     let mut conn = pool.acquire().await?;
     let by_account = "INSERT INTO agent_invitations (token_hash, email, role, created_by, expires_at)
@@ -108,8 +111,9 @@ async fn ac_p5_t14_owner_invitation_only_without_creator(pool: PgPool) -> R<()> 
 }
 
 /// Un propriétaire est lu en base comme tel et traite les conversations : il est assignable et nommable dans le filtre.
-#[sqlx::test]
-async fn ac_p5_t14_owner_read_and_assignable(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p5_t14_owner_read_and_assignable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     seed(&pool).await?;
     sqlx::query("UPDATE agents SET role = 'owner' WHERE id = $1::uuid").bind(ADMIN).execute(&pool).await?;
     let mut conn = pool.acquire().await?;

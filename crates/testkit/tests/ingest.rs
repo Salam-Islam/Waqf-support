@@ -127,8 +127,9 @@ async fn status(pool: &PgPool, id: ConversationId) -> TestResult<String> {
     Ok(sqlx::query_scalar(sql).bind(id.to_string()).fetch_one(pool).await?)
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_commit_is_atomic(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_commit_is_atomic() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 1).await?;
     let p = inbound.first().ok_or("email stocké")?;
@@ -159,8 +160,9 @@ async fn ac_p1_t5_commit_is_atomic(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_same_key_twice_one_message(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_same_key_twice_one_message() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 2).await?;
     let (Some(first), Some(second)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
@@ -179,8 +181,9 @@ async fn ac_p1_t5_same_key_twice_one_message(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_duplicate_kept_not_dropped(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_duplicate_kept_not_dropped() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 2).await?;
     let (Some(first), Some(second)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
@@ -198,8 +201,9 @@ async fn ac_p1_t5_duplicate_kept_not_dropped(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_email_meta_checks(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_email_meta_checks() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 1).await?;
     let p = inbound.first().ok_or("email stocké")?;
@@ -239,8 +243,9 @@ async fn ac_p1_t5_email_meta_checks(pool: PgPool) -> TestResult {
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_effects_applied_by_decide(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_effects_applied_by_decide() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 4).await?;
     let junk = stored(&pool, "junk", 2).await?;
@@ -285,8 +290,9 @@ async fn ac_p1_t5_effects_applied_by_decide(pool: PgPool) -> TestResult {
 /// EMAIL §3, étape 2 : le `Message-ID` d'une réponse que nous avons envoyée (`<id du message>@<reply_domain>`)
 /// rattache la réponse du contact, même sans adresse signée ni numéro dans le sujet. Un autre domaine, un identifiant
 /// inconnu ou mal formé ne rattachent rien et ne font pas échouer la lecture.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_thread_index_knows_our_sent_message_ids(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_thread_index_knows_our_sent_message_ids() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     const REPLY: &str = "0190a8f0-0000-7000-8000-0000000000e1";
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 1).await?;
@@ -320,8 +326,9 @@ async fn ac_p1_t5_thread_index_knows_our_sent_message_ids(pool: PgPool) -> TestR
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t5_thread_index_reads_known(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t5_thread_index_reads_known() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 1).await?;
     let p = inbound.first().ok_or("email stocké")?;
@@ -358,8 +365,9 @@ async fn languages(pool: &PgPool, id: ConversationId) -> TestResult<(Option<Stri
     Ok((conversation.bind(id.to_string()).fetch_one(pool).await?, messages.bind(id.to_string()).fetch_all(pool).await?))
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 2).await?;
     let (Some(a), Some(b)) = (inbound.first(), inbound.get(1)) else { return Err("deux emails".into()) };
@@ -380,8 +388,9 @@ async fn ac_p1_t13c_reception_sets_the_language_of_a_new_request(pool: PgPool) -
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t13c_language_is_filled_once_and_never_flips(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t13c_language_is_filled_once_and_never_flips() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 5).await?;
     let [a, b, c, d, e] = inbound.as_slice() else { return Err("cinq emails".into()) };
@@ -410,8 +419,9 @@ async fn ac_p1_t13c_language_is_filled_once_and_never_flips(pool: PgPool) -> Tes
     Ok(())
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t13c_automatic_email_does_not_set_the_language(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t13c_automatic_email_does_not_set_the_language() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 3).await?;
     let (Some(a), Some(b), Some(c)) = (inbound.first(), inbound.get(1), inbound.get(2)) else {
@@ -432,8 +442,9 @@ async fn ac_p1_t13c_automatic_email_does_not_set_the_language(pool: PgPool) -> T
 /// P1-T13c3 : quand la réception fixe la langue d'une demande, elle le dit dans le journal de la demande
 /// (`LanguageChanged`, au nom du système), une seule fois : à l'ouverture, ou par le premier message concluant. Une
 /// langue inconnue ou déjà fixée n'écrit rien. La version suit, comme pour toute décision.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p1_t13c_reception_records_the_language_event(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p1_t13c_reception_records_the_language_event() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app_pool(&pool).await?;
     let inbound = stored(&pool, "inbox", 4).await?;
     let [a, b, c, d] = inbound.as_slice() else { return Err("quatre emails".into()) };

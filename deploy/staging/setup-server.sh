@@ -21,12 +21,12 @@ set -euo pipefail
 . /etc/os-release
 [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || { echo "Ce script est prévu pour Debian 13 seulement." >&2; exit 1; }
 
-readonly COSIGN_VERSION=3.1.6
-# Sommes SHA-256 des paquets de CETTE version, relevées une fois (9 déc. 2026) et relues dans la PR. Changer de version
+readonly COSIGN_VERSION=3.1.7
+# Sommes SHA-256 des paquets de CETTE version, relevées le 22 déc. 2026 (version 3.1.7, égales au fichier de sommes de la release) et relues dans la PR. Changer de version
 # impose de changer les trois lignes : le test ac_p0_t9c_server_cosign_matches_ci et le script refusent sinon.
-readonly COSIGN_SUMS_FOR=3.1.6
-readonly COSIGN_SHA256_AMD64=ad32dc7a46ca449109a07180d2d0f44b1b462dce82b09337f626c0afca87601c
-readonly COSIGN_SHA256_ARM64=3fb7e85a5b1576bbb4daf2c30634893c45883e564e130da36e8b363034cee12a
+readonly COSIGN_SUMS_FOR=3.1.7
+readonly COSIGN_SHA256_AMD64=65a67257b2916e20172687e38fdf4798eeab759c49c69eb6d767cb156121f196
+readonly COSIGN_SHA256_ARM64=c6c9b7d4038cfe1ef35bbbd399b6584b62dac7bce8c358addb9a5c6802398169
 readonly DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 export DEBIAN_FRONTEND=noninteractive
 # Dossier de ce script : les fichiers posés sur le serveur (pare-feu, filtre de sortie, unités) viennent d'à côté.

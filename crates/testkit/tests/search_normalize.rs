@@ -53,8 +53,9 @@ fn sample(strategy: impl Strategy<Value = String>, count: usize) -> TestResult<V
     (0..count).map(|_| Ok(strategy.new_tree(&mut runner).map_err(|e| e.to_string())?.current())).collect()
 }
 
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t5_sql_normalize_matches_code_on_samples(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_sql_normalize_matches_code_on_samples() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let arabic = proptest::collection::vec(
         prop_oneof![proptest::char::range('\u{0600}', '\u{06FF}'), Just(' '), Just('\u{0640}'), blank_or_invisible(),],
         0..48,
@@ -126,8 +127,9 @@ fn known_gap(c: char) -> bool {
 
 /// Tout Unicode (hors substituts), chaque caractère seul, entre deux lettres, et après Σ (le sigma final dépend de ses
 /// voisins) : même sortie, sauf les écarts de `KNOWN_GAPS`, qui doivent encore différer.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t5_sql_normalize_matches_code_per_char(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t5_sql_normalize_matches_code_per_char() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let all: Vec<char> = ('\u{1}'..=char::MAX).collect();
     for chunk in all.chunks(65_536) {
         let same: Vec<char> = chunk.iter().copied().filter(|c| !known_gap(*c)).collect();

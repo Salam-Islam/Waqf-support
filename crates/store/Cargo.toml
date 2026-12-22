@@ -28,7 +28,8 @@ tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 [dev-dependencies]
 # Capacités pour les tests (`Principal` réservé à l'authentification et à `testkit`).
 testkit = { path = "../testkit", version = "0.0.0" }
-# Tests d'intégration : une base jetable par test (`#[sqlx::test]`), migrations de `migrations/`. Sans TLS (base locale).
+# Tests d'intégration : une base jetable par test (`testkit::db`, copie de la base modèle migrée ; `#[sqlx::test]` pour
+# les tests qui jouent les migrations eux-mêmes). Sans TLS (base locale).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 # Écritures parallèles (audit, acceptation concurrente d'une invitation).
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "time"] }

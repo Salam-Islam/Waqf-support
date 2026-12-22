@@ -4,15 +4,15 @@ mod common;
 
 use common::{CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, as_role, sqlstate};
 use domain::mailbox::SecretName;
-use sqlx::PgPool;
 
 const INSERT: &str =
     "INSERT INTO mailboxes (address, reply_domain, imap_host, imap_port, smtp_host, smtp_port, secret_ref)
     VALUES ($1, 'example.org', 'imap.example.org', 993, 'smtp.example.org', 465, $2)";
 
 /// Le nom de secret accepté en SQL est exactement celui qu'accepte `SecretName` : ni traversée, ni divergence.
-#[sqlx::test]
-async fn ac_p1_t1_secret_name_matches_database(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p1_t1_secret_name_matches_database() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let long = "a".repeat(64);
     let too_long = "a".repeat(65);
     let names = [
@@ -47,8 +47,9 @@ async fn ac_p1_t1_secret_name_matches_database(pool: PgPool) -> sqlx::Result<()>
 
 /// Dossier « Envoyés » (0018) : nom borné et sans caractère de contrôle comme `junk_folder` ; absent par défaut
 /// (contrôle impossible). Depuis 0020, seul le propriétaire du schéma le règle (voir le test des droits).
-#[sqlx::test]
-async fn ac_p1_t9c_sent_folder_checks(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p1_t9c_sent_folder_checks() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let default: Option<String> = sqlx::query_scalar("SELECT sent_folder FROM mailboxes").fetch_one(&pool).await?;
     assert_eq!(default, None);
@@ -71,8 +72,9 @@ async fn ac_p1_t9c_sent_folder_checks(pool: PgPool) -> sqlx::Result<()> {
 /// Audit du 7 déc. (S3) : l'application web ne peut ni créer une boîte ni changer où elle se connecte, avec quel
 /// secret, ni à qui elle fait confiance pour l'authentification : sinon un web compromis redirige le mot de passe
 /// de la boîte vers son serveur. Elle n'écrit que les curseurs de relève.
-#[sqlx::test]
-async fn ac_p1_t1_mailbox_config_not_writable_by_app_rw(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p1_t1_mailbox_config_not_writable_by_app_rw() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let mut conn = pool.acquire().await?;
     let denied = Some(INSUFFICIENT_PRIVILEGE.to_string());
@@ -97,8 +99,9 @@ async fn ac_p1_t1_mailbox_config_not_writable_by_app_rw(pool: PgPool) -> sqlx::R
     Ok(())
 }
 
-#[sqlx::test]
-async fn ac_p1_t1_mailbox_cursor_checks(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p1_t1_mailbox_cursor_checks() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let check = Some(CHECK_VIOLATION.to_string());
     // (requête, accepté ?)
@@ -130,8 +133,9 @@ async fn ac_p1_t1_mailbox_cursor_checks(pool: PgPool) -> sqlx::Result<()> {
 
 /// `app_rw` avance les curseurs de relève et lit les boîtes, rien d'autre (0020) : ni création, ni réglage, ni
 /// identifiant, ni adresse, ni suppression.
-#[sqlx::test]
-async fn ac_p1_t1_mailbox_app_rw_privileges(pool: PgPool) -> sqlx::Result<()> {
+#[tokio::test]
+async fn ac_p1_t1_mailbox_app_rw_privileges() -> sqlx::Result<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let mut conn = pool.acquire().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support.imap").execute(&pool).await?;
     let allowed = [
@@ -158,8 +162,9 @@ async fn ac_p1_t1_mailbox_app_rw_privileges(pool: PgPool) -> sqlx::Result<()> {
 }
 
 /// P1-T2 : seules les boîtes activées sont relevées, lues en types du domaine.
-#[sqlx::test]
-async fn ac_p1_t2_enabled_mailboxes_typed(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::test]
+async fn ac_p1_t2_enabled_mailboxes_typed() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
     for (address, secret, enabled) in [
         ("on@example.org", "mailbox-on.imap", true),
         ("off@example.org", "mailbox-off", false),
@@ -182,8 +187,9 @@ async fn ac_p1_t2_enabled_mailboxes_typed(pool: PgPool) -> Result<(), Box<dyn st
 }
 
 /// P1-T3a : le serveur de confiance d'une boîte a la forme d'`AuthservId` en base, et `enabled` le rend typé.
-#[sqlx::test]
-async fn ac_p1_t3_mailbox_authserv_id_checked(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::test]
+async fn ac_p1_t3_mailbox_authserv_id_checked() -> Result<(), Box<dyn std::error::Error>> {
+    let (pool, _db) = testkit::db::fresh().await?;
     sqlx::query(INSERT).bind("support@example.org").bind("mailbox-support").execute(&pool).await?;
     let set = "UPDATE mailboxes SET authserv_id = $1";
     for (value, accepted) in
