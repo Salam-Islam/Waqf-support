@@ -588,6 +588,8 @@ CREATE TABLE reply_files (
   created_at      timestamptz NOT NULL
 );
 -- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
+-- Index : reply_files_draft (conversation_id, agent_id) WHERE message_id IS NULL ; reply_files_blob (blob_sha256) ;
+-- reply_files_message (message_id) WHERE message_id IS NOT NULL (0068, P1-T7d3 : fichiers envoyés lus sous leur réponse).
 -- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
 -- (déclencheur `reply_files_deleted`).
 
