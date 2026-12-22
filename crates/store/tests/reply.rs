@@ -590,8 +590,8 @@ async fn ac_p2_t4_bounce_settle_needs_the_last_line_still_unknown() -> TestResul
         ("UPDATE outbox SET send_error = 'smtp_permanent'", "UPDATE outbox SET send_error = 'unknown_result'"),
         (
             "INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient, dead_at, send_error, created_at)
-             SELECT kind, 'renvoi', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
-            "DELETE FROM outbox WHERE idempotency_key = 'renvoi'",
+             SELECT kind, 'send_email:0:2', payload, message_id, recipient, now(), 'unknown_result', created_at + interval '1 minute' FROM outbox",
+            "DELETE FROM outbox WHERE idempotency_key = 'send_email:0:2'",
         ),
     ] {
         sqlx::query(change).execute(&pool).await?;
