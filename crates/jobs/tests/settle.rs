@@ -163,6 +163,103 @@ async fn ac_p1_t9_settle_after_client_message_keeps_request_open() -> TestResult
     Ok(())
 }
 
+const AGENT: &str = "0190a8f0-0000-7000-8000-00000000000a";
+
+/// Actions d'une macro jointes à la réponse : « m'assigner » et « résoudre ».
+async fn with_actions(pool: &PgPool) -> TestResult {
+    sqlx::query(
+        "INSERT INTO reply_actions (message_id, agent_id, assign, status) VALUES ($1::uuid, $2::uuid, 'me', 'resolve')",
+    )
+    .bind(MESSAGE)
+    .bind(AGENT)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// (statut, agent assigné) de la demande.
+async fn triage(pool: &PgPool) -> Result<(String, Option<String>), Error> {
+    Ok(sqlx::query_as("SELECT status::text, assignee_id::text FROM conversations").fetch_one(pool).await?)
+}
+
+/// Audit du 22 déc. 2026 (B7, T4) : « Envoyés » confirme l'envoi, les actions de la macro s'appliquent comme après un
+/// envoi noté tout de suite, une seule fois.
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_run_when_sent_folder_confirms() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    with_actions(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let folder = Folder::new(vec![Ok(true)]);
+    assert_eq!(settle(&app, &folder, T0 + 61 * SECOND).await?, Settled { found: 1, absent: 0, deferred: 0 });
+    let done = ("resolved".to_owned(), Some(AGENT.to_owned()));
+    assert_eq!(triage(&pool).await?, done);
+    // L'équipe reprend la demande : le passage suivant ne rejoue rien.
+    sqlx::query(
+        "UPDATE conversations SET status = 'open', status_by_kind = NULL, status_by_agent = NULL, assignee_id = NULL",
+    )
+    .execute(&pool)
+    .await?;
+    settle(&app, &folder, T0 + 121 * SECOND).await?;
+    assert_eq!(triage(&pool).await?, ("open".to_owned(), None));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T4) : le travailleur s'est arrêté entre « envoyée » et les actions. Elles sont reprises au
+/// passage suivant, sauf si la réponse n'est pas partie ou est partie depuis plus d'un jour.
+#[tokio::test]
+async fn ac_p1_t12_macro_actions_resumed_after_a_stop() -> TestResult {
+    let day = 86_400 * SECOND;
+    for (delivery, at, resumed) in
+        [("sent", T0 + day - SECOND, true), ("sent", T0 + day + SECOND, false), ("failed", T0 + SECOND, false)]
+    {
+        let (pool, _db) = testkit::db::fresh().await?;
+        fixture(&pool).await?;
+        with_actions(&pool).await?;
+        sqlx::query("UPDATE messages SET delivery = $1::message_delivery").bind(delivery).execute(&pool).await?;
+        sqlx::query(
+            "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, at)
+             SELECT conversation_id, 'PublicReplySent', jsonb_build_object('message_id', id), 'system',
+                    'epoch'::timestamptz + $1 * interval '1 microsecond' FROM messages",
+        )
+        .bind(T0)
+        .execute(&pool)
+        .await?;
+        let app = app_pool(&pool).await?;
+        settle(&app, &Folder::new(vec![Err(SourceError::Unavailable)]), at).await?;
+        let want = if resumed { ("resolved".to_owned(), Some(AGENT.to_owned())) } else { ("open".to_owned(), None) };
+        assert_eq!(triage(&pool).await?, want, "{delivery} {at}");
+    }
+    Ok(())
+}
+
+/// Un collègue s'est assigné la demande pendant que l'envoi était inconnu : la macro ne la lui reprend pas.
+#[tokio::test]
+async fn ac_p1_t12_macro_assignment_yields_to_a_later_one() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool).await?;
+    with_actions(&pool).await?;
+    let other = "0190a8f0-0000-7000-8000-00000000000b";
+    sqlx::query(
+        "INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'Bilal', 'agent')",
+    )
+    .bind(other)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE conversations SET assignee_id = $1::uuid").bind(other).execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO conversation_events (conversation_id, type, payload, actor_kind, actor_id)
+         SELECT id, 'Assigned', jsonb_build_object('agent_id', $1), 'agent', $1::uuid FROM conversations",
+    )
+    .bind(other)
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    settle(&app, &Folder::new(vec![Ok(true)]), T0 + 61 * SECOND).await?;
+    assert_eq!(triage(&pool).await?, ("resolved".to_owned(), Some(other.to_owned())));
+    Ok(())
+}
+
 /// Trois contrôles à 1, 5 et 15 minutes de la fin de la ligne, pas avant. Jamais trouvé : le message reste en échec,
 /// la ligne reste `unknown_result`, et RIEN n'est renvoyé (ni nouvelle ligne d'outbox) : c'est un humain qui décide.
 #[tokio::test]

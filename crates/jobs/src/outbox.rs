@@ -373,7 +373,21 @@ impl Settled {
 /// AUCUN renvoi n'est déclenché : c'est un humain qui décide. Une boîte en erreur n'est plus sollicitée pendant ce passage.
 /// `connect` ouvre la source IMAP d'une boîte (elle lit son secret) ; l'identifiant cherché est celui que l'application
 /// a écrit (`<message>@domaine-de-réponse`), reparsé avant d'entrer dans la commande IMAP.
+/// Puis les actions de macro des réponses parties, pas encore exécutées, sont reprises (`macro_actions::catch_up`) :
+/// celles que ce passage vient de confirmer, et celles d'un travailleur arrêté juste après « envoyée ».
 pub async fn settle_unknown<L, F>(pool: &PgPool, connect: F, now: Timestamp) -> Result<Settled, OutboxError>
+where
+    L: SentLookup + Send,
+    F: Fn(&MailboxConfig) -> Result<L, SourceError> + Sync,
+{
+    let settled = settle_due(pool, connect, now).await;
+    if let Err(error) = crate::macro_actions::catch_up(pool, now).await {
+        tracing::warn!(%error, "actions de macro non reprises, nouvel essai au passage suivant");
+    }
+    settled
+}
+
+async fn settle_due<L, F>(pool: &PgPool, connect: F, now: Timestamp) -> Result<Settled, OutboxError>
 where
     L: SentLookup + Send,
     F: Fn(&MailboxConfig) -> Result<L, SourceError> + Sync,
