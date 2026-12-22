@@ -2972,6 +2972,44 @@ test("ac_p1_t12_macro_actions_queued_under_field_e2e", async ({ browser }, info)
   await context.close();
 });
 
+test("ac_p1_t12_macro_actions_stay_with_the_draft_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E9) : les actions d'une macro suivent le texte. Elles reviennent après F5 et après « Annuler
+  // l'envoi », partent avec la réponse renvoyée, et ne reviennent plus ensuite. Suit `ac_p1_t12_macro_actions_e2e`.
+  const number = replyableConversation("Actions gardées");
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  await tab.goto(`/c/WS-${number}`);
+  const field = tab.locator("#reply-body");
+  const chips = tab.locator("#reply-actions").getByRole("listitem");
+  await field.press("Control+k");
+  await tab.keyboard.type("heure pri");
+  await expect(tab.locator("#palette").getByRole("option", { name: "Changer l'heure de la prière" })).toHaveAttribute("aria-selected", "true");
+  await tab.keyboard.press("Enter");
+  await expect(chips).toHaveCount(3);
+  await tab.locator("#reply-actions").getByRole("button", { name: "Retirer Résoudre" }).click();
+  const kept = ["Étiquette Horaires×", "Assigner à moi×"];
+  await expect(chips).toHaveText(kept);
+  await tab.reload();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: /^Envoyer à / }).click();
+  const cancel = tab.locator("form[data-hide-after-ms]").getByRole("button");
+  await expect(cancel).toBeVisible();
+  await expect(chips).toHaveCount(0);
+  await cancel.click();
+  await expect(field).not.toHaveValue("");
+  await expect(chips).toHaveText(kept);
+  await tab.getByRole("button", { name: /^Envoyer à / }).click();
+  await expect(cancel).toBeVisible();
+  const queued = () => sql(`SELECT cardinality(r.tags) || ' ' || r.assign || ' ' || coalesce(r.status, '-') FROM reply_actions r
+                   JOIN messages m ON m.id = r.message_id JOIN conversations c ON c.id = m.conversation_id
+                   WHERE c.number = ${number} AND m.delivery = 'queued'`);
+  await expect.poll(queued).toBe("1 me -");
+  await tab.reload();
+  await expect(field).toHaveValue("");
+  await expect(chips).toHaveCount(0);
+  await context.close();
+});
+
 test("ac_p1_t20_profile_menu_with_keyboard", async ({ browser }, info) => {
   // Menu du profil au clavier, en arabe (RTL) : Entrée l'ouvre, Échap le ferme et rend le focus ; une langue choisie
   // recharge la page dans cette langue.

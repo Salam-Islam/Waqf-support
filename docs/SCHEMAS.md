@@ -404,7 +404,8 @@ qu'une fois la réponse notée « envoyée », donc après le délai d'annulatio
 droits à cet instant, par les mêmes commandes qu'à l'écran (`decide`). Une action devenue impossible est sautée sans bloquer
 l'email ; le statut est sauté aussi si le client a écrit, ou si un agent a choisi un statut, depuis la mise en file, et l'assignation si la demande a été assignée depuis.
 Si l'envoi est confirmé plus tard par « Envoyés », ou si le travailleur s'est arrêté juste après « envoyée », la tâche `controle_envoyes`
-les reprend chaque minute, jusqu'à un jour après l'envoi. Pendant l'écriture, le brouillon est
+les reprend chaque minute, jusqu'à un jour après l'envoi. Avant l'envoi, l'onglet garde les actions avec le texte : elles reviennent
+après un rechargement et après « Annuler l'envoi ». Pendant l'écriture, le brouillon est
 enregistré toutes les 5 secondes (`/c/{numéro}/draft`, table `drafts`).
 L'onglet dit quel brouillon il connaît (`seen`, l'instant de `updated_at`) : s'il y en a un plus récent, 409 avec ce texte,
 et rien n'est écrasé ni effacé. Cet instant avance toujours, même si l'horloge recule.

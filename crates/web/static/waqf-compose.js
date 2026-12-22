@@ -207,6 +207,24 @@
     if (!button || !area) return;
     if (store.set(keyOf("draft"), area.value) && store.set(keyOf("stale"), "1")) location.reload();
   });
+  // Actions de macro sous le champ (audit du 22 déc. 2026, E9) : gardées avec le texte, sous la forme que
+  // `waqf-palette.js` sait remettre (`queue`), et rattachées comme lui au bouton « Annuler l'envoi ».
+  const keepActions = (list) => {
+    const chips = Array.from(list.querySelectorAll("input"), (input) => ({
+      name: input.name,
+      value: input.value,
+      label: input.closest("li")?.querySelector("bdi")?.textContent ?? "",
+    }));
+    store.set(keyOf("actions"), chips.length > 0 ? JSON.stringify(chips) : "");
+  };
+  const showActions = (json) => {
+    if (!json) return;
+    try {
+      document.getElementById("reply-actions")?.dispatchEvent(new CustomEvent("restore", { detail: JSON.parse(json) }));
+    } catch {
+      // Valeur illisible : rien à remettre.
+    }
+  };
   // Réponse du serveur : `HX-Location` (page relue sans rechargement, P1-T20) veut dire « accepté » (réponse mise en
   // file, ou envoi annulé). Le texte gardé pour l'annulation est celui de la requête, pas celui du champ.
   const accepted = (ctx) => Boolean(ctx?.response && ctx.response.status < 300 && ctx.response.headers?.get("HX-Location"));
@@ -230,6 +248,7 @@
       area.value = "";
       refreshing = "sent";
       // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
+      store.set(keyOf("sent-actions"), store.get(keyOf("actions")) ?? "");
       const actions = document.getElementById("reply-actions");
       actions?.querySelector("ul")?.replaceChildren();
       if (actions) actions.hidden = true;
@@ -242,6 +261,8 @@
       if (sent) store.set(keyOf("focus"), "1");
       // Le texte annulé, suivi du brouillon en cours, revient tout de suite (une frappe pendant la relecture le suit).
       if (sent && area) area.value = store.get(keyOf("draft")) ?? "";
+      showActions(store.get(keyOf("sent-actions", `:${id}`)));
+      store.set(keyOf("sent-actions", `:${id}`), "");
       refreshing = "cancelled";
     }
   });
@@ -262,12 +283,16 @@
     const cancels = Array.from(document.querySelectorAll('form[data-hide-after-ms] input[name="message"]'), (i) => i.value);
     const pending = store.get(keyOf("sent"));
     const last = cancels.at(-1);
-    if (pending && last && !store.get(keyOf("sent", `:${last}`))) store.set(keyOf("sent", `:${last}`), pending);
+    if (pending && last && !store.get(keyOf("sent", `:${last}`))) {
+      store.set(keyOf("sent", `:${last}`), pending);
+      store.set(keyOf("sent-actions", `:${last}`), store.get(keyOf("sent-actions")) ?? "");
+    }
     store.set(keyOf("sent"), "");
-    const prefix = keyOf("sent", ":");
+    store.set(keyOf("sent-actions"), "");
+    const prefixes = [keyOf("sent", ":"), keyOf("sent-actions", ":")];
     for (const key of store.keys()) {
       const foreign = !key.includes(`:${owner()}:`);
-      const gone = key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length));
+      const gone = prefixes.some((prefix) => key.startsWith(prefix) && !cancels.includes(key.slice(prefix.length)));
       if (foreign || gone) store.set(key, "");
     }
     const stale = store.get(keyOf("stale"));
@@ -290,6 +315,9 @@
     const written = mine && !same(tab, saved) ? base.version : savedVersion;
     const text = mine ? tab : saved;
     if (area.value !== text) area.value = text;
+    // Les actions suivent leur texte : sans lui, elles s'appliqueraient à une autre réponse.
+    if (mine) showActions(store.get(keyOf("actions")));
+    else store.set(keyOf("actions"), "");
     lastSaved = same(text, saved) ? text : saved;
     lastVersion = formVersion();
     base.at = savedAt;
@@ -598,6 +626,8 @@
     attach(Array.from(event.dataTransfer.files));
   });
   document.addEventListener("DOMContentLoaded", () => {
+    const actions = document.querySelector("#reply-actions ul");
+    if (actions) new MutationObserver(() => keepActions(actions)).observe(actions, { childList: true });
     restoreDraft();
     syncPresence();
     for (const tools of document.querySelectorAll(".reply-tools, .reply-preview, .reply-attach")) tools.hidden = false;

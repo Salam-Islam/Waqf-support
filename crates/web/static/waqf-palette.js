@@ -271,6 +271,8 @@
       actions.hidden = queued.children.length === 0;
       return queued.children.length;
     }
+    // Page rechargée ou envoi annulé (`waqf-compose.js`) : les actions reviennent avec le texte.
+    actions?.addEventListener("restore", (event) => queue(event.detail));
 
     // Proposition (P1-T21d, CIBLE §7) : la réponse insérée reste en pointillé, avec « Modifier » et « Écarter » dessous,
     // tant que l'agent n'y a pas touché. Écarter (ou Ctrl Z jusqu'au texte d'avant) remet le texte et les actions d'avant
