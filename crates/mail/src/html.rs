@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ammonia::{Builder, UrlRelative};
 use domain::limits;
 
+use crate::html_copies;
+
 /// HTML sorti de [`sanitize`] : seul ce type peut être inséré tel quel dans une page (`|safe`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanHtml(String);
@@ -31,7 +33,7 @@ impl CleanHtml {
 pub enum Sanitized {
     /// `remote_images` : images distantes retirées ; `inline_images` : images `cid:` retirées en attendant P1-T7.
     Clean { html: CleanHtml, remote_images: u32, inline_images: u32 },
-    /// Au-delà de `EMAIL_HTML_MAX_KIB` ou `EMAIL_HTML_MAX_TAGS` : afficher le texte.
+    /// Au-delà de `EMAIL_HTML_MAX_KIB`, `EMAIL_HTML_MAX_TAGS` ou `EMAIL_HTML_MAX_COPIED_KIB` : afficher le texte.
     TooLarge,
 }
 
@@ -121,6 +123,11 @@ pub fn sanitize(html: &str) -> Sanitized {
     // nom de fichier. L'arabe n'en a pas besoin (ordre implicite).
     let html: String =
         html.chars().filter(|c| !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect();
+    // La taille de l'entrée ne borne pas celle du résultat : l'analyse HTML5 recopie dans chaque paragraphe la mise en
+    // forme restée ouverte. Après le retrait ci-dessus : le majorant lit le texte même que l'analyse lira.
+    if html_copies::copied_bytes(&html) > limits::EMAIL_HTML_MAX_COPIED_KIB * 1024 {
+        return Sanitized::TooLarge;
+    }
     let remote = Arc::new(AtomicU32::new(0));
     let inline = Arc::new(AtomicU32::new(0));
     let (remote_seen, inline_seen) = (Arc::clone(&remote), Arc::clone(&inline));
@@ -166,6 +173,10 @@ pub fn sanitize(html: &str) -> Sanitized {
         })
         .clean(&html)
         .to_string();
+    // Même limite pour la sortie : elle est nettoyée de nouveau à l'affichage, qui la refuserait.
+    if clean.len() > limits::EMAIL_HTML_MAX_KIB * 1024 {
+        return Sanitized::TooLarge;
+    }
     Sanitized::Clean {
         html: CleanHtml(clean),
         remote_images: remote.load(Ordering::Relaxed),

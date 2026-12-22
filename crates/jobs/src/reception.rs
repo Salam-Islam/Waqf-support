@@ -76,6 +76,11 @@ where
             Fetched::TooLarge { uid, size } => {
                 Recorded { uid: *uid, size: *size, outcome: Outcome::Rejected(RejectReason::TooLarge) }
             }
+            Fetched::Unreadable { uid } => {
+                let uid_validity = batch.uid_validity().get();
+                tracing::error!(%mailbox, ?folder, uid_validity, uid = uid.get(), "email présent dans la boîte mais jamais rendu par le serveur : dépassé, à lire dans la messagerie");
+                Recorded { uid: *uid, size: 0, outcome: Outcome::Unreadable }
+            }
             Fetched::Message { uid, raw } => {
                 let outcome = match check_raw_email(raw) {
                     Err(reason) => Outcome::Rejected(reason),
@@ -116,19 +121,30 @@ impl Backoff {
 }
 
 /// Un cycle : chaque dossier relevé jusqu'à un lot vide (au plus `INGEST_MAX_BATCHES_PER_CYCLE` lots), puis attente
-/// du nouveau dans la réception.
+/// du nouveau dans la réception. Un email que le serveur ne rend pas n'arrête que son dossier : l'autre est relevé, et
+/// le cycle finit en échec (nouvel essai après une attente croissante).
 async fn cycle<S, B>(source: &mut S, blobs: &B, pool: &PgPool, mailbox: &MailboxConfig) -> Result<(), IngestError>
 where
     S: InboundMailSource,
     B: BlobStore + Clone + Send + 'static,
 {
     let junk = mailbox.junk_folder.as_ref().map(|_| MailFolder::Junk);
+    let mut unreadable = false;
     for folder in [Some(MailFolder::Inbox), junk].into_iter().flatten() {
         for _ in 0..limits::INGEST_MAX_BATCHES_PER_CYCLE {
-            if ingest_once(source, blobs, pool, mailbox.id, folder).await?.fetched == 0 {
-                break;
+            match ingest_once(source, blobs, pool, mailbox.id, folder).await {
+                Ok(progress) if progress.fetched == 0 => break,
+                Ok(_) => {}
+                Err(IngestError::Source(SourceError::Unreadable)) => {
+                    unreadable = true;
+                    break;
+                }
+                Err(error) => return Err(error),
             }
         }
+    }
+    if unreadable {
+        return Err(SourceError::Unreadable.into());
     }
     Ok(source.wait_for_new(MailFolder::Inbox).await?)
 }

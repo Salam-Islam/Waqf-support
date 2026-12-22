@@ -87,12 +87,17 @@ pub enum Fetched {
         uid: ImapUid,
         size: u64,
     },
+    /// Présent dans la boîte, mais que le serveur ne rend toujours pas après `IMAP_UNREADABLE_PATIENCE`, alors qu'il
+    /// rend un email plus récent : dépassé, pour ne pas bloquer la boîte, et signalé.
+    Unreadable {
+        uid: ImapUid,
+    },
 }
 
 impl Fetched {
     pub fn uid(&self) -> ImapUid {
         match self {
-            Fetched::Message { uid, .. } | Fetched::TooLarge { uid, .. } => *uid,
+            Fetched::Message { uid, .. } | Fetched::TooLarge { uid, .. } | Fetched::Unreadable { uid } => *uid,
         }
     }
 }
@@ -133,7 +138,7 @@ impl FetchBatch {
         };
         let size = match &item {
             Fetched::Message { raw, .. } => raw.len(),
-            Fetched::TooLarge { .. } => 0,
+            Fetched::TooLarge { .. } | Fetched::Unreadable { .. } => 0,
         };
         let admitted = self.items.is_empty()
             || (self.items.len() < limits::INGEST_BATCH_MAX_MESSAGES
@@ -165,6 +170,9 @@ pub enum SourceError {
     FolderMissing,
     #[error("réponse du serveur de messagerie non conforme")]
     Protocol,
+    /// Un email présent dans la boîte n'est ni décrit ni rendu : rien n'est relevé après lui, nouvel essai plus tard.
+    #[error("email présent dans la boîte mais non rendu par le serveur de messagerie")]
+    Unreadable,
     /// L'UIDVALIDITY a changé depuis la relève : l'UID ne désigne plus le même email, rien n'est marqué.
     #[error("UIDVALIDITY changée depuis la relève")]
     UidValidityMismatch,
@@ -183,7 +191,7 @@ impl SourceError {
             Self::Unavailable => "unavailable",
             Self::AuthFailed => "auth_failed",
             Self::FolderMissing => "folder_missing",
-            Self::Protocol | Self::UidValidityMismatch => "protocol",
+            Self::Protocol | Self::Unreadable | Self::UidValidityMismatch => "protocol",
             Self::SecretUnavailable => "secret_unavailable",
             Self::TooMany => "too_many",
         }

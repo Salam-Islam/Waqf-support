@@ -132,6 +132,7 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
         SourceError::AuthFailed,
         SourceError::FolderMissing,
         SourceError::Protocol,
+        SourceError::Unreadable,
         SourceError::UidValidityMismatch,
         SourceError::SecretUnavailable,
         SourceError::TooMany,
@@ -139,6 +140,15 @@ fn ac_p2_t10_source_error_codes_carry_no_data() {
     .map(|e| e.code());
     assert_eq!(
         codes,
-        ["unavailable", "auth_failed", "folder_missing", "protocol", "protocol", "secret_unavailable", "too_many"]
+        [
+            "unavailable",
+            "auth_failed",
+            "folder_missing",
+            "protocol",
+            "protocol",
+            "protocol",
+            "secret_unavailable",
+            "too_many"
+        ]
     );
 }
