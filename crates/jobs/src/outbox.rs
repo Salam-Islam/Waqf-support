@@ -5,6 +5,7 @@
 //! résultats inconnus (T9c4b, EMAIL §4.4).
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use domain::ConversationPrefix;
 use domain::attachment::{FileKind, FileName, outgoing_kind};
@@ -190,7 +191,12 @@ where
         },
         Err(failure) => failure,
     };
-    let retry = failure.retry_after(claimed.attempts);
+    let due = Timestamp::from_unix_micros(claimed.due_us).map_err(|_| RepoError::Corrupt)?;
+    let retry = failure.reply_retry_after(claimed.attempts, now.duration_since(due).unwrap_or_default());
+    if matches!(failure, SendFailure::Auth { .. }) {
+        // Toutes les réponses de la boîte attendent : c'est à l'exploitant d'agir.
+        tracing::error!(code = %failure.error_code(), "mot de passe d'envoi refusé : corriger le secret de la boîte");
+    }
     tracing::warn!(code = %failure.error_code(), attempts = claimed.attempts, "envoi d'une réponse échoué");
     record_failure(pool, &claimed, &failure.error_code(), retry, now).await?;
     Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed })
@@ -317,6 +323,25 @@ fn prepare(
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })
+}
+
+/// Nom rendu par la sonde interne `/tasksz` quand des réponses attendent une boîte inutilisable (EMAIL §4.4).
+pub const BLOCKED: &str = "envoi_bloque";
+
+/// Dernier verdict publié par la boucle d'envoi, en mémoire seulement. Une base illisible garde le précédent.
+#[derive(Debug, Default)]
+pub struct Verdict(AtomicBool);
+
+impl Verdict {
+    /// Relit la file après un passage.
+    pub async fn refresh(&self, pool: &PgPool) -> Result<(), RepoError> {
+        self.0.store(send::blocked_by_mailbox(pool).await?, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// Bilan d'un passage de `settle_unknown`.

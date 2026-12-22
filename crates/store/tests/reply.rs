@@ -173,7 +173,7 @@ async fn ac_p1_t9b_recipient_frozen_at_queue() -> TestResult {
     .await?;
     let mut conn = pool.acquire().await?;
     let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
-    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1, due_us: 0 };
     let context = send::context(&mut conn, &claimed).await?.ok_or("contexte absent")?;
     assert_eq!(context.recipient.as_deref(), Some("nadia@example.net"));
     // Une ligne d'avant la migration n'a pas d'adresse figée. La base interdit désormais de la retirer : pour en
@@ -763,7 +763,7 @@ async fn ac_p1_t19c_preview_context_quotes_what_the_send_would_quote() -> TestRe
     let (id, message) = queued_reply(&pool).await?;
     let app = app_pool(&pool).await?;
     let outbox_id: String = sqlx::query_scalar("SELECT id::text FROM outbox").fetch_one(&pool).await?;
-    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1 };
+    let claimed = send::Claimed { outbox_id, message_id: message.to_string(), attempts: 1, due_us: 0 };
     // Le texte cité par l'aperçu, après avoir vérifié que l'envoi citerait le même.
     let quoted = || async {
         let mut conn = app.acquire().await?;

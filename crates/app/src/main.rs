@@ -387,11 +387,11 @@ async fn settle_unknown(pool: sqlx::PgPool, credentials_dir: PathBuf, mut pause:
 /// Les fichiers joints (P1-T7d2) sont relus dans `blob_dir` ; sans lui, une réponse avec fichier ne part pas.
 async fn send_replies(
     pool: sqlx::PgPool,
-    credentials_dir: PathBuf,
-    blob_dir: Option<PathBuf>,
+    (credentials_dir, blob_dir): (PathBuf, Option<PathBuf>),
     keys: Arc<mail::reply::ReplyKeys>,
     prefix: ConversationPrefix,
     origin: String,
+    verdict: Arc<jobs::outbox::Verdict>,
     mut pause: StopPause,
 ) -> Exit {
     use jobs::reception::Pause;
@@ -417,6 +417,9 @@ async fn send_replies(
                 tracing::error!(%error, "envoi des réponses : base illisible");
                 timed.failed(handled);
             }
+        }
+        if let Err(error) = verdict.refresh(&pool).await {
+            tracing::warn!(%error, "réponses bloquées non comptées : la surveillance garde le dernier état connu");
         }
         if let (_, Err(error)) =
             jobs::notices::run_batch(&pool, &origin, &prefix, &open, &web::SystemClock, || stop.stopping()).await
@@ -1057,6 +1060,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| ingest(pool.clone(), dir.clone(), pause);
         tasks.push(("releve", spawn_supervised("releve", start, pause.clone())));
     }
+    let sending = Arc::new(jobs::outbox::Verdict::default());
     match (config.send_replies, credentials_dir()) {
         (false, _) => {}
         (true, Some(dir)) => {
@@ -1069,9 +1073,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
             let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
             let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
+            let sending = sending.clone();
             let start = move |pause| {
-                let (dir, blobs) = (dir.clone(), blob_dir.clone());
-                send_replies(pool.clone(), dir, blobs, keys.clone(), prefix.clone(), origin.clone(), pause)
+                let (dirs, sending) = ((dir.clone(), blob_dir.clone()), sending.clone());
+                send_replies(pool.clone(), dirs, keys.clone(), prefix.clone(), origin.clone(), sending, pause)
             };
             tasks.push((SEND_TASK, spawn_supervised("envoi", start, pause.clone())));
         }
@@ -1118,7 +1123,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled };
+    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled, sending };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {

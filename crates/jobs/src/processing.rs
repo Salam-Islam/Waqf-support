@@ -208,7 +208,7 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     pending: &Pending,
 ) -> Result<(Done, RecipientToken), ProcessError> {
     let raw = get(blobs, pending.raw).await?.ok_or(ProcessError::BlobMissing)?;
-    let email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
+    let mut email = match mail::parse::parse(&raw, mailbox.authserv_id.as_ref(), &batch.protected) {
         ParseOutcome::Parsed(email) => email,
         ParseOutcome::Refused(reason) => {
             let sender = mail::parse::sender_hint(&raw);
@@ -250,7 +250,14 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     let html = match email.html.clone() {
         None => None,
         Some(received) => match mail::html::sanitize_apart(received).await {
-            Ok(Sanitized::Clean { html, .. }) => Some(html.into_string()),
+            Ok(Sanitized::Clean { html, .. }) => {
+                // Sans partie texte écrite, le corps est tiré du HTML nettoyé, jamais du HTML reçu : la recherche,
+                // l'extrait et la citation le lisent comme tout autre texte.
+                if email.text.as_deref().is_none_or(|text| text.trim().is_empty()) {
+                    email.text = Some(mail::html_text::text(&html));
+                }
+                Some(html.into_string())
+            }
             Ok(Sanitized::TooLarge) => None,
             Err(error) => {
                 tracing::error!(%error, inbound = pending.id(), "HTML non nettoyé : texte seul");

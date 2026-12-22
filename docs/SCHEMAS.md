@@ -258,6 +258,7 @@ Surveillance, en trois étages :
 - **Tâche bloquée** : chaque boucle bat quand elle se met en attente ; sans battement une heure après l'attente annoncée, `/tasksz`
   la nomme (`jobs::heartbeat`).
 - **Email perdu ou journal retouché** : `/tasksz` rend `canari_perdu`, `canari_en_panne`, `rapprochement_ecart`, `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne`, `audit_ecart` ou `empreinte_en_panne`.
+- **Réponses bloquées par leur boîte** (mot de passe ou chiffrement refusé) : `/tasksz` rend `envoi_bloque`.
 
 Limite à connaître : **rien ne lit encore `/tasksz` automatiquement**. L'alerte externe est prévue (P2-T7) ; aujourd'hui la sonde se
 lit à la main sur le serveur. L'empreinte d'audit est une option de la pile de staging (`compose.audit.yaml`, ajoutée par `deploy.sh` quand la configuration règle `audit_anchor_to`) : elle
@@ -290,7 +291,7 @@ sequenceDiagram
   T->>P: lire les emails du registre sans issue
   T->>P: inscrire le début de traitement (inbound_starts)
   T->>F: relire le brut (empreinte revérifiée)
-  T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé
+  T->>T: analyse MIME, authentification lue, langue lue, HTML nettoyé (et texte tiré de lui, sans partie texte)
   T->>D: classer, rattacher, décider (capacité CanIngest)
   D-->>T: événements à écrire
   T->>F: ranger les pièces jointes admises
@@ -376,6 +377,8 @@ sequenceDiagram
       O->>P: une transaction : message sent + PublicReplySent (CanRecordSend) ;<br/>« en attente », sauf si le client a écrit depuis la mise en file
     else échec temporaire
       O->>P: nouvelle tentative après 1, 5, 15 puis 60 min (5 essais au plus)
+    else boîte inutilisable (identifiants ou chiffrement refusés)
+      O->>P: même barème, puis un essai par heure pendant 24 h au plus ; /tasksz rend envoi_bloque
     else échec définitif
       O->>P: une transaction : message failed + PublicReplyFailed, la demande revient à « ouverte »
     else résultat inconnu

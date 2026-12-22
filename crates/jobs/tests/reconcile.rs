@@ -176,10 +176,10 @@ async fn ac_p2_t10_gap_is_logged_only_when_found() -> TestResult {
     let empty = Fake::new(Ok(Vec::new()));
     let done = pass(&app, |_: &MailboxConfig| Ok(Shared(&empty)), &clock(std::time::Duration::ZERO)?).await?;
     assert_eq!((done.reports, done.latest), (1, Latest::default()));
-    assert_eq!(capture.messages(gap), Vec::<support::Line>::new());
+    assert_eq!(capture.messages(gap), Vec::<support::capture::Line>::new());
     let fake = Fake::new(Ok(vec![1, 2]));
     pass(&app, |_: &MailboxConfig| Ok(Shared(&fake)), &clock(RECONCILE_PERIOD)?).await?;
-    let fields = |line: &support::Line| line.keys().cloned().collect::<Vec<_>>();
+    let fields = |line: &support::capture::Line| line.keys().cloned().collect::<Vec<_>>();
     let lines = capture.messages(gap);
     assert_eq!(
         lines.iter().map(fields).collect::<Vec<_>>(),
