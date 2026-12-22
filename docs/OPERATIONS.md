@@ -267,7 +267,7 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   « autres » (sinon démarrage refusé). Il contient des données personnelles. Durée de conservation : **sans limite pour l'instant** (décision du
   propriétaire du 8 déc. 2026, réglage à offrir ; SECURITY §7 prévoit 90 jours). Un brut purgé garde sa ligne dans `inbound_emails`, marquée dans
   `inbound_purges`, pour qu'une relecture de la boîte ne le ressuscite jamais. Côté boîte IMAP, les emails relevés y restent : leur rétention est P2-T16.
-- **Effacer un contact** (P2-T8b1, migration 0090) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
+- **Effacer un contact** (P2-T8b1, migration 0091) : l'effacement complet (fiche, adresses, textes, métadonnées, pièces jointes, outbox, bruts)
   existe dans le code (`store::erasure::erase`, droit D3) mais **aucun écran ne l'appelle encore** (P2-T8b2). La tâche `effacement` (lancée avec
   `traitement`, donc seulement avec `blob_dir`) copie chaque contact effacé dans `<blob_dir>/erasures.list` (identifiants seuls, 0600),
   supprime les fichiers effacés qui ne servent plus, et **rejoue la liste à chaque passage** : après une restauration de la base, tout contact

@@ -1,5 +1,5 @@
 //! Effacement d'un contact (P2-T8b, SPEC F-CONTACT-4, DATA_MODEL « Liste d'effacement RGPD »). La fonction SQL
-//! `erase_contact` (migration 0090) traite toute la liste dans la transaction de l'appel, qui écrit aussi la ligne
+//! `erase_contact` (migration 0091) traite toute la liste dans la transaction de l'appel, qui écrit aussi la ligne
 //! d'audit (identifiant du contact seulement, INV-11). Un effacement exige `CanErasePerson` (D3, ou le rejeu de la
 //! liste) ; la base n'ouvre ses droits à l'application que pour un contact effacé.
 //!

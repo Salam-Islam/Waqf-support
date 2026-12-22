@@ -192,7 +192,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "note_mentions", "INSERT SELECT"),
         ("app_ro", "note_mentions", "SELECT"),
         // Pièces jointes (P1-T7a, 0022) : rangées et lues ; seule la purge modifie une ligne (colonne `purged_at`).
-        // Effacement d'un contact (P2-T8b, 0090) : suppression limitée par `erasure_guard` aux pièces d'un contact effacé.
+        // Effacement d'un contact (P2-T8b, 0091) : suppression limitée par `erasure_guard` aux pièces d'un contact effacé.
         ("app_rw", "attachments", "DELETE SELECT"),
         // Fichiers joints à une réponse (P1-T7d1, 0060) : joints (colonnes listées), lus et retirés.
         ("app_rw", "reply_files", "DELETE SELECT"),
@@ -220,9 +220,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Copies déjà connues relevées sous un autre UID (P2-T10b, 0067) : inscrites et lues, jamais modifiées.
         ("app_rw", "inbound_copies", "INSERT SELECT"),
         // Bruts purgés (G7, 0027) : écrits par l'effacement d'un contact ; pour `app_rw`, seulement un brut d'un contact
-        // effacé (0090, `erasure_guard`).
+        // effacé (0091, `erasure_guard`).
         ("app_rw", "inbound_purges", "INSERT SELECT"),
-        // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0090) ; rien pour `app_ro`.
+        // Registre des contacts effacés et contenus à supprimer (P2-T8b, 0091) ; rien pour `app_ro`.
         ("app_rw", "contact_erasures", "INSERT SELECT"),
         ("app_rw", "erasure_blobs", "DELETE INSERT SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
@@ -329,7 +329,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversations", "UPDATE", mutable.to_string()),
         ("app_rw", "messages", "UPDATE", "delivery body_text body_new_text body_html_clean language".to_string()),
         ("app_rw", "agent_invitations", "UPDATE", "used_at".to_string()),
-        // Effacement d'un contact (P2-T8b, 0090) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.
+        // Effacement d'un contact (P2-T8b, 0091) : chacun limité par `erasure_guard` aux lignes d'un contact effacé.
         (
             "app_rw",
             "email_meta",
