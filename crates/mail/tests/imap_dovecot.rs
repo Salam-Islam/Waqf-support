@@ -263,3 +263,32 @@ async fn ac_p1_t9c_sent_lookup_missing_folder_is_an_error() -> TestResult {
     assert_eq!(source.has_message_id(&sent_id(0xe1)?).await, Err(SourceError::FolderMissing));
     Ok(())
 }
+
+// ---- P2-T10b : liste d'un dossier pour le rapprochement (EMAIL §4.7) ----
+
+/// La liste rend les emails arrivés depuis la veille, avec leur `Message-ID` normalisé (ou rien s'il manque), dans
+/// chaque dossier, sans rien marquer lu ; un email daté d'avant la période n'y est pas.
+#[tokio::test]
+async fn ac_p2_t10_imap_lists_recent_message_ids() -> TestResult {
+    use domain::ports::MailboxListing;
+    let mut boxes = Dovecot::open("reconcile-list").await?;
+    let old = b"Message-ID: <old@example.net>\r\nSubject: vieux\r\n\r\nSalam".as_slice();
+    boxes.admin.append("INBOX", None, Some("\"01-Jan-2020 00:00:00 +0000\""), old).await?;
+    let with_id =
+        boxes.deposit(MailFolder::Inbox, b"Message-ID: <Abc@Example.NET>\r\nSubject: a\r\n\r\nSalam".to_vec()).await?;
+    let without = boxes.deposit(MailFolder::Inbox, b"Subject: sans identifiant\r\n\r\nSalam".to_vec()).await?;
+    let junk = boxes.deposit(MailFolder::Junk, b"Message-ID: <j@example.net>\r\n\r\nPromo".to_vec()).await?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let since =
+        domain::Timestamp::from_unix_micros(i64::try_from(now.as_micros())?)?.checked_sub(limits::RECONCILE_PERIOD)?;
+    let inbox = boxes.source.list_since(MailFolder::Inbox, since).await?;
+    let ids: Vec<_> = inbox.emails.iter().map(|(uid, id, _)| (*uid, id.clone())).collect();
+    assert_eq!(ids, [(with_id, Some("Abc@example.net".to_owned())), (without, None)]);
+    // La date d'arrivée (`INTERNALDATE`) est lue : ce dépôt date de moins d'une période.
+    assert!(inbox.emails.iter().all(|(_, _, arrived)| arrived.is_some_and(|at| at > since)), "{:?}", inbox.emails);
+    let junk_list = boxes.source.list_since(MailFolder::Junk, since).await?;
+    let ids: Vec<_> = junk_list.emails.iter().map(|(uid, id, _)| (*uid, id.clone())).collect();
+    assert_eq!(ids, [(junk, Some("j@example.net".to_owned()))]);
+    assert_eq!(boxes.seen(MailFolder::Inbox, with_id).await?, Some(false), "la liste ne marque rien lu");
+    Ok(())
+}

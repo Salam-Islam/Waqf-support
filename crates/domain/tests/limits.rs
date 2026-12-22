@@ -136,6 +136,25 @@ fn ac_p2_t10_hold_limits() {
     assert_eq!(limits::SEND_MODE_HOLD_MAX, 1000);
 }
 
+/// P2-T10b : bornes du rapprochement (EMAIL §4.7).
+#[test]
+fn ac_p2_t10_reconcile_limits() {
+    assert_eq!(limits::RECONCILE_PERIOD, std::time::Duration::from_hours(24));
+    assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
+    assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
+    assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
+    assert_eq!(limits::RECONCILE_UNPROCESSED_GRACE, std::time::Duration::from_hours(1));
+    assert_eq!(limits::RECONCILE_KEEP, std::time::Duration::from_hours(90 * 24));
+    assert_eq!(limits::RECONCILE_OVERLAP, std::time::Duration::from_hours(2));
+    assert_eq!(limits::RECONCILE_MAX_SPAN, std::time::Duration::from_hours(72));
+    assert_eq!(limits::RECONCILE_FETCH_BATCH, 200);
+    assert_eq!(limits::RECONCILE_PASS_BUDGET, std::time::Duration::from_mins(20));
+    assert_eq!(limits::RECONCILE_OVERDUE, std::time::Duration::from_hours(26));
+    assert!(limits::RECONCILE_OVERDUE > limits::RECONCILE_PERIOD, "le retard laisse passer une période");
+    assert!(limits::RECONCILE_OVERLAP > limits::RECONCILE_UNPROCESSED_GRACE, "la marge couvre la grâce");
+    assert!(limits::RECONCILE_PASS_BUDGET < limits::TASK_STALL_GRACE, "un passage tient dans le battement");
+}
+
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
 #[test]
 fn ac_p2_t4_auto_delays_match_spec() {

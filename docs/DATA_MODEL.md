@@ -283,6 +283,54 @@ CREATE TABLE canary_probes (
 -- app_rw : SELECT, DELETE, INSERT (mailbox_id, token_hash, sent_at : jamais une sonde déjà vue), UPDATE (seen_at, inbound_id).
 -- app_ro : id, mailbox_id, sent_at, seen_at (pas l'empreinte). Une sonde de plus de CANARY_PROBE_MAX_AGE (24 h) n'est plus reconnue.
 
+-- Rapprochement de chaque boîte avec le registre (P2-T10b, 0066, EMAIL §4.7) : un rapport par boîte et par jour, et une
+-- ligne par écart. Aucune donnée personnelle : des nombres, des UID IMAP et des identifiants internes.
+-- État : Existe (migration 0066). Rapports de plus de 90 jours effacés par la tâche `rapprochement` (`RECONCILE_KEEP`).
+CREATE TABLE reconcile_reports (
+  id           uuid PRIMARY KEY DEFAULT uuidv7(),
+  mailbox_id   uuid NOT NULL REFERENCES mailboxes(id),
+  ran_at       timestamptz NOT NULL,
+  outcome      text NOT NULL CHECK (outcome IN ('done', 'failed')),
+  failure      text,                     -- code court d'un rapport impossible (unavailable, auth_failed, folder_missing, protocol, secret_unavailable) ; `too_many` reste permis par 0066 mais n'est plus écrit (0067 : le dossier est sauté)
+  listed, pending, missing, unprocessed, refused  integer NOT NULL DEFAULT 0,  -- tous à 0 pour un rapport impossible
+  covered_from timestamptz,              -- 0067 : début de la période comparée (vide pour un rapport impossible ou d'avant 0067)
+  partial      boolean NOT NULL DEFAULT false, -- 0067 : période plafonnée ou dossier sauté (trop d'emails)
+  open_since   timestamptz              -- 0067 : plus ancien instant pas encore vérifié (email pas encore relevé, dossier sauté)
+);
+CREATE TABLE reconcile_gaps (
+  id            uuid PRIMARY KEY DEFAULT uuidv7(),
+  report_id     uuid NOT NULL REFERENCES reconcile_reports(id) ON DELETE CASCADE,
+  kind          text NOT NULL CHECK (kind IN ('missing', 'unprocessed', 'refused')),
+  folder        text, uid_validity bigint, uid bigint,   -- seulement pour `missing` (email de la boîte absent du registre)
+  inbound_id    uuid REFERENCES inbound_emails(id)       -- seulement pour `unprocessed` et `refused`
+);
+-- app_rw : SELECT, INSERT sur les deux ; DELETE sur reconcile_reports (purge ; les écarts suivent). Jamais d'UPDATE.
+-- app_ro : SELECT sur reconcile_reports ; sur reconcile_gaps, id, report_id, kind, folder seulement (0067 : ni UID ni ligne
+-- du registre, comme pour inbound_emails en 0013). Au plus RECONCILE_MAX_GAPS (200) écarts de chaque sorte par rapport.
+-- Repère des emails pas encore relevés d'un rapport abouti (0067) : au plus une ligne par dossier ; le rapport suivant
+-- le reprend tant que la relève ne l'a pas dépassé (EMAIL §4.7, alerte `rapprochement_en_attente`).
+CREATE TABLE reconcile_pending (
+  report_id     uuid NOT NULL REFERENCES reconcile_reports(id) ON DELETE CASCADE,
+  folder        text NOT NULL CHECK (folder IN ('inbox', 'junk')),
+  uid_validity  bigint NOT NULL, uid bigint NOT NULL,   -- le plus grand UID pas encore relevé
+  arrived       timestamptz NOT NULL,                   -- arrivée du plus ancien (EPOCH si inconnue)
+  PRIMARY KEY (report_id, folder)
+);
+-- app_rw : SELECT, INSERT. app_ro : report_id, folder, arrived seulement.
+
+-- Copie déjà connue relevée sous un autre UID (P2-T10b, 0067, EMAIL §4.7) : brut identique à une ligne du registre,
+-- de la même boîte, revu après une renumérotation du dossier ou copié dans l'autre dossier. Inscrite par la relève dans la
+-- transaction du lot ; une ligne par email, par dossier et par renumérotation.
+-- État : Existe (migration 0067). Aucune donnée personnelle.
+CREATE TABLE inbound_copies (
+  mailbox_id    uuid NOT NULL REFERENCES mailboxes(id),
+  folder        text NOT NULL CHECK (folder IN ('inbox', 'junk')),
+  uid_validity  bigint NOT NULL, uid bigint NOT NULL,
+  inbound_id    uuid NOT NULL REFERENCES inbound_emails(id),   -- la ligne du registre au même brut
+  PRIMARY KEY (mailbox_id, folder, uid_validity, uid)
+);
+-- app_rw : SELECT, INSERT. app_ro : rien.
+
 -- Relevé des empreintes d'audit parties hors du serveur (P2-T18, 0031) : une ligne par envoi réussi (un par jour).
 -- Sert à savoir quand le prochain envoi est dû et à vérifier que le journal porte encore chaque ligne dont l'empreinte
 -- est partie (les 400 plus récentes). Ce n'est qu'un indice : le relevé est sur le même serveur que le journal. La

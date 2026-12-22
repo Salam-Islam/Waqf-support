@@ -12,6 +12,7 @@ pub mod outbox;
 pub mod pass_log;
 pub mod processing;
 pub mod reception;
+pub mod reconcile;
 pub mod render;
 pub mod supervise;
 pub mod timers;

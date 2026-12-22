@@ -489,6 +489,23 @@ async fn canary(
     Exit::Stopped
 }
 
+/// Rapprochement permanent (P2-T10b) : rapport quotidien de chaque boîte activée et verdict publié pour `/tasksz`,
+/// jusqu'à l'arrêt. Lecture seule de la boîte (`EXAMINE`), secret relu à chaque rapport.
+async fn reconcile(
+    pool: sqlx::PgPool,
+    credentials_dir: PathBuf,
+    verdict: Arc<jobs::reconcile::Verdict>,
+    mut pause: StopPause,
+) -> Exit {
+    let connect = |mailbox: &MailboxConfig| {
+        let secret = mail::SecretRef::check(mailbox.secret_ref.clone(), &credentials_dir)
+            .map_err(|_| domain::mailbox::SourceError::SecretUnavailable)?;
+        imap_source(mailbox, secret)
+    };
+    jobs::reconcile::run(&pool, connect, &web::SystemClock, &verdict, &mut pause).await;
+    Exit::Stopped
+}
+
 /// Rôle de lecture seule : le seul qui lit le journal d'audit. Même hôte et même base que `database_url`, mot de passe
 /// dans son propre secret (`db_ro_password`), deux connexions au plus.
 fn read_only_pool(config: &Config) -> Result<sqlx::PgPool> {
@@ -945,6 +962,14 @@ async fn main() -> Result<ExitCode> {
         }
         (true, None) => anyhow::bail!("canary : $CREDENTIALS_DIRECTORY (secrets systemd) exigé"),
     }
+    // Rapprochement : toujours en service quand les secrets des boîtes sont lisibles (sans eux, aucune boîte n'est
+    // relevée non plus) ; il ne fait que lire la boîte.
+    let reconciled = Arc::new(jobs::reconcile::Verdict::default());
+    if let Some(dir) = credentials_dir() {
+        let (pool, verdict) = (jobs_pool.clone(), reconciled.clone());
+        let start = move |pause| reconcile(pool.clone(), dir.clone(), verdict.clone(), pause);
+        tasks.push(("rapprochement", spawn_supervised("rapprochement", start, pause.clone())));
+    }
     {
         let (pool, close) = (jobs_pool.clone(), auto_close(&config));
         let start = move |pause| wake_snoozed(pool.clone(), close, pause);
@@ -968,7 +993,7 @@ async fn main() -> Result<ExitCode> {
         let start = move |pause| audit_anchor(pools.clone(), dir.clone(), to.clone(), audit.clone(), pause);
         tasks.push(("empreinte_audit", spawn_supervised("empreinte_audit", start, pause)));
     }
-    let health = jobs::health::Health { beats, canary: verdict, audit };
+    let health = jobs::health::Health { beats, canary: verdict, audit, reconcile: reconciled };
     let closing = changes.clone();
     // Copies reconstruites des pièces jointes (P1-T7c1) : sans dossier lisible, la page liste les pièces sans aperçu.
     let blobs = config.blob_dir.as_deref().and_then(|dir| match store::blobs::FsBlobStore::open(dir) {

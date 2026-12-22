@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 41] = [
+    let more_objects: [(&str, &str, &str); 46] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -210,6 +210,14 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Relevé des empreintes d'audit parties (P2-T18, 0031) : ajouté et relu, jamais modifié ni supprimé.
         ("app_rw", "audit_anchors", "SELECT"),
         ("app_ro", "audit_anchors", "SELECT"),
+        // Rapprochement des boîtes (P2-T10b, 0066) : rapports ajoutés, purgés après 90 jours ;
+        // les écarts partent avec leur rapport (ON DELETE CASCADE).
+        ("app_rw", "reconcile_reports", "DELETE INSERT SELECT"),
+        ("app_ro", "reconcile_reports", "SELECT"),
+        ("app_rw", "reconcile_gaps", "INSERT SELECT"),
+        ("app_rw", "reconcile_pending", "INSERT SELECT"),
+        // Copies déjà connues relevées sous un autre UID (P2-T10b, 0067) : inscrites et lues, jamais modifiées.
+        ("app_rw", "inbound_copies", "INSERT SELECT"),
         // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
         ("app_rw", "inbound_purges", "SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),
@@ -235,7 +243,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 33] = [
+    let columns: [(&str, &str, &str, String); 35] = [
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.
@@ -293,6 +301,9 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
             "SELECT",
             "id outbox_id message_id raw_sha256 size_bytes attempt handed_at".to_string(),
         ),
+        // Écarts du rapprochement (P2-T10b) : ni l'UID ni la ligne du registre, comme ci-dessous.
+        ("app_ro", "reconcile_gaps", "SELECT", "id report_id kind folder".to_string()),
+        ("app_ro", "reconcile_pending", "SELECT", "report_id folder arrived".to_string()),
         // Rapports : ni l'empreinte ni l'UID.
         (
             "app_ro",
