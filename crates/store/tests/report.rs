@@ -331,17 +331,29 @@ async fn ac_p2_t6a_reopen_without_client_message_not_counted() -> R {
     Ok(())
 }
 
-/// Relecture de la PR 305 : le client écrit au 8e jour après la résolution : hors fenêtre, non compté ; le client qui
-/// avait écrit avant la résolution ne compte pas non plus.
+/// Relecture de la PR 305 : le client écrit au 8e jour après la résolution : hors fenêtre, non compté.
 #[tokio::test]
 async fn ac_p2_t6a_client_writes_on_8th_day_not_counted() -> R {
     let (pool, _db) = testkit::db::fresh().await?;
     let id = conv(&pool, M, "email", false, None).await?;
-    writes(&pool, &id, M + HOUR / 2).await?;
     resolve_by_agent(&pool, &id, M + HOUR).await?;
     writes(&pool, &id, M + HOUR + 7 * DAY + 1).await?;
     let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
     assert_eq!((week.resolution.count, week.reopened), (1, 0));
+    Ok(())
+}
+
+/// Relecture de la PR 305 : le client écrit avant la résolution, un agent résout, puis le client revient dans les
+/// 7 jours : compté. Le message d'avant la résolution ne doit pas cacher le retour.
+#[tokio::test]
+async fn ac_p2_t6a_client_return_counted_despite_earlier_message() -> R {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let id = conv(&pool, M, "email", false, None).await?;
+    writes(&pool, &id, M + HOUR / 2).await?;
+    resolve_by_agent(&pool, &id, M + HOUR).await?;
+    writes(&pool, &id, M + 2 * DAY).await?;
+    let [week]: [WeekFigures; 1] = figures(&pool, 1).await?.try_into().map_err(|_| "une semaine")?;
+    assert_eq!((week.resolution.count, week.reopened), (1, 1));
     Ok(())
 }
 
