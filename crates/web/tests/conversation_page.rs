@@ -393,3 +393,24 @@ async fn ac_p2_t10_resend_button_hidden_in_a_parallel_mailbox() -> R<()> {
     assert!(body.contains(&format!("resend-status-{id}")), "renvoi offert en envoi normal");
     Ok(())
 }
+
+/// Audit du 22 déc. 2026 (E3) : la page dit au temps réel l'adresse exacte de la file qu'elle montre (vue par défaut
+/// « Toutes ouvertes », filtre illisible abandonné) ; `/inbox` seule a une autre vue par défaut et refuse ce filtre.
+#[tokio::test]
+async fn ac_p1_t8c_page_names_the_list_it_shows() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Écran", "open", None).await?;
+    for (asked, list) in [
+        ("", "/inbox?view=open"),
+        ("?view=mine&priority=high", "/inbox?view=mine&#38;priority=high"),
+        ("?view=pending&priority=nimporte", "/inbox?view=pending"),
+    ] {
+        let (_, page) = get(&app, &format!("/c/WS-{n}{asked}"), &cookie).await?;
+        assert!(page.contains(&format!(r#"id="volet" data-list="{list}""#)), "{asked} : {page}");
+        let (status, _) = get(&app, &list.replace("&#38;", "&"), &cookie).await?;
+        assert_eq!(status, StatusCode::OK, "la file se relit à cette adresse");
+    }
+    Ok(())
+}

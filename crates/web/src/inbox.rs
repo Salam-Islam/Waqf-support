@@ -650,7 +650,7 @@ pub(crate) fn conversation_refresh(headers: &HeaderMap, number: &str) -> Option<
 
 pub(crate) async fn page(
     State(state): State<AppState>,
-    Reread(Signed { principal, .. }): Reread,
+    Reread(Signed { principal, .. }, _): Reread,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {

@@ -497,6 +497,9 @@ bdi { overflow-wrap: anywhere; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
 .reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; }
+/* Fichiers joints : celui qui part, puis chaque refus avec son nom, sur leur propre ligne (jamais masqués). */
+.reply-attach-status { order: -1; flex-basis: 100%; color: var(--encre-2); font-size: var(--t-13); overflow-wrap: anywhere; }
+.reply-attach-status:empty { position: absolute; }
 .reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
 .gestes { display: flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; gap: var(--u2) var(--u4); }
 .gestes small { color: var(--encre-3); font-size: var(--t-11); }

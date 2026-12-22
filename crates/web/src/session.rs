@@ -100,7 +100,8 @@ pub(crate) struct Signed {
 }
 
 /// Comme `Signed`, pour une page que le temps réel relit aussi, avec `X-Waqf-Background`.
-pub(crate) struct Reread(pub(crate) Signed);
+/// `Activity` dit qui la demande : l'agent, ou la page seule.
+pub(crate) struct Reread(pub(crate) Signed, pub(crate) Activity);
 
 /// Comme `Signed`, pour une route que seule la page appelle d'elle-même (présence, flux du temps réel).
 pub(crate) struct Background(pub(crate) Signed);
@@ -119,7 +120,7 @@ impl FromRequestParts<AppState> for Reread {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let alone = parts.headers.contains_key(BACKGROUND_HEADER);
         let activity = if alone { Activity::Background } else { Activity::Agent };
-        required(parts, state, activity).await.map(Self).map_err(|refused| *refused)
+        required(parts, state, activity).await.map(|signed| Self(signed, activity)).map_err(|refused| *refused)
     }
 }
 
