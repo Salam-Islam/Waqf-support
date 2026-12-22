@@ -283,11 +283,17 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   **ne jamais le supprimer**, et le garder avec le dossier des bruts dans toute copie ou migration de serveur. Une ligne illisible est ignorée
   avec une erreur au journal (« lignes illisibles ignorées ») ; une liste de plus de 4 Mio n'est pas rejouée (erreur au journal, à traiter).
   Un contact à rejouer refusé une heure de suite (réponse en file, email en cours dans sa boîte) lève l'erreur « effacement à rejouer
-  bloqué » : laisser partir ou annuler la réponse. Un effacement fait ne se défait pas, même sous `migrator`.
+  bloqué » : laisser partir ou annuler la réponse ; si une autre fiche avec ses propres adresses vérifiées porte une adresse du contact,
+  regarder s'il s'agit de la même personne (un conflit de verrou, lui, passe tout seul). Un contact en échec durable est sauté avec l'erreur
+  « effacement à rejouer en échec », et la ligne « passage » de la tâche est en `failed` tant que cela dure : lire la cause juste avant.
+  Un effacement fait ne se défait pas, même sous `migrator`.
+  **Avant de livrer 0091** : `SELECT DISTINCT locale FROM contacts;` ne doit rendre que du vide ou des codes de 2 ou 3 lettres minuscules
+  (`fr`, `ar`, `ckb`). Sinon la migration s'arrête sans rien changer (contrainte `contacts_locale_code`) : corriger ces valeurs d'abord.
   **Liste signée et copiée hors serveur (P2-T8b1-suite)** : chaque ligne (`contact <uuid>` ou `raw <empreinte>`) est signée par une
   sous-clé de `ip_hash_key` ; une ligne modifiée, ajoutée à la main ou d'une autre clé est ignorée (« lignes illisibles ignorées »).
   **Changer `ip_hash_key` rend toute la liste illisible** : avant une rotation, copier la liste, et après, faire réécrire ses lignes
-  (remettre `listed_at` à NULL dans `contact_erasures` et `erased_raws`, sous `migrator`). Copier `erasures.list` **hors du serveur,
+  (remettre `listed_at` à NULL dans `contact_erasures` et `erased_raws`, sous `migrator`). Même geste pour `contact_erasures` si une
+  version d'avant la signature (0092) a déjà écrit des lignes. Copier `erasures.list` **hors du serveur,
   à part de `blob_dir`** (après chaque effacement, ou au moins avec chaque sauvegarde) : un serveur perdu avec son disque la perdrait.
   **Après une restauration** : avant de démarrer, désactiver les boîtes (sous `migrator`, `UPDATE mailboxes SET enabled = false`,
   en notant lesquelles l'étaient) ; démarrer, attendre la première ligne « passage » de la tâche `effacement`, puis les réactiver : les bruts effacés relus de la boîte

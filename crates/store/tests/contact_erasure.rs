@@ -419,6 +419,8 @@ async fn ac_p2_t8b_nothing_new_for_erased_contact() -> TestResult {
         // Aucun message, de quelque genre, dans une demande effacée (relecture de sécurité de la PR 299).
         "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'inbound', '0190a8f0-0000-7000-8000-0000000000c2', 'x')",
         "INSERT INTO messages (conversation_id, kind, body_text) VALUES ('0190a8f0-0000-7000-8000-0000000000d1', 'system', 'x')",
+        // Aucune demande neuve, même d'un autre contact, qui suit une demande effacée.
+        "INSERT INTO conversations (contact_id, channel, status, status_since, previous_conversation_id) VALUES ('0190a8f0-0000-7000-8000-0000000000c2', 'email', 'open', now(), '0190a8f0-0000-7000-8000-0000000000d1')",
         // Aucune pièce jointe sur le message d'un contact effacé (seconde relecture de sécurité de la PR 299).
         "INSERT INTO attachments (message_id, blob_sha256, filename, sniffed_mime, size_bytes, expires_at) VALUES ('0190a8f0-0000-7000-8000-0000000002e1', decode(repeat('f3', 32), 'hex'), 'x.pdf', 'application/pdf', 1, now())",
     ] {
