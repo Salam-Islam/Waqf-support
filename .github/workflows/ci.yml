@@ -103,12 +103,48 @@ jobs:
         run: test -x "$GOBIN/gitleaks" || go install "github.com/zricethezav/gitleaks/v8@v$(sed -n 's/^gitleaks = "\(.*\)"$/\1/p' tools.toml)"
       - run: /home/runner/.tools/bin/gitleaks git --config .gitleaks.toml --redact --no-banner .
 
+  # Ce que la PR demande de vérifier (P2-T22h), décidé une fois, avant de réserver des runners : sans lui, chaque
+  # poussée lançait 6 runners Kani et 4 de mutation même pour une PR sans code concerné ; la file d'attente des runners
+  # (médiane 4 à 8 min par job, jusqu'à 18 min le 22 déc. 2026) coûtait plus que les jobs eux-mêmes.
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kani: ${{ steps.scope.outputs.kani }}
+      rust: ${{ steps.scope.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Faut-il lancer Kani et la mutation ?
+        id: scope
+        # Nom de la branche cible par variable, jamais collé dans le script (P2-T22b).
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          kani=true; rust=true
+          if [ "$EVENT" = pull_request ]; then
+            # Liste gardée d'abord : un `git diff` en échec arrête l'étape au lieu de sauter Kani (audit L3).
+            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+            relevant='^(crates/domain/|Cargo\.|rust-toolchain\.toml|tools\.toml|\.github/workflows/ci\.yml)'
+            grep -Eq "$relevant" <<<"$changed" || { echo "kani : domain inchangé, rien à prouver"; kani=false; }
+            if git diff --quiet "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*'; then
+              echo "mutants : aucun code Rust modifié, rien à muter"; rust=false
+            fi
+          fi
+          grep -rq 'kani::proof' crates || { echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; kani=false; }
+          echo "kani=$kani" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
   # Preuves formelles : seulement si `domain` ou l'outillage change (ou sur main) et si une preuve existe.
   # Réparties sur 6 runners (environ 26 min en série) ; chacun vérifie les siennes l'une après l'autre : deux preuves de front
   # sur un même runner l'ont fait arrêter, faute de mémoire probablement (PR 214). Chaque preuve est vérifiée une fois.
   # Répartition par durée mesurée (la plus longue d'abord, sur la part la moins chargée) : la part la plus lente ne porte
   # plus que la plus longue preuve. Une preuve absente du tableau compte 400 s, donc d'abord seule sur sa part.
   kani:
+    needs: scope
+    if: needs.scope.outputs.kani == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -120,29 +156,13 @@ jobs:
         with:
           persist-credentials: false # relecture de sécurité de P0 (B5) : le job exécute du code tiers
           fetch-depth: 0
-      - name: Faut-il lancer Kani ?
-        id: scope
-        # Nom de la branche cible par variable, jamais collé dans le script (P2-T22b).
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          relevant='^(crates/domain/|Cargo\.|rust-toolchain\.toml|tools\.toml|\.github/workflows/ci\.yml)'
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            # Liste gardée d'abord : un `git diff` en échec arrête l'étape au lieu de sauter Kani (audit L3).
-            changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
-            grep -Eq "$relevant" <<<"$changed" || { echo "kani : domain inchangé, rien à prouver"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
-          fi
-          grep -rq 'kani::proof' crates || { echo "kani : aucune preuve #[kani::proof] à vérifier pour l'instant"; echo run=false >> "$GITHUB_OUTPUT"; exit 0; }
-          echo run=true >> "$GITHUB_OUTPUT"
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /home/runner/.tools
             ~/.kani
           key: kani-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - if: steps.scope.outputs.run == 'true'
-        run: |
+      - run: |
           export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
           cargo install --locked "kani-verifier@$(sed -n 's/^kani-verifier = "\(.*\)"$/\1/p' tools.toml)"
           cargo kani setup
@@ -183,7 +203,8 @@ jobs:
   # Réparti sur 4 runners (`--shard`, un mutant sur 4 chacun, même liste partout) : 33 mutants prenaient 31 min sur un seul.
   # Une part sans mutant s'arrête avant de restaurer le cache. Cache Cargo relu sans être écrit (il est rempli par `check`).
   mutants:
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -200,38 +221,26 @@ jobs:
         with:
           persist-credentials: false # le job exécute du code tiers
           fetch-depth: 0
-      - name: Faut-il lancer la mutation ?
-        id: scope
-        run: |
-          if git diff --quiet "origin/$BASE_REF...HEAD" -- 'crates/*.rs' ':!crates/*/tests/*'; then
-            echo "mutants : aucun code Rust modifié, rien à muter"; echo run=false >> "$GITHUB_OUTPUT"
-          else
-            echo run=true >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.scope.outputs.run == 'true'
-        run: rustup toolchain install
+      - run: rustup toolchain install
       # Lecture seule : outils compilés par `check` sur main. S'ils manquent, l'étape suivante les compile (plus lent, même résultat).
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.tools
           key: tools-v2-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - if: steps.scope.outputs.run == 'true'
-        name: Installer just, cargo-nextest et cargo-mutants (versions de tools.toml)
+      - name: Installer just, cargo-nextest et cargo-mutants (versions de tools.toml)
         run: |
           echo "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
           for tool in just cargo-nextest cargo-mutants; do
             cargo install --locked "$tool@$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" tools.toml)"
           done
-      - if: steps.scope.outputs.run == 'true'
-        name: Mutants de cette part
+      - name: Mutants de cette part
         id: part
         run: |
           # Liste gardée d'abord : une liste en échec arrête l'étape au lieu de donner « 0 mutant » et un job vert (audit L3).
           list="$(just mutants-list "origin/$BASE_REF" $SHARD)"
           count="$(grep -c . <<<"$list" || true)"
           echo "mutants : $count dans la part ${{ matrix.shard }}"; echo "count=$count" >> "$GITHUB_OUTPUT"
-      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+      - if: steps.part.outputs.count != '0'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -242,9 +251,9 @@ jobs:
           restore-keys: |
             cargo-v4-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}-
             cargo-v4-${{ runner.os }}-
-      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+      - if: steps.part.outputs.count != '0'
         run: just db-fast
-      - if: steps.scope.outputs.run == 'true' && steps.part.outputs.count != '0'
+      - if: steps.part.outputs.count != '0'
         run: just mutants-diff "origin/$BASE_REF" --in-place $SHARD
 
   # Tests bout en bout (P0-T7b) : Playwright sous Chromium, contre le vrai binaire. Aucune exécution de script npm à l'installation.

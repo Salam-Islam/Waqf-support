@@ -544,7 +544,7 @@ fn ac_p2_t22b_no_event_data_in_run_scripts() -> TestResult {
 fn ac_p2_t22b_failed_listing_fails_the_job() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
-    for (name, listing) in [("kani", "git diff --name-only"), ("mutants", "just mutants-list")] {
+    for (name, listing) in [("scope", "git diff --name-only"), ("mutants", "just mutants-list")] {
         let job = job(&ci, name).ok_or(format!("job {name} absent"))?;
         let lines: Vec<&str> = job.lines().filter(|l| l.contains(listing)).collect();
         assert!(!lines.is_empty(), "{name} : {listing} absent");
@@ -603,5 +603,37 @@ fn ac_p2_t22g_hung_test_is_terminated() -> TestResult {
         default.lines().any(|l| l.trim() == r#"slow-timeout = { period = "60s", terminate-after = 5 }"#),
         "slow-timeout du profil par défaut"
     );
+    Ok(())
+}
+
+/// Kani et la mutation ne réservent des runners que si la PR les demande (P2-T22h) : un job `scope` décide une fois,
+/// avant eux. Avant, chaque poussée lançait 10 runners de plus, presque tous vides, et la file d'attente des runners
+/// retardait les jobs utiles (`check`, `e2e`) de 4 à 8 min en médiane. Sur main, Kani tourne toujours.
+#[test]
+fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let scope = job(&ci, "scope").ok_or("job scope absent")?;
+    assert!(
+        scope.contains("kani: ${{ steps.scope.outputs.kani }}")
+            && scope.contains("rust: ${{ steps.scope.outputs.rust }}")
+    );
+    assert!(scope.contains("kani=true; rust=true"), "par défaut (main) : tout tourne");
+    assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"), "seule une PR peut sauter Kani ou la mutation");
+    let kani = job(&ci, "kani").ok_or("job kani absent")?;
+    assert!(
+        kani.contains("    needs: scope\n    if: needs.scope.outputs.kani == 'true'\n"),
+        "kani : lancé seulement si demandé"
+    );
+    let mutants = job(&ci, "mutants").ok_or("job mutants absent")?;
+    assert!(
+        mutants.contains(
+            "    needs: scope\n    if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'\n"
+        ),
+        "mutants : lancé seulement si du code Rust change"
+    );
+    for (name, body) in [("kani", &kani), ("mutants", &mutants)] {
+        assert!(!body.contains("steps.scope"), "{name} : plus de décision dans chaque runner");
+    }
     Ok(())
 }
