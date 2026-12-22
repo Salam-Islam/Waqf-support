@@ -389,7 +389,7 @@ en corps brut (`POST /c/{numéro}/files/new`), le contenu est rangé sous son em
 À la mise en file, ces fichiers sont rattachés au message dans la même transaction (P1-T7d2), si le lot est celui que le
 formulaire a montré (sinon 409 et la liste se relit) ; « Annuler l'envoi » et un échec définitif (sauf résultat inconnu et fichier manquant) les rendent au
 brouillon ; au-delà de 5 fichiers, la liste en montre 5 et demande d'en retirer ; `jobs::outbox` relit chaque
-contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Un contenu absent ou différent :
+contenu au moment de l'envoi (empreinte et type vérifiés) et compose un `multipart/mixed`. Sous la réponse envoyée, la page montre ses fichiers en pastilles (nom, taille, sans lien ni aperçu ; P1-T7d3), lus avec les pièces reçues par `store::attachments::for_messages`. Un contenu absent ou différent :
 rien ne part, échec `attachment_missing` ; stockage illisible : nouvel essai (`attachment_unavailable`). Les fichiers jamais
 envoyés sont effacés après 7 jours, et un contenu sans ligne (retrait, cascade, rangement sans ligne) est supprimé par la purge
 des pièces jointes (table `reply_file_cleanups`) s'il ne sert plus.

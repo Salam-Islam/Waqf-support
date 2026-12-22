@@ -347,3 +347,74 @@ async fn ac_p1_t7_page_says_when_files_are_cut(pool: PgPool) -> R<()> {
     assert!(get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?.text().contains(said));
     Ok(())
 }
+
+/// P1-T7d3 : une réponse envoyée par l'agent `agent` sur la demande du message `of`, avec un fichier joint parti avec
+/// elle (nom `name`, 4 Kio) ; renvoie (identifiant de la réponse, identifiant du fichier).
+async fn sent_reply(pool: &PgPool, of: &str, name: &str) -> R<(String, String)> {
+    let row: (String, String) = sqlx::query_as(
+        "WITH a AS (INSERT INTO agents (email, display_name, role)
+                    VALUES ('auteur-' || gen_random_uuid() || '@example.org', 'Yusuf', 'agent') RETURNING id),
+              r AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery, created_at)
+                    SELECT m.conversation_id, 'public_reply', a.id, 'Voici le plan', 'sent', to_timestamp($3::float8)
+                      FROM messages m, a WHERE m.id = $1::uuid RETURNING id, conversation_id, author_agent_id),
+              f AS (INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime,
+                                             size_bytes, created_at)
+                    SELECT conversation_id, author_agent_id, id, decode(repeat('0a', 32), 'hex'), $2, 'application/pdf',
+                           4096, now() FROM r RETURNING id)
+         SELECT r.id::text, f.id::text FROM r, f",
+    )
+    .bind(of)
+    .bind(name)
+    .bind((NOW / 1_000_000 - 30) as f64)
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}
+
+/// P1-T7d3 : sous la réponse envoyée, chaque fichier parti avec elle en pastille (nom neutralisé dans un `<bdi>`,
+/// taille), sans aperçu ni lien ni mention d'état : nos propres fichiers ne se téléchargent pas (pas d'antivirus,
+/// F-MAIL-IN-8). En arabe aussi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_sent_files_shown_under_reply(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "agent@example.org", "agent").await?;
+    let (number, m) = request(&pool).await?;
+    let (answer, sent) = sent_reply(&pool, &m, "plan-\u{202e}fdp.pdf").await?;
+    let app = app(&pool, Some(Blobs::with(&[(10, b"%PDF-1.7 synthetique")])))?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?;
+    assert_eq!(page.status, StatusCode::OK);
+    let page = page.text();
+    assert!(!article(&page, &m)?.contains("class=\"pj\""), "rien sous le message reçu");
+    let reply = article(&page, &answer)?;
+    let start = reply.find("<ul class=\"pj\"").ok_or("pastilles absentes")?;
+    let reply = reply.get(start..).ok_or("découpe")?;
+    let reply = reply.get(..reply.find("</ul>").ok_or("fin absente")?).ok_or("découpe")?;
+    assert!(reply.contains(&format!("<li id=\"pj-{sent}\"><bdi>plan-fdp.pdf</bdi>")), "{reply}");
+    assert!(!reply.contains('\u{202e}'));
+    assert!(reply.contains("4 Ko"), "taille : {reply}");
+    assert!(!reply.contains("/a/") && !reply.contains("<img") && !reply.contains("<a "), "ni lien ni aperçu : {reply}");
+    assert!(!reply.contains("pj-etat"), "aucune mention d'état : {reply}");
+    let req = Request::get(format!("/c/WS-{number}"))
+        .header(header::COOKIE, &cookie)
+        .header(header::ACCEPT_LANGUAGE, "ar")
+        .body(Body::empty())?;
+    let res = app.clone().oneshot(req).await?;
+    let page = String::from_utf8_lossy(&to_bytes(res.into_body(), 1 << 22).await?).into_owned();
+    let reply = article(&page, &answer)?;
+    assert!(reply.contains("<bdi>plan-fdp.pdf</bdi>") && reply.contains("4 ك.ب"), "{reply}");
+    Ok(())
+}
+
+/// P1-T7d3, règle de T7c1 (D1) : l'observateur ne voit pas non plus les fichiers envoyés, ni noms ni pastilles.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_viewer_page_has_no_sent_files(pool: PgPool) -> R<()> {
+    let cookie = signed_in(&pool, "obs@example.org", "viewer").await?;
+    let (number, m) = request(&pool).await?;
+    let (answer, sent) = sent_reply(&pool, &m, "plan.pdf").await?;
+    let app = app(&pool, Some(Blobs::with(&[])))?;
+    let page = get(&app, &format!("/c/WS-{number}"), Some(&cookie)).await?;
+    assert_eq!(page.status, StatusCode::OK);
+    let page = page.text();
+    assert!(article(&page, &answer)?.contains("Voici le plan"));
+    assert!(!page.contains("plan.pdf") && !page.contains(&sent) && !page.contains("class=\"pj\""));
+    Ok(())
+}
