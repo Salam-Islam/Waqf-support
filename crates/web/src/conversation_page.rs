@@ -70,14 +70,23 @@ struct Message {
     files: Vec<FileChip>,
 }
 
-/// Une pièce jointe sous son message : nom (neutralisé), taille, et soit un lien vers la copie, soit la raison.
+/// Une pièce jointe sous son message : nom (neutralisé), taille, et ce qui l'accompagne.
 struct FileChip {
     id: String,
     name: String,
     size: u64,
     unit: &'static str,
-    /// `None` : copie visible (lien et aperçu) ; sinon la clé du texte qui dit pourquoi elle ne s'ouvre pas.
-    reason: Option<&'static str>,
+    opens: Opens,
+}
+
+/// Ce qui accompagne le nom et la taille d'une pastille.
+enum Opens {
+    /// Copie visible : lien et aperçu.
+    Copy,
+    /// Clé du texte qui dit pourquoi elle ne s'ouvre pas.
+    Not(&'static str),
+    /// Fichier que nous avons envoyé (P1-T7d3) : rien de plus, ni lien ni mention.
+    Nothing,
 }
 
 impl FileChip {
@@ -93,11 +102,12 @@ impl FileChip {
                 SizeUnit::Kib => "size-kib",
                 SizeUnit::Mib => "size-mib",
             },
-            reason: match file.shown {
-                Shown::Visible if plugged => None,
-                Shown::Visible | Shown::Waiting => Some("attachment-waiting"),
-                Shown::Unreadable => Some("attachment-unreadable"),
-                Shown::Expired => Some("attachment-expired"),
+            opens: match file.shown {
+                Shown::Visible if plugged => Opens::Copy,
+                Shown::Visible | Shown::Waiting => Opens::Not("attachment-waiting"),
+                Shown::Unreadable => Opens::Not("attachment-unreadable"),
+                Shown::Expired => Opens::Not("attachment-expired"),
+                Shown::Sent => Opens::Nothing,
             },
         }
     }
