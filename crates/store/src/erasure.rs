@@ -16,6 +16,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use crate::attachments::{lock, sha_of};
 use crate::audit;
 use crate::conversation::RepoError;
+use crate::sessions::{self, ReauthTokenHash, SessionError, SessionHash};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErasureError {
@@ -25,10 +26,15 @@ pub enum ErasureError {
     /// une fois la réponse partie ou annulée.
     #[error("réponse en file ou email pas encore traité")]
     Busy,
+    /// D3 « clé » : la ré-authentification pour ce geste manque, a servi, a expiré ou ne correspond pas. Rien n'a changé.
+    #[error("ré-authentification requise")]
+    Reauth,
     #[error(transparent)]
     Store(#[from] RepoError),
     #[error(transparent)]
     Audit(#[from] audit::AuditStoreError),
+    #[error(transparent)]
+    Session(#[from] SessionError),
 }
 
 impl From<sqlx::Error> for ErasureError {
@@ -48,14 +54,30 @@ pub enum Erased {
     Already,
 }
 
-/// Efface le contact dans une transaction : toute la liste, le registre et la ligne d'audit, ou rien.
+/// Preuve de la ré-authentification récente d'un agent (session complète et jeton pour `ReauthPurpose::ErasePerson`),
+/// exigée et consommée par un effacement fait par un agent.
+#[derive(Clone, Copy)]
+pub struct ErasureReauth<'a> {
+    pub session: &'a SessionHash,
+    pub token: &'a ReauthTokenHash,
+}
+
+/// Efface le contact dans une transaction : ré-authentification consommée (agent), toute la liste, le registre et la
+/// ligne d'audit, ou rien. Le rejeu de la liste (`Eraser::Replay`) n'a pas de session : `reauth` n'y sert pas.
 pub async fn erase(
     conn: &mut PgConnection,
     cap: &CanErasePerson,
+    reauth: Option<ErasureReauth<'_>>,
     contact: ContactId,
     now: Timestamp,
 ) -> Result<Erased, ErasureError> {
     let mut tx = conn.begin().await?;
+    if let Eraser::Agent(agent) = cap.by() {
+        let Some(reauth) = reauth else { return Err(ErasureError::Reauth) };
+        if !sessions::consume_reauth(&mut tx, reauth.session, agent, reauth.token, now).await? {
+            return Err(ErasureError::Reauth);
+        }
+    }
     let done: bool =
         sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
             .bind(contact.to_string())
@@ -113,14 +135,15 @@ pub async fn mark_listed(pool: &PgPool, ids: &[ContactId], now: Timestamp) -> Re
     Ok(())
 }
 
-/// Parmi ces identifiants de la liste, ceux d'un contact présent et pas effacé : après une restauration, à effacer de
-/// nouveau. Un identifiant inconnu (contact créé après la sauvegarde restaurée) n'a rien à effacer.
+/// Parmi ces identifiants de la liste, ceux d'un contact présent et pas effacé, dans l'ordre de la liste (les plus
+/// anciens d'abord) et sans doublon : après une restauration, à effacer de nouveau. Un identifiant inconnu (contact créé
+/// après la sauvegarde restaurée) n'a rien à effacer. Borné par la liste (`ERASURE_LIST_MAX_BYTES`).
 pub async fn not_erased(pool: &PgPool, ids: &[ContactId]) -> Result<Vec<ContactId>, RepoError> {
     let found: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM contacts WHERE id = ANY($1::uuid[]) AND erased_at IS NULL ORDER BY id LIMIT $2",
+        "SELECT c.id::text FROM unnest($1::uuid[]) WITH ORDINALITY AS l(id, ord) JOIN contacts c ON c.id = l.id
+         WHERE c.erased_at IS NULL GROUP BY c.id ORDER BY min(l.ord)",
     )
     .bind(texts(ids))
-    .bind(i64::from(limits::ERASURE_BATCH_MAX))
     .fetch_all(pool)
     .await?;
     contact_ids(found)

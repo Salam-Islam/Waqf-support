@@ -2,8 +2,10 @@
 -- RGPD »). Une seule fonction, `erase_contact`, traite toute la liste dans la transaction de l'appelant, avec les droits
 -- de l'appelant (pas de SECURITY DEFINER : `migrator` n'en possède aucune, garde de la migration 0027). L'application
 -- (`app_rw`) reçoit quelques droits de plus, chacun tenu par un déclencheur : il ne vaut que pour les lignes d'un
--- contact déjà effacé (`contacts.erased_at`), que la fonction écrit en premier. Une application compromise ne peut donc
--- pas vider les métadonnées d'un contact en service ; elle pourrait effacer un contact, comme un administrateur.
+-- contact déjà effacé (`contacts.erased_at`), que la fonction écrit en premier. Un effacement ne se défait pas, ne se
+-- pose qu'avec sa ligne du registre (vérifié à la validation), et rien ne se rattache ni ne se réécrit ensuite chez un
+-- contact effacé (section 5). Une application compromise ne peut donc pas vider les métadonnées d'un contact en
+-- service ; elle pourrait effacer un contact, comme un administrateur (relecture de sécurité de la PR 299).
 
 -- 1. Registre des contacts effacés : identifiants seulement. `listed_at` : copié dans la liste hors base
 --    (`<blob_dir>/erasures.list`), rejouée après toute restauration (PLAN P2-T8b).
@@ -40,6 +42,11 @@ CREATE FUNCTION public.erased_sender(p_sha bytea) RETURNS boolean LANGUAGE sql S
   SELECT EXISTS (SELECT 1 FROM public.contact_emails e JOIN public.contacts c ON c.id = e.contact_id
                   WHERE c.erased_at IS NOT NULL AND sha256(convert_to(lower(e.email::text), 'UTF8')) = p_sha)
 $$;
+CREATE FUNCTION public.conversation_of_erased(p_conversation uuid) RETURNS boolean LANGUAGE sql STABLE
+  SET search_path = pg_catalog, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM public.conversations v JOIN public.contacts c ON c.id = v.contact_id
+                  WHERE v.id = p_conversation AND c.erased_at IS NOT NULL)
+$$;
 CREATE FUNCTION public.inbound_of_erased(p_inbound uuid) RETURNS boolean LANGUAGE sql STABLE
   SET search_path = pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = p_inbound
@@ -60,6 +67,11 @@ BEGIN
     v_allowed := NEW.reason = 'erasure' AND public.inbound_of_erased(NEW.inbound_id);
   ELSIF TG_TABLE_NAME = 'inbound_outcomes' THEN
     v_allowed := NEW.sender_sha256 IS NULL AND public.erased_sender(OLD.sender_sha256);
+  ELSIF TG_TABLE_NAME = 'email_meta' THEN
+    -- Seules les valeurs vides de l'effacement s'écrivent.
+    v_allowed := NEW.from_address = '' AND NEW.to_addresses = '{}' AND NEW.rfc_message_id IS NULL
+                 AND NEW.in_reply_to IS NULL AND NEW.references_ids = '{}' AND NEW.auth_results = '{}'
+                 AND public.message_of_erased(OLD.message_id_pk);
   ELSIF TG_TABLE_NAME = 'outbound_emails' THEN
     -- Un destinataire ne prend que la valeur d'effacement.
     v_allowed := NEW.recipient = 'erased@invalid' AND public.message_of_erased(OLD.message_id);
@@ -79,8 +91,9 @@ REVOKE ALL ON FUNCTION public.erasure_guard() FROM PUBLIC;
 
 GRANT UPDATE (rfc_message_id, in_reply_to, references_ids, from_address, to_addresses, auth_results)
   ON public.email_meta TO app_rw;
-CREATE TRIGGER email_meta_erasure BEFORE UPDATE ON public.email_meta
-  FOR EACH ROW EXECUTE FUNCTION public.erasure_guard('message_id_pk');
+CREATE TRIGGER email_meta_erasure
+  BEFORE UPDATE OF rfc_message_id, in_reply_to, references_ids, from_address, to_addresses, auth_results
+  ON public.email_meta FOR EACH ROW EXECUTE FUNCTION public.erasure_guard();
 GRANT DELETE ON public.attachments TO app_rw;
 CREATE TRIGGER attachments_erasure BEFORE DELETE ON public.attachments
   FOR EACH ROW EXECUTE FUNCTION public.erasure_guard('message_id');
@@ -113,19 +126,59 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- 5. Rien de neuf pour un contact effacé : une adresse, une conversation ou un message de lui, ou une réponse ou une note
---    d'agent dans une de ses conversations, sont refusés. Le verrou partagé attend la fin d'un effacement en cours (une
---    écriture commencée avant lui ne lui échappe pas). Un nouvel email de la même personne ouvre un nouveau contact.
+-- 4b. Un effacement ne se défait pas (pour tous les rôles), et ne se pose qu'avec sa ligne du registre : à la
+--     validation, `contacts.erased_at` non vide si et seulement si `contact_erasures` a la ligne, à la même date.
+--     L'application n'a ni UPDATE ni DELETE sur le registre : se marquer « effacé » pour vider un contact en service,
+--     puis revenir, est impossible (relecture de sécurité de la PR 299).
+CREATE FUNCTION public.contact_erasure_kept() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF OLD.erased_at IS NOT NULL AND NEW.erased_at IS DISTINCT FROM OLD.erased_at THEN
+    RAISE EXCEPTION 'un effacement ne se défait pas' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION public.contact_erasure_kept() OWNER TO migrator;
+REVOKE ALL ON FUNCTION public.contact_erasure_kept() FROM PUBLIC;
+CREATE TRIGGER contacts_erasure_kept BEFORE UPDATE OF erased_at ON public.contacts
+  FOR EACH ROW EXECUTE FUNCTION public.contact_erasure_kept();
+
+CREATE FUNCTION public.contact_erasure_registered() RETURNS trigger LANGUAGE plpgsql
+  SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_contact uuid;
+BEGIN
+  IF TG_TABLE_NAME = 'contacts' THEN
+    v_contact := NEW.id;
+  ELSE
+    v_contact := NEW.contact_id;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.contacts c JOIN public.contact_erasures e ON e.contact_id = c.id
+                  WHERE c.id = v_contact AND e.erased_at = c.erased_at) THEN
+    RAISE EXCEPTION 'effacement sans registre' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NULL;
+END $$;
+ALTER FUNCTION public.contact_erasure_registered() OWNER TO migrator;
+REVOKE ALL ON FUNCTION public.contact_erasure_registered() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER contacts_erasure_registered AFTER INSERT OR UPDATE OF erased_at ON public.contacts
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.erased_at IS NOT NULL)
+  EXECUTE FUNCTION public.contact_erasure_registered();
+CREATE CONSTRAINT TRIGGER contact_erasures_registered AFTER INSERT ON public.contact_erasures
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.contact_erasure_registered();
+
+-- 5. Rien de neuf pour un contact effacé : une adresse, une conversation ou un message de lui, ni un message de
+--    quelque genre dans une de ses demandes, ni un rattachement à lui (`contact_id`, `author_contact_id` modifiés).
+--    Verrous dans l'ordre des réponses et des rattachements : demande, puis contact (l'effacement prend le même). Le
+--    verrou partagé attend la fin d'un effacement en cours (une écriture commencée avant lui ne lui échappe pas). Un
+--    nouvel email de la même personne ouvre un nouveau contact.
 CREATE FUNCTION public.refuse_erased_contact() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   v_contacts uuid[];
 BEGIN
   IF TG_TABLE_NAME = 'messages' THEN
     PERFORM 1 FROM public.conversations WHERE id = NEW.conversation_id FOR KEY SHARE;
-    SELECT array_remove(ARRAY[NEW.author_contact_id,
-             CASE WHEN NEW.kind IN ('public_reply', 'internal_note')
-                  THEN (SELECT contact_id FROM public.conversations WHERE id = NEW.conversation_id) END], NULL)
-      INTO v_contacts;
+    v_contacts := array_remove(ARRAY[NEW.author_contact_id,
+                    (SELECT contact_id FROM public.conversations WHERE id = NEW.conversation_id)], NULL);
   ELSE
     v_contacts := ARRAY[NEW.contact_id];
   END IF;
@@ -137,16 +190,48 @@ BEGIN
 END $$;
 ALTER FUNCTION public.refuse_erased_contact() OWNER TO migrator;
 REVOKE ALL ON FUNCTION public.refuse_erased_contact() FROM PUBLIC;
-CREATE TRIGGER contact_emails_not_erased BEFORE INSERT ON public.contact_emails
+CREATE TRIGGER contact_emails_not_erased BEFORE INSERT OR UPDATE OF contact_id ON public.contact_emails
   FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_contact();
-CREATE TRIGGER conversations_not_erased BEFORE INSERT ON public.conversations
+CREATE TRIGGER conversations_not_erased BEFORE INSERT OR UPDATE OF contact_id ON public.conversations
   FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_contact();
-CREATE TRIGGER messages_not_erased BEFORE INSERT ON public.messages
+CREATE TRIGGER messages_not_erased BEFORE INSERT OR UPDATE OF author_contact_id, conversation_id ON public.messages
   FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_contact();
+
+-- 5b. Rien ne se réécrit dans une demande effacée : brouillon, fichier joint, sujet, attributs, corps d'un message (le
+--     sien, ou celui d'un contact effacé ailleurs). Seules les valeurs de l'effacement passent. Le reste de la demande
+--     (statut, priorité…) vit encore.
+CREATE FUNCTION public.refuse_erased_request() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_refused boolean;
+BEGIN
+  IF TG_TABLE_NAME = 'conversations' THEN
+    v_refused := NOT (NEW.subject = '' AND NEW.attributes = '{}') AND public.conversation_of_erased(NEW.id);
+  ELSIF TG_TABLE_NAME = 'messages' THEN
+    v_refused := NOT (NEW.body_text = '[effacé]' AND NEW.body_new_text IS NULL AND NEW.body_html_clean IS NULL)
+                 AND public.message_of_erased(NEW.id);
+  ELSE
+    v_refused := public.conversation_of_erased(NEW.conversation_id);
+  END IF;
+  IF v_refused THEN
+    RAISE EXCEPTION 'demande effacée' USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION public.refuse_erased_request() OWNER TO migrator;
+REVOKE ALL ON FUNCTION public.refuse_erased_request() FROM PUBLIC;
+CREATE TRIGGER conversations_erased_frozen BEFORE UPDATE OF subject, attributes ON public.conversations
+  FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_request();
+CREATE TRIGGER messages_erased_frozen BEFORE UPDATE OF body_text, body_new_text, body_html_clean ON public.messages
+  FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_request();
+CREATE TRIGGER drafts_erased_frozen BEFORE INSERT OR UPDATE ON public.drafts
+  FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_request();
+CREATE TRIGGER reply_files_erased_frozen BEFORE INSERT OR UPDATE ON public.reply_files
+  FOR EACH ROW EXECUTE FUNCTION public.refuse_erased_request();
 
 -- 6. L'effacement. Rend faux si le contact l'était déjà (rien ne change), refuse un contact inconnu (`no_data_found`).
 -- Refus sans rien changer (`object_in_use`), comme `erase_mail_traces` : réponse au contact encore en file, ou email
--- stocké pas encore traité (son expéditeur n'est pas connu). Ordre : verrous (contact, puis ses conversations), refus,
+-- stocké pas encore traité dans une boîte de ses demandes (son expéditeur n'est pas connu). Ordre : verrous (ses
+-- demandes, puis le contact, puis une demande ouverte entre-temps ; l'ordre des réponses et des rattachements), refus,
 -- adresse non vérifiée gardée le temps de la transaction parmi ses adresses (empreintes), fiche marquée effacée (les
 -- déclencheurs de l'étape 4 ouvrent alors les droits), puis chaque ligne de la liste ; adresses supprimées en dernier.
 CREATE FUNCTION public.erase_contact(p_contact uuid, p_at timestamptz) RETURNS boolean
@@ -157,6 +242,7 @@ DECLARE
   v_messages uuid[];
   v_senders bytea[];
 BEGIN
+  PERFORM 1 FROM public.conversations WHERE contact_id = p_contact ORDER BY id FOR UPDATE;
   SELECT erased_at INTO v_erased_at FROM public.contacts WHERE id = p_contact FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'contact inconnu' USING ERRCODE = 'no_data_found';
@@ -169,6 +255,9 @@ BEGIN
   SELECT coalesce(array_agg(m.id), '{}') INTO v_messages FROM public.messages m
    WHERE m.author_contact_id = p_contact OR m.conversation_id = ANY (v_conversations);
   IF EXISTS (SELECT 1 FROM public.inbound_emails i WHERE i.status = 'stored'
+              AND i.mailbox_id IN (SELECT v.mailbox_id FROM public.messages m
+                                   JOIN public.conversations v ON v.id = m.conversation_id WHERE m.id = ANY (v_messages)
+                                   UNION SELECT mailbox_id FROM public.conversations WHERE id = ANY (v_conversations))
               AND NOT EXISTS (SELECT 1 FROM public.inbound_outcomes o WHERE o.inbound_id = i.id)
               AND NOT EXISTS (SELECT 1 FROM public.inbound_purges p WHERE p.inbound_id = i.id))
      OR EXISTS (SELECT 1 FROM public.outbox o WHERE o.message_id = ANY (v_messages)
@@ -205,29 +294,35 @@ BEGIN
   UPDATE public.email_meta SET from_address = '', to_addresses = '{}', rfc_message_id = NULL, in_reply_to = NULL,
                                references_ids = '{}', auth_results = '{}'
    WHERE message_id_pk = ANY (v_messages);
-  -- Pièces jointes : contenus et copies à supprimer s'ils ne servent plus, puis les lignes.
+  -- Pièces jointes : les lignes, puis leurs contenus et copies à supprimer s'ils ne servent plus. Les empreintes sont
+  -- celles des lignes supprimées (une copie posée par `render` juste avant n'échappe pas).
+  WITH gone AS (
+    DELETE FROM public.attachments WHERE message_id = ANY (v_messages) RETURNING blob_sha256, rendered_sha256
+  )
   INSERT INTO public.erasure_blobs (blob_sha256, queued_at)
-    SELECT sha, p_at FROM public.attachments a, LATERAL (VALUES (a.blob_sha256), (a.rendered_sha256)) AS s (sha)
-     WHERE a.message_id = ANY (v_messages) AND sha IS NOT NULL
+    SELECT DISTINCT s.sha, p_at FROM gone, LATERAL (VALUES (gone.blob_sha256), (gone.rendered_sha256)) AS s (sha)
+     WHERE s.sha IS NOT NULL
     ON CONFLICT (blob_sha256) DO NOTHING;
-  DELETE FROM public.attachments WHERE message_id = ANY (v_messages);
   UPDATE public.messages SET body_text = '[effacé]', body_new_text = NULL, body_html_clean = NULL
    WHERE id = ANY (v_messages);
   UPDATE public.conversations SET subject = '', attributes = '{}' WHERE id = ANY (v_conversations);
   DELETE FROM public.drafts WHERE conversation_id = ANY (v_conversations);
   -- Fichiers joints aux réponses : leur contenu part aussi s'il ne sert plus (et `reply_file_cleanups`, 0061).
+  WITH gone AS (DELETE FROM public.reply_files WHERE conversation_id = ANY (v_conversations) RETURNING blob_sha256)
   INSERT INTO public.erasure_blobs (blob_sha256, queued_at)
-    SELECT blob_sha256, p_at FROM public.reply_files WHERE conversation_id = ANY (v_conversations)
+    SELECT DISTINCT blob_sha256, p_at FROM gone
     ON CONFLICT (blob_sha256) DO NOTHING;
-  DELETE FROM public.reply_files WHERE conversation_id = ANY (v_conversations);
   DELETE FROM public.contact_emails WHERE contact_id = p_contact;
   RETURN true;
 END $$;
 ALTER FUNCTION public.erase_contact(uuid, timestamptz) OWNER TO migrator;
 REVOKE ALL ON FUNCTION public.erase_contact(uuid, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.erase_contact(uuid, timestamptz) TO app_rw;
-REVOKE ALL ON FUNCTION public.message_of_erased(uuid), public.erased_sender(bytea), public.inbound_of_erased(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.message_of_erased(uuid), public.erased_sender(bytea), public.inbound_of_erased(uuid) TO app_rw;
+REVOKE ALL ON FUNCTION public.message_of_erased(uuid), public.erased_sender(bytea), public.inbound_of_erased(uuid),
+  public.conversation_of_erased(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.message_of_erased(uuid), public.erased_sender(bytea), public.inbound_of_erased(uuid),
+  public.conversation_of_erased(uuid) TO app_rw;
+ALTER FUNCTION public.conversation_of_erased(uuid) OWNER TO migrator;
 ALTER FUNCTION public.message_of_erased(uuid) OWNER TO migrator;
 ALTER FUNCTION public.erased_sender(bytea) OWNER TO migrator;
 ALTER FUNCTION public.inbound_of_erased(uuid) OWNER TO migrator;

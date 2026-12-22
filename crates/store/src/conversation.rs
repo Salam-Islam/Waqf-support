@@ -54,6 +54,9 @@ pub enum RepoError {
     /// Réponse avec fichiers joints (P1-T7d2) : le lot dépasse `REPLY_FILES_MAX` ou `REPLY_FILES_TOTAL_MAX_BYTES`.
     #[error("fichiers joints au-delà des bornes")]
     FilesTooLarge,
+    /// La demande, ou le contact, a été effacé (P2-T8b, SQLSTATE 55000 levé par la base) : rien ne s'y écrit plus.
+    #[error("demande effacée")]
+    Erased,
     /// Seul le SQLSTATE est gardé : le DETAIL de PostgreSQL peut répéter une donnée.
     #[error("base de données (SQLSTATE {})", sqlstate.as_deref().unwrap_or("inconnu"))]
     Database { sqlstate: Option<String> },
@@ -72,9 +75,11 @@ impl RepoError {
 
     /// Gêne passagère propre à un élément : requête annulée par son délai (57014), attente de verrou dépassée (55P03),
     /// conflit de transactions (classe 40), transaction inactive coupée (25P03). L'élément attend le passage suivant sans
-    /// compter d'essai, et les suivants sont traités : un élément gêné ne bloque jamais la file.
+    /// compter d'essai, et les suivants sont traités : un élément gêné ne bloque jamais la file. Aussi : une demande
+    /// effacée entre la lecture et l'écriture (P2-T8b) ; au passage suivant, l'email ouvre une demande neuve.
     pub fn is_contention(&self) -> bool {
         match self {
+            Self::Erased => true,
             Self::Database { sqlstate: Some(code) } => {
                 matches!(code.as_str(), "57014" | "55P03" | "25P03") || code.starts_with("40")
             }
@@ -90,7 +95,10 @@ impl RepoError {
 
 impl From<sqlx::Error> for RepoError {
     fn from(error: sqlx::Error) -> Self {
-        Self::Database { sqlstate: error.as_database_error().and_then(|e| e.code()).map(|c| c.into_owned()) }
+        match error.as_database_error().and_then(|e| e.code()) {
+            Some(code) if code == "55000" => Self::Erased,
+            code => Self::Database { sqlstate: code.map(|c| c.into_owned()) },
+        }
     }
 }
 

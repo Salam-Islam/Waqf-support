@@ -274,6 +274,8 @@ Au démarrage, le service contrôle la version désignée du bot (BOT §8, X38) 
   de la liste revenu non effacé est effacé de nouveau (audit `contact.erasure.replayed`). Ce fichier n'est pas dans l'export de la base :
   **ne jamais le supprimer**, et le garder avec le dossier des bruts dans toute copie ou migration de serveur. Une ligne illisible est ignorée
   avec une erreur au journal (« lignes illisibles ignorées ») ; une liste de plus de 4 Mio n'est pas rejouée (erreur au journal, à traiter).
+  Un contact à rejouer refusé une heure de suite (réponse en file, email en cours dans sa boîte) lève l'erreur « effacement à rejouer
+  bloqué » : laisser partir ou annuler la réponse. Un effacement fait ne se défait pas, même sous `migrator`.
   En attendant l'écran, la procédure ci-dessous reste celle de l'exploitation pour les traces email.
 - **Effacer les traces email d'un contact** (demande d'effacement ; procédure de l'exploitation d'avant P2-T8b1) :
   1. Annuler ou laisser partir toute réponse en file pour ce contact, laisser l'application traiter les emails reçus, puis **arrêter

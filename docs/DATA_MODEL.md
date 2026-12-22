@@ -886,8 +886,12 @@ qui peut contenir une donnée personnelle DOIT être ajouté ici, avec son test 
 **Existe (P2-T8b, lot 1, migration 0072)** : `store::erasure::erase` (capacité `CanErasePerson`, D3) appelle la fonction SQL `erase_contact`, qui traite
 toutes les lignes ci-dessous dans la transaction de l'appel, sous le rôle de l'application, et écrit l'identifiant dans `contact_erasures` ; l'audit
 `contact.erased` (auteur, identifiant du contact, aucun détail) est dans la même transaction. Refus sans rien changer tant qu'une réponse au contact
-est en file ou qu'un email stocké attend son traitement. Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact
-effacé, et toute réponse ou note d'agent dans ses conversations ; un nouvel email de la même adresse ouvre un nouveau contact. La tâche `effacement`
+est en file ou qu'un email stocké attend son traitement dans une boîte de ses demandes ; ré-authentification « clé » de l'agent consommée dans la
+même transaction (`ReauthPurpose::ErasePerson`). Un effacement ne se défait pas et ne se pose qu'avec sa ligne de `contact_erasures` (vérifié à la
+validation). Après l'effacement, la base refuse toute nouvelle adresse, conversation ou message du contact effacé, tout message de quelque genre dans
+ses demandes, tout rattachement à lui (`contact_id`, `author_contact_id`), et toute réécriture de ses demandes (brouillon, fichier joint, sujet,
+attributs, corps) : erreur typée « demande effacée » (`RepoError::Erased`). Un email qui cite une demande effacée (numéro, jeton, en-têtes) ouvre une
+demande neuve ; un nouvel email de la même adresse ouvre un nouveau contact. La tâche `effacement`
 copie l'identifiant dans la liste hors base, rejoue cette liste après une restauration (audit `contact.erasure.replayed`) et supprime les fichiers.
 INV-7 est vérifié sur toute la base et le stockage (`testkit::erasure::personal_data_left`, tests `ac_p2_t8b_inv7_no_personal_data_left` et
 `ac_p2_t8b_erasure_raw_blobs`). Pas encore d'écran (lot suivant).

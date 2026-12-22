@@ -13,7 +13,9 @@ use domain::{AgentId, ContactId, Role, Timestamp, limits};
 use jobs::erasure::{ErasureList, LIST_FILE, Pass, pass};
 use sqlx::PgPool;
 use store::blobs::FsBlobStore;
-use testkit::erasure::{ADMIN, NADIA, personal_data_left, seed, store_files};
+use store::erasure::ErasureReauth;
+use store::sessions::{ReauthPurpose, ReauthTokenHash, SessionHash};
+use testkit::erasure::{ADMIN, ADMIN_SESSION, ERASE_TOKEN, NADIA, personal_data_left, seed, store_files};
 
 type Error = Box<dyn std::error::Error>;
 type TestResult = Result<(), Error>;
@@ -39,8 +41,12 @@ async fn seeded(dir: &Path) -> Result<(PgPool, testkit::db::TestDb, FsBlobStore)
 
 async fn erase_by_admin(pool: &PgPool) -> TestResult {
     let principal = testkit::active_principal(AgentId::parse(ADMIN)?, Role::Admin)?;
+    testkit::erasure::reauthenticate_admin(pool, NOW).await?;
+    let (session, token) =
+        (SessionHash::of_token(&ADMIN_SESSION), ReauthTokenHash::of(&ERASE_TOKEN, ReauthPurpose::ErasePerson));
+    let reauth = Some(ErasureReauth { session: &session, token: &token });
     let mut conn = pool.acquire().await?;
-    store::erasure::erase(&mut conn, &can_erase_person(&principal)?, ContactId::parse(NADIA)?, now()?).await?;
+    store::erasure::erase(&mut conn, &can_erase_person(&principal)?, reauth, ContactId::parse(NADIA)?, now()?).await?;
     Ok(())
 }
 
@@ -65,7 +71,7 @@ async fn ac_p2_t8b_erasure_raw_blobs() -> TestResult {
     let (pool, _db, blobs) = seeded(&dir).await?;
     erase_by_admin(&pool).await?;
     let list = ErasureList::in_dir(&dir);
-    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 1, replayed: 0, cleaned: 6 });
+    assert_eq!(pass(&pool, &blobs, &list, now()?).await?, Pass { listed: 1, replayed: 0, busy: 0, cleaned: 6 });
     for (sha, kept) in
         [("01", false), ("02", false), ("a1", false), ("a2", false), ("f1", false), ("a3", true), ("04", true)]
     {
@@ -139,8 +145,63 @@ async fn ac_p2_t8b_erasure_list_unreadable_lines_skipped() -> TestResult {
     std::fs::write(dir.join(LIST_FILE), format!("pas-un-identifiant\n{NADIA}\n"))?;
     let (ids, unreadable) = list.read()?;
     assert_eq!((ids, unreadable), (vec![ContactId::parse(NADIA)?], 1));
-    std::fs::write(dir.join(LIST_FILE), "x".repeat(domain::limits::ERASURE_LIST_MAX_BYTES + 1))?;
+    // Pile à la borne : lue (lignes vides ignorées) ; un octet de plus : refusée.
+    std::fs::write(dir.join(LIST_FILE), "\n".repeat(limits::ERASURE_LIST_MAX_BYTES))?;
+    assert_eq!(list.read()?, (Vec::new(), 0));
+    std::fs::write(dir.join(LIST_FILE), "x".repeat(limits::ERASURE_LIST_MAX_BYTES + 1))?;
     assert!(matches!(list.read(), Err(jobs::erasure::ListError::TooLarge)));
+    Ok(())
+}
+
+/// Pas encore de liste : vide. Une liste qu'on ne peut pas ouvrir pour une autre raison : erreur, jamais « vide ».
+#[test]
+fn ac_p2_t8b_erasure_list_missing_or_unopenable() -> TestResult {
+    let dir = dir("missing")?;
+    assert_eq!(ErasureList::in_dir(&dir).read()?, (Vec::new(), 0));
+    let not_a_dir = dir.join("fichier");
+    std::fs::write(&not_a_dir, "")?;
+    assert!(matches!(ErasureList::in_dir(&not_a_dir).read(), Err(jobs::erasure::ListError::Io)));
+    Ok(())
+}
+
+/// Laisse passer `n` passages, puis arrête.
+struct Passes(u32);
+
+impl jobs::reception::Pause for Passes {
+    fn pause(&mut self, _: Duration) -> impl std::future::Future<Output = bool> + Send {
+        self.0 = self.0.saturating_sub(1);
+        std::future::ready(self.0 > 0)
+    }
+}
+
+/// Un contact à rejouer refusé (réponse en file) est sauté ; refusé `ERASURE_BUSY_ALERT_PASSES` passages de suite, il
+/// lève une alerte, une seule fois par série. Sans refus, jamais d'alerte.
+#[tokio::test]
+async fn ac_p2_t8b_erasure_replay_busy_alerts() -> TestResult {
+    let dir = dir("busy")?;
+    let (pool, _db, blobs) = seeded(&dir).await?;
+    let list = ErasureList::in_dir(&dir);
+    let clock = testkit::FakeClock::new(now()?);
+    let alert = "effacement à rejouer bloqué : réponse en file ou email en cours";
+    let (capture, _guard) = support::Capture::install();
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
+    assert!(capture.messages(alert).is_empty(), "rien à rejouer");
+    std::fs::write(dir.join(LIST_FILE), format!("{NADIA}\n"))?;
+    sqlx::raw_sql(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery) VALUES
+           ('0190a8f0-0000-7000-8000-0000000002f9', '0190a8f0-0000-7000-8000-0000000000d1', 'public_reply',
+            '0190a8f0-0000-7000-8000-0000000000a1', 'En file', 'queued');
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, recipient) VALUES ('send_email', 'send_email:f9',
+           '{}', '0190a8f0-0000-7000-8000-0000000002f9', 'nadia-perso@example.net')",
+    )
+    .execute(&pool)
+    .await?;
+    let busy = pass(&pool, &blobs, &list, now()?).await?;
+    assert_eq!(busy, Pass { listed: 0, replayed: 0, busy: 1, cleaned: 0 });
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES - 1)).await;
+    assert!(capture.messages(alert).is_empty(), "pas encore");
+    jobs::erasure::run(&pool, &blobs, &list, &clock, &mut Passes(limits::ERASURE_BUSY_ALERT_PASSES)).await;
+    assert_eq!(capture.messages(alert).len(), 1);
     Ok(())
 }
 
@@ -209,7 +270,7 @@ async fn ac_p2_t8b_erasure_stubborn_file_kept_for_next_pass() -> TestResult {
     erase_by_admin(&pool).await?;
     let done = pass(&pool, &Stubborn, &ErasureList::in_dir(&dir), now()?).await?;
     // Seul le contenu partagé avec Karim n'a rien à supprimer.
-    assert_eq!(done, Pass { listed: 1, replayed: 0, cleaned: 1 });
+    assert_eq!(done, Pass { listed: 1, replayed: 0, busy: 0, cleaned: 1 });
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM erasure_blobs").fetch_one(&pool).await?;
     assert_eq!(queued, 5);
     Ok(())

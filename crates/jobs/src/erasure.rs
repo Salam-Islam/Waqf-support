@@ -4,8 +4,9 @@
 //!    au fichier `<blob_dir>/erasures.list` (0600), synchronisé sur le disque avant d'être noté en base. Ce fichier
 //!    n'est pas dans l'export de la base : une base restaurée d'avant l'effacement le retrouve.
 //! 2. **Rejeu** : tout identifiant de la liste dont le contact existe sans être effacé (base restaurée) est effacé de
-//!    nouveau, avec la ligne d'audit `contact.erasure.replayed`. Un refus passager (réponse en file, email pas encore
-//!    traité) est repris au passage suivant.
+//!    nouveau, avec la ligne d'audit `contact.erasure.replayed`, dans l'ordre de la liste. Un refus passager (réponse en
+//!    file, email pas encore traité) est sauté et repris au passage suivant ; refusé `ERASURE_BUSY_ALERT_PASSES` passages
+//!    de suite, il lève une alerte.
 //! 3. **Stockage** : les contenus mis de côté par l'effacement (bruts purgés, pièces jointes et copies) sont supprimés
 //!    s'ils ne servent plus à rien.
 //!
@@ -100,11 +101,13 @@ impl ErasureList {
     }
 }
 
-/// Ce qu'un passage a fait : identifiants copiés dans la liste, contacts effacés de nouveau, contenus vérifiés.
+/// Ce qu'un passage a fait : identifiants copiés dans la liste, contacts effacés de nouveau, contacts à rejouer refusés
+/// pour l'instant (réponse en file, email en cours), contenus vérifiés.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pass {
     pub listed: usize,
     pub replayed: usize,
+    pub busy: usize,
     pub cleaned: usize,
 }
 
@@ -130,15 +133,14 @@ pub async fn pass<B: BlobStore + Clone + Send + 'static>(
     for contact in erasure::not_erased(pool, &ids).await? {
         let mut conn = pool.acquire().await.map_err(RepoError::from)?;
         let cap = CanErasePerson::for_erasure_replay();
-        match erasure::erase(&mut conn, &cap, contact, now).await {
+        match erasure::erase(&mut conn, &cap, None, contact, now).await {
             Ok(_) => {
                 // Déjà dans la liste : ne pas l'y recopier.
                 erasure::mark_listed(pool, &[contact], now).await?;
                 done.replayed += 1;
             }
-            Err(ErasureError::Busy) => {
-                tracing::warn!("effacement à rejouer retardé : réponse en file ou email en cours")
-            }
+            // Sauté : les suivants passent (pas de famine), repris au passage suivant.
+            Err(ErasureError::Busy) => done.busy += 1,
             // Base, audit : le passage s'arrête (refait au suivant, ligne « passage » en échec).
             Err(error) => return Err(error.into()),
         }
@@ -168,10 +170,19 @@ where
     C: Clock,
     P: Pause,
 {
+    let mut busy_passes: u32 = 0;
     loop {
         let timed = pass_log::start("effacement");
         match pass(pool, blobs, list, clock.now()).await {
             Ok(done) => {
+                busy_passes = if done.busy > 0 { busy_passes.saturating_add(1) } else { 0 };
+                if busy_passes > 0 && busy_passes.is_multiple_of(limits::ERASURE_BUSY_ALERT_PASSES) {
+                    tracing::error!(
+                        passes = busy_passes,
+                        contacts = done.busy,
+                        "effacement à rejouer bloqué : réponse en file ou email en cours"
+                    );
+                }
                 timed.done(pass_log::count(done.listed.saturating_add(done.replayed).saturating_add(done.cleaned)))
             }
             Err(error) => {
