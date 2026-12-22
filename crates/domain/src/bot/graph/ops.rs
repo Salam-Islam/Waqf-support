@@ -24,6 +24,12 @@ pub enum GraphOpError {
     Fresh,
     #[error("compteur épuisé")]
     Exhausted,
+    /// Une fin du sous-parcours rend encore cette sortie : la rebrancher ou la retirer d'abord.
+    #[error("sortie encore rendue par une fin")]
+    ExitUsed,
+    /// Le nombre de sorties d'un sous-parcours ne change que par `NewExit` et `RemoveExit`.
+    #[error("nombre de sorties à changer par son geste")]
+    ExitCount,
 }
 
 /// Un geste logique. Un nouveau bloc va à la fin de son parcours ; un nouveau parcours à déclencheur juste avant le
@@ -37,7 +43,7 @@ pub enum GraphOp {
     RemoveBlock {
         id: BlockId,
     },
-    /// Inverse d'un retrait : le bloc à sa place et les sorties `(bloc, rang)`, libres, à relier de nouveau. Les deux
+    /// Inverse d'un retrait : le bloc à sa place et les sorties `(bloc, rang)`, libres, à relier de nouveau. Les
     /// restaurations ne viennent que d'un inverse gardé par le serveur (pile d'annulation, P5-T6) : l'écran ne les envoie
     /// jamais, et le stockage les refuse d'une requête.
     RestoreBlock {
@@ -76,6 +82,24 @@ pub enum GraphOp {
         id: FlowId,
         to: usize,
     },
+    /// Ajoute une sortie, la dernière, au sous-parcours et une suite libre à chaque « Aller à » qui l'appelle.
+    NewExit {
+        flow: FlowId,
+        name: Label,
+    },
+    /// Retire une sortie qu'aucune fin ne rend, et sa suite dans chaque appel ; les fins suivantes gardent leur sortie.
+    RemoveExit {
+        flow: FlowId,
+        exit: usize,
+    },
+    /// Inverse d'un retrait : la sortie à sa place et les suites `(appel, bloc visé)`. Comme les autres restaurations,
+    /// jamais acceptée d'une requête.
+    RestoreExit {
+        flow: FlowId,
+        at: usize,
+        name: Label,
+        relink: Vec<(BlockId, BlockId)>,
+    },
 }
 
 impl GraphOp {
@@ -92,6 +116,9 @@ impl GraphOp {
             Self::RestoreFlow { .. } => "restore_flow",
             Self::SetFlow { .. } => "set_flow",
             Self::MoveFlow { .. } => "move_flow",
+            Self::NewExit { .. } => "new_exit",
+            Self::RemoveExit { .. } => "remove_exit",
+            Self::RestoreExit { .. } => "restore_exit",
         }
     }
 }
@@ -202,6 +229,12 @@ impl GraphDraft {
             }
             GraphOp::SetFlow { id, name, kind } => {
                 let flow = flow_mut(&mut flows, id)?;
+                // Une fin désigne sa sortie par son rang : une liste raccourcie en changerait le sens sans rien dire.
+                if let (FlowKind::Sub { exits: old }, FlowKind::Sub { exits: new }) = (&flow.kind, &kind)
+                    && old.len() != new.len()
+                {
+                    return Err(GraphOpError::ExitCount);
+                }
                 GraphOp::SetFlow { id, name: replace(&mut flow.name, name), kind: replace(&mut flow.kind, kind) }
             }
             GraphOp::MoveFlow { id, to } => {
@@ -213,6 +246,12 @@ impl GraphDraft {
                 flows.insert(to, flow);
                 GraphOp::MoveFlow { id, to: at }
             }
+            GraphOp::NewExit { flow, name } => {
+                let at = sub_exits(&mut flows, flow)?.len();
+                insert_exit(&mut flows, flow, at, name, Vec::new())?
+            }
+            GraphOp::RemoveExit { flow, exit } => remove_exit(&mut flows, flow, exit)?,
+            GraphOp::RestoreExit { flow, at, name, relink } => insert_exit(&mut flows, flow, at, name, relink)?,
         };
         let graph = Graph::new(flows).map_err(GraphOpError::Graph)?;
         // Même contrôle qu'à la relecture : un geste ne rend jamais un brouillon que le stockage refuserait de relire.
@@ -249,6 +288,79 @@ fn restore_block(
     }
     target.blocks.insert(at, block);
     Ok(GraphOp::RemoveBlock { id })
+}
+
+fn sub_exits(flows: &mut [Flow], id: FlowId) -> Result<&mut Vec<Label>, GraphOpError> {
+    match &mut flow_mut(flows, id)?.kind {
+        FlowKind::Sub { exits } => Ok(exits),
+        FlowKind::Main(_) | FlowKind::Default => Err(GraphOpError::Exit),
+    }
+}
+
+/// Insère une sortie au rang `at` : nom, fins suivantes décalées, une suite dans chaque appel (libre, ou de `relink`).
+fn insert_exit(
+    flows: &mut [Flow],
+    sub: FlowId,
+    at: usize,
+    name: Label,
+    mut relink: Vec<(BlockId, BlockId)>,
+) -> Result<GraphOp, GraphOpError> {
+    let names = sub_exits(flows, sub)?;
+    if at > names.len() || relink.len() > limits::BOT_BLOCKS_MAX {
+        return Err(GraphOpError::Position);
+    }
+    names.insert(at, name);
+    for end in sub_ends(flows, sub)?.filter(|end| **end >= at) {
+        *end += 1;
+    }
+    for (call, exits) in calls(flows, sub) {
+        let to = relink.iter().position(|(from, _)| *from == call).map(|i| relink.swap_remove(i).1);
+        // Même nombre de suites que de sorties (`Graph::new`) : `at` est une place valide.
+        exits.insert(at.min(exits.len()), to);
+    }
+    // Un lien en trop : bloc qui n'appelle pas ce sous-parcours, ou cité deux fois.
+    if relink.is_empty() { Ok(GraphOp::RemoveExit { flow: sub, exit: at }) } else { Err(GraphOpError::Exit) }
+}
+
+fn remove_exit(flows: &mut [Flow], sub: FlowId, exit: usize) -> Result<GraphOp, GraphOpError> {
+    let names = sub_exits(flows, sub)?;
+    if exit >= names.len() {
+        return Err(GraphOpError::Exit);
+    }
+    let name = names.remove(exit);
+    for end in sub_ends(flows, sub)? {
+        if *end == exit {
+            return Err(GraphOpError::ExitUsed);
+        }
+        if *end > exit {
+            *end -= 1;
+        }
+    }
+    let mut relink = Vec::new();
+    for (call, exits) in calls(flows, sub) {
+        if exit < exits.len()
+            && let Some(to) = exits.remove(exit)
+        {
+            relink.push((call, to));
+        }
+    }
+    Ok(GraphOp::RestoreExit { flow: sub, at: exit, name, relink })
+}
+
+/// Le rang de sortie de chaque fin du sous-parcours.
+fn sub_ends(flows: &mut [Flow], sub: FlowId) -> Result<impl Iterator<Item = &mut usize>, GraphOpError> {
+    Ok(flow_mut(flows, sub)?.blocks.iter_mut().filter_map(|b| match &mut b.kind {
+        BlockKind::SubEnd { exit } => Some(exit),
+        _ => None,
+    }))
+}
+
+/// Chaque « Aller à » qui appelle ce sous-parcours, avec ses suites.
+fn calls(flows: &mut [Flow], sub: FlowId) -> impl Iterator<Item = (BlockId, &mut Vec<Option<BlockId>>)> {
+    flows.iter_mut().flat_map(|f| f.blocks.iter_mut()).filter_map(move |b| match &mut b.kind {
+        BlockKind::GoTo { flow, exits } if *flow == sub => Some((b.id, exits)),
+        _ => None,
+    })
 }
 
 fn flow_mut(flows: &mut [Flow], id: FlowId) -> Result<&mut Flow, GraphOpError> {

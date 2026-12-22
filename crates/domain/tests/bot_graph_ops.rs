@@ -230,14 +230,13 @@ fn ac_p5_t1_graph_ops_refused_without_effect() {
     assert_eq!(refused(restore(3, 1, vec![(b(5), 0); cap])), GraphOpError::Exit);
     assert_eq!(refused(restore(3, 1, vec![(b(5), 0); cap + 1])), GraphOpError::Position);
     assert_eq!(refused(GraphOp::Link { from: b(1), exit: 1, to: None }), GraphOpError::Exit);
-    // Sous-parcours appelé dont les sorties changent ; deuxième parcours par défaut.
+    // Le nombre de sorties d'un sous-parcours, appelé ou non, ne change que par son geste ; deuxième parcours par défaut.
     let (calling, _) =
         draft.decide(GraphOp::SetBlock { id: b(6), kind: BlockKind::GoTo { flow: f(3), exits: vec![None] } }).unwrap();
     let two = FlowKind::Sub { exits: vec![name("Fini"), name("Passé")] };
-    assert_eq!(
-        calling.decide(GraphOp::SetFlow { id: f(3), name: name("Identifiant"), kind: two }),
-        Err(GraphOpError::Graph(GraphError::Exits(b(6))))
-    );
+    let resized = GraphOp::SetFlow { id: f(3), name: name("Identifiant"), kind: two };
+    assert_eq!(calling.decide(resized.clone()), Err(GraphOpError::ExitCount));
+    assert_eq!(refused(resized), GraphOpError::ExitCount);
     assert_eq!(
         refused(GraphOp::NewFlow { name: name("Autre"), kind: FlowKind::Default }),
         GraphOpError::Graph(GraphError::DefaultMisplaced(f(4)))
@@ -289,6 +288,9 @@ fn ac_p5_t1_graph_ops_codes_without_text() {
         (GraphOp::RestoreFlow { at: 0, flow: sample().graph().flows().first().unwrap().clone() }, "restore_flow"),
         (GraphOp::SetFlow { id: f(1), name: name("X"), kind: FlowKind::Default }, "set_flow"),
         (GraphOp::MoveFlow { id: f(1), to: 0 }, "move_flow"),
+        (GraphOp::NewExit { flow: f(3), name: name("X") }, "new_exit"),
+        (GraphOp::RemoveExit { flow: f(3), exit: 0 }, "remove_exit"),
+        (GraphOp::RestoreExit { flow: f(3), at: 0, name: name("X"), relink: vec![] }, "restore_exit"),
     ];
     for (op, code) in ops {
         assert_eq!(op.code(), code);
@@ -322,7 +324,121 @@ fn any_op() -> impl Strategy<Value = GraphOp> {
         (1u32..6).prop_map(|n| GraphOp::RemoveFlow { id: f(n) }),
         (1u32..6, 0usize..5).prop_map(|(n, to)| GraphOp::MoveFlow { id: f(n), to }),
         (1u32..6).prop_map(|n| GraphOp::SetFlow { id: f(n), name: name("Renommé"), kind: site() }),
+        (3u32..6).prop_map(|n| GraphOp::NewExit { flow: f(n), name: name("Abandon") }),
+        (3u32..6, 0usize..3).prop_map(|(n, exit)| GraphOp::RemoveExit { flow: f(n), exit }),
+        (id(), 0usize..3).prop_map(|(n, exit)| GraphOp::SetBlock { id: b(n), kind: BlockKind::SubEnd { exit } }),
     ]
+}
+
+/// Le sous-parcours 3 à trois sorties (« Fini », « Abandon », « Plus tard ») finit par la première et la dernière ; les
+/// parcours 1 (bloc 4) et 2 (bloc 6) l'appellent.
+#[cfg(test)]
+fn called_twice() -> GraphDraft {
+    let mut draft = sample();
+    let goto = || BlockKind::GoTo { flow: f(3), exits: vec![None] };
+    for op in [
+        GraphOp::NewBlock { flow: f(2), kind: BlockKind::Team },
+        GraphOp::SetBlock { id: b(4), kind: goto() },
+        GraphOp::SetBlock { id: b(6), kind: goto() },
+        GraphOp::NewExit { flow: f(3), name: name("Abandon") },
+        GraphOp::NewExit { flow: f(3), name: name("Plus tard") },
+        GraphOp::SetBlock { id: b(8), kind: buttons(&[Some(10), Some(11)]) },
+        GraphOp::Link { from: b(4), exit: 0, to: Some(b(3)) },
+        GraphOp::Link { from: b(6), exit: 1, to: Some(b(9)) },
+        GraphOp::Link { from: b(6), exit: 2, to: Some(b(9)) },
+    ] {
+        if matches!(op, GraphOp::SetBlock { id, .. } if id == b(8)) {
+            for exit in [0, 2] {
+                draft = round_trip(&draft, GraphOp::NewBlock { flow: f(3), kind: BlockKind::SubEnd { exit } });
+            }
+        }
+        draft = round_trip(&draft, op);
+    }
+    draft
+}
+
+/// Sorties du sous-parcours 3, fins 10 et 11, et suites des appels 4 et 6.
+#[cfg(test)]
+fn exits_of(draft: &GraphDraft) -> (Vec<String>, Vec<usize>, Vec<Vec<Option<BlockId>>>) {
+    let (mut names, mut ends, mut calls) = (Vec::new(), Vec::new(), Vec::new());
+    for flow in draft.graph().flows() {
+        if let FlowKind::Sub { exits } = &flow.kind {
+            names.extend(exits.iter().map(|e| e.as_str().to_owned()));
+        }
+        for block in &flow.blocks {
+            match &block.kind {
+                BlockKind::SubEnd { exit } => ends.push(*exit),
+                BlockKind::GoTo { exits, .. } => calls.push(exits.clone()),
+                _ => {}
+            }
+        }
+    }
+    (names, ends, calls)
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_called_sub_flow_gains_and_loses_exits() {
+    let draft = called_twice();
+    let all = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        exits_of(&draft),
+        (
+            all(&["Fini", "Abandon", "Plus tard"]),
+            vec![0, 2],
+            vec![vec![Some(b(3)), None, None], vec![None, Some(b(9)), Some(b(9))]]
+        )
+    );
+    // Retirer la sortie du milieu : chaque fin et chaque suite gardent leur sens, dans tous les parcours appelants.
+    let fewer = round_trip(&draft, GraphOp::RemoveExit { flow: f(3), exit: 1 });
+    assert_eq!(
+        exits_of(&fewer),
+        (all(&["Fini", "Plus tard"]), vec![0, 1], vec![vec![Some(b(3)), None], vec![None, Some(b(9))]])
+    );
+    let (_, inverse) = draft.decide(GraphOp::RemoveExit { flow: f(3), exit: 1 }).unwrap();
+    assert_eq!(inverse, GraphOp::RestoreExit { flow: f(3), at: 1, name: name("Abandon"), relink: vec![(b(6), b(9))] });
+    // Une sortie encore rendue par une fin n'est jamais retirée : la fin changerait de sens ou disparaîtrait.
+    for exit in [0, 2] {
+        assert_eq!(draft.decide(GraphOp::RemoveExit { flow: f(3), exit }), Err(GraphOpError::ExitUsed));
+    }
+}
+
+#[test]
+fn ac_p5_t1_graph_ops_exit_gestures_refused_without_effect() {
+    let draft = called_twice();
+    let refused = |op: GraphOp| draft.decide(op).unwrap_err();
+    assert_eq!(refused(GraphOp::RemoveExit { flow: f(3), exit: 3 }), GraphOpError::Exit);
+    for flow in [1, 2] {
+        assert_eq!(refused(GraphOp::RemoveExit { flow: f(flow), exit: 0 }), GraphOpError::Exit);
+        assert_eq!(refused(GraphOp::NewExit { flow: f(flow), name: name("X") }), GraphOpError::Exit);
+    }
+    assert_eq!(refused(GraphOp::NewExit { flow: f(9), name: name("X") }), GraphOpError::Unknown);
+    assert_eq!(refused(GraphOp::RemoveExit { flow: f(9), exit: 0 }), GraphOpError::Unknown);
+    // Restauration forgée : place hors liste, bloc qui n'appelle pas ce sous-parcours, deux fois le même, liste trop longue.
+    let restore =
+        |at: usize, relink: Vec<(BlockId, BlockId)>| GraphOp::RestoreExit { flow: f(3), at, name: name("X"), relink };
+    assert_eq!(refused(restore(4, vec![])), GraphOpError::Position);
+    assert_eq!(refused(restore(3, vec![(b(2), b(3))])), GraphOpError::Exit);
+    assert_eq!(refused(restore(3, vec![(b(4), b(3)), (b(4), b(3))])), GraphOpError::Exit);
+    assert_eq!(refused(restore(3, vec![(b(4), b(9))])), GraphOpError::Graph(GraphError::CrossFlow(b(4))));
+    assert_eq!(refused(restore(3, vec![(b(2), b(3)); limits::BOT_BLOCKS_MAX])), GraphOpError::Exit);
+    assert_eq!(refused(restore(3, vec![(b(2), b(3)); limits::BOT_BLOCKS_MAX + 1])), GraphOpError::Position);
+    // De 1 à 9 sorties, comme à la construction.
+    let only = sample().decide(GraphOp::SetBlock { id: b(8), kind: message(None) }).unwrap().0;
+    assert_eq!(
+        only.decide(GraphOp::RemoveExit { flow: f(3), exit: 0 }),
+        Err(GraphOpError::Graph(GraphError::SubExits(f(3))))
+    );
+    let mut full = draft.clone();
+    for _ in 3..limits::BOT_SUB_EXITS_MAX {
+        full = round_trip(&full, GraphOp::NewExit { flow: f(3), name: name("X") });
+    }
+    assert_eq!(
+        full.decide(GraphOp::NewExit { flow: f(3), name: name("X") }),
+        Err(GraphOpError::Graph(GraphError::SubExits(f(3))))
+    );
+    // Renommer les sorties sans en changer le nombre reste un geste sur le parcours.
+    let names = FlowKind::Sub { exits: vec![name("Terminé"), name("Abandon"), name("Plus tard")] };
+    round_trip(&draft, GraphOp::SetFlow { id: f(3), name: name("Identifiant"), kind: names });
 }
 
 /// Le brouillon rendu par un geste, relu comme le stockage le relira (graphe et compteurs).
