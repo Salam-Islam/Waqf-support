@@ -630,7 +630,7 @@ async fn ac_p1_t9b_slow_mailbox_set_aside_for_the_pass() -> TestResult {
         .execute(&pool)
         .await?;
         let app = app_pool(&pool).await?;
-        let fake = Fake::new(vec![Err(failure.clone())]);
+        let fake = Fake::new(vec![Err(failure)]);
         batch(&app, &fake, T0).await?;
         let sent = fake.calls();
         assert_eq!(sent.len(), calls, "{failure:?}");

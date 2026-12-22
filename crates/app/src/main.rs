@@ -368,14 +368,19 @@ impl StopPause {
         let beat = self.beats.beat(name, web::SystemClock.now());
         Self { stop: self.stop.clone(), beats: self.beats.clone(), beat: Some(beat) }
     }
-}
 
-impl jobs::reception::Pause for StopPause {
-    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+    /// Bat : la boucle vit, et son prochain signe viendra dans `delay`.
+    fn mark(&self, delay: Duration) {
         use domain::ports::Clock;
         if let Some(beat) = &self.beat {
             beat.mark(web::SystemClock.now(), delay);
         }
+    }
+}
+
+impl jobs::reception::Pause for StopPause {
+    fn pause(&mut self, delay: Duration) -> impl Future<Output = bool> + Send {
+        self.mark(delay);
         let mut stop = self.stop.clone();
         async move {
             tokio::select! {
@@ -556,23 +561,16 @@ async fn wake_snoozed(
 }
 
 /// Temps réel (P1-T8c) : relais du `NOTIFY conv_changed` vers les flux `/events`, jusqu'à l'arrêt. Le relais ne rend la
-/// main que sur une erreur de la base (relancé par le superviseur) ; il bat tant qu'il écoute.
-async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, mut pause: StopPause) -> Exit {
-    use jobs::reception::Pause;
-    let relay = store::realtime::relay(&pool, &changes);
-    tokio::pin!(relay);
-    loop {
-        tokio::select! {
-            error = &mut relay => {
-                tracing::warn!(%error, "temps réel : écoute de la base interrompue");
-                return Exit::Failed;
-            }
-            alive = pause.pause(Duration::from_secs(domain::limits::EVENTS_KEEPALIVE_SECS)) => {
-                if !alive {
-                    return Exit::Stopped;
-                }
-            }
+/// main que sur une erreur de la base (relancé par le superviseur) ; il bat quand la base répond sur sa connexion.
+async fn relay_changes(pool: sqlx::PgPool, changes: store::realtime::Changes, pause: StopPause) -> Exit {
+    let silence = Duration::from_secs(domain::limits::EVENTS_KEEPALIVE_SECS);
+    let mut stop = pause.stop.clone();
+    tokio::select! {
+        error = store::realtime::relay(&pool, &changes, silence, || pause.mark(silence)) => {
+            tracing::warn!(%error, "temps réel : écoute de la base interrompue");
+            Exit::Failed
         }
+        _ = stop.wait_for(|stopped| *stopped) => Exit::Stopped,
     }
 }
 
