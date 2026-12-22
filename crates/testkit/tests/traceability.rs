@@ -123,7 +123,8 @@ fn written_tests(code: &[(bool, String)]) -> BTreeSet<&str> {
             if !rust {
                 names.extend(line.strip_prefix("test(\"").and_then(|rest| rest.split_once('"')).map(|(name, _)| name));
             } else if line.starts_with("#[") {
-                is_test |= ["#[test]", "::test]", "::test(", "#[kani::proof"].iter().any(|mark| line.contains(mark));
+                // Sans le crochet ouvrant : la CI compte les preuves en cherchant l'attribut complet dans tout `crates/`.
+                is_test |= ["#[test]", "::test]", "::test(", "kani::proof"].iter().any(|mark| line.contains(mark));
             } else if !line.starts_with("//") {
                 let function = line.strip_prefix("async ").unwrap_or(line).strip_prefix("fn ");
                 names.extend(function.filter(|_| is_test).and_then(|rest| rest.split_once('(')).map(|(name, _)| name));
