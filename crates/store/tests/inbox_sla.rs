@@ -84,8 +84,9 @@ fn numbers(rows: &[(i64, Option<String>)]) -> Vec<i64> {
 
 /// F-SLA-1 : sans réponse, 24 h après l'ouverture la demande est en retard (l'instant exact compris) ; dans les 4 h
 /// qui précèdent, bientôt en retard ; avant, ni l'un ni l'autre.
-#[sqlx::test]
-async fn ac_p2_t4_first_response_deadline_marks_late_and_soon(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_first_response_deadline_marks_late_and_soon() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     let late = conv(&pool, "open", "normal", 24 * HOUR_S).await?;
     let soon = conv(&pool, "open", "normal", 20 * HOUR_S).await?;
@@ -101,8 +102,9 @@ async fn ac_p2_t4_first_response_deadline_marks_late_and_soon(pool: PgPool) -> T
 
 /// Une réponse partie (en file, envoyée, ou retenue en marche parallèle) met fin à l'échéance de première réponse ;
 /// une réponse en échec ou annulée, non : elle n'a pas atteint le contact.
-#[sqlx::test]
-async fn ac_p2_t4_first_reply_ends_first_response_deadline(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_first_reply_ends_first_response_deadline() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     let mut answered = Vec::new();
     for delivery in ["queued", "sent", "held"] {
@@ -121,8 +123,9 @@ async fn ac_p2_t4_first_reply_ends_first_response_deadline(pool: PgPool) -> Test
 
 /// L'échéance de résolution (72 h) court tant que la demande n'a jamais été résolue ; une demande résolue puis
 /// rouverte a déjà eu sa résolution et n'est plus en retard pour elle.
-#[sqlx::test]
-async fn ac_p2_t4_resolution_deadline_until_first_resolution(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_resolution_deadline_until_first_resolution() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     let late = conv(&pool, "open", "normal", 72 * HOUR_S).await?;
     reply(&pool, late, "sent").await?;
@@ -139,8 +142,9 @@ async fn ac_p2_t4_resolution_deadline_until_first_resolution(pool: PgPool) -> Te
 
 /// Seules les demandes ouvertes (au tour de l'équipe) sont en retard : en attente du contact, en pause, résolues ou
 /// spam, jamais.
-#[sqlx::test]
-async fn ac_p2_t4_late_only_for_open_requests(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_late_only_for_open_requests() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     let open = conv(&pool, "open", "normal", 100 * HOUR_S).await?;
     for status in ["pending", "snoozed", "closed"] {
@@ -153,8 +157,9 @@ async fn ac_p2_t4_late_only_for_open_requests(pool: PgPool) -> TestResult {
 
 /// Chaque priorité a ses objectifs : avec 4 h pour les urgentes, une urgente ouverte depuis 5 h est en retard, une
 /// normale du même âge non.
-#[sqlx::test]
-async fn ac_p2_t4_sla_follows_priority_targets(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_sla_follows_priority_targets() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     let urgent = conv(&pool, "open", "urgent", 5 * HOUR_S).await?;
     conv(&pool, "open", "normal", 5 * HOUR_S).await?;
@@ -164,8 +169,9 @@ async fn ac_p2_t4_sla_follows_priority_targets(pool: PgPool) -> TestResult {
 }
 
 /// Les compteurs des deux vues comptent exactement ce que les listes montrent.
-#[sqlx::test]
-async fn ac_p2_t4_sla_counts_match_lists(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_sla_counts_match_lists() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     agent(&pool).await?;
     for age in [100, 30, 25, 22, 21, 5] {
         conv(&pool, "open", "normal", age * HOUR_S).await?;

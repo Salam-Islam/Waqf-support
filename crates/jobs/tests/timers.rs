@@ -595,8 +595,9 @@ async fn ac_p2_t4_contact_message_reopens_after_auto_resolve() -> TestResult {
 }
 
 /// P2-T4c (F-CONV-4 « configurable ») : avec 48 h et 336 h réglées, la tâche suit le réglage et non les défauts.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_auto_status_uses_configured_delays(pool: PgPool) -> TestResult {
+#[tokio::test]
+async fn ac_p2_t4_auto_status_uses_configured_delays() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
     let repo = app_repo(&pool).await?;
     let pending = aged(&pool, "pending", 0).await?;
     let resolved = aged(&pool, "resolved", 0).await?;

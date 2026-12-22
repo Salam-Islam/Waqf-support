@@ -324,8 +324,9 @@ async fn opened_hours_ago(pool: &PgPool, subject: &str, age_h: i64) -> R<()> {
 
 /// P2-T4c (F-INBOX-1, F-SLA-1) : « En retard (SLA) » et « Bientôt en retard » listent leurs demandes avec un
 /// compteur, et la ligne porte la marque écrite en mots dans chaque vue.
-#[sqlx::test(migrations = "../store/migrations")]
-async fn ac_p2_t4_sla_views_list_count_and_mark(pool: PgPool) -> R<()> {
+#[tokio::test]
+async fn ac_p2_t4_sla_views_list_count_and_mark() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
     let app = app(&pool)?;
     let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
     opened_hours_ago(&pool, "sujet-retard", 30).await?;
