@@ -4,11 +4,11 @@
 //! PostgreSQL (verrou de ligne, `NOTIFY`, audit, colonnes) restent testés là-bas seulement.
 
 use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry};
-use domain::authz::{CanAssign, can_assign, can_note, can_reply};
+use domain::authz::{CanAssign, can_assign, can_note, can_reception, can_reply};
 use domain::conversation::{Actor, ConversationStatus, Priority};
 use domain::decide::{Command, Conversation, Decided, Event, State, apply, decide};
 use domain::role::Role;
-use domain::{AgentId, ConversationId, MessageId, TagId, Timestamp, Version};
+use domain::{AgentId, ConversationId, Locale, MessageId, TagId, Timestamp, Version};
 use serde_json::json;
 use sim::memory::{AgentState, Inbound, MemoryRepo, TagState};
 use sim::repo::Repo;
@@ -163,12 +163,12 @@ impl Target for Memory {
     }
     async fn agent(&self, id: &str, role: Role, state: AgentState) -> TestResult<AgentId> {
         let id = AgentId::parse(id)?;
-        self.repo.add_agent(id, role, state);
+        self.repo.add_agent(id, role, state)?;
         Ok(id)
     }
     async fn tag(&self, _slug: &str, state: TagState) -> TestResult<TagId> {
         let id = TagId::parse(&self.fresh_uuid())?;
-        self.repo.add_tag(id, state);
+        self.repo.add_tag(id, state)?;
         Ok(id)
     }
     async fn conversation(&self, status: ConversationStatus, since: Timestamp) -> TestResult<ConversationId> {
@@ -177,7 +177,7 @@ impl Target for Memory {
         Ok(id)
     }
     async fn inbound(&self, id: ConversationId, at: Timestamp, inbound: Inbound) -> TestResult {
-        self.repo.add_inbound(id, at, inbound);
+        self.repo.add_inbound(id, at, inbound)?;
         Ok(())
     }
     async fn outbox(&self) -> TestResult<Vec<(String, String)>> {
@@ -268,6 +268,8 @@ async fn every_change_roundtrips<T: Target>(t: &T) -> TestResult {
     let note = || {
         can_note(&testkit::active_principal(agent, Role::Agent).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     };
+    let reception = can_reception(&testkit::active_principal(agent, Role::Admin)?)?;
+    let resolved_at = 150;
     let steps = [
         Command::Snooze { cap: handler(agent)?, until: now(3600)? },
         Command::Unsnooze { cap: handler(agent)? },
@@ -280,17 +282,33 @@ async fn every_change_roundtrips<T: Target>(t: &T) -> TestResult {
         Command::Reopen { cap: handler(agent)? },
         Command::Snooze { cap: handler(agent)?, until: now(7200)? },
         Command::MarkSpam { cap: handler(agent)? },
+        Command::NotSpam { cap: reception },
+        Command::SetLanguage { cap: handler(agent)?, language: Locale::parse("ar")? },
+        Command::Snooze { cap: handler(agent)?, until: now(135)? },
+        Command::WakeSnoozed,
+        Command::Resolve { cap: handler(agent)? },
+        Command::AutoClose,
     ];
+    // Instant de chaque pas : toutes les 10 s, le réveil après l'échéance, la clôture 720 h après la résolution.
+    let offsets = |n: usize| -> TestResult<i64> {
+        Ok(match n {
+            15 => resolved_at,
+            16 => resolved_at + 720 * 3600,
+            _ => i64::try_from(n)? * 10,
+        })
+    };
     let mut expected = state(t, id).await?;
+    let mut written = 0;
     for (n, command) in steps.into_iter().enumerate() {
-        let at = now(i64::try_from(n)? * 10)?;
+        let at = now(offsets(n)?)?;
         let label = format!("{command:?}");
         let before = version(t, id).await?;
         let done = t.repo().commit(change(&decided(t, id, command, at).await?, at)).await?;
         assert_eq!(done.version.get(), before + 1, "INV-3 après {label}");
         expected = apply(&expected, &done.events)?;
         assert_eq!(state(t, id).await?, expected, "après {label}");
-        assert_eq!(t.events(id).await?, n + 1, "un événement par décision, {label}");
+        written += done.events.len();
+        assert_eq!(t.events(id).await?, written, "les événements de la décision, {label}");
         if n == 0 {
             assert_eq!(t.repo().due_snoozed(now(3600)?, None, 10).await?, [Due { id, until: now(3600)? }]);
         }
@@ -342,6 +360,71 @@ async fn tag_unavailable<T: Target>(t: &T) -> TestResult {
         .await?;
     let tagged = t.repo().load(id).await?.ok_or("conversation absente")?;
     assert_eq!((tagged.tags().collect::<Vec<_>>(), tagged.version().get()), (vec![active], 1));
+    Ok(())
+}
+
+/// Revue de la PR 298 (F1) : `load` rend les tags triés par identifiant et tassés, quel que soit l'ordre des ajouts et
+/// des retraits ; une demande relue est égale (`==`) à la même demande reconstituée avec ses tags triés.
+async fn tags_read_sorted<T: Target>(t: &T) -> TestResult {
+    let (id, agent) = open(t).await?;
+    let mut tags = [t.tag("ecran", TagState::Active).await?, t.tag("son", TagState::Active).await?];
+    tags.sort();
+    let [low, high] = tags;
+    let gestures = |tag, untag: bool| -> TestResult<Command> {
+        Ok(if untag {
+            Command::Untag { cap: handler(agent)?, tag }
+        } else {
+            Command::Tag { cap: handler(agent)?, tag }
+        })
+    };
+    for (n, (tag, untag)) in [(high, false), (low, false), (high, true), (high, false)].into_iter().enumerate() {
+        let at = now(i64::try_from(n)?)?;
+        t.repo().commit(change(&decided(t, id, gestures(tag, untag)?, at).await?, at)).await?;
+    }
+    let expected = Conversation::restore(
+        id,
+        ConversationStatus::Open,
+        None,
+        Priority::Normal,
+        &[low, high],
+        None,
+        Version::new(4)?,
+    )?;
+    assert_eq!(t.repo().load(id).await?, Some(expected));
+    // Ajoutés du plus grand au plus petit sur une autre demande : même ordre relu.
+    let other = t.conversation(ConversationStatus::Open, now(-60)?).await?;
+    for (n, tag) in [high, low].into_iter().enumerate() {
+        let at = now(i64::try_from(n)?)?;
+        t.repo().commit(change(&decided(t, other, gestures(tag, false)?, at).await?, at)).await?;
+    }
+    let expected = Conversation::restore(
+        other,
+        ConversationStatus::Open,
+        None,
+        Priority::Normal,
+        &[low, high],
+        None,
+        Version::new(2)?,
+    )?;
+    assert_eq!(t.repo().load(other).await?, Some(expected));
+    Ok(())
+}
+
+/// Revue de la PR 298 (F2) : l'auteur d'une résolution ou d'un classement en indésirable est une clé étrangère vers
+/// `agents` (`status_by_agent`) : un agent inconnu est refusé (23503) et rien n'est écrit. Un geste sans auteur de statut
+/// (priorité) n'a pas cette contrainte.
+async fn status_author_must_exist<T: Target>(t: &T) -> TestResult {
+    let (id, _) = open(t).await?;
+    let ghost = AgentId::parse("0190a8f0-0000-7000-8000-0000000000d9")?;
+    for command in [Command::Resolve { cap: handler(ghost)? }, Command::MarkSpam { cap: handler(ghost)? }] {
+        let refused = decided(t, id, command, now(0)?).await?;
+        let result = t.repo().commit(change(&refused, now(0)?)).await;
+        assert_eq!(sqlstate(&result), Some("23503"), "{result:?}");
+    }
+    assert_eq!((version(t, id).await?, t.events(id).await?), (0, 0));
+    let raise =
+        decided(t, id, Command::SetPriority { cap: handler(ghost)?, priority: Priority::High }, now(1)?).await?;
+    assert_eq!(t.repo().commit(change(&raise, now(1)?)).await?.version.get(), 1);
     Ok(())
 }
 
@@ -412,7 +495,44 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
     let four = [item(OutboxKind::NotifyAgent, "test:1:2:3:4", None)];
     let result = t.repo().commit(Change { outbox: &four, ..change(&reopen, now(1)?) }).await;
     assert_eq!(sqlstate(&result), Some("23514"));
+    // Destinataire mal formé (contrainte de `recipient`), au plus 254 caractères.
+    let to = |recipient: &str| OutboxItem {
+        recipient: Some(recipient.to_owned()),
+        ..item(OutboxKind::NotifyAgent, "test:5", None)
+    };
+    let long = format!("{}@example.org", "a".repeat(242));
+    for bad in [
+        "pas une adresse",
+        "a b@example.org",
+        "<a@example.org>",
+        "a@b@example.org",
+        "@example.org",
+        "a@",
+        "a\u{7}@b.org",
+        &format!("a{long}"),
+    ] {
+        let result = t.repo().commit(Change { outbox: &[to(bad)], ..change(&reopen, now(1)?) }).await;
+        assert_eq!(sqlstate(&result), Some("23514"), "{bad:?}");
+    }
+    // Email sans `message_id` mais dont la charge utile en porte un : la base le recopie (déclencheur), puis le lien
+    // vers un message inconnu est refusé ; une valeur qui n'est pas un UUID est refusée à la recopie.
+    let with_payload = |value: serde_json::Value| OutboxItem {
+        payload: json!({ "message_id": value }),
+        ..item(OutboxKind::SendEmail, "test:6", None)
+    };
+    let result =
+        t.repo().commit(Change { outbox: &[with_payload(json!(ghost.to_string()))], ..change(&reopen, now(1)?) }).await;
+    assert_eq!(sqlstate(&result), Some("23503"), "{result:?}");
+    let result =
+        t.repo().commit(Change { outbox: &[with_payload(json!("pas-un-uuid"))], ..change(&reopen, now(1)?) }).await;
+    assert_eq!(sqlstate(&result), Some("22P02"), "{result:?}");
+    let result =
+        t.repo().commit(Change { outbox: &[with_payload(serde_json::Value::Null)], ..change(&reopen, now(1)?) }).await;
+    assert_eq!(sqlstate(&result), Some("23514"), "{result:?}");
     assert_eq!(version(t, id).await?, 1);
+    let fine = [to(&long), OutboxItem { idempotency_key: "test:7".into(), ..to("contact@example.org") }];
+    t.repo().commit(Change { outbox: &fine, ..change(&reopen, now(1)?) }).await?;
+    assert_eq!(version(t, id).await?, 2);
     Ok(())
 }
 
@@ -536,9 +656,16 @@ async fn commit_aged_refused_after_inbound<T: Target>(t: &T) -> TestResult {
         let resolved = ConversationStatus::Resolved { at, by: Actor::System };
         assert_eq!(t.repo().load(id).await?.map(|c| c.status()), Some(resolved));
     }
-    // Une décision dépassée reste refusée par `commit_aged` comme par `commit`.
-    let stale = decided(t, quiet, Command::AutoResolve, at);
-    assert!(stale.await.is_err(), "déjà résolue : le domaine refuse");
+    // Une décision prise avant une autre écriture est refusée par `commit_aged` comme par `commit`, sans rien écrire.
+    let (_, agent) = (0, AgentId::parse(AGENT)?);
+    let late = pending().await?;
+    let stale = decided(t, late, Command::AutoResolve, at).await?;
+    let raise =
+        decided(t, late, Command::SetPriority { cap: handler(agent)?, priority: Priority::High }, now(1)?).await?;
+    t.repo().commit(change(&raise, now(1)?)).await?;
+    let result = t.repo().commit_aged(change(&stale, at)).await;
+    assert!(matches!(result, Err(RepoError::StaleVersion)), "{result:?}");
+    assert_eq!((version(t, late).await?, t.events(late).await?), (1, 1));
     Ok(())
 }
 
@@ -610,6 +737,18 @@ mod pg {
         let (t, _db) = target().await?;
         commit_aged_refused_after_inbound(&t).await
     }
+
+    #[tokio::test]
+    async fn ac_p2_t1_contract_tags_read_sorted() -> TestResult {
+        let (t, _db) = target().await?;
+        tags_read_sorted(&t).await
+    }
+
+    #[tokio::test]
+    async fn ac_p2_t1_contract_status_author_must_exist() -> TestResult {
+        let (t, _db) = target().await?;
+        status_author_must_exist(&t).await
+    }
 }
 
 /// Les mêmes cas sur `MemoryRepo`.
@@ -664,5 +803,49 @@ mod memory {
     #[tokio::test]
     async fn ac_p2_t1_contract_commit_aged_refused_after_inbound() -> TestResult {
         commit_aged_refused_after_inbound(&memory()).await
+    }
+
+    #[tokio::test]
+    async fn ac_p2_t1_contract_tags_read_sorted() -> TestResult {
+        tags_read_sorted(&memory()).await
+    }
+
+    #[tokio::test]
+    async fn ac_p2_t1_contract_status_author_must_exist() -> TestResult {
+        status_author_must_exist(&memory()).await
+    }
+
+    /// Revue de la PR 298 (bornes) : la mémoire ne grandit pas sans fin ; au-delà de la borne, l'écriture est refusée
+    /// comme une base pleine (`53100`, une panne : le lot s'arrête), sans rien écrire.
+    #[tokio::test]
+    async fn ac_p2_t1_memory_rows_bounded() -> TestResult {
+        let repo = MemoryRepo::with_max_rows(5);
+        // Chaque table compte : un tag du catalogue occupe une ligne comme le reste.
+        repo.add_tag(TagId::parse("0190a8f0-0000-7000-8000-0000000000e1")?, TagState::Active)?;
+        let agent = AgentId::parse(AGENT)?;
+        repo.add_agent(agent, Role::Agent, AgentState::Active)?;
+        let id = |n: u8| ConversationId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"));
+        repo.insert(id(1)?, ConversationStatus::Open, now(0)?)?;
+        repo.insert(id(2)?, ConversationStatus::Open, now(0)?)?;
+        let resolve = decide(
+            &State::Opened(Box::new(repo.load(id(1)?).await?.ok_or("absente")?)),
+            Command::Resolve { cap: handler(agent)? },
+            now(1)?,
+        )?;
+        repo.commit(change(&resolve, now(1)?)).await?;
+        let full = repo.insert(id(3)?, ConversationStatus::Open, now(0)?);
+        assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");
+        let reopen = decide(
+            &State::Opened(Box::new(repo.load(id(1)?).await?.ok_or("absente")?)),
+            Command::Reopen { cap: handler(agent)? },
+            now(2)?,
+        )?;
+        let result = repo.commit(change(&reopen, now(2)?)).await;
+        assert_eq!(sqlstate(&result), Some("53100"));
+        assert!(repo.add_inbound(id(2)?, now(3)?, Inbound::Contact).is_err());
+        assert_eq!((repo.load(id(1)?).await?.map(|c| c.version().get()), repo.event_count(id(1)?)), (Some(1), 1));
+        assert!(repo.load(id(3)?).await?.is_none());
+        assert_eq!(sim::memory::MEMORY_MAX_ROWS, 200_000);
+        Ok(())
     }
 }
