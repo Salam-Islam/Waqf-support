@@ -115,6 +115,65 @@ async fn ac_p1_t8b_body_is_text_only() -> R<()> {
     Ok(())
 }
 
+/// Audit du 22 déc. 2026 (E10) : au-delà d'une page de messages, un lien mène aux plus anciens, sans en sauter ni en
+/// répéter un, et un autre revient aux derniers. La vue de la liste est gardée. Un repère illisible, inconnu ou d'une
+/// autre demande : 404.
+#[tokio::test]
+async fn ac_p1_t8b_older_messages_are_reachable() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let (_, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Longue", "open", None).await?;
+    let page = i64::from(domain::limits::CONVERSATION_PAGE_MAX_MESSAGES);
+    let total = 2 * page + 5;
+    // Des messages de la même microseconde, deux par deux : l'identifiant les départage.
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, kind, author_contact_id, body_text, created_at)
+         SELECT c.id, 'inbound', c.contact_id, 'mot-' || g || '.', 'epoch'::timestamptz + (g / 2) * interval '1 second'
+         FROM conversations c, generate_series(1, $2) g WHERE c.number = $1",
+    )
+    .bind(n)
+    .bind(total)
+    .execute(&pool)
+    .await?;
+    let shown = |html: &str| {
+        html.split("mot-").skip(1).filter_map(|s| s.split('.').next()?.parse::<i64>().ok()).collect::<Vec<_>>()
+    };
+    let older = |html: &str| {
+        html.split("href=\"").filter_map(|s| s.split('"').next()).find(|u| u.contains("before=")).map(str::to_owned)
+    };
+    let latest = format!("/c/WS-{n}?view=mine");
+    let (mut uri, mut seen, mut left) = (latest.clone(), Vec::new(), Vec::new());
+    loop {
+        let (status, html) = get(&app, &uri, &cookie).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(html.contains(&format!("href=\"{latest}\">Revenir aux derniers messages")), uri != latest, "{uri}");
+        assert!(html.contains("id=\"reply-body\""), "on peut toujours répondre");
+        let mut slice = shown(&html);
+        slice.extend(std::mem::take(&mut seen));
+        seen = slice;
+        let Some(next) = older(&html) else { break };
+        left.push(html.split("Messages plus anciens : ").nth(1).and_then(|s| s.split('<').next()).map(str::to_owned));
+        assert!(next.starts_with(&format!("{latest}&before=")), "{next}");
+        uri = next;
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, (1..=total).collect::<Vec<_>>());
+    assert_eq!(left, [Some((page + 5).to_string()), Some("5".to_owned())]);
+    let other = conversation(&pool, "Autre", "open", None).await?;
+    inbound(&pool, other, "x", false, &[], false).await?;
+    let mark = uri.rsplit('=').next().unwrap_or_default();
+    for bad in [
+        format!("/c/WS-{other}?before={mark}"),
+        format!("/c/WS-{n}?before=0190a8f0-0000-7000-8000-0000000000ff"),
+        format!("/c/WS-{n}?before=x"),
+        format!("/c/WS-{n}?before="),
+    ] {
+        assert_eq!(get(&app, &bad, &cookie).await?.0, StatusCode::NOT_FOUND, "{bad}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn ac_p1_t8b_arabic_body_dir_auto() -> R<()> {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -197,7 +256,7 @@ async fn ac_p1_t8b_message_bounded() -> R<()> {
     let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
     assert_eq!(body.matches("<article class=\"message ").count(), 200);
     assert!(!body.contains("message-001<") && body.contains("message-002<") && body.contains("message-201<"));
-    assert!(body.contains("non affichés : 1"), "{body}");
+    assert!(body.contains("Messages plus anciens : 1</a>"), "{body}");
     Ok(())
 }
 

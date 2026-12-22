@@ -37,6 +37,8 @@ struct Script {
     starttls: Option<TlsAcceptor>,
     /// Mécanismes annoncés à `AUTH` (par défaut `PLAIN LOGIN`).
     auth: Option<&'static str>,
+    /// Réponse à `AUTH PLAIN` (par défaut 235).
+    auth_reply: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -92,7 +94,7 @@ async fn converse(stream: Box<dyn Duplex>, script: Script, seen: Arc<Mutex<Seen>
             Box::pin(converse(Box::new(tls), script, seen, true)).await;
             return;
         } else if upper.starts_with("AUTH PLAIN") {
-            "235 2.7.0 ok".to_owned()
+            script.auth_reply.unwrap_or("235 2.7.0 ok").to_owned()
         } else if upper.starts_with("RCPT") {
             script.rcpt.unwrap_or("250 ok").to_owned()
         } else if upper.starts_with("DATA") {
@@ -428,15 +430,56 @@ async fn ac_p1_t9b_smtp_tls_refuses_wrong_hostname_and_unknown_authority() -> R<
 }
 
 /// Demande de l'architecte sur #19 : une erreur « client » de lettre (aucun mécanisme d'authentification commun) n'est
-/// pas un problème de chiffrement ; elle n'est pas relancée, et le code ne dit pas `tls`.
+/// pas un problème de chiffrement, et le code ne dit pas `tls`. Elle vise la boîte, pas le message : relancée comme un
+/// mot de passe refusé (audit du 22 déc. 2026, E4).
 #[tokio::test]
 async fn ac_p1_t9c_client_error_is_not_tls() -> R<()> {
     let pki = pki("no-auth-mechanism")?;
     let script = Script { starttls: Some(pki.acceptor.clone()), auth: Some("XOAUTH2"), ..Script::default() };
     let (addr, seen, _) = serve(script, None).await?;
     let failed = failure(&tls_sender(addr, "localhost", false, &pki, true)?).await?;
-    assert_eq!(failed, SendFailure::Permanent { code: None });
-    assert_eq!(failed.error_code(), "smtp_permanent");
+    assert_eq!(failed, SendFailure::Auth { code: None });
+    assert_eq!(failed.error_code(), "smtp_transient");
     assert!(!commands(&seen).iter().any(|(c, _)| c.to_ascii_uppercase().starts_with("MAIL")));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (E4) : un mot de passe refusé vise la boîte, pas le message. La réponse est relancée ; ni
+/// destinataire ni contenu n'est parti, et le texte du serveur n'est pas gardé.
+#[tokio::test]
+async fn ac_p1_t9c_refused_password_is_retryable() -> R<()> {
+    let pki = pki("auth-refused")?;
+    let script = Script {
+        starttls: Some(pki.acceptor.clone()),
+        auth_reply: Some("535 5.7.8 <support@example.org> bad credentials"),
+        ..Script::default()
+    };
+    let (addr, seen, _) = serve(script, None).await?;
+    let failed = failure(&tls_sender(addr, "localhost", false, &pki, true)?).await?;
+    assert_eq!(failed, SendFailure::Auth { code: Some(535) });
+    assert!(failed.retry_after(1).is_some());
+    assert_eq!(failed.error_code(), "smtp_transient:535");
+    assert!(!format!("{failed:?} {failed}").contains("support@"), "{failed:?}");
+    let sent = commands(&seen);
+    assert!(sent.iter().any(|(c, _)| c.starts_with("AUTH")), "{sent:?}");
+    assert!(!sent.iter().any(|(c, _)| c.starts_with("MAIL") || c.starts_with("DATA")), "{sent:?}");
+    Ok(())
+}
+
+/// Une panne passagère à l'identification (4xx, coupure) garde son sens : ce n'est pas un mot de passe refusé.
+#[tokio::test]
+async fn ac_p1_t9c_brief_login_trouble_is_not_a_refused_password() -> R<()> {
+    let pki = pki("auth-brief")?;
+    let base = Script { starttls: Some(pki.acceptor.clone()), ..Script::default() };
+    for (script, expected) in [
+        (
+            Script { auth_reply: Some("454 4.7.0 try later"), ..base.clone() },
+            SendFailure::Transient { code: Some(454) },
+        ),
+        (Script { drop_on: Some("AUTH"), ..base }, SendFailure::Network),
+    ] {
+        let (addr, _, _) = serve(script, None).await?;
+        assert_eq!(failure(&tls_sender(addr, "localhost", false, &pki, true)?).await?, expected);
+    }
     Ok(())
 }

@@ -27,9 +27,9 @@
 </div>
 {%- endif %}
 {%- endif %}
-{%- if older > 0 %}
-<p class="thread-note">{{ tr.msg("conversation-older") }} {{ older }}</p>
-{%- endif %}
+{%- if older > 0 %}{% if let Some(first) = messages.first() %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}&before={{ first.id }}">{{ tr.msg("conversation-older") }} {{ older }}</a></p>
+{%- endif %}{% endif %}
 {%- if files_truncated %}
 <p class="thread-note">{{ tr.msg("attachments-truncated") }}</p>
 {%- endif %}
@@ -107,6 +107,9 @@
 </div>
 </article>
 {%- endfor %}
+{%- if earlier %}
+<p class="thread-note"><a href="/c/{{ number }}?view={{ screen.view }}{{ screen.filter_query }}">{{ tr.msg("conversation-latest") }}</a></p>
+{%- endif %}
 </div>
 </section>
 <section class="nous">

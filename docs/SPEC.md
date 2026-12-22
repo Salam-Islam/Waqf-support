@@ -149,7 +149,7 @@ ni de l'accord d'une deuxième personne (BOT §10, §12).
 
 ## 3. Envoi des emails (F-MAIL-OUT)
 
-- **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte).
+- **F-MAIL-OUT-1** : une réponse publique passe par l'outbox et est envoyée **au plus une fois** par clé d'idempotence, avec relances exponentielles (`limits::OUTBOX_MAX_ATTEMPTS` = 5 essais au total, puis état `dead` et alerte). Si la boîte elle-même est inutilisable (mot de passe ou chiffrement refusé), la réponse attend en file, un essai par heure, 24 heures au plus (`limits::OUTBOX_HOLD_MAX`).
 - **F-MAIL-OUT-2** : les en-têtes de threading (`Message-ID`, `In-Reply-To`, `References`) et l'adresse de réponse signée sont corrects (EMAIL.md §4).
 - **F-MAIL-OUT-3** : le format est `multipart/alternative` (texte + HTML simple), avec la signature de l'équipe dans la langue du contact. Le HTML met en forme le texte de l'agent (paragraphes, listes, liens vers les adresses qu'il a écrites en entier ; gras `**texte**` et lien avec libellé `[libellé](adresse)`, que seul un agent peut écrire, P1-T19c), sans image, script ni ressource distante ; le texte cité du contact n'est jamais mis en forme (P1-T19, EMAIL.md §4.1).
 - **F-MAIL-OUT-4** : l'agent peut annuler un envoi pendant un délai réglable dans la configuration du serveur (**10 secondes** par défaut, de 0, pas d'annulation, à 30) (« Annuler l'envoi »).
