@@ -68,7 +68,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MACRO-7 | P1-T21 (lot T21f4b) | `ac_p1_t21_change_origin`, `ac_p1_t21_change_origin_needs_every_passage`, `ac_p1_t21_change_origin_and_add_language` |
 | AC-MACRO-8 | P1-T21 (lot T21f5) | `ac_p1_t21_title_per_language`, `ac_p1_t21_titles_per_language_in_list`, `ac_p1_t21_palette_finds_title_in_any_language_e2e` |
 | AC-MACRO-4 | P1-T21 (lot T21f2) | `ac_p1_t21_team_source_lang`, `ac_p1_t21_team_origin_setting`, `ac_p1_t21_create_with_origin` |
-| AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL) |
+| AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL : `ac_p2_t8b_erasure_contacts`, `ac_p2_t8b_erasure_contact_emails`, `ac_p2_t8b_erasure_messages`, `ac_p2_t8b_erasure_conversations`, `ac_p2_t8b_erasure_email_meta`, `ac_p2_t8b_erasure_attachments`, `ac_p2_t8b_erasure_drafts`, `ac_p2_t8b_erasure_reply_files`, `ac_p2_t8b_erasure_outbox_and_outbound_emails`, `ac_p2_t8b_erasure_inbound_emails`, `ac_p2_t8b_erasure_raw_blobs`, `ac_p2_t8b_erasure_planned_tables_absent`, `ac_p2_t8b_erasure_audit_without_personal_data`, `ac_p2_t8b_erasure_replayed_after_restore`), `ac_p2_t8b_search_finds_nothing_after_erasure`, `ac_p2_t8b_inv7_no_personal_data_left` (INV-7) ; lot 1 (P2-T8b1), écran au lot 2 |
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |
 | AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` |
 | AC-WIDGET-2 | P3-T2 | `ac_p3_t2_bundle_under_30kib` |
@@ -127,7 +127,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | F-COLLAB-1 à F-COLLAB-5 | P1-T10, P1-T11, P1-T12 |
 | F-MACRO-1 à F-MACRO-4 | P1-T12 (bibliothèque de réponses), P5-T3 (texte d'une réponse citée par la version en ligne) |
 | F-CONTACT-1 à F-CONTACT-3 | P1-T16 |
-| F-CONTACT-4, F-CONTACT-5, F-GDPR-1 | P2-T8b |
+| F-CONTACT-4, F-CONTACT-5, F-GDPR-1 | P2-T8b (F-CONTACT-4 sans écran : P2-T8b1 ; tests aussi : `ac_p2_t8b_erasure_requires_person_data_right`, `ac_p2_t8b_erasure_is_done_once`, `ac_p2_t8b_erasure_refused_while_busy`, `ac_p2_t8b_app_rw_cannot_blank_a_contact_in_service`, `ac_p2_t8b_nothing_new_for_erased_contact`, `ac_p2_t8b_erasure_list_kept_outside_database`, `ac_p2_t8b_erasure_list_unreadable_lines_skipped`, `ac_p2_t8b_replay_capability_only_in_erasure_job`) |
 | F-GDPR-2 | Textes fournis par l'association (hors code) |
 | F-GDPR-3 | P2-T13 |
 | F-SENSITIVE-1, F-SENSITIVE-2 | P1-T8a, P1-T11 (étiquettes) ; justificatifs : P1-T7 |

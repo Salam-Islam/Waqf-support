@@ -1,0 +1,169 @@
+//! Effacement d'un contact (P2-T8b, SPEC F-CONTACT-4, DATA_MODEL « Liste d'effacement RGPD »). La fonction SQL
+//! `erase_contact` (migration 0072) traite toute la liste dans la transaction de l'appel, qui écrit aussi la ligne
+//! d'audit (identifiant du contact seulement, INV-11). Un effacement exige `CanErasePerson` (D3, ou le rejeu de la
+//! liste) ; la base n'ouvre ses droits à l'application que pour un contact effacé.
+//!
+//! Hors de la transaction, la tâche `effacement` (`jobs::erasure`) copie chaque identifiant effacé dans une liste hors
+//! base (`unlisted`, `mark_listed`), rejoue cette liste après une restauration (`not_erased`, puis `erase` avec la
+//! capacité de rejeu) et supprime du stockage les contenus qui ne servent plus (`due_blobs`, `clean_blob`).
+
+use domain::audit::{AuditActor, AuditCode, AuditDetails, AuditEntry, AuditTarget};
+use domain::authz::{CanErasePerson, Eraser};
+use domain::ports::RawSha256;
+use domain::{ContactId, Timestamp, limits};
+use sqlx::{Connection, PgConnection, PgPool};
+
+use crate::attachments::{lock, sha_of};
+use crate::audit;
+use crate::conversation::RepoError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ErasureError {
+    #[error("contact inconnu")]
+    NotFound,
+    /// Une réponse au contact est encore en file, ou un email reçu attend son traitement : rien n'a changé, réessayer
+    /// une fois la réponse partie ou annulée.
+    #[error("réponse en file ou email pas encore traité")]
+    Busy,
+    #[error(transparent)]
+    Store(#[from] RepoError),
+    #[error(transparent)]
+    Audit(#[from] audit::AuditStoreError),
+}
+
+impl From<sqlx::Error> for ErasureError {
+    fn from(error: sqlx::Error) -> Self {
+        match error.as_database_error().and_then(|e| e.code()).as_deref() {
+            Some("P0002") => Self::NotFound,
+            Some("55006") => Self::Busy,
+            _ => Self::Store(error.into()),
+        }
+    }
+}
+
+/// Issue d'un effacement : fait maintenant, ou déjà fait avant (rien n'a changé, aucune ligne d'audit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Erased {
+    Now,
+    Already,
+}
+
+/// Efface le contact dans une transaction : toute la liste, le registre et la ligne d'audit, ou rien.
+pub async fn erase(
+    conn: &mut PgConnection,
+    cap: &CanErasePerson,
+    contact: ContactId,
+    now: Timestamp,
+) -> Result<Erased, ErasureError> {
+    let mut tx = conn.begin().await?;
+    let done: bool =
+        sqlx::query_scalar("SELECT erase_contact($1::uuid, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
+            .bind(contact.to_string())
+            .bind(now.as_unix_micros())
+            .fetch_one(&mut *tx)
+            .await?;
+    if !done {
+        return Ok(Erased::Already);
+    }
+    let (actor, action) = match cap.by() {
+        Eraser::Agent(agent) => (AuditActor::Agent(agent), "contact.erased"),
+        Eraser::Replay => (AuditActor::System, "contact.erasure.replayed"),
+    };
+    let entry = AuditEntry {
+        actor,
+        action: AuditCode::from_static(action).map_err(|_| RepoError::Corrupt)?,
+        target: Some(AuditTarget::new("contact", contact.as_uuid()).map_err(|_| RepoError::Corrupt)?),
+        ip_hash: None,
+        details: AuditDetails::new(),
+    };
+    audit::append(&mut tx, &entry).await?;
+    tx.commit().await?;
+    Ok(Erased::Now)
+}
+
+fn contact_ids(ids: Vec<String>) -> Result<Vec<ContactId>, RepoError> {
+    ids.iter().map(|id| ContactId::parse(id).map_err(|_| RepoError::Corrupt)).collect()
+}
+
+fn texts(ids: &[ContactId]) -> Vec<String> {
+    ids.iter().map(ContactId::to_string).collect()
+}
+
+/// Les plus anciens effacés pas encore copiés dans la liste hors base, au plus `ERASURE_BATCH_MAX`.
+pub async fn unlisted(pool: &PgPool) -> Result<Vec<ContactId>, RepoError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT contact_id::text FROM contact_erasures WHERE listed_at IS NULL ORDER BY erased_at, contact_id LIMIT $1",
+    )
+    .bind(i64::from(limits::ERASURE_BATCH_MAX))
+    .fetch_all(pool)
+    .await?;
+    contact_ids(ids)
+}
+
+/// Note que ces identifiants sont écrits dans la liste hors base (après l'écriture et sa synchronisation sur le disque).
+pub async fn mark_listed(pool: &PgPool, ids: &[ContactId], now: Timestamp) -> Result<(), RepoError> {
+    sqlx::query(
+        "UPDATE contact_erasures SET listed_at = 'epoch'::timestamptz + $2 * interval '1 microsecond'
+         WHERE contact_id = ANY($1::uuid[]) AND listed_at IS NULL",
+    )
+    .bind(texts(ids))
+    .bind(now.as_unix_micros())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Parmi ces identifiants de la liste, ceux d'un contact présent et pas effacé : après une restauration, à effacer de
+/// nouveau. Un identifiant inconnu (contact créé après la sauvegarde restaurée) n'a rien à effacer.
+pub async fn not_erased(pool: &PgPool, ids: &[ContactId]) -> Result<Vec<ContactId>, RepoError> {
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT id::text FROM contacts WHERE id = ANY($1::uuid[]) AND erased_at IS NULL ORDER BY id LIMIT $2",
+    )
+    .bind(texts(ids))
+    .bind(i64::from(limits::ERASURE_BATCH_MAX))
+    .fetch_all(pool)
+    .await?;
+    contact_ids(found)
+}
+
+/// Contenus à supprimer du stockage, les plus anciens d'abord, au plus `ERASURE_BATCH_MAX`.
+pub async fn due_blobs(pool: &PgPool) -> Result<Vec<RawSha256>, RepoError> {
+    let rows: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT blob_sha256 FROM erasure_blobs ORDER BY queued_at, blob_sha256 LIMIT $1")
+            .bind(i64::from(limits::ERASURE_BATCH_MAX))
+            .fetch_all(pool)
+            .await?;
+    rows.into_iter().map(sha_of).collect()
+}
+
+/// Sous le verrou de l'empreinte (celui des pièces jointes et des fichiers joints) : `delete` supprime le contenu s'il
+/// ne sert plus à rien, puis la ligne part. Sert encore : une pièce jointe ou une copie non purgée, un fichier joint à
+/// une réponse, ou le brut d'un email reçu qui n'est pas purgé. `delete` échoue ⇒ la ligne reste (nouvel essai).
+pub async fn clean_blob<F, E>(pool: &PgPool, sha: RawSha256, delete: F) -> Result<(), E>
+where
+    F: AsyncFnOnce(RawSha256) -> Result<(), E>,
+    E: From<RepoError>,
+{
+    let mut tx = pool.begin().await.map_err(RepoError::from)?;
+    lock(&mut tx, sha.as_bytes()).await?;
+    let needed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE (blob_sha256 = $1 OR rendered_sha256 = $1) AND purged_at IS NULL)
+             OR EXISTS (SELECT 1 FROM reply_files WHERE blob_sha256 = $1)
+             OR EXISTS (SELECT 1 FROM inbound_emails i WHERE i.raw_sha256 = $1
+                         AND NOT EXISTS (SELECT 1 FROM inbound_purges p WHERE p.inbound_id = i.id))",
+    )
+    .bind(&sha.as_bytes()[..])
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(RepoError::from)?;
+    if !needed {
+        delete(sha).await?;
+    }
+    sqlx::query("DELETE FROM erasure_blobs WHERE blob_sha256 = $1")
+        .bind(&sha.as_bytes()[..])
+        .execute(&mut *tx)
+        .await
+        .map_err(RepoError::from)?;
+    tx.commit().await.map_err(RepoError::from)?;
+    Ok(())
+}

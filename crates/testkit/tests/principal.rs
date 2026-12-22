@@ -281,3 +281,26 @@ fn ac_p1_t9c_record_send_capability_only_in_send_worker() -> TestResult {
     assert!(offenders.is_empty(), "`CanRecordSend` créée hors du travailleur d'envoi :\n{}", offenders.join("\n"));
     Ok(())
 }
+
+fn erasure_replay_allowed(relative: &Path) -> bool {
+    ["crates/domain/src/authz.rs", "crates/jobs/src/erasure.rs"].iter().any(|allowed| relative == Path::new(allowed))
+}
+
+/// P2-T8b : la capacité de rejeu de la liste des effacements n'est créée que par la tâche `effacement`.
+#[test]
+fn ac_p2_t8b_replay_capability_only_in_erasure_job() -> TestResult {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files)?;
+    let needle = format!("{}_erasure_replay", "for"); // construit ici pour que ce fichier ne se détecte pas lui-même
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file.strip_prefix(&root)?;
+        if !is_test_code(relative) && !erasure_replay_allowed(relative) && fs::read_to_string(file)?.contains(&needle) {
+            offenders.push(relative.display().to_string());
+        }
+    }
+    assert!(offenders.is_empty(), "`CanErasePerson` de rejeu créée hors de la tâche :\n{}", offenders.join("\n"));
+    assert!(!erasure_replay_allowed(Path::new("crates/jobs/src/outbox.rs")));
+    Ok(())
+}
