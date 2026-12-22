@@ -635,6 +635,7 @@ erDiagram
   reconcile_pending {
     uuid report_id PK
     text folder PK
+    bigint uid_validity
     bigint uid
     timestamptz arrived
   }

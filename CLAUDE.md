@@ -5,7 +5,7 @@ Le support répond aux mosquées et aux fidèles (FR, AR en RTL, EN, autres lang
 Le propriétaire n'est pas développeur (expert en sécurité) : chaque tâche finit par une explication simple de 5 lignes au plus.
 
 ## Lire avant toute tâche (seulement ce que la tâche touche ; accord du propriétaire du 9 déc. 2026)
-- **Toujours** : la tâche dans `docs/PLAN.md` (**une seule à la fois**, identifiant `Px-Ty`) et les `F-…` et `AC-…` de `docs/SPEC.md` qu'elle cite.
+- **Toujours** : la tâche dans `docs/PLAN.md` (**une seule par branche et par PR**, identifiant `Px-Ty`) et les `F-…` et `AC-…` de `docs/SPEC.md` qu'elle cite.
 - **Section concernée seulement** : `docs/ARCHITECTURE.md` et `docs/DATA_MODEL.md` (**Existe** = vérifié dans le code, **Prévu** = pas encore), `docs/EMAIL.md`, `docs/AI.md`, `docs/BOT.md` (bot et éditeur), `docs/DESIGN.md` (interface), `docs/SECURITY.md`, `docs/TESTING.md`, `docs/VERIFICATION.md`, `docs/OPERATIONS.md`.
 - `docs/SCHEMAS.md` décrit ce qui existe : à mettre à jour **dans la même PR** que le changement décrit (sa section 12 dit lequel).
 - `docs/TRACEABILITY.md` : tâche et test de chaque `AC-…` (à mettre à jour, pas à relire en entier).
@@ -50,7 +50,7 @@ Crates : `domain` (pur, sans I/O) · `mail` · `store` · `authn` (connexion, se
 - Lire ou écrire des `.env*`, des clés ou des secrets. Utiliser des données réelles d'utilisateurs dans les tests (fixtures anonymisées seulement).
 
 ## Définition de « terminé »
-Tests d'acceptation présents et verts · `just check` vert · aucun `TODO`/`FIXME` ajouté · docs à jour · au plus 400 lignes de code de production (hors test, fixture, doc et `Cargo.lock` ; sinon découper ; chiffre dans la PR, total pour information) · explication non technique fournie · aucun interdit enfreint.
+Tests d'acceptation présents et verts · `just check` vert · aucun `TODO`/`FIXME` ajouté · docs à jour · 400 lignes de code de production visées, jusqu'à environ 600 si le changement forme un tout, raison dans la PR (hors test, fixture, doc et `Cargo.lock` ; au-delà, découper ; chiffre dans la PR, total pour information) · explication non technique fournie · aucun interdit enfreint.
 
 ## En cas de doute
 Question courte plutôt que deviner. Une exigence te paraît fausse ou dangereuse : dis-le et propose mieux.

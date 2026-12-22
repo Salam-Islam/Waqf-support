@@ -2871,7 +2871,13 @@ test("ac_p1_t12_macro_actions_e2e", async ({ browser }, info) => {
   await section.getByRole("checkbox", { name: "Horaires" }).check();
   await section.getByLabel("Assigner à").selectOption({ label: "L'agent qui envoie" });
   await section.getByLabel("Après l'envoi").selectOption({ label: "Résoudre" });
+  // L'enregistrement puis la page rechargée sont attendus : sans cela, les contrôles suivants sont déjà vrais avant lui,
+  // et fermer la page l'annulerait (le test suivant ne trouverait aucune action).
+  const saved = tab.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/manage"));
+  const reloaded = tab.waitForEvent("load");
   await section.getByRole("button", { name: "Enregistrer les actions" }).press("Enter");
+  expect((await saved).status()).toBe(200);
+  await reloaded;
   await expect(tab.locator("#macro-actions").getByRole("checkbox", { name: "Horaires" })).toBeChecked();
   await expect(tab.locator("#macro-actions").getByLabel("Après l'envoi")).toHaveValue("resolve");
   await expect(tab.locator("#macro-actions").getByLabel("Assigner à")).toHaveValue("me");
