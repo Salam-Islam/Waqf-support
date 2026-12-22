@@ -111,7 +111,8 @@ async fn ac_p5_t14_team_notice_emailed() -> TestResult {
     seed(&pool, true).await?;
     change(&pool).await?;
     let fake = Fake::new(Vec::new());
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    let (handled, result) =
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), || false).await;
     result?;
     assert_eq!(handled, 3);
     let mut seen = Vec::new();
@@ -159,7 +160,8 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
     seed(&pool, false).await?;
     change(&pool).await?;
     let fake = Fake::new(Vec::new());
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    let (handled, result) =
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), || false).await;
     result?;
     assert_eq!((handled, fake.calls().len()), (0, 0));
     let claimed: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE attempts > 0").fetch_one(&pool).await?;
@@ -196,32 +198,79 @@ async fn ac_p5_t14_team_notice_failures() -> TestResult {
             (Some("smtp_transient:451".to_owned()), false, false),
         ]
     );
-    // Le serveur de la boîte injoignable : l'annonce est rendue sans compter de tentative et le passage s'arrête ;
-    // une panne de la boîte n'épuise pas les tentatives.
-    let later = now + 120_000_000;
-    let refused = jobs::notices::run_once(
-        &pool,
-        ORIGIN,
-        &ws()?,
-        |_| Err::<Shared<'_>, _>(SendFailure::Network),
-        Timestamp::from_unix_micros(later)?,
-    )
-    .await?;
-    assert_eq!(refused, Outcome::Idle);
-    let (attempts, error): (i32, Option<String>) =
-        sqlx::query_as("SELECT attempts, send_error FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!((attempts, error.as_deref()), (1, Some("network")));
+    // Boîte injoignable : l'annonce est rendue sans compter de tentative et le passage s'arrête ; une panne de la boîte
+    // n'épuise pas les tentatives. Le vrai expéditeur n'ouvre la connexion que dans `send` : la panne sort de là, et de
+    // `open` seulement pour un secret illisible.
+    let outages =
+        [("network", SendFailure::Network, true), ("tls", SendFailure::Tls, true), ("tls", SendFailure::Tls, false)];
+    for (minutes, (code, failure, opens)) in (2_i64..).step_by(2).zip(outages) {
+        let fake = Fake::new(vec![Err(failure)]);
+        let open = |_: &store::send::MailboxSmtp| if opens { Ok(Shared(&fake)) } else { Err(failure) };
+        let at = Timestamp::from_unix_micros(now + minutes * 60_000_000)?;
+        assert_eq!(jobs::notices::run_once(&pool, ORIGIN, &ws()?, open, at).await?, Outcome::Idle, "{code}");
+        assert_eq!(fake.calls().len(), usize::from(opens));
+        let (attempts, error): (i32, Option<String>) =
+            sqlx::query_as("SELECT attempts, send_error FROM outbox WHERE sent_at IS NULL AND dead_at IS NULL")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!((attempts, error.as_deref()), (1, Some(code)));
+    }
     // Un jour plus tard, la reprise n'est jamais partie : le passage l'abandonne au lieu de l'envoyer en retard.
     let fake = Fake::new(Vec::new());
     let (handled, result) =
-        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 25 * 3_600_000_000)).await;
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 25 * 3_600_000_000), || false).await;
     result?;
     assert_eq!((handled, fake.calls().len()), (0, 0));
     let cancelled: i64 =
         sqlx::query_scalar("SELECT count(*) FROM outbox WHERE cancelled_at IS NOT NULL").fetch_one(&pool).await?;
     assert_eq!(cancelled, 1);
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T2) : le vrai expéditeur, face à un serveur éteint 23 heures. Aucune annonce n'est close, et
+/// toutes partent au retour du serveur.
+#[tokio::test]
+async fn ac_p5_t14_team_notice_survives_a_day_long_outage() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    // Port libéré aussitôt : plus personne n'y écoute.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let open = |_: &store::send::MailboxSmtp| mail::smtp::SmtpSender::plaintext_loopback(closed);
+    for minutes in (0..23 * 60).step_by(5) {
+        run_batch(&pool, ORIGIN, &ws()?, open, &Clock(T0 + minutes * 60_000_000), || false).await.1?;
+    }
+    let dead: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM outbox WHERE dead_at IS NOT NULL OR cancelled_at IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(dead, 0, "aucune annonce perdue pendant la panne");
+    let fake = Fake::new(Vec::new());
+    let back = Clock(T0 + 23 * 3_600_000_000 + 60_000_000);
+    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &back, || false).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (3, 3));
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T3) : l'arrêt demandé pendant un envoi finit cet envoi, sans commencer le suivant ; le reste
+/// attend dans la file, sans tentative comptée.
+#[tokio::test]
+async fn ac_p5_t14_stop_ends_the_batch_between_two_notices() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    seed(&pool, true).await?;
+    change(&pool).await?;
+    let fake = Fake::new(Vec::new());
+    let stop = || !fake.calls().is_empty();
+    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), stop).await;
+    result?;
+    assert_eq!((handled, fake.calls().len()), (1, 1));
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE sent_at IS NULL AND attempts = 0 AND lease_until IS NULL AND dead_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(waiting, 2);
     Ok(())
 }
 
@@ -232,7 +281,8 @@ async fn ac_p5_t14_team_notice_unknown_not_resent() -> TestResult {
     seed(&pool, true).await?;
     change(&pool).await?;
     let fake = Fake::new(vec![Err(SendFailure::Unknown)]);
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    let (handled, result) =
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), || false).await;
     result?;
     assert_eq!((handled, fake.calls().len()), (3, 3));
     let (unknown, sent): (i64, i64) = sqlx::query_as(
@@ -242,7 +292,8 @@ async fn ac_p5_t14_team_notice_unknown_not_resent() -> TestResult {
     .fetch_one(&pool)
     .await?;
     assert_eq!((unknown, sent), (1, 2));
-    let (again, _) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 3_600_000_000)).await;
+    let (again, _) =
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 3_600_000_000), || false).await;
     assert_eq!((again, fake.calls().len()), (0, 3));
     Ok(())
 }
@@ -263,7 +314,7 @@ async fn ac_p5_t14_security_and_bot_notices_emailed() -> TestResult {
     .execute(&pool)
     .await?;
     let fake = Fake::new(Vec::new());
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0)).await;
+    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
     result?;
     assert_eq!(handled, 2);
     let mut seen = Vec::new();
@@ -313,7 +364,7 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     .execute(&pool)
     .await?;
     let fake = Fake::new(Vec::new());
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0)).await;
+    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
     result?;
     assert_eq!(handled, 2);
     let mut seen = Vec::new();
@@ -342,7 +393,7 @@ async fn ac_p1_t10_mention_and_assignment_emailed() -> TestResult {
     .bind(T0)
     .execute(&pool)
     .await?;
-    let (_, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0)).await;
+    let (_, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0), || false).await;
     result?;
     assert_eq!(fake.calls().len(), 2, "rien de plus n'est parti");
     let error: Option<String> =
@@ -360,7 +411,8 @@ async fn ac_p2_t10_team_notice_still_sent_from_a_parallel_mailbox() -> TestResul
     sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
     change(&pool).await?;
     let fake = Fake::new(Vec::new());
-    let (handled, result) = run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000)).await;
+    let (handled, result) =
+        run_batch(&pool, ORIGIN, &ws()?, |_| Ok(Shared(&fake)), &Clock(T0 + 1_000_000), || false).await;
     result?;
     assert_eq!((handled, fake.calls().len()), (3, 3));
     Ok(())

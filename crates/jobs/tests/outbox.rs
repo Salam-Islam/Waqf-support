@@ -184,16 +184,56 @@ async fn ac_p2_t19_send_batch_counts_what_it_handled() -> TestResult {
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
     let (handled, end) =
-        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
     assert_eq!((handled, end.is_ok()), (1, true));
     let (handled, end) =
-        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
     assert_eq!((handled, end.is_ok()), (0, true));
     assert_eq!(fake.calls().len(), 1);
     app.close().await;
     let (handled, end) =
-        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
     assert_eq!((handled, end.is_err()), (0, true), "base fermée : le passage rend son erreur");
+    Ok(())
+}
+
+/// Audit du 22 déc. 2026 (T3) : l'arrêt demandé pendant un envoi finit cet envoi, sans commencer le suivant ; l'autre
+/// réponse attend dans la file, sans tentative comptée, et part au passage qui suit le redémarrage.
+#[tokio::test]
+async fn ac_p1_t9b_stop_ends_the_batch_between_two_replies() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    fixture(&pool, &[("nadia@example.net", "unverified")]).await?;
+    sqlx::raw_sql(
+        "INSERT INTO messages (id, conversation_id, kind, author_agent_id, body_text, delivery)
+           VALUES ('0190a8f0-0000-7000-8000-0000000000e2', '0190a8f0-0000-7000-8000-0000000000c1', 'public_reply',
+                   '0190a8f0-0000-7000-8000-00000000000a', 'Une précision.', 'queued');
+         INSERT INTO outbox (kind, idempotency_key, payload, message_id, not_before, next_attempt_at)
+           VALUES ('send_email', 'send_email:0190a8f0-0000-7000-8000-0000000000e2',
+                   '{\"message_id\": \"0190a8f0-0000-7000-8000-0000000000e2\", \"conversation_id\": \"0190a8f0-0000-7000-8000-0000000000c1\"}',
+                   '0190a8f0-0000-7000-8000-0000000000e2', 'epoch', 'epoch')",
+    )
+    .execute(&pool)
+    .await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake::new(vec![]);
+    let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
+    let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(T0)?);
+    let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(&fake));
+    let stop = || !fake.calls().is_empty();
+    let (handled, end) =
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, stop).await;
+    end?;
+    assert_eq!((handled, fake.calls().len()), (1, 1));
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE sent_at IS NULL AND attempts = 0 AND lease_until IS NULL AND dead_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(waiting, 1);
+    let (handled, end) =
+        jobs::outbox::run_batch(&app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
+    end?;
+    assert_eq!((handled, fake.calls().len()), (1, 2));
     Ok(())
 }
 
@@ -548,7 +588,8 @@ async fn batch(app: &PgPool, fake: &Fake, at: i64) -> Result<u64, Error> {
     let (keys, prefix) = (keys()?, ConversationPrefix::parse("WS")?);
     let clock = testkit::FakeClock::new(Timestamp::from_unix_micros(at)?);
     let open = |_: &store::send::MailboxSmtp| Ok::<_, SendFailure>(Shared(fake));
-    let (handled, end) = jobs::outbox::run_batch(app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock).await;
+    let (handled, end) =
+        jobs::outbox::run_batch(app, keys.signer(), &prefix, None::<&FsBlobStore>, open, &clock, || false).await;
     end?;
     Ok(handled)
 }

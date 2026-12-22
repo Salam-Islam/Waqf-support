@@ -28,6 +28,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);
     assert_eq!(limits::EMAIL_DOMAIN_MAX_BYTES, 253);
     assert_eq!(limits::EMAIL_LABEL_MAX_BYTES, 63);
+    assert_eq!(limits::EMAIL_HTML_MAX_COPIED_KIB, 65_536); // 64 Mio, EMAIL.md §6
     assert_eq!(limits::MAX_TAGS_PER_CONVERSATION, 20); // SPEC F-COLLAB-3
     assert_eq!(limits::MAX_EVENTS_PER_COMMAND, 2); // VERIFICATION §2 (K3)
     assert_eq!(limits::CONVERSATION_NUMBER_MAX, 9_223_372_036_854_775_807); // bigint
@@ -163,4 +164,12 @@ fn ac_p2_t10_reconcile_limits() {
 fn ac_p2_t4_auto_delays_match_spec() {
     assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
     assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
+}
+
+/// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
+/// sans atteindre la fin du bail.
+#[test]
+fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
+    assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
+    assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
 }

@@ -7,7 +7,7 @@ use domain::role::Role;
 use domain::{AgentId, ConversationNumber, Timestamp, limits};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use store::attachments::{for_messages, rendered_copy};
+use store::attachments::{for_messages, pending_images, rendered_copy, retry_unanswered};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -172,6 +172,33 @@ async fn ac_p1_t7_rendered_copy_only_when_visible() -> TestResult {
     }
     let elsewhere = ConversationNumber::new(u64::try_from(other_number)?)?;
     assert!(rendered_copy(&mut conn, &cap, elsewhere, &ok, now()?).await?.is_none());
+    Ok(())
+}
+
+/// La reprise rend le nombre exact d'images remises en file ; la file les donne ensuite dans l'ordre, puis après le repère.
+#[tokio::test]
+async fn ac_p1_t7_retried_images_are_queued_in_order() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let (_, message) = message(&pool).await?;
+    let mut ids = Vec::new();
+    for name in ["a.png", "b.png", "c.png"] {
+        ids.push(file(&pool, &message, name, "error", None, 30, false).await?);
+    }
+    sqlx::query("UPDATE attachments SET render_attempts = $1 WHERE filename <> 'c.png'")
+        .bind(limits::RENDER_MAX_ATTEMPTS)
+        .execute(&pool)
+        .await?;
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SET ROLE migrator").execute(&mut *conn).await?;
+    assert_eq!(retry_unanswered(&mut conn, now()?).await?, 2);
+    sqlx::query("RESET ROLE").execute(&mut *conn).await?;
+    let queued = async |after: Option<&str>, limit: u16| -> TestResult<Vec<String>> {
+        Ok(pending_images(&pool, now()?, after, limit).await?.into_iter().map(|image| image.id).collect())
+    };
+    ids.truncate(2);
+    assert_eq!(queued(None, 10).await?, ids);
+    assert_eq!(queued(None, 1).await?, ids[..1]);
+    assert_eq!(queued(Some(&ids[0]), 10).await?, ids[1..]);
     Ok(())
 }
 

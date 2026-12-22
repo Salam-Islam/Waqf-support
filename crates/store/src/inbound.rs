@@ -36,6 +36,9 @@ pub enum Outcome {
     Stored(RawSha256),
     /// Rejeté avant stockage : rien n'est écrit dans les blobs.
     Rejected(RejectReason),
+    /// Présent dans la boîte mais jamais rendu par le serveur : aucune ligne (rien n'a été reçu), mais le curseur le
+    /// dépasse. Le rapprochement quotidien le compte alors parmi les emails absents du registre (EMAIL §4.7).
+    Unreadable,
 }
 
 /// Un email du lot : son UID, sa taille (réelle, ou annoncée par le serveur pour un trop gros) et son sort.
@@ -122,6 +125,7 @@ pub async fn record_batch(
             Outcome::Stored(sha) => ("stored", None, Some(sha.as_bytes().to_vec())),
             Outcome::Rejected(RejectReason::TooLarge) => ("rejected", Some("too_large"), None),
             Outcome::Rejected(RejectReason::HeadersTooLarge) => ("rejected", Some("headers_too_large"), None),
+            Outcome::Unreadable => continue,
         };
         let added = sqlx::query(INSERT)
             .bind(id.to_string())
