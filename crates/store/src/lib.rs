@@ -28,6 +28,7 @@ pub mod reconcile;
 pub mod recovery;
 pub mod reply;
 pub mod reply_files;
+pub mod report;
 pub mod responses;
 pub mod search;
 pub mod send;

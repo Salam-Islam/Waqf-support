@@ -664,3 +664,16 @@ pub const SEARCH_GROUP_SHOWN: usize = 3;
 pub const BULK_PICKS_MAX: usize = 50;
 pub const BULK_FORM_MAX_FIELDS: usize = BULK_PICKS_MAX + 8;
 pub const BULK_FORM_MAX_BYTES: usize = 16 * KIB;
+
+// Chiffres de l'équipe (P2-T6a, SPEC F-REPORT-1) : semaines UTC entières, au plus 13 à l'écran.
+pub const REPORT_WEEKS_MAX: u8 = 13;
+/// Tendance : écart à la moyenne de tant de semaines précédentes.
+pub const REPORT_TREND_WEEKS: u8 = 13;
+/// Stock par âge depuis l'ouverture : moins de 3 jours, de 3 à 7 jours (bornes comprises), plus de 7 jours.
+pub const REPORT_STOCK_YOUNG: Duration = Duration::from_hours(72);
+pub const REPORT_STOCK_OLD: Duration = Duration::from_hours(168);
+/// Réouverture : un retour au plus tant après la résolution (7 jours pile compris ; au 8ᵉ jour, plus rien).
+pub const REPORT_RETURN_WINDOW: Duration = Duration::from_hours(168);
+/// Demandes lues au plus pour un calcul (période, 13 semaines de tendance, stock) ; au-delà, le calcul est refusé
+/// plutôt que faux. Ordre de grandeur attendu : quelques centaines par semaine.
+pub const REPORT_CONVERSATIONS_MAX: usize = 250_000;
