@@ -130,7 +130,12 @@ Staging (`deploy/staging/compose.yaml`, P0-T9b2) :
   2. Passer `send_replies = true`, relancer, puis envoyer **un message de test vers une adresse de Bello** depuis une conversation de test.
   3. Vérifier dans sa boîte : le message arrive (pas dans les indésirables), TLS dans les en-têtes `Received`, `Message-ID` `<uuid@domaine-de-réponse>`, `Reply-To` en
      `support+r.…@`, et la copie dans « Envoyés » de la boîte (le `Message-ID` y est le même). Répondre à ce message : la réponse doit se rattacher à la conversation de test.
-  4. En cas de doute, remettre `send_replies = false` : rien ne part, les lignes restent en file.
+  4. En cas de doute, remettre `send_replies = false` : rien ne part, les lignes restent en file. Attention : en revenant à `true`, ces lignes partent. Pour couper l'envoi d'une boîte sans rien laisser partir plus tard, utiliser la marche parallèle (ci-dessous).
+- **Marche parallèle d'une boîte** (envoi coupé, P2-T10a, EMAIL §4.6) : la boîte est relevée et traitée, l'équipe répond, mais aucune réponse ne part au public ; chaque réponse est retenue (« retenue, non envoyée » sur la page de la demande) et **ne part jamais**, même après le rallumage.
+  1. Couper, sur le serveur : `docker compose run --rm app mailbox-send-mode --address <adresse de la boîte> parallel /etc/waqf/config.toml`. La commande répond `boîte <identifiant> : marche parallèle …` avec le nombre de réponses qui attendaient et sont retenues. Le faire **avant** d'activer une boîte qui doit tourner en parallèle d'un autre outil (une boîte ajoutée est en `live`).
+  2. Garder `send_replies = true` : c'est le travailleur d'envoi qui retient les réponses (et le canari, l'empreinte d'audit et les annonces à l'équipe continuent de partir : EMAIL §4.6). Avec `send_replies = false`, les réponses restent « en file d'envoi » ; elles sont retenues au premier passage du travailleur ou au prochain changement de mode, jamais envoyées.
+  3. Rallumer : même commande avec `live`. Ce qui attendait encore est retenu, seules les réponses écrites ensuite partent.
+  4. Chaque geste est au journal d'audit (`mailbox.send_mode.changed`, avec les modes avant et après et le nombre de réponses retenues). Le mode déjà en place ou une adresse inconnue sont refusés sans rien changer. Pour voir le mode : `SELECT address, send_mode FROM mailboxes;`.
 
 Mise en place du serveur (une fois) :
 - **Script** (P0-T9c2) : `deploy/staging/setup-server.sh`, lancé une fois en root sur Debian 13 (`sudo bash setup-server.sh`, depuis le dossier qui contient aussi

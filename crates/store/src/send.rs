@@ -43,9 +43,24 @@ pub async fn claim(pool: &PgPool, _cap: &CanRecordSend, now: Timestamp) -> Resul
     .bind(max)
     .execute(&mut *tx)
     .await?;
+    // Marche parallèle (P2-T10a) : une réponse d'une boîte qui n'envoie pas, arrivée au moment où elle partirait (délai
+    // d'annulation passé), est retenue, jamais réservée. Arrêtée sans envoi, elle ne sera reprise par aucun chemin.
+    sqlx::query(
+        "WITH held AS (UPDATE outbox o SET cancelled_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond'), held_at = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                       FROM messages m JOIN conversations c ON c.id = m.conversation_id JOIN mailboxes b ON b.id = c.mailbox_id
+                       WHERE m.id = o.message_id AND b.send_mode = 'parallel' AND m.delivery = 'queued'
+                         AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL AND o.lease_until IS NULL
+                         AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond')
+                       RETURNING o.message_id)
+         UPDATE messages SET delivery = 'held' FROM held WHERE messages.id = held.message_id",
+    )
+    .bind(micros)
+    .execute(&mut *tx)
+    .await?;
     let row: Option<(String, String, i32)> = sqlx::query_as(
         "WITH next AS (SELECT o.id FROM outbox o JOIN messages m ON m.id = o.message_id
-                       WHERE o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
+                       JOIN conversations c ON c.id = m.conversation_id LEFT JOIN mailboxes b ON b.id = c.mailbox_id
+                       WHERE b.send_mode IS DISTINCT FROM 'parallel' AND o.kind = 'send_email' AND o.sent_at IS NULL AND o.cancelled_at IS NULL AND o.dead_at IS NULL
                          AND o.lease_until IS NULL AND o.attempts < $2 AND o.not_before <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND o.next_attempt_at <= ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') AND m.delivery = 'queued'
                        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED)
          UPDATE outbox o SET attempts = o.attempts + 1, lease_until = ('epoch'::timestamptz + $1::bigint * interval '1 microsecond') + $3::bigint * interval '1 second'

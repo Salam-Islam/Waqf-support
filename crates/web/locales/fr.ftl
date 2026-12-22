@@ -108,6 +108,7 @@ reply-unknown = résultat d'envoi inconnu : vérifiez le dossier Envoyés avant 
 resend-send = Renvoyer le message
 resend-refused = Ce message ne peut pas être renvoyé.
 reply-cancelled = annulée
+reply-held = retenue, non envoyée (marche parallèle)
 cancel-send = Annuler l'envoi
 cancel-refused = Trop tard : l'envoi est déjà parti ou en cours.
 reply-empty = La réponse est vide.

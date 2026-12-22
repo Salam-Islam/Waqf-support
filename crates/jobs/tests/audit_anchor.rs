@@ -251,3 +251,19 @@ async fn ac_p2_t18_task_publishes_its_verdict_until_stop(pool: PgPool) -> TestRe
     assert!(Pass { missing: 1, ..Pass::default() }.gap() && !Pass { sent: true, send_failed: true, missing: 0 }.gap());
     Ok(())
 }
+
+/// P2-T10a : en marche parallèle, l'empreinte quotidienne de l'audit part quand même : elle va à l'adresse que règle
+/// le propriétaire, jamais à une mosquée ni à un fidèle, et la couper laisserait le journal sans témoin pendant l'essai.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_audit_anchor_still_sent_from_a_parallel_mailbox(pool: PgPool) -> TestResult {
+    mailbox(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    let (rw, ro) = (role(&pool, "app_rw").await?, role(&pool, "app_ro").await?);
+    let to = EmailAddress::parse("garde@example.net")?;
+    let fake = Fake::new(Vec::new());
+    let open = |_: &MailboxSmtp| Ok(Shared(&fake));
+    let first = append(&rw).await?;
+    assert_eq!(pass(&rw, &ro, open, &to, &fixed(Duration::ZERO)?).await?, Pass { sent: true, ..Pass::default() });
+    assert_eq!((fake.calls().len(), anchors(&pool).await?), (1, vec![first]));
+    Ok(())
+}

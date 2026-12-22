@@ -161,6 +161,7 @@ impl Message {
                 "failed" => Some("reply-failed"),
                 "unknown" => Some("reply-unknown"),
                 "cancelled" => Some("reply-cancelled"),
+                "held" => Some("reply-held"),
                 _ => None,
             },
             warnings,

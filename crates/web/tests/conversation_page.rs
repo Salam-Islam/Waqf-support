@@ -292,3 +292,30 @@ async fn ac_p1_t8c_background_request_read_does_not_keep_session_alive(pool: PgP
     assert!(seen().await? > before, "ouvrir la demande compte");
     Ok(())
 }
+
+/// P2-T10a : une réponse retenue par la marche parallèle le dit, sans fond rouge (ce n'est pas un échec), en français
+/// et en arabe ; elle n'offre ni annulation ni renvoi.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t10_held_reply_says_it_was_not_sent(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let (agent, cookie) = signed_in(&pool, "a@example.org", "agent").await?;
+    let n = conversation(&pool, "Horaires", "open", None).await?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+         SELECT id, 'public_reply', $2::uuid, 'Salam, c''est corrigé.', 'held' FROM conversations WHERE number = $1
+         RETURNING id::text",
+    )
+    .bind(n)
+    .bind(agent.to_string())
+    .fetch_one(&pool)
+    .await?;
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &cookie).await?;
+    let badge = format!("<span id=\"delivery-{id}\" class=\"badge-delivery\">");
+    assert!(body.contains(&format!("{badge}retenue, non envoyée (marche parallèle)</span>")), "{body}");
+    assert!(!body.contains(&format!("cancel-{id}")), "pas d'annulation");
+    assert!(!body.contains(&format!("resend-status-{id}")), "pas de renvoi");
+    let (_, body) = get(&app, &format!("/c/WS-{n}"), &format!("{cookie}; __Host-waqf-lang=ar")).await?;
+    assert!(body.contains("<html lang=\"ar\" dir=\"rtl\">"), "page en arabe");
+    assert!(body.contains(&format!("{badge}محتجزة، لم تُرسل (تشغيل موازٍ)</span>")), "{body}");
+    Ok(())
+}

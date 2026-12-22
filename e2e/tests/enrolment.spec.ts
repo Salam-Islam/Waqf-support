@@ -1636,6 +1636,39 @@ test("ac_p1_t20_draft_cleared_after_send_and_back_after_cancel", async ({ browse
   await context.close();
 });
 
+test("ac_p2_t10_held_reply_shown_in_french_and_arabic", async ({ browser }, info) => {
+  // P2-T10a : l'agent répond, puis la boîte passe en marche parallèle par la commande du serveur. La réponse est
+  // retenue (jamais envoyée, pas même plus tard) et la page le dit, en français puis en arabe, sans bouton d'annulation.
+  const number = replyableConversation("Marche parallèle");
+  const address = sql(`SELECT b.address FROM mailboxes b JOIN conversations c ON c.mailbox_id = b.id WHERE c.number = ${number}`);
+  const fr = await signedInTab(browser, info, { language: "fr" });
+  await fr.tab.goto(`/c/WS-${number}`);
+  await fr.tab.getByLabel("Répondre au contact").fill("Wa alaykum salam, c'est corrigé.");
+  const posted = fr.tab.waitForResponse((r) => r.url().endsWith("/reply"));
+  await fr.tab.getByRole("button", { name: /^Envoyer à / }).click();
+  expect((await posted).status()).toBe(200);
+  await expect(fr.tab.getByText("en file d'envoi", { exact: true })).toBeVisible();
+  const said = execFileSync(
+    "cargo",
+    ["run", "--locked", "-q", "-p", "app", "--", "mailbox-send-mode", "--address", address, "parallel", "e2e/config.toml"],
+    { cwd: root, encoding: "utf8" },
+  );
+  expect(said).toContain("1 réponse(s) retenue(s)");
+  await fr.tab.reload();
+  await expect(fr.tab.getByText("retenue, non envoyée (marche parallèle)", { exact: true })).toBeVisible();
+  await expect(fr.tab.locator("form[data-hide-after-ms]")).toHaveCount(0);
+  const ar = await signedInTab(browser, info, { language: "ar" });
+  await ar.tab.goto(`/c/WS-${number}`);
+  await expect(ar.tab.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(ar.tab.getByText("محتجزة، لم تُرسل (تشغيل موازٍ)", { exact: true })).toBeVisible();
+  expect(sql(`SELECT count(*) FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+              WHERE c.number = ${number} AND o.held_at IS NOT NULL AND o.sent_at IS NULL AND m.delivery = 'held'`)).toBe("1");
+  await fr.tab.screenshot({ path: info.outputPath("p2-t10-held-fr.png") });
+  await ar.tab.screenshot({ path: info.outputPath("p2-t10-held-ar.png") });
+  await fr.context.close();
+  await ar.context.close();
+});
+
 test("ac_p1_t12_draft_saved_every_5_seconds", async ({ browser }, info) => {
   // Brouillon enregistré (P1-T12f2) : le texte du champ part au serveur toutes les 5 s ; un autre onglet (sans le
   // brouillon de l'onglet) le retrouve dans le champ ; une fois la réponse envoyée, il ne revient plus.

@@ -108,6 +108,7 @@ reply-unknown = نتيجة الإرسال غير معروفة: تحقق من م�
 resend-send = إعادة إرسال الرسالة
 resend-refused = لا يمكن إعادة إرسال هذه الرسالة.
 reply-cancelled = ملغاة
+reply-held = محتجزة، لم تُرسل (تشغيل موازٍ)
 cancel-send = إلغاء الإرسال
 cancel-refused = فات الأوان: الرسالة قيد الإرسال أو أُرسلت.
 reply-empty = الرد فارغ.

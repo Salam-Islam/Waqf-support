@@ -199,6 +199,7 @@ CREATE TABLE mailboxes (
   plus_addressing boolean NOT NULL DEFAULT false, -- la boîte accepte support+r.…@ (sinon : threading par en-têtes et sujet)
   imap_auth     text NOT NULL DEFAULT 'password' CHECK (imap_auth IN ('password','xoauth2')),  -- méthode d'authentification (EMAIL §1)
   authserv_id   text CHECK (char_length(authserv_id) BETWEEN 1 AND 255 AND authserv_id ~ '^[A-Za-z0-9.-]+$'),  -- serveur de confiance (0014) ; NULL : authentification inconnue
+  send_mode     text NOT NULL DEFAULT 'live' CHECK (send_mode IN ('live','parallel')),  -- 0064 (P2-T10a) : parallel = marche parallèle, les réponses sont retenues (EMAIL §4.6) ; changé seulement par `app mailbox-send-mode`, audité ; app_rw a le droit UPDATE sur cette seule colonne réglage
   last_uid      bigint, uid_validity bigint,       -- reprise IMAP (dossier de réception)
   junk_last_uid bigint, junk_uid_validity bigint,  -- reprise IMAP (dossier des indésirables)
   -- [DB] curseur complet ou absent ; UIDVALIDITY de 1 à 2³²−1, dernier UID de 0 à 2³²−1 (RFC 9051)
@@ -206,6 +207,7 @@ CREATE TABLE mailboxes (
   CHECK ((junk_uid_validity IS NULL) = (junk_last_uid IS NULL) AND junk_uid_validity BETWEEN 1 AND 4294967295 AND junk_last_uid BETWEEN 0 AND 4294967295)
 );
 -- app_rw : INSERT sans id ni curseurs ; UPDATE des réglages et des curseurs, jamais de id ni de address ; aucun DELETE (0012).
+-- Depuis 0020, app_rw n'écrit plus que les curseurs ; 0064 lui rend `send_mode` seul (commande du serveur, la règle tient au code).
 
 -- ===== Registre de réception (P1-T2, 0013) =====
 -- Une ligne par email relevé, avant tout traitement : file durable des étapes suivantes (P1-T3…). Aucune donnée personnelle.
@@ -346,7 +348,7 @@ CREATE INDEX ON conversations (assignee_id) WHERE status IN ('open','pending','s
 CREATE INDEX ON conversations (contact_id);
 
 CREATE TYPE message_kind AS ENUM ('inbound','public_reply','internal_note','bot','system');
-CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled');
+CREATE TYPE message_delivery AS ENUM ('none','queued','sent','failed','cancelled','held');  -- held : 0064 (P2-T10a), retenue par la marche parallèle, ne part jamais
 
 -- État : Existe (migration 0002).
 CREATE TABLE messages (
@@ -574,7 +576,7 @@ CREATE TABLE presence (
 
 -- ===== Outbox =====
 CREATE TYPE outbox_kind AS ENUM ('send_email','ack_email','notify_agent','ai_task','webhook');
--- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026).
+-- État : Existe (migration 0002, modifiée par 0016, 0017, 0018, 0024 à 0026, 0064).
 CREATE TABLE outbox (
   id               uuid PRIMARY KEY DEFAULT uuidv7(),
   kind             outbox_kind NOT NULL,
@@ -591,6 +593,7 @@ CREATE TABLE outbox (
   sent_at          timestamptz,
   cancelled_at     timestamptz,                   -- notify_agent (P5-T14e1a) : annonce abandonnée, pas partie 24 h après le changement (NOTICE_MAX_AGE)
   dead_at          timestamptz,
+  held_at          timestamptz,                   -- 0064 (P2-T10a) : réponse retenue par la marche parallèle ; [DB] outbox_held_check : held_at = cancelled_at, jamais sent_at ni dead_at (arrêtée sans envoi, jamais reprise)
   settle_checks    smallint NOT NULL DEFAULT 0 CHECK (settle_checks BETWEEN 0 AND 3),  -- 0018 : contrôles d'« Envoyés » déjà faits après un unknown_result (limits::SETTLE_CHECK_DELAYS_SECS)
   recipient        text CHECK (recipient IS NULL OR (length(recipient) <= 254 AND recipient ~ '^[^@[:space:][:cntrl:]<>]+@[^@[:space:][:cntrl:]<>]+$')),
                    -- 0026 (G4) : destinataire figé à la mise en file (adresse du contact à cet instant), recopié par un renvoi ; NULL seulement pour les lignes d'avant 0026 et les autres genres (l'envoi retombe alors sur recipient::primary ; repli à retirer une version plus tard). Déclencheur outbox_frozen_columns : genre, message_id et recipient ne changent plus une fois écrits, et recipient ne revient jamais à NULL. Donnée personnelle

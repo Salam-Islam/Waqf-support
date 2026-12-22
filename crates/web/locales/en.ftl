@@ -108,6 +108,7 @@ reply-unknown = delivery result unknown: check the Sent folder before resending
 resend-send = Resend the message
 resend-refused = This message cannot be resent.
 reply-cancelled = cancelled
+reply-held = held, not sent (parallel run)
 cancel-send = Cancel sending
 cancel-refused = Too late: the message is already being sent.
 reply-empty = The reply is empty.

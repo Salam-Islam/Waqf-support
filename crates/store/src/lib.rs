@@ -30,6 +30,7 @@ pub mod reply_files;
 pub mod responses;
 pub mod search;
 pub mod send;
+pub mod send_mode;
 pub mod sessions;
 pub mod setup;
 pub mod tags;
