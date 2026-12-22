@@ -1953,26 +1953,6 @@ test("ac_p1_t12_draft_resumed_after_a_change_warns_e2e", async ({ browser }, inf
   }
 });
 
-test("ac_p1_t8c_list_beside_a_request_keeps_its_view_e2e", async ({ browser }, info) => {
-  // Audit du 22 déc. 2026 (E3) : demande ouverte sans `?view=` (depuis la recherche ou l'historique) : la file montre
-  // « Toutes ouvertes » et la garde après un changement en direct ; un filtre illisible n'empêche pas la relecture.
-  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
-  const errors = consoleErrors(tab);
-  for (const query of ["", "?priority=nimporte"]) {
-    const number = replyableConversation(`Vue gardée ${query}`);
-    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
-    await tab.goto(`/c/WS-${number}${query}`);
-    expect((await stream).status()).toBe(200);
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
-    const arrived = replyableConversation(`Arrivée ${query}`);
-    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${arrived}`);
-    await expect(tab.locator(`#volet a[href="/c/WS-${arrived}?view=open"]`)).toHaveCount(1, { timeout: 5_000 });
-    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
-  }
-  expect(errors).toEqual([]);
-  await context.close();
-});
-
 test("ac_p1_t10_double_click_writes_once_e2e", async ({ browser }, info) => {
   // Audit du 22 déc. 2026 (E5) : un double clic n'écrit qu'une fois, même si la première réponse arrive entre les deux
   // clics ; deux Entrées de suite pendant l'envoi non plus. Note interne et création d'une réponse type.
@@ -3045,12 +3025,40 @@ test("ac_p1_t10_mention_keyboard_e2e", async ({ browser }, info) => {
   await ar.context.close();
 });
 
+/** File vidée des demandes des tests précédents : une demande qui arrive paraît sur la première page (50 lignes), quel que
+ * soit le nombre de tests joués avant. */
+function emptyQueue() {
+  sql("UPDATE conversations SET status = 'resolved', status_by_kind = 'system', status_since = now() WHERE status = 'open'");
+}
+
+test("ac_p1_t8c_list_beside_a_request_keeps_its_view_e2e", async ({ browser }, info) => {
+  // Audit du 22 déc. 2026 (E3) : demande ouverte sans `?view=` (depuis la recherche ou l'historique) : la file montre
+  // « Toutes ouvertes » et la garde après un changement en direct ; un filtre illisible n'empêche pas la relecture.
+  emptyQueue();
+  const { context, tab } = await signedInTab(browser, info, { language: "fr" });
+  const errors = consoleErrors(tab);
+  for (const query of ["", "?priority=nimporte"]) {
+    const number = replyableConversation(`Vue gardée ${query}`);
+    const stream = tab.waitForResponse((r) => r.url().endsWith("/events"));
+    await tab.goto(`/c/WS-${number}${query}`);
+    expect((await stream).status()).toBe(200);
+    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+    const arrived = replyableConversation(`Arrivée ${query}`);
+    sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${arrived}`);
+    await expect(tab.locator(`#volet a[href="/c/WS-${arrived}?view=open"]`)).toHaveCount(1, { timeout: 5_000 });
+    await expect(tab.locator("#view-open")).toHaveAttribute("aria-current", "page");
+  }
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test("ac_p1_t8c_realtime_two_browsers", async ({ browser }, info) => {
   // AC-INBOX-1 (P1-T8c) : un changement fait dans un autre navigateur (priorité passée à « urgente », écrite par
   // l'application) et une demande arrivée (`NOTIFY conv_changed`, comme au COMMIT de la réception) apparaissent dans la
   // file d'un agent connecté en moins de 2 s, sans recharger la page (marque posée dans `window` gardée) : sur l'inbox,
   // puis dans la file à côté d'une demande ouverte, où la ligne de la demande reste marquée, le brouillon reste et le
   // volet garde son état. Français et arabe, console sans erreur.
+  emptyQueue();
   const arrive = (subject: string) => {
     const number = replyableConversation(subject);
     sql(`SELECT pg_notify('conv_changed', id::text) FROM conversations WHERE number = ${number}`);
