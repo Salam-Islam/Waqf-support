@@ -24,7 +24,7 @@ use store::conversation::RepoError;
 use store::ingest::{self, Ingested, NotIngested, Pending, Received, ReceptionCaps};
 use store::mailboxes::{self, MailboxConfig};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 use crate::supervise::unless_panic;
 
@@ -307,27 +307,25 @@ pub async fn run<B, C, P>(
     P: Pause,
 {
     loop {
-        let timed = pass_log::start("traitement");
-        let full = match mailboxes::enabled(pool).await {
-            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping()).await {
-                Ok(done) => {
-                    if done.stuck() {
-                        tracing::error!(
-                            deferred = done.deferred,
-                            "aucun email traité : verrous ou délais répétés en base"
-                        );
-                    }
-                    timed.done(pass_log::count(done.settled()));
-                    done.full()
+        // Chaque panne écrit sa cause ici ; la ligne du passage dit seulement qu'il a été interrompu.
+        let (timed, done) = pass_log::watch(Task::Processing, async {
+            let list = mailboxes::enabled(pool)
+                .await
+                .map_err(|error| tracing::warn!(%error, "boîtes mail illisibles, traitement reporté"))?;
+            process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping())
+                .await
+                .map_err(|error| tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai"))
+        })
+        .await;
+        let full = match done {
+            Ok(done) => {
+                if done.stuck() {
+                    tracing::error!(deferred = done.deferred, "aucun email traité : verrous ou délais répétés en base");
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "traitement des emails stockés interrompu, nouvel essai");
-                    timed.failed(0);
-                    false
-                }
-            },
-            Err(error) => {
-                tracing::warn!(%error, "boîtes mail illisibles, traitement reporté");
+                timed.done(pass_log::count(done.settled()));
+                done.full()
+            }
+            Err(()) => {
                 timed.failed(0);
                 false
             }

@@ -10,7 +10,7 @@ use domain::sla::AutoDelays;
 use domain::timestamp::Timestamp;
 use store::conversation::{Aging, Change, Due, PgRepo, RepoError};
 
-use crate::pass_log;
+use crate::pass_log::{self, Task};
 use crate::reception::Pause;
 use crate::supervise::every;
 
@@ -151,8 +151,8 @@ pub async fn auto_status_pass(
 /// réessaie : la tâche ne meurt pas pour cela.
 pub async fn run<C: Clock, P: Pause>(repo: &PgRepo, clock: &C, pause: &mut P) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
-        let timed = pass_log::start("reveil");
-        match wake_pass(repo, clock.now(), limits::WAKE_BATCH_MAX).await {
+        let (timed, done) = pass_log::watch(Task::Wake, wake_pass(repo, clock.now(), limits::WAKE_BATCH_MAX)).await;
+        match done {
             Ok(done) => timed.done(pass_log::count(done.woken)),
             Err(error) => {
                 tracing::warn!(%error, "réveil des demandes reportées interrompu, nouvel essai au prochain passage");
@@ -173,8 +173,8 @@ pub async fn run_auto_status<C: Clock, P: Pause>(
     pause: &mut P,
 ) {
     every(pause, limits::WAKE_POLL_INTERVAL, || async {
-        let timed = pass_log::start("echeances");
-        match auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays).await {
+        let (timed, done) = pass_log::watch(Task::Deadlines, auto_status_pass(repo, clock.now(), limits::WAKE_BATCH_MAX, close, delays)).await;
+        match done {
             Ok(done) => timed.done(pass_log::count(done.resolved + done.closed)),
             Err(error) => {
                 tracing::warn!(%error, "auto-résolution et auto-clôture interrompues, nouvel essai au prochain passage");

@@ -34,6 +34,10 @@ impl Subscriber for Capture {
     fn event(&self, event: &Event<'_>) {
         let mut line = Line::from([("level".to_owned(), event.metadata().level().to_string())]);
         event.record(&mut Fields(&mut line));
+        // Comme le journal de production : chaque requête SQL finie est signalée au passage en cours.
+        if event.metadata().target() == "sqlx::query" {
+            store::tally::note_query(std::time::Duration::ZERO);
+        }
         if let Ok(mut lines) = self.0.lock() {
             lines.push(line);
         }
@@ -51,11 +55,13 @@ impl Capture {
     }
 
     /// Les lignes « passage » écrites depuis le dernier appel : chaque ligne est la liste de ses champs, dans l'ordre
-    /// alphabétique. La durée dépend de la machine : un nombre entier de millisecondes y est remplacé par `ms`.
+    /// alphabétique. Les durées dépendent de la machine : un nombre entier de millisecondes y est remplacé par `ms`, et un
+    /// nombre entier de requêtes SQL par `n` (leur compte exact a ses propres tests).
     pub fn passes(&self) -> Vec<Vec<(String, String)>> {
         let passes = self.messages("passage").into_iter();
         let whole = |name: &str, value: String| match value.parse::<u64>() {
-            Ok(_) if name == "duration_ms" => "ms".to_owned(),
+            Ok(_) if name == "duration_ms" || name == "db_ms" => "ms".to_owned(),
+            Ok(_) if name == "queries" => "n".to_owned(),
             _ => value,
         };
         passes
@@ -78,11 +84,18 @@ impl Capture {
     }
 }
 
-/// La ligne attendue d'un passage, et rien d'autre : durée, éléments traités, niveau, issue, tâche.
+/// La ligne attendue d'un passage, et rien d'autre : temps en base, durée, éléments traités, niveau, issue, requêtes
+/// SQL, tâche.
 pub fn pass_line(level: &str, outcome: &str, items: u64, task: &str) -> Vec<(String, String)> {
-    [("duration_ms", "ms".to_owned()), ("items", items.to_string()), ("level", level.to_owned())]
-        .into_iter()
-        .chain([("message", "passage".to_owned()), ("outcome", format!("{outcome:?}")), ("task", format!("{task:?}"))])
-        .map(|(name, value)| (name.to_owned(), value))
-        .collect()
+    [
+        ("db_ms", "ms".to_owned()),
+        ("duration_ms", "ms".to_owned()),
+        ("items", items.to_string()),
+        ("level", level.to_owned()),
+    ]
+    .into_iter()
+    .chain([("message", "passage".to_owned()), ("outcome", format!("{outcome:?}"))])
+    .chain([("queries", "n".to_owned()), ("task", format!("{task:?}"))])
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect()
 }
