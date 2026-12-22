@@ -1,4 +1,5 @@
-//! P1-T21e1 : page « Demandes », recherche et regroupement unique (SPEC F-SEARCH-2, CIBLE écran 09). Données inventées,
+//! P1-T21e1 : page « Demandes », recherche et regroupement unique (SPEC F-SEARCH-2, CIBLE écran 09) ; P2-T5a :
+//! normalisation et filtres `tag:` `lang:` `from:` (F-SEARCH-1). Données inventées,
 //! domaines example.*.
 use std::error::Error;
 use std::sync::Arc;
@@ -292,5 +293,79 @@ async fn ac_p1_t21_search_reachable_from_queue_and_palette(pool: PgPool) -> R<()
         html.contains(r##"id="palette-view-search" aria-selected="false" data-run="click" data-target="#go-search""##),
         "{html}"
     );
+    Ok(())
+}
+
+/// Numéros des demandes montrées par la page, dans l'ordre, sans doublon.
+fn shown(html: &str) -> Vec<String> {
+    let mut out: Vec<String> =
+        groups(html).into_iter().flat_map(|(_, shown, rest)| shown.into_iter().chain(rest)).collect();
+    out.dedup();
+    out
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t5_search_page_normalizes_and_filters(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
+    let arabic = conv(&pool, "Bilal", "وقت الأَذان في المَسْجِد", None, Some("ar"), 60).await?;
+    let french = conv(&pool, "Omar", "Écran de la Mosquée", None, Some("fr"), 120).await?;
+    let id = tag(&pool, "panne-ecran", "Panne").await?;
+    put(&pool, french, &id).await?;
+    let n = |n: i64| format!("WS-{n}");
+    let page = |q: &str| format!("/search?q={}&by=none", url_encode(q));
+    assert_eq!(shown(&get(&app, &page("اذان"), Some(&agent), "ar").await?.1), [n(arabic)]);
+    assert_eq!(shown(&get(&app, &page("مسجد"), Some(&agent), "ar").await?.1), [n(arabic)]);
+    assert_eq!(shown(&get(&app, &page("mosquee"), Some(&agent), "fr").await?.1), [n(french)]);
+    assert_eq!(shown(&get(&app, &page("tag:panne-ecran"), Some(&agent), "fr").await?.1), [n(french)]);
+    assert_eq!(shown(&get(&app, &page("lang:ar"), Some(&agent), "fr").await?.1), [n(arabic)]);
+    assert_eq!(shown(&get(&app, &page("from:omar@example.net"), Some(&agent), "fr").await?.1), [n(french)]);
+    // Le champ garde ce qui a été tapé, filtres compris.
+    let html = get(&app, &page("écran tag:panne-ecran"), Some(&agent), "fr").await?.1;
+    assert!(html.contains(r#"value="écran tag:panne-ecran""#) && !html.contains(r#"role="alert""#), "{html}");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t5_search_page_refuses_bad_filters(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
+    conv(&pool, "Omar", "Écran", None, Some("fr"), 60).await?;
+    let cases = [
+        ("tag:Panne", "fr", "Filtre tag: mal formé"),
+        ("lang:arabe", "fr", "Filtre lang: mal formé"),
+        ("from:omar", "fr", "Filtre from: mal formé"),
+        ("tag:a tag:b", "fr", "Filtre tag: répété"),
+        ("lang:ar lang:fr", "en", "lang: filter repeated"),
+        ("from:a@example.org from:b@example.org", "fr", "Filtre from: répété"),
+        ("from:omar", "ar", "المرشح from: غير صحيح"),
+    ];
+    for (q, lang, message) in cases {
+        let (status, html) = get(&app, &format!("/search?q={}", url_encode(q)), Some(&agent), lang).await?;
+        assert_eq!(status, StatusCode::OK, "{q}");
+        assert!(html.contains(r#"role="alert""#) && html.contains(message), "{q} : {html}");
+        assert!(html.contains(&format!(r#"value="{q}""#)) && html.contains(r#"aria-invalid="true""#), "{q} : {html}");
+        // Rien n'est cherché, et « aucune demande » n'est pas annoncé.
+        assert!(groups(&html).is_empty() && !html.contains(r#"class="list-empty""#), "{q} : {html}");
+    }
+    Ok(())
+}
+
+fn url_encode(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p2_t5_search_page_nothing_to_search(pool: PgPool) -> R<()> {
+    let app = app(&pool)?;
+    let agent = signed_in(&app, &pool, "agent@example.org", "agent").await?;
+    conv(&pool, "Omar", "Écran", None, Some("fr"), 60).await?;
+    for (lang, message) in [("fr", "Rien à chercher"), ("ar", "لا شيء للبحث عنه"), ("en", "Nothing to search")]
+    {
+        let (status, html) = get(&app, &format!("/search?q={}", url_encode("َ ـ")), Some(&agent), lang).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains(r#"role="alert""#) && html.contains(message), "{lang} : {html}");
+        assert!(groups(&html).is_empty(), "{html}");
+    }
     Ok(())
 }
