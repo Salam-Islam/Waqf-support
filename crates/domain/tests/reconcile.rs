@@ -4,7 +4,9 @@ use domain::limits::{
     RECONCILE_FETCH_BATCH, RECONCILE_MAX_SPAN, RECONCILE_MAX_UIDS, RECONCILE_OVERLAP, RECONCILE_PERIOD,
 };
 use domain::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
-use domain::reconcile::{Compared, Seen, Window, check_listed, compare, fetch_sets, imap_date, search_date, window};
+use domain::reconcile::{
+    Compared, PendingMark, Seen, Window, carry, check_listed, compare, fetch_sets, imap_date, search_date, window,
+};
 use domain::timestamp::Timestamp;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -21,6 +23,10 @@ fn seen(value: u32, registered: bool, known_message_id: bool) -> Result<Seen, &'
     Ok(Seen { uid: uid(value)?, registered, known_message_id, arrived: Timestamp::EPOCH })
 }
 
+fn mark(validity_value: u32, last_uid: u32, since: Timestamp) -> Result<PendingMark, &'static str> {
+    Ok(PendingMark { uid_validity: validity(validity_value)?, last_uid: uid(last_uid)?, since })
+}
+
 fn cursor(validity_value: u32, last_uid: u32) -> Result<Option<MailCursor>, &'static str> {
     Ok(Some(MailCursor { uid_validity: validity(validity_value)?, last_uid }))
 }
@@ -28,7 +34,7 @@ fn cursor(validity_value: u32, last_uid: u32) -> Result<Option<MailCursor>, &'st
 #[test]
 fn ac_p2_t10_email_passed_by_the_releve_without_registry_is_missing() -> R {
     let compared = compare(validity(7)?, cursor(7, 2)?, &[seen(2, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![uid(2)?], pending: 0, oldest_pending: None });
+    assert_eq!(compared, Compared { missing: vec![uid(2)?], pending: 0, mark: None });
     Ok(())
 }
 
@@ -50,21 +56,21 @@ fn ac_p2_t10_moved_copy_with_known_message_id_is_not_a_gap() -> R {
 #[test]
 fn ac_p2_t10_email_after_the_cursor_is_pending() -> R {
     let compared = compare(validity(7)?, cursor(7, 2)?, &[seen(3, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, mark: Some(mark(7, 3, Timestamp::EPOCH)?) });
     Ok(())
 }
 
 #[test]
 fn ac_p2_t10_renumbered_folder_is_pending() -> R {
     let compared = compare(validity(8)?, cursor(7, 2)?, &[seen(1, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, mark: Some(mark(8, 1, Timestamp::EPOCH)?) });
     Ok(())
 }
 
 #[test]
 fn ac_p2_t10_folder_never_read_is_pending() -> R {
     let compared = compare(validity(7)?, None, &[seen(1, false, false)?]);
-    assert_eq!(compared, Compared { missing: vec![], pending: 1, oldest_pending: Some(Timestamp::EPOCH) });
+    assert_eq!(compared, Compared { missing: vec![], pending: 1, mark: Some(mark(7, 1, Timestamp::EPOCH)?) });
     Ok(())
 }
 
@@ -155,7 +161,7 @@ fn hours(n: u64) -> std::time::Duration {
 #[test]
 fn ac_p2_t10_first_window_is_one_period() -> R {
     let now = Timestamp::from_unix_micros(NOW)?;
-    assert_eq!(window(now, None), Ok(Window { since: now.checked_sub(RECONCILE_PERIOD)?, partial: false }));
+    assert_eq!(window(now, None), Window { since: now.checked_sub(RECONCILE_PERIOD)?, partial: false });
     Ok(())
 }
 
@@ -165,7 +171,7 @@ fn ac_p2_t10_first_window_is_one_period() -> R {
 fn ac_p2_t10_window_starts_before_the_last_report() -> R {
     let now = Timestamp::from_unix_micros(NOW)?;
     let last = now.checked_sub(hours(30))?;
-    assert_eq!(window(now, Some(last)), Ok(Window { since: last.checked_sub(RECONCILE_OVERLAP)?, partial: false }));
+    assert_eq!(window(now, Some(last)), Window { since: last.checked_sub(RECONCILE_OVERLAP)?, partial: false });
     Ok(())
 }
 
@@ -175,9 +181,9 @@ fn ac_p2_t10_window_is_capped_and_says_so() -> R {
     let now = Timestamp::from_unix_micros(NOW)?;
     let floor = now.checked_sub(RECONCILE_MAX_SPAN)?;
     let long_ago = now.checked_sub(hours(24 * 10))?;
-    assert_eq!(window(now, Some(long_ago)), Ok(Window { since: floor, partial: true }));
+    assert_eq!(window(now, Some(long_ago)), Window { since: floor, partial: true });
     let edge = floor.checked_add(RECONCILE_OVERLAP)?;
-    assert_eq!(window(now, Some(edge)), Ok(Window { since: floor, partial: false }));
+    assert_eq!(window(now, Some(edge)), Window { since: floor, partial: false });
     Ok(())
 }
 
@@ -211,6 +217,32 @@ fn ac_p2_t10_oldest_pending_arrival_is_kept() -> R {
         Seen { uid: uid(4)?, registered: false, known_message_id: false, arrived: at(30)? },
     ];
     let compared = compare(validity(7)?, cursor(7, 2)?, &emails);
-    assert_eq!(compared, Compared { missing: vec![], pending: 2, oldest_pending: Some(at(30)?) });
+    assert_eq!(compared, Compared { missing: vec![], pending: 2, mark: Some(mark(7, 4, at(30)?)?) });
+    Ok(())
+}
+
+/// Un rapport qui doit repartir d'un instant inconnu (email sans date d'arrivée : `EPOCH`) repart du plafond, partiel ;
+/// la période ne peut pas échouer (une erreur arrêterait le rapprochement de toutes les boîtes).
+#[test]
+fn ac_p2_t10_window_from_an_unknown_arrival_is_capped() -> R {
+    let now = Timestamp::from_unix_micros(NOW)?;
+    let floor = now.checked_sub(RECONCILE_MAX_SPAN)?;
+    assert_eq!(window(now, Some(Timestamp::EPOCH)), Window { since: floor, partial: true });
+    Ok(())
+}
+
+/// Le repère d'un dossier pas encore relevé au rapport précédent est gardé, même si ses emails ne sont plus listés
+/// (sortis de la recherche) : le plus grand UID et la plus ancienne arrivée des deux. Il tombe quand le dossier est
+/// renuméroté ; un dossier sauté (pas listé) le garde.
+#[test]
+fn ac_p2_t10_pending_mark_is_carried() -> R {
+    let at = |micros: i64| Timestamp::from_unix_micros(micros);
+    let held = mark(7, 3, at(10)?)?;
+    assert_eq!(carry(Some(validity(7)?), None, Some(held)), Some(held));
+    assert_eq!(carry(Some(validity(7)?), Some(mark(7, 9, at(50)?)?), Some(held)), Some(mark(7, 9, at(10)?)?));
+    assert_eq!(carry(Some(validity(7)?), Some(mark(7, 2, at(5)?)?), Some(held)), Some(mark(7, 3, at(5)?)?));
+    assert_eq!(carry(Some(validity(8)?), None, Some(held)), None);
+    assert_eq!(carry(None, None, Some(held)), Some(held));
+    assert_eq!(carry(Some(validity(7)?), None, None), None);
     Ok(())
 }

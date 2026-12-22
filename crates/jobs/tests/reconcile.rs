@@ -33,7 +33,7 @@ fn clock(after: std::time::Duration) -> Result<testkit::FakeClock, Error> {
 /// chaque période demandée. `junk` : erreur propre au dossier des indésirables.
 struct Fake {
     listed: Result<Vec<u32>, SourceError>,
-    /// Arrivée de chaque email listé (T0 par défaut).
+    /// Arrivée de chaque email listé (T0 par défaut ; hors bornes : inconnue).
     arrived: i64,
     junk: Option<SourceError>,
     asked: Mutex<Vec<MailFolder>>,
@@ -406,7 +406,7 @@ async fn ac_p2_t10_skipped_folder_holds_the_next_start() -> TestResult {
     let t0 = Timestamp::from_unix_micros(T0)?;
     let expected = t0.checked_sub(RECONCILE_PERIOD)?.checked_sub(RECONCILE_OVERLAP)?;
     assert_eq!(last_since(&fake), Some(expected));
-    assert_eq!(done.latest.partial, 1);
+    assert_eq!((done.latest.partial, done.latest.waiting), (1, 0));
     Ok(())
 }
 
@@ -454,5 +454,59 @@ async fn ac_p2_t10_failing_mailbox_does_not_starve_the_others() -> TestResult {
     .fetch_all(&pool)
     .await?;
     assert_eq!(order, ["support@example.org", "other@example.org"]);
+    Ok(())
+}
+
+/// Un email pas encore relevé sans date d'arrivée : le rapport suivant repart du plafond, partiel, et le passage ne
+/// s'arrête pas (une erreur arrêterait le rapprochement de toutes les boîtes).
+#[tokio::test]
+async fn ac_p2_t10_pending_without_arrival_does_not_stop_the_pass() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let fake = Fake { arrived: i64::MIN, ..Fake::new(Ok(vec![1, 3])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    let done = pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    assert_eq!((done.reports, done.latest.partial, done.latest.waiting), (1, 1, 1));
+    let floor = Timestamp::from_unix_micros(T0)?.checked_add(RECONCILE_PERIOD)?.checked_sub(RECONCILE_MAX_SPAN)?;
+    assert_eq!(last_since(&fake), Some(floor));
+    Ok(())
+}
+
+/// Un email pas encore relevé finit par sortir de la recherche (`SINCE`) ; tant que la relève ne l'a pas dépassé,
+/// l'alerte reste (`waiting`), et le rapport reste partiel.
+#[tokio::test]
+async fn ac_p2_t10_pending_out_of_the_search_still_alerts() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    let app = app_pool(&pool).await?;
+    let before = Fake { arrived: T0 - 3_600_000_000, ..Fake::new(Ok(vec![1, 3, 4])) };
+    pass(&app, |_: &MailboxConfig| Ok(Shared(&before)), &clock(std::time::Duration::ZERO)?).await?;
+    let after = Fake::new(Ok(vec![1]));
+    let done =
+        pass(&app, |_: &MailboxConfig| Ok(Shared(&after)), &clock(std::time::Duration::from_hours(120))?).await?;
+    assert_eq!((done.latest.partial, done.latest.waiting), (1, 1));
+    let pending: Vec<i32> =
+        sqlx::query_scalar("SELECT pending FROM reconcile_reports ORDER BY ran_at").fetch_all(&pool).await?;
+    assert_eq!(pending, [2, 1]);
+    Ok(())
+}
+
+/// Un dossier sauté après un dossier dont un email en attente est arrivé avant la période : le début suivant reste
+/// cette arrivée (le plus ancien des deux), pas le début de la période.
+#[tokio::test]
+async fn ac_p2_t10_skipped_folder_keeps_an_older_pending() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    mailbox(&pool, "live").await?;
+    sqlx::query("UPDATE mailboxes SET junk_folder = 'Junk'").execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let arrived = T0 - 30 * 3_600_000_000;
+    let fake = Fake { arrived, junk: Some(SourceError::TooMany), ..Fake::new(Ok(vec![1, 3])) };
+    let open = |_: &MailboxConfig| Ok(Shared(&fake));
+    pass(&app, open, &clock(std::time::Duration::ZERO)?).await?;
+    pass(&app, open, &clock(RECONCILE_PERIOD)?).await?;
+    let expected = Timestamp::from_unix_micros(arrived)?.checked_sub(RECONCILE_OVERLAP)?;
+    assert_eq!(last_since(&fake), Some(expected));
     Ok(())
 }

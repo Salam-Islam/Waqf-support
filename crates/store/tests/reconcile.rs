@@ -4,7 +4,7 @@
 use domain::MailboxId;
 use domain::mailbox::{ImapUid, MailFolder, UidValidity};
 use domain::ports::RawSha256;
-use domain::reconcile::Listing;
+use domain::reconcile::{Listing, PendingMark};
 use domain::timestamp::Timestamp;
 use sqlx::PgPool;
 use store::inbound::{self, Outcome, Recorded};
@@ -26,6 +26,11 @@ fn uid(value: u32) -> R<ImapUid> {
 
 fn validity(value: u32) -> R<UidValidity> {
     Ok(UidValidity::new(value).ok_or("UIDVALIDITY nulle")?)
+}
+
+/// Repère d'emails pas encore relevés de la réception (UIDVALIDITY 7) : plus grand UID, arrivée du plus ancien.
+fn mark(last_uid: u32, arrived: i64) -> R<PendingMark> {
+    Ok(PendingMark { uid_validity: validity(7)?, last_uid: uid(last_uid)?, since: at(arrived)? })
 }
 
 async fn app_pool(pool: &PgPool) -> R<PgPool> {
@@ -500,9 +505,14 @@ async fn ac_p2_t10_mailbox_without_recent_report_is_overdue() -> R<()> {
     let old = MailboxId::parse(&created("old").bind(T0 - 200_000).fetch_one(&pool).await?)?;
     created("never").bind(T0 - 200_000).fetch_one(&pool).await?;
     created("new").bind(T0 - 3_600).fetch_one(&pool).await?;
+    let recent = MailboxId::parse(&created("recent").bind(T0 - 200_000).fetch_one(&pool).await?)?;
+    created("off").bind(T0 - 200_000).fetch_one(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET enabled = false WHERE address = 'off@example.org'").execute(&pool).await?;
     let app = app_pool(&pool).await?;
     reconcile::record(&app, old, at(-100_000)?, &Ok(Found::default())).await?;
     reconcile::record(&app, old, at(-3_600)?, &Err("unavailable")).await?;
+    // Un rapport abouti récent éteint l'alerte ; une boîte désactivée ne compte pas.
+    reconcile::record(&app, recent, at(-3_600)?, &Ok(Found::default())).await?;
     assert_eq!(reconcile::latest(&app, at(0)?).await?.overdue, 2);
     Ok(())
 }
@@ -518,11 +528,16 @@ async fn ac_p2_t10_pending_left_from_last_report_is_an_alert() -> R<()> {
     for mailbox in [a, b] {
         reconcile::record(&app, mailbox, at(0)?, &Ok(Found::default())).await?;
     }
-    let stuck = Found { open_since: Some(at(-60)?), ..Found::default() };
+    let stuck =
+        Found { open_since: Some(at(-60)?), marks: vec![(MailFolder::Inbox, mark(3, -60)?)], ..Found::default() };
     reconcile::record(&app, a, at(86_400)?, &Ok(stuck)).await?;
-    let fresh = Found { open_since: Some(at(86_000)?), ..Found::default() };
+    let fresh =
+        Found { open_since: Some(at(86_000)?), marks: vec![(MailFolder::Inbox, mark(3, 86_000)?)], ..Found::default() };
     reconcile::record(&app, b, at(86_400)?, &Ok(fresh)).await?;
     assert_eq!(reconcile::latest(&app, at(86_401)?).await?.waiting, 1);
+    // Un rapport propre (plus rien en attente) éteint l'alerte.
+    reconcile::record(&app, a, at(172_800)?, &Ok(Found::default())).await?;
+    assert_eq!(reconcile::latest(&app, at(172_801)?).await?.waiting, 0);
     Ok(())
 }
 
@@ -537,6 +552,29 @@ async fn ac_p2_t10_pending_arrival_is_read_by_uid() -> R<()> {
         emails: vec![(uid(1)?, None, Some(at(-600)?)), (uid(3)?, None, Some(at(-60)?))],
     };
     let compared = reconcile::compare_folder(&app, mailbox, MailFolder::Inbox, &listed).await?;
-    assert_eq!((compared.pending, compared.oldest_pending), (1, Some(at(-60)?)));
+    assert_eq!((compared.pending, compared.mark.map(|mark| mark.since)), (1, Some(at(-60)?)));
+    Ok(())
+}
+
+/// Le repère du dernier rapport abouti est rendu tant que la relève ne l'a pas dépassé (même UIDVALIDITY, dernier UID
+/// au moins le sien), puis plus ; seul celui du dernier rapport abouti compte.
+#[tokio::test]
+async fn ac_p2_t10_held_mark_lasts_until_the_releve_passes_it() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let a = mailbox(&pool, "a", 2).await?;
+    let app = app_pool(&pool).await?;
+    let marks = vec![(MailFolder::Inbox, mark(3, -60)?), (MailFolder::Junk, mark(5, -30)?)];
+    reconcile::record(&app, a, at(0)?, &Ok(Found { marks: marks.clone(), ..Found::default() })).await?;
+    reconcile::record(&app, a, at(3_600)?, &Err("unavailable")).await?;
+    assert_eq!(reconcile::held(&app, a).await?, marks);
+    sqlx::query("UPDATE mailboxes SET junk_uid_validity = 7, junk_last_uid = 5").execute(&pool).await?;
+    assert_eq!(reconcile::held(&app, a).await?, [(MailFolder::Inbox, mark(3, -60)?)]);
+    sqlx::query("UPDATE mailboxes SET uid_validity = 8, last_uid = 9").execute(&pool).await?;
+    assert_eq!(reconcile::held(&app, a).await?, [(MailFolder::Inbox, mark(3, -60)?)]);
+    sqlx::query("UPDATE mailboxes SET uid_validity = 7, last_uid = 3").execute(&pool).await?;
+    assert_eq!(reconcile::held(&app, a).await?, []);
+    sqlx::query("UPDATE mailboxes SET last_uid = 2").execute(&pool).await?;
+    reconcile::record(&app, a, at(86_400)?, &Ok(Found::default())).await?;
+    assert_eq!(reconcile::held(&app, a).await?, []);
     Ok(())
 }
