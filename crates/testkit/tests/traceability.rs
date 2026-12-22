@@ -85,11 +85,16 @@ fn rows(text: &str) -> Vec<Vec<&str>> {
     table.map(|l| l.trim_matches('|').split('|').map(str::trim).collect()).collect()
 }
 
-/// Noms de tests ou de preuves cités entre accents graves (`ac_…`, `prop_…`, `kani_…`).
-fn cited_tests(cell: &str) -> Vec<&str> {
-    let named = |s: &&str| ["ac_", "prop_", "kani_"].iter().any(|p| s.starts_with(p));
-    let chars = |s: &&str| s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '*');
-    cell.split('`').skip(1).step_by(2).filter(named).filter(chars).collect()
+/// Marque d'un test annoncé pour un travail pas encore fait, juste après son nom : `ac_…` (à écrire).
+const TO_WRITE: &str = " (à écrire)";
+
+/// Noms de tests ou de preuves cités entre accents graves (`ac_…`, `prop_…`, `kani_…`), et s'ils portent la marque.
+fn cited_tests(cell: &str) -> Vec<(&str, bool)> {
+    let named = |s: &str| ["ac_", "prop_", "kani_"].iter().any(|p| s.starts_with(p));
+    let chars = |s: &str| s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '*');
+    let parts: Vec<&str> = cell.split('`').collect();
+    let pairs = parts.iter().skip(1).step_by(2).zip(parts.iter().skip(2).step_by(2));
+    pairs.filter(|(s, _)| named(s) && chars(s)).map(|(s, after)| (*s, after.starts_with(TO_WRITE))).collect()
 }
 
 /// Source du dépôt hors documentation : (fichier Rust ?, contenu).
@@ -108,9 +113,30 @@ fn sources(dir: &Path, out: &mut Vec<(bool, String)>) -> TestResult {
     Ok(())
 }
 
-fn test_exists(name: &str, code: &[(bool, String)]) -> bool {
-    let prefix = name.trim_end_matches('*');
-    code.iter().any(|(rust, text)| if *rust { text.contains(&format!("fn {prefix}")) } else { text.contains(prefix) })
+/// Noms des tests et des preuves écrits dans le code : en Rust, les fonctions qui portent un attribut de test ou de
+/// preuve ; pour le navigateur, les appels `test("…"`. Un nom dans un commentaire ne compte pas.
+fn written_tests(code: &[(bool, String)]) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    for (rust, text) in code {
+        let mut is_test = false;
+        for line in text.lines().map(str::trim_start) {
+            if !rust {
+                names.extend(line.strip_prefix("test(\"").and_then(|rest| rest.split_once('"')).map(|(name, _)| name));
+            } else if line.starts_with("#[") {
+                is_test |= ["#[test]", "::test]", "::test(", "#[kani::proof"].iter().any(|mark| line.contains(mark));
+            } else if !line.starts_with("//") {
+                let function = line.strip_prefix("async ").unwrap_or(line).strip_prefix("fn ");
+                names.extend(function.filter(|_| is_test).and_then(|rest| rest.split_once('(')).map(|(name, _)| name));
+                is_test = false;
+            }
+        }
+    }
+    names
+}
+
+/// Le test cité existe, à ce nom exact ; `ac_…_*` désigne une famille d'au moins un test.
+fn test_exists(name: &str, written: &BTreeSet<&str>) -> bool {
+    name.strip_suffix('*').map_or_else(|| written.contains(name), |start| written.iter().any(|t| t.starts_with(start)))
 }
 
 /// Tâches de `row_tasks` compatibles avec un nom `ac_p1_t8_…` (`P1-T8` couvre `P1-T8b`, pas `P1-T10`).
@@ -128,12 +154,33 @@ fn tasks_for<'a>(name: &str, row_tasks: &'a [String]) -> Vec<&'a String> {
     row_tasks.iter().filter(|t| rest_ok(t)).collect()
 }
 
+/// Ce qui ne va pas dans les tests cités par une ligne de la matrice. Chaque test cité existe, que sa tâche soit finie
+/// ou non ; seul un test marqué « (à écrire) » peut manquer, tant que sa tâche n'est pas finie.
+fn test_problems(row: &[&str], status: &BTreeMap<String, char>, written: &BTreeSet<&str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let tasks = row.get(1).map(|c| task_ids(c)).unwrap_or_default();
+    for (name, to_write) in row.get(2).map(|c| cited_tests(c)).unwrap_or_default() {
+        let owners = tasks_for(name, &tasks);
+        let done = owners.iter().all(|t| status.get(*t) == Some(&'x'));
+        let problem = match (test_exists(name, written), to_write) {
+            _ if owners.is_empty() => "son nom ne correspond à aucune tâche de sa ligne",
+            (true, true) => "le test existe : retirer la marque « (à écrire) »",
+            (false, true) if done => "tâche terminée mais test encore « à écrire »",
+            (false, false) => "test introuvable dans le code (travail pas encore fait : marquer « (à écrire) »)",
+            (true, false) | (false, true) => continue,
+        };
+        problems.push(format!("{name} : {problem}"));
+    }
+    problems
+}
+
 #[test]
 fn ac_p0_t1_traceability_complete() -> TestResult {
     let (spec, plan, matrix) = (read("docs/SPEC.md")?, read("docs/PLAN.md")?, read("docs/TRACEABILITY.md")?);
     let (status, rows) = (plan_status(&plan), rows(&matrix));
     let mut code = Vec::new();
     sources(&root(), &mut code)?;
+    let written = written_tests(&code);
     let mut problems = Vec::new();
 
     assert!(status.len() > 30 && ac_ids(&spec).len() > 30, "PLAN ou SPEC illisibles");
@@ -150,15 +197,56 @@ fn ac_p0_t1_traceability_complete() -> TestResult {
         for task in tasks.iter().filter(|t| !status.contains_key(*t)) {
             problems.push(format!("{task} : tâche citée mais absente de PLAN.md"));
         }
-        for name in row.get(2).map(|c| cited_tests(c)).unwrap_or_default() {
-            let owners = tasks_for(name, &tasks);
-            if owners.is_empty() {
-                problems.push(format!("{name} : son nom ne correspond à aucune tâche de sa ligne"));
-            } else if owners.iter().all(|t| status.get(*t) == Some(&'x')) && !test_exists(name, &code) {
-                problems.push(format!("{name} : tâche terminée mais test introuvable dans le code"));
-            }
-        }
+        problems.extend(test_problems(row, &status, &written));
     }
     assert!(problems.is_empty(), "traçabilité incomplète :\n{}", problems.join("\n"));
     Ok(())
+}
+
+/// Un plan inventé : une tâche finie, une en cours, une à faire.
+fn sample_status() -> BTreeMap<String, char> {
+    plan_status("**[x] P1-T1 — Faite**\n**[~] P1-T2 — En cours**\n**[ ] P1-T3 — À faire**\n")
+}
+
+fn problems_of(task: &str, cell: &str, code: &[(bool, String)]) -> Vec<String> {
+    test_problems(&["AC-X-1", task, cell], &sample_status(), &written_tests(code))
+}
+
+/// Audit du 22 déc. 2026 (T1) : un test absent se voit, que sa tâche soit finie, en cours ou à faire.
+#[test]
+fn ac_p0_t1_traceability_checks_open_tasks() {
+    let code = [(true, "#[test]\nfn ac_p1_t2_present() {}\n".to_owned())];
+    for task in ["P1-T1", "P1-T2", "P1-T3"] {
+        let name = format!("`ac_{}_gone`", task.to_lowercase().replace('-', "_"));
+        assert_eq!(problems_of(task, &name, &code).len(), 1, "{task}");
+    }
+    assert_eq!(problems_of("P1-T2", "`ac_p1_t2_present`", &code), Vec::<String>::new());
+}
+
+/// La marque « (à écrire) » annonce un test futur : refusée dès que le test existe ou que sa tâche est finie.
+#[test]
+fn ac_p0_t1_traceability_to_write_only_while_missing() {
+    let code = [(true, "#[test]\nfn ac_p1_t2_present() {}\n".to_owned())];
+    let cell = "`ac_p1_t2_later` (à écrire), `ac_p1_t2_present`";
+    assert_eq!(problems_of("P1-T2", cell, &code), Vec::<String>::new());
+    // La marque ne vaut que pour le nom qu'elle suit.
+    assert_eq!(problems_of("P1-T2", "`ac_p1_t2_gone`, `ac_p1_t2_later` (à écrire)", &code).len(), 1);
+    assert_eq!(problems_of("P1-T2", "`ac_p1_t2_present` (à écrire)", &code).len(), 1, "le test existe");
+    assert_eq!(problems_of("P1-T1", "`ac_p1_t1_later` (à écrire)", &code).len(), 1, "tâche finie");
+}
+
+/// Audit du 22 déc. 2026 (T6) : ni un voisin au nom plus long, ni un commentaire, ni une fonction qui n'est pas un
+/// test ne tiennent lieu du test cité.
+#[test]
+fn ac_p0_t1_traceability_needs_the_exact_test() {
+    let missing = |rust: bool, text: &str| problems_of("P1-T1", "`ac_p1_t1_one`", &[(rust, text.to_owned())]).len();
+    assert_eq!(missing(true, "#[test]\nfn ac_p1_t1_one_more() {}"), 1, "voisin plus long");
+    assert_eq!(missing(true, "// fn ac_p1_t1_one() {}"), 1, "commentaire");
+    assert_eq!(missing(true, "/// Doc.\nfn ac_p1_t1_one() {}"), 1, "pas un test");
+    assert_eq!(missing(true, "#[test]\nfn other() {}\nfn ac_p1_t1_one() {}"), 1, "l'attribut d'un autre");
+    assert_eq!(missing(false, "// test(\"ac_p1_t1_one\", ...)"), 1, "commentaire du navigateur");
+    assert_eq!(missing(false, "test(\"ac_p1_t1_one_more\", async () => {"), 1, "voisin du navigateur");
+    assert_eq!(missing(true, "#[tokio::test]\n// Pourquoi.\nasync fn ac_p1_t1_one() -> R<()> {"), 0);
+    assert_eq!(missing(false, "  test(\"ac_p1_t1_one\", async () => {"), 0);
+    assert_eq!(problems_of("P1-T1", "`ac_p1_t1_*`", &[(true, "#[test]\nfn ac_p1_t1_one() {}".into())]).len(), 0);
 }

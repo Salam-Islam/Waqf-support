@@ -3,7 +3,9 @@
 Ce fichier relie chaque critère d'acceptation de SPEC.md à la tâche du PLAN qui le réalise et au test (ou à la preuve) qui le vérifie.
 Il est **vérifié en CI** (`ac_p0_t1_traceability_complete`) :
 - chaque `AC-…` présent dans SPEC.md a une ligne ici ;
-- pour une tâche marquée `[x]` dans le PLAN, chaque test cité existe dans le code.
+- chaque test cité existe dans le code, à ce nom exact, que sa tâche soit finie ou non ; `ac_…_*` désigne une famille d'au moins un test ;
+- un test annoncé pour un travail pas encore fait porte la marque « (à écrire) » juste après son nom. La marque est refusée dès que le test existe
+  ou que sa tâche est marquée `[x]` : la liste de ce qui manque ne peut pas mentir.
 
 Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR.
 
@@ -21,7 +23,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-RBAC-4-2 | P5-T14 | `ac_p5_t14_admin_cannot_touch_admin_or_owner`, `ac_p5_t14_team_changes_exhaustive`, `ac_p5_t14_owner_invitation_only_without_creator`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_store_refuses_forbidden_change`, `ac_p5_t14_disable_closes_sessions`, `ac_p5_t14_team_database_error_keeps_code`, `ac_p5_t14_team_gestures_need_reauth`, `ac_p5_t14_team_gestures_follow_rules`, `ac_p5_t14_invite_follows_rules`, `ac_p5_t14_team_invitation`, `ac_p5_t14_team_invitation_refused`, `ac_p5_t14_open_invitations_revoked`, `ac_p5_t14_team_open_invitations` |
 | AC-RBAC-4-3 | P5-T14 | `ac_p5_t14_last_owner_kept`, `ac_p5_t14_owner_only_by_server_command`, `ac_p5_t14_concurrent_removals_keep_one_owner`, `ac_p5_t14_disabled_owner_not_counted`, `ac_p5_t14_owner_command_line`, `ac_p5_t14_owner_command_refuses_bad_address`, `ac_p5_t14_owner_database_error_keeps_code` |
 | AC-RBAC-5-1 | P5-T14 | `ac_p5_t14_change_audited_and_announced`, `ac_p5_t14_admin_named_and_member_joined_announced`, `ac_p5_t14_notice_claimed_for_its_reader`, `ac_p5_t14_notice_sender_is_first_enabled_mailbox`, `ac_p5_t14_notice_stale_or_lost_not_resent`, `ac_p5_t14_notice_reader_rechecked`, `ac_p5_t14_team_notice_emailed`, `ac_p5_t14_team_notice_failures`, `ac_p5_t14_team_notice_unknown_not_resent` ; alertes du compte (F-AUTH-6) et du bot, P5-T14e2 : `ac_p5_t14_security_and_bot_notices_claimed`, `ac_p5_t14_security_and_bot_notices_emailed`, `ac_p5_t14_sessions_revoked_alert_for_the_account` |
-| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` |
+| AC-RBAC-5-2 | P5-T14 | `ac_p5_t14_lockout_after_grant_and_role_change` (à écrire) |
 | AC-RBAC-5-3 | P5-T14 | `ac_p5_t14_account_at_risk_resume_admin_only`, `ac_p5_t14_account_at_risk_stop_escalates`, `ac_p5_t14_resume_counts_admins_under_lock` |
 | AC-RBAC-5-4 | P5-T14 | `ac_p5_t14_who_can_what_page`, `ac_p5_t14_who_can_what_page_bounded`, `ac_p5_t14_single_owner_warning` |
 | AC-AUTH-1 | P0-T8a, P0-T8b | `ac_p0_t8a_invitation_to_passkey_e2e` (Chromium, enrôlement) ; `ac_p0_t8b_invite_to_login_e2e` (Chromium, jusqu'à la connexion, P0-T8b2b2) |
@@ -29,7 +31,7 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-AUTH-3 | P0-T8b | `ac_p0_t8b_session_expires_after_idle`, `ac_p0_t8b_session_expires_after_7_days` |
 | AC-AUTH-4 | P0-T8b | `ac_p0_t8b_recovery_code_single_use` (deux usages simultanés, P0-T8b3a) |
 | AC-AUTH-5 | P0-T8b | `ac_p0_t8b_second_passkey_reminder` |
-| AC-MAIL-IN-1 | P1-T17 | `ac_p1_t17_corpus_threads_match` |
+| AC-MAIL-IN-1 | P1-T17 | `ac_p1_t17_corpus_threads_match` (à écrire) |
 | AC-MAIL-IN-2 | P1-T2b, P1-T5b | `ac_p1_t2_parallel_ingest_single_message`, `prop_ingest_idempotent`, `ac_p1_t5_same_key_twice_one_message` (même clé, deux relèves concurrentes : un message) |
 | AC-MAIL-IN-3 | P1-T4, P1-T5b | `ac_p1_t4_autoreply_keeps_pending`, `ac_p1_t5_effects_applied_by_decide` (en base) |
 | AC-MAIL-IN-4 | P1-T2b | `ac_p1_t2_oversized_email_rejected` (l'événement `MessageRejected` est la ligne `rejected` du registre `inbound_emails`, sans conversation) |
@@ -68,46 +70,46 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-MACRO-7 | P1-T21 (lot T21f4b) | `ac_p1_t21_change_origin`, `ac_p1_t21_change_origin_needs_every_passage`, `ac_p1_t21_change_origin_and_add_language` |
 | AC-MACRO-8 | P1-T21 (lot T21f5) | `ac_p1_t21_title_per_language`, `ac_p1_t21_titles_per_language_in_list`, `ac_p1_t21_palette_finds_title_in_any_language_e2e` |
 | AC-MACRO-4 | P1-T21 (lot T21f2) | `ac_p1_t21_team_source_lang`, `ac_p1_t21_team_origin_setting`, `ac_p1_t21_create_with_origin` |
-| AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (une par ligne de la liste d'effacement de DATA_MODEL) |
+| AC-CONTACT-1 | P2-T8b | `ac_p2_t8b_erasure_*` (à écrire) (une par ligne de la liste d'effacement de DATA_MODEL) |
 | AC-SENSITIVE-1 | P1-T8a, P1-T11 | `ac_p1_t8a_every_role_sees_every_request`, `ac_p1_t8a_agent_reassigns_any_request`, `ac_p1_t8a_spam_on_normal_request_stays_open_to_agents_and_unaudited`, `ac_p1_t8a_views_match_status`, `ac_p1_t11_filter_same_for_every_role` |
-| AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` |
-| AC-WIDGET-2 | P3-T2 | `ac_p3_t2_bundle_under_30kib` |
-| AC-WIDGET-3 | P3-T2, P3-T3 | `ac_p3_t2_rtl_snapshot`, `ac_p3_t3_widget_e2e_fr_ar_en` |
-| AC-WIDGET-4 | P3-T3 | `prop_ack_never_echoes_input` |
-| AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response`, `ac_p3_t1_no_host_storage_e2e` |
-| AC-WIDGET-6 | P3-T1 | `ac_p3_t1_unverified_not_linked_to_contact` |
+| AC-WIDGET-1 | P3-T1 | `ac_p3_t1_rate_limit_429` (à écrire) |
+| AC-WIDGET-2 | P3-T2 | `ac_p3_t2_bundle_under_30kib` (à écrire) |
+| AC-WIDGET-3 | P3-T2, P3-T3 | `ac_p3_t2_rtl_snapshot` (à écrire), `ac_p3_t3_widget_e2e_fr_ar_en` (à écrire) |
+| AC-WIDGET-4 | P3-T3 | `prop_ack_never_echoes_input` (à écrire) |
+| AC-WIDGET-5 | P3-T1 | `ac_p3_t1_no_token_in_response` (à écrire), `ac_p3_t1_no_host_storage_e2e` (à écrire) |
+| AC-WIDGET-6 | P3-T1 | `ac_p3_t1_unverified_not_linked_to_contact` (à écrire) |
 | AC-BOT-1 | P5-T1 | `prop_bot_tree_human_exit`, `prop_bot_every_screen_has_fixed_buttons`, preuve K10 (`kani_bot_outline_human_exit` ; graphe : `kani_bot_graph_human_exit`, `kani_bot_graph_step_stays_human`) |
 | AC-BOT-2 | P5-T1 | `prop_bot_outline_always_well_formed`, `ac_p5_t1_malformed_outline_rejected`, `ac_p5_t1_findings_complete_and_ordered`, `ac_p5_t1_findings_carry_no_text` |
-| AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published`, `ac_p5_t3_macro_of_cited_response_uses_live_text`, `ac_p5_t6_save_has_no_public_effect` |
-| AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token`, `ac_p5_t3_token_bound_to_gesture_and_digest` |
+| AC-BOT-3 | P5-T3, P5-T6 | `ac_p5_t3_response_edit_not_live_until_published` (à écrire), `ac_p5_t3_macro_of_cited_response_uses_live_text` (à écrire), `ac_p5_t6_save_has_no_public_effect` (à écrire) |
+| AC-BOT-4 | P5-T3 | `ac_p5_t3_library_edit_after_review_refuses_publish`, `ac_p5_t3_publish_revalidates`, `ac_p5_t3_each_reauth_gesture_refused_without_token` (à écrire), `ac_p5_t3_token_bound_to_gesture_and_digest` (à écrire) |
 | AC-BOT-5 | P5-T3 | `ac_p5_t3_version_append_only`, `ac_p5_t3_tampered_version_stops_bot` |
-| AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending`, `ac_p5_t4_public_ignores_session`, `ac_p5_t4_fail_closed_to_form` |
-| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers`, `ac_p5_t3_quarantine_boundaries`, `ac_p5_t14_lockout_after_grant_and_role_change` |
-| AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column`, `ac_p5_t8_bad_event_ignored_same_reply`, `ac_p5_t8_stats_purged_after_retention` |
+| AC-BOT-6 | P5-T4 | `ac_p5_t4_public_never_serves_pending` (à écrire), `ac_p5_t4_public_ignores_session` (à écrire), `ac_p5_t4_fail_closed_to_form` (à écrire) |
+| AC-BOT-7 | P5-T3, P5-T14 | `ac_p5_t3_quarantine_all_triggers` (à écrire), `ac_p5_t3_quarantine_boundaries` (à écrire), `ac_p5_t14_lockout_after_grant_and_role_change` (à écrire) |
+| AC-BOT-8 | P5-T8 | `ac_p5_t8_stats_no_personal_column` (à écrire), `ac_p5_t8_bad_event_ignored_same_reply` (à écrire), `ac_p5_t8_stats_purged_after_retention` (à écrire) |
 | AC-BOT-9 | P5-T1 | `ac_p5_t1_graph_cycle_refused`, `ac_p5_t1_graph_cross_flow_link_refused`, `ac_p5_t1_graph_depth_refused` |
-| AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` |
+| AC-BOT-10 | P5-T7 | `ac_p5_t7_layout_outside_digest` (à écrire) |
 | AC-BOT-11 | P5-T1, P5-T10, P5-T4, P5-T12 | `ac_p5_t1_graph_walk_flow_chosen_by_trigger` (fonction pure), `ac_p5_t10_route_first_matching_flow` ; branchement de l'adresse publique (P5-T4b) et de « Qui voit quoi ? » (P5-T12) à tester |
-| AC-BOT-12 | P5-T12 | `ac_p5_t12_plan_view_covers_graph` |
-| AC-BOT-13 | P5-T7 | `ac_p5_t7_every_gesture_has_keyboard_path` |
-| AC-BOT-14 | P5-T1 | `prop_bot_outline_to_graph_ready`, `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_any_outline` |
-| AC-BOT-15 | P5-T11 | `ac_p5_t11_block_text_never_markup` |
-| AC-BOT-16 | P5-T14 | `ac_p5_t14_grantee_cannot_grant`, `ac_p5_t14_grant_respects_lockout_and_second_person` |
+| AC-BOT-12 | P5-T12 | `ac_p5_t12_plan_view_covers_graph` (à écrire) |
+| AC-BOT-13 | P5-T7 | `ac_p5_t7_every_gesture_has_keyboard_path` (à écrire) |
+| AC-BOT-14 | P5-T1 | `ac_p5_t1_graph_convert_keeps_walks_and_texts`, `ac_p5_t1_graph_convert_any_outline` |
+| AC-BOT-15 | P5-T11 | `ac_p5_t11_block_text_never_markup` (à écrire) |
+| AC-BOT-16 | P5-T14 | `ac_p5_t14_grantee_cannot_grant` (à écrire), `ac_p5_t14_grant_respects_lockout_and_second_person` (à écrire) |
 | AC-BOT-17 | P5-T10, P5-T4 | `ac_p5_t10_stopped_flow_same_as_absent` (fonction pure) ; réponse publique de bout en bout en P5-T4b |
-| AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` |
-| AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` |
-| AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart`, `ac_p2_t6a_reopen_within_7_days_counted_once` |
-| AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` |
-| AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures`, `ac_p2_t6b_admin_sees_each_agent` |
-| AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data` |
-| AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` |
-| AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
-| AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` |
-| AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` |
-| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` |
-| AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` |
-| AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` |
-| AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` |
-| AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` |
+| AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` (à écrire) |
+| AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` (à écrire) |
+| AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart` (à écrire), `ac_p2_t6a_reopen_within_7_days_counted_once` (à écrire) |
+| AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` (à écrire) |
+| AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures` (à écrire), `ac_p2_t6b_admin_sees_each_agent` (à écrire) |
+| AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data` (à écrire) |
+| AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
+| AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` (à écrire) |
+| AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` (à écrire) |
+| AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` (à écrire) |
+| AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
+| AC-AI-1 | P6-T7 | `ac_p6_t7_sandbox_writes_nothing` (à écrire) |
+| AC-AI-2 | P6-T8 | `ac_p6_t8_intentional_handoffs_not_gaps` (à écrire) |
+| AC-NOTIF-1 | P2-T12 | `ac_p2_t12_push_payload_has_no_content` (à écrire) |
+| AC-NOTIF-2 | P2-T12 | `ac_p2_t12_push_subscription_removed_on_logout` (à écrire) |
 | AC-NOTIF-3 | P1-T10 | `ac_p1_t10_mentions_listed_then_seen`, `ac_p1_t10_mention_notified_in_tool` |
 | AC-NOTIF-4 | P1-T10 | `ac_p1_t10_mention_and_assignment_notices_queued`, `ac_p1_t10_mention_and_assignment_emailed` |
 
@@ -168,7 +170,7 @@ Les noms de tests ci-dessus sont ceux que chaque tâche DOIT créer ; une tâche
 |---|---|---|
 | `domain` ne dépend d'aucune crate d'I/O (tokio, sqlx, reqwest, axum) | P0-T1a | `ac_p0_t1_domain_has_no_io_deps` |
 | Dépendances directes limitées aux ADR 0012 et 0015 (même série de version) | P0-T1a | `ac_p0_t1_direct_deps_in_adr_0012` |
-| La matrice de traçabilité est complète | P0-T1b | `ac_p0_t1_traceability_complete` |
+| La matrice de traçabilité est complète ; chaque test cité existe à ce nom exact, tâche finie ou non ; « (à écrire) » seulement tant que le test manque et que sa tâche n'est pas finie (audit du 22 déc. 2026, T1 et T6) | P0-T1b | `ac_p0_t1_traceability_complete`, `ac_p0_t1_traceability_checks_open_tasks`, `ac_p0_t1_traceability_to_write_only_while_missing`, `ac_p0_t1_traceability_needs_the_exact_test` |
 | Délai de 3 jours avant d'adopter une version : Cargo l'applique lui-même (`.cargo/config.toml`), avec la même durée que Renovate | P0-T1b | `ac_p0_t1_publish_age_three_days` |
 | Toute version majeure attend l'accord du propriétaire dans le tableau de bord de Renovate, quel que soit le type de dépendance | P0-T1b | `ac_p0_t1_renovate_majors_need_approval` |
 | `EmailAddress` strict : adresses tordues refusées, aller-retour sans perte, aucune donnée personnelle dans les erreurs | P0-T2a | `prop_email_parse_roundtrip`, `ac_p0_t2_rejects_invalid_emails`, `ac_p0_t2_email_errors_and_debug_never_echo_input` |

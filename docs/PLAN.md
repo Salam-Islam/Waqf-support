@@ -31,7 +31,7 @@ Workspace (crates vides : `domain mail kb ai store web jobs app sim testkit`), `
 `debug_assert!` autorisé pour les invariants en debug, la même vérification en production renvoyant une erreur et une alerte, jamais une panique),
 `.github/workflows/ci.yml` minimal (fmt, clippy, nextest, deny, gitleaks, **job Kani** sur les crates modifiées, **vérification de la matrice de traçabilité**), Actions épinglées par SHA.
 Tests d'abord : `ac_p0_t1_domain_has_no_io_deps` (vérifie via `cargo metadata` que `domain` ne dépend ni de tokio, ni de sqlx, ni de reqwest, ni d'axum),
-`ac_p0_t1_traceability_complete` (chaque `AC-…` de SPEC figure dans `TRACEABILITY.md` avec une tâche ; chaque test cité existe une fois la tâche faite).
+`ac_p0_t1_traceability_complete` (chaque `AC-…` de SPEC figure dans `TRACEABILITY.md` avec une tâche ; chaque test cité existe, tâche finie ou non, sauf marque « (à écrire) »).
 **[x] Maintenance** (faite le 7 déc. 2026 avec la règle des 3 jours, PR #36 : `pin-project-lite` 0.2.19 et exception retirée ; `serde_json` 1.0.157 pour RUSTSEC-2026-0649 et 0650). Texte d'origine : passer `pin-project-lite` à 0.2.19 (`cargo update -p pin-project-lite --precise 0.2.19`) et supprimer son exception de `[advisories]` dans `deny.toml` (0.2.18 retirée de crates.io le 2 déc. ; exception datée, accord du propriétaire du 2 déc. 2026). Un fil la reprend ce jour-là, seulement avec l'accord de Bello.
 
 **P0-T2 — Types de base du domaine** — découpée en trois PR (décision du propriétaire, 2 déc. 2026 : le total dépasserait 400 lignes).
