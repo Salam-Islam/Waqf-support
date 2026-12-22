@@ -1,16 +1,60 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "automerge": false,
-  "vulnerabilityAlerts": { "minimumReleaseAge": null, "labels": ["security"] },
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "labels": [
+      "security"
+    ]
+  },
   "osvVulnerabilityAlerts": true,
   "packageRules": [
     {
       "description": "Toute version majeure (crate, paquet npm, image Docker, action, Node) exige l'accord explicite du propriétaire (ADR 0012).",
-      "matchUpdateTypes": ["major"],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "dependencyDashboardApproval": true
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^tools\\.toml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>just|cargo-nextest|cargo-deny|cargo-mutants|kani-verifier) = \"(?<currentValue>[0-9][0-9.]*)\""
+      ],
+      "datasourceTemplate": "crate"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^tools\\.toml$/"
+      ],
+      "matchStrings": [
+        "gitleaks = \"(?<currentValue>[0-9][0-9.]*)\""
+      ],
+      "depNameTemplate": "gitleaks/gitleaks",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "[A-Z_]+_IMAGE: (?<depName>[a-z0-9./_-]+):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }

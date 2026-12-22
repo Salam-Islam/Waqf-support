@@ -28,6 +28,11 @@ die() {
 [[ $# -eq 1 && $1 =~ $DIGEST_PATTERN ]] || die "usage : deploy.sh sha256:<64 caractères hexadécimaux> (jamais une étiquette)"
 readonly DIGEST=$1
 readonly STATE=${WAQF_STATE:?dossier WAQF_STATE exigé}
+[[ -d $STATE ]] || die "WAQF_STATE : dossier absent"
+# Une seule livraison à la fois (P2-T22a) : deux livraisons entrelaceraient sauvegarde, migration, démarrage et digest
+# noté. Verrou rendu par le système à la fin du script, même sur erreur.
+exec 9>"$STATE/deploy.lock"
+flock --nonblock 9 || die "une autre livraison est en cours (verrou $STATE/deploy.lock), rien n'est fait"
 readonly DOMAIN=${WAQF_DOMAIN:?domaine exigé}
 # Vérifié avant tout : sans ce dossier, compose refuserait la pile plus loin avec un message moins clair.
 [[ -d ${WAQF_BLOBS:?dossier WAQF_BLOBS exigé (brut des emails, voir docs/OPERATIONS.md)} ]] || die "WAQF_BLOBS : dossier absent"
@@ -86,7 +91,9 @@ compose pull app || die "image non tirée, version en service inchangée"
 postgres=$(docker ps --all --quiet --filter label=com.docker.compose.project=waqf-staging --filter label=com.docker.compose.service=postgres) ||
 	die "état de la base illisible (docker ps), version en service inchangée"
 if [[ -n $postgres ]]; then
-	compose up --detach --wait postgres || die "base non démarrée, version en service inchangée"
+	# `--no-recreate` (P2-T22a) : on sauvegarde la base EN SERVICE. Si compose.yaml a changé l'image de PostgreSQL, elle
+	# n'est prise qu'au démarrage de la pile, après la migration ; sinon la sauvegarde partirait d'une base déjà recréée.
+	compose up --detach --wait --no-recreate postgres || die "base non démarrée, version en service inchangée"
 	export WAQF_BACKUPS=${WAQF_BACKUPS:-/srv/waqf/backups}
 	"$DIR/backup.sh" --before-migration ||
 		die "sauvegarde avant migration en échec, version en service inchangée (dossier $WAQF_BACKUPS absent ? voir docs/OPERATIONS.md §3)"
