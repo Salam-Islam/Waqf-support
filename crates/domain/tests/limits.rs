@@ -27,6 +27,7 @@ fn ac_p0_t2_limits_match_docs() {
     assert_eq!(limits::EMAIL_LOCAL_PART_MAX_BYTES, 64);
     assert_eq!(limits::EMAIL_DOMAIN_MAX_BYTES, 253);
     assert_eq!(limits::EMAIL_LABEL_MAX_BYTES, 63);
+    assert_eq!(limits::EMAIL_HTML_MAX_COPIED_KIB, 65_536); // 64 Mio, EMAIL.md §6
     assert_eq!(limits::MAX_TAGS_PER_CONVERSATION, 20); // SPEC F-COLLAB-3
     assert_eq!(limits::MAX_EVENTS_PER_COMMAND, 2); // VERIFICATION §2 (K3)
     assert_eq!(limits::CONVERSATION_NUMBER_MAX, 9_223_372_036_854_775_807); // bigint

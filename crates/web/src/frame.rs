@@ -6,7 +6,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, R
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
-use mail::html::{Sanitized, sanitize};
+use mail::html::{Sanitized, sanitize_apart};
 use store::conversation::RepoError;
 use store::inbox;
 
@@ -43,7 +43,14 @@ pub(crate) async fn html(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Sanitized::Clean { html, .. } = sanitize(&html) else { return StatusCode::NOT_FOUND.into_response() };
+    let html = match sanitize_apart(html).await {
+        Ok(Sanitized::Clean { html, .. }) => html,
+        Ok(Sanitized::TooLarge) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(%error, "html d'un message non nettoyé");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"></head>\
          <body dir=\"auto\">{}</body></html>",
