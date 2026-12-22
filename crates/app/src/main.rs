@@ -29,6 +29,7 @@ use jobs::supervise::Exit;
 use serde::Deserialize;
 use sqlx::Connection;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
+use store::ack::AutoAcks;
 use store::mailboxes::{MailboxConfig, MailboxError};
 use store::send_mode::Waiting;
 use store::setup::SetupError;
@@ -71,6 +72,10 @@ struct Config {
     /// elle, tourne toujours.
     #[serde(default)]
     auto_close: bool,
+    /// Accusé de réception automatique d'une nouvelle demande (P1-T16a, EMAIL §4.2) : éteint par défaut, car l'allumer
+    /// écrit à de vraies personnes. Exige `send_replies`.
+    #[serde(default)]
+    auto_ack: bool,
     /// Empreinte de l'audit hors serveur (P2-T18) : adresse qui reçoit chaque jour le numéro et l'empreinte de la
     /// dernière ligne du journal d'audit. Absente : rien ne part. Exige `$CREDENTIALS_DIRECTORY` (mot de passe d'envoi
     /// de la boîte) ; le journal se lit avec le rôle `app_ro` (secret `db_ro_password`).
@@ -111,6 +116,12 @@ struct SlaConfig {
 struct SlaHours {
     first_response_hours: u32,
     resolution_hours: u32,
+}
+
+/// Le réglage `auto_ack` de la configuration. Sans `send_replies`, aucun accusé ne partirait : refusé.
+fn auto_acks(config: &Config) -> Result<AutoAcks> {
+    anyhow::ensure!(config.send_replies || !config.auto_ack, "auto_ack exige send_replies = true");
+    Ok(if config.auto_ack { AutoAcks::On } else { AutoAcks::Off })
 }
 
 /// Le réglage `auto_close` de la configuration.
@@ -492,6 +503,30 @@ async fn send_replies(
     Exit::Stopped
 }
 
+/// Envoi des accusés de réception (P1-T16a), dans sa propre tâche : un accusé qui traîne ne retarde pas une réponse.
+/// Lancée seulement si `auto_ack` est allumé.
+async fn send_acks(
+    pool: sqlx::PgPool,
+    credentials_dir: PathBuf,
+    keys: Arc<mail::reply::ReplyKeys>,
+    prefix: ConversationPrefix,
+    mut pause: StopPause,
+) -> Exit {
+    use jobs::reception::Pause;
+    let open = jobs::outbox::smtp_opener(&credentials_dir);
+    let stop = pause.clone();
+    jobs::supervise::every(&mut pause, limits::OUTBOX_POLL_INTERVAL, || async {
+        let stopping = || stop.stopping();
+        if let Err(error) =
+            jobs::ack::run_batch(&pool, keys.signer(), &prefix, &open, &web::SystemClock, stopping).await
+        {
+            tracing::error!(%error, "envoi des accusés de réception : base illisible");
+        }
+    })
+    .await;
+    Exit::Stopped
+}
+
 /// Traitement des emails stockés (P1-T5c) : analyse, classement, rattachement et enregistrement, jusqu'à l'arrêt.
 /// Sans `blob_dir`, il n'y a rien à traiter (aucune relève non plus). Les trois boucles vivent dans la même tâche : si
 /// l'une meurt, la surveillance les relance ensemble.
@@ -500,6 +535,7 @@ async fn process(
     blob_dir: Option<PathBuf>,
     render_dir: Option<PathBuf>,
     prefix: ConversationPrefix,
+    acks: AutoAcks,
     mut pause: StopPause,
 ) -> Exit {
     let Some(dir) = blob_dir else { return Exit::Disabled };
@@ -525,8 +561,9 @@ async fn process(
             jobs::render::run(&pool, &blobs, dir, &web::SystemClock, render_pause).await;
         }
     };
+    let settings = jobs::processing::Settings { prefix: &prefix, keys: keys.as_ref(), acks };
     tokio::join!(
-        jobs::processing::run(&pool, &blobs, &prefix, keys.as_ref(), &web::SystemClock, &mut pause),
+        jobs::processing::run(&pool, &blobs, settings, &web::SystemClock, &mut pause),
         jobs::attachments::run(&pool, &blobs, &web::SystemClock, &mut purge_pause),
         jobs::erasure::run(&pool, &blobs, &erasures, &web::SystemClock, &mut erasure_pause),
         rendering,
@@ -1083,6 +1120,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
         auto_close = config.auto_close,
         "délais d'auto-résolution et d'auto-clôture"
     );
+    let acks = auto_acks(&config)?;
     let settings = web::Settings {
         public_origin: web::PublicOrigin::parse(&config.public_origin)?,
         csrf_key: web::CsrfKey::from_hex(&secret("csrf_key")?)?,
@@ -1150,6 +1188,11 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
             let (pool, settle_dir) = (jobs_pool.clone(), dir.clone());
             let start = move |pause| settle_unknown(pool.clone(), settle_dir.clone(), pause);
             tasks.push(("controle_envoyes", spawn_supervised("controle_envoyes", start, pause.clone())));
+            if acks == AutoAcks::On {
+                let (pool, dir, keys, prefix) = (jobs_pool.clone(), dir.clone(), keys.clone(), prefix.clone());
+                let start = move |pause| send_acks(pool.clone(), dir.clone(), keys.clone(), prefix.clone(), pause);
+                tasks.push(("accuses", spawn_supervised("accuses", start, pause.clone())));
+            }
             let (pool, blob_dir) = (jobs_pool.clone(), config.blob_dir.clone());
             let origin = web::PublicOrigin::parse(&config.public_origin)?.as_str().to_owned();
             let start = move |pause| {
@@ -1192,7 +1235,7 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
     {
         let (blobs, render, prefix) =
             (config.blob_dir.clone(), config.render_dir.clone(), settings.conversation_prefix.clone());
-        let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), pause);
+        let start = move |pause| process(jobs_pool.clone(), blobs.clone(), render.clone(), prefix.clone(), acks, pause);
         tasks.push(("traitement", spawn_supervised("traitement", start, pause)));
     }
     let audit = Arc::new(jobs::audit_anchor::Verdict::default());
@@ -1238,10 +1281,10 @@ async fn run(args: Vec<String>) -> Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup, audit_check_report,
-        auto_close, auto_delays, check_found, check_mailboxes, finish_tasks, images_retry, log_filter,
-        log_panics_without_payload, parse_args, parse_config, reply_cancel, run, run_then_quit, secret_from,
-        serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
+        AutoAcks, Command, Duration, Exit, Heartbeats, StopPause, allowed_links, audit_anchor_setup,
+        audit_check_report, auto_acks, auto_close, auto_delays, check_found, check_mailboxes, finish_tasks,
+        images_retry, log_filter, log_panics_without_payload, parse_args, parse_config, reply_cancel, run,
+        run_then_quit, secret_from, serve_logs, serve_until_stopped, shutdown_grace, sla_policy, spawn_supervised,
     };
     use tracing::Level;
 
@@ -1451,6 +1494,22 @@ mod tests {
         let (config, _, _, _) = parse_config(&format!("{staging}\ncanary = true\n"))?;
         assert!(config.canary);
         assert!(parse_config(&format!("{staging}\ncanari = true\n")).is_err());
+        Ok(())
+    }
+
+    /// P1-T16a : les accusés, qui écrivent à de vraies personnes, sont éteints tant que la configuration ne les allume pas.
+    #[test]
+    fn ac_p1_t16_acks_are_off_by_default() -> anyhow::Result<()> {
+        let staging = include_str!("../../../deploy/staging/config.toml");
+        let (config, _, _, _) = parse_config(staging)?;
+        assert_eq!(auto_acks(&config)?, AutoAcks::Off, "le staging n'allume pas les accusés");
+        let (mut config, _, _, _) = parse_config(&format!("{staging}\nauto_ack = true\n"))?;
+        config.send_replies = true;
+        assert_eq!(auto_acks(&config)?, AutoAcks::On);
+        config.send_replies = false;
+        assert!(auto_acks(&config).is_err(), "sans envoi, les accusés s'entasseraient");
+        config.auto_ack = false;
+        assert_eq!(auto_acks(&config)?, AutoAcks::Off);
         Ok(())
     }
 

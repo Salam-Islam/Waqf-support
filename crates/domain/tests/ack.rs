@@ -22,7 +22,7 @@ fn dmarc(verdict: AuthVerdict, domain: &str) -> AuthResults {
 
 /// L'email d'une personne, authentifié par le serveur de la boîte, reçu à l'instant.
 fn email(from: &str) -> ParsedEmail {
-    let domain = from.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+    let domain = from.rsplit_once('@').map_or("", |(_, d)| d);
     ParsedEmail {
         message_id: None,
         key: IdempotenceKey::Raw,
