@@ -368,3 +368,20 @@ async fn ac_p0_t8b_passkeys_list_and_remove_needs_reauth() -> R<()> {
     assert_eq!(status, StatusCode::CONFLICT, "jamais la dernière");
     Ok(())
 }
+
+/// Une réponse d'authentificateur sans défi en cours, ou qui ne se vérifie pas, est refusée et n'ajoute rien.
+#[tokio::test]
+async fn ac_p0_t8b_add_passkey_refuses_unverified_answer() -> R<()> {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = app(&pool)?;
+    let session = agent_with_session(&pool, 1, "recovery").await?;
+    let csrf = csrf(&app, &session).await?;
+    let fake = r#"{"id":"AA","rawId":"AA","type":"public-key","extensions":{},"response":{"attestationObject":"AA","clientDataJSON":"AA"}}"#;
+    let finish = "/passkeys/new/passkey";
+    assert_eq!(with_token(&app, finish, &session, fake, None).await?.0, StatusCode::BAD_REQUEST, "aucun défi");
+    assert_eq!(options(&app, &session, &csrf).await?.0, StatusCode::OK);
+    assert_eq!(with_token(&app, finish, &session, fake, None).await?.0, StatusCode::BAD_REQUEST, "réponse fausse");
+    let passkeys: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_passkeys").fetch_one(&pool).await?;
+    assert_eq!(passkeys, 1);
+    Ok(())
+}
