@@ -569,6 +569,7 @@ async fn ac_p1_t9_settled_reply_reported_once() -> TestResult {
     assert!(!send::settle_sent(&app, cap(), &item, at_us(T0 + SECOND)?).await?, "déjà réglé");
     assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'sent'").await?, 1);
     assert_eq!(count(&pool, "SELECT count(*) FROM audit.audit_log WHERE action = 'reply.settled_sent'").await?, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'PublicReplySent'").await?, 1);
     Ok(())
 }
 
@@ -594,6 +595,7 @@ async fn ac_p1_t9b_sent_marks_message_sent() -> TestResult {
         send::finish_sent(&app, testkit::send_worker_capability(), &claimed, Timestamp::from_unix_micros(T0)?).await?
     );
     assert_eq!(outcome(&pool).await?, (None, "sent".to_owned(), true, false));
+    assert_eq!(count(&pool, "SELECT count(*) FROM conversation_events WHERE type = 'PublicReplySent'").await?, 1);
     assert!(claim_at(&app, T0 + 3_600 * SECOND).await?.is_none());
     Ok(())
 }
