@@ -168,3 +168,11 @@ fn ac_p2_t4_auto_delays_match_spec() {
     assert_eq!(limits::AUTO_RESOLVE_AFTER, std::time::Duration::from_hours(168));
     assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
 }
+
+/// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
+/// sans atteindre la fin du bail.
+#[test]
+fn ac_p1_t9b_send_shutdown_grace_covers_the_longest_session() {
+    assert_eq!(limits::SEND_SHUTDOWN_GRACE.as_secs(), limits::SMTP_SESSION_MAX_SECS + 10);
+    assert!(limits::SEND_SHUTDOWN_GRACE.as_secs() < limits::OUTBOX_LEASE_SECS);
+}

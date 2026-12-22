@@ -115,7 +115,8 @@ struct Batch {
 /// Jeton de réponse lu seulement pour une boîte à `plus_addressing`, avec les clés `keys` (P1-T5c2).
 /// Un email qui échoue `PROCESS_MAX_ATTEMPTS` fois passe à `failed`, avec une alerte ; une panne de la base ou du disque
 /// arrête le lot sans rien marquer. Un email dont le traitement a commencé `PROCESS_MAX_STARTS` fois sans jamais revenir
-/// (processus mort en chemin) passe à `failed` sans être relu.
+/// (processus mort en chemin) passe à `failed` sans être relu. `stop`, lu avant chaque email : l'arrêt demandé laisse
+/// finir l'email en cours et n'en commence pas d'autre (son début serait compté si le processus était coupé).
 pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     pool: &sqlx::PgPool,
     blobs: &B,
@@ -123,6 +124,7 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     prefix: &ConversationPrefix,
     keys: Option<&ReplyKeys>,
     now: Timestamp,
+    stop: impl Fn() -> bool,
 ) -> Result<Processed, ProcessError> {
     let ids: Vec<_> = mailboxes.iter().map(|m| m.id).collect();
     let pending = ingest::pending(&mut *pool.acquire().await?, &ids, limits::PROCESS_BATCH_MAX).await?;
@@ -131,6 +133,9 @@ pub async fn process_batch<B: BlobStore + Clone + Send + 'static>(
     let batch = Batch { own, protected, prefix: prefix.clone(), now };
     let mut done = Processed::default();
     for email in &pending {
+        if stop() {
+            break;
+        }
         let Some(mailbox) = mailboxes.iter().find(|m| m.id == email.mailbox) else { continue };
         // Début inscrit en base avant de lire le brut (P1-T18c) : si le processus meurt en traitant cet email, la trace
         // reste, et au-delà du plafond l'email est mis en échec sans être relu (le relire tuerait peut-être encore).
@@ -278,7 +283,8 @@ async fn process_one<B: BlobStore + Clone + Send + 'static>(
     let ingested = ingest::commit_inbound(pool, received, caps).await?;
     if matches!(ingested, Ingested::Message { .. }) {
         let contents: Vec<Vec<u8>> = files.into_iter().map(|f| f.content).collect();
-        // Le message est déjà enregistré et son brut gardé : un échec ici est journalisé, le contenu se reconstruira du brut.
+        // Le message est déjà enregistré et son brut gardé : un échec ici est journalisé. La pièce
+        // reste alors sans contenu (rien ne la refait encore du brut), et une image finit en `error` après ses essais.
         if let Err(error) = put_all(blobs, contents).await {
             tracing::error!(%error, inbound = pending.id(), "pièces jointes non rangées : brut gardé");
         }
@@ -303,7 +309,7 @@ pub async fn run<B, C, P>(
     loop {
         let timed = pass_log::start("traitement");
         let full = match mailboxes::enabled(pool).await {
-            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now()).await {
+            Ok(list) => match process_batch(pool, blobs, &list, prefix, keys, clock.now(), || pause.stopping()).await {
                 Ok(done) => {
                     if done.stuck() {
                         tracing::error!(
