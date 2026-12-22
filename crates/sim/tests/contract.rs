@@ -502,12 +502,23 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
     };
     let ghost = MessageId::parse("0190a8f0-0000-7000-8000-0000000000cc")?;
     let duplicate = [item(OutboxKind::NotifyAgent, "test:0a", None), item(OutboxKind::NotifyAgent, "test:0a", None)];
-    let refused: [(&[OutboxItem], &str); 5] = [
+    let prefix_42 = format!("{}:1", "a".repeat(42));
+    let refused: [(&[OutboxItem], &str); 10] = [
         (&duplicate, "23505"),
         (&[item(OutboxKind::NotifyAgent, "Test:0a", None)], "23514"),
         (&[item(OutboxKind::NotifyAgent, "test:0A", None)], "23514"),
         (&[item(OutboxKind::SendEmail, "test:0b", None)], "23514"),
         (&[item(OutboxKind::NotifyAgent, "test:0c", Some(ghost))], "23503"),
+        // Bornes du préfixe (au plus 41 caractères) et forme minimale (préfixe puis au moins un segment non vide).
+        (&[item(OutboxKind::NotifyAgent, &prefix_42, None)], "23514"),
+        (&[item(OutboxKind::NotifyAgent, "a", None)], "23514"),
+        (&[item(OutboxKind::NotifyAgent, "a:", None)], "23514"),
+        // Un caractère nul ne passe pas dans un texte de PostgreSQL : refusé avant toute contrainte (revue PR 298, M1).
+        (&[item(OutboxKind::NotifyAgent, "test:0\u{0}", None)], "22021"),
+        (
+            &[OutboxItem { payload: json!({ "note": "a\u{0}b" }), ..item(OutboxKind::NotifyAgent, "test:0d", None) }],
+            "22P05",
+        ),
     ];
     let decision = decided(t, id, Command::Resolve { cap: handler(agent)? }, now(0)?).await?;
     for (outbox, code) in refused {
@@ -515,7 +526,8 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
         assert_eq!(sqlstate(&result), Some(code), "{outbox:?} : {result:?}");
     }
     assert_eq!((version(t, id).await?, t.events(id).await?, t.outbox().await?.len()), (0, 0, 0));
-    let keys = ["test.x_y:0d", "test:0e:1f-2a:3", &format!("test:{}", "f".repeat(80))];
+    let keys =
+        ["test.x_y:0d", "test:0e:1f-2a:3", &format!("test:{}", "f".repeat(80)), &format!("{}:1", "a".repeat(41))];
     let working: Vec<_> = keys.iter().map(|k| item(OutboxKind::NotifyAgent, k, None)).collect();
     t.repo().commit(Change { outbox: &working, ..change(&decision, now(0)?) }).await?;
     let mut expected: Vec<_> = keys.iter().map(|k| ("notify_agent".to_owned(), (*k).to_owned())).collect();
@@ -551,6 +563,8 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
         let result = t.repo().commit(Change { outbox: &[to(bad)], ..change(&reopen, now(1)?) }).await;
         assert_eq!(sqlstate(&result), Some("23514"), "{bad:?}");
     }
+    let result = t.repo().commit(Change { outbox: &[to("a\u{0}@b.org")], ..change(&reopen, now(1)?) }).await;
+    assert_eq!(sqlstate(&result), Some("22021"), "{result:?}");
     // Email sans `message_id` mais dont la charge utile en porte un : la base le recopie (déclencheur), puis le lien
     // vers un message inconnu est refusé ; une valeur qui n'est pas un UUID est refusée à la recopie.
     let with_payload = |value: serde_json::Value| OutboxItem {
@@ -563,6 +577,28 @@ async fn outbox_all_or_nothing<T: Target>(t: &T) -> TestResult {
     let result =
         t.repo().commit(Change { outbox: &[with_payload(json!("pas-un-uuid"))], ..change(&reopen, now(1)?) }).await;
     assert_eq!(sqlstate(&result), Some("22P02"), "{result:?}");
+    // Le type `uuid` lit aussi d'autres graphies (revue PR 298, M2) : la recopie réussit, puis le lien est refusé.
+    let plain = ghost.to_string();
+    for other in [
+        format!("{{{plain}}}"),
+        plain.replace('-', ""),
+        plain.to_uppercase(),
+        format!("{}-{}", &plain[..4], &plain[4..]),
+    ] {
+        let result =
+            t.repo().commit(Change { outbox: &[with_payload(json!(other))], ..change(&reopen, now(1)?) }).await;
+        assert_eq!(sqlstate(&result), Some("23503"), "{other} : {result:?}");
+    }
+    for bad in [
+        format!("{{{plain}"),
+        format!("-{plain}"),
+        format!("{plain}-"),
+        plain.replacen('-', "--", 1),
+        format!("{plain}0"),
+    ] {
+        let result = t.repo().commit(Change { outbox: &[with_payload(json!(bad))], ..change(&reopen, now(1)?) }).await;
+        assert_eq!(sqlstate(&result), Some("22P02"), "{bad} : {result:?}");
+    }
     let result =
         t.repo().commit(Change { outbox: &[with_payload(serde_json::Value::Null)], ..change(&reopen, now(1)?) }).await;
     assert_eq!(sqlstate(&result), Some("23514"), "{result:?}");
@@ -901,6 +937,102 @@ mod memory {
         assert_eq!((repo.load(id(1)?).await?.map(|c| c.version().get()), repo.event_count(id(1)?)), (Some(1), 1));
         assert!(repo.load(id(3)?).await?.is_none());
         assert_eq!(sim::memory::MEMORY_MAX_ROWS, 200_000);
+        Ok(())
+    }
+
+    /// Revue de la PR 298 (M4) : un message entrant vise une demande qui existe (clé étrangère, 23503), sans rien écrire.
+    #[tokio::test]
+    async fn ac_p2_t1_memory_inbound_needs_conversation() -> TestResult {
+        let repo = MemoryRepo::new();
+        let ghost = ConversationId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
+        let result = repo.add_inbound(ghost, now(0)?, Inbound::Contact);
+        assert_eq!(sqlstate(&result), Some("23503"), "{result:?}");
+        Ok(())
+    }
+
+    /// Une ligne qui existe déjà ne compte pas deux fois contre la borne ; une nouvelle, si. INV-8 lu sur les comptes.
+    #[tokio::test]
+    async fn ac_p2_t1_memory_existing_rows_free() -> TestResult {
+        let repo = MemoryRepo::with_max_rows(2);
+        let (admin, other) = (AgentId::parse(AGENT)?, AgentId::parse(OTHER)?);
+        let (tag, tag2) = (
+            TagId::parse("0190a8f0-0000-7000-8000-0000000000e1")?,
+            TagId::parse("0190a8f0-0000-7000-8000-0000000000e2")?,
+        );
+        assert!(!repo.has_active_admin(), "aucun compte");
+        repo.add_agent(admin, Role::Admin, AgentState::Disabled)?;
+        repo.add_tag(tag, TagState::Active)?;
+        assert!(!repo.has_active_admin(), "administrateur désactivé");
+        repo.add_agent(admin, Role::Admin, AgentState::Active)?;
+        repo.add_tag(tag, TagState::Archived)?;
+        assert!(repo.has_active_admin());
+        assert!(matches!(repo.add_agent(other, Role::Agent, AgentState::Active), Err(e) if e.is_outage()));
+        assert!(matches!(repo.add_tag(tag2, TagState::Active), Err(e) if e.is_outage()));
+        Ok(())
+    }
+
+    /// Réception par empreinte : un email n'est stocké qu'une fois, ne vise qu'une demande qui existe, n'en écrase
+    /// aucune ; il compte deux lignes contre la borne (l'empreinte et la demande ou le message).
+    #[tokio::test]
+    async fn ac_p2_t1_memory_ingest_once() -> TestResult {
+        use sim::memory::{EmailKey, Ingested};
+        let repo = MemoryRepo::new();
+        let id = |n: u8| ConversationId::parse(&format!("0190a8f0-0000-7000-8000-0000000000{n:02x}"));
+        assert_eq!(repo.ingest(EmailKey(1), None, id(1)?, now(0)?)?, Ingested::Opened(id(1)?));
+        assert_eq!(repo.ingest(EmailKey(1), None, id(2)?, now(1)?)?, Ingested::Duplicate);
+        assert_eq!(sqlstate(&repo.ingest(EmailKey(2), Some(id(9)?), id(2)?, now(1)?)), Some("23503"));
+        assert_eq!(sqlstate(&repo.ingest(EmailKey(3), None, id(1)?, now(1)?)), Some("23505"));
+        assert_eq!(repo.ingest(EmailKey(4), Some(id(1)?), id(3)?, now(2)?)?, Ingested::Added(id(1)?));
+        assert_eq!(repo.emails().into_iter().collect::<Vec<_>>(), [(EmailKey(1), id(1)?), (EmailKey(4), id(1)?)]);
+        let small = MemoryRepo::with_max_rows(3);
+        small.ingest(EmailKey(1), None, id(1)?, now(0)?)?;
+        let full = small.ingest(EmailKey(2), Some(id(1)?), id(2)?, now(1)?);
+        assert!(matches!(&full, Err(e) if e.is_outage()), "{full:?}");
+        Ok(())
+    }
+
+    /// Livraison de l'outbox comme `jobs::notices` : réservée quand elle est prête, rendue après un échec passager,
+    /// close après `OUTBOX_MAX_ATTEMPTS` essais ; une réservation balayée n'est plus notée.
+    #[tokio::test]
+    async fn ac_p2_t1_memory_outbox_delivery() -> TestResult {
+        use sim::memory::{Attempt, DeadReason, Delivery};
+        let repo = MemoryRepo::new();
+        let agent = AgentId::parse(AGENT)?;
+        repo.add_agent(agent, Role::Agent, AgentState::Active)?;
+        let id = ConversationId::parse("0190a8f0-0000-7000-8000-000000000001")?;
+        repo.insert(id, ConversationStatus::Open, now(0)?)?;
+        let state = State::Opened(Box::new(repo.load(id).await?.ok_or("absente")?));
+        let resolve = decide(&state, Command::Resolve { cap: handler(agent)? }, now(0)?)?;
+        let item = |key: &str| OutboxItem {
+            kind: OutboxKind::NotifyAgent,
+            idempotency_key: key.to_owned(),
+            payload: json!({}),
+            message_id: None,
+            recipient: None,
+        };
+        repo.commit(Change { outbox: &[item("test:1"), item("test:2")], ..change(&resolve, now(0)?) }).await?;
+        let delivery = |key: &str| repo.outbox().into_iter().find(|o| o.key == key).map(|o| o.delivery);
+        let mut at = 0;
+        for attempt in 1..=domain::limits::OUTBOX_MAX_ATTEMPTS {
+            let claim = repo.claim(now(at)?)?.ok_or("rien de prêt")?;
+            assert_eq!((claim.key.as_str(), claim.attempts), ("test:1", attempt));
+            assert!(repo.finish(&claim, Attempt::Transient, now(at)?)?);
+            if attempt < domain::limits::OUTBOX_MAX_ATTEMPTS {
+                assert!(matches!(delivery("test:1"), Some(Delivery::Queued { attempts, .. }) if attempts == attempt));
+            }
+            let next = repo.claim(now(at)?)?;
+            if attempt == 1 {
+                let late = next.ok_or("test:2 prête")?;
+                assert_eq!(late.key, "test:2");
+                assert_eq!(repo.sweep(now(at + 300)?)?, 1, "bail expiré : résultat inconnu");
+                assert!(!repo.finish(&late, Attempt::Sent, now(at + 301)?)?, "jamais notée après le balayage");
+            } else {
+                assert_eq!(next, None, "pas avant le délai, et jamais une ligne balayée");
+            }
+            at += 3_600;
+        }
+        assert_eq!(delivery("test:1"), Some(Delivery::Dead(DeadReason::Exhausted)));
+        assert_eq!(delivery("test:2"), Some(Delivery::Dead(DeadReason::Unknown)));
         Ok(())
     }
 }

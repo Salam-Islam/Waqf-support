@@ -1,0 +1,3 @@
+# Graines de la simulation qui ont un jour trouvé un défaut (P2-T1b, VERIFICATION §4) : une par ligne, rejouées par
+# `ac_p2_t1_sim_regressions_replayed` à chaque `just check`, à vie. Ajouter la graine ici dès qu'un défaut est trouvé,
+# avec une ligne de commentaire au-dessus : date, invariant, cause (sans donnée personnelle).
