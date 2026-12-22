@@ -174,6 +174,18 @@ async fn ac_p1_t7_reply_files_bounded(admin: PgPool) -> R {
     assert_eq!(listed(&pool, &bilal, c).await?.len(), limits::REPLY_FILES_MAX);
     assert_eq!(puts.borrow().len(), 2 + limits::REPLY_FILES_MAX);
     assert_eq!(listed(&pool, &aisha, c).await?.iter().map(|f| f.1).sum::<u64>(), total);
+    // Au-delà de la borne (fichiers rendus par une annulation, P1-T7d2) : la liste en lit un de plus, pas tous.
+    for _ in 0..2 {
+        sqlx::query(
+            "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+             SELECT conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, clock_timestamp()
+               FROM reply_files WHERE agent_id = $1::uuid LIMIT 1",
+        )
+        .bind(BILAL)
+        .execute(&admin)
+        .await?;
+    }
+    assert_eq!(listed(&pool, &bilal, c).await?.len(), limits::REPLY_FILES_MAX + 1);
     Ok(())
 }
 
@@ -268,5 +280,150 @@ async fn ac_p1_t7_reply_files_bounded_under_concurrency(admin: PgPool) -> R {
     }
     assert_eq!(added, limits::REPLY_FILES_MAX);
     assert_eq!(listed(&pool, &aisha, c).await?.len(), limits::REPLY_FILES_MAX);
+    Ok(())
+}
+
+/// Ajoute un fichier à l'instant `at` (microsecondes), sans rien ranger.
+async fn add_at(pool: &PgPool, cap: &CanReply, c: ConversationId, byte: u8, at: i64) -> R<String> {
+    let name = FileName::clean(Some("x.png"), FileKind::Png);
+    let file = NewFile { sha: sha(byte), name: &name, kind: FileKind::Png, size: 1 };
+    let added =
+        reply_files::add(pool, cap, c, file, Timestamp::from_unix_micros(at)?, async || Ok::<(), RepoError>(()));
+    id_of(added.await?)
+}
+
+/// Empreintes (premier octet) des contenus à vérifier à `at`, dans l'ordre.
+async fn due_at(pool: &PgPool, at: i64) -> R<Vec<u8>> {
+    let due = reply_files::due_cleanups(pool, Timestamp::from_unix_micros(at)?).await?;
+    Ok(due.iter().map(|c| c.sha.as_bytes()[0]).collect())
+}
+
+const DAY: i64 = 24 * 3_600_000_000;
+
+/// P1-T7d2 : un fichier joint jamais envoyé est effacé après `REPLY_FILE_DRAFT_RETENTION` ; un fichier parti avec sa
+/// réponse ou plus récent reste. Son contenu devient à vérifier, tout de suite.
+#[sqlx::test]
+async fn ac_p1_t7_draft_files_expire_after_retention(admin: PgPool) -> R {
+    let aisha = agent(&admin, AISHA).await?;
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    let old = add_at(&pool, &aisha, c, 1, NOW - 8 * DAY).await?;
+    let recent = add_at(&pool, &aisha, c, 2, NOW - 6 * DAY).await?;
+    let sent = add_at(&pool, &aisha, c, 3, NOW - 9 * DAY).await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    VALUES ($1::uuid, 'public_reply', $2::uuid, 'x', 'sent') RETURNING id)
+         UPDATE reply_files SET message_id = (SELECT id FROM m) WHERE id = $3::uuid",
+    )
+    .bind(c.to_string())
+    .bind(AISHA)
+    .bind(&sent)
+    .execute(&admin)
+    .await?;
+    assert!(due_at(&pool, NOW).await?.is_empty());
+    assert_eq!(reply_files::expire_drafts(&pool, now()?).await?, 1);
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM reply_files ORDER BY created_at").fetch_all(&admin).await?;
+    assert_eq!(left, [sent, recent]);
+    assert!(!left.contains(&old));
+    assert_eq!(due_at(&pool, NOW).await?, [1]);
+    assert_eq!(reply_files::expire_drafts(&pool, now()?).await?, 0);
+    Ok(())
+}
+
+/// P1-T7d2 : contenu rangé puis échec avant la ligne (ici `put` écrit puis échoue) : il est à vérifier une fois passé
+/// `REPLY_FILE_ORPHAN_GRACE`, jamais avant (un ajout peut encore être en cours). La vérification le supprime s'il ne
+/// sert à rien, le garde sinon, et se retire dans les deux cas.
+#[sqlx::test]
+async fn ac_p1_t7_orphan_content_cleaned_after_grace(admin: PgPool) -> R {
+    let (aisha, bilal) = (agent(&admin, AISHA).await?, agent(&admin, BILAL).await?);
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    let name = FileName::clean(Some("x.png"), FileKind::Png);
+    for byte in [4, 5] {
+        let file = NewFile { sha: sha(byte), name: &name, kind: FileKind::Png, size: 1 };
+        let failed =
+            reply_files::add(&pool, &aisha, c, file, now()?, async || Err::<(), RepoError>(RepoError::Corrupt));
+        assert!(matches!(failed.await, Err(RepoError::Corrupt)));
+    }
+    let added = add_at(&pool, &aisha, c, 6, NOW).await?;
+    add_at(&pool, &bilal, c, 5, NOW).await?;
+    let grace = i64::try_from(limits::REPLY_FILE_ORPHAN_GRACE.as_micros())?;
+    assert!(due_at(&pool, NOW + grace - 1).await?.is_empty(), "ajout peut-être en cours");
+    assert_eq!(due_at(&pool, NOW + grace).await?, [4, 5], "le fichier bien ajouté n'est pas à vérifier");
+    let deleted = RefCell::new(Vec::new());
+    for cleanup in reply_files::due_cleanups(&pool, Timestamp::from_unix_micros(NOW + grace)?).await? {
+        reply_files::clean_one(&pool, &cleanup, async |sha: RawSha256| {
+            deleted.borrow_mut().push(sha.as_bytes()[0]);
+            Ok::<(), RepoError>(())
+        })
+        .await?;
+    }
+    assert_eq!(*deleted.borrow(), [4], "le contenu 5 sert au fichier du collègue");
+    assert!(due_at(&pool, NOW + grace).await?.is_empty());
+    assert_eq!(listed(&pool, &aisha, c).await?.len(), 1, "{added}");
+    Ok(())
+}
+
+/// P1-T7d2 : fichiers effacés en cascade avec leur demande : leurs contenus sont à vérifier, tout de suite.
+#[sqlx::test]
+async fn ac_p1_t7_cascade_deleted_files_cleaned(admin: PgPool) -> R {
+    let aisha = agent(&admin, AISHA).await?;
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    add_at(&pool, &aisha, c, 8, NOW).await?;
+    add_at(&pool, &aisha, c, 9, NOW).await?;
+    sqlx::query("DELETE FROM conversations WHERE id = $1::uuid").bind(c.to_string()).execute(&admin).await?;
+    let mut due = due_at(&pool, NOW).await?;
+    due.sort_unstable();
+    assert_eq!(due, [8, 9]);
+    Ok(())
+}
+
+/// P1-T7d2 : un fichier expiré que l'agent envoie pendant le passage de purge n'est pas effacé. La purge attend le
+/// verrou du rattachement, puis relit la ligne : elle porte un message, elle reste (la réponse part avec sa pièce).
+#[sqlx::test]
+async fn ac_p1_t7_draft_purge_spares_file_sent_meanwhile(admin: PgPool) -> R {
+    let aisha = agent(&admin, AISHA).await?;
+    let c = conversation(&admin).await?;
+    let pool = app_pool(&admin).await?;
+    let file = add_at(&pool, &aisha, c, 1, NOW - 8 * DAY).await?;
+    let mut sending = admin.begin().await?;
+    sqlx::query(
+        "WITH m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    VALUES ($1::uuid, 'public_reply', $2::uuid, 'x', 'queued') RETURNING id)
+         UPDATE reply_files SET message_id = (SELECT id FROM m) WHERE id = $3::uuid",
+    )
+    .bind(c.to_string())
+    .bind(AISHA)
+    .bind(&file)
+    .execute(&mut *sending)
+    .await?;
+    let purge = {
+        let (pool, now) = (pool.clone(), now()?);
+        tokio::spawn(async move { reply_files::expire_drafts(&pool, now).await })
+    };
+    // La purge est arrêtée sur le verrou de la ligne avant que l'envoi ne soit validé.
+    let mut waiting = false;
+    for _ in 0..200 {
+        let blocked: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM reply_files%'")
+                .fetch_one(&admin)
+                .await?;
+        if blocked > 0 {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(waiting, "la purge n'a pas attendu le verrou");
+    sending.commit().await?;
+    assert_eq!(purge.await??, 0);
+    let left: Option<String> = sqlx::query_scalar("SELECT message_id::text FROM reply_files WHERE id = $1::uuid")
+        .bind(&file)
+        .fetch_optional(&admin)
+        .await?
+        .flatten();
+    assert!(left.is_some(), "le fichier parti avec la réponse est gardé");
     Ok(())
 }

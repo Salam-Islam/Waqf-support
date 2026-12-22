@@ -7,22 +7,23 @@
 use std::path::Path;
 
 use domain::ConversationPrefix;
+use domain::attachment::{FileKind, FileName, outgoing_kind};
 use domain::authz::CanRecordSend;
 use domain::limits;
 use domain::mailbox::SecretName;
 use domain::mailbox::{SentMessageId, SourceError};
-use domain::ports::{Clock, OutboundMail, OutgoingMail, SendFailure, SentLookup};
+use domain::ports::{BlobError, BlobStore, Clock, OutboundMail, OutgoingMail, SendFailure, SentLookup};
 use domain::reply::ReplyBody;
 use domain::reply_token::ReplySigner;
 use domain::timestamp::Timestamp;
 use domain::{ConversationId, ConversationNumber, EmailAddress, Locale, MessageId};
 use mail::SecretRef;
-use mail::compose::{DEFAULT_LOCALE, OutgoingReply, ReplyAddress, compose};
+use mail::compose::{DEFAULT_LOCALE, OutgoingReply, ReplyAddress, ReplyAttachment, compose};
 use mail::smtp::{SmtpSender, SmtpSettings};
 use sqlx::PgPool;
 use store::conversation::RepoError;
 use store::mailboxes::{MailboxConfig, MailboxError};
-use store::send::{self, Claimed, MailboxSmtp, SendContext};
+use store::send::{self, Claimed, MailboxSmtp, SendContext, SentFile};
 
 /// Port SMTP du TLS dès la connexion ; tout autre port exige STARTTLS.
 const IMPLICIT_TLS_PORT: u16 = 465;
@@ -61,21 +62,23 @@ pub(crate) fn send_capability() -> CanRecordSend {
 /// Un passage d'envoi : une ligne de l'outbox à la fois, jusqu'à `OUTBOX_BATCH_MAX` ou jusqu'à ce qu'il n'y ait plus
 /// rien à envoyer. Rend le nombre de lignes prises en main, quelle qu'en soit l'issue, et l'erreur qui a interrompu
 /// le passage s'il y en a une (le compte de ce qui était déjà fait n'est pas perdu).
-pub async fn run_batch<S, F, C>(
+pub async fn run_batch<B, S, F, C>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    blobs: Option<&B>,
     open: F,
     clock: &C,
 ) -> (u64, Result<(), OutboxError>)
 where
+    B: BlobStore + Clone + Send + 'static,
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
     C: Clock,
 {
     let mut handled = 0;
     for _ in 0..limits::OUTBOX_BATCH_MAX {
-        match run_once(pool, signer, prefix, &open, clock.now()).await {
+        match run_once(pool, signer, prefix, blobs, &open, clock.now()).await {
             Ok(Outcome::Idle) => break,
             Ok(_) => handled += 1,
             Err(error) => return (handled, Err(error)),
@@ -85,14 +88,16 @@ where
 }
 
 /// Une tentative d'envoi. `open` ouvre l'expéditeur de la boîte (lit son secret à chaque fois : rotation sans redémarrage).
-pub async fn run_once<S, F>(
+pub async fn run_once<B, S, F>(
     pool: &PgPool,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    blobs: Option<&B>,
     open: F,
     now: Timestamp,
 ) -> Result<Outcome, OutboxError>
 where
+    B: BlobStore + Clone + Send + 'static,
     S: OutboundMail,
     F: Fn(&MailboxSmtp) -> Result<S, SendFailure>,
 {
@@ -103,7 +108,20 @@ where
         send::context(&mut conn, &claimed).await?
     };
     let Some(context) = context else { return end(pool, &cap, &claimed, "unknown_result", now).await };
-    let mail = match prepare(&context, &claimed, signer, prefix, now) {
+    let files = match read_files(blobs, &context.files).await {
+        Ok(files) => files,
+        Err(FileError::Missing) => return end(pool, &cap, &claimed, "attachment_missing", now).await,
+        Err(FileError::Unavailable) => {
+            // Stockage momentanément illisible : rien ne part, nouvel essai au barème d'une panne de réseau.
+            let retry = SendFailure::Network.retry_after(claimed.attempts);
+            tracing::warn!(attempts = claimed.attempts, "fichier joint illisible : réponse non envoyée");
+            send::finish_failed(pool, &cap, &claimed, "attachment_unavailable", retry, now).await?;
+            return Ok(if retry.is_some() { Outcome::Retry } else { Outcome::Failed });
+        }
+    };
+    let attached: Vec<ReplyAttachment<'_>> =
+        files.iter().map(|(name, kind, content)| ReplyAttachment { name, kind: *kind, content }).collect();
+    let mail = match prepare(&context, &claimed, signer, prefix, &attached, now) {
         Ok(mail) => mail,
         Err(code) => return end(pool, &cap, &claimed, code, now).await,
     };
@@ -175,6 +193,38 @@ pub fn smtp_opener(credentials_dir: &Path) -> impl Fn(&MailboxSmtp) -> Result<Sm
     }
 }
 
+/// Un fichier joint qui ne peut pas partir. Jamais de nom ni d'empreinte dans le journal.
+enum FileError {
+    /// Contenu absent, empreinte différente, type relu autre que celui enregistré, ou aucun stockage configuré.
+    Missing,
+    /// Stockage illisible pour l'instant.
+    Unavailable,
+}
+
+/// Relit chaque fichier joint au moment de l'envoi (P1-T7d2) : le contenu doit avoir son empreinte (vérifiée par le
+/// stockage) et le type lu à l'ajout, relu ici dans le contenu (`outgoing_kind`). Le nom rangé est nettoyé à nouveau.
+async fn read_files<B: BlobStore + Clone + Send + 'static>(
+    blobs: Option<&B>,
+    files: &[SentFile],
+) -> Result<Vec<(FileName, FileKind, Vec<u8>)>, FileError> {
+    let mut read = Vec::new();
+    for file in files {
+        let blobs = blobs.ok_or(FileError::Missing)?.clone();
+        let sha = file.sha;
+        let content = match tokio::task::spawn_blocking(move || blobs.get(sha)).await {
+            Ok(Ok(Some(content))) => content,
+            Ok(Ok(None) | Err(BlobError::Corrupted | BlobError::TooLarge)) => return Err(FileError::Missing),
+            Ok(Err(BlobError::Unavailable)) | Err(_) => return Err(FileError::Unavailable),
+        };
+        let kind = outgoing_kind(&content).map_err(|_| FileError::Missing)?;
+        if kind.mime() != file.mime {
+            return Err(FileError::Missing);
+        }
+        read.push((FileName::clean(Some(&file.name), kind), kind, content));
+    }
+    Ok(read)
+}
+
 /// Fin définitive sans envoi.
 async fn end(
     pool: &PgPool,
@@ -194,6 +244,7 @@ fn prepare(
     claimed: &Claimed,
     signer: &dyn ReplySigner,
     prefix: &ConversationPrefix,
+    files: &[ReplyAttachment<'_>],
     now: Timestamp,
 ) -> Result<OutgoingMail, &'static str> {
     const COMPOSE: &str = "compose_failed";
@@ -225,6 +276,7 @@ fn prepare(
         quoted: context.quoted.as_deref(),
         reply_address: if context.mailbox.plus_addressing { ReplyAddress::Signed } else { ReplyAddress::Mailbox },
         now,
+        files,
     };
     let composed = compose(&reply, signer).map_err(|_| COMPOSE)?;
     Ok(OutgoingMail { from: mailbox, to, raw: composed.raw })

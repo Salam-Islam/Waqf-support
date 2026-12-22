@@ -520,7 +520,10 @@ CREATE TABLE drafts (
 -- État : Existe (migration 0060, P1-T7d1). Fichiers qu'un agent joint à sa réponse, privés à lui jusqu'à l'envoi
 -- (`message_id` NULL) ; contenu dans le stockage des blobs, supprimé seulement si plus rien ne l'utilise (verrou de
 -- l'empreinte, comme `attachments`). Au plus REPLY_FILES_MAX (5) par agent et par demande, 15 Mio en tout, vérifiés sous
--- verrou. Rattachement au message envoyé et purge des fichiers jamais envoyés : P1-T7d2.
+-- verrou. Rattachés au message à la mise en file de la réponse, dans sa transaction (migration 0061, P1-T7d2) ; rendus
+-- au brouillon (message_id NULL, created_at remis à l'instant) par l'annulation ou un échec définitif, pas par un
+-- résultat inconnu, `attachment_missing` ni une réponse retenue (held) ; un
+-- fichier jamais envoyé est effacé après REPLY_FILE_DRAFT_RETENTION (7 jours).
 CREATE TABLE reply_files (
   id              uuid PRIMARY KEY DEFAULT uuidv7(),
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -532,7 +535,21 @@ CREATE TABLE reply_files (
   size_bytes      bigint NOT NULL,                -- 1 à REPLY_FILE_MAX_BYTES (10 Mio)
   created_at      timestamptz NOT NULL
 );
--- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id. app_ro : aucun droit.
+-- [DB] app_rw : SELECT, DELETE ; INSERT de toutes les colonnes sauf id et message_id ; UPDATE de message_id et created_at (0061 ; created_at remis à l'instant d'une restitution).
+-- app_ro : aucun droit. Toute ligne effacée (retrait, purge, cascade) écrit son contenu dans reply_file_cleanups
+-- (déclencheur `reply_files_deleted`).
+
+-- État : Existe (migration 0061, P1-T7d2). Contenus de fichiers joints à vérifier par la purge (`jobs::attachments`) :
+-- supprimés du stockage s'ils ne servent plus à rien (sous le verrou de l'empreinte), puis la ligne est effacée. Un
+-- ajout écrit la sienne avant de ranger le contenu, à now + REPLY_FILE_ORPHAN_GRACE (1 h), et l'efface avec sa ligne
+-- de reply_files : un contenu rangé dont la ligne n'a jamais été écrite est ainsi retrouvé. Un effacement l'écrit à
+-- `-infinity` (tout de suite).
+CREATE TABLE reply_file_cleanups (
+  id          uuid PRIMARY KEY DEFAULT uuidv7(),
+  blob_sha256 bytea NOT NULL,                     -- 32 octets
+  not_before  timestamptz NOT NULL
+);
+-- [DB] app_rw : SELECT, INSERT, DELETE. app_ro : aucun droit.
 
 -- État : Existe (migration 0042, P1-T12e2). Actions de la macro insérée, écrites avec la réponse en file (même
 -- transaction) ; exécutées à la fin du délai d'annulation, jamais pour une réponse annulée (P1-T12e3).

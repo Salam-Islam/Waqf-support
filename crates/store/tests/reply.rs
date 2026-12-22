@@ -78,6 +78,11 @@ async fn reply(app: &PgPool, id: ConversationId) -> TestResult<(Decided, Message
 }
 
 async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, RepoError> {
+    queue_with(app, decided, body, &[]).await
+}
+
+/// Comme `queue`, avec les fichiers joints que l'agent a vus sous le champ.
+async fn queue_with(app: &PgPool, decided: &Decided, body: &str, files: &[String]) -> Result<Version, RepoError> {
     let body = ReplyBody::parse(body).map_err(|_| RepoError::Unsupported)?;
     let now = Timestamp::from_unix_micros(NOW).map_err(|_| RepoError::Corrupt)?;
     Ok(queue_public_reply(
@@ -88,6 +93,7 @@ async fn queue(app: &PgPool, decided: &Decided, body: &str) -> Result<Version, R
             now,
             cancel: domain::reply::CancelWindow::default(),
             actions: &domain::response_actions::MacroActions::none(),
+            files,
         },
     )
     .await?
@@ -616,6 +622,7 @@ async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
             now,
             cancel: domain::reply::CancelWindow::default(),
             actions: &none,
+            files: &[],
         },
     )
     .await?;
@@ -631,6 +638,7 @@ async fn ac_p1_t12_reply_actions_queued_with_reply(pool: PgPool) -> TestResult {
             now,
             cancel: domain::reply::CancelWindow::default(),
             actions: &actions,
+            files: &[],
         },
     )
     .await?;
@@ -666,6 +674,7 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
             now,
             cancel: domain::reply::CancelWindow::default(),
             actions: &actions,
+            files: &[],
         },
     )
     .await?;
@@ -693,6 +702,263 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
     assert_eq!(store::agents::account(&mut conn, agent).await?, Some((Role::Agent, AccountState::Disabled)));
     let unknown = AgentId::parse("0190a8f0-0000-7000-8000-0000000000ff")?;
     assert_eq!(store::agents::account(&mut conn, unknown).await?, None);
+    Ok(())
+}
+
+/// Un fichier joint inséré tel que `reply_files::add` l'écrit : `(agent, demande, premier octet de l'empreinte, nom)`.
+async fn draft_file(pool: &PgPool, agent: &str, conversation: &str, byte: u8, name: &str) -> TestResult<String> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+         VALUES ($1::uuid, $2::uuid, $3, $4, 'image/png', 1, clock_timestamp()) RETURNING id::text",
+    )
+    .bind(conversation)
+    .bind(agent)
+    .bind(vec![byte; 32])
+    .bind(name)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// P1-T7d2 : à la mise en file, les fichiers joints par l'auteur sur cette demande partent avec la réponse (même
+/// transaction) ; ceux d'un collègue ou d'une autre demande restent des brouillons. Le contexte d'envoi les relit
+/// dans l'ordre d'ajout : empreinte, nom et type.
+#[sqlx::test]
+async fn ac_p1_t7_reply_files_leave_with_the_reply(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    const BILAL: &str = "0190a8f0-0000-7000-8000-00000000000b";
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'agent')")
+        .bind(BILAL)
+        .execute(&pool)
+        .await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+         SELECT contact_id, mailbox_id, 'email', 'open', now() FROM conversations RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let conversation = id.to_string();
+    let first = draft_file(&pool, AGENT, &conversation, 1, "capture.png").await?;
+    let second = draft_file(&pool, AGENT, &conversation, 2, "plan.png").await?;
+    let theirs = draft_file(&pool, BILAL, &conversation, 3, "autre.png").await?;
+    let elsewhere = draft_file(&pool, AGENT, &other, 4, "ailleurs.png").await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &[second.clone(), first.clone()]).await?;
+    let attached: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id::text, message_id::text FROM reply_files ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
+    let to = Some(message.to_string());
+    assert_eq!(attached, [(first, to.clone()), (second, to), (theirs, None), (elsewhere, None)]);
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    let files: Vec<(u8, &str, &str)> =
+        context.files.iter().map(|f| (f.sha.as_bytes()[0], f.name.as_str(), f.mime.as_str())).collect();
+    assert_eq!(files, [(1, "capture.png", "image/png"), (2, "plan.png", "image/png")]);
+    Ok(())
+}
+
+/// P1-T7d2 : une réponse sans fichier joint a un contexte d'envoi sans fichier.
+#[sqlx::test]
+async fn ac_p1_t7_reply_without_files_has_none(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    assert!(context.files.is_empty());
+    Ok(())
+}
+
+/// P1-T7d2 : `REPLY_FILES_MAX` fichiers partent ; un de plus (impossible par l'ajout, écrit ici à la main) et le
+/// contexte d'envoi est refusé (`Corrupt`) : jamais une réponse avec une partie seulement de ses fichiers.
+#[sqlx::test]
+async fn ac_p1_t7_send_context_refuses_more_files_than_allowed(pool: PgPool) -> TestResult {
+    let (conversation, message) = queued_reply(&pool).await?;
+    let max = u8::try_from(domain::limits::REPLY_FILES_MAX)?;
+    for byte in 1..=max {
+        draft_file(&pool, AGENT, &conversation.to_string(), byte, "x.png").await?;
+    }
+    sqlx::query("UPDATE reply_files SET message_id = $1::uuid").bind(message.to_string()).execute(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    assert_eq!(context.files.len(), domain::limits::REPLY_FILES_MAX);
+    draft_file(&pool, AGENT, &conversation.to_string(), max + 1, "x.png").await?;
+    sqlx::query("UPDATE reply_files SET message_id = $1::uuid").bind(message.to_string()).execute(&pool).await?;
+    assert!(matches!(send::context(&mut conn, &claimed).await, Err(RepoError::Corrupt)));
+    Ok(())
+}
+
+/// Une réponse avec les fichiers `seen`, sur une demande où l'auteur a joint `files` (premier octet, taille).
+async fn files_fixture(pool: &PgPool, files: &[(u8, i64)]) -> TestResult<(ConversationId, Vec<String>)> {
+    let id = fixture(pool, &[("nadia@example.net", "unverified")], true).await?;
+    let mut ids = Vec::new();
+    for (byte, size) in files {
+        let file = draft_file(pool, AGENT, &id.to_string(), *byte, "x.png").await?;
+        sqlx::query("UPDATE reply_files SET size_bytes = $2 WHERE id = $1::uuid")
+            .bind(&file)
+            .bind(size)
+            .execute(pool)
+            .await?;
+        ids.push(file);
+    }
+    Ok((id, ids))
+}
+
+async fn attached(pool: &PgPool) -> TestResult<Vec<Option<String>>> {
+    Ok(sqlx::query_scalar("SELECT message_id::text FROM reply_files ORDER BY created_at").fetch_all(pool).await?)
+}
+
+/// P1-T7d2 : l'envoi dit quels fichiers l'agent a vus ; si le lot trouvé sous le verrou diffère (un fichier en plus,
+/// en moins, ou inconnu), rien n'est écrit (`FilesChanged`).
+#[sqlx::test]
+async fn ac_p1_t7_reply_refused_when_files_changed(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1), (2, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    let unknown = "0190a8f0-0000-7000-8000-0000000000ff".to_owned();
+    let seen: [Vec<String>; 4] = [
+        vec![],
+        files[..1].to_vec(),
+        vec![files[0].clone(), files[1].clone(), unknown.clone()],
+        vec![files[0].clone(), unknown],
+    ];
+    for seen in seen {
+        let refused = queue_with(&app, &decided, "Salam", &seen).await;
+        assert!(matches!(refused, Err(RepoError::FilesChanged)), "{seen:?} : {refused:?}");
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE kind = 'public_reply'").await?, 0);
+    assert_eq!(attached(&pool).await?, [None, None]);
+    // Sans fichier vu ni joint : la réponse part.
+    sqlx::query("DELETE FROM reply_files").execute(&pool).await?;
+    queue_with(&app, &decided, "Salam", &[]).await?;
+    Ok(())
+}
+
+/// P1-T7d2 : un lot au-delà des bornes (fichiers rendus au brouillon par une annulation pendant que l'agent en joignait
+/// d'autres) n'est jamais mis en file : `FilesTooLarge`, rien n'est écrit.
+#[sqlx::test]
+async fn ac_p1_t7_reply_refused_when_files_over_bounds(pool: PgPool) -> TestResult {
+    let max = i64::try_from(domain::limits::REPLY_FILE_MAX_BYTES)?;
+    let total = i64::try_from(domain::limits::REPLY_FILES_TOTAL_MAX_BYTES)?;
+    let (id, files) = files_fixture(&pool, &[(1, max), (2, total - max + 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    assert!(matches!(queue_with(&app, &decided, "Salam", &files).await, Err(RepoError::FilesTooLarge)));
+    sqlx::query("UPDATE reply_files SET size_bytes = $1 WHERE size_bytes <> $2")
+        .bind(total - max)
+        .bind(max)
+        .execute(&pool)
+        .await?;
+    assert_eq!(queue_with(&app, &decided, "Salam", &files).await?, Version::new(1)?, "à la borne exacte");
+    Ok(())
+}
+
+/// P1-T7d2 : plus de `REPLY_FILES_MAX` fichiers, même petits : `FilesTooLarge`.
+#[sqlx::test]
+async fn ac_p1_t7_reply_refused_when_too_many_files(pool: PgPool) -> TestResult {
+    let many: Vec<(u8, i64)> = (1..=u8::try_from(domain::limits::REPLY_FILES_MAX)? + 1).map(|b| (b, 1)).collect();
+    let (id, files) = files_fixture(&pool, &many).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, _) = reply(&app, id).await?;
+    assert!(matches!(queue_with(&app, &decided, "Salam", &files).await, Err(RepoError::FilesTooLarge)));
+    // La page n'en montre que `REPLY_FILES_MAX` : la borne passe avant la comparaison (« retirez-en », pas une boucle
+    // « fichiers changés »).
+    let shown = &files[..domain::limits::REPLY_FILES_MAX];
+    assert!(matches!(queue_with(&app, &decided, "Salam", shown).await, Err(RepoError::FilesTooLarge)));
+    sqlx::query("DELETE FROM reply_files WHERE id = $1::uuid").bind(&files[0]).execute(&pool).await?;
+    queue_with(&app, &decided, "Salam", &files[1..]).await?;
+    Ok(())
+}
+
+/// P1-T7d2 : « Annuler l'envoi » rend les fichiers au brouillon de l'auteur (même transaction que l'annulation).
+#[sqlx::test]
+async fn ac_p1_t7_cancel_returns_files_to_draft(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1), (2, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string()), Some(message.to_string())]);
+    let cap = can_reply(&testkit::active_principal(AgentId::parse(AGENT)?, Role::Agent)?)?;
+    // Fichiers joints il y a longtemps : rendus, ils repartent pour un délai de conservation entier.
+    sqlx::query("UPDATE reply_files SET created_at = 'epoch'").execute(&pool).await?;
+    store::reply::cancel_queued(&app, &cap, &id, &message, Timestamp::from_unix_micros(NOW)?).await?;
+    assert_eq!(attached(&pool).await?, [None, None]);
+    let ages: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM reply_files ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(ages, [NOW, NOW], "rendus à l'instant de l'annulation");
+    let later = Timestamp::from_unix_micros(NOW + 3_600 * SECOND)?;
+    assert_eq!(store::reply_files::expire_drafts(&app, later).await?, 0, "pas purgés aussitôt");
+    Ok(())
+}
+
+/// P1-T7d2 : une réponse retenue (marche parallèle, P2-T10a) garde ses fichiers : rien ne revient au brouillon.
+#[sqlx::test]
+async fn ac_p1_t7_held_reply_keeps_its_files(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    sqlx::query("UPDATE mailboxes SET send_mode = 'parallel'").execute(&pool).await?;
+    assert!(claim_at(&app, T0).await?.is_none(), "retenue, pas envoyée");
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'held'").await?, 1);
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())]);
+    Ok(())
+}
+
+/// P1-T7d2 : échec `attachment_missing` (un contenu absent ou altéré) : les fichiers restent avec la réponse en échec,
+/// jamais rendus au brouillon où le fichier cassé repartirait.
+#[sqlx::test]
+async fn ac_p1_t7_missing_file_failure_keeps_files(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let cap = testkit::send_worker_capability();
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "attachment_missing", None, Timestamp::from_unix_micros(T0)?).await?;
+    assert_eq!(count(&pool, "SELECT count(*) FROM messages WHERE delivery = 'failed'").await?, 1);
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())]);
+    Ok(())
+}
+
+/// P1-T7d2 : échec définitif d'une réponse : ses fichiers reviennent au brouillon de l'auteur ; un échec temporaire ou
+/// un résultat inconnu (qu'un renvoi humain refait avec le même message) les laisse à la réponse.
+#[sqlx::test]
+async fn ac_p1_t7_failed_reply_returns_files_to_draft(pool: PgPool) -> TestResult {
+    let (id, files) = files_fixture(&pool, &[(1, 1)]).await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue_with(&app, &decided, "Salam", &files).await?;
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let now = Timestamp::from_unix_micros(T0)?;
+    let cap = testkit::send_worker_capability();
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "smtp_transient:451", Some(std::time::Duration::from_secs(60)), now)
+        .await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())], "nouvel essai prévu");
+    let claimed = claim_at(&app, T0 + 61 * SECOND).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "unknown_result", None, now).await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())], "renvoi humain possible");
+    // Issue tardive d'un travailleur après le résultat inconnu : le message n'est plus en file, rien ne revient.
+    send::finish_failed(&app, &cap, &claimed, "smtp_permanent:550", None, now).await?;
+    assert_eq!(attached(&pool).await?, [Some(message.to_string())], "résultat inconnu gardé");
+    sqlx::query("UPDATE messages SET delivery = 'queued' WHERE kind = 'public_reply'").execute(&pool).await?;
+    sqlx::query("UPDATE outbox SET dead_at = NULL, send_error = NULL, next_attempt_at = 'epoch'")
+        .execute(&pool)
+        .await?;
+    let claimed = claim_at(&app, T0 + 3_600 * SECOND).await?.ok_or("rien à envoyer")?;
+    send::finish_failed(&app, &cap, &claimed, "smtp_permanent:550", None, now).await?;
+    assert_eq!(attached(&pool).await?, [None], "rendus au brouillon");
     Ok(())
 }
 

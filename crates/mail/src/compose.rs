@@ -4,6 +4,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use domain::attachment::{FileKind, FileName};
 use domain::canary::ProbeToken;
 use domain::inbox::neutralize_bidi;
 use domain::reply::ReplyBody;
@@ -11,8 +12,8 @@ use domain::reply_token::{ReplySigner, format_reply_tag};
 use domain::richtext::{Block, Inline, Line, authored_blocks, authored_plain};
 use domain::{ConversationId, EmailAddress, Locale, MessageId, Timestamp, limits};
 use lettre::Message;
-use lettre::message::header::{Header, HeaderName, HeaderValue};
-use lettre::message::{Mailbox, MultiPart, SinglePart};
+use lettre::message::header::{ContentTransferEncoding, ContentType, Header, HeaderName, HeaderValue};
+use lettre::message::{Attachment, Body, Mailbox, MultiPart, SinglePart};
 
 /// Marque affichée après le nom de l'agent et dans la signature.
 pub(crate) const BRAND: &str = "Waqf Support";
@@ -29,6 +30,17 @@ pub enum ComposeError {
     Time,
     #[error("construction MIME impossible")]
     Build,
+    /// Le brut dépasserait `MAX_RAW_EMAIL_BYTES` (pièces jointes encodées comprises).
+    #[error("message plus gros que la limite")]
+    TooLarge,
+}
+
+/// Un fichier joint à la réponse (P1-T7d2) : contenu relu du stockage, type lu dans ce contenu, nom nettoyé.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplyAttachment<'a> {
+    pub name: &'a FileName,
+    pub kind: FileKind,
+    pub content: &'a [u8],
 }
 
 /// Où le contact répond (EMAIL §3 et §4.1), d'après le réglage `plus_addressing` de la boîte.
@@ -63,6 +75,8 @@ pub struct OutgoingReply<'a> {
     pub quoted: Option<&'a str>,
     pub reply_address: ReplyAddress,
     pub now: Timestamp,
+    /// Fichiers joints, dans l'ordre d'ajout ; aucun : l'email est exactement celui d'une réponse sans fichier.
+    pub files: &'a [ReplyAttachment<'a>],
 }
 
 /// Le message prêt à être remis au serveur SMTP (`DATA`).
@@ -376,8 +390,43 @@ pub fn compose(reply: &OutgoingReply<'_>, signer: &dyn ReplySigner) -> Result<Co
         .boundary(boundary)
         .singlepart(SinglePart::plain(plain))
         .singlepart(SinglePart::html(html));
-    let message = builder.multipart(body).map_err(|_| ComposeError::Build)?;
-    Ok(ComposedEmail { raw: message.formatted() })
+    let body = if reply.files.is_empty() { body } else { with_files(body, reply.files, &message_id)? };
+    let raw = builder.multipart(body).map_err(|_| ComposeError::Build)?.formatted();
+    if !fits_in_one_email(raw.len()) {
+        return Err(ComposeError::TooLarge);
+    }
+    Ok(ComposedEmail { raw })
+}
+
+/// Un brut de `len` octets tient dans un email (`MAX_RAW_EMAIL_BYTES` compris) : au-delà, la réception le refuserait.
+fn fits_in_one_email(len: usize) -> bool {
+    len <= limits::MAX_RAW_EMAIL_BYTES
+}
+
+/// `multipart/mixed` (P1-T7d2) : le corps d'abord, puis chaque fichier en pièce jointe, au type lu dans son contenu,
+/// toujours en base64 (lignes de 76 caractères) et nommé selon RFC 2231 (nom déjà nettoyé : aucun guillemet ni
+/// retour à la ligne). La frontière commence par `mixed-` : elle ne peut pas préfixer celle du corps (`waqf-…`).
+fn with_files(body: MultiPart, files: &[ReplyAttachment<'_>], message_id: &str) -> Result<MultiPart, ComposeError> {
+    let mut mixed = MultiPart::mixed().boundary(format!("mixed-waqf-{}", message_id.replace('-', ""))).multipart(body);
+    for file in files {
+        let kind = ContentType::parse(&format!("{}; name=\"{}\"", file.kind.mime(), ascii_name(file)))
+            .map_err(|_| ComposeError::Build)?;
+        let content = Body::new_with_encoding(file.content.to_vec(), ContentTransferEncoding::Base64)
+            .map_err(|_| ComposeError::Build)?;
+        mixed = mixed.singlepart(Attachment::new(file.name.as_str().to_owned()).body(content, kind));
+    }
+    Ok(mixed)
+}
+
+/// Nom lisible par un ancien client (paramètre `name` du `Content-Type`, sans encodage) : le nom lui-même s'il est en
+/// ASCII (`FileName` n'admet ni guillemet ni barre oblique inverse), sinon `piece-jointe.<extension>`. Les clients
+/// récents lisent `filename*` (RFC 2231) de `Content-Disposition`, en UTF-8.
+fn ascii_name(file: &ReplyAttachment<'_>) -> String {
+    let name = file.name.as_str();
+    if name.is_ascii() {
+        return name.to_owned();
+    }
+    format!("piece-jointe.{}", file.kind.extensions().first().copied().unwrap_or("bin"))
 }
 
 /// Corps d'une sonde : pour un humain qui ouvrirait la boîte à la main.
@@ -438,4 +487,16 @@ pub fn audit_anchor(
         .singlepart(SinglePart::plain(body))
         .map_err(|_| ComposeError::Build)?;
     Ok(ComposedEmail { raw: message.formatted() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P1-T7d2 : la borne du brut est comprise ; un octet de plus est refusé.
+    #[test]
+    fn ac_p1_t7_raw_limit_is_inclusive() {
+        assert!(fits_in_one_email(limits::MAX_RAW_EMAIL_BYTES));
+        assert!(!fits_in_one_email(limits::MAX_RAW_EMAIL_BYTES + 1));
+    }
 }

@@ -6,12 +6,12 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use domain::ConversationPrefix;
 use domain::ids::MailboxId;
 use domain::mailbox::{MailFolder, UidValidity};
 use domain::ports::{BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
-use jobs::attachments::purge_batch;
+use domain::{ConversationPrefix, limits};
+use jobs::attachments::{purge_batch, purge_reply_files};
 use jobs::processing::process_batch;
 use jobs::reception::ingest_once;
 use jobs::render::render_batch;
@@ -502,5 +502,55 @@ async fn ac_p1_t7_render_job_skips_expired_and_scan_transitions_are_closed(pool:
     assert!(
         sqlx::query("UPDATE attachments SET scan = 'clean' WHERE filename = 'a.png'").execute(&f.pool).await.is_err()
     );
+    Ok(())
+}
+
+/// P1-T7d2 : la purge efface les fichiers joints jamais envoyés après 7 jours et supprime leur contenu du disque ; un
+/// fichier parti avec sa réponse garde le sien, même s'il est plus ancien. Un contenu rangé sans ligne (orphelin) est
+/// supprimé une fois le délai de grâce passé.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn ac_p1_t7_reply_file_purge_removes_unused_content(pool: PgPool) -> TestResult {
+    let f = Fixture::new(pool, "reply-files").await?;
+    let orphan: &[u8] = b"%PDF-1.4\n% orphan\n";
+    for content in [PNG, PDF, orphan] {
+        f.blobs.put(content)?;
+    }
+    let sha = |content: &[u8]| -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(content).to_vec()
+    };
+    let start = now()?;
+    let old = start.checked_sub(8 * DAY)?.as_unix_micros();
+    sqlx::query(
+        "WITH a AS (INSERT INTO agents (email, display_name, role) VALUES ('a@example.org', 'A', 'agent') RETURNING id),
+              k AS (INSERT INTO contacts DEFAULT VALUES RETURNING id),
+              c AS (INSERT INTO conversations (contact_id, channel, status, status_since)
+                    SELECT id, 'email', 'open', now() FROM k RETURNING id),
+              m AS (INSERT INTO messages (conversation_id, kind, author_agent_id, body_text, delivery)
+                    SELECT c.id, 'public_reply', a.id, 'x', 'sent' FROM c, a RETURNING id)
+         INSERT INTO reply_files (conversation_id, agent_id, message_id, blob_sha256, filename, sniffed_mime, size_bytes,
+                                  created_at)
+         SELECT c.id, a.id, m.id, $1, 'envoye.png', 'image/png', 1, 'epoch'::timestamptz + $3 * interval '1 microsecond'
+           FROM c, a, m
+         UNION ALL
+         SELECT c.id, a.id, NULL, $2, 'brouillon.pdf', 'application/pdf', 1,
+                'epoch'::timestamptz + $3 * interval '1 microsecond' FROM c, a",
+    )
+    .bind(sha(PNG))
+    .bind(sha(PDF))
+    .bind(old)
+    .execute(&f.pool)
+    .await?;
+    sqlx::query("INSERT INTO reply_file_cleanups (blob_sha256, not_before) VALUES ($1, 'epoch'::timestamptz + $2 * interval '1 microsecond')")
+        .bind(sha(orphan))
+        .bind(start.checked_add(limits::REPLY_FILE_ORPHAN_GRACE)?.as_unix_micros())
+        .execute(&f.pool)
+        .await?;
+    assert_eq!(purge_reply_files(&f.pool, &f.blobs, start).await?, 1, "le brouillon expiré");
+    assert!(f.present(PNG)? && !f.present(PDF)? && f.present(orphan)?);
+    assert_eq!(purge_reply_files(&f.pool, &f.blobs, start.checked_add(limits::REPLY_FILE_ORPHAN_GRACE)?).await?, 1);
+    assert!(f.present(PNG)? && !f.present(orphan)?, "orphelin supprimé, envoyé gardé");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM reply_file_cleanups").fetch_one(&f.pool).await?;
+    assert_eq!(left, 0);
     Ok(())
 }

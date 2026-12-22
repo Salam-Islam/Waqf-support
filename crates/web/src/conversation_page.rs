@@ -206,6 +206,8 @@ struct ConversationPage<'a> {
     draft: String,
     /// Fichiers joints à sa réponse (P1-T7d1), dans l'ordre d'ajout.
     reply_files: Vec<crate::reply_files::ReplyFileChip>,
+    /// Le brouillon a plus de `REPLY_FILES_MAX` fichiers : la liste dit d'en retirer (P1-T7d2).
+    reply_files_more: bool,
     /// Fin de la pause d'une demande reportée (P1-T20b) : (ISO 8601 UTC, texte UTC affiché sans script).
     snoozed_until: Option<(String, String)>,
     /// Demande ouverte après « Résoudre », « Reporter » ou « Spam » (P1-T20) : la suivante de la liste affichée, sinon la
@@ -438,6 +440,7 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let (reply_files, reply_files_more) = crate::reply_files::chips(attached);
     let head = page.head;
     let (number, older) = (number.to_text(prefix), page.older);
     let subject = neutralize_bidi(&head.subject);
@@ -645,7 +648,8 @@ pub(crate) async fn page(
             refresh_secs: limits::DELIVERY_REFRESH_INTERVAL_SECS,
             reply_owner: me.clone().unwrap_or_default(),
             draft: draft.unwrap_or_default(),
-            reply_files: attached.into_iter().map(crate::reply_files::ReplyFileChip::of).collect(),
+            reply_files,
+            reply_files_more,
             snoozed_until: head
                 .snoozed_until
                 .as_deref()
