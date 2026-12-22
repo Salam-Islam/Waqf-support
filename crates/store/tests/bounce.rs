@@ -9,9 +9,10 @@ use domain::ConversationId;
 use domain::bounce::BounceOutcome;
 use domain::ids::MailboxId;
 use domain::parsed::DsnReport;
-use domain::threading::{SenderCheck, ThreadDecision};
+use domain::threading::{ConversationState, SenderCheck, ThreadDecision, TokenCheck};
 use sqlx::PgPool;
 use store::bounce::cited;
+use store::ingest::thread_index;
 
 const OTHER_MAILBOX: &str = "0190a8f0-0000-7000-8000-0000000000b2";
 const REPLY_ID: &str = "0190a8f0-0000-7000-8000-0000000000e1@reply.example.org";
@@ -99,5 +100,23 @@ async fn ac_p2_t4_bounce_follows_the_status_of_the_request() -> TestResult {
     assert_eq!(found(&app, MAILBOX, &dsn).await?, Some(new));
     run(&pool, "UPDATE conversations SET status = 'spam', status_by_kind = 'system'").await?;
     assert_eq!(found(&app, MAILBOX, &dsn).await?, Some(linked(BounceOutcome::Failed)?));
+    Ok(())
+}
+
+/// Le rattachement ordinaire lit l'état de la demande par la même fonction : spam et fermée y restent distinctes.
+#[tokio::test]
+async fn ac_p2_t4_bounce_shares_the_request_state_with_threading() -> TestResult {
+    let (pool, _db) = testkit::db::fresh().await?;
+    let app = fixture(&pool).await?;
+    let token = TokenCheck::Valid(ConversationId::parse(CONVERSATION)?);
+    for (sql, want) in [
+        ("UPDATE conversations SET status = 'resolved', status_by_kind = 'system'", ConversationState::Active),
+        ("UPDATE conversations SET status = 'spam'", ConversationState::Spam),
+        ("UPDATE conversations SET status = 'closed', status_by_kind = NULL", ConversationState::Closed),
+    ] {
+        run(&pool, sql).await?;
+        let lookup = thread_index(&mut *app.acquire().await?, token, &[], None, None).await?;
+        assert_eq!(lookup.known.iter().map(|k| k.state).collect::<Vec<_>>(), [want]);
+    }
     Ok(())
 }
