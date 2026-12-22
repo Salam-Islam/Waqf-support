@@ -1,0 +1,85 @@
+//! Rapprochement d'une boîte avec le registre des emails reçus (P2-T10b, EMAIL §4.7), la partie pure : quels emails
+//! présents dans la boîte sont des écarts, et la date de la recherche IMAP. La lecture de la boîte et de la base est
+//! ailleurs (`mail`, `store::reconcile`) ; rien ici ne voit une adresse, un sujet ou un contenu.
+
+use crate::limits::RECONCILE_MAX_UIDS;
+use crate::mailbox::{ImapUid, MailCursor, SourceError, UidValidity};
+use crate::timestamp::Timestamp;
+
+/// Un dossier de la boîte listé sur la période : son UIDVALIDITY et, pour chaque email, son UID et son `Message-ID`
+/// normalisé comme à la réception (sans `<>`, partie droite en minuscules), s'il en a un.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    pub uid_validity: UidValidity,
+    pub emails: Vec<(ImapUid, Option<String>)>,
+}
+
+/// Ce que la base sait d'un email listé : une ligne du registre sous cet UID, ou un email reçu avec ce `Message-ID`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    pub uid: ImapUid,
+    pub registered: bool,
+    pub known_message_id: bool,
+}
+
+/// Résultat de la comparaison d'un dossier.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Compared {
+    /// Emails que la relève a dépassés sans les inscrire : des écarts.
+    pub missing: Vec<ImapUid>,
+    /// Emails pas encore relevés (UID après le curseur, ou dossier renuméroté) : normal, pas un écart.
+    pub pending: u32,
+}
+
+/// Un email de la boîte est un écart quand la relève l'a déjà dépassé (même UIDVALIDITY que le curseur, UID au plus le
+/// dernier relevé), qu'il n'a pas de ligne au registre sous son UID et que son `Message-ID` n'est pas celui d'un email
+/// déjà reçu. Ce dernier point écarte la copie qu'une personne déplace d'un dossier à l'autre (des indésirables vers la
+/// réception) : le registre ignore un brut identique à un brut déjà inscrit, mais son `Message-ID` est connu.
+pub fn compare(validity: UidValidity, cursor: Option<MailCursor>, seen: &[Seen]) -> Compared {
+    let passed = |uid: ImapUid| cursor.as_ref().is_some_and(|c| c.uid_validity == validity && uid.get() <= c.last_uid);
+    let mut compared = Compared::default();
+    for email in seen {
+        if !passed(email.uid) {
+            compared.pending = compared.pending.saturating_add(1);
+        } else if !email.registered && !email.known_message_id {
+            compared.missing.push(email.uid);
+        }
+    }
+    compared
+}
+
+/// Borne de la lecture d'un dossier : plus de `RECONCILE_MAX_UIDS` emails sur la période, et rien n'est lu (un rapport
+/// partiel ferait croire à des écarts, ou les cacherait).
+pub fn check_listed(count: usize) -> Result<(), SourceError> {
+    if count > RECONCILE_MAX_UIDS { Err(SourceError::TooMany) } else { Ok(()) }
+}
+
+/// Date de la recherche IMAP `SINCE` (RFC 3501 : `1-Feb-2026`, jour UTC) pour l'instant `at`.
+pub fn imap_date(at: Timestamp) -> Option<String> {
+    // Jours depuis le 1er janvier 1970, puis date civile (algorithme « civil_from_days » de Howard Hinnant).
+    let days = at.as_unix_micros().div_euclid(86_400_000_000) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let name = match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        12 => "Dec",
+        _ => return None,
+    };
+    Some(format!("{day}-{name}-{year}"))
+}

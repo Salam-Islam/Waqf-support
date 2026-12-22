@@ -26,7 +26,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 | Test de mutation sur le diff | `cargo-mutants` (`--in-diff`, §6) | code Rust modifié par la PR | CI (job `mutants`, sur PR) + `just mutants-diff` | en place |
 | Mutation complète avec seuils | `cargo-mutants` | `domain`, `mail::thread`, `ai::verify` | chaque semaine | prévu (P2-T2b) |
 | Simulation déterministe | crate `sim` (vide aujourd'hui) | système complet en mémoire | 200 graines par PR, 1 000 par nuit | prévu (P2-T1) |
-| Preuves bornées | `kani` | `domain` (`proofs.rs`, 10 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
+| Preuves bornées | `kani` | `domain` (`proofs.rs`, 16 preuves) | CI (job `kani`, si `domain` change) | en place ; K8, K9 : prévu (P2-T2b) ; K5 retirée (9 déc. 2026) |
 | Fuzzing | `cargo-fuzz` | parseurs email, nettoyage HTML, normalisation, jeton de réponse | 10 min par cible chaque nuit | prévu (P2-T3) |
 | Bout en bout | `@playwright/test` sous Chromium seulement (2 fichiers : enrôlement passkey, CSP htmx) | parcours agent | CI (job `e2e`) + `just e2e` | en place ; parcours de la §5 : voir la §5 |
 | Accessibilité | `@axe-core/playwright` | écran d'enrôlement seulement | CI (job `e2e`) | en place (1 écran) |
@@ -96,7 +96,7 @@ tâche `prévu` est encore ouverte dans le PLAN.
 
 ## 5. Tests bout en bout indispensables (Playwright)
 1. Invitation → enrôlement passkey → connexion → déconnexion.
-2. Email entrant (via Stalwart) → apparaît dans l'inbox → réponse → l'email reçu par le « client » est bien threadé → réponse du client → même conversation.
+2. Email entrant (via le Dovecot de test) → apparaît dans l'inbox → réponse → l'email reçu par le « client » est bien threadé → réponse du client → même conversation.
 3. Collision : deux navigateurs, deux agents, réponses simultanées → 1 envoi, 1 avertissement, brouillon conservé.
 4. Note interne avec mention → notification → jamais visible dans l'email ni sur la page de suivi.
 5. Widget en arabe (RTL) : recherche → bot → formulaire → lien de suivi → réponse de l'agent visible → réponse du client.

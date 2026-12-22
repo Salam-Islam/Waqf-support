@@ -12,7 +12,8 @@ use async_imap::error::Error as ImapError;
 use async_imap::{Client, Session};
 use domain::limits;
 use domain::mailbox::{FetchBatch, Fetched, ImapUid, MailCursor, MailFolder, SentMessageId, SourceError, UidValidity};
-use domain::ports::{InboundMailSource, SentLookup};
+use domain::ports::{InboundMailSource, MailboxListing, SentLookup};
+use domain::timestamp::Timestamp;
 use futures_util::TryStreamExt;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
@@ -215,6 +216,46 @@ impl ImapIdleSource {
         Ok(!found.is_empty())
     }
 
+    /// Rapprochement (P2-T10b) : `EXAMINE` (lecture seule), UID des emails arrivés depuis le jour de `since`, puis leur
+    /// seul en-tête `Message-ID` (`BODY.PEEK` : rien n'est marqué lu). Au-delà de `RECONCILE_MAX_UIDS` : `TooMany`.
+    async fn list_since_now(
+        &mut self,
+        folder: MailFolder,
+        since: Timestamp,
+    ) -> Result<domain::reconcile::Listing, SourceError> {
+        let date = domain::reconcile::imap_date(since).ok_or(SourceError::Protocol)?;
+        let name = self.folder_name(folder)?.to_owned();
+        let mut session = self.session().await?;
+        session.get_mut().reset();
+        let mailbox = bounded(session.examine(&name)).await?;
+        let uid_validity = mailbox.uid_validity.and_then(UidValidity::new).ok_or(SourceError::Protocol)?;
+        session.get_mut().reset();
+        let mut uids: Vec<u32> = bounded(session.uid_search(format!("SINCE {date}"))).await?.into_iter().collect();
+        if let Err(error) = domain::reconcile::check_listed(uids.len()) {
+            self.session = Some(session);
+            return Err(error);
+        }
+        uids.sort_unstable();
+        let mut emails = Vec::new();
+        if let (Some(first), Some(last)) = (uids.first(), uids.last()) {
+            session.get_mut().reset();
+            let fetches =
+                bounded(session.uid_fetch(format!("{first}:{last}"), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"))
+                    .await?;
+            let fetches: Vec<_> = bounded(fetches.try_collect::<Vec<_>>()).await?;
+            for fetch in &fetches {
+                let Some(uid) = fetch.uid.filter(|uid| uids.binary_search(uid).is_ok()).and_then(ImapUid::new) else {
+                    continue;
+                };
+                emails.push((uid, fetch.header().and_then(crate::parse::message_id_of_headers)));
+            }
+        }
+        self.session = Some(session);
+        emails.sort_by_key(|(uid, _)| *uid);
+        emails.dedup_by_key(|(uid, _)| *uid);
+        Ok(domain::reconcile::Listing { uid_validity, emails })
+    }
+
     async fn mark_seen_now(
         &mut self,
         folder: MailFolder,
@@ -265,6 +306,16 @@ impl InboundMailSource for ImapIdleSource {
     }
     fn wait_for_new(&mut self, folder: MailFolder) -> impl Future<Output = Result<(), SourceError>> + Send {
         self.wait_now(folder)
+    }
+}
+
+impl MailboxListing for ImapIdleSource {
+    fn list_since(
+        &mut self,
+        folder: MailFolder,
+        since: Timestamp,
+    ) -> impl Future<Output = Result<domain::reconcile::Listing, SourceError>> + Send {
+        self.list_since_now(folder, since)
     }
 }
 

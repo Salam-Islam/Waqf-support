@@ -161,7 +161,7 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 41] = [
+    let more_objects: [(&str, &str, &str); 45] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -210,6 +210,12 @@ async fn ac_p0_t5b_grants_match_matrix() -> sqlx::Result<()> {
         // Relevé des empreintes d'audit parties (P2-T18, 0031) : ajouté et relu, jamais modifié ni supprimé.
         ("app_rw", "audit_anchors", "SELECT"),
         ("app_ro", "audit_anchors", "SELECT"),
+        // Rapprochement des boîtes (P2-T10b, 0066) : rapports ajoutés, purgés après 90 jours ;
+        // les écarts partent avec leur rapport (ON DELETE CASCADE).
+        ("app_rw", "reconcile_reports", "DELETE INSERT SELECT"),
+        ("app_ro", "reconcile_reports", "SELECT"),
+        ("app_rw", "reconcile_gaps", "INSERT SELECT"),
+        ("app_ro", "reconcile_gaps", "SELECT"),
         // Bruts purgés (G7, 0027) : écrits par la seule procédure d'effacement, sous `migrator`.
         ("app_rw", "inbound_purges", "SELECT"),
         ("app_ro", "inbound_purges", "SELECT"),

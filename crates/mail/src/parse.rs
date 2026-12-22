@@ -87,6 +87,12 @@ pub fn sender_hint(raw: &[u8]) -> Option<String> {
     Some(bounded(address, limits::PARSED_MAX_FIELD_CHARS))
 }
 
+/// `Message-ID` lu dans les seuls en-têtes, normalisé comme dans `parse` : sert au rapprochement de la boîte avec les
+/// emails reçus (P2-T10b). `None` si absent ou illisible.
+pub fn message_id_of_headers(headers: &[u8]) -> Option<String> {
+    MessageParser::new().parse_headers(headers)?.message_id().and_then(normalize_message_id)
+}
+
 /// `protected` : domaines des boîtes (décision D2). `authserv_id` absent : authentification inconnue.
 pub fn parse(raw: &[u8], authserv_id: Option<&AuthservId>, protected: &[String]) -> ParseOutcome {
     let parser = MessageParser::new().max_depth(limits::MAX_MIME_DEPTH).max_parts(limits::MAX_MIME_PARTS);

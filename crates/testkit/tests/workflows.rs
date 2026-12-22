@@ -589,3 +589,19 @@ fn ac_p2_t22f_deny_checks_linux_targets_only() -> TestResult {
     assert!(deny.contains("\nmultiple-versions = \"deny\"\n"), "les doublons restent refusés");
     Ok(())
 }
+
+/// Un test bloqué s'arrête au bout de 5 min au lieu d'attendre la limite du job (P2-T22g, audit M5).
+#[test]
+fn ac_p2_t22g_hung_test_is_terminated() -> TestResult {
+    let nextest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/nextest.toml"))?;
+    let default = nextest
+        .split("[profile.default]")
+        .nth(1)
+        .and_then(|s| s.split("\n[").next())
+        .ok_or("profil par défaut absent")?;
+    assert!(
+        default.lines().any(|l| l.trim() == r#"slow-timeout = { period = "60s", terminate-after = 5 }"#),
+        "slow-timeout du profil par défaut"
+    );
+    Ok(())
+}
