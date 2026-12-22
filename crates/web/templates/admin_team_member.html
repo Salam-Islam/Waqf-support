@@ -44,6 +44,12 @@
 <button type="submit" class="button-neutral">{{ tr.msg("team-member-save-extras") }}</button>
 </form>
 {%- endif %}
+{%- if !disabled %}
+<form id="team-sessions" data-after-reauth hidden>
+<p class="hint">{{ tr.msg("team-member-sessions-help") }}</p>
+<button type="submit" class="button-neutral">{{ tr.msg("team-member-sessions") }}</button>
+</form>
+{%- endif %}
 <form id="team-access" data-after-reauth hidden data-disabled="{% if disabled %}false{% else %}true{% endif %}">
 <p class="hint">{% if disabled %}{{ tr.msg("team-member-enable-help") }}{% else %}{{ tr.msg("team-member-disable-help") }}{% endif %}</p>
 <button type="submit" class="button-neutral">{% if disabled %}{{ tr.msg("team-member-enable") }}{% else %}{{ tr.msg("team-member-disable") }}{% endif %}</button>
