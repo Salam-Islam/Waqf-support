@@ -71,6 +71,16 @@ pub enum State {
     Opened(Box<Conversation>),
 }
 
+/// Ce qui est entré dans la demande entre la mise en file d'une réponse et la note de son envoi, dans l'ordre d'entrée
+/// (jamais les dates : tout un lot de réception porte la même). Lu par le store sous le verrou de la ligne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceQueued {
+    /// Rien : la réponse est le dernier mot, c'est au client.
+    Nothing,
+    /// Un message du client, ou l'échec d'une autre réponse : c'est encore à l'équipe.
+    NeedsTeam,
+}
+
 /// Commandes. Chacune exige la capacité de `authz` qui l'autorise (SPEC §0), sauf `WakeSnoozed`, `AutoResolve` et `AutoClose` (voir leur note). L'ouverture et `MarkSpamBySystem` (email
 /// relevé dans les indésirables, F-MAIL-IN-1) viennent du job de réception (`CanIngest`).
 /// Ni `Clone` ni `Copy`, comme les capacités qu'elles portent. `ReceiveMessage` : message du client rattaché à la
@@ -150,6 +160,13 @@ pub enum Command {
     RecordPublicReplySent {
         cap: CanRecordSend,
         message: MessageId,
+        since: SinceQueued,
+    },
+    /// La réponse `message` n'est pas partie et ne partira plus seule, ou son résultat est inconnu : la demande revient
+    /// devant l'équipe. Émise par le travailleur d'envoi, sans version attendue, comme `RecordPublicReplySent`.
+    RecordPublicReplyFailed {
+        cap: CanRecordSend,
+        message: MessageId,
     },
     /// L'échéance d'un report est passée (P2-T4a) : la demande redevient Ouverte, au nom du système.
     /// Seule commande **sans capacité**, et c'est voulu : elle ne fait qu'appliquer une échéance que la conversation
@@ -168,16 +185,42 @@ pub enum Command {
 /// `LanguageChanged` ne porte qu'un code de langue (`ar`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    ConversationOpened { id: ConversationId },
-    InternalNoteAdded { author: AgentId },
-    Assigned { agent: AgentId },
-    Tagged { tag: TagId },
-    Untagged { tag: TagId },
-    PriorityChanged { to: Priority },
-    LanguageChanged { to: Locale },
-    StatusChanged { to: ConversationStatus },
-    PublicReplyQueued { author: AgentId, message: MessageId },
-    PublicReplySent { message: MessageId },
+    ConversationOpened {
+        id: ConversationId,
+    },
+    /// Un message du client est entré dans une demande déjà ouverte par `ConversationOpened`.
+    MessageReceived,
+    InternalNoteAdded {
+        author: AgentId,
+    },
+    Assigned {
+        agent: AgentId,
+    },
+    Tagged {
+        tag: TagId,
+    },
+    Untagged {
+        tag: TagId,
+    },
+    PriorityChanged {
+        to: Priority,
+    },
+    LanguageChanged {
+        to: Locale,
+    },
+    StatusChanged {
+        to: ConversationStatus,
+    },
+    PublicReplyQueued {
+        author: AgentId,
+        message: MessageId,
+    },
+    PublicReplySent {
+        message: MessageId,
+    },
+    PublicReplyFailed {
+        message: MessageId,
+    },
 }
 
 /// Ce que `decide` a accepté : la conversation, la version sur laquelle la décision a été prise (`None` avant l'ouverture),
@@ -213,6 +256,7 @@ fn command_actor(command: &Command) -> Actor {
         | Command::MarkSpamBySystem { .. }
         | Command::ReceiveMessage { .. }
         | Command::RecordPublicReplySent { .. }
+        | Command::RecordPublicReplyFailed { .. }
         | Command::SetLanguageFromEmail { .. }
         | Command::WakeSnoozed
         | Command::AutoResolve
@@ -273,7 +317,16 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::SendPublicReply { cap, expected, message } => {
             return reply_event(conversation, &cap, expected, message);
         }
-        Command::RecordPublicReplySent { message, .. } => return sent_events(conversation, message, now),
+        Command::RecordPublicReplySent { message, since: SinceQueued::NeedsTeam, .. } => {
+            return Ok(vec![Event::PublicReplySent { message }]);
+        }
+        Command::RecordPublicReplySent { message, since: SinceQueued::Nothing, .. } => {
+            return fact_events(conversation, Event::PublicReplySent { message }, Trigger::PublicReplySent, now);
+        }
+        Command::RecordPublicReplyFailed { message, .. } => {
+            return fact_events(conversation, Event::PublicReplyFailed { message }, Trigger::PublicReplyFailed, now);
+        }
+        Command::ReceiveMessage { .. } => return received_events(conversation, now),
         Command::Assign { agent, .. } if conversation.assignee == Some(agent) => return Err(DomainError::NoChange),
         Command::Assign { agent, .. } => return Ok(vec![Event::Assigned { agent }]),
         Command::Tag { tag, .. } => return tag_event(conversation, tag).map(|event| vec![event]),
@@ -303,12 +356,10 @@ fn decide_opened(conversation: &Conversation, command: Command, now: Timestamp) 
         Command::MarkSpam { cap } => Trigger::MarkSpam { by: Actor::Agent(cap.agent()) },
         Command::NotSpam { .. } => Trigger::NotSpam,
         Command::MarkSpamBySystem { .. } => Trigger::MarkSpam { by: Actor::System },
-        Command::ReceiveMessage { .. } => Trigger::MessageReceived,
     };
     match transition(&conversation.status, &trigger, now)? {
         Outcome::Status(to) if to == conversation.status => Err(DomainError::NoChange),
         Outcome::Status(to) => Ok(vec![Event::StatusChanged { to }]),
-        // Un message pour une conversation `Closed` en ouvre une nouvelle liée (`threading`) : jamais rattaché ici.
         Outcome::NewLinkedConversation => Err(DomainError::InvalidTransition),
     }
 }
@@ -328,12 +379,28 @@ fn reply_event(
     }
 }
 
-/// Une réponse est partie : toujours le fait `PublicReplySent`, puis « en attente » si la table d'états le permet.
-/// Une conversation devenue spam ou fermée depuis la mise en file garde son statut (le message est parti : le fait
-/// s'écrit quand même, jamais une erreur qui laisserait un message envoyé sans trace).
-fn sent_events(conversation: &Conversation, message: MessageId, now: Timestamp) -> Result<Vec<Event>, DomainError> {
-    let mut events = vec![Event::PublicReplySent { message }];
-    match transition(&conversation.status, &Trigger::PublicReplySent, now) {
+/// Un message du client : toujours le fait `MessageReceived`, même si la demande est déjà ouverte, pour que la version
+/// avance et que la page qu'un agent a sous les yeux soit périmée (F-COLLAB-4). En spam : rien (« silencieux »).
+fn received_events(conversation: &Conversation, now: Timestamp) -> Result<Vec<Event>, DomainError> {
+    match conversation.status {
+        ConversationStatus::Spam { .. } => Err(DomainError::NoChange),
+        // Un message pour une conversation `Closed` en ouvre une nouvelle liée (`threading`) : jamais rattaché ici.
+        ConversationStatus::Closed { .. } => Err(DomainError::InvalidTransition),
+        _ => fact_events(conversation, Event::MessageReceived, Trigger::MessageReceived, now),
+    }
+}
+
+/// Un fait déjà arrivé (message reçu, réponse partie ou en échec) : il s'écrit toujours, puis le statut change si la
+/// table d'états le permet. Une conversation devenue spam ou fermée depuis la mise en file garde son statut (jamais une
+/// erreur qui laisserait un message envoyé sans trace).
+fn fact_events(
+    conversation: &Conversation,
+    fact: Event,
+    trigger: Trigger,
+    now: Timestamp,
+) -> Result<Vec<Event>, DomainError> {
+    let mut events = vec![fact];
+    match transition(&conversation.status, &trigger, now) {
         Ok(Outcome::Status(to)) if to != conversation.status => events.push(Event::StatusChanged { to }),
         Ok(_) | Err(DomainError::InvalidTransition) => {}
         Err(error) => return Err(error),
@@ -377,7 +444,11 @@ pub fn apply(state: &State, events: &[Event]) -> Result<State, DomainError> {
     for event in events.iter().take(limits::MAX_EVENTS_PER_COMMAND) {
         match event {
             Event::ConversationOpened { .. } => return Err(DomainError::AlreadyOpened),
-            Event::InternalNoteAdded { .. } | Event::PublicReplyQueued { .. } | Event::PublicReplySent { .. } => {}
+            Event::MessageReceived
+            | Event::InternalNoteAdded { .. }
+            | Event::PublicReplyQueued { .. }
+            | Event::PublicReplySent { .. }
+            | Event::PublicReplyFailed { .. } => {}
             Event::Assigned { agent } => conversation.assignee = Some(*agent),
             Event::PriorityChanged { to } => conversation.priority = *to,
             Event::LanguageChanged { to } => conversation.language = Some(*to),

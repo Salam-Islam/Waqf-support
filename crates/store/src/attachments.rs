@@ -98,16 +98,23 @@ pub async fn due(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<Expire
 }
 
 /// Les images non expirées dont la copie n'a pas été tentée (`pending`, formats d'image de la liste fermée), au plus
-/// `limit`, les plus anciennes d'abord.
-pub async fn pending_images(pool: &PgPool, now: Timestamp, limit: u16) -> Result<Vec<PendingImage>, RepoError> {
+/// `limit`, les plus anciennes d'abord ; avec `after`, seulement celles qui suivent cette pièce.
+pub async fn pending_images(
+    pool: &PgPool,
+    now: Timestamp,
+    after: Option<&str>,
+    limit: u16,
+) -> Result<Vec<PendingImage>, RepoError> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT id::text, blob_sha256 FROM attachments
          WHERE scan = 'pending' AND purged_at IS NULL AND sniffed_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')
            AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond'
+           AND ($3::uuid IS NULL OR id > $3::uuid)
          ORDER BY id LIMIT $1",
     )
     .bind(i64::from(limit))
     .bind(now.as_unix_micros())
+    .bind(after)
     .fetch_all(pool)
     .await?;
     rows.into_iter().map(|(id, sha)| Ok(PendingImage { id, sha: sha_of(sha)? })).collect()
@@ -147,7 +154,7 @@ where
     Ok(true)
 }
 
-/// Image illisible ou réponse suspecte : `error`, définitif (aucune relance).
+/// Image illisible ou réponse suspecte : `error`, sans relance.
 pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     sqlx::query("UPDATE attachments SET scan = 'error' WHERE id = $1::uuid AND scan = 'pending'")
         .bind(id)
@@ -156,7 +163,8 @@ pub async fn set_error(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     Ok(())
 }
 
-/// Service muet, dépôt impossible ou stockage en panne : un essai de plus ; `error` à `RENDER_MAX_ATTEMPTS`.
+/// L'image est peut-être en cause (requête prise sans réponse, contenu absent ou abîmé) : un essai de plus ; `error` à
+/// `RENDER_MAX_ATTEMPTS`. Une panne du service ou du stockage ne passe jamais par ici.
 pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     sqlx::query(
         "UPDATE attachments SET render_attempts = render_attempts + 1,
@@ -168,6 +176,23 @@ pub async fn note_attempt(pool: &PgPool, id: &str) -> Result<(), RepoError> {
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Remet en attente, au plus `RENDER_RETRY_MAX`, les images condamnées faute de réponse (`error` avec tous leurs essais
+/// comptés) et encore gardées ; une image refusée par le service, elle, n'a pas tous ses essais comptés. Rend leur nombre. La base
+/// n'admet ce retour que pour `migrator` (migration 0070) : commande `app images-retry`.
+pub async fn retry_unanswered(conn: &mut PgConnection, now: Timestamp) -> Result<u64, RepoError> {
+    let done = sqlx::query(
+        "UPDATE attachments SET scan = 'pending', render_attempts = 0 WHERE id IN (
+           SELECT id FROM attachments WHERE scan = 'error' AND render_attempts >= $1 AND purged_at IS NULL
+             AND expires_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' ORDER BY id LIMIT $3)",
+    )
+    .bind(limits::RENDER_MAX_ATTEMPTS)
+    .bind(now.as_unix_micros())
+    .bind(i64::from(limits::RENDER_RETRY_MAX))
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 /// Supprime la copie reconstruite d'une pièce expirée, sous le verrou de son contenu, puis la détache de la ligne. Le
@@ -290,7 +315,8 @@ pub struct PageFiles {
 }
 
 /// Les pièces jointes des messages `messages` (du plus ancien au plus récent), message par message dans l'ordre
-/// d'arrivée. Au plus `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
+/// d'arrivée, et les fichiers partis avec nos réponses (P1-T7d3, `Shown::Sent`), dans leur ordre d'ajout. Au plus
+/// `ATTACHMENTS_SHOWN_MAX` : les plus récentes sont gardées, et `truncated` dit qu'il en manque.
 /// Exige la capacité d'ouvrir une pièce jointe (D2) : l'observateur n'en voit pas même le nom (D1).
 pub async fn for_messages(
     conn: &mut PgConnection,
@@ -301,13 +327,22 @@ pub async fn for_messages(
     if messages.is_empty() {
         return Ok(PageFiles { files: Vec::new(), truncated: false });
     }
-    type Row = (String, String, String, i64, String, bool, bool);
+    type Row = (String, String, String, i64, Option<String>, bool, bool);
     let max = i64::try_from(limits::ATTACHMENTS_SHOWN_MAX).map_err(|_| RepoError::Corrupt)?;
+    // Une seule requête pour les pièces reçues et nos fichiers envoyés (P1-T7d3, budget SQL de la page) : un fichier
+    // envoyé n'a pas d'analyse (`scan` NULL) ; il se range dans son ordre d'ajout, comme dans l'email.
     let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT id::text, message_id::text, filename, size_bytes, scan::text, rendered_sha256 IS NOT NULL,
-                purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond'
-         FROM attachments WHERE message_id = ANY($1::uuid[])
-         ORDER BY array_position($1::uuid[], message_id) DESC, id DESC LIMIT $3 + 1",
+        "SELECT id, message_id::text, filename, size_bytes, scan, copy, ended FROM (
+           SELECT id::text, message_id, filename, size_bytes, scan::text AS scan,
+                  rendered_sha256 IS NOT NULL AS copy,
+                  purged_at IS NOT NULL OR expires_at <= 'epoch'::timestamptz + $2 * interval '1 microsecond' AS ended,
+                  '-infinity'::timestamptz AS added, id AS tie
+             FROM attachments WHERE message_id = ANY($1::uuid[])
+           UNION ALL
+           SELECT id::text, message_id, filename, size_bytes, NULL, false, false, created_at, id
+             FROM reply_files WHERE message_id = ANY($1::uuid[])
+         ) f
+         ORDER BY array_position($1::uuid[], message_id) DESC, added DESC, tie DESC LIMIT $3 + 1",
     )
     .bind(messages)
     .bind(now.as_unix_micros())
@@ -320,8 +355,11 @@ pub async fn for_messages(
     let files = rows
         .into_iter()
         .map(|(id, message_id, name, size, scan, copy, ended)| {
-            let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
             let size = u64::try_from(size).map_err(|_| RepoError::Corrupt)?;
+            let Some(scan) = scan else {
+                return Ok(ShownFile { id, message_id, name, size, shown: Shown::Sent });
+            };
+            let scan = Scan::parse(&scan).ok_or(RepoError::Corrupt)?;
             let copy = if copy { Rendered::Yes } else { Rendered::No };
             let retention = if ended { Retention::Ended } else { Retention::Kept };
             Ok(ShownFile { id, message_id, name, size, shown: shown(scan, copy, retention) })

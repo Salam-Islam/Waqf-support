@@ -104,6 +104,8 @@
   // autre agent sont effacées au chargement. Si le stockage est refusé, rien n'est gardé (comportement d'avant).
   const owner = () => field()?.form?.dataset.owner ?? "";
   const keyOf = (kind, extra = "") => `waqf.${kind}:${owner()}:${location.pathname}${extra}`;
+  // Vrai après « Se déconnecter » : plus rien ne s'écrit pendant que la page part.
+  let closed = false;
   const store = {
     get: (key) => {
       try {
@@ -113,6 +115,7 @@
       }
     },
     set: (key, value) => {
+      if (closed) return false;
       try {
         if (value) window.sessionStorage.setItem(key, value);
         else window.sessionStorage.removeItem(key);
@@ -129,8 +132,73 @@
       }
     },
   };
+  // Poste partagé (audit du 22 déc. 2026) : aucun texte ne reste dans l'onglet après une déconnexion. Une session qui
+  // expire les garde, pour la reconnexion du même agent.
+  const forget = () => {
+    for (const key of store.keys()) store.set(key, "");
+  };
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    const form = ctx?.sourceElement instanceof Element ? ctx.sourceElement.closest('form[hx-post="/logout"]') : null;
+    if (!form || !ctx.response || ctx.response.status >= 300) return;
+    forget();
+    closed = true;
+  });
+  // Ce que l'onglet sait du brouillon du serveur (audit du 22 déc. 2026) : `at`, l'instant du dernier enregistrement
+  // connu ; `version`, celle de la demande quand le texte a été écrit ; `sent`, le dernier texte parti, et `saved` s'il a
+  // été accepté. Gardé avec le texte de l'onglet : un vieil onglet se sait dépassé, un brouillon repris sait que la
+  // demande a changé.
+  let base = {};
+  const setBase = (change) => {
+    base = { ...base, ...change };
+    store.set(keyOf("base"), JSON.stringify(base));
+  };
+  const formVersion = () => field()?.form?.querySelector('input[name="version"]')?.value ?? "";
+  const same = (one, two) => (one ?? "").trim() === (two ?? "").trim();
+  // Les autres textes de l'agent, que le bouton met dans le champ tour à tour : celui du serveur (avec `at`) et ceux de
+  // cet onglet, qui n'existent nulle part ailleurs. Ces derniers sont gardés avec le brouillon, jusqu'à l'envoi, dans la
+  // limite de `OTHERS_MAX` (les plus anciens partent) ; celui du serveur reste toujours.
+  const OTHERS_MAX = 5;
+  let others = [];
+  const setOthers = (list) => {
+    const unique = list.filter((item, i) => item.text.trim() && list.findIndex((o) => same(o.text, item.text)) === i);
+    let extra = unique.filter((item) => item.at === undefined).length - OTHERS_MAX;
+    others = unique.filter((item) => item.at !== undefined || extra-- <= 0);
+    const local = others.filter((item) => item.at === undefined).map((item) => item.text);
+    store.set(keyOf("others"), local.length > 0 ? JSON.stringify(local) : "");
+  };
+  // Message d'état du champ, suivi du bouton « Afficher l'autre texte » s'il y en a un.
+  const tell = (text) => {
+    const status = document.getElementById("reply-status");
+    if (!status) return;
+    status.textContent = text ?? "";
+    if (others.length === 0) return;
+    const button = document.createElement("button");
+    Object.assign(button, { type: "button", className: "button-link", textContent: field()?.form?.dataset.draftSwap ?? "" });
+    button.dataset.swapDraft = "";
+    status.append(" ", button);
+  };
+  document.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("#reply-status [data-swap-draft]") : null;
+    const area = field();
+    if (!button || !area || others.length === 0) return;
+    const [{ text, at }, ...rest] = others;
+    // L'agent a vu les deux textes : celui qu'il laisse dans le champ s'enregistre désormais.
+    if (at !== undefined) setBase({ at });
+    setOthers([...rest, { text: area.value }]);
+    area.value = text;
+    refused = null;
+    conflict = false;
+    const waited = held !== null;
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    const resumed = waited ? document.getElementById("reply-attach")?.dataset.resumed : "";
+    tell(`${area.form?.dataset.draftSwapped ?? ""} ${resumed ?? ""}`.trim());
+    (document.querySelector("#reply-status [data-swap-draft]") ?? area).focus();
+  });
   document.addEventListener("input", (event) => {
-    if (event.target === field()) store.set(keyOf("draft"), event.target.value);
+    if (event.target !== field()) return;
+    store.set(keyOf("draft"), event.target.value);
+    setBase({ version: formVersion() });
   });
   // Collision à l'envoi : le texte est déjà gardé ; s'il ne peut pas l'être, la page n'est pas rechargée.
   document.addEventListener("click", (event) => {
@@ -155,6 +223,10 @@
       const sent = typeof body?.get === "function" ? body.get("body") : null;
       store.set(keyOf("sent"), typeof sent === "string" ? sent : area.value);
       store.set(keyOf("draft"), "");
+      base = {};
+      store.set(keyOf("base"), "");
+      setOthers([]);
+      tellFiles([]);
       area.value = "";
       refreshing = "sent";
       // Les actions de macro sont parties avec la réponse : la file sous le champ est vidée.
@@ -202,18 +274,34 @@
     const focus = store.get(keyOf("focus"));
     store.set(keyOf("stale"), "");
     store.set(keyOf("focus"), "");
-    const tab = store.get(keyOf("draft"));
-    const saved = area.dataset.saved ?? "";
-    lastSaved = saved;
-    if (tab && !area.value) area.value = tab;
-    else if (saved && !area.value) {
-      // Brouillon venu du serveur (autre onglet ou autre poste) : annoncé, sans prendre le focus.
-      area.value = saved;
-      const status = document.getElementById("reply-status");
-      if (status && !stale) status.textContent = area.form?.dataset.draftRestored ?? "";
+    try {
+      base = JSON.parse(store.get(keyOf("base")) || "{}");
+      setOthers(JSON.parse(store.get(keyOf("others")) || "[]").map((text) => ({ text: String(text) })));
+    } catch {
+      base = {};
     }
-    const status = document.getElementById("reply-status");
-    if (status && stale) status.textContent = area.form?.dataset.restored ?? "";
+    // Le texte de l'onglet passe avant celui du serveur s'il en est la suite ; sinon un autre onglet ou un autre poste a
+    // écrit depuis : le plus récent va dans le champ, et l'autre reste proposé s'il n'avait pas été enregistré.
+    const tab = area.value || store.get(keyOf("draft")) || "";
+    const { saved = "", savedAt = "", savedVersion = "" } = area.dataset;
+    const words = area.form?.dataset ?? {};
+    const mine = tab !== "" && (!saved || same(tab, saved) || base.at === savedAt || same(saved, base.sent));
+    const lost = tab !== "" && !mine && !(base.saved && same(tab, base.sent));
+    const written = mine && !same(tab, saved) ? base.version : savedVersion;
+    const text = mine ? tab : saved;
+    if (area.value !== text) area.value = text;
+    lastSaved = same(text, saved) ? text : saved;
+    lastVersion = formVersion();
+    base.at = savedAt;
+    setOthers([...others, ...(lost ? [{ text: tab }] : [])].filter((item) => !same(item.text, text)));
+    const said = [];
+    if (stale) said.push(words.restored);
+    if (lost) said.push(words.draftNewer);
+    // Brouillon venu du serveur (autre onglet ou autre poste) : annoncé, sans prendre le focus.
+    else if (saved && !mine && !stale) said.push(words.draftRestored);
+    if (text && !stale && written && written !== lastVersion) said.push(words.draftChanged);
+    if (others.length > 0 && !lost) said.push(words.draftKept);
+    if (said.length > 0) tell(said.join(" "));
     if (stale || focus) {
       area.focus();
       area.setSelectionRange(area.value.length, area.value.length);
@@ -226,7 +314,10 @@
   // Un envoi `keepalive` (onglet quitté) est limité à 64 Kio par le navigateur : au-delà, envoi ordinaire.
   const KEEPALIVE_MAX_BYTES = 60000;
   let lastSaved = "";
-  let refused = "";
+  let lastVersion = "";
+  let refused = null;
+  // Conflit déjà annoncé : les refus suivants ne répètent pas l'annonce, jusqu'à un enregistrement ou un échange.
+  let conflict = false;
   let sending = false;
   let saving = false;
   let again = false;
@@ -234,16 +325,19 @@
   const saveDraft = (leaving = false) => {
     const area = field();
     const url = area?.form?.dataset.draft;
-    const version = area?.form?.querySelector('input[name="version"]')?.value;
+    const version = formVersion();
     if (!area || !url || !version || sending || stopped) return;
     const value = area.value;
-    if (value === lastSaved || value === refused) return;
+    // Même texte sur une version plus récente (geste de l'agent lui-même) : la version part aussi.
+    if ((value === lastSaved && (!value || version === lastVersion)) || value === refused) return;
     // Un enregistrement est en route : celui-ci partira juste après, pour ne pas perdre les dernières frappes.
     if (saving) {
       again = again || leaving;
       return;
     }
-    const body = new URLSearchParams({ version, body: value });
+    const body = new URLSearchParams({ version, body: value, seen: base.at ?? "" });
+    const before = base.sent;
+    setBase({ sent: value, saved: false });
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
     saving = true;
     fetch(url, {
@@ -254,8 +348,26 @@
       redirect: "error",
       keepalive: leaving && body.toString().length <= KEEPALIVE_MAX_BYTES,
     })
-      .then((res) => {
-        if (res.status === 204) lastSaved = value;
+      .then(async (res) => {
+        const at = res.headers.get("X-Waqf-Draft-At") ?? "";
+        if (res.status === 204) {
+          lastSaved = value;
+          lastVersion = version;
+          conflict = false;
+          setBase({ at, saved: true });
+        }
+        // Un autre onglet ou un autre poste a enregistré depuis : rien n'est écrasé, l'agent choisit. Sauf si c'est notre
+        // enregistrement précédent, dont la réponse s'était perdue : le suivant repart de lui.
+        else if (res.status === 409) {
+          const newer = await res.text();
+          if (before && same(newer, before)) setBase({ at });
+          else {
+            refused = value;
+            setOthers([{ text: newer, at }, ...others.filter((item) => item.at === undefined)]);
+            if (!conflict || !document.querySelector("#reply-status [data-swap-draft]")) tell(field()?.form?.dataset.draftElsewhere);
+            conflict = true;
+          }
+        }
         // Texte refusé (trop long) : pas de nouvel essai tant qu'il ne change pas. Session ou jeton refusés : arrêt.
         else if (res.status === 422) refused = value;
         else if (res.status === 401 || res.status === 403) stopped = true;
@@ -324,47 +436,144 @@
   // liste sous le champ se relit (`filesChanged`). Le serveur vérifie tout ; ici, un fichier trop lourd ne part pas.
   const toBase64 = (text) => btoa(Array.from(new TextEncoder().encode(text), (b) => String.fromCharCode(b)).join(""));
   const NAME_MAX_CHARS = 150;
+  // Les messages restent visibles : le fichier en route, puis chaque refus avec le nom de son fichier. Des fichiers
+  // ajoutés pendant un envoi attendent leur tour, dans la même limite.
   let attaching = false;
-  const attach = async (chosen) => {
-    const button = document.getElementById("reply-attach");
-    const say = (text) => {
-      const status = document.getElementById("reply-attach-status");
-      if (status) status.textContent = text ?? "";
-    };
-    if (!button?.dataset.upload || attaching || chosen.length === 0) return;
-    attaching = true;
-    const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
-    const refusal = { 409: "tooMany", 413: "tooBig", 415: "refused" };
-    let said = "";
-    for (const file of Array.from(chosen).slice(0, Number(button.dataset.maxFiles) || 0)) {
-      if (file.size > Number(button.dataset.maxBytes)) {
-        said = button.dataset.tooBig;
-        continue;
+  let queue = [];
+  let refusals = [];
+  // Texte validé par « Envoyer » pendant un envoi de fichier ; `null` : aucune réponse retenue.
+  let held = null;
+  // Arrête l'envoi en cours ; la raison est la clé du message.
+  let stop = null;
+  // `cancel` : libellé du bouton « Annuler », sur la ligne du fichier en route.
+  const tellFiles = (lines, cancel) => {
+    const zone = document.getElementById("reply-attach-status");
+    if (!zone) return;
+    const focused = zone.contains(document.activeElement);
+    const line = ([name, text], i) => {
+      const p = document.createElement("p");
+      if (name) p.append(Object.assign(document.createElement("bdi"), { textContent: name }), " · ");
+      p.append(text ?? "");
+      if (cancel && i === 0) {
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "button-link", textContent: cancel });
+        button.setAttribute("aria-label", `${cancel} ${name}`);
+        p.append(" ", button);
       }
-      say(button.dataset.sending);
-      try {
-        const res = await fetch(button.dataset.upload, {
-          method: "POST",
-          headers: {
-            "HX-CSRF": token,
-            "Content-Type": "application/octet-stream",
-            "X-Waqf-File-Name": toBase64(Array.from(file.name).slice(0, NAME_MAX_CHARS).join("")),
-          },
-          body: file,
-          credentials: "same-origin",
-          redirect: "error",
-        });
-        said = res.status === 204 ? button.dataset.done : button.dataset[refusal[res.status] ?? "failed"];
-        if (res.status === 409 || res.status === 401 || res.status === 403) break;
-      } catch {
-        said = button.dataset.failed;
+      return p;
+    };
+    zone.replaceChildren(...lines.map(line));
+    if (focused) (zone.querySelector("button") ?? field())?.focus();
+  };
+  document.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("#reply-attach-status button")) stop?.abort("cancelled");
+  });
+  const REFUSALS = { 409: "tooMany", 413: "tooBig", 415: "refused" };
+  // `said` : `done`, ou la clé du message de refus ; `last` : inutile d'essayer les fichiers suivants.
+  // Une connexion figée côté navigateur est coupée après le même délai que sur le serveur (`maxMs`).
+  const upload = async (file, { upload: url, maxBytes, maxMs }) => {
+    if (file.size > Number(maxBytes)) return { said: "tooBig" };
+    const control = new AbortController();
+    const late = window.setTimeout(() => control.abort("failed"), Number(maxMs));
+    stop = control;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "HX-CSRF": document.querySelector('meta[name="csrf-token"]')?.content ?? "",
+          "Content-Type": "application/octet-stream",
+          "X-Waqf-File-Name": toBase64(Array.from(file.name).slice(0, NAME_MAX_CHARS).join("")),
+        },
+        body: file,
+        credentials: "same-origin",
+        redirect: "error",
+        signal: control.signal,
+      });
+      if (res.status === 204) return { said: "done" };
+      return { said: REFUSALS[res.status] ?? "failed", last: [401, 403, 409].includes(res.status) };
+    } catch {
+      return { said: control.signal.aborted ? control.signal.reason : "failed" };
+    } finally {
+      window.clearTimeout(late);
+      stop = null;
+    }
+  };
+  // Relit la liste sous le champ : la réponse retenue part avec les fichiers que l'agent y voit.
+  const relist = () =>
+    new Promise((resolve) => {
+      const list = document.getElementById("reply-files");
+      if (!list) return resolve();
+      const ended = (event) => {
+        // Par son identifiant : la liste est remplacée par sa version relue.
+        if (event.detail?.ctx?.sourceElement?.id !== list.id) return;
+        document.removeEventListener("htmx:finally:request", ended);
+        resolve();
+      };
+      document.addEventListener("htmx:finally:request", ended);
+      htmx.trigger(list, "filesChanged");
+    });
+  const attach = async (chosen) => {
+    const words = document.getElementById("reply-attach")?.dataset;
+    if (!words?.upload || chosen.length === 0) return;
+    if (!attaching) refusals = [];
+    const room = Math.max((Number(words.maxFiles) || 0) - queue.length, 0);
+    queue.push(...chosen.slice(0, room));
+    if (chosen.length > room) refusals.push(["", words.tooMany]);
+    if (attaching) return;
+    attaching = true;
+    let joined = false;
+    let ended = false;
+    try {
+      while (queue.length > 0) {
+        const file = queue.shift();
+        tellFiles([[file.name, words.sending], ...refusals], words.cancel);
+        const { said, last } = await upload(file, words);
+        if (said === "done") joined = true;
+        else refusals.push([file.name, words[said]]);
+        if (last) refusals.push(...queue.splice(0).map((left) => [left.name, words[said]]));
+        if (queue.length > 0) continue;
+        // Envoi fini : plus rien à annuler pendant que la liste se relit.
+        tellFiles(said === "done" ? [[file.name, words.sending], ...refusals] : refusals);
+        await relist();
+      }
+      ended = true;
+    } finally {
+      attaching = false;
+      // Panne du script : rien ne reste annoncé comme en cours, la décision revient à l'agent.
+      if (!ended) {
+        queue = [];
+        tellFiles(refusals);
+        if (held !== null) tell(words.notSent);
+        held = null;
       }
     }
-    attaching = false;
-    const list = document.getElementById("reply-files");
-    if (list) htmx.trigger(list, "filesChanged");
-    say(said);
+    tellFiles(refusals.length === 0 && joined ? [["", words.done]] : refusals);
+    if (held === null) return;
+    const text = held;
+    held = null;
+    if (refusals.length > 0) tell(words.notSent);
+    // Texte remplacé sans frappe (« Annuler l'envoi » de la réponse précédente) : l'agent ne l'a pas validé.
+    else if (field()?.value !== text) tell(words.resumed);
+    else field()?.form?.requestSubmit();
   };
+  // « Envoyer » pendant l'envoi d'un fichier (audit du 22 déc. 2026) : la réponse attend et part seule une fois tous les
+  // fichiers joints. Un fichier refusé, ou un texte repris entre-temps, rend la décision à l'agent.
+  const hold = (event) => {
+    if (!attaching || !(event.target instanceof Element) || !event.target.matches("form.reply")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    held = field()?.value ?? "";
+    tell(document.getElementById("reply-attach")?.dataset.waiting);
+  };
+  document.addEventListener("submit", hold, true);
+  document.addEventListener("input", (event) => {
+    if (held === null || event.target !== field()) return;
+    held = null;
+    tell(document.getElementById("reply-attach")?.dataset.resumed);
+  });
+  // Page quittée avec un fichier en route : le navigateur demande confirmation, rien n'est perdu en silence.
+  window.addEventListener("beforeunload", (event) => {
+    if (attaching) event.preventDefault();
+  });
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || !event.target.closest("#reply-attach")) return;
     document.getElementById("reply-attach-input")?.click();

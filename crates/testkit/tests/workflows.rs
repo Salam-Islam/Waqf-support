@@ -334,20 +334,20 @@ fn ac_p0_t9a_daily_watch_read_only() -> TestResult {
     let count = |needle: &str| exceptions.lines().filter(|l| l.starts_with(needle)).count();
     assert_eq!(
         count("  - id: CVE-"),
-        35,
-        "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13), plus 4 le 22 déc. 2026"
+        43,
+        "accordées le 8 et le 16 déc. 2026, moins les 5 de Debian 12 (PostgreSQL sur Debian 13), plus 12 le 22 déc. 2026"
     );
-    assert_eq!(count("    expired_at: 2026-12-30"), 35, "chaque exception finit le 30 déc. 2026");
-    assert_eq!(count("    statement: "), 35, "chaque exception est justifiée");
+    assert_eq!(count("    expired_at: 2026-12-30"), 43, "chaque exception finit le 30 déc. 2026");
+    assert_eq!(count("    statement: "), 43, "chaque exception est justifiée");
     // Une justification est une valeur YAML nue : « : » ou « # » la casseraient, et Trivy refuserait tout le fichier.
     for line in exceptions.lines().filter_map(|l| l.strip_prefix("    statement: ")) {
         assert!(!line.contains(": ") && !line.contains(" #"), "justification illisible en YAML : {line}");
     }
-    assert_eq!(count("      - usr/"), 30, "exceptions des binaires Go limitées à leur fichier");
+    assert_eq!(count("      - usr/"), 37, "exceptions des binaires Go limitées à leur fichier");
     // Rien d'autre dans le fichier : une entrée d'une autre forme ou une autre section change ce compte.
     let data: Vec<&str> = exceptions.lines().filter(|l| !l.starts_with('#')).collect();
     assert_eq!(data.first(), Some(&"vulnerabilities:"), "une seule section : vulnerabilities");
-    assert_eq!(data.len(), 1 + 35 * 3 + 30 * 2, "lignes du fichier d'exceptions");
+    assert_eq!(data.len(), 1 + 43 * 3 + 37 * 2, "lignes du fichier d'exceptions");
     // Aucun autre moyen de taire un constat, dans aucun job : ni autre fichier, ni politique, ni VEX, ni fichier sauté.
     let quiet = |l: &&str| !l.trim_start().starts_with('#') && l.replace("--ignore-unfixed", "").contains("ignore");
     assert_eq!(watch.lines().filter(quiet).count(), 1, "une seule ligne lit des exceptions");
@@ -634,6 +634,44 @@ fn ac_p2_t22h_unneeded_runners_not_reserved() -> TestResult {
     );
     for (name, body) in [("kani", &kani), ("mutants", &mutants)] {
         assert!(!body.contains("steps.scope"), "{name} : plus de décision dans chaque runner");
+    }
+    Ok(())
+}
+
+/// P2-T22i : chaque preuve Kani a sa durée dans le tableau de répartition (une preuve absente pèse 400 s par défaut et
+/// déséquilibre les parts), et une part a 30 min avant d'être coupée.
+#[test]
+fn ac_p2_t22i_kani_proofs_all_costed() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml"))?;
+    let kani = job(&ci, "kani").ok_or("job kani absent")?;
+    assert!(kani.contains("\n    timeout-minutes: 30\n"), "kani : 30 min par part");
+    let proofs = fs::read_to_string(root.join("crates/domain/src/proofs.rs"))?;
+    // Marque écrite en deux morceaux : le job compte les marques de preuve de tout `crates/`, ce fichier compris.
+    let mark = format!("#[{}::proof", "kani");
+    let lines: Vec<&str> = proofs.lines().collect();
+    let mut names = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim() == format!("{mark}]") {
+            let name = lines
+                .iter()
+                .skip(i + 1)
+                .take(4)
+                .find_map(|l| l.split("fn kani_").nth(1))
+                .and_then(|rest| rest.split('(').next())
+                .ok_or("preuve sans nom")?;
+            names.push(format!("kani_{name}"));
+        }
+    }
+    let total = fs::read_dir(root.join("crates/domain/src"))?
+        .filter_map(Result::ok)
+        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .map(|s| s.matches(mark.as_str()).count())
+        .sum::<usize>();
+    assert_eq!(names.len(), total, "toutes les preuves sont dans proofs.rs");
+    assert!(names.len() >= 16);
+    for name in &names {
+        assert!(kani.contains(&format!("[proofs::{name}]=")), "{name} absente du tableau des durées");
     }
     Ok(())
 }

@@ -123,7 +123,7 @@ fn ac_p1_t6_links_noopener_noreferrer() -> R<()> {
     )?;
     assert_eq!(
         out,
-        "<a href=\"https://example.org/aide\" rel=\"noopener noreferrer\" target=\"_blank\">aide</a>\
+        "<a href=\"https://example.org/aide\" target=\"_blank\" rel=\"noopener noreferrer\">aide</a>\
          <a href=\"mailto:support@example.org\" target=\"_blank\" rel=\"noopener noreferrer\">m</a>\
          <a target=\"_blank\" rel=\"noopener noreferrer\">f</a><a target=\"_blank\" rel=\"noopener noreferrer\">d</a>"
     );
@@ -136,8 +136,77 @@ fn ac_p1_t6_html_bounds_fall_back_to_text() {
     assert!(matches!(sanitize(&"a".repeat(max)), Sanitized::Clean { .. }));
     assert_eq!(sanitize(&"a".repeat(max + 1)), Sanitized::TooLarge);
     let tags = domain::limits::EMAIL_HTML_MAX_TAGS;
-    assert!(matches!(sanitize(&"<b>".repeat(tags)), Sanitized::Clean { .. }));
-    assert_eq!(sanitize(&"<b>".repeat(tags + 1)), Sanitized::TooLarge);
+    assert!(matches!(sanitize(&"<br>".repeat(tags)), Sanitized::Clean { .. }));
+    assert_eq!(sanitize(&"<br>".repeat(tags + 1)), Sanitized::TooLarge);
+}
+
+/// Audit du 22 déc. 2026 (E2) : 900 balises de mise en forme laissées ouvertes, puis 900 paragraphes. La norme HTML5
+/// recopie les 900 balises dans chaque paragraphe : moins de 12 Kio de HTML, 810 000 éléments. Le texte s'affiche.
+#[test]
+fn ac_p1_t6_copied_formatting_falls_back_to_text() {
+    let opened: String = (0..900).map(|i| format!("<b a{i}>")).collect();
+    let hostile = format!("<p>{opened}{}", "<p>y".repeat(900));
+    assert!(hostile.len() < 12 * 1024, "{}", hostile.len());
+    assert!(sanitize(&hostile) == Sanitized::TooLarge);
+}
+
+/// Une seule balise ouverte suffit si elle est longue, ou si elle a beaucoup d'attributs.
+#[test]
+fn ac_p1_t6_copied_long_attribute_falls_back_to_text() {
+    let paragraphs = "<p>y".repeat(2_500);
+    let attributes: String = (0..9_000).map(|i| format!(" a{i}")).collect();
+    for tag in [format!("<b title=\"{}\">", "x".repeat(40_000)), format!("<b{attributes}>")] {
+        assert!(sanitize(&format!("<p>{tag}{paragraphs}")) == Sanitized::TooLarge);
+    }
+}
+
+/// Un nettoyage peut allonger le HTML (`>` devient `&gt;`) : la sortie tient dans la même limite que l'entrée, sinon
+/// elle serait refusée à l'affichage, où elle est nettoyée de nouveau.
+#[test]
+fn ac_p1_t6_clean_html_stays_within_the_limit() {
+    let swollen = ">".repeat(domain::limits::EMAIL_HTML_MAX_KIB * 1024 / 4 + 1);
+    assert!(sanitize(&swollen) == Sanitized::TooLarge);
+}
+
+/// Tout HTML accepté l'est encore à l'affichage, où il est nettoyé de nouveau, et n'y change plus : sinon l'agent verrait
+/// un cadre vide à la place du message. Le nettoyage peut multiplier les balises (`<p>x` devient `<p>x</p>`).
+#[test]
+fn ac_p1_t6_accepted_html_is_accepted_again() {
+    let opened: String = (0..300).map(|n| format!("<b a{n}>")).collect();
+    // Balises retirées par le nettoyage : ce qu'elles séparaient se relit autrement, plusieurs fois de suite.
+    let buttons: String = (0..40).map(|n| format!("<p><b title={n}><button>")).collect();
+    for html in [
+        "<p>Salam".repeat(15_000),
+        format!("<p>{opened}{}", "<p>y".repeat(30)),
+        format!("{buttons}x"),
+        "<p>Salam".repeat(9_000),
+    ] {
+        if let Sanitized::Clean { html: once, .. } = sanitize(&html) {
+            let again = sanitize(once.as_str());
+            assert!(
+                matches!(&again, Sanitized::Clean { html, .. } if *html == once),
+                "{}",
+                html.get(..40).unwrap_or("")
+            );
+        }
+    }
+    assert!(matches!(sanitize(&"<p>Salam".repeat(9_000)), Sanitized::Clean { .. }));
+}
+
+/// Une balise à très nombreux attributs coûte un temps au carré : texte seul.
+#[test]
+fn ac_p1_t6_attributes_bounded() {
+    let max = domain::limits::EMAIL_HTML_MAX_ATTRIBUTES;
+    let attributes = |n: usize| (0..n).map(|i| format!(" a{i}")).collect::<String>();
+    for (before, after) in [("<div", ">x"), ("<br", ">x"), ("</p", ">x"), ("<div", ""), ("<style></style", ">x")] {
+        assert!(
+            matches!(sanitize(&format!("{before}{}{after}", attributes(max))), Sanitized::Clean { .. }),
+            "{before}"
+        );
+        assert!(sanitize(&format!("{before}{}{after}", attributes(max + 1))) == Sanitized::TooLarge, "{before}{after}");
+    }
+    let hidden = format!("<svg><style></style><p {}>", "一 ".repeat(77_000));
+    assert!(sanitize(&hidden) == Sanitized::TooLarge);
 }
 
 #[test]

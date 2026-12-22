@@ -4,10 +4,8 @@
 //! 404 qui ne dit pas pourquoi. Servie comme une image enfermée : type exact, CSP `sandbox`, jamais en cache.
 
 use axum::extract::{Path, State};
-use axum::http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY,
-};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use domain::ConversationNumber;
 use domain::attachment::FileKind;
@@ -16,26 +14,18 @@ use store::conversation::RepoError;
 
 use crate::AppState;
 use crate::frame::OwnPolicy;
-use crate::session::signed_in;
+use crate::session::Signed;
 
 /// CSP de la copie : ouverte seule dans un onglet, elle ne peut rien exécuter ni rien charger.
 const COPY_CSP: &str = "sandbox; default-src 'none'; frame-ancestors 'none'";
 
 pub(crate) async fn copy(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Signed { principal, .. }: Signed,
     Path((number, id)): Path<(String, String)>,
 ) -> Response {
     let Ok(number) = ConversationNumber::parse(&number, &state.settings.conversation_prefix) else {
         return StatusCode::NOT_FOUND.into_response();
-    };
-    let principal = match signed_in(&state, &headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/login"))]).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "pièce jointe : session illisible");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
     };
     let Ok(cap) = can_open_attachment(&principal) else { return StatusCode::FORBIDDEN.into_response() };
     let (Ok(id), Some(blobs)) = (uuid::Uuid::try_parse(&id), state.blobs.clone()) else {

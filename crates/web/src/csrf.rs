@@ -97,7 +97,8 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
         None => next.run(req).await,
         Some(reason) => {
             tracing::warn!(reason, "requête refusée par la protection CSRF");
-            StatusCode::FORBIDDEN.into_response()
+            // Dit au script qu'il faut relire la page, pas qu'un droit manque (`waqf-htmx.js`).
+            (StatusCode::FORBIDDEN, [("X-Waqf-Refused", "csrf")]).into_response()
         }
     }
 }

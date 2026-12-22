@@ -497,6 +497,9 @@ bdi { overflow-wrap: anywhere; }
 .reply-bar #reply-status { flex: 1; }
 /* Un message d'état (refus, collision P1-T11d) prend sa propre ligne, au-dessus des outils : un texte long reste lisible. */
 .reply-bar #reply-status:not(:empty) { order: -1; flex-basis: 100%; }
+/* Fichiers joints : celui qui part, puis chaque refus avec son nom, sur leur propre ligne (jamais masqués). */
+.reply-attach-status { order: -1; flex-basis: 100%; color: var(--encre-2); font-size: var(--t-13); overflow-wrap: anywhere; }
+.reply-attach-status:empty { position: absolute; }
 .reply-others { margin: 0.5rem 0; padding-inline-start: 1.25rem; }
 .gestes { display: flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; gap: var(--u2) var(--u4); }
 .gestes small { color: var(--encre-3); font-size: var(--t-11); }
@@ -663,6 +666,11 @@ main > .warnings { margin-block: 0.75rem; }
 .passage-form textarea { inline-size: 100%; }
 @media (max-width: 40rem) { .passage { grid-template-columns: 1fr; } }
 .response-text { white-space: pre-wrap; max-inline-size: 75ch; margin-block: 0.5rem; padding: 0.5rem 0.75rem; border-inline-start: 3px solid var(--hairline); }
+/* Refus ou panne d'une requête (P2-T21) : au-dessus de la page, vide et absent sinon. */
+.panne { position: fixed; inset-block-start: var(--u2); inset-inline: var(--u4); z-index: var(--z-flotte); display: flex; align-items: start; gap: var(--u4); max-inline-size: 40rem; margin-inline: auto; padding: var(--u3) var(--u4); border: var(--trait-l) solid var(--alerte); background: var(--papier); color: var(--alerte); box-shadow: var(--ombre); }
+.panne:has(p:empty) { display: none; }
+.panne p { flex: 1; margin: 0; }
+.panne button { flex: none; }
 .form-error { padding: 0.5rem 0.75rem; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger-text); }
 .hint { margin-block: 0.25rem 0; color: var(--muted); font-size: 0.875rem; }
 

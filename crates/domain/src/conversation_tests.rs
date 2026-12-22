@@ -9,7 +9,7 @@ use crate::authz::{
     can_note, can_reception, can_reply,
 };
 use crate::conversation::{Actor, ConversationStatus, DomainError, Outcome, Priority, Trigger, transition};
-use crate::decide::{Command, Conversation, Event, State, apply, decide, language_from_email};
+use crate::decide::{Command, Conversation, Event, SinceQueued, State, apply, decide, language_from_email};
 use crate::ids::{AgentId, ConversationId, MessageId, TagId};
 use crate::limits;
 use crate::locale::Locale;
@@ -49,7 +49,13 @@ fn sent_message() -> MessageId {
     MessageId::from_uuid(Uuid::from_u128(99)).unwrap()
 }
 fn recorded() -> Command {
-    Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
+    recorded_since(SinceQueued::Nothing)
+}
+fn recorded_since(since: SinceQueued) -> Command {
+    Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message(), since }
+}
+fn failed() -> Command {
+    Command::RecordPublicReplyFailed { cap: CanRecordSend::for_send_worker(), message: sent_message() }
 }
 fn tag(n: u128) -> TagId {
     TagId::from_uuid(Uuid::from_u128(n)).unwrap()
@@ -109,6 +115,7 @@ fn triggers() -> Vec<Trigger> {
         Trigger::MarkSpam { by },
         Trigger::MarkSpam { by: Actor::System },
         Trigger::NotSpam,
+        Trigger::PublicReplyFailed,
     ]
 }
 
@@ -123,7 +130,7 @@ fn ac_p0_t3_table_exhaustive() {
             }
         }
     }
-    assert_eq!(checked, 6 * 14 * 3);
+    assert_eq!(checked, 6 * 15 * 3);
 }
 
 #[test]
@@ -133,10 +140,10 @@ fn ac_p0_t3_table_matches_architecture() {
         TABLE.iter().filter(|(row, _)| *row == k).flat_map(|(_, c)| c.iter()).filter(|c| **c != Cell::No).count()
     };
     let counts = [
-        (Kind::Open, 5),
-        (Kind::Pending, 6),
-        (Kind::Snoozed, 7),
-        (Kind::Resolved, 5),
+        (Kind::Open, 6),
+        (Kind::Pending, 7),
+        (Kind::Snoozed, 8),
+        (Kind::Resolved, 6),
         (Kind::Closed, 1),
         (Kind::Spam, 2),
     ];
@@ -386,6 +393,8 @@ enum Spec {
     SystemSpam,
     Receive,
     Sent,
+    SentCrossed,
+    Failed,
     Priority(usize),
     Language(usize),
     LanguageFromEmail(usize),
@@ -413,9 +422,9 @@ impl Spec {
             Spec::LanguageFromEmail(n) => {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
             }
-            Spec::Sent => {
-                Command::RecordPublicReplySent { cap: CanRecordSend::for_send_worker(), message: sent_message() }
-            }
+            Spec::Sent => recorded(),
+            Spec::SentCrossed => recorded_since(SinceQueued::NeedsTeam),
+            Spec::Failed => failed(),
         }
     }
 }
@@ -442,6 +451,8 @@ fn any_command() -> impl Strategy<Value = Spec> {
         (0_usize..3).prop_map(Spec::Language),
         (0_usize..3).prop_map(Spec::LanguageFromEmail),
         Just(Spec::Sent),
+        Just(Spec::SentCrossed),
+        Just(Spec::Failed),
         (0_usize..4).prop_map(Spec::Priority),
     ]
 }
@@ -584,6 +595,61 @@ fn ac_p1_t9c_status_pending_only_after_send() {
         let next = apply(&state, &events).unwrap();
         let want = if expect_change { ConversationStatus::Pending { since: t(40) } } else { status };
         assert_eq!(conversation(&next).status(), want, "{status:?}");
+    }
+}
+
+/// Audit du 22 déc. 2026 (D-1) : quelque chose attend l'équipe depuis la mise en file. L'envoi s'écrit au journal et le
+/// statut reste celui qu'il est, quel qu'il soit : un message du client n'est jamais caché par « en attente ».
+#[test]
+fn ac_p1_t9_sent_reply_keeps_status_when_team_is_needed() {
+    for status in statuses() {
+        let state = with_status(status);
+        let events = decide_events(&state, recorded_since(SinceQueued::NeedsTeam), t(40)).unwrap();
+        assert_eq!(events, vec![Event::PublicReplySent { message: sent_message() }], "{status:?}");
+        assert_eq!(conversation(&apply(&state, &events).unwrap()).status(), status);
+    }
+}
+
+/// Audit du 22 déc. 2026 (D-3) : une réponse en échec s'écrit toujours au journal, au nom du système, et rouvre une
+/// demande en attente, reportée ou résolue. Spam ou fermé : le fait seul.
+#[test]
+fn ac_p1_t9_failed_reply_reopens_request() {
+    for status in statuses() {
+        let state = with_status(status);
+        let decided = decide(&state, failed(), t(40)).unwrap();
+        assert_eq!(decided.actor(), Actor::System);
+        let mut want = vec![Event::PublicReplyFailed { message: sent_message() }];
+        let reopened = !matches!(
+            status,
+            ConversationStatus::Open | ConversationStatus::Closed { .. } | ConversationStatus::Spam { .. }
+        );
+        if reopened {
+            want.push(Event::StatusChanged { to: ConversationStatus::Open });
+        }
+        assert_eq!(decided.events(), want, "{status:?}");
+    }
+}
+
+/// Audit du 22 déc. 2026 (D-2, F-COLLAB-4) : un message du client s'écrit toujours et fait avancer la version, même sur
+/// une demande déjà ouverte. En spam : silencieux. Fermée : il ouvre une demande liée, jamais rattaché ici.
+#[test]
+fn ac_p1_t11_client_message_always_moves_version() {
+    let receive = || Command::ReceiveMessage { cap: CanIngest::for_reception_job() };
+    for status in statuses() {
+        let state = with_status(status);
+        let got = decide_events(&state, receive(), t(40));
+        let want = match status {
+            ConversationStatus::Spam { .. } => Err(DomainError::NoChange),
+            ConversationStatus::Closed { .. } => Err(DomainError::InvalidTransition),
+            ConversationStatus::Open => Ok(vec![Event::MessageReceived]),
+            _ => Ok(vec![Event::MessageReceived, Event::StatusChanged { to: ConversationStatus::Open }]),
+        };
+        assert_eq!(got, want, "{status:?}");
+        if let Ok(events) = got {
+            let version = conversation(&state).version();
+            let next = apply(&state, &events).unwrap();
+            assert_eq!(conversation(&next).version(), version.next().unwrap(), "{status:?}");
+        }
     }
 }
 

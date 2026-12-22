@@ -56,7 +56,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Existe** — Caddy (déploiement), `web` (inbox, conversation, connexion, tags, réponses ; voir §9), `domain`, `mail` (IMAP, SMTP, MIME, threading, nettoyage HTML),
   `jobs` (envoi par l'outbox, réception, traitement, purge des pièces jointes), PostgreSQL, la boîte mail IMAP/SMTP, les agents par passkey.
   Existe aussi, absent du schéma : la crate `render` (processus isolé qui reconstruit une image reçue, P1-T7b).
-- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
+- **Existe** — `pg_notify('conv_changed', …)` est émis au COMMIT (`store/src/conversation.rs`, `store/src/ingest.rs`, `store/src/send.rs` pour un envoi en échec ou au résultat inconnu) ; la tâche `temps_reel` l'écoute (`store::realtime::relay`) et le diffuse aux flux SSE `GET /events` (P1-T8c, identifiant seul) ; la file (volet) se relit à chaque changement, et la demande ouverte quand le flux la nomme (`data-conversation` de la page, P1-T8c2) ; la pastille d'une réponse en file se relit seule, 2 minutes au plus (P1-T20h).
 - **Existe** — fichier d'échange du bot (`kb::bot_format`, P5-T2 ; lecteur du format 2, le graphe, `read_graph`). **Prévu** — `KB` (P4-T1) et le centre d'aide public (P4-T2).
 - **Prévu** — `AI` (crate `ai`, vide ; P6-T1 et suivantes) et l'API du LLM (P6-T1).
 - **Prévu** — le widget et son API publique (P3-T1 à P3-T4).
@@ -64,7 +64,7 @@ le temps réel passe par `LISTEN/NOTIFY` de PostgreSQL relayé en SSE.
 - **Prévu** — le stockage objet S3 (les bruts sont sur disque local, `FsBlobStore` ; S3 en P2) et l'export d'audit en Object Lock (P2-T14).
 - **Prévu** — `/metrics` et `/readyz` complet (IMAP, espace disque) : seuls `/healthz` et `/readyz` (base) existent.
 - Les tâches de fond ne forment pas un module `jobs` autonome : `crates/app/src/main.rs` les lance (réception, traitement, envoi, vérification des envois inconnus, réveil des demandes reportées, email canari, rapprochement des boîtes, empreinte d'audit), chacune sous la surveillance de `jobs::supervise` :
-  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), `rapprochement_ecart` et `rapprochement_en_panne` pour le rapprochement quotidien de chaque boîte avec le registre des emails reçus (P2-T10b : `jobs::reconcile`, EMAIL §4.7), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
+  morte (panique ou erreur), elle est journalisée en erreur puis relancée après 30 s (P1-T18a). Chaque boucle bat quand elle se met en attente (`jobs::heartbeat`) ; la sonde interne `/tasksz` nomme celles qui se taisent depuis plus d'une heure de trop, bloquées ou mortes à chaque relance avant d'avoir fait un tour (P1-T18b ; limites dans OPERATIONS §4). La même sonde nomme `canari_perdu` quand l'email canari d'une boîte n'est pas revenu et `canari_en_panne` quand le canari ne peut plus travailler (P2-T17 : `jobs::canary`), `rapprochement_ecart` et `rapprochement_incomplet`, `rapprochement_en_attente`, `rapprochement_en_retard`, `rapprochement_en_panne` pour le rapprochement quotidien de chaque boîte avec le registre des emails reçus (P2-T10b : `jobs::reconcile`, EMAIL §4.7), puis `audit_ecart` et `empreinte_en_panne` pour l'empreinte quotidienne de l'audit (P2-T18 : `jobs::audit_anchor`). Ces verdicts sont en mémoire (`jobs::health`) : la sonde ne touche pas la base. **Prévu** (P2-T7) — l'alerte externe qui lit cette sonde.
   **Prévu** — SLA, rétention et sauvegarde d'audit en tâches planifiées (P2-T4, P2-T8b, P2-T14).
 
 ## 2. Principes appliqués (et où)
@@ -106,7 +106,7 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
   Le schéma des dépendances ci-dessus reste la cible ; en particulier `web` ne dépend pas encore de `kb`, `ai` ni `jobs`.
 - Ports (traits) définis dans `domain::ports` et implémentés ailleurs. **Seuls `Clock`, `Rng`, `SecretRng`, `InboundMailSource`, `BlobStore` et deux ports d'envoi
   (`OutboundMail`, `SentLookup`, absents de la cible ci-dessous) existent comme traits.** `MailSender`, `VirusScanner`, `LlmClient`, `Retriever` et `Repo`
-  n'existent pas : le code utilise directement `store::conversation::PgRepo` (pas de trait `Repo`, donc pas de `MemoryRepo`) et `mail::smtp::SmtpSender` via `OutboundMail`.
+  n'existent pas : le code utilise directement `store::conversation::PgRepo` et `mail::smtp::SmtpSender` via `OutboundMail`. Exception : le trait `sim::repo::Repo`, connu de la seule crate `sim` (P2-T1a), implémenté par `PgRepo` et `MemoryRepo`.
 
 | Port | Rôle | Adaptateurs prod | Adaptateurs test | État |
 |---|---|---|---|---|
@@ -119,10 +119,12 @@ domain ──► (rien d'externe sauf std, thiserror, serde, uuid, time)
 | `VirusScanner` | Analyse | `ClamdScanner` | `FakeScanner` | **Prévu** (P1-T7) : ni trait ni adaptateur |
 | `LlmClient` | Appels LLM | `AnthropicClient`, `BedrockClient`, `MistralClient` | `ScriptedLlm` (réponses enregistrées) | **Prévu** (P6-T1) |
 | `Retriever` | Sélection des sources | `ScopedFtsRetriever` (v1), `HybridRetriever` (v2) | idem sur données de test | **Prévu** (P6-T2) |
-| `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `MemoryRepo` **Prévu** (P2-T1) |
+| `Repo` | Persistance | `PgRepo` | `PgRepo` sur base de test (on teste le vrai SQL) ; **exception** : `MemoryRepo` pour la seule simulation (voir ci-dessous) | Pas de trait hors de `sim`. **Existe** : `store::conversation::PgRepo` (struct concrète, testée sur un vrai PostgreSQL) ; `sim::memory::MemoryRepo` et le trait `sim::repo::Repo` (P2-T1a) |
 
-**Prévu (P2-T1)** — **Exception pour la simulation** : la crate `sim` PEUT utiliser un `MemoryRepo`, à condition qu'il passe **exactement la même batterie de tests de contrat**
-que `PgRepo` (un seul jeu de tests, exécuté sur les deux implémentations). Chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL.
+**Existe (P2-T1a)** — **Exception pour la simulation** : la crate `sim` utilise un `MemoryRepo`, qui passe **exactement la même batterie de tests de contrat**
+que `PgRepo` (`crates/sim/tests/contract.rs` : un seul jeu de tests, exécuté sur les deux implémentations, une base neuve par test côté PostgreSQL).
+`MemoryRepo` écrit sur une copie de ses tables et ne la garde que si tout a réussi (tout ou rien, comme la transaction) ; il reprend les refus de la base par leur SQLSTATE (clé d'outbox en double ou mal formée, destinataire mal formé, lien de message, auteur de statut inconnu) et relit les tags triés comme `load`. Ses limites (aucun message, donc tout lien refusé ; audit non écrit) sont écrites en tête de `sim/src/memory.rs` ; il refuse d'écrire au-delà de `MEMORY_MAX_ROWS` lignes.
+**Prévu (P2-T1b)** : chaque nuit, un sous-ensemble de graines tourne aussi sur un vrai PostgreSQL.
 Partout ailleurs (tests d'intégration, `app`), seul `PgRepo` est utilisé.
 
 ## 4. Autorisation par capacités typées
@@ -183,14 +185,14 @@ pub enum ConversationStatus {
 }
 ```
 
-| Depuis \ Événement | MessageReceived (client) | PublicReplySent | Snooze(t) | Timer(t) | Unsnooze | Resolve | AutoResolve (168 h) | AutoClose (720 h) | Reopen | MarkSpam | NotSpam |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Open | Open | Pending | Snoozed | — | — | Resolved | — | — | — | Spam | — |
-| Pending | Open | Pending | Snoozed | — | — | Resolved | Resolved | — | — | Spam | — |
-| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved | — | — | — | Spam | — |
-| Resolved | Open | Pending | — | — | — | — | — | Closed | Open | Spam | — |
-| Closed | **nouvelle conversation liée** | — | — | — | — | — | — | — | — | — | — |
-| Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open |
+| Depuis \ Événement | MessageReceived (client) | PublicReplySent | Snooze(t) | Timer(t) | Unsnooze | Resolve | AutoResolve (168 h) | AutoClose (720 h) | Reopen | MarkSpam | NotSpam | PublicReplyFailed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Open | Open | Pending | Snoozed | — | — | Resolved | — | — | — | Spam | — | Open |
+| Pending | Open | Pending | Snoozed | — | — | Resolved | Resolved | — | — | Spam | — | Open |
+| Snoozed | Open | Pending | Snoozed | Open si t ≥ until | Open | Resolved | — | — | — | Spam | — | Open |
+| Resolved | Open | Pending | — | — | — | — | — | Closed | Open | Spam | — | Open |
+| Closed | **nouvelle conversation liée** | — | — | — | — | — | — | — | — | — | — | — |
+| Spam | Spam (silencieux) | — | — | — | — | — | — | — | — | — | Open | — |
 
 - « — » : transition refusée (`DomainError::InvalidTransition`).
 - `PublicReplySent` est émis à l'**envoi effectif** (fin du délai d'annulation, 10 s par défaut, et acceptation par le serveur SMTP), pas à la mise en file.
@@ -198,7 +200,16 @@ pub enum ConversationStatus {
   (`jobs::outbox`) la crée (`for_send_worker`, `disallowed-methods` + garde textuelle, comme `CanIngest`). Elle s'applique dans la même transaction que
   `delivery = 'sent'` (envoi réussi, ou copie trouvée dans « Envoyés » après un résultat inconnu) et ne rejoue rien si le message est déjà `sent`.
   Conversation devenue spam ou fermée entre-temps : le fait `PublicReplySent` s'écrit (le message est parti) et le statut ne change pas.
+  **Exception** (audit du 22 déc. 2026) : si un message du client (`MessageReceived`), ou l'échec d'une autre réponse toujours pas partie, est entré dans la
+  demande depuis la mise en file de cette réponse, le fait s'écrit et **le statut ne change pas** (`SinceQueued::NeedsTeam`) : la demande n'est jamais mise « en attente du client »
+  par-dessus un message que personne n'a lu. C'est l'ordre d'écriture qui compte (`uuidv7()` de la base, sous le verrou de la demande : `store::conversation::since_queued`), pas les dates :
+  tout un lot de réception porte l'heure de son début. Limite acceptée : `uuidv7()` lit l'horloge du serveur de base ; si elle recule entre la mise en file et l'arrivée du message,
+  l'ordre peut s'inverser et ce message ne plus retenir la demande. Le « résoudre » ou le « reporter » d'une macro suit la même règle (`PgRepo::commit_after_reply`).
   `PublicReplyQueued` et `PublicReplyCancelled` ne changent pas le statut.
+- `PublicReplyFailed` (audit du 22 déc. 2026) : réponse définitivement refusée, ou au résultat inconnu (coupure, travailleur disparu). Commande `RecordPublicReplyFailed`, même capacité, dans la
+  même transaction que `delivery = 'failed'`. Une demande en attente, reportée ou résolue revient à Ouverte ; elle n'est donc plus résolue toute seule. Un échec temporaire, repris plus tard, n'écrit rien.
+- `MessageReceived` s'écrit pour **chaque** message du client qui rouvre (`classify::effects`), même sur une demande déjà ouverte : la version avance, et une page ouverte avant lui est
+  refusée à l'envoi comme au changement de statut (F-COLLAB-4). La réception prend le verrou de la demande avant de la lire. En spam : rien ne s'écrit.
 - `Reopen` (agent) ne vaut que depuis `Resolved`. `Closed` est définitif : un nouveau message crée une conversation liée (F-MAIL-IN-9).
 - `Unsnooze` (agent) réveille une conversation avant son échéance.
 - `MarkSpam` et `Assign` exigent `CanAssign` (tout rôle qui traite les conversations, admin compris). `NotSpam` (Spam vers Ouverte, seule porte de sortie du spam) exige `CanReception` (D23) ; la couche web l'inscrit au journal d'audit (`conversation.not_spam`).
@@ -210,8 +221,8 @@ La table est codée **une seule fois** dans `domain::conversation::transition()`
 
 Tous les événements sont écrits dans `conversation_events` (en ajout seulement) dans la même transaction que l'état.
 
-**Existe** — 10 événements (`domain::decide::Event`) : `ConversationOpened`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
-`LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`. (`InternalNoteAdded` existe dans le domaine, mais aucune route ne le produit.)
+**Existe** — 12 événements (`domain::decide::Event`) : `ConversationOpened`, `MessageReceived`, `InternalNoteAdded`, `Assigned`, `Tagged`, `Untagged`, `PriorityChanged`,
+`LanguageChanged`, `StatusChanged`, `PublicReplyQueued`, `PublicReplySent`, `PublicReplyFailed`.
 
 **Prévu** — les autres événements de la cible, liste complète ci-dessous (ceux déjà livrés y figurent aussi) :
 
@@ -220,8 +231,8 @@ Tous les événements sont écrits dans `conversation_events` (en ajout seulemen
 `PriorityChanged`, `LanguageChanged`, `Merged`, `SlaBreached`, `BotPathRecorded`,
 `ResponseInserted`, `AiDraftGenerated`, `AiDraftUsed`, `AiAnswerShown`, `AiAbstained`, `HandedOffToHuman`, `LinkedToBulletin`, `ContactErased`.
 
-Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 10 ci-dessus. Il n'y a pas d'événement `MessageReceived` : la réception d'un message
-n'écrit qu'un `StatusChanged`, et seulement si le statut change.
+Dans cette liste, **Prévu** désigne tout nom qui n'est pas l'un des 12 ci-dessus. Le premier message d'une demande n'écrit que
+`ConversationOpened` ; un message qui ne rouvre pas (indésirable, rebond, auto-réponse reconnue à ses en-têtes) n'écrit aucun événement.
 
 Un email rejeté avant d'être lu (trop gros, en-têtes trop gros) n'appartient à aucune conversation : il devient une ligne `rejected` du registre
 `inbound_emails` (P1-T2), pas un événement.
@@ -309,6 +320,8 @@ une seule instance est supportée, et tout est remis à zéro au redémarrage. *
 Routes réellement construites par `web::router` (`crates/web/src/lib.rs`, 15 déc. 2026) : `/`, `/ping`, `/invitation/{token}` (+ `/options`, `/passkey`), `/login` (+ `/options`, `/finish`, `/recovery`),
 `/logout`, `/sessions/others`, `/preferences/language`, `/passkeys` (+ `/new`, `/new/options`, `/new/passkey`, `/remove`), `/reauth` (+ `/options`), `/recovery-codes`, `/inbox`, `/search` (P1-T21e1), `/search/bulk` (P1-T21e2), `/c/{number}`,
 `/c/{number}/{history,reply,preview,resend,cancel,assign,status,priority,tag,untag}`, `/c/{number}/m/{message}/html`, `/c/{number}/a/{id}` (copie d'une pièce jointe, P1-T7c1), `/c/{number}/responses` (+ `/{id}`, P1-T12d2), `/admin/tags` (+ `/{id}/archive`, `/{id}/restore`), `/admin/emails`, `/admin/team` (P5-T14d2a) (+ `/{id}`, `/{id}/role`, `/{id}/access`, P5-T14d2b1, `/{id}/extras`, P5-T14d2b2 ; `/admin/team/invite`, P5-T14d2b3, `/admin/team/invite/revoke`, P5-T14d2b4), `/responses` (P1-T12c1) (+ `/{id}`, `/{id}/revise`, P1-T12c2 ; `/{id}/manage`, P1-T12c3 ; `/{id}/passage`, P1-T21f4a ; `/{id}/origin` et `?add=`, P1-T21f4b), `/static/{file}`, `/healthz`, `/readyz`, `/tasksz`.
+
+**Existe** — session (P2-T21) : chaque route prend un extracteur de `web::session` (`Signed`, `Reread`, `Background`) ; les seules routes sans lui sont la liste publique de `crates/web/tests/session_required.rs`, comparée au routeur. Un refus CSRF porte `X-Waqf-Refused: csrf`, que la page traduit par « rechargez ».
 
 - Rendu serveur avec **askama** (templates vérifiés à la compilation, échappement automatique) + **htmx 4** (`hx-*`, héritage explicite) + extension SSE.
 - Un seul fichier CSS écrit à la main (propriétés logiques `margin-inline-start`… pour le RTL), pas de framework CSS.

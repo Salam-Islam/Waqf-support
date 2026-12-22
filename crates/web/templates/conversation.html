@@ -41,7 +41,7 @@
 <div class="message-main">
 <p class="message-meta">{% if m.note %}<span class="note-mot">{{ tr.msg("note-label") }}</span> {% endif %}<bdi>{{ m.author }}</bdi> <time dir="ltr"{% if let Some(d) = m.datetime %} datetime="{{ d }}"{% endif %} title="{{ m.at }} UTC">{{ m.shown }} UTC</time>
 {%- if m.inbound %} <span class="message-channel" title="{{ tr.msg("channel-email") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#mail"/></svg><span class="visually-hidden">{{ tr.msg("channel-email") }}</span></span>{% endif %}
-{%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
+{%- if let Some(key) = m.delivery %} <span id="delivery-{{ m.id }}" class="{% if m.delivery_failed %}badge badge-danger{% else %}badge-delivery{% endif %}"{% if m.refresh %} hx-get="/c/{{ number }}" hx-select="#delivery-{{ m.id }}" hx-swap="outerHTML ignoreTitle:true" hx-headers='{"X-Waqf-Background":"1"}' hx-trigger="load delay:{{ refresh_secs }}s"{% endif %}>{{ tr.msg(key) }}</span>{% endif %}</p>
 {%- if !m.warnings.is_empty() %}
 <div class="warnings" role="note">
 {%- for w in m.warnings %}
@@ -89,7 +89,7 @@
 {%- if !m.files.is_empty() %}
 <ul class="pj" aria-label="{{ tr.msg("attachments-label") }}">
 {%- for f in m.files %}
-<li id="pj-{{ f.id }}">{% if f.reason.is_none() %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Some(key) = f.reason %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
+<li id="pj-{{ f.id }}">{% if let Opens::Copy = f.opens %}<a href="/c/{{ number }}/a/{{ f.id }}" target="_blank" rel="noopener noreferrer"><img src="/c/{{ number }}/a/{{ f.id }}" alt="" loading="lazy"><bdi>{{ f.name }}</bdi></a>{% else %}<bdi>{{ f.name }}</bdi>{% endif %} <span class="pj-taille">{{ f.size }} {{ tr.msg(f.unit) }}</span>{% if let Opens::Not(key) = f.opens %} <span class="pj-etat">{{ tr.msg(key) }}</span>{% endif %}</li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -97,7 +97,7 @@
 <p class="note-pour">{{ tr.msg("note-for") }} {% for name in m.mentioned %}<bdi>{{ name }}</bdi>{% if !loop.last %}, {% endif %}{% endfor %}</p>
 {%- endif %}
 {%- if m.resend %}
-<form class="inline-form" hx-post="/c/{{ number }}/resend" hx-target="#resend-status-{{ m.id }}">
+<form class="inline-form" hx-post="/c/{{ number }}/resend" hx-sync="this:drop" hx-target="#resend-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
 <button>{{ tr.msg("resend-send") }}</button>
 <p id="resend-status-{{ m.id }}" role="status"></p>
@@ -122,7 +122,7 @@
 <div class="snooze-choices" role="group" aria-labelledby="snooze-for">
 <p id="snooze-for">{{ tr.msg("snooze-for") }}</p>
 {%- for (choice, label) in t.snooze %}
-<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ choice }}">
 {%- if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}
@@ -132,7 +132,7 @@
 </div>
 </details>
 {%- else %}
-<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 {%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
@@ -153,7 +153,7 @@
 {%- if let Some(t) = triage %}
 <dt><label for="triage-assignee">{{ tr.msg("triage-assignee") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/assign" data-save-when-changed autocomplete="off" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-assignee" name="value">
 <option value="" disabled{% if t.assignee.is_none() %} selected{% endif %}>—</option>
@@ -164,7 +164,7 @@
 <button class="button-neutral" data-save>{{ tr.msg("triage-save") }}</button>
 </form>
 {%- if t.assignee.is_none() %}
-<form hx-post="/c/{{ number }}/assign" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/assign" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ t.me }}">
 <button id="assign-me" class="button-link">{{ tr.msg("triage-assign-me") }}</button>
@@ -173,7 +173,7 @@
 </dd>
 <dt><label for="triage-priority">{{ tr.msg("triage-priority") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/priority" data-save-when-changed autocomplete="off" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/priority" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-priority" name="value">
 {%- for (value, key) in t.priorities %}
@@ -185,7 +185,7 @@
 </dd>
 <dt><label for="triage-language">{{ tr.msg("details-language") }}</label></dt>
 <dd>
-<form hx-post="/c/{{ number }}/language" data-save-when-changed autocomplete="off" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/language" hx-sync="this:drop" data-save-when-changed autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <select id="triage-language" name="value">
 {%- if let Some(code) = t.unlisted %}
@@ -217,7 +217,7 @@
 {%- for tg in tags %}
 <li><span class="tag-name"><svg class="tag-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="{{ tg.color }}"/></svg> <bdi>{{ tg.label }}</bdi></span>
 {%- if let Some(t) = triage %}
-<form hx-post="/c/{{ number }}/untag" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/untag" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ tg.id }}">
 <button class="button-link">{{ tr.msg("triage-tag-remove") }}<span class="visually-hidden"> <bdi>{{ tg.label }}</bdi></span></button>
@@ -229,7 +229,7 @@
 {%- endif %}
 {%- if let Some(t) = triage %}
 {%- if !addable.is_empty() %}
-<form class="tag-add" hx-post="/c/{{ number }}/tag" autocomplete="off" hx-target="#triage-status">
+<form class="tag-add" hx-post="/c/{{ number }}/tag" hx-sync="this:drop" autocomplete="off" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <label class="visually-hidden" for="triage-tag">{{ tr.msg("triage-tag-choose") }}</label>
 <select id="triage-tag" name="value" required>
@@ -250,7 +250,7 @@
 <section aria-labelledby="more-title">
 <h3 id="more-title">{{ tr.msg("details-more-actions") }}</h3>
 {%- for (value, key) in t.more %}
-<form hx-post="/c/{{ number }}/status" hx-target="#triage-status">
+<form hx-post="/c/{{ number }}/status" hx-sync="this:drop" hx-target="#triage-status">
 <input type="hidden" name="version" value="{{ t.version }}" autocomplete="off">
 <input type="hidden" name="value" value="{{ value }}">
 {%- if let Some(n) = next %}{% if *value == "resolve" || *value == "spam" %}<input type="hidden" name="next" value="{{ n }}">{% endif %}{% endif %}
@@ -283,12 +283,12 @@
 <div id="presence-list" class="presence-list" hx-morph-skip></div>
 {%- if let Some(version) = reply_version %}
 <p id="cancel-expired" class="visually-hidden" role="status"></p>
-<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
+<form class="reply" data-morph-keep="class" hx-post="/c/{{ number }}/reply" hx-sync="this:drop" data-draft="/c/{{ number }}/draft" data-draft-restored="{{ tr.msg("reply-draft-restored") }}" data-draft-changed="{{ tr.msg("reply-draft-changed") }}" data-draft-newer="{{ tr.msg("reply-draft-newer") }}" data-draft-elsewhere="{{ tr.msg("reply-draft-elsewhere") }}" data-draft-swap="{{ tr.msg("reply-draft-swap") }}" data-draft-swapped="{{ tr.msg("reply-draft-swapped") }}" data-draft-kept="{{ tr.msg("reply-draft-kept") }}" hx-target="#reply-status" data-owner="{{ reply_owner }}" data-restored="{{ tr.msg("reply-restored") }}">
 {#- `autocomplete="off"` sur chaque champ `version` : au rechargement, le navigateur ne remet pas une version périmée (P1-T11d). #}
 <input type="hidden" name="version" value="{{ version }}" autocomplete="off">
 <p class="reply-recipient" id="reply-recipient">{{ tr.msg("reply-recipient") }} <bdi dir="ltr">{{ email }}</bdi></p>
 <label class="visually-hidden" for="reply-body">{{ tr.msg("reply-label") }}</label>
-<textarea id="reply-body"{% if !draft.is_empty() %} data-saved="{{ draft }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
+<textarea id="reply-body"{% if let Some(d) = draft %} data-saved="{{ d.body }}" data-saved-at="{{ d.updated_at.as_unix_micros() }}" data-saved-version="{{ d.base_version.get() }}"{% endif %} aria-describedby="reply-recipient{% if !email_verified %} address-alert{% endif %} reply-insert-note" name="body" dir="auto" rows="2" required maxlength="20000" placeholder="{{ tr.msg("reply-placeholder") }}"></textarea>
 {#- Proposition (P1-T21d, CIBLE §7) : une réponse type insérée et pas encore retouchée ; waqf-palette.js montre ses gestes. #}
 <p class="prop-gestes" id="prop-gestes" data-morph-keep="hidden" hidden data-note="{{ tr.msg("proposal-note") }}"><button type="button" class="btn-2" id="prop-edit">{{ tr.msg("proposal-edit") }}</button> <button type="button" class="btn-2" id="prop-discard">{{ tr.msg("proposal-discard") }}</button></p>
 <p id="reply-insert-note" class="reply-insert-note" role="status"></p>
@@ -297,7 +297,7 @@
 {#- Réponses de la palette (P1-T12d3) : waqf-palette.js lit la liste à la première ouverture et insère la réponse choisie. #}
 <template id="palette-responses" data-list="/c/{{ number }}/responses" data-failed="{{ tr.msg("insert-failed") }}" data-loading="{{ tr.msg("insert-loading") }}" data-archived="{{ tr.msg("insert-archived") }}" data-fallback="{{ tr.msg("insert-fallback") }}" data-missing="{{ tr.msg("insert-missing") }}" data-contact="{{ tr.msg("insert-var-contact") }}" data-agent="{{ tr.msg("insert-var-agent") }}" data-number="{{ tr.msg("insert-var-number") }}" data-truncated="{{ tr.msg("insert-truncated") }}" data-late="{{ tr.msg("insert-late") }}" data-late-mark="{{ tr.msg("insert-late-mark") }}" data-chosen-mark="{{ tr.msg("insert-chosen-mark") }}" data-chosen="{{ tr.msg("insert-chosen") }}" data-foot-lang="{{ tr.msg("palette-foot-lang") }}"><div role="group" aria-labelledby="palette-responses-title"><div id="palette-responses-title" class="palette-group-title" role="presentation">{{ tr.msg("responses-title") }}</div></div></template>
 <div class="reply-bar">{#- Joindre un fichier (P1-T7d1) : montré par waqf-compose.js, qui envoie le fichier choisi ou déposé sur le champ. #}
-<button type="button" id="reply-attach" class="button-link reply-attach" data-morph-keep="hidden" hidden data-upload="/c/{{ number }}/files/new" data-max-bytes="{{ domain::limits::REPLY_FILE_MAX_BYTES }}" data-max-files="{{ domain::limits::REPLY_FILES_MAX }}" data-sending="{{ tr.msg("reply-attach-sending") }}" data-done="{{ tr.msg("reply-attach-done") }}" data-too-big="{{ tr.msg("reply-attach-too-big") }}" data-too-many="{{ tr.msg("reply-attach-too-many") }}" data-refused="{{ tr.msg("reply-attach-refused") }}" data-failed="{{ tr.msg("reply-attach-failed") }}">{{ tr.msg("reply-attach") }}</button><input type="file" id="reply-attach-input" hidden multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"><span id="reply-attach-status" class="visually-hidden" role="status"></span><div class="reply-tools" data-morph-keep="hidden" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
+<button type="button" id="reply-attach" class="button-link reply-attach" data-morph-keep="hidden" hidden data-upload="/c/{{ number }}/files/new" data-max-bytes="{{ domain::limits::REPLY_FILE_MAX_BYTES }}" data-max-files="{{ domain::limits::REPLY_FILES_MAX }}" data-max-ms="{{ domain::limits::REPLY_FILE_UPLOAD_MAX.as_millis() }}" data-cancel="{{ tr.msg("reply-attach-cancel") }}" data-cancelled="{{ tr.msg("reply-attach-cancelled") }}" data-sending="{{ tr.msg("reply-attach-sending") }}" data-done="{{ tr.msg("reply-attach-done") }}" data-too-big="{{ tr.msg("reply-attach-too-big") }}" data-too-many="{{ tr.msg("reply-attach-too-many") }}" data-refused="{{ tr.msg("reply-attach-refused") }}" data-failed="{{ tr.msg("reply-attach-failed") }}" data-waiting="{{ tr.msg("reply-attach-waiting") }}" data-resumed="{{ tr.msg("reply-attach-resumed") }}" data-not-sent="{{ tr.msg("reply-attach-not-sent") }}">{{ tr.msg("reply-attach") }}</button><input type="file" id="reply-attach-input" hidden multiple accept="image/jpeg,image/png,image/gif,image/webp,application/pdf"><div id="reply-attach-status" class="reply-attach-status" role="status" hx-morph-skip></div><div class="reply-tools" data-morph-keep="hidden" role="group" aria-label="{{ tr.msg("format-group") }}" hidden>
 <button type="button" class="icon-button" data-format="bold" aria-label="{{ tr.msg("format-bold") }}" aria-keyshortcuts="Control+B Meta+B" title="{{ tr.msg("format-bold") }} (Ctrl B)"><span aria-hidden="true">{{ tr.msg("format-bold-letter") }}</span></button>
 <button type="button" class="icon-button" data-format="list" aria-label="{{ tr.msg("format-list") }}" title="{{ tr.msg("format-list") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#list"/></svg></button>
 <button type="button" class="icon-button" data-format="link" aria-label="{{ tr.msg("format-link") }}" title="{{ tr.msg("format-link") }}"><svg class="icon" aria-hidden="true"><use href="/static/waqf-icons.svg#link"/></svg></button>
@@ -315,7 +315,7 @@
 {%- endif %}
 {%- if can_note %}
 {#- Note interne (P1-T10, SPEC F-COLLAB-2) : formulaire à part de la réponse, sans destinataire ; touche N. #}
-<form class="note-form" hx-post="/c/{{ number }}/note" hx-target="#note-status" autocomplete="off">
+<form class="note-form" hx-post="/c/{{ number }}/note" hx-sync="this:drop" hx-target="#note-status" autocomplete="off">
 <label class="note-titre" for="note-body">{{ tr.msg("note-title") }}</label>
 <textarea id="note-body" name="body" dir="auto" rows="1" required maxlength="{{ domain::limits::NOTE_MAX_CHARS }}" aria-describedby="note-help" aria-controls="note-mention-list" placeholder="{{ tr.msg("note-placeholder") }}"></textarea>
 <ul id="note-mention-list" class="note-mentions" hx-morph-skip role="listbox" aria-label="{{ tr.msg("note-mention-list") }}" hidden></ul>
@@ -335,7 +335,7 @@
 </form>
 {%- for m in messages %}
 {%- if let Some(ms) = m.cancel %}
-<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{% if parallel %}{{ tr.msg("cancel-expired-parallel") }}{% else %}{{ tr.msg("cancel-expired") }}{% endif %}' hx-post="/c/{{ number }}/cancel" hx-target="#cancel-status-{{ m.id }}">
+<form class="inline-form" id="cancel-{{ m.id }}" data-hide-after-ms="{{ ms }}" data-expired-text='{% if parallel %}{{ tr.msg("cancel-expired-parallel") }}{% else %}{{ tr.msg("cancel-expired") }}{% endif %}' hx-post="/c/{{ number }}/cancel" hx-sync="this:drop" hx-target="#cancel-status-{{ m.id }}">
 <input type="hidden" name="message" value="{{ m.id }}">
 <button aria-describedby="cancel-hint-{{ m.id }}">{{ tr.msg("cancel-send") }} <span aria-hidden="true">(<span data-countdown aria-hidden="true">{{ ms.div_ceil(1000) }}</span> {{ tr.msg("unit-seconds") }})</span></button>
 <span id="cancel-hint-{{ m.id }}" hidden>{{ tr.msg("cancel-hint") }}</span>

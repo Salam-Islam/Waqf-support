@@ -5,21 +5,22 @@
 //! CSRF et l'origine sont vérifiés par la couche commune ; la session est vérifiée avant de lire le corps.
 
 use askama::Template;
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use data_encoding::BASE64;
 use domain::attachment::{FileName, OutgoingError, SizeUnit, outgoing_kind, size_label};
-use domain::authz::{CanReply, can_reply};
+use domain::authz::{CanReply, Principal, can_reply};
 use domain::inbox::neutralize_bidi;
 use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::{ConversationId, ConversationNumber, limits};
+use futures_util::StreamExt;
 use store::conversation::RepoError;
 use store::reply::find;
 use store::reply_files::{self, Added, NewFile, Removed};
 
-use crate::session::signed_in;
+use crate::session::Signed;
 use crate::{AppState, i18n, no_store, render};
 
 /// En-tête du nom de fichier, encodé en base64 (UTF-8) par le script.
@@ -76,24 +77,16 @@ enum FileError {
     Blob(#[from] BlobError),
 }
 
-/// Agent connecté, autorisé à répondre, et la demande : sinon le statut du refus.
+/// Agent autorisé à répondre, et la demande : sinon le statut du refus.
 async fn allowed(
     state: &AppState,
-    headers: &HeaderMap,
+    principal: &Principal,
     number: &str,
 ) -> Result<(CanReply, ConversationNumber, ConversationId), StatusCode> {
     let Ok(number) = ConversationNumber::parse(number, &state.settings.conversation_prefix) else {
         return Err(StatusCode::NOT_FOUND);
     };
-    let principal = match signed_in(state, headers).await {
-        Ok(Some((_, principal))) => principal,
-        Ok(None) => return Err(StatusCode::UNAUTHORIZED),
-        Err(error) => {
-            tracing::error!(%error, "fichiers joints : session illisible");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let Ok(cap) = can_reply(&principal) else { return Err(StatusCode::FORBIDDEN) };
+    let Ok(cap) = can_reply(principal) else { return Err(StatusCode::FORBIDDEN) };
     match find(&state.pool, number).await {
         Ok(Some(id)) => Ok((cap, number, id)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
@@ -156,16 +149,33 @@ async fn delete(blobs: Blobs, sha: RawSha256) -> Result<(), FileError> {
     Ok(tokio::task::spawn_blocking(move || blobs.delete(sha)).await.unwrap_or(Err(BlobError::Unavailable))?)
 }
 
+/// Le corps du fichier, borné en temps (408) : `REPLY_FILE_STALL_MAX` entre deux morceaux et `REPLY_FILE_UPLOAD_MAX` en
+/// tout, pour qu'une connexion figée rende sa place. La taille est bornée par la couche de la route
+/// (`REPLY_FILE_MAX_BYTES`), qui coupe la lecture à l'octet de trop : 413. L'autre erreur de lecture, une connexion
+/// perdue, n'a plus personne à qui répondre.
+async fn received(body: Body) -> Result<Vec<u8>, StatusCode> {
+    let end = tokio::time::Instant::now() + limits::REPLY_FILE_UPLOAD_MAX;
+    let mut parts = body.into_data_stream();
+    let mut content = Vec::new();
+    loop {
+        let next = tokio::time::timeout(limits::REPLY_FILE_STALL_MAX, parts.next());
+        let Ok(Ok(part)) = tokio::time::timeout_at(end, next).await else { return Err(StatusCode::REQUEST_TIMEOUT) };
+        let Some(part) = part else { return Ok(content) };
+        content.extend_from_slice(&part.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?);
+    }
+}
+
 /// `204` quand le fichier est joint : le script relit alors la liste. Refus : `400` (vide, nom illisible), `409` (trop
-/// de fichiers ou trop lourd en tout), `413` (fichier trop lourd), `415` (format hors liste), `429` (trop d'envois en
+/// de fichiers ou trop lourd en tout), `408` (envoi figé ou sans fin), `413` (fichier trop lourd), `415` (format hors liste), `429` (trop d'envois en
 /// même temps sur le serveur), `503` (sans stockage).
 pub(crate) async fn upload(
     State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
     headers: HeaderMap,
     Path(number): Path<String>,
     body: Body,
 ) -> Response {
-    let (cap, _, id) = match allowed(&state, &headers, &number).await {
+    let (cap, _, id) = match allowed(&state, &principal, &number).await {
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };
@@ -173,8 +183,9 @@ pub(crate) async fn upload(
     let Ok(name) = announced_name(&headers) else { return StatusCode::BAD_REQUEST.into_response() };
     // Gardé jusqu'à la fin de l'envoi : au plus `REPLY_FILE_UPLOADS_MAX` corps en mémoire et connexions prises.
     let Ok(_slot) = state.uploads.try_acquire() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
-    let Ok(content) = to_bytes(body, limits::REPLY_FILE_MAX_BYTES).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let content = match received(body).await {
+        Ok(content) => content,
+        Err(refused) => return refused.into_response(),
     };
     let kind = match outgoing_kind(&content) {
         Ok(kind) => kind,
@@ -186,7 +197,6 @@ pub(crate) async fn upload(
     let sha = store::blobs::sha256(&content);
     let size = u64::try_from(content.len()).unwrap_or(u64::MAX);
     let file = NewFile { sha, name: &name, kind, size };
-    let content = Vec::from(content);
     match reply_files::add(&state.pool, &cap, id, file, state.clock.now(), async || put(blobs, content, sha).await)
         .await
     {
@@ -201,8 +211,13 @@ pub(crate) async fn upload(
 }
 
 /// La liste des fichiers joints par l'agent, relue par le script après un envoi.
-pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path(number): Path<String>) -> Response {
-    match allowed(&state, &headers, &number).await {
+pub(crate) async fn list(
+    State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Response {
+    match allowed(&state, &principal, &number).await {
         Ok((cap, number, id)) => listed(&state, &headers, &cap, number, id).await,
         Err(refused) => refused.into_response(),
     }
@@ -211,10 +226,11 @@ pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap, Path
 /// Retire un fichier de l'agent et rend la liste ; `404` si ce fichier n'est pas le sien sur cette demande.
 pub(crate) async fn remove(
     State(state): State<AppState>,
+    Signed { principal, .. }: Signed,
     headers: HeaderMap,
     Path((number, file)): Path<(String, String)>,
 ) -> Response {
-    let (cap, number, id) = match allowed(&state, &headers, &number).await {
+    let (cap, number, id) = match allowed(&state, &principal, &number).await {
         Ok(found) => found,
         Err(refused) => return refused.into_response(),
     };

@@ -2,7 +2,7 @@
 // - Trusted Types : politique « htmx ». Le HTML vient du serveur (askama échappe tout) ; un script reçu n'est jamais exécuté.
 // - Aucune évaluation de code (hx-on, valeurs « js: ») : équivalent de `allowEval=false`, réglage absent de htmx 4.
 // - Le jeton CSRF de la page part avec chaque requête htmx (en-tête HX-CSRF).
-// Puis deux comportements de page : l'ouverture d'une conversation et le retrait des éléments à échéance.
+// Puis les comportements de page : refus et pannes dits à l'agent, ouverture d'une conversation, éléments à échéance…
 "use strict";
 (() => {
   function refuse() {
@@ -42,6 +42,73 @@
     if (!isBadge(badge) || badge.hasAttribute("hx-get")) return;
     const news = document.getElementById("delivery-news");
     if (news) news.textContent = badge.textContent;
+  });
+  // Refus et pannes (P2-T21) : toute requête htmx refusée ou perdue se dit dans `#request-error` (annoncé tout de suite, dans
+  // chaque page), et ne remplace rien. Un refus qui porte son texte va dans la zone de son formulaire, comme avant, et
+  // l'aperçu d'email garde son propre message. Ce que la page demande seule (présence, pastille, temps réel) ne parle
+  // que d'une session finie ou d'une page périmée. Session finie : htmx change la page entière (`HX-Redirect`), sauf si
+  // un texte tapé n'est enregistré nulle part : l'onglet ne le garde que pour le même agent, et jamais hors de la réponse.
+  const alone = (ctx) =>
+    ctx.sourceElement?.id === "presence" || isBadge(ctx.sourceElement) || !!ctx.request?.headers?.["X-Waqf-Background"];
+  const tell = (key) => {
+    const text = document.querySelector("#request-error p");
+    // Un même message n'est pas répété (la présence bat toutes les 15 s).
+    if (text && text.textContent !== (text.dataset[key] ?? "")) text.textContent = text.dataset[key] ?? "";
+  };
+  const losesText = () => {
+    let others = false;
+    try {
+      others = Object.keys(window.sessionStorage).some((key) => key.startsWith("waqf.others:"));
+    } catch {
+      // Stockage refusé : rien n'est gardé.
+    }
+    // Une recherche se retape : elle ne retient pas la page. Un brouillon déjà sur le serveur (`data-saved`) non plus.
+    const typed = '#main textarea, #main input:not([type="search"], [role="combobox"])';
+    const unsaved = (field) => field.value !== field.defaultValue && field.value !== field.dataset.saved;
+    return others || Array.from(document.querySelectorAll(typed)).some(unsaved);
+  };
+  const reading = (ctx) => (ctx.request?.method ?? "GET").toUpperCase() === "GET";
+  const reasonOf = (ctx) => {
+    const { status, headers } = ctx.response;
+    if (headers?.get("X-Waqf-Refused") === "csrf") return "stale";
+    const known = { 401: "session", 403: "denied", 404: "missing", 413: "tooLarge" }[status];
+    return known ?? (reading(ctx) ? "read" : status >= 500 ? "failed" : "refused");
+  };
+  // Le texte reçu a-t-il sa place dans la page ? Pour `#main`, il faut la page ; ailleurs, un message ou un morceau.
+  const fits = (ctx) => {
+    const text = String(ctx.text ?? "");
+    if (ctx.select === "#main" || ctx.target?.id === "main") return text.includes('id="main"');
+    return text.trim() !== "" && !/<html/i.test(text);
+  };
+  const unfit = new WeakSet();
+  document.addEventListener("htmx:before:request", (event) => {
+    if (event.detail?.ctx && !alone(event.detail.ctx)) tell("none");
+  });
+  document.addEventListener("htmx:after:request", (event) => {
+    const ctx = event.detail?.ctx;
+    if (!ctx?.response || ctx.response.status < 400) return;
+    const reason = reasonOf(ctx);
+    const about = reason === "session" || reason === "stale";
+    if (ctx.hx?.redirect) {
+      if (!losesText()) return;
+      ctx.hx.redirect = "";
+    }
+    if (!about && ctx.sourceElement?.matches?.(".reply-preview")) return;
+    if (about || !fits(ctx)) {
+      if (!ctx.sourceElement?.matches?.(".reply-preview")) unfit.add(ctx);
+      if (about || !alone(ctx)) tell(reason);
+    }
+  });
+  document.addEventListener("htmx:before:swap", (event) => {
+    if (event.detail?.ctx && unfit.has(event.detail.ctx)) event.preventDefault();
+  });
+  // Aucune réponse lisible : réseau coupé, serveur arrêté, délai dépassé (une requête remplacée n'arrive pas ici).
+  document.addEventListener("htmx:error", (event) => {
+    const ctx = event.detail?.ctx;
+    if (ctx && typeof ctx.text !== "string" && !alone(ctx)) tell(reading(ctx) ? "read" : "network");
+  });
+  document.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("#request-error button")) tell("none");
   });
   // Ouverture d'une conversation : le fil défile jusqu'au dernier message (sans animation) et la ligne courante de la
   // liste est amenée dans la zone visible. Les polices et les images arrivent après DOMContentLoaded et allongent le
@@ -89,12 +156,54 @@
   // masqué ou retiré (« Enregistrer », « Retirer » une étiquette, « Résoudre »), va à la liste du formulaire, sinon,
   // dans le panneau Détails, à la liste des étiquettes ou à son titre, et hors du panneau au premier geste de la demande.
   let accepted = null;
+  // Un double clic n'écrit qu'une fois (audit du 22 déc. 2026) : `hx-sync="this:drop"` écarte un second envoi pendant le
+  // premier ; ici, le second clic d'un double clic, et tout envoi tant que la page d'un envoi accepté n'est pas relue.
+  const drop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // Formulaires htmx ou envoyés par nos scripts (sans `method`) ; ni recherche et filtres (`get`), ni dialogues.
+  const writes = (button) =>
+    button.hasAttribute("hx-post") ||
+    (button.type === "submit" && !!button.form && !["get", "dialog"].includes(button.form.getAttribute("method") ?? ""));
+  // Le même bouton, avec le même libellé : la fusion peut le réemployer pour l'élément suivant (étiquettes, fichiers).
+  let clicked = [];
+  const dropSecondClick = (event) => {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    const again = event.detail > 1 && clicked[0] === button && clicked[1] === button?.textContent;
+    clicked = [button, button?.textContent];
+    if (again && button && writes(button)) drop(event);
+  };
+  document.addEventListener("click", dropSecondClick, true);
+  document.addEventListener("submit", (event) => accepted?.form === event.target && drop(event), true);
+  // Changement accepté mais page impossible à relire (réseau coupé, panne) : la page reste en place et le dit.
+  const rereads = (ctx) => accepted?.reread && ctx?.target?.id === "main" && !ctx.live && !ctx.sourceElement?.closest?.("form");
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (rereads(ctx) && !((ctx.response?.status ?? 0) < 300 && String(ctx.text ?? "").includes('id="main"'))) event.preventDefault();
+  });
+  document.addEventListener("htmx:finally:request", (event) => {
+    if (!rereads(event.detail?.ctx)) return;
+    const zone = accepted.form.getAttribute("hx-target");
+    const status = zone?.startsWith("#") ? document.querySelector(zone) : null;
+    if (status && status.id !== "main") status.textContent = document.getElementById("volet")?.dataset.notReread ?? "";
+    accepted = null;
+  });
+  // Autre page demandée (`HX-Redirect`, `HX-Refresh`) : le formulaire est levé au retour sur la page, ou après un délai si
+  // l'agent refuse de la quitter.
+  const LEAVING_MS = 10000;
+  window.addEventListener("pageshow", () => (accepted = null));
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
     if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 300) return;
     const form = source.closest("form");
-    if (form && ctx.response.headers?.get("HX-Location")) accepted = { form, inFiche: form.closest("#fiche") !== null };
+    const says = (name) => ctx.response.headers?.get(name);
+    const reread = Boolean(says("HX-Location"));
+    if (!form || !(reread || says("HX-Redirect") || says("HX-Refresh"))) return;
+    const mine = { form, reread, inFiche: form.closest("#fiche") !== null };
+    accepted = mine;
+    if (!reread) window.setTimeout(() => accepted === mine && (accepted = null), LEAVING_MS);
   });
   document.addEventListener("htmx:after:swap", (event) => {
     // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.
@@ -113,7 +222,7 @@
       const thread = document.querySelector(".lettre");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
-    // Les champs du formulaire restent désactivés par htmx jusqu'à la fin de la relecture : focus au tour suivant.
+    // Focus au tour suivant, une fois la fusion finie.
     window.setTimeout(() => {
       const focused = document.activeElement;
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
@@ -164,8 +273,8 @@
   });
   // Temps réel (P1-T8c) : sur un écran qui porte la file (`#volet`), le flux `/events` dit qu'une demande a changé ; la
   // file est relue sans recharger la page (fusion de `#volet`, au plus une fois par `LIVE_DELAY_MS`), seulement quand
-  // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de `/inbox` avec la
-  // même vue et les mêmes filtres (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
+  // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de l'adresse
+  // que le serveur écrit dans `data-list` : la vue et les filtres montrés (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
   // remarquée. La relecture porte `X-Waqf-Background` : elle ne repousse pas la fin de session. Une réponse sans la file
   // (session finie, erreur) ne remplace rien ; le titre de l'onglet ne change pas. Elle part de `#volet`, dans sa propre
   // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
@@ -211,7 +320,7 @@
       return;
     }
     const onRequest = location.pathname.startsWith("/c/");
-    const path = onRequest ? `/inbox${location.search}` : `${location.pathname}${location.search}`;
+    const path = onRequest ? document.getElementById("volet")?.dataset.list : `${location.pathname}${location.search}`;
     const swap = "outerMorph ignoreTitle:true";
     const headers = { "X-Waqf-Background": "1" };
     htmx.ajax("GET", path, { source: "#volet", target: "#volet", select: "#volet", swap, headers }).catch(() => {});
