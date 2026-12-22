@@ -155,3 +155,19 @@ vulnerabilities:
       - usr/bin/caddy
     expired_at: 2026-12-30
     statement: Caddy, klauspost/compress (décodeur zstd). Caddy ne fait que compresser, jamais décompresser (mainteneur de Caddy, caddy-docker 482).
+  - id: CVE-2026-124747
+    expired_at: 2026-12-30
+    statement: Caddy, BusyBox d'Alpine (wget en FTP). Seul son wget sert, en HTTP, vers l'application sur le réseau interne.
+  - id: CVE-2026-97044
+    paths:
+      - usr/bin/caddy
+    expired_at: 2026-12-30
+    statement: Caddy, net/http de Go (déni de service). RISQUE RÉEL sur le port public, accepté faute d'image corrigée (Caddy 2.11.9 au 22 déc. 2026) ; à prendre dès sa sortie.
+  - id: CVE-2026-150246
+    expired_at: 2026-12-30
+    statement: PostgreSQL, shadow (login, passwd). Élévation par AccountsService, absent du conteneur ; nouveau digest en quarantaine (PR 293).
+  - id: CVE-2026-97044
+    paths:
+      - usr/local/bin/gosu
+    expired_at: 2026-12-30
+    statement: PostgreSQL, binaire gosu. Il change seulement d'utilisateur au démarrage, sans réseau ni serveur HTTP.

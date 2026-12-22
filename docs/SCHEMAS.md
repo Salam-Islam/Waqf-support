@@ -895,7 +895,7 @@ flowchart TB
   smoke -->|échec| rollback["retour au digest précédent"]
 ```
 
-`mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
+`scope` décide d'abord si `kani` (code de `domain` ou outillage changé, toujours sur main) et `mutants` (code Rust changé) réservent des runners ; `mutants` (test de mutation sur le code modifié) ne tourne que sur les PR ; `publish` attend `check`, `gitleaks`, `kani`, `e2e` et
 `image`. Le retour arrière remet l'ancienne image, jamais l'ancien schéma : d'où la sauvegarde juste avant la migration.
 
 ## 12. Écart avec la cible, et tenue à jour
