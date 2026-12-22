@@ -46,6 +46,10 @@ if grep -Eq '^[[:space:]]*audit_anchor_to[[:space:]]*=' "$CONFIG"; then
 	files+=(--file "$DIR/compose.audit.yaml")
 fi
 readonly files
+# Empreintes des fichiers montés (P2-T22e) : étiquettes des services qui les lisent, qu'un fichier changé recrée.
+config_sha=$(sha256sum <"$CONFIG") || die "empreinte de $CONFIG impossible"
+caddyfile_sha=$(sha256sum <"$DIR/Caddyfile") || die "empreinte du Caddyfile impossible"
+export WAQF_CONFIG_SHA=${config_sha%% *} WAQF_CADDYFILE_SHA=${caddyfile_sha%% *}
 
 ref="$IMAGE@$DIGEST"
 cosign verify "$ref" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" >/dev/null ||
