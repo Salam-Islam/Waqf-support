@@ -108,7 +108,7 @@ fn ac_p0_t4_permission_matrix_exhaustive() -> TestResult {
                     _ => {}
                 },
                 Err(e) => {
-                    assert!(["reopen", "unsnooze", "unassign"].contains(&name), "{name} par {role:?} refusée : {e}")
+                    assert!(["reopen", "unsnooze", "unassign"].contains(&name), "{name} par {role:?} refusée : {e}");
                 }
             }
         }
