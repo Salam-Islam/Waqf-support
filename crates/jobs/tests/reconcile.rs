@@ -37,6 +37,8 @@ struct Fake {
     arrived: i64,
     /// UIDVALIDITY des dossiers (7 par défaut).
     validity: u32,
+    /// Plus grand UID du dossier (UIDNEXT − 1), s'il est donné.
+    top: Option<u32>,
     junk: Option<SourceError>,
     asked: Mutex<Vec<MailFolder>>,
     since: Mutex<Vec<Timestamp>>,
@@ -48,6 +50,7 @@ impl Fake {
             listed,
             arrived: T0,
             validity: 7,
+            top: None,
             junk: None,
             asked: Mutex::new(Vec::new()),
             since: Mutex::new(Vec::new()),
@@ -72,6 +75,7 @@ impl MailboxListing for Shared<'_> {
         let arrived = Timestamp::from_unix_micros(self.0.arrived).ok();
         Ok(Listing {
             uid_validity: UidValidity::new(self.0.validity).ok_or(SourceError::Protocol)?,
+            last_uid: self.0.top.and_then(ImapUid::new),
             emails: uids.into_iter().filter_map(ImapUid::new).map(|uid| (uid, None, arrived)).collect(),
         })
     }
@@ -380,7 +384,7 @@ impl MailboxListing for Racing {
         .execute(&self.0)
         .await
         .map_err(|_| SourceError::Protocol)?;
-        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, emails: Vec::new() })
+        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, last_uid: None, emails: Vec::new() })
     }
 }
 
@@ -532,7 +536,7 @@ async fn ac_p2_t10_skipped_folder_keeps_an_older_pending() -> TestResult {
 }
 
 /// Un dossier renuméroté (nouvelle UIDVALIDITY) dont l'email en attente est sorti de la recherche : l'alerte reste
-/// tant que la relève n'a pas adopté la nouvelle numérotation, puis tombe.
+/// tant que la relève n'a pas dépassé le plus grand UID du dossier sous la nouvelle numérotation, puis tombe.
 #[tokio::test]
 async fn ac_p2_t10_renumbered_folder_keeps_the_pending_alert() -> TestResult {
     let (pool, _db) = testkit::db::fresh().await?;
@@ -540,12 +544,17 @@ async fn ac_p2_t10_renumbered_folder_keeps_the_pending_alert() -> TestResult {
     let app = app_pool(&pool).await?;
     let before = Fake { arrived: T0 - 3_600_000_000, ..Fake::new(Ok(vec![1, 3])) };
     pass(&app, |_: &MailboxConfig| Ok(Shared(&before)), &clock(std::time::Duration::ZERO)?).await?;
-    let renumbered = Fake { validity: 8, ..Fake::new(Ok(vec![])) };
+    // Le dossier a 400 emails sous sa nouvelle numérotation ; l'email en attente en est un, hors de la recherche.
+    let renumbered = Fake { validity: 8, top: Some(400), ..Fake::new(Ok(vec![])) };
     let open = |_: &MailboxConfig| Ok(Shared(&renumbered));
     let done = pass(&app, open, &clock(std::time::Duration::from_hours(120))?).await?;
     assert_eq!((done.latest.partial, done.latest.waiting), (1, 1));
-    sqlx::query("UPDATE mailboxes SET uid_validity = 8, last_uid = 1").execute(&pool).await?;
+    // Adoption partielle : la relève a lu les 20 premiers sous la nouvelle numérotation ; l'alerte reste.
+    sqlx::query("UPDATE mailboxes SET uid_validity = 8, last_uid = 20").execute(&pool).await?;
     let done = pass(&app, open, &clock(std::time::Duration::from_hours(144))?).await?;
+    assert_eq!(done.latest.waiting, 1);
+    sqlx::query("UPDATE mailboxes SET last_uid = 400").execute(&pool).await?;
+    let done = pass(&app, open, &clock(std::time::Duration::from_hours(168))?).await?;
     assert_eq!(done.latest.waiting, 0);
     Ok(())
 }
@@ -556,7 +565,7 @@ struct Advancing(PgPool);
 impl MailboxListing for Advancing {
     async fn list_since(&mut self, _folder: MailFolder, _since: Timestamp) -> Result<Listing, SourceError> {
         sqlx::query("UPDATE mailboxes SET last_uid = 3").execute(&self.0).await.map_err(|_| SourceError::Protocol)?;
-        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, emails: Vec::new() })
+        Ok(Listing { uid_validity: UidValidity::new(7).ok_or(SourceError::Protocol)?, last_uid: None, emails: Vec::new() })
     }
 }
 
