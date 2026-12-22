@@ -72,13 +72,9 @@ fn event(change: Change) -> Event {
     }
 }
 
-/// Attente au hasard avant de relire la session, `EVENTS_SESSION_SPREAD` au plus. Sans aléa : aucune attente.
-fn spread(rng: &mut impl SecretRng) -> Duration {
-    let mut raw = [0; 2];
-    if rng.fill_secret(&mut raw).is_err() {
-        return Duration::ZERO;
-    }
-    limits::EVENTS_SESSION_SPREAD * u32::from(u16::from_be_bytes(raw)) / u32::from(u16::MAX)
+/// Attente avant de relire la session, d'après deux octets tirés au hasard : `EVENTS_SESSION_SPREAD` au plus.
+fn spread(drawn: [u8; 2]) -> Duration {
+    limits::EVENTS_SESSION_SPREAD * u32::from(u16::from_be_bytes(drawn)) / u32::from(u16::MAX)
 }
 
 /// La session vaut-elle encore ? Une lecture impossible ferme aussi le flux : la page le rouvre d'elle-même.
@@ -126,7 +122,9 @@ pub(crate) async fn stream(
             let now = state.clock.now();
             let fresh = now.duration_since(read_at).is_some_and(|age| age < limits::EVENTS_SESSION_RECHECK);
             if !fresh {
-                let wait = spread(&mut OsSecretRng);
+                let mut drawn = [0; 2];
+                // Sans aléa : aucune attente.
+                let wait = OsSecretRng.fill_secret(&mut drawn).map_or(Duration::ZERO, |()| spread(drawn));
                 let usable = tokio::select! {
                     usable = async { tokio::time::sleep(wait).await; still_open(state, session).await } => usable,
                     _ = closing.wait_for(|closed| *closed) => return None,
@@ -145,25 +143,13 @@ pub(crate) async fn stream(
 
 #[cfg(test)]
 mod tests {
-    use domain::ports::SecretRngError;
-
     use super::*;
-
-    struct Fixed(Option<u8>);
-
-    impl SecretRng for Fixed {
-        fn fill_secret(&mut self, buf: &mut [u8]) -> Result<(), SecretRngError> {
-            buf.fill(self.0.ok_or(SecretRngError::Unavailable)?);
-            Ok(())
-        }
-    }
 
     #[test]
     fn ac_p2_t21b_stream_session_reads_are_spread() {
-        assert_eq!(spread(&mut Fixed(Some(0))), Duration::ZERO);
-        assert_eq!(spread(&mut Fixed(Some(u8::MAX))), limits::EVENTS_SESSION_SPREAD);
-        let half = spread(&mut Fixed(Some(0x80)));
+        assert_eq!(spread([0, 0]), Duration::ZERO);
+        assert_eq!(spread([u8::MAX, u8::MAX]), limits::EVENTS_SESSION_SPREAD);
+        let half = spread([0x80, 0]);
         assert!(half > limits::EVENTS_SESSION_SPREAD / 3 && half < limits::EVENTS_SESSION_SPREAD * 2 / 3, "{half:?}");
-        assert_eq!(spread(&mut Fixed(None)), Duration::ZERO, "sans aléa, pas d'attente");
     }
 }
