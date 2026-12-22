@@ -368,7 +368,7 @@ async fn ac_p1_t2_unreadable_email_never_silent() -> TestResult {
     assert_eq!((progress.fetched, progress.recorded, stored(&pool).await?.len()), (2, 1, 2));
     let cursor = store::inbound::cursor(&pool, id, MailFolder::Inbox).await?;
     assert_eq!(cursor, Some(MailCursor { uid_validity: validity, last_uid: 2 }));
-    let present = [1, 2].into_iter().filter_map(ImapUid::new).map(|uid| (uid, None)).collect();
+    let present = [1, 2].into_iter().filter_map(ImapUid::new).map(|uid| (uid, None, None)).collect();
     let listing = domain::reconcile::Listing { uid_validity: validity, emails: present };
     let compared = store::reconcile::compare_folder(&pool, id, MailFolder::Inbox, &listing).await?;
     assert_eq!(compared.missing, [ImapUid::new(1).ok_or("nul")?]);
@@ -399,6 +399,7 @@ async fn prop_ingest_idempotent() -> TestResult {
     let id = mailbox(&pool).await?;
     arm_commit_crash(&pool).await?;
     for seed in 0..24u64 {
+        sqlx::query("DELETE FROM inbound_copies").execute(&pool).await?;
         sqlx::query("DELETE FROM inbound_emails").execute(&pool).await?;
         sqlx::query("UPDATE mailboxes SET uid_validity = NULL, last_uid = NULL").execute(&pool).await?;
         let (_, blobs) = blob_dir(&format!("prop-{seed}"))?;

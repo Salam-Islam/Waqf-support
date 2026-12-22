@@ -282,9 +282,13 @@ async fn ac_p2_t10_imap_lists_recent_message_ids() -> TestResult {
     let since =
         domain::Timestamp::from_unix_micros(i64::try_from(now.as_micros())?)?.checked_sub(limits::RECONCILE_PERIOD)?;
     let inbox = boxes.source.list_since(MailFolder::Inbox, since).await?;
-    assert_eq!(inbox.emails, [(with_id, Some("Abc@example.net".to_owned())), (without, None)]);
+    let ids: Vec<_> = inbox.emails.iter().map(|(uid, id, _)| (*uid, id.clone())).collect();
+    assert_eq!(ids, [(with_id, Some("Abc@example.net".to_owned())), (without, None)]);
+    // La date d'arrivée (`INTERNALDATE`) est lue : ce dépôt date de moins d'une période.
+    assert!(inbox.emails.iter().all(|(_, _, arrived)| arrived.is_some_and(|at| at > since)), "{:?}", inbox.emails);
     let junk_list = boxes.source.list_since(MailFolder::Junk, since).await?;
-    assert_eq!(junk_list.emails, [(junk, Some("j@example.net".to_owned()))]);
+    let ids: Vec<_> = junk_list.emails.iter().map(|(uid, id, _)| (*uid, id.clone())).collect();
+    assert_eq!(ids, [(junk, Some("j@example.net".to_owned()))]);
     assert_eq!(boxes.seen(MailFolder::Inbox, with_id).await?, Some(false), "la liste ne marque rien lu");
     Ok(())
 }

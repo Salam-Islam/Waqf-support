@@ -42,13 +42,16 @@ fn raw(uid: u32) -> String {
     format!("Message-ID: <{uid}@example.net>\r\n\r\nSalam {uid}")
 }
 
-/// `12`, `1:200` ou `13:*` (qui désigne toujours au moins le dernier email).
+/// `12`, `1:200`, `13:*` (qui désigne toujours au moins le dernier email) ou une liste (`11:12,14`).
 fn selected(mailbox: &Mailbox, set: &str) -> Vec<u32> {
     let last = mailbox.uids.last().copied().unwrap_or(0);
     let number = |n: &str| if n == "*" { last } else { n.parse().unwrap_or(0) };
-    let (a, b) = set.split_once(':').unwrap_or((set, set));
-    let (a, b) = (number(a).min(number(b)), number(a).max(number(b)));
-    mailbox.uids.range(a..=b).copied().collect()
+    let ranges = set.split(',').map(|part| {
+        let (a, b) = part.split_once(':').unwrap_or((part, part));
+        (number(a).min(number(b)), number(a).max(number(b)))
+    });
+    let found: BTreeSet<u32> = ranges.flat_map(|(a, b)| mailbox.uids.range(a..=b).copied()).collect();
+    found.into_iter().collect()
 }
 
 /// Réponse à une commande `UID …` : les lignes, et « tout a été rendu » (sinon la réponse finale est `NO`).
@@ -316,7 +319,7 @@ async fn ac_p2_t10_undescribed_email_stays_in_the_listing() -> R<()> {
     let (mut source, _server) = serve("listing", mailbox([11, 12, 13], &[12], &[12])).await?;
     let since = domain::Timestamp::from_unix_micros(1_796_205_600_000_000)?;
     let listing = source.list_since(MailFolder::Inbox, since).await?;
-    let found: Vec<_> = listing.emails.iter().map(|(uid, id)| (uid.get(), id.as_deref())).collect();
+    let found: Vec<_> = listing.emails.iter().map(|(uid, id, _)| (uid.get(), id.as_deref())).collect();
     assert_eq!(found, [(11, Some("11@example.net")), (12, None), (13, Some("13@example.net"))]);
     Ok(())
 }
