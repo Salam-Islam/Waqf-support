@@ -3,7 +3,7 @@
 //! à cet instant. Étiquettes, puis assignation, puis statut (une demande résolue garde ses étiquettes). Chaque action
 //! passe par la même commande qu'à l'écran et s'inscrit au journal de la demande ; une action devenue impossible
 //! (compte désactivé, étiquette archivée, agent indisponible, demande déjà résolue) est sautée sans bloquer l'email. Le
-//! statut est sauté aussi quand le client a écrit depuis la mise en file : la demande reste devant l'équipe.
+//! statut est sauté aussi quand le client a écrit, ou qu'un agent a choisi un statut, depuis la mise en file.
 //! La ligne est prise avant les commandes : une panne au milieu perd au pire les actions restantes, jamais ne les double.
 //! Une réponse partie dont la ligne n'a pas été prise (travailleur arrêté, envoi confirmé par « Envoyés ») est reprise par
 //! `catch_up`. Une assignation faite depuis la mise en file n'est pas défaite.
@@ -131,7 +131,7 @@ async fn run(
     match written {
         Ok(Some(_)) => Ok(Ran::Done),
         Ok(None) => {
-            tracing::info!("statut de macro sauté : la demande attend l'équipe");
+            tracing::info!("statut de macro sauté : dépassé depuis la mise en file");
             Ok(Ran::Done)
         }
         Err(RepoError::StaleVersion) => Ok(Ran::Stale),

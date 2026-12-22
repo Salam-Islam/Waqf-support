@@ -150,7 +150,7 @@ fn any_message() -> MessageId {
 }
 
 fn any_since() -> SinceQueued {
-    if kani::any() { SinceQueued::Nothing } else { SinceQueued::NeedsTeam }
+    if kani::any() { SinceQueued::Nothing } else { SinceQueued::Superseded }
 }
 
 fn any_sent(since: SinceQueued) -> Command {
@@ -291,7 +291,7 @@ fn kani_send_outcome_status() {
     {
         match since {
             SinceQueued::Nothing => assert!(closed || matches!(after.status, ConversationStatus::Pending { .. })),
-            SinceQueued::NeedsTeam => assert!(after.status == before.status),
+            SinceQueued::Superseded => assert!(after.status == before.status),
         }
     }
     if let Ok(decided) = decide(&state, any_failed(), any_time())

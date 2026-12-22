@@ -410,7 +410,7 @@ impl PgRepo {
     }
 
     /// Écrit le changement de statut demandé avec la réponse `reply` (macro, P1-T12e3) comme `commit`, sauf si quelque
-    /// chose attend l'équipe depuis la mise en file de cette réponse : `None`, rien n'est écrit. Contrôlé sous le verrou
+    /// chose l'a dépassé depuis la mise en file de cette réponse (`since_queued`) : `None`, rien n'est écrit. Contrôlé sous le verrou
     /// de la ligne, dans la transaction d'écriture.
     pub async fn commit_after_reply(
         &self,
@@ -421,7 +421,7 @@ impl PgRepo {
         let id = change.decided.conversation().to_string();
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT 1 FROM conversations WHERE id = $1::uuid FOR UPDATE").bind(&id).execute(&mut *tx).await?;
-        if since_queued(&mut tx, &id, reply).await? == SinceQueued::NeedsTeam {
+        if since_queued(&mut tx, &id, reply).await? == SinceQueued::Superseded {
             return Ok(None);
         }
         let committed = write_change(&mut tx, change, actor, expected).await?;
@@ -430,8 +430,9 @@ impl PgRepo {
     }
 }
 
-/// Ce qui est entré dans la demande depuis la mise en file de la réponse `reply` : un message du client, ou l'échec d'une
-/// autre réponse qui n'est toujours pas partie. L'ordre est celui des écritures, pas celui des dates : l'identifiant de la
+/// Ce qui est entré dans la demande depuis la mise en file de la réponse `reply` : un message du client, l'échec d'une
+/// autre réponse qui n'est toujours pas partie, ou un statut choisi par un agent (résolue, reportée, rouverte) depuis la
+/// dernière mise en file, renvoi compris, et que rien n'a changé ensuite. L'ordre est celui des écritures, pas celui des dates : l'identifiant de la
 /// réponse et ceux du journal sont des `uuidv7()` de la même base, tirés à l'écriture. Un message entré entre le tirage de
 /// l'identifiant et la mise en file fait refuser celle-ci (version périmée). L'appelant tient le verrou de la demande.
 pub(crate) async fn since_queued(
@@ -439,19 +440,24 @@ pub(crate) async fn since_queued(
     conversation: &str,
     reply: &MessageId,
 ) -> Result<SinceQueued, RepoError> {
-    let needs_team: bool = sqlx::query_scalar(
+    let superseded: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM conversation_events e
                         WHERE e.conversation_id = $1::uuid AND e.id > $2::uuid
                           AND (e.type = 'MessageReceived'
                                OR (e.type = 'PublicReplyFailed' AND EXISTS (
                                      SELECT 1 FROM messages m WHERE m.id = (e.payload->>'message_id')::uuid
-                                        AND m.id <> $2::uuid AND m.delivery = 'failed'))))",
+                                        AND m.id <> $2::uuid AND m.delivery = 'failed'))))
+             OR coalesce((SELECT e.actor_kind = 'agent' FROM conversation_events e
+                          WHERE e.conversation_id = $1::uuid AND e.type = 'StatusChanged'
+                            AND e.id > (SELECT o.id FROM outbox o WHERE o.kind = 'send_email' AND o.message_id = $2::uuid
+                                        ORDER BY o.created_at DESC, o.id DESC LIMIT 1)
+                          ORDER BY e.id DESC LIMIT 1), false)",
     )
     .bind(conversation)
     .bind(reply.to_string())
     .fetch_one(tx)
     .await?;
-    Ok(if needs_team { SinceQueued::NeedsTeam } else { SinceQueued::Nothing })
+    Ok(if superseded { SinceQueued::Superseded } else { SinceQueued::Nothing })
 }
 
 /// Prévient les pages ouvertes au COMMIT (temps réel, P1-T8c) que la demande `id` a changé.

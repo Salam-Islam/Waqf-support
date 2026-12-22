@@ -186,7 +186,7 @@ pub(crate) async fn audit_held(tx: &mut PgConnection, held: &[String]) -> Result
 }
 
 /// Envoyé : la ligne et le message sont marqués ensemble, et la conversation passe « en attente » (`PublicReplySent`,
-/// P1-T9c) dans la même transaction, sauf si quelque chose attend l'équipe depuis la mise en file (`since_queued`). `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
+/// P1-T9c) dans la même transaction, sauf si quelque chose a dépassé la réponse depuis sa mise en file (`since_queued`). `false` : la ligne était déjà terminée (classée en `unknown_result` par un autre
 /// travailleur après l'expiration du bail, ou annulée) : rien n'est modifié.
 pub async fn finish_sent(
     pool: &PgPool,

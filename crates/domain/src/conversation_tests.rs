@@ -462,7 +462,7 @@ impl Spec {
                 Command::SetLanguageFromEmail { cap: CanIngest::for_reception_job(), language: language(n) }
             }
             Spec::Sent => recorded(),
-            Spec::SentCrossed => recorded_since(SinceQueued::NeedsTeam),
+            Spec::SentCrossed => recorded_since(SinceQueued::Superseded),
             Spec::Failed => failed(),
         }
     }
@@ -637,13 +637,13 @@ fn ac_p1_t9c_status_pending_only_after_send() {
     }
 }
 
-/// Audit du 22 déc. 2026 (D-1) : quelque chose attend l'équipe depuis la mise en file. L'envoi s'écrit au journal et le
+/// Audit du 22 déc. 2026 (D-1) : quelque chose a dépassé la réponse depuis sa mise en file. L'envoi s'écrit au journal et le
 /// statut reste celui qu'il est, quel qu'il soit : un message du client n'est jamais caché par « en attente ».
 #[test]
 fn ac_p1_t9_sent_reply_keeps_status_when_team_is_needed() {
     for status in statuses() {
         let state = with_status(status);
-        let events = decide_events(&state, recorded_since(SinceQueued::NeedsTeam), t(40)).unwrap();
+        let events = decide_events(&state, recorded_since(SinceQueued::Superseded), t(40)).unwrap();
         assert_eq!(events, vec![Event::PublicReplySent { message: sent_message() }], "{status:?}");
         assert_eq!(conversation(&apply(&state, &events).unwrap()).status(), status);
     }
