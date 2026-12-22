@@ -12,7 +12,7 @@ use domain::{AgentId, ConversationId, ConversationNumber, EmailAddress, MessageI
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, write_change};
+use crate::conversation::{Change, Committed, OutboxItem, OutboxKind, RepoError, notify, write_change};
 
 /// La conversation `number` (`None` : numéro inconnu).
 pub async fn find(pool: &PgPool, number: ConversationNumber) -> Result<Option<ConversationId>, RepoError> {
@@ -215,6 +215,7 @@ pub async fn resend_unknown(
         ip_hash: None,
         details: AuditDetails::default(),
     };
+    notify(&mut tx, &conversation).await?;
     crate::audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(())
@@ -262,6 +263,7 @@ pub async fn cancel_queued(
         ip_hash: None,
         details: AuditDetails::default(),
     };
+    notify(&mut tx, &conversation.to_string()).await?;
     crate::audit::append(&mut tx, &entry).await?;
     tx.commit().await?;
     Ok(())
