@@ -212,6 +212,16 @@ pub struct SendContext {
     pub references: Vec<String>,
     /// Texte nouveau du dernier message du client.
     pub quoted: Option<String>,
+    /// Fichiers joints à la réponse (P1-T7d2), dans l'ordre d'ajout.
+    pub files: Vec<SentFile>,
+}
+
+/// Un fichier joint à une réponse en file, tel que rangé : empreinte du contenu, nom nettoyé, type lu à l'ajout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFile {
+    pub sha: RawSha256,
+    pub name: String,
+    pub mime: String,
 }
 
 /// Dernier message du client : `Message-ID`, `References`, texte nouveau, texte complet, citable.
@@ -326,7 +336,28 @@ pub async fn context(conn: &mut PgConnection, claimed: &Claimed) -> Result<Optio
         in_reply_to: rfc_id.as_deref().map(angle),
         references: references.iter().map(|r| angle(r)).collect(),
         quoted: quoted(citable && rfc_id.is_some(), new_text, body_text),
+        files: files(conn, &claimed.message_id).await?,
     }))
+}
+
+/// Les fichiers joints au message, dans l'ordre d'ajout. Au-delà de `REPLY_FILES_MAX` (impossible : bornés à l'ajout),
+/// `Corrupt` : la réponse ne part jamais avec une partie seulement de ses fichiers.
+async fn files(conn: &mut PgConnection, message_id: &str) -> Result<Vec<SentFile>, RepoError> {
+    let max = i64::try_from(limits::REPLY_FILES_MAX).map_err(|_| RepoError::Corrupt)?;
+    let rows: Vec<(Vec<u8>, String, String)> = sqlx::query_as(
+        "SELECT blob_sha256, filename, sniffed_mime FROM reply_files WHERE message_id = $1::uuid
+          ORDER BY created_at, id LIMIT $2 + 1",
+    )
+    .bind(message_id)
+    .bind(max)
+    .fetch_all(conn)
+    .await?;
+    if rows.len() > limits::REPLY_FILES_MAX {
+        return Err(RepoError::Corrupt);
+    }
+    rows.into_iter()
+        .map(|(sha, name, mime)| Ok(SentFile { sha: crate::attachments::sha_of(sha)?, name, mime }))
+        .collect()
 }
 
 /// Une réponse au résultat d'envoi inconnu, à chercher dans « Envoyés » : sa ligne d'outbox, son message et sa boîte.

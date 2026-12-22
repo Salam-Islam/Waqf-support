@@ -113,6 +113,8 @@ pub async fn queue_public_reply(pool: &PgPool, reply: QueuedReply<'_>) -> Result
         .execute(&mut *tx)
         .await?;
     }
+    // Les fichiers joints par l'auteur partent avec elle (P1-T7d2).
+    crate::reply_files::attach(&mut tx, *author, reply.decided.conversation(), *message).await?;
     // Le brouillon de l'auteur est parti avec la réponse (P1-T12f).
     crate::drafts::sent(&mut tx, *author, reply.decided.conversation(), committed.version, reply.now).await?;
     tx.commit().await?;

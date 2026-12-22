@@ -340,6 +340,11 @@ pub const REPLY_FILES_TOTAL_MAX_BYTES: usize = 15 * MIB;
 pub const REPLY_FILE_UPLOADS_MAX: usize = 3;
 /// En-tête `X-Waqf-File-Name` (nom du fichier en base64) lu au plus, avant tout nettoyage.
 pub const REPLY_FILE_NAME_HEADER_MAX_BYTES: usize = KIB;
+/// Fichier joint jamais envoyé (P1-T7d2) : effacé, avec son contenu s'il ne sert plus, après ce délai.
+pub const REPLY_FILE_DRAFT_RETENTION: Duration = Duration::from_hours(7 * 24);
+/// Contenu rangé dont la ligne n'a peut-être pas été écrite (P1-T7d2) : vérifié après ce délai, quand aucun ajout ne
+/// peut plus être en cours (un ajout dure au plus le temps d'une requête).
+pub const REPLY_FILE_ORPHAN_GRACE: Duration = Duration::from_hours(1);
 /// Note interne (P1-T10, SPEC F-COLLAB-2), en caractères.
 pub const NOTE_MAX_CHARS: usize = 5_000;
 /// Mentions `@nom` d'une note (P1-T10b) : personnes nommées au plus, les premières du texte.

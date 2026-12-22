@@ -695,3 +695,70 @@ async fn ac_p1_t12_reply_actions_taken_once_with_author_account(pool: PgPool) ->
     assert_eq!(store::agents::account(&mut conn, unknown).await?, None);
     Ok(())
 }
+
+/// Un fichier joint inséré tel que `reply_files::add` l'écrit : `(agent, demande, premier octet de l'empreinte, nom)`.
+async fn draft_file(pool: &PgPool, agent: &str, conversation: &str, byte: u8, name: &str) -> TestResult<String> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO reply_files (conversation_id, agent_id, blob_sha256, filename, sniffed_mime, size_bytes, created_at)
+         VALUES ($1::uuid, $2::uuid, $3, $4, 'image/png', 1, clock_timestamp()) RETURNING id::text",
+    )
+    .bind(conversation)
+    .bind(agent)
+    .bind(vec![byte; 32])
+    .bind(name)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// P1-T7d2 : à la mise en file, les fichiers joints par l'auteur sur cette demande partent avec la réponse (même
+/// transaction) ; ceux d'un collègue ou d'une autre demande restent des brouillons. Le contexte d'envoi les relit
+/// dans l'ordre d'ajout : empreinte, nom et type.
+#[sqlx::test]
+async fn ac_p1_t7_reply_files_leave_with_the_reply(pool: PgPool) -> TestResult {
+    let id = fixture(&pool, &[("nadia@example.net", "unverified")], true).await?;
+    const BILAL: &str = "0190a8f0-0000-7000-8000-00000000000b";
+    sqlx::query("INSERT INTO agents (id, email, display_name, role) VALUES ($1::uuid, 'b@example.org', 'B', 'agent')")
+        .bind(BILAL)
+        .execute(&pool)
+        .await?;
+    let other: String = sqlx::query_scalar(
+        "INSERT INTO conversations (contact_id, mailbox_id, channel, status, status_since)
+         SELECT contact_id, mailbox_id, 'email', 'open', now() FROM conversations RETURNING id::text",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let conversation = id.to_string();
+    let first = draft_file(&pool, AGENT, &conversation, 1, "capture.png").await?;
+    let second = draft_file(&pool, AGENT, &conversation, 2, "plan.png").await?;
+    let theirs = draft_file(&pool, BILAL, &conversation, 3, "autre.png").await?;
+    let elsewhere = draft_file(&pool, AGENT, &other, 4, "ailleurs.png").await?;
+    let app = app_pool(&pool).await?;
+    let (decided, message) = reply(&app, id).await?;
+    queue(&app, &decided, "Salam").await?;
+    let attached: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id::text, message_id::text FROM reply_files ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
+    let to = Some(message.to_string());
+    assert_eq!(attached, [(first, to.clone()), (second, to), (theirs, None), (elsewhere, None)]);
+    sqlx::query("UPDATE outbox SET not_before = 'epoch', next_attempt_at = 'epoch'").execute(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    let files: Vec<(u8, &str, &str)> =
+        context.files.iter().map(|f| (f.sha.as_bytes()[0], f.name.as_str(), f.mime.as_str())).collect();
+    assert_eq!(files, [(1, "capture.png", "image/png"), (2, "plan.png", "image/png")]);
+    Ok(())
+}
+
+/// P1-T7d2 : une réponse sans fichier joint a un contexte d'envoi sans fichier.
+#[sqlx::test]
+async fn ac_p1_t7_reply_without_files_has_none(pool: PgPool) -> TestResult {
+    queued_reply(&pool).await?;
+    let app = app_pool(&pool).await?;
+    let claimed = claim_at(&app, T0).await?.ok_or("rien à envoyer")?;
+    let mut conn = app.acquire().await?;
+    let context = send::context(&mut conn, &claimed).await?.ok_or("pas de contexte")?;
+    assert!(context.files.is_empty());
+    Ok(())
+}

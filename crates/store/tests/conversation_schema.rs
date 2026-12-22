@@ -158,7 +158,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "conversation_number_seq", "USAGE"),
         ("app_ro", "conversation_events", "SELECT"),
     ];
-    let more_objects: [(&str, &str, &str); 40] = [
+    let more_objects: [(&str, &str, &str); 41] = [
         // Droits en plus d'un agent (P5-T14b, 0049) : donnés et retirés, jamais modifiés.
         ("app_rw", "agent_grants", "DELETE INSERT SELECT"),
         // Bot (P5-T3a, 0040) : versions en ajout seul, pointeur unique jamais créé ni supprimé par l'application,
@@ -192,6 +192,9 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         ("app_rw", "attachments", "SELECT"),
         // Fichiers joints à une réponse (P1-T7d1, 0060) : joints (colonnes listées), lus et retirés.
         ("app_rw", "reply_files", "DELETE SELECT"),
+        // Contenus de fichiers joints à vérifier (P1-T7d2, 0061) : écrits à l'ajout ou par le déclencheur, lus et
+        // effacés par la purge.
+        ("app_rw", "reply_file_cleanups", "DELETE INSERT SELECT"),
         // Registre de réception (P1-T2, 0013) : inscrire et lire, jamais modifier ni supprimer.
         ("app_rw", "inbound_emails", "SELECT"),
         // Email reçu et issue de son traitement (P1-T5b, 0015) : écrits une fois.
@@ -229,7 +232,7 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         first_responded_at previous_conversation_id merged_into bulletin_id version updated_at";
     // (bénéficiaire, table, privilège, colonnes) : droits par colonne.
     let inbound_insert = "mailbox_id folder uid_validity uid status reject_reason raw_sha256 size_bytes";
-    let columns: [(&str, &str, &str, String); 32] = [
+    let columns: [(&str, &str, &str, String); 33] = [
         // Ouvrir la demande marque ses mentions lues (P1-T10c, 0059) : seule `seen_at` change.
         ("app_rw", "note_mentions", "UPDATE", "seen_at".to_string()),
         // Un battement ne change que le type et l'échéance de la présence.
@@ -255,6 +258,8 @@ async fn ac_p0_t5b_grants_match_matrix(pool: PgPool) -> sqlx::Result<()> {
         // Seul l'archivage d'un tag se modifie : ni l'identifiant, ni le slug, ni les libellés.
         ("app_rw", "tags", "UPDATE", "archived_at".to_string()),
         ("app_rw", "attachments", "UPDATE", "purged_at render_attempts rendered_sha256 scan".to_string()),
+        // Une réponse emporte les fichiers de son auteur (P1-T7d2, 0061) : seul `message_id` se modifie.
+        ("app_rw", "reply_files", "UPDATE", "message_id".to_string()),
         (
             "app_rw",
             "reply_files",

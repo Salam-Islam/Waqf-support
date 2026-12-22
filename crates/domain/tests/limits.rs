@@ -102,3 +102,11 @@ fn ac_p1_t7_reply_files_fit_in_one_email() {
     let text = 4 * limits::REPLY_FORM_MAX_BYTES + 2 * 4 * limits::MESSAGE_BODY_MAX_CHARS + limits::MAX_HEADERS_BYTES;
     assert!(encoded + text <= limits::MAX_RAW_EMAIL_BYTES, "{encoded} + {text}");
 }
+
+/// P1-T7d2 : un fichier joint jamais envoyé est effacé après 7 jours ; un contenu rangé sans ligne (échec entre le
+/// rangement et l'écriture) est vérifié une heure après, quand aucun ajout ne peut plus être en cours.
+#[test]
+fn ac_p1_t7_reply_file_purge_delays() {
+    assert_eq!(limits::REPLY_FILE_DRAFT_RETENTION, std::time::Duration::from_hours(7 * 24));
+    assert_eq!(limits::REPLY_FILE_ORPHAN_GRACE, std::time::Duration::from_hours(1));
+}

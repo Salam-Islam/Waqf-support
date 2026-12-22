@@ -8,6 +8,7 @@ use domain::ports::{BlobError, BlobStore, RawSha256};
 use domain::timestamp::Timestamp;
 use store::attachments::{self, Expired};
 use store::conversation::RepoError;
+use store::reply_files;
 
 use crate::pass_log;
 use crate::reception::Pause;
@@ -53,6 +54,31 @@ pub async fn purge_batch<B: BlobStore + Clone + Send + 'static>(
     Ok(purged)
 }
 
+/// Fichiers joints aux réponses (P1-T7d2) : efface les brouillons jamais envoyés après `REPLY_FILE_DRAFT_RETENTION`,
+/// puis vérifie au plus `ATTACHMENT_PURGE_BATCH_MAX` contenus dus (brouillons effacés, retraits, effacements en
+/// cascade, contenus rangés sans ligne) : chacun est supprimé s'il ne sert plus. Rend le nombre de contenus vérifiés.
+/// Un contenu en erreur est journalisé (sans empreinte) et repris au passage suivant.
+pub async fn purge_reply_files<B: BlobStore + Clone + Send + 'static>(
+    pool: &sqlx::PgPool,
+    blobs: &B,
+    now: Timestamp,
+) -> Result<usize, PurgeError> {
+    reply_files::expire_drafts(pool, now).await?;
+    let mut checked = 0;
+    for cleanup in reply_files::due_cleanups(pool, now).await? {
+        match reply_files::clean_one(pool, &cleanup, async |sha| remove_sha(blobs, sha).await.map_err(PurgeError::from))
+            .await
+        {
+            Ok(()) => checked += 1,
+            Err(PurgeError::Store(error)) if error.is_outage() => return Err(error.into()),
+            Err(error) => {
+                tracing::warn!(%error, "contenu d'un fichier joint non vérifié, nouvel essai au prochain passage")
+            }
+        }
+    }
+    Ok(checked)
+}
+
 async fn remove<B: BlobStore + Clone + Send + 'static>(blobs: &B, file: &Expired) -> Result<(), BlobError> {
     remove_sha(blobs, file.sha).await
 }
@@ -71,10 +97,16 @@ where
 {
     loop {
         let timed = pass_log::start("purge_pieces_jointes");
-        let full = match purge_batch(pool, blobs, clock.now()).await {
-            Ok(count) => {
-                timed.done(pass_log::count(count));
-                count >= usize::from(limits::ATTACHMENT_PURGE_BATCH_MAX)
+        let now = clock.now();
+        let purged = match purge_batch(pool, blobs, now).await {
+            Ok(count) => purge_reply_files(pool, blobs, now).await.map(|files| (count, files)),
+            Err(error) => Err(error),
+        };
+        let full = match purged {
+            Ok((count, files)) => {
+                timed.done(pass_log::count(count.saturating_add(files)));
+                let max = usize::from(limits::ATTACHMENT_PURGE_BATCH_MAX);
+                count >= max || files >= max
             }
             Err(error) => {
                 tracing::warn!(%error, "purge des pièces jointes interrompue, nouvel essai");
