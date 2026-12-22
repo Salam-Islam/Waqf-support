@@ -89,12 +89,54 @@
   // masqué ou retiré (« Enregistrer », « Retirer » une étiquette, « Résoudre »), va à la liste du formulaire, sinon,
   // dans le panneau Détails, à la liste des étiquettes ou à son titre, et hors du panneau au premier geste de la demande.
   let accepted = null;
+  // Un double clic n'écrit qu'une fois (audit du 22 déc. 2026) : `hx-sync="this:drop"` écarte un second envoi pendant le
+  // premier ; ici, le second clic d'un double clic, et tout envoi tant que la page d'un envoi accepté n'est pas relue.
+  const drop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // Formulaires htmx ou envoyés par nos scripts (sans `method`) ; ni recherche et filtres (`get`), ni dialogues.
+  const writes = (button) =>
+    button.hasAttribute("hx-post") ||
+    (button.type === "submit" && !!button.form && !["get", "dialog"].includes(button.form.getAttribute("method") ?? ""));
+  // Le même bouton, avec le même libellé : la fusion peut le réemployer pour l'élément suivant (étiquettes, fichiers).
+  let clicked = [];
+  const dropSecondClick = (event) => {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    const again = event.detail > 1 && clicked[0] === button && clicked[1] === button?.textContent;
+    clicked = [button, button?.textContent];
+    if (again && button && writes(button)) drop(event);
+  };
+  document.addEventListener("click", dropSecondClick, true);
+  document.addEventListener("submit", (event) => accepted?.form === event.target && drop(event), true);
+  // Changement accepté mais page impossible à relire (réseau coupé, panne) : la page reste en place et le dit.
+  const rereads = (ctx) => accepted?.reread && ctx?.target?.id === "main" && !ctx.live && !ctx.sourceElement?.closest?.("form");
+  document.addEventListener("htmx:before:swap", (event) => {
+    const ctx = event.detail?.ctx;
+    if (rereads(ctx) && !((ctx.response?.status ?? 0) < 300 && String(ctx.text ?? "").includes('id="main"'))) event.preventDefault();
+  });
+  document.addEventListener("htmx:finally:request", (event) => {
+    if (!rereads(event.detail?.ctx)) return;
+    const zone = accepted.form.getAttribute("hx-target");
+    const status = zone?.startsWith("#") ? document.querySelector(zone) : null;
+    if (status && status.id !== "main") status.textContent = document.getElementById("volet")?.dataset.notReread ?? "";
+    accepted = null;
+  });
+  // Autre page demandée (`HX-Redirect`, `HX-Refresh`) : le formulaire est levé au retour sur la page, ou après un délai si
+  // l'agent refuse de la quitter.
+  const LEAVING_MS = 10000;
+  window.addEventListener("pageshow", () => (accepted = null));
   document.addEventListener("htmx:after:request", (event) => {
     const ctx = event.detail?.ctx;
     const source = ctx?.sourceElement;
     if (!(source instanceof Element) || !ctx.response || ctx.response.status >= 300) return;
     const form = source.closest("form");
-    if (form && ctx.response.headers?.get("HX-Location")) accepted = { form, inFiche: form.closest("#fiche") !== null };
+    const says = (name) => ctx.response.headers?.get(name);
+    const reread = Boolean(says("HX-Location"));
+    if (!form || !(reread || says("HX-Redirect") || says("HX-Refresh"))) return;
+    const mine = { form, reread, inFiche: form.closest("#fiche") !== null };
+    accepted = mine;
+    if (!reread) window.setTimeout(() => accepted === mine && (accepted = null), LEAVING_MS);
   });
   document.addEventListener("htmx:after:swap", (event) => {
     // La relecture part de `body` (htmx.ajax) : c'est sa cible, `#main`, qui dit qu'il s'agit d'elle.
@@ -113,7 +155,7 @@
       const thread = document.querySelector(".lettre");
       if (thread) thread.scrollTop = thread.scrollHeight;
     }
-    // Les champs du formulaire restent désactivés par htmx jusqu'à la fin de la relecture : focus au tour suivant.
+    // Focus au tour suivant, une fois la fusion finie.
     window.setTimeout(() => {
       const focused = document.activeElement;
       const lost = !(focused instanceof HTMLElement) || focused === document.body || !focused.isConnected || focused.closest("[hidden]");
@@ -164,8 +206,8 @@
   });
   // Temps réel (P1-T8c) : sur un écran qui porte la file (`#volet`), le flux `/events` dit qu'une demande a changé ; la
   // file est relue sans recharger la page (fusion de `#volet`, au plus une fois par `LIVE_DELAY_MS`), seulement quand
-  // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de `/inbox` avec la
-  // même vue et les mêmes filtres (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
+  // l'onglet est visible (sinon, dès qu'il le redevient). Sur la page d'une demande, la file vient de l'adresse
+  // que le serveur écrit dans `data-list` : la vue et les filtres montrés (la page de la demande n'est pas relue), puis la ligne de la demande ouverte est
   // remarquée. La relecture porte `X-Waqf-Background` : elle ne repousse pas la fin de session. Une réponse sans la file
   // (session finie, erreur) ne remplace rien ; le titre de l'onglet ne change pas. Elle part de `#volet`, dans sa propre
   // file de requêtes : elle ne retarde ni n'écarte la relecture d'un enregistrement (`#main`). Un délai au hasard étale
@@ -211,7 +253,7 @@
       return;
     }
     const onRequest = location.pathname.startsWith("/c/");
-    const path = onRequest ? `/inbox${location.search}` : `${location.pathname}${location.search}`;
+    const path = onRequest ? document.getElementById("volet")?.dataset.list : `${location.pathname}${location.search}`;
     const swap = "outerMorph ignoreTitle:true";
     const headers = { "X-Waqf-Background": "1" };
     htmx.ajax("GET", path, { source: "#volet", target: "#volet", select: "#volet", swap, headers }).catch(() => {});

@@ -572,7 +572,8 @@ CREATE TABLE response_revisions (
 
 -- État : Existe (migration 0038, P1-T12f). Un brouillon par agent et par demande ; quand la réponse part en file (même
 -- transaction), le texte est effacé et la ligne garde la version écrite (`body` NULL) : un enregistrement plus ancien
--- arrivé après l'envoi est ignoré. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
+-- arrivé après l'envoi est ignoré. `updated_at` sert aussi de repère : un enregistrement qui ne connaît pas le dernier
+-- (vieil onglet) est refusé et reçoit le plus récent. Oublié 30 jours après son dernier enregistrement (`DRAFT_KEEP`, tâche `purge_brouillons`).
 CREATE TABLE drafts (
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   agent_id        uuid NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
