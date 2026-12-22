@@ -163,6 +163,18 @@ fn ac_p2_t4_auto_delays_match_spec() {
     assert_eq!(limits::AUTO_CLOSE_AFTER, std::time::Duration::from_hours(720));
 }
 
+/// P2-T6a (F-REPORT-1, AC-REPORT-2) : 13 semaines au plus, tendance sur les 13 précédentes, stock par âge à 3 et 7 jours,
+/// réouverture comptée jusqu'à 7 jours pile, lecture bornée.
+#[test]
+fn ac_p2_t6a_report_limits_match_spec() {
+    assert_eq!(limits::REPORT_WEEKS_MAX, 13);
+    assert_eq!(limits::REPORT_TREND_WEEKS, 13);
+    assert_eq!(limits::REPORT_STOCK_YOUNG, std::time::Duration::from_hours(72));
+    assert_eq!(limits::REPORT_STOCK_OLD, std::time::Duration::from_hours(168));
+    assert_eq!(limits::REPORT_RETURN_WINDOW, std::time::Duration::from_hours(168));
+    assert_eq!(limits::REPORT_CONVERSATIONS_MAX, 250_000);
+}
+
 /// Audit du 22 déc. 2026 (T3) : à l'arrêt, la tâche d'envoi a la plus longue session SMTP et 10 s pour noter l'issue,
 /// sans atteindre la fin du bail.
 #[test]

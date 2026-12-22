@@ -97,13 +97,13 @@ Une tâche qui ajoute ou renomme un test met ce fichier à jour dans la même PR
 | AC-BOT-16 | P5-T14 | `ac_p5_t14_grantee_cannot_grant` (à écrire), `ac_p5_t14_grant_respects_lockout_and_second_person` (à écrire) |
 | AC-BOT-17 | P5-T10, P5-T4 | `ac_p5_t10_stopped_flow_same_as_absent` (fonction pure) ; réponse publique de bout en bout en P5-T4b |
 | AC-BOT-18 | P5-T12 | `ac_p5_t12_axe_clean_all_views` (à écrire) |
-| AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset` (à écrire) |
-| AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart` (à écrire), `ac_p2_t6a_reopen_within_7_days_counted_once` (à écrire) |
+| AC-REPORT-1 | P2-T6a | `ac_p2_t6a_weekly_figures_match_dataset`, `ac_p2_t6a_week_runs_monday_to_monday_utc`, `ac_p2_t6a_period_never_includes_current_week`, `ac_p2_t6a_period_refuses_zero_or_too_many_weeks`, `ac_p2_t6a_channel_parsed_from_closed_list`, `ac_p2_t6a_nearest_rank_takes_observed_value`, `ac_p2_t6a_received_counted_by_week_and_breakdown`, `ac_p2_t6a_trend_sums_thirteen_previous_weeks`, `ac_p2_t6a_stock_split_by_status_and_age`, `ac_p2_t6a_delays_by_week_of_event_with_target`, `ac_p2_t6a_report_limits_match_spec`, `ac_p2_t6a_too_many_conversations_refused` |
+| AC-REPORT-2 | P2-T6a | `ac_p2_t6a_auto_resolved_counted_apart`, `ac_p2_t6a_reopen_within_7_days_counted_once`, `ac_p2_t6a_system_resolution_outside_delays`, `ac_p2_t6a_return_within_window_counted_once`, `ac_p2_t6a_team_resolution_after_system_one_counted`, `ac_p2_t6a_team_resolution_after_auto_resolution_counted`, `ac_p2_t6a_client_writes_after_agent_reopen_counted`, `ac_p2_t6a_client_writes_after_send_failure_counted`, `ac_p2_t6a_reopen_without_client_message_not_counted`, `ac_p2_t6a_client_writes_on_8th_day_not_counted`, `ac_p2_t6a_client_return_counted_despite_earlier_message`, `ac_p2_t6a_client_email_after_agent_reopen_counted` et `ac_p2_t6a_bounce_after_resolution_not_counted` (vraie réception, `crates/jobs/tests/report_reopen.rs`) |
 | AC-REPORT-3 | P2-T6b | `ac_p2_t6b_small_counts_masked_screen_and_csv` (à écrire) |
 | AC-REPORT-4 | P2-T6b | `ac_p2_t6b_agent_sees_only_own_figures` (à écrire), `ac_p2_t6b_admin_sees_each_agent` (à écrire) |
 | AC-REPORT-5 | P2-T6b | `ac_p2_t6b_export_has_no_contact_data` (à écrire) |
 | AC-REPORT-6 | P2-T6c | `ac_p2_t6c_response_use_recorded_without_text` (à écrire) |
-| AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` (à écrire) |
+| AC-REPORT-7 | P2-T6a | `ac_p2_t6a_thirteen_weeks_under_2s` |
 | AC-HC-1 | P4-T3 | `ac_p4_t3_intercom_import_59_articles` (à écrire) |
 | AC-HC-2 | P4-T2 | `ac_p4_t2_lighthouse_fr_ar` (à écrire) |
 | AC-BULLETIN-1 | P4-T4 | `ac_p4_t4_expired_bulletin_hidden` (à écrire) |
