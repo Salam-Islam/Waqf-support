@@ -183,6 +183,17 @@ pub trait SentLookup {
     fn has_message_id(&mut self, id: &SentMessageId) -> impl Future<Output = Result<bool, SourceError>> + Send;
 }
 
+/// Liste d'un dossier de la boîte pour le rapprochement (P2-T10b, EMAIL §4.7) : les emails arrivés depuis le jour UTC de
+/// `since` (recherche `SINCE`), avec leur `Message-ID`. Lecture seule (`EXAMINE`) : rien n'est marqué ni déplacé. Plus de
+/// `RECONCILE_MAX_UIDS` emails : `SourceError::TooMany`, rien n'est rendu.
+pub trait MailboxListing {
+    fn list_since(
+        &mut self,
+        folder: MailFolder,
+        since: Timestamp,
+    ) -> impl Future<Output = Result<crate::reconcile::Listing, SourceError>> + Send;
+}
+
 /// Envoi d'un message (SMTP en production, faux en mémoire dans les tests).
 pub trait OutboundMail {
     fn send(&self, mail: &OutgoingMail) -> impl Future<Output = Result<(), SendFailure>> + Send;

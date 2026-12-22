@@ -136,6 +136,17 @@ fn ac_p2_t10_hold_limits() {
     assert_eq!(limits::SEND_MODE_HOLD_MAX, 1000);
 }
 
+/// P2-T10b : bornes du rapprochement (EMAIL §4.7).
+#[test]
+fn ac_p2_t10_reconcile_limits() {
+    assert_eq!(limits::RECONCILE_PERIOD, std::time::Duration::from_hours(24));
+    assert_eq!(limits::RECONCILE_POLL_INTERVAL, std::time::Duration::from_hours(1));
+    assert_eq!(limits::RECONCILE_MAX_UIDS, 2_000);
+    assert_eq!(limits::RECONCILE_MAX_GAPS, 200);
+    assert_eq!(limits::RECONCILE_UNPROCESSED_GRACE, std::time::Duration::from_hours(1));
+    assert_eq!(limits::RECONCILE_KEEP, std::time::Duration::from_hours(90 * 24));
+}
+
 /// P2-T4 (F-CONV-4) : délais de l'auto-résolution et de l'auto-clôture, en durées écoulées.
 #[test]
 fn ac_p2_t4_auto_delays_match_spec() {

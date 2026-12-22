@@ -359,3 +359,20 @@ fn ac_p1_t13c_language_ignores_quoted_html_and_ambiguous_headers() -> TestResult
     assert_eq!(language(twice)?, None);
     Ok(())
 }
+
+/// P2-T10b : le `Message-ID` lu dans les seuls en-têtes (réponse IMAP `HEADER.FIELDS (MESSAGE-ID)`) est normalisé comme
+/// à la réception, pour être comparé à `email_meta.rfc_message_id`.
+#[test]
+fn ac_p2_t10_message_id_of_headers_is_normalised_like_parse() -> TestResult {
+    use mail::parse::message_id_of_headers;
+    assert_eq!(message_id_of_headers(b"Message-ID: <Abc.1@Example.NET>\r\n\r\n").as_deref(), Some("Abc.1@example.net"));
+    assert_eq!(
+        message_id_of_headers(b"message-id:\r\n <folded@example.net>\r\n\r\n").as_deref(),
+        Some("folded@example.net")
+    );
+    assert_eq!(message_id_of_headers(b"\r\n"), None);
+    let raw = b"From: a@example.net\r\nMessage-ID: <Same@Example.NET>\r\nSubject: x\r\n\r\nSalam";
+    let ParseOutcome::Parsed(email) = parse(raw, None, &[]) else { return Err("email refusé".into()) };
+    assert_eq!(message_id_of_headers(b"Message-ID: <Same@Example.NET>\r\n\r\n"), email.message_id);
+    Ok(())
+}
